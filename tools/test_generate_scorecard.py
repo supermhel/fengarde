@@ -442,7 +442,9 @@ def test_limits_expire() -> None:
     arts = real_arts()
     for key, ok, ev, static in gs.verify_limits(arts, ROOT):
         check(ok, f"limit {key} guard failed on the real shapes: {ev}")
-    check(len(reg.LIMITS) == 12, f"expected 12 'cannot prove' bullets, got {len(reg.LIMITS)}")
+    # 12 -> 13 (ADR-012 W3b, 2026-11-26): one NEW static limit, `causal_links_are_synthetic`, states that the pooled
+    # causal-link gate is graded on synthetic builder-authored telemetry. No existing limit was removed or loosened.
+    check(len(reg.LIMITS) == 13, f"expected 13 'cannot prove' bullets, got {len(reg.LIMITS)}")
 
     # directional_discrimination climbs -> the entity-sharing caveat expires
     bad = copy.deepcopy(arts)

@@ -97,6 +97,17 @@ fabricated one:
                                        denominator exists -- not a fabricated
                                        zero. (Before this, null: not
                                        implemented.)
+  * causal_links (context)     = ADR-012 W3b (2026-11-26): the KEY-evidence grade of
+                                       a chain's emitted incident.graph.links[] against
+                                       the oracle's ``causal_links`` (causal_links.py)
+                                       with the key_shuffle / key_drop / key_collide
+                                       controls (key_controls.py). The AI-to-OT chain
+                                       declares none, so its row is the honest
+                                       ``no_keys`` with its alert coverage; the POOLED
+                                       gate over every keyed storyline lives in
+                                       eval/adversarial/scenario_matrix.py
+                                       (``grade_causal_links`` / ``causal_links_pooled``
+                                       here). SYNTHETIC, builder-authored telemetry.
   * incident_reconstruction_time_ms = NOW REAL (WP-3.5-A, 2026-09-03): the
                                        assembly wall-clock (median of N
                                        samples) of building the REAL WS-3
@@ -1506,6 +1517,116 @@ def _baseline_delta(metrics: dict, path: Path = BASELINE_PATH) -> Optional[dict]
     }
 
 
+# ---------------------------------------------------------------------------
+# ADR-012 W3b: key-evidence (causal link) grading and the pooled gate
+# ---------------------------------------------------------------------------
+#: The ``key_shuffle`` seed the gate is graded at. Pre-registered = the repo-wide twin seed 7 (the seed every
+#: other lane and test uses); it is NOT chosen after looking at results. ``CAUSAL_SHUFFLE_SWEEP`` re-runs the same
+#: control at other seeds and is INFORMATIONAL: it shows how stable the collapse is, it never changes the verdict.
+CAUSAL_SHUFFLE_SEED = 7
+CAUSAL_SHUFFLE_SWEEP = tuple(range(20))
+
+
+def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, *,
+                       seed: int = CAUSAL_SHUFFLE_SEED, sweep: tuple = CAUSAL_SHUFFLE_SWEEP) -> dict:
+    """Grade ONE storyline's ``incident.graph.links[]`` against its oracle's ``causal_links`` (ADR-012 s.3).
+
+    The chain's real alerts (real WS-2 parsers -> real WS-4 detector, ``causal_keys`` on the alert) go through a
+    fresh REAL WS-8 Correlator (``key_controls.run_correlation``); the emitted ``links[]`` are graded by
+    ``causal_links.grade_storyline`` and the controls re-run on the SAME alerts. DECOY alerts go through ws8 like
+    everything else (a real SOC feed is not pre-filtered) and a link that joins one is a false link.
+
+    A storyline whose oracle declares no ``causal_links`` is ``no_keys``: it is excluded from the link
+    denominators (never scored as a miss) and its alert coverage is still reported, so a high pooled link score
+    cannot hide a low coverage. ``key_forge`` is NOT run here: it needs the raw key material (scope, value,
+    sender) the builders mint, which is gone once ws4 has hashed it; it is exercised on the synthetic fixture by
+    ``test_key_controls.py`` and recorded as not applied.
+    """
+    import key_controls  # noqa: PLC0415  (lazy: loads shared.causal_keys; shares the ws8 module name with this file)
+
+    parsed = [e for e in result.events if e.parsed]
+    all_items = _build_chain_alerts(parsed)
+    attack_steps = set(oracle.get("expected_sequence") or [])
+    items = [i for i in all_items if i["step"] in attack_steps] if attack_steps else all_items
+    truth = list(oracle.get("causal_links") or [])
+    cov = causal_links.grade_storyline(name, [], [], items)["coverage"]
+    base: dict = {"storyline": name, "n_attack_alerts": len(items), "coverage": cov}
+    if not truth:
+        return {**base, "status": "no_keys"}
+    alerts = [i["alert"] for i in all_items]
+    case = {"name": name, "alerts": alerts, "items": items, "truth": truth}
+    ctl = key_controls.run_controls(case, seed)
+    rows = []
+    for s in sweep:
+        if s == seed:
+            g = ctl["key_shuffle"]
+        else:
+            sa, _ = key_controls.key_shuffle(alerts, s)
+            g = causal_links.grade_storyline(name, key_controls.run_correlation(sa), truth,
+                                             key_controls._items_with_keys(items, sa))
+        rows.append({"seed": s, "matched": g["matched"], "n_predicted": g["n_predicted"],
+                     "n_gradable": g["n_gradable"]})
+    return {
+        **base, "status": "graded", "n_truth_links": len(truth),
+        "baseline": ctl["baseline"],
+        "key_shuffle": ctl["key_shuffle"], "key_shuffle_info": ctl["key_shuffle_info"],
+        "key_shuffle_sweep": rows,
+        "key_drop": {"verdict": ctl["key_drop_verdict"], "info": ctl["key_drop_info"]},
+        "key_collide": {k: {"applied": v["applied"], "ok": (v["verdict"]["ok"] if v["applied"] else None)}
+                        for k, v in sorted(ctl["key_collide"].items())},
+        "key_forge": {"applied": False,
+                      "reason": "needs raw key material (scope, value, sender) that ws4 hashes away; "
+                                "exercised on the synthetic fixture by eval/twin/test_key_controls.py"},
+    }
+
+
+def causal_links_pooled(per_story: dict) -> dict:
+    """ADR-012 pooled gate over every graded storyline (``grade_causal_links`` results keyed by storyline).
+
+    ``gate`` is ``causal_links.gate`` unchanged: ``insufficient_n`` / ``pass`` / ``fail`` at the ADR's thresholds
+    with ``key_shuffle`` graded at ``CAUSAL_SHUFFLE_SEED``. Around it, never inside it: the pooled coverage over
+    ALL storylines (``no_keys`` ones included), the pooled ``key_drop`` / ``key_collide`` control verdicts, and the
+    informational seed sweep of ``key_shuffle`` (is the collapse a property of the linker or of one lucky seed?).
+    """
+    graded = {n: v for n, v in sorted(per_story.items()) if v.get("status") == "graded"}
+    no_keys = sorted(n for n, v in per_story.items() if v.get("status") == "no_keys")
+    gate = causal_links.gate([v["baseline"] for v in graded.values()],
+                             [v["key_shuffle"] for v in graded.values()])
+    drop_ok = all(v["key_drop"]["verdict"]["ok"] for v in graded.values())
+    collide = [c for v in graded.values() for c in v["key_collide"].values() if c["applied"]]
+    collide_ok = all(c["ok"] for c in collide)
+
+    def _r(k: int, n: int) -> Optional[float]:
+        return round(k / n, 4) if n else None
+
+    per_seed = []
+    for s in sorted({r["seed"] for v in graded.values() for r in v["key_shuffle_sweep"]}):
+        rs = [r for v in graded.values() for r in v["key_shuffle_sweep"] if r["seed"] == s]
+        m, p, g = (sum(r[k] for r in rs) for k in ("matched", "n_predicted", "n_gradable"))
+        shuf = {"precision": {"value": _r(m, p)}, "recall": {"value": _r(m, g)}, "n_predicted": p}
+        ok = bool(graded) and causal_links.shuffle_collapsed(gate["pooled"], shuf)["ok"]
+        per_seed.append({"seed": s, "precision": shuf["precision"]["value"], "recall": shuf["recall"]["value"],
+                         "collapsed": ok})
+    n_keyed = sum(v["coverage"]["k"] for v in per_story.values())
+    n_alerts = sum(v["coverage"]["n"] for v in per_story.values())
+    return {
+        "basis": "harness-measured (SYNTHETIC, builder-authored telemetry; no real Sysmon / Zeek / Suricata capture)",
+        "gate": gate,
+        "graded_storylines": sorted(graded),
+        "no_keys_storylines": no_keys,
+        "coverage_all_storylines": {"keyed_attack_alerts": n_keyed, "attack_alerts": n_alerts,
+                                    "value": _r(n_keyed, n_alerts)},
+        "controls": {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide),
+                     "key_forge": "not applied to the real storylines (see grade_causal_links)"},
+        "key_shuffle_sweep": {
+            "gate_seed": CAUSAL_SHUFFLE_SEED, "informational": True, "per_seed": per_seed,
+            "collapsed": sum(1 for r in per_seed if r["collapsed"]), "of": len(per_seed),
+            "worst_precision": max((r["precision"] or 0.0 for r in per_seed), default=None),
+            "worst_recall": max((r["recall"] or 0.0 for r in per_seed), default=None),
+        },
+    }
+
+
 def run(seed: int = 7) -> dict:
     """Run the full twin and return the complete metric dict (the report)."""
     started = time.time()
@@ -1647,6 +1768,11 @@ def run(seed: int = 7) -> dict:
             # order) and parser_time_agreement (WS-2 time normalisation). Co-reported:
             # reporting_policy.mode == "co_reported" (headline switch is owner-gated).
             "causal_order_details": grade["causal_order"],
+            # ADR-012 W3b: key-evidence grading for THIS chain. The AI-to-OT oracle declares no causal_links
+            # (its logs carry no builder-minted keys), so this is the honest ``no_keys`` row with the chain's
+            # own alert coverage; the POOLED gate over every keyed storyline is
+            # eval/adversarial/scenario_matrix.py -> ``causal_links`` (causal_links_pooled).
+            "causal_links": grade_causal_links("ai_to_ot", chain, oracle),
             "chain_graph_edges": [
                 {"from": e["from"], "to": e["to"], "kind": e["kind"],
                  "event_id": e["event_id"], "ts_ms": e["ts_ms"]}

@@ -43,6 +43,16 @@ METRIC CONTROLS (2026-10-02) -- a SEPARATE section, never pooled
     catalogue because failing it said nothing about the product). Its self-check
     fails the lane when the control cannot say yes or cannot say no.
 
+CAUSAL LINKS (ADR-012 W3b) -- ANOTHER SEPARATE section, never pooled into a pass rate
+    ``causal_links`` runs every storyline whose oracle declares ``causal_links`` through the real WS-2 -> WS-4 ->
+    WS-8 path, grades the emitted ``incident.graph.links[]`` (``causal_links.py``), re-runs the ADR-012 key
+    controls (``key_controls.py``) and pools the per-storyline results through the ADR gate
+    (``causal_links.gate``: >= 40 gradable links, >= 4 storylines, >= 2 bases with >= 15 each, <= 40 % per
+    storyline, ``key_shuffle`` must collapse precision AND recall). Verdict: ``insufficient_n`` / ``pass`` /
+    ``fail``. A ``fail`` or a failing ``key_drop`` / ``key_collide`` control blocks the lane; ``insufficient_n``
+    does not (it is the honest "no claim"), but the ratchet's ``causal/gate_pass`` atom pins it. All of this is
+    SYNTHETIC, builder-authored telemetry.
+
 STDLIB ONLY. Deterministic: no wall clock, no network, no sampling.
 """
 from __future__ import annotations
@@ -362,8 +372,40 @@ def run_metric_controls(seed: int = 7, scenarios: list | None = None) -> dict:
     }
 
 
+def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
+    """ADR-012 W3b: the POOLED key-evidence (causal link) measurement over every registered storyline.
+
+    Each storyline runs through the real WS-2 parsers, the real WS-4 detector and a real WS-8 Correlator; the
+    emitted ``incident.graph.links[]`` are graded against the oracle's ``causal_links`` and the ADR-012 controls
+    re-run (``report.grade_causal_links``). The per-storyline results are pooled and put through
+    ``causal_links.gate`` (``report.causal_links_pooled``): ``insufficient_n`` / ``pass`` / ``fail`` at the
+    ADR-012 thresholds, never re-tuned here. A SEPARATE section like ``metric_controls``: kept OUT of
+    ``run_all``, never counted in a mutation pass rate. All telemetry is synthetic and builder-authored."""
+    import report  # noqa: PLC0415  (imports the harness; keep it off module import)
+    sdefs = [reg.get(n) for n in scenarios] if scenarios else list(reg.ALL)
+    per = {s.name: report.grade_causal_links(s.name, reg.run(s, seed), reg.load_oracle(s)) for s in sdefs}
+    return {
+        "note": "pooled ADR-012 key-evidence gate; synthetic builder-authored telemetry; NOT a mutation "
+                "pass rate and never folded into mutation_robustness",
+        "seed": seed,
+        "shuffle_seed": report.CAUSAL_SHUFFLE_SEED,
+        "scenarios": per,
+        "pooled": report.causal_links_pooled(per),
+    }
+
+
 def _selfcheck(result: dict) -> bool:
     ok = True
+    if "causal_links" in result:
+        pooled = result["causal_links"]["pooled"]
+        gate = pooled["gate"]
+        if gate["verdict"] == "fail":
+            print(f"[FAIL] causal_links gate verdict is fail: {gate['failures']}")
+            ok = False
+        for ctl, name in (("key_drop_ok", "key_drop"), ("key_collide_ok", "key_collide")):
+            if not pooled["controls"][ctl]:
+                print(f"[FAIL] causal_links control {name} did not hold on a real storyline")
+                ok = False
     if "metric_controls" in result:
         import order_controls  # noqa: PLC0415
         for name, ctl in result["metric_controls"]["scenarios"].items():
@@ -487,6 +529,32 @@ def main(argv: list | None = None) -> int:
               f"{r['identity']['chain_fidelity']} -> {r['mirror']['chain_fidelity']}, FCR "
               f"{r['identity']['false_correlation_rate']} -> {r['mirror']['false_correlation_rate']} "
               f"(legacy join metrics equal under mirror: {ctl['legacy_equal_under_mirror']})")
+
+    result["causal_links"] = run_causal_links(args.seed, args.scenario)
+    cl_pooled = result["causal_links"]["pooled"]
+    cl_gate = cl_pooled["gate"]
+    cl_p = cl_gate["pooled"]
+    print("\ncausal_links (ADR-012 pooled key-evidence gate; SYNTHETIC builder-authored telemetry; "
+          "not a mutation pass rate, never pooled above):")
+    for name, v in result["causal_links"]["scenarios"].items():
+        if v["status"] == "graded":
+            b = v["baseline"]
+            print(f"  [{name}] gradable={b['n_gradable']} predicted={b['n_predicted']} matched={b['matched']} "
+                  f"precision={b['precision']['value']} recall={b['recall']['value']} "
+                  f"direction={b['direction_accuracy']['value']}")
+        else:
+            print(f"  [{name}] no_keys (coverage {v['coverage']['k']}/{v['coverage']['n']}; "
+                  "excluded from the link denominators)")
+    print(f"  POOLED gradable={cl_p['n_gradable']} per_basis="
+          f"{ {b: x['gradable'] for b, x in sorted(cl_p['per_basis'].items())} } "
+          f"max_storyline_share={cl_gate['max_storyline_share']} precision={cl_p['precision']['value']} "
+          f"recall={cl_p['recall']['value']} direction={cl_p['direction_accuracy']['value']}")
+    ks = cl_gate["key_shuffle"]
+    print(f"  VERDICT {cl_gate['verdict']} (reasons {cl_gate['reasons']}, failures {cl_gate['failures']}); "
+          f"key_shuffle@{result['causal_links']['shuffle_seed']}: "
+          f"{ {m: (x['shuffled'], x['ok']) for m, x in ks['metrics'].items()} if ks else None}; "
+          f"seed sweep (informational): collapsed {cl_pooled['key_shuffle_sweep']['collapsed']}/"
+          f"{cl_pooled['key_shuffle_sweep']['of']}")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:

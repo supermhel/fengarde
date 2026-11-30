@@ -604,3 +604,14 @@ a boot-epoch source exists; (6) the branch was rebased onto ADR-011's current
 tip by merge (see git history). Not fixed because outside a docs change: the
 code and contract work itself, and every measurement still marked
 **[UNVERIFIED]**.
+
+**Measured 2026-11-26 (W3b, branch `wp/w3b-causal-gate`, stacked on PR #205).** The section 3 gate is now wired into
+`eval/twin/report.py`, `eval/adversarial/scenario_matrix.py` (section `causal_links`), the ratchet (`causal/...` atoms)
+and `eval/SCORECARD.md`; thresholds are unchanged (40 gradable links, 4 storylines, 2 bases with 15 each, 40 % per
+storyline, `key_shuffle` to <= 0.25 x baseline). Pooled over the 9 storylines whose oracle declares `causal_links`
+(seed 7, real parsers, real ws4, real ws8): 61 gradable links (40 `process_tree`, 21 `network_flow`), largest storyline
+share 0.131, precision, recall and direction accuracy 61/61, `key_shuffle` precision 0.125 and recall 0.098, verdict
+`pass`. **All telemetry is synthetic and builder-authored**; no real Sysmon, Zeek or Suricata capture exists, and sender
+scope is asserted by the record, so the allowed wording stays "key-linked", not "causal". Two honest limits: the
+shuffle collapse has a chance component (19 of 20 seeds collapse; seed 1 leaves precision 0.275), and `key_forge` is
+not run on the real storylines (ws4 hashes the raw key material away).

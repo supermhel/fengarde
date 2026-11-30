@@ -63,6 +63,45 @@ def atoms_from_scenario_result(result: dict) -> dict[str, Any]:
     return out
 
 
+def atoms_from_causal_links(section: dict) -> dict[str, Any]:
+    """ADR-012 W3b: the pooled key-evidence gate (``scenario_matrix.latest.json["causal_links"]``).
+
+    Every atom is a measured number or a boolean; the verdict string itself is NOT an atom (``gate_pass`` is
+    True only for ``pass``, so ``insufficient_n`` and ``fail`` both read as False and a drop from a pass is a
+    ranked regression). Directions live in ``ratchet.DIRECTION_RULES`` (``causal/...``)."""
+    out: dict[str, Any] = {}
+    pooled = section.get("pooled") or {}
+    gate = pooled.get("gate") or {}
+    p = gate.get("pooled") or {}
+    out["causal/gate_pass"] = gate.get("verdict") == "pass"
+    out["causal/gradable"] = p.get("n_gradable")
+    out["causal/storylines_contributing"] = sum(1 for c in (p.get("per_storyline_gradable") or {}).values() if c > 0)
+    out["causal/max_storyline_share"] = gate.get("max_storyline_share")
+    for field in ("precision", "recall", "direction_accuracy"):
+        out[f"causal/{field}"] = (p.get(field) or {}).get("value")
+    for basis, v in sorted((p.get("per_basis") or {}).items()):
+        out[f"causal/basis/{basis}/gradable"] = v.get("gradable")
+    shuf = ((gate.get("key_shuffle") or {}).get("metrics") or {})
+    for field in ("precision", "recall"):
+        if field in shuf:
+            out[f"causal/key_shuffle/{field}"] = shuf[field].get("shuffled")
+    sweep = pooled.get("key_shuffle_sweep") or {}
+    out["causal/key_shuffle_sweep/collapsed_n"] = sweep.get("collapsed")
+    out["causal/key_shuffle_sweep/worst_precision"] = sweep.get("worst_precision")
+    out["causal/key_shuffle_sweep/worst_recall"] = sweep.get("worst_recall")
+    controls = pooled.get("controls") or {}
+    out["causal/controls/key_drop_ok"] = bool(controls.get("key_drop_ok"))
+    out["causal/controls/key_collide_ok"] = bool(controls.get("key_collide_ok"))
+    for name, v in sorted((section.get("scenarios") or {}).items()):
+        if v.get("status") != "graded":
+            continue
+        b = v["baseline"]
+        out[f"causal/scn/{name}/gradable"] = b["n_gradable"]
+        out[f"causal/scn/{name}/precision"] = b["precision"]["value"]
+        out[f"causal/scn/{name}/recall"] = b["recall"]["value"]
+    return out
+
+
 def atoms_from_layer_a(matrix: dict) -> dict[str, Any]:
     out: dict[str, Any] = {}
     base = matrix.get("baseline") or {}
@@ -294,6 +333,10 @@ def measure_artifacts() -> tuple[dict[str, Any], list[str], dict[str, Any]]:
         scenario_data = data["scenario_matrix"]
         atoms.update({k: v for name, result in (scenario_data.get("scenarios") or {}).items()
                       for k, v in atoms_from_scenario_result(result).items()})
+        if "causal_links" not in scenario_data:
+            errors.append("scenario_matrix artifact has no causal_links section (re-run its lane)")
+        else:
+            atoms.update(atoms_from_causal_links(scenario_data["causal_links"]))
         try:
             oracles = _scenario_oracles()
             catalogue = _rule_catalogue()
