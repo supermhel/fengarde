@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-11-30, ADR-012 pooled gate at scope trust `observed`, W3c, eval only; stacked on PR #213)
+
+- `report.grade_causal_links(..., scope="observed")` rebuilds the alerts with `FENGARDE_WS1_DIRECT=1` (ws4 puts `siem.sender.ip` into the key hash and labels the keys `observed`; the twin builders already ship every host under its own stable `meta.shipper_ip`, which ws2 copies to `siem.sender.ip`, so no `services/` file changed). The SAME `causal_links.gate`, seed 7 and thresholds run beside the unchanged `asserted` pass, stored under `scenario_matrix` `causal_links.observed`. `scope_trust` is verified on the keys of the graded alerts and on the links ws8 emitted, not read off the env.
+- `key_forge` now runs on the real storylines at observed scope (raw key material from ws4's own `causal_alert._candidates`; a second sender replays a genuine event's scope and value, plus the delimiter-collision pair). Scope negatives: flag unset, flag set but no `siem.sender`, and a one-shipper-ip proxy with the flag unset must never read `observed`; the proxy with the flag set WRONGLY is recorded, not graded.
+- Ratchet `causal/observed/...` atoms, 11 scorecard rows, 2 new controls, test checks in `test_causal_gate_wiring.py`.
+- **Measured (seed 7, SYNTHETIC builder-authored telemetry; `observed` here means the pipeline was configured with ws1 directly reachable, not that any real deployment is):** observed pass = 61 gradable links (40 `process_tree` + 21 `network_flow`) over 9 keyed storylines, precision, recall and direction 61/61, `key_shuffle` precision 0.125 and recall 0.098, verdict `pass`; 171 of 171 graded keys and 61 of 61 emitted links carry trust `observed`; `key_forge` produced zero forged-to-genuine links on all 9 storylines. Limits: the shuffle seed sweep is the same as asserted (19 of 20); a forger behind the SAME proxy ip joins genuine events and is labelled `observed` if the operator wrongly set the flag behind the proxy (with the flag unset it is labelled `asserted`).
+
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)
 
 - `eval/twin/report.py` gains `grade_causal_links` (one storyline: real parsers, real ws4 alerts, real ws8 `Correlator`, `causal_links.grade_storyline` plus the `key_shuffle` / `key_drop` / `key_collide` controls and an informational seed sweep) and `causal_links_pooled` (the unchanged `causal_links.gate` plus pooled coverage and control verdicts). `report.py`'s own AI-to-OT row is the honest `no_keys` with its alert coverage.
