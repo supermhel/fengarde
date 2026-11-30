@@ -126,6 +126,34 @@ def _causal_section(verdict: str = "pass", gradable: int = 61, precision: float 
             "controls": {"key_drop_ok": True, "key_collide_ok": True}}}
 
 
+def test_causal_observed_atoms() -> None:
+    """ADR-012 W3c: the ``observed``-scope pass is ratcheted under ``causal/observed/`` next to the asserted one."""
+    sec = _causal_section()
+    sec["pooled"]["trust"] = {"scope_verified": True}
+    obs = _causal_section()
+    obs["pooled"]["trust"] = {"scope_verified": True}
+    obs["pooled"]["controls"]["key_forge_ok"] = True
+    sec["observed"] = {**obs, "negative_controls": {"ok": True}}
+    atoms = ratchet_measure.atoms_from_causal_links(sec)
+    _check("observed atoms sit beside, not instead of, the asserted ones",
+           atoms["causal/gate_pass"] is True and atoms["causal/observed/gate_pass"] is True
+           and atoms["causal/observed/gradable"] == 61 and atoms["causal/observed/scn/s_keyed/gradable"] == 61)
+    _check("observed-only atoms: key_forge_ok, negatives_ok and scope_verified exist at observed scope",
+           atoms["causal/observed/controls/key_forge_ok"] is True and atoms["causal/observed/negatives_ok"] is True
+           and atoms["causal/observed/scope_verified"] is True and "causal/controls/key_forge_ok" not in atoms)
+    _check("every observed atom has an explicit direction", not ratchet.unmatched_direction_atoms(atoms),
+           str(ratchet.unmatched_direction_atoms(atoms)))
+    bad = copy.deepcopy(sec)
+    bad["observed"]["pooled"]["trust"]["scope_verified"] = False
+    bad["observed"]["pooled"]["controls"]["key_forge_ok"] = False
+    bad["observed"]["negative_controls"]["ok"] = False
+    out = ratchet.compare(atoms, ratchet_measure.atoms_from_causal_links(bad), {"waivers": []}, today="2026-11-30")
+    ids = {f.atom for f in out.failures if f.kind == "REGRESSED"}
+    _check("an observed scope that stops being verified, a failing key_forge and failing negatives are regressions",
+           {"causal/observed/scope_verified", "causal/observed/controls/key_forge_ok",
+            "causal/observed/negatives_ok"} <= ids, str(sorted(ids)))
+
+
 def test_causal_links_atoms() -> None:
     """ADR-012 W3b: the pooled causal-link gate is ratcheted (directions explicit, regressions named)."""
     atoms = ratchet_measure.atoms_from_causal_links(_causal_section())
@@ -315,7 +343,7 @@ def main() -> int:
     tests = [
         test_atom_direction_and_masking, test_null_and_improvement, test_waiver_validation,
         test_fingerprint_is_stable_and_sensitive, test_direction_table_completeness,
-        test_causal_links_atoms, test_technique_mapping_controls, test_trend_is_advisory,
+        test_causal_links_atoms, test_causal_observed_atoms, test_technique_mapping_controls, test_trend_is_advisory,
         test_guard_controls, test_refresh_lower_accepts_a_reviewed_regression,
         test_weakened_rule_mutation_proof,
     ]

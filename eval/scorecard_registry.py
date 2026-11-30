@@ -101,6 +101,17 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_key_shuffle_recall": "causal/key_shuffle/recall",
     "causal_key_shuffle_sweep": "causal/key_shuffle_sweep/",
     "causal_controls_hold": "causal/controls/",
+    "causal_observed_gate": "causal/observed/gate_pass",
+    "causal_observed_gradable": "causal/observed/gradable",
+    "causal_observed_by_basis": "causal/observed/basis/",
+    "causal_observed_precision": "causal/observed/precision",
+    "causal_observed_recall": "causal/observed/recall",
+    "causal_observed_direction_accuracy": "causal/observed/direction_accuracy",
+    "causal_observed_key_shuffle_precision": "causal/observed/key_shuffle/precision",
+    "causal_observed_key_shuffle_recall": "causal/observed/key_shuffle/recall",
+    "causal_observed_trust": "causal/observed/scope_verified",
+    "causal_observed_key_forge": "causal/observed/controls/key_forge_ok",
+    "causal_observed_negatives": "causal/observed/negatives_ok",
 }
 
 #: The card itself.
@@ -450,6 +461,14 @@ CONTROLS: dict[str, ControlRef] = {
         "(d) NEGATIVE: a canonicaliser that keeps",
         "a weak key value (bare PID, 0x0, 0) is dropped by the real canonicaliser, and one that "
         "kept it would link the pair"),
+    "key_forge": ControlRef(
+        "eval/twin/test_key_controls.py",
+        "(e) NEGATIVE: a key hash that leaves the sender out lets the forger link (verdict FAILS)",
+        "key_forge can say no: a hash without the sender lets a replaying second sender link to a genuine event"),
+    "scope_negatives": ControlRef(
+        "eval/twin/test_causal_gate_wiring.py",
+        "(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
+        "scope never upgrades to observed without FENGARDE_WS1_DIRECT AND a sender, nor behind a shared proxy ip"),
     "layer_a_coverage": ControlRef(
         "eval/adversarial/test_layer_a.py",
         "def _test_coverage",
@@ -575,10 +594,12 @@ def _corpus(d: dict, field: str) -> Any:
     return d.get(field)
 
 
-def _cl(d: dict, field: str) -> Any:
+def _cl(d: dict, field: str, observed: bool = False) -> Any:
     """scenario_matrix.causal_links.pooled -- the ADR-012 pooled key-evidence gate (a global, NOT per-storyline,
-    section: it is the pool over every storyline whose oracle declares ``causal_links``)."""
-    pooled = d["causal_links"]["pooled"]
+    section: it is the pool over every storyline whose oracle declares ``causal_links``). ``observed`` reads the
+    SAME gate at scope trust ``observed`` (``causal_links.observed``, W3c); the default is ``asserted``."""
+    section = d["causal_links"]["observed"] if observed else d["causal_links"]
+    pooled = section["pooled"]
     gate = pooled["gate"]
     p = gate["pooled"]
     if field == "verdict":
@@ -602,6 +623,17 @@ def _cl(d: dict, field: str) -> Any:
     if field == "controls":
         c = pooled["controls"]
         return bool(c["key_drop_ok"] and c["key_collide_ok"])
+    if field == "forge":
+        c = pooled["controls"]
+        return f"{c['key_forge_applied']} storylines, ok={bool(c['key_forge_ok'])}"
+    if field == "trust":
+        t = pooled["trust"]
+        out = {f"keys_{k}": v for k, v in t["keys"].items()}
+        out.update({f"links_{k}": v for k, v in t["links"].items()})
+        out["scope_verified"] = t["scope_verified"]
+        return out
+    if field == "negatives":
+        return bool(section["negative_controls"]["ok"])
     raise KeyError(field)
 
 
@@ -1026,8 +1058,9 @@ METRICS: tuple[MetricSpec, ...] = (
             ">= 2 bases with >= 15 each, <= 40 % per storyline, key_shuffle collapsing precision AND recall at "
             "the pre-registered seed 7). Graded on SYNTHETIC, builder-authored keyed telemetry (no real Sysmon, "
             "Zeek or Suricata capture) in which the builder mints the keys AND the truth, so a pass is a "
-            "statement about the linker on that telemetry, not about real logs. Sender scope is asserted by the "
-            "log record in this harness, which ADR-012 s.3 caps at 'key-linked'."),
+            "statement about the linker on that telemetry, not about real logs. This row is the default "
+            "configuration, scope asserted by the log record, which ADR-012 s.3 caps at 'key-linked'; the "
+            "OBSERVED rows are the same gate with the sender in the hash."),
     ),
     MetricSpec(
         key="causal_links_gradable",
@@ -1163,9 +1196,130 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "controls"),
         control_key="key_collide",
         blind_spot=(
-            "key_forge (a second sender replaying scope and value, and the delimiter-collision pair) is NOT "
-            "run on the real storylines: ws4 hashes the raw key material away. It runs on the synthetic "
-            "fixture in eval/twin/test_key_controls.py only."),
+            "key_forge needs the sender in the hash, so it is NOT run at this asserted scope (it runs on the "
+            "synthetic fixture in eval/twin/test_key_controls.py and, on the real storylines, in the OBSERVED "
+            "rows)."),
+    ),
+    MetricSpec(
+        key="causal_observed_gate",
+        label="causal_links OBSERVED gate verdict (ADR-012, pooled)",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "verdict", observed=True),
+        control_key="causal_gate",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Same causal_links.gate, seed 7 and thresholds as the asserted row. scope_trust is verified on the keys and the emitted links (see the trust row), not read off the env.'),
+    ),
+    MetricSpec(
+        key="causal_observed_gradable",
+        label="causal_links OBSERVED gradable truth links (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "gradable", observed=True),
+        control_key="causal_gate",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Same truth links as the asserted pass; the sender in the hash must not cost a link.'),
+    ),
+    MetricSpec(
+        key="causal_observed_by_basis",
+        label="causal_links OBSERVED gradable by basis (pooled)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "by_basis", observed=True),
+        control_key="causal_gate",
+        blind_spot=(
+            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. ADR-012 s.3 allows 'causal' per basis only with >= 15 gradable links in that basis."),
+    ),
+    MetricSpec(
+        key="causal_observed_precision",
+        label="causal_links OBSERVED precision (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "precision", observed=True),
+        control_key="causal_precision",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+    ),
+    MetricSpec(
+        key="causal_observed_recall",
+        label="causal_links OBSERVED recall (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "recall", observed=True),
+        control_key="causal_recall",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+    ),
+    MetricSpec(
+        key="causal_observed_direction_accuracy",
+        label="causal_links OBSERVED direction accuracy (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "direction_accuracy", observed=True),
+        control_key="causal_direction",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Only process_tree links carry a direction.'),
+    ),
+    MetricSpec(
+        key="causal_observed_key_shuffle_precision",
+        label="causal key_shuffle OBSERVED precision (pooled, seed 7)",
+        direction="lower_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "shuffle_precision", observed=True),
+        control_key="key_shuffle",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Must fall to <= 0.25 x baseline; the seed sweep is informational only.'),
+    ),
+    MetricSpec(
+        key="causal_observed_key_shuffle_recall",
+        label="causal key_shuffle OBSERVED recall (pooled, seed 7)",
+        direction="lower_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "shuffle_recall", observed=True),
+        control_key="key_shuffle",
+        blind_spot=(
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+    ),
+    MetricSpec(
+        key="causal_observed_trust",
+        label="causal OBSERVED trust actually carried by the graded keys and emitted links",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "trust", observed=True),
+        control_key="scope_negatives",
+        blind_spot=(
+            "Counts read off the alerts' causal_keys.scope_trust and the links ws8 emitted (link trust = the weaker endpoint). scope_verified is true only when EVERY graded key and link carries exactly this scope."),
+    ),
+    MetricSpec(
+        key="causal_observed_key_forge",
+        label="causal key_forge OBSERVED on the real storylines",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "forge", observed=True),
+        control_key="key_forge",
+        blind_spot=(
+            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair: zero links to genuine events. A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
+    ),
+    MetricSpec(
+        key="causal_observed_negatives",
+        label="causal OBSERVED scope negatives hold on every keyed storyline",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "negatives", observed=True),
+        control_key="scope_negatives",
+        blind_spot=(
+            'Flag unset, flag set but no siem.sender, and a one-shipper-ip proxy with the flag unset must NEVER read observed. The proxy with the flag set WRONGLY (operator error) is recorded in the artifact, NOT graded: ws4 then labels keys observed although one proxy ip vouches for no host, and a forger behind the same proxy ip joins genuine events.'),
     ),
 )
 
@@ -1493,9 +1647,11 @@ LIMITS: tuple[LimitSpec, ...] = (
         "The pooled ADR-012 causal-link numbers are graded on SYNTHETIC, builder-authored telemetry: "
         "the storyline builder mints the Sysmon GUIDs and flow ids AND derives the truth links from "
         "them, and no real Sysmon, Zeek or Suricata capture exists in the repository. They show the "
-        "linker follows keys; they do not show real logs carry usable keys. Sender scope is asserted by "
-        "the record, so ADR-012 s.3 caps every wording at 'key-linked'; key_forge runs on the synthetic "
-        "fixture only.",
+        "linker follows keys; they do not show real logs carry usable keys. At the default configuration "
+        "(FENGARDE_WS1_DIRECT unset) sender scope is asserted by the record, which ADR-012 s.3 caps at "
+        "'key-linked'. The OBSERVED rows rerun the same data with the pipeline CONFIGURED ws1-direct and one "
+        "stable shipper ip per host: that is a configuration of the harness, not evidence that any real "
+        "deployment is directly reachable, and key_forge is run only there.",
         static=True),
 )
 

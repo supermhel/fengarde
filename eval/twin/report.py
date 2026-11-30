@@ -108,6 +108,9 @@ fabricated one:
                                        eval/adversarial/scenario_matrix.py
                                        (``grade_causal_links`` / ``causal_links_pooled``
                                        here). SYNTHETIC, builder-authored telemetry.
+                                       W3c: the same grade runs at scope trust ``observed``
+                                       (``FENGARDE_WS1_DIRECT=1``) with ``key_forge`` and the
+                                       scope negatives (``scope_negative_controls``).
   * incident_reconstruction_time_ms = NOW REAL (WP-3.5-A, 2026-09-03): the
                                        assembly wall-clock (median of N
                                        samples) of building the REAL WS-3
@@ -1518,7 +1521,7 @@ def _baseline_delta(metrics: dict, path: Path = BASELINE_PATH) -> Optional[dict]
 
 
 # ---------------------------------------------------------------------------
-# ADR-012 W3b: key-evidence (causal link) grading and the pooled gate
+# ADR-012 W3b/W3c: key-evidence (causal link) grading and the pooled gate, at two scope trusts
 # ---------------------------------------------------------------------------
 #: The ``key_shuffle`` seed the gate is graded at. Pre-registered = the repo-wide twin seed 7 (the seed every
 #: other lane and test uses); it is NOT chosen after looking at results. ``CAUSAL_SHUFFLE_SWEEP`` re-runs the same
@@ -1526,9 +1529,88 @@ def _baseline_delta(metrics: dict, path: Path = BASELINE_PATH) -> Optional[dict]
 CAUSAL_SHUFFLE_SEED = 7
 CAUSAL_SHUFFLE_SWEEP = tuple(range(20))
 
+#: The two scope trusts the gate is run at (ADR-012 s.1 "Scope trust"). ``asserted`` = ws4 as shipped by default
+#: (``FENGARDE_WS1_DIRECT`` unset: the sender is NOT in the key hash, the scope is whatever the record says).
+#: ``observed`` = the operator declared ws1 directly reachable (``FENGARDE_WS1_DIRECT=1``) AND the event carries
+#: ``siem.sender.ip``: the sender goes into the hash and the key is ``observed``. In this harness ``observed``
+#: therefore means "the pipeline was configured with ws1 directly reachable", NOT that any real deployment has
+#: been shown to be.
+CAUSAL_SCOPES = ("asserted", "observed")
+#: One shipper ip for every host: the proxy / NAT topology ws4's ``FENGARDE_WS1_DIRECT`` documents as NOT observed.
+PROXY_SHIPPER_IP = "198.51.100.1"
+_WS1_DIRECT_ENV = "FENGARDE_WS1_DIRECT"
+
+
+class _ws1_direct:
+    """Context manager: set (``on``) or clear (``not on``) ``FENGARDE_WS1_DIRECT`` and restore the old value.
+    ws4 reads the variable on every call (``causal_alert.ws1_direct``), so no module reload is needed."""
+
+    def __init__(self, on: bool):
+        self.on = on
+        self.old: Optional[str] = None
+
+    def __enter__(self):
+        import os  # noqa: PLC0415
+        self.old = os.environ.get(_WS1_DIRECT_ENV)
+        if self.on:
+            os.environ[_WS1_DIRECT_ENV] = "1"
+        else:
+            os.environ.pop(_WS1_DIRECT_ENV, None)
+        return self
+
+    def __exit__(self, *exc):
+        import os  # noqa: PLC0415
+        if self.old is None:
+            os.environ.pop(_WS1_DIRECT_ENV, None)
+        else:
+            os.environ[_WS1_DIRECT_ENV] = self.old
+        return False
+
+
+def _trust_census(alerts: list, links: list) -> dict:
+    """What scope trust the keys on the alerts and the emitted links actually carry (never inferred from the env)."""
+    keys: dict = {}
+    for a in alerts:
+        for k in a.get("causal_keys") or []:
+            if isinstance(k, dict):
+                t = str(k.get("scope_trust"))
+                keys[t] = keys.get(t, 0) + 1
+    lk: dict = {}
+    by_basis: dict = {}
+    for link in links:
+        t = str(link.get("trust"))
+        lk[t] = lk.get(t, 0) + 1
+        b = by_basis.setdefault(str(link.get("basis")), {})
+        b[t] = b.get(t, 0) + 1
+    return {"keys": dict(sorted(keys.items())), "links": dict(sorted(lk.items())),
+            "links_by_basis": {b: dict(sorted(v.items())) for b, v in sorted(by_basis.items())}}
+
+
+def _forge_specs(items_all: list) -> dict:
+    """``{event handle: [key spec]}`` for ``key_controls.key_forge``: the raw key material (namespace, role, scope,
+    value, sender) of each alert's TRIGGER event, taken from ws4's own candidate extraction
+    (``causal_alert._candidates``) and the event's ``siem.sender.ip`` under the CURRENT ``FENGARDE_WS1_DIRECT``
+    setting, so a spec reproduces the genuine alert's hash exactly. Only events that carry at least one key."""
+    import importlib  # noqa: PLC0415
+    import key_controls  # noqa: PLC0415
+    ca = importlib.import_module("causal_alert")  # ws4's module, already on sys.path once ws4 `main` is loaded
+    out: dict = {}
+    for it in items_all:
+        ev = it.get("event") or {}
+        sender = ((ev.get("siem") or {}).get("sender") or {}).get("ip")
+        bound = ca.ws1_direct() and isinstance(sender, str) and bool(sender.strip())
+        specs = [{"ns": ns, "role": role, "scope": scope.strip(), "value": raw,
+                  "sender": sender.strip() if bound and isinstance(sender, str) else ""}
+                 for ns, role, raw, scope in ca._candidates(ev) if isinstance(scope, str) and scope.strip()]
+        tenant = (ev.get("siem") or {}).get("tenant") or "default"
+        if key_controls.make_keys(tenant, specs):
+            out[key_controls._handle(it["alert"])] = specs
+    return out
+
 
 def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, *,
-                       seed: int = CAUSAL_SHUFFLE_SEED, sweep: tuple = CAUSAL_SHUFFLE_SWEEP) -> dict:
+                       seed: int = CAUSAL_SHUFFLE_SEED, sweep: tuple = CAUSAL_SHUFFLE_SWEEP,
+                       scope: str = "asserted") -> dict:
     """Grade ONE storyline's ``incident.graph.links[]`` against its oracle's ``causal_links`` (ADR-012 s.3).
 
     The chain's real alerts (real WS-2 parsers -> real WS-4 detector, ``causal_keys`` on the alert) go through a
@@ -1536,24 +1618,34 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
     ``causal_links.grade_storyline`` and the controls re-run on the SAME alerts. DECOY alerts go through ws8 like
     everything else (a real SOC feed is not pre-filtered) and a link that joins one is a false link.
 
+    ``scope`` picks the ws4 configuration the alerts are built under: ``asserted`` (default, unchanged W3b
+    behaviour) or ``observed`` (``FENGARDE_WS1_DIRECT=1``). ``trust_census`` reports the scope trust the keys on
+    the alerts and the links ws8 emitted REALLY carry, so a pass is never labelled ``observed`` because an env var
+    was set.
+
     A storyline whose oracle declares no ``causal_links`` is ``no_keys``: it is excluded from the link
     denominators (never scored as a miss) and its alert coverage is still reported, so a high pooled link score
-    cannot hide a low coverage. ``key_forge`` is NOT run here: it needs the raw key material (scope, value,
-    sender) the builders mint, which is gone once ws4 has hashed it; it is exercised on the synthetic fixture by
-    ``test_key_controls.py`` and recorded as not applied.
+    cannot hide a low coverage. ``key_forge`` runs ONLY at ``observed`` (its premise is that the sender is in the
+    hash): a second sender replays a genuine event's scope and value; the raw key material comes from ws4's own
+    candidate extraction (``_forge_specs``). At ``asserted`` it is recorded as not applied.
     """
     import key_controls  # noqa: PLC0415  (lazy: loads shared.causal_keys; shares the ws8 module name with this file)
 
+    if scope not in CAUSAL_SCOPES:
+        raise ValueError(f"scope must be one of {CAUSAL_SCOPES}, got {scope!r}")
     parsed = [e for e in result.events if e.parsed]
-    all_items = _build_chain_alerts(parsed)
+    with _ws1_direct(scope == "observed"):
+        all_items = _build_chain_alerts(parsed)
+        forge_specs = _forge_specs(all_items) if scope == "observed" else {}
     attack_steps = set(oracle.get("expected_sequence") or [])
     items = [i for i in all_items if i["step"] in attack_steps] if attack_steps else all_items
     truth = list(oracle.get("causal_links") or [])
     cov = causal_links.grade_storyline(name, [], [], items)["coverage"]
-    base: dict = {"storyline": name, "n_attack_alerts": len(items), "coverage": cov}
-    if not truth:
-        return {**base, "status": "no_keys"}
+    base: dict = {"storyline": name, "scope": scope, "n_attack_alerts": len(items), "coverage": cov}
     alerts = [i["alert"] for i in all_items]
+    census = _trust_census(alerts, key_controls.run_correlation(alerts))
+    if not truth:
+        return {**base, "status": "no_keys", "trust_census": census}
     case = {"name": name, "alerts": alerts, "items": items, "truth": truth}
     ctl = key_controls.run_controls(case, seed)
     rows = []
@@ -1566,27 +1658,111 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
                                              key_controls._items_with_keys(items, sa))
         rows.append({"seed": s, "matched": g["matched"], "n_predicted": g["n_predicted"],
                      "n_gradable": g["n_gradable"]})
+    if scope == "observed":
+        f_alerts, f_info = key_controls.key_forge(alerts, forge_specs)
+        forge: dict = {"applied": bool(f_info["applied"]), "forged_events": len(f_info["forged_handles"]),
+                       "forged_sender": f_info["forged_sender"]}
+        if f_info["applied"]:
+            forge["verdict"] = key_controls.check_forge(key_controls.run_correlation(f_alerts), f_info)
+        else:
+            forge["reason"] = "no alert of this storyline carries key material to replay"
+    else:
+        forge = {"applied": False,
+                 "reason": "key_forge needs the sender in the hash (observed scope); at asserted scope it is "
+                           "exercised on the synthetic fixture by eval/twin/test_key_controls.py"}
     return {
         **base, "status": "graded", "n_truth_links": len(truth),
+        "trust_census": census,
         "baseline": ctl["baseline"],
         "key_shuffle": ctl["key_shuffle"], "key_shuffle_info": ctl["key_shuffle_info"],
         "key_shuffle_sweep": rows,
         "key_drop": {"verdict": ctl["key_drop_verdict"], "info": ctl["key_drop_info"]},
         "key_collide": {k: {"applied": v["applied"], "ok": (v["verdict"]["ok"] if v["applied"] else None)}
                         for k, v in sorted(ctl["key_collide"].items())},
-        "key_forge": {"applied": False,
-                      "reason": "needs raw key material (scope, value, sender) that ws4 hashes away; "
-                                "exercised on the synthetic fixture by eval/twin/test_key_controls.py"},
+        "key_forge": forge,
     }
 
 
-def causal_links_pooled(per_story: dict) -> dict:
+def scope_negative_controls(name: str, result: "scenario.ChainResult", oracle: dict,
+                            proxy_result: "scenario.ChainResult") -> dict:
+    """The three ADR-012 scope negatives for ONE keyed storyline, measured on the real pipeline (W3c).
+
+    ``flag_unset``        ``FENGARDE_WS1_DIRECT`` unset: every key and every emitted link stays ``asserted``.
+    ``no_sender``         the flag is SET but the events carry no ``siem.sender``: ws4 must not upgrade them; every
+                          key and every link stays ``asserted`` (and the links still form, at the lower trust).
+    ``proxy_flag_unset``  proxy-like: every host ships through ONE shipper ip (``proxy_result``, same events with
+                          ``meta.shipper_ip`` rewritten) and the operator leaves the flag unset, as ws4 documents
+                          for a proxy/NAT: nothing may read ``observed``.
+    ``proxy_flag_set``    the same proxy topology with the flag set WRONGLY (operator error). NOT a pass
+                          criterion: it is recorded so the limit is on the card. The keys DO read ``observed``
+                          although one proxy ip vouches for no host; ws4 trusts the operator's declaration.
+    """
+    import key_controls  # noqa: PLC0415
+
+    def census_for(res, flag: bool, strip_sender: bool = False, forge_via: Optional[str] = None) -> dict:
+        parsed = [e for e in res.events if e.parsed]
+        if strip_sender:
+            stripped = []
+            for e in parsed:
+                e2 = copy.copy(e)
+                e2.event = copy.deepcopy(e.event or {})
+                (e2.event.get("siem") or {}).pop("sender", None)
+                stripped.append(e2)
+            parsed = stripped
+        with _ws1_direct(flag):
+            items = _build_chain_alerts(parsed)
+            specs = _forge_specs(items) if forge_via is not None else {}
+        alerts = [i["alert"] for i in items]
+        links = key_controls.run_correlation(alerts)
+        c = _trust_census(alerts, links)
+        c["n_links"] = len(links)
+        c["n_keys"] = sum(c["keys"].values())
+        if forge_via is not None:
+            # a forger that reaches ws1 THROUGH the shared proxy: flag set -> its sender is the proxy address; flag
+            # unset -> ws4 ignores the sender for everyone, so the forger carries the same empty sender as the genuine host
+            f_alerts, f_info = key_controls.key_forge(alerts, specs, forged_sender=forge_via)
+            forged = {str(h) for h in f_info["forged_handles"]}
+            cross = [lk for lk in key_controls.run_correlation(f_alerts)
+                     if (str(lk.get("from_event_id")) in forged) != (str(lk.get("to_event_id")) in forged)]
+            t: dict = {}
+            for lk in cross:
+                t[str(lk.get("trust"))] = t.get(str(lk.get("trust")), 0) + 1
+            c["forge_via_proxy"] = {"applied": bool(f_info["applied"]), "forged_vs_genuine_links": len(cross),
+                                    "trust": dict(sorted(t.items()))}
+        return c
+
+    def only_asserted(c: dict) -> bool:
+        return (c["n_keys"] > 0 and set(c["keys"]) == {"asserted"}
+                and c["n_links"] > 0 and set(c["links"]) == {"asserted"})
+
+    def never_observed(c: dict) -> bool:
+        return "observed" not in c["keys"] and "observed" not in c["links"]
+
+    # ws4 fails CLOSED on a sender-less flow event (no flow scope qualifier), so a sensor storyline without
+    # ``siem.sender`` carries no key at all; a Sysmon storyline keeps its host-scoped keys at ``asserted``. Either
+    # way nothing may read ``observed``.
+    out: dict = {"flag_unset": census_for(result, False), "no_sender": census_for(result, True, strip_sender=True),
+           "proxy_flag_unset": census_for(proxy_result, False, forge_via=""),
+           "proxy_flag_set": census_for(proxy_result, True, forge_via=PROXY_SHIPPER_IP)}
+    out["flag_unset"]["ok"] = only_asserted(out["flag_unset"])
+    out["no_sender"]["ok"] = never_observed(out["no_sender"])
+    out["proxy_flag_unset"]["ok"] = (only_asserted(out["proxy_flag_unset"])
+                                     and set(out["proxy_flag_unset"]["forge_via_proxy"]["trust"]) <= {"asserted"})
+    out["proxy_flag_set"]["ok"] = None  # informational (operator error), never a pass criterion
+    out["storyline"] = name
+    out["ok"] = all(out[k]["ok"] for k in ("flag_unset", "no_sender", "proxy_flag_unset"))
+    return out
+
+
+def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
     """ADR-012 pooled gate over every graded storyline (``grade_causal_links`` results keyed by storyline).
 
     ``gate`` is ``causal_links.gate`` unchanged: ``insufficient_n`` / ``pass`` / ``fail`` at the ADR's thresholds
     with ``key_shuffle`` graded at ``CAUSAL_SHUFFLE_SEED``. Around it, never inside it: the pooled coverage over
-    ALL storylines (``no_keys`` ones included), the pooled ``key_drop`` / ``key_collide`` control verdicts, and the
-    informational seed sweep of ``key_shuffle`` (is the collapse a property of the linker or of one lucky seed?).
+    ALL storylines (``no_keys`` ones included), the pooled ``key_drop`` / ``key_collide`` (and, at ``observed``,
+    ``key_forge``) control verdicts, the informational seed sweep of ``key_shuffle`` (is the collapse a property
+    of the linker or of one lucky seed?) and ``scope_verified``: whether the trust the keys on the graded
+    alerts and on the emitted links carry is REALLY the scope the pass was run at (never read off the env).
     """
     graded = {n: v for n, v in sorted(per_story.items()) if v.get("status") == "graded"}
     no_keys = sorted(n for n, v in per_story.items() if v.get("status") == "no_keys")
@@ -1609,15 +1785,31 @@ def causal_links_pooled(per_story: dict) -> dict:
                          "collapsed": ok})
     n_keyed = sum(v["coverage"]["k"] for v in per_story.values())
     n_alerts = sum(v["coverage"]["n"] for v in per_story.values())
+    key_t: dict = {}
+    link_t: dict = {}
+    for v in graded.values():
+        for t, n in v["trust_census"]["keys"].items():
+            key_t[t] = key_t.get(t, 0) + n
+        for t, n in v["trust_census"]["links"].items():
+            link_t[t] = link_t.get(t, 0) + n
+    controls: dict = {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide)}
+    if scope == "observed":
+        forged = [v["key_forge"] for v in graded.values() if v["key_forge"].get("applied")]
+        controls["key_forge_applied"] = len(forged)
+        controls["key_forge_ok"] = bool(forged) and all(f["verdict"]["ok"] for f in forged)
+    else:
+        controls["key_forge"] = "not applied at asserted scope (see grade_causal_links)"
     return {
         "basis": "harness-measured (SYNTHETIC, builder-authored telemetry; no real Sysmon / Zeek / Suricata capture)",
+        "scope": scope,
         "gate": gate,
         "graded_storylines": sorted(graded),
         "no_keys_storylines": no_keys,
         "coverage_all_storylines": {"keyed_attack_alerts": n_keyed, "attack_alerts": n_alerts,
                                     "value": _r(n_keyed, n_alerts)},
-        "controls": {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide),
-                     "key_forge": "not applied to the real storylines (see grade_causal_links)"},
+        "trust": {"keys": dict(sorted(key_t.items())), "links": dict(sorted(link_t.items())),
+                  "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},
+        "controls": controls,
         "key_shuffle_sweep": {
             "gate_seed": CAUSAL_SHUFFLE_SEED, "informational": True, "per_seed": per_seed,
             "collapsed": sum(1 for r in per_seed if r["collapsed"]), "of": len(per_seed),
