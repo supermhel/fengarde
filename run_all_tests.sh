@@ -666,6 +666,9 @@ $PY eval/twin/test_causal_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="; LAST_HEADER="== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="
 $PY eval/twin/test_key_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="; LAST_HEADER="== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="
+$PY eval/twin/test_causal_gate_wiring.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: eval-twin
 
 # == Phase 4 adversarial system-level validation (WP-4-A) ==

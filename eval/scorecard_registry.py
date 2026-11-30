@@ -89,6 +89,18 @@ RATCHET_ATOMS: dict[str, str] = {
     "corpus_cases_matched": "corpus_b/",
     "evasion_rows_searched": "scn/{s}/evasion/",
     "evasion_boundary_agreement": "scn/{s}/evasion/",
+    # ADR-012 W3b: the pooled key-evidence gate (eval/twin/ratchet_measure.py::atoms_from_causal_links).
+    "causal_links_gate": "causal/gate_pass",
+    "causal_links_gradable": "causal/gradable",
+    "causal_links_by_basis": "causal/basis/",
+    "causal_links_precision": "causal/precision",
+    "causal_links_recall": "causal/recall",
+    "causal_links_direction_accuracy": "causal/direction_accuracy",
+    "causal_links_max_storyline_share": "causal/max_storyline_share",
+    "causal_key_shuffle_precision": "causal/key_shuffle/precision",
+    "causal_key_shuffle_recall": "causal/key_shuffle/recall",
+    "causal_key_shuffle_sweep": "causal/key_shuffle_sweep/",
+    "causal_controls_hold": "causal/controls/",
 }
 
 #: The card itself.
@@ -242,7 +254,7 @@ ARTIFACTS: tuple[ArtifactSpec, ...] = (
         producer="python eval/adversarial/scenario_matrix.py --seed 7",
         kind="dict",
         required_keys=("seed", "basis", "scenario_list", "inputs_fingerprint",
-                       "scenarios", "pooled", "metric_controls"),
+                       "scenarios", "pooled", "metric_controls", "causal_links"),
         seed_path="seed",
         basis_path="basis",
         note="Per-storyline mutation lane; the only source of per-storyline baselines.",
@@ -407,6 +419,37 @@ CONTROLS: dict[str, ControlRef] = {
         "eval/adversarial/test_layer_a.py",
         "def _test_sensitivity",
         "the lane moves BOTH ways: evasion red / survivor green"),
+    "causal_gate": ControlRef(
+        "eval/twin/test_causal_links.py",
+        "(c) NEGATIVE: enough n but no key_shuffle result is a FAIL, not a pass",
+        "the pooled causal-link gate says no: thin data stays insufficient_n and a missing "
+        "or non-collapsing key_shuffle is a fail, never a pass"),
+    "causal_precision": ControlRef(
+        "eval/twin/test_causal_links.py",
+        "(a) NEGATIVE: a false link lowers precision to 3/4 and leaves recall at 1.0",
+        "a false key link measurably lowers causal_link_precision"),
+    "causal_recall": ControlRef(
+        "eval/twin/test_causal_links.py",
+        "(a) NEGATIVE: a missed link lowers recall to 2/3 and leaves precision at 1.0",
+        "a missed key link measurably lowers causal_link_recall"),
+    "causal_direction": ControlRef(
+        "eval/twin/test_causal_links.py",
+        "(a) NEGATIVE: a reversed process_tree link is NOT the parent->child truth link",
+        "a reversed parent/child link is not credited as the truth link"),
+    "key_shuffle": ControlRef(
+        "eval/twin/test_key_controls.py",
+        "(b) NEGATIVE: an identity 'shuffle' (keys untouched) is NOT a collapse",
+        "key_shuffle can say no: an identity shuffle is not a collapse, a real shuffle takes "
+        "precision and recall to <= 0.25 x baseline"),
+    "key_drop": ControlRef(
+        "eval/twin/test_key_controls.py",
+        "(c) NEGATIVE: a 'drop' that drops nothing (links and coverage survive) FAILS the check",
+        "key_drop takes links, recall and coverage to zero, and a drop that drops nothing fails"),
+    "key_collide": ControlRef(
+        "eval/twin/test_key_controls.py",
+        "(d) NEGATIVE: a canonicaliser that keeps",
+        "a weak key value (bare PID, 0x0, 0) is dropped by the real canonicaliser, and one that "
+        "kept it would link the pair"),
     "layer_a_coverage": ControlRef(
         "eval/adversarial/test_layer_a.py",
         "def _test_coverage",
@@ -530,6 +573,36 @@ def _corpus(d: dict, field: str) -> Any:
         cases = d["per_case"]
         return f"{sum(1 for c in cases if not c.get('missed'))}/{len(cases)}"
     return d.get(field)
+
+
+def _cl(d: dict, field: str) -> Any:
+    """scenario_matrix.causal_links.pooled -- the ADR-012 pooled key-evidence gate (a global, NOT per-storyline,
+    section: it is the pool over every storyline whose oracle declares ``causal_links``)."""
+    pooled = d["causal_links"]["pooled"]
+    gate = pooled["gate"]
+    p = gate["pooled"]
+    if field == "verdict":
+        return gate["verdict"]
+    if field == "gradable":
+        return p["n_gradable"]
+    if field == "by_basis":
+        return {b: v["gradable"] for b, v in sorted(p["per_basis"].items())}
+    if field in ("precision", "recall", "direction_accuracy"):
+        return p[field]["value"]
+    if field == "max_share":
+        return gate["max_storyline_share"]
+    if field in ("shuffle_precision", "shuffle_recall"):
+        ks = gate.get("key_shuffle")          # None while the verdict is insufficient_n (not graded)
+        return ks["metrics"][field.split("_")[1]]["shuffled"] if ks else None
+    if field == "sweep":
+        s = pooled["key_shuffle_sweep"]
+        return f"{s['collapsed']}/{s['of']}"
+    if field == "coverage":
+        return pooled["coverage_all_storylines"]["value"]
+    if field == "controls":
+        c = pooled["controls"]
+        return bool(c["key_drop_ok"] and c["key_collide_ok"])
+    raise KeyError(field)
 
 
 # Per-storyline metrics are read out of scenario_matrix (present for every
@@ -938,6 +1011,162 @@ METRICS: tuple[MetricSpec, ...] = (
             "axis whose row shows `immune`/null is a PREDICTED-IMMUNE agreement, not a "
             "measurement, and a rule with no group_by-relative count is vacuous there."),
     ),
+    # ---- ADR-012 W3b: the POOLED key-evidence (causal link) gate. One pool over every storyline whose oracle
+    # declares ``causal_links`` (scenario_matrix.latest.json["causal_links"]); global, never per storyline.
+    MetricSpec(
+        key="causal_links_gate",
+        label="causal_links gate verdict (ADR-012, pooled)",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "verdict"),
+        control_key="causal_gate",
+        blind_spot=(
+            "insufficient_n / pass / fail at the ADR-012 thresholds (>= 40 gradable links, >= 4 storylines, "
+            ">= 2 bases with >= 15 each, <= 40 % per storyline, key_shuffle collapsing precision AND recall at "
+            "the pre-registered seed 7). Graded on SYNTHETIC, builder-authored keyed telemetry (no real Sysmon, "
+            "Zeek or Suricata capture) in which the builder mints the keys AND the truth, so a pass is a "
+            "statement about the linker on that telemetry, not about real logs. Sender scope is asserted by the "
+            "log record in this harness, which ADR-012 s.3 caps at 'key-linked'."),
+    ),
+    MetricSpec(
+        key="causal_links_gradable",
+        label="causal_links gradable truth links (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "gradable"),
+        control_key="causal_gate",
+        blind_spot=(
+            "Step-pair links whose BOTH endpoint steps raised an alert; links with an unalerted endpoint are "
+            "listed non-gradable in the artifact, never scored as misses. Builder-authored, so the count is "
+            "what the twin chose to author, not a rate of real attacks."),
+    ),
+    MetricSpec(
+        key="causal_links_by_basis",
+        label="causal_links gradable by basis (pooled)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "by_basis"),
+        control_key="causal_gate",
+        blind_spot=(
+            "ADR-012 needs >= 15 gradable links per basis for a per-basis claim; a basis below it is "
+            "insufficient on its own. logon_session and agent_session have no storyline here."),
+    ),
+    MetricSpec(
+        key="causal_links_precision",
+        label="causal_links precision (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "precision"),
+        control_key="causal_precision",
+        blind_spot=(
+            "Emitted step-pair links that are truth links, over every emitted link (a link to a decoy or an "
+            "unmapped event stays in the denominator). 1.0 on builder-authored keys that are unique per link "
+            "is the easy case: real telemetry has PID reuse, shared sessions and collisions this does not model."),
+    ),
+    MetricSpec(
+        key="causal_links_recall",
+        label="causal_links recall (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "recall"),
+        control_key="causal_recall",
+        blind_spot=(
+            "Gradable truth links the real WS-8 recovered. The truth is derived from the same keys the "
+            "builder minted, so recall measures whether WS-8 follows keys, not whether the keys are right."),
+    ),
+    MetricSpec(
+        key="causal_links_direction_accuracy",
+        label="causal_links direction accuracy (pooled)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "direction_accuracy"),
+        control_key="causal_direction",
+        blind_spot=(
+            "Among matched links, the share pointing the truth way with an ADR-011 order that is not "
+            "'conflict'. Symmetric bases (network_flow) have no direction of their own, so only the "
+            "process_tree links test it."),
+    ),
+    MetricSpec(
+        key="causal_links_max_storyline_share",
+        label="causal_links largest storyline share (pooled)",
+        direction="lower_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "max_share"),
+        control_key="causal_gate",
+        blind_spot=(
+            "The ADR-012 cap is 0.4: no storyline may carry more than 40 % of the gradable links, so one "
+            "easy chain cannot make the pool."),
+    ),
+    MetricSpec(
+        key="causal_key_shuffle_precision",
+        label="causal key_shuffle precision (pooled, seed 7)",
+        direction="lower_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "shuffle_precision"),
+        control_key="key_shuffle",
+        blind_spot=(
+            "Precision after key hashes are permuted within each (namespace, tenant); it must fall to <= 0.25 x "
+            "baseline for the gate to pass. null while the verdict is insufficient_n. One seed decides the "
+            "verdict; see the sweep row for how stable the collapse is."),
+    ),
+    MetricSpec(
+        key="causal_key_shuffle_recall",
+        label="causal key_shuffle recall (pooled, seed 7)",
+        direction="lower_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "shuffle_recall"),
+        control_key="key_shuffle",
+        blind_spot=(
+            "Recall after the same permutation (<= 0.25 x baseline required). With only a handful of keys per "
+            "storyline a random permutation keeps some pairs by chance, so this is a chance-level residue, "
+            "not zero."),
+    ),
+    MetricSpec(
+        key="causal_key_shuffle_sweep",
+        label="causal key_shuffle seeds that collapse (seeds 0-19, informational)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "sweep"),
+        control_key="key_shuffle",
+        blind_spot=(
+            "Informational, NOT part of the verdict: the same control at seeds 0-19. Fewer than all of them "
+            "collapsing means the verdict at seed 7 has a chance component, which a bigger corpus would shrink."),
+    ),
+    MetricSpec(
+        key="causal_coverage_all_storylines",
+        label="causal coverage, attack alerts carrying a key (all storylines)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "coverage"),
+        control_key="key_drop",
+        blind_spot=(
+            "Keyed attack alerts over ALL attack alerts of ALL storylines, no_keys storylines (syslog, ASA, DNS, "
+            "CloudTrail, OPC UA, ...) included at 0: the honesty number a high link score cannot hide."),
+    ),
+    MetricSpec(
+        key="causal_controls_hold",
+        label="causal key_drop and key_collide controls hold on every keyed storyline",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "controls"),
+        control_key="key_collide",
+        blind_spot=(
+            "key_forge (a second sender replaying scope and value, and the delimiter-collision pair) is NOT "
+            "run on the real storylines: ws4 hashes the raw key material away. It runs on the synthetic "
+            "fixture in eval/twin/test_key_controls.py only."),
+    ),
 )
 
 METRICS_BY_KEY: dict[str, MetricSpec] = {m.key: m for m in METRICS}
@@ -1259,6 +1488,15 @@ LIMITS: tuple[LimitSpec, ...] = (
         "behind them, and for those accepting a worse number is still a card regeneration "
         "plus a commit.",
         _g_ratchet_scope),
+    LimitSpec(
+        "causal_links_are_synthetic",
+        "The pooled ADR-012 causal-link numbers are graded on SYNTHETIC, builder-authored telemetry: "
+        "the storyline builder mints the Sysmon GUIDs and flow ids AND derives the truth links from "
+        "them, and no real Sysmon, Zeek or Suricata capture exists in the repository. They show the "
+        "linker follows keys; they do not show real logs carry usable keys. Sender scope is asserted by "
+        "the record, so ADR-012 s.3 caps every wording at 'key-linked'; key_forge runs on the synthetic "
+        "fixture only.",
+        static=True),
 )
 
 

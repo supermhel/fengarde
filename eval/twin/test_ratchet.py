@@ -109,6 +109,50 @@ def test_direction_table_completeness() -> None:
            ratchet.direction_for("future/family/atom") == "pinned")
 
 
+def _causal_section(verdict: str = "pass", gradable: int = 61, precision: float = 1.0) -> dict:
+    """A minimal ``scenario_matrix`` ``causal_links`` section (the shape ``report.causal_links_pooled`` emits)."""
+    return {
+        "scenarios": {"s_keyed": {"status": "graded", "baseline": {
+            "n_gradable": gradable, "precision": {"value": precision}, "recall": {"value": 1.0}}},
+            "s_plain": {"status": "no_keys"}},
+        "pooled": {
+            "gate": {"verdict": verdict, "max_storyline_share": 0.13, "pooled": {
+                "n_gradable": gradable, "precision": {"value": precision}, "recall": {"value": 1.0},
+                "direction_accuracy": {"value": 1.0},
+                "per_basis": {"process_tree": {"gradable": 40}, "network_flow": {"gradable": 21}},
+                "per_storyline_gradable": {"s_keyed": gradable, "s_zero": 0}},
+                "key_shuffle": {"metrics": {"precision": {"shuffled": 0.125}, "recall": {"shuffled": 0.0984}}}},
+            "key_shuffle_sweep": {"collapsed": 19, "worst_precision": 0.2745, "worst_recall": 0.2295},
+            "controls": {"key_drop_ok": True, "key_collide_ok": True}}}
+
+
+def test_causal_links_atoms() -> None:
+    """ADR-012 W3b: the pooled causal-link gate is ratcheted (directions explicit, regressions named)."""
+    atoms = ratchet_measure.atoms_from_causal_links(_causal_section())
+    _check("causal atoms: every atom has an explicit direction (no silent pinning)",
+           atoms and not ratchet.unmatched_direction_atoms(atoms), str(ratchet.unmatched_direction_atoms(atoms)))
+    _check("causal atoms: gate_pass is True only for the verdict pass",
+           atoms["causal/gate_pass"] is True
+           and ratchet_measure.atoms_from_causal_links(_causal_section("insufficient_n"))["causal/gate_pass"] is False
+           and ratchet_measure.atoms_from_causal_links(_causal_section("fail"))["causal/gate_pass"] is False)
+    _check("causal atoms: only contributing storylines count, no_keys storylines carry no scn atom",
+           atoms["causal/storylines_contributing"] == 1 and "causal/scn/s_plain/gradable" not in atoms
+           and atoms["causal/basis/process_tree/gradable"] == 40)
+    for atom, want in (("causal/gate_pass", "higher"), ("causal/gradable", "higher"),
+                       ("causal/max_storyline_share", "lower"), ("causal/key_shuffle/precision", "lower"),
+                       ("causal/key_shuffle_sweep/collapsed_n", "higher"),
+                       ("causal/key_shuffle_sweep/worst_precision", "lower"),
+                       ("causal/controls/key_drop_ok", "higher")):
+        _check(f"causal direction {atom} is {want}", ratchet.direction_for(atom) == want)
+    worse = ratchet_measure.atoms_from_causal_links(_causal_section("insufficient_n", gradable=39, precision=0.9))
+    out = ratchet.compare(atoms, worse, {"waivers": []}, today="2026-11-26")
+    ids = {f.atom for f in out.failures if f.kind == "REGRESSED"}
+    _check("a gate that stops passing, fewer gradable links and lower precision are all named regressions",
+           {"causal/gate_pass", "causal/gradable", "causal/precision"} <= ids, str(sorted(ids)))
+    _check("an unchanged section is green", ratchet.compare(atoms, dict(atoms), {"waivers": []},
+                                                            today="2026-11-26").status == "GREEN")
+
+
 def test_technique_mapping_controls() -> None:
     oracle = {"detection_points": {
         "step": {"expected_rules": [{"rule_id": "r1"}, {"rule_id": "r2"}]},
@@ -271,7 +315,7 @@ def main() -> int:
     tests = [
         test_atom_direction_and_masking, test_null_and_improvement, test_waiver_validation,
         test_fingerprint_is_stable_and_sensitive, test_direction_table_completeness,
-        test_technique_mapping_controls, test_trend_is_advisory,
+        test_causal_links_atoms, test_technique_mapping_controls, test_trend_is_advisory,
         test_guard_controls, test_refresh_lower_accepts_a_reviewed_regression,
         test_weakened_rule_mutation_proof,
     ]

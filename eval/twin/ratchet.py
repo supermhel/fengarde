@@ -55,6 +55,15 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     (r"^corpus_b/[^/]+/fired_n$", "pinned"),
     (r"^corpus_b/cross_case_merge_clean$", "higher"),
     (r"^quality/(macro_f1|[^/]+/f1)$", "higher"),
+    # ADR-012 W3b: the pooled key-evidence (causal link) gate. gate_pass is True only for the verdict ``pass``.
+    (r"^causal/(gate_pass|gradable|storylines_contributing|precision|recall|direction_accuracy)$", "higher"),
+    (r"^causal/max_storyline_share$", "lower"),
+    (r"^causal/basis/[^/]+/gradable$", "higher"),
+    (r"^causal/key_shuffle/(precision|recall)$", "lower"),
+    (r"^causal/key_shuffle_sweep/collapsed_n$", "higher"),
+    (r"^causal/key_shuffle_sweep/(worst_precision|worst_recall)$", "lower"),
+    (r"^causal/controls/(key_drop_ok|key_collide_ok)$", "higher"),
+    (r"^causal/scn/[^/]+/(gradable|precision|recall)$", "higher"),
 )
 _COMPILED_DIRECTIONS = tuple((re.compile(p), d) for p, d in DIRECTION_RULES)
 
@@ -90,7 +99,7 @@ def direction_for(atom: str) -> str:
 
 def unmatched_direction_atoms(atoms: dict[str, Any]) -> list[str]:
     """Return atoms that do not match an explicit rule (unknown stays pinned)."""
-    known_prefixes = ("scn/", "lane_a/", "tech/", "twin/", "corpus_b/", "quality/")
+    known_prefixes = ("scn/", "lane_a/", "tech/", "twin/", "corpus_b/", "quality/", "causal/")
     return sorted(a for a in atoms if a.startswith(known_prefixes) and
                   direction_for(a) == "pinned" and
                   not any(p.fullmatch(a) for p, _ in _COMPILED_DIRECTIONS))
