@@ -42,8 +42,10 @@ if ($Undo) {
   } else {
     Run 'sysmon uninstall' { & $SysmonExe -u force }
   }
+  $restoreOk = $true
   if (Test-Path $auditBackup) {
     Run 'audit policy restore' { auditpol /restore /file:$auditBackup }
+    $restoreOk = ($LASTEXITCODE -eq 0)
   } else {
     Write-Warning "No audit backup at $auditBackup; setting Logon and Process Creation to No Auditing instead."
     Run 'logon audit off'   { auditpol /set /subcategory:$guidLogon /success:disable /failure:disable }
@@ -57,7 +59,11 @@ if ($Undo) {
     "ok: removed $cmdLineName (it did not exist before the first run)"
   }
   Run 'delete fblabuser' { net user fblabuser /delete }
-  Remove-Item $stateFile, $auditBackup -ErrorAction SilentlyContinue
+  if ($restoreOk) {
+    Remove-Item $stateFile, $auditBackup -ErrorAction SilentlyContinue
+  } else {
+    Write-Warning "Audit policy restore failed; keeping $auditBackup and $stateFile so you can retry -Undo or run: auditpol /restore /file:$auditBackup"
+  }
   "Undone. Output files in $lab are left in place. Verify with: auditpol /get /subcategory:$guidLogon,$guidProcess"
   return
 }
