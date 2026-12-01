@@ -9,7 +9,7 @@ const en = {
   signOut: "Sign out", live: "live", unavailable: "data unavailable", time: "Time", rule: "Rule", level: "Priority",
   score: "Score", source: "Source", status: "Status", entity: "Entity", members: "Alerts", lastSeen: "Last seen",
   firstSeen: "First seen", severity: "Severity", why: "Why it fired", evidence: "Evidence package", build: "Build + verify",
-  graph: "Causal graph", ack: "Acknowledge", close: "Close", falsePositive: "False positive", truePositive: "True positive",
+  graph: "Typed entity graph with event-time evidence", ack: "Acknowledge", close: "Close", falsePositive: "False positive", truePositive: "True positive",
   note: "Analyst note", save: "Save", report: "Report", nis2: "NIS2 draft", raw: "Raw", normalized: "OCSF",
   aiTriage: "AI triage", engine: "engine", noData: "Nothing in this time range.", unreachable: "The backend did not answer",
   events_: "events", of: "of", rules: "rules", class: "Class", activity: "Activity", actor: "Actor", sector: "Sector",
@@ -21,7 +21,7 @@ const en = {
   notification: "Notification (72 h)", finalReport: "Final report (1 month)",
   tactics_: "Tactics", tenant: "Tenant", promoted: "≥ 2 distinct MITRE tactics per entity",
   noIncidents: "No correlated incidents.", noIncidentsHint: "An entity (actor, IP or device) is promoted once its alerts span at least two distinct MITRE tactics.",
-  noGraph: "No causal graph for this incident yet.", notBuilt: "Not built yet. Building hashes every member alert, its events and the graph into one chain.",
+  noGraph: "No entity graph for this incident yet.", notBuilt: "Not built yet. Building hashes every member alert, its events and the graph into one chain.",
   verified: "Verified", blocks: "blocks", tamper: "Verification failed: the stored chain does not match (tamper evident).",
   capReached: "member cap reached", allSources: "All sources", parser: "Parser", bySource: "Events by source",
   sevMix: "Alarm priority mix", coverageMap: "Detection coverage by tactic", untagged: "Rules without an honest single-technique mapping",
@@ -40,7 +40,7 @@ const en = {
   mfaCode: "6-digit code", mfaVerify: "Verify and activate", mfaOn: "Two-factor authentication is active.",
   secret: "Secret", signedInAs: "Signed in as", role: "Role", rbacOff: "Sign-in is switched off on this backend (no RBAC database), so there is no account to manage.",
   tooMany: "Too many attempts. Wait a minute and try again.", signInFailed: "Sign-in failed.", allTenants: "All tenants",
-  checking: "checking…", clear: "Clear", download: "Download .md", silent: "silent > 15 min", incidentReport: "Incident report", incidentReportHint: "Builds and verifies the evidence package, then drafts the NIS2 incident report from it.", graphHint: "Select an entity in the graph to look it up.", noEntity: "This entity is not resolved yet.", incidentGone: "This incident is no longer in the loaded list (it aged out of the time range or the tenant scope changed).", flow: "flow", healthy: "healthy", stages: "stages",
+  checking: "checking…", clear: "Clear", download: "Download .md", silent: "silent > 15 min", incidentReport: "Incident report", incidentReportHint: "Builds and verifies the evidence package, then drafts the NIS2 incident report from it.", graphHint: "Select an entity to look it up, or an edge to see what links it.", noEntity: "This entity is not resolved yet.", incidentGone: "This incident is no longer in the loaded list (it aged out of the time range or the tenant scope changed).", flow: "flow", healthy: "healthy", stages: "stages",
 };
 const de: typeof en = {
   overview: "Übersicht", alarms: "Alarme", incidents: "Vorfälle", events: "Ereignisse",
@@ -52,7 +52,7 @@ const de: typeof en = {
   password: "Passwort", signOut: "Abmelden", live: "live", unavailable: "Daten nicht verfügbar", time: "Zeit",
   rule: "Regel", level: "Priorität", score: "Score", source: "Quelle", status: "Status", entity: "Entität",
   members: "Alarme", lastSeen: "Zuletzt", firstSeen: "Zuerst", severity: "Schwere", why: "Warum ausgelöst",
-  evidence: "Beweispaket", build: "Erstellen + prüfen", graph: "Kausalgraph", ack: "Quittieren", close: "Schließen",
+  evidence: "Beweispaket", build: "Erstellen + prüfen", graph: "Typisierter Entitätsgraph mit Ereigniszeit-Belegen", ack: "Quittieren", close: "Schließen",
   falsePositive: "Fehlalarm", truePositive: "Echter Treffer", note: "Analystennotiz", save: "Speichern",
   report: "Bericht", nis2: "NIS2-Entwurf", raw: "Roh", normalized: "OCSF", aiTriage: "KI-Triage", engine: "Engine",
   noData: "Nichts in diesem Zeitraum.", unreachable: "Das Backend hat nicht geantwortet", events_: "Ereignisse",
@@ -65,7 +65,7 @@ const de: typeof en = {
   notification: "Meldung (72 h)", finalReport: "Abschlussbericht (1 Monat)",
   tactics_: "Taktiken", tenant: "Mandant", promoted: "≥ 2 verschiedene MITRE-Taktiken je Entität",
   noIncidents: "Keine korrelierten Vorfälle.", noIncidentsHint: "Eine Entität (Akteur, IP oder Gerät) wird hochgestuft, sobald ihre Alarme mindestens zwei verschiedene MITRE-Taktiken umfassen.",
-  noGraph: "Für diesen Vorfall gibt es noch keinen Kausalgraphen.", notBuilt: "Noch nicht erstellt. Beim Erstellen werden alle Alarme, ihre Ereignisse und der Graph zu einer Hash-Kette verknüpft.",
+  noGraph: "Für diesen Vorfall gibt es noch keinen Entitätsgraphen.", notBuilt: "Noch nicht erstellt. Beim Erstellen werden alle Alarme, ihre Ereignisse und der Graph zu einer Hash-Kette verknüpft.",
   verified: "Geprüft", blocks: "Blöcke", tamper: "Prüfung fehlgeschlagen: Die gespeicherte Kette stimmt nicht (manipulationssicher erkannt).",
   capReached: "Mitgliederlimit erreicht", allSources: "Alle Quellen", parser: "Parser", bySource: "Ereignisse nach Quelle",
   sevMix: "Alarmprioritäten", coverageMap: "Erkennungsabdeckung nach Taktik", untagged: "Regeln ohne eindeutige Einzeltechnik-Zuordnung",
@@ -84,7 +84,7 @@ const de: typeof en = {
   mfaCode: "6-stelliger Code", mfaVerify: "Prüfen und aktivieren", mfaOn: "Zwei-Faktor-Anmeldung ist aktiv.",
   secret: "Geheimnis", signedInAs: "Angemeldet als", role: "Rolle", rbacOff: "Die Anmeldung ist in diesem Backend ausgeschaltet (keine RBAC-Datenbank), daher gibt es kein Konto zu verwalten.",
   tooMany: "Zu viele Versuche. Eine Minute warten und erneut versuchen.", signInFailed: "Anmeldung fehlgeschlagen.", allTenants: "Alle Mandanten",
-  checking: "prüfe…", clear: "Zurücksetzen", download: ".md herunterladen", silent: "still > 15 min", incidentReport: "Vorfallsbericht", incidentReportHint: "Erstellt und prüft das Beweispaket und entwirft daraus den NIS2-Vorfallsbericht.", graphHint: "Entität im Graphen wählen, um sie nachzuschlagen.", noEntity: "Diese Entität ist noch nicht aufgelöst.", incidentGone: "Dieser Vorfall ist nicht mehr in der geladenen Liste (aus dem Zeitraum gefallen oder Mandant gewechselt).", flow: "Fluss", healthy: "in Ordnung", stages: "Stufen",
+  checking: "prüfe…", clear: "Zurücksetzen", download: ".md herunterladen", silent: "still > 15 min", incidentReport: "Vorfallsbericht", incidentReportHint: "Erstellt und prüft das Beweispaket und entwirft daraus den NIS2-Vorfallsbericht.", graphHint: "Entität wählen, um sie nachzuschlagen, oder eine Kante, um zu sehen, was sie verbindet.", noEntity: "Diese Entität ist noch nicht aufgelöst.", incidentGone: "Dieser Vorfall ist nicht mehr in der geladenen Liste (aus dem Zeitraum gefallen oder Mandant gewechselt).", flow: "Fluss", healthy: "in Ordnung", stages: "Stufen",
 };
 export type Dict = typeof en;
 export type Lang = "en" | "de";
