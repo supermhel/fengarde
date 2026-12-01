@@ -1,6 +1,6 @@
 # Public labelled data for the ungraded rules — licence record (WP-4.5)
 
-Status: **licence survey recorded 2026-11-06.** The datasets listed below are the ones
+Status: **licence survey recorded 2026-11-06; ATLASv2 and OpTC desk check appended 2026-12-01 (see the B6 section below).** The datasets listed below are the ones
 the survey looked at; it is not an exhaustive search of all public data. Provenance
 differs by row: the HAI, Nature (ICS network attack), invictus-ir and SpamAssassin rows quote a
 licence clause read at the linked source. The Morris/UAH row records that the page
@@ -44,6 +44,37 @@ usable in a public open-source project's pipeline and are rejected below.
 | Mail `email_macro_attachment_delivered` | SpamAssassin public mail corpus (6,047 msgs, spam/ham labels) | https://spamassassin.apache.org/old/publiccorpus/ | readme states *"Copyright for the text in the messages remains with the original senders"* (no blanket licence grant; labels are spam/ham, no macro-attachment label) | **NOT fitting** (no macro labels; per-message copyright — not cleared for bundling) |
 | Mail | Enron Email Dataset | https://www.cs.cmu.edu/~enron/ | released by FERC/CMU; research tradition, no labelled macro-attachment instances | **NOT fitting** (no macro labels; historical corpus, not mail-gateway attack traffic) |
 | Agent `agent_*` (5) + `n8n_*` (2) | — (surveyed: MITRE ATLAS `atlas-data` is technique/case-study knowledge, not tool-call traffic; no public labelled MCP/agent-security log dataset was found in this survey. No exhaustive search was run, so this is "none found", not "none exists") | https://github.com/mitre-atlas/atlas-data | ATLAS corpus licence governs the knowledge base, not traffic data | **No suitable dataset found in this survey → rules stay ungraded** (existing evidence remains the repo's synthetic ATLAS-mapped fixtures) |
+
+## Causal-key desk check: ATLASv2 and OpTC (B6, 2026-12-01)
+
+Purpose: the ADR-012 causal-link claim is proven only on builder-authored
+telemetry. This section records whether two public endpoint datasets could
+supply real process keys. It is a **desk check of the official pages only**:
+nothing was downloaded, no archive or data file was opened, and no account
+was created. Every field below is either quoted from the page named in its
+row or marked **UNVERIFIED**. Pages read on 2026-12-01: the arXiv dataset
+note (via ar5iv), the two Bitbucket README pages and the REAPr `atlasv2/`
+README, and the IEEE DataPort record. The Bitbucket pages are JavaScript
+rendered and only showed their text in a real browser.
+
+| Question | ATLASv2 (UIUC STS-Lab) | OpTC (DARPA TC / Boston Fusion, IEEE DataPort) |
+|---|---|---|
+| Primary sources | arXiv 2401.01341 (Riddle, Westfall, Bates); https://bitbucket.org/sts-lab/atlasv2 (README); labels: https://bitbucket.org/sts-lab/reapr-ground-truth (`atlasv2/`) | https://ieee-dataport.org/open-access/operationally-transparent-cyber-optc (DOI 10.21227/edq8-nk52) |
+| Licence | **NOT STATED** on any primary page: the arXiv note's own page links CC BY 4.0, but that licenses the paper text only and says nothing about the dataset; the ATLASv2 README states no dataset licence, and neither repo root lists a LICENSE file (ATLASv2 root: `docs/`, `README.md`; REAPr root: four folders, `.gitignore`, `README.md`). The README asks users to cite the original ATLAS paper and the arXiv note. Absence of a licence is not a grant. | Licence field reads "Creative Commons Attribution" (link to CC BY 4.0). The page also carries DARPA text "releasing these files in the public domain", "Distribution Statement A: Approved for public release" and an as-is disclaimer. The page does not say which of CC BY and public domain governs; both are permissive, attribution is the only condition either way. |
+| Redistribution | **UNVERIFIED** (no terms found). Hosted on a University of Illinois Box share linked from the README (12 GB compressed, 160 GB uncompressed per the README; the arXiv note says 154 GB). | CC BY allows redistribution with attribution, per the page's licence field. **Access caveat:** files need a login ("accessible to all logged in users"), a separate box says "requires an IEEE DataPort Subscription", and the two statements conflict on the page. 287.59 GB tarball. |
+| Label granularity | Two tiers. **Per event:** Windows Security log only, malicious `EventRecordID` lists per attack (arXiv Sec 3). **Per process:** the REAPr label set (per host-scenario `.labels` and `.seeds` files, 20 of each, `h{1,2}-{s1..s4,m1..m6}`; CONFIRMED present as a listing, file format not opened, UNVERIFIED), derived semi-automatically by forward and backward process-only provenance tracing from known attack events; REAPr README says the label set covers process nodes and uses finer-grained IDs than the PID "if available". No label scheme is stated for the Sysmon or Carbon Black streams, and which stream REAPr's process IDs refer to is **UNVERIFIED**. | "labeled based on data provided by the red team" and "ground truth data on attack insertions documented", split into three attack days (23-25 Sep 2019) plus one night with no threats. **Granularity (per event, per process, per host, or timestamps only) is NOT STATED** on the page; the page defers to `OpTC-data-release.md`, which sits behind the login and was not read. |
+| Process-creation key (ADR-012) | **UNVERIFIED.** Sysmon logs exist (XML exported from Event Viewer, one file per host and day or scenario), but neither the arXiv note nor the READMEs mention `ProcessGuid`, `ParentProcessGuid`, `ProcessId` or EID 1. Whether the Sysmon records carry a GUID can only be settled by opening a Sysmon XML file, which this check did not do. The one identifier the primary pages name is `EventRecordID` (a per-event key, not a process key). Hosts are two Windows 7 32-bit VMs. | **UNVERIFIED.** The page names the eCAR (MITRE extended CAR) JSON format and the Five Directions sensor, but lists no field names and says nothing about a process UUID versus a PID. All of that is deferred to `OpTC-data-release.md` (login). |
+| Size / scope | 2 hosts, 10 attack scenarios, five days in July 2022 (four benign, one attack day); event counts NOT STATED. | 500 clients, three attack days plus a benign night, a 2019 range exercise; one subset of the original collection. |
+| **Verdict** | **DON'T RUN (yet).** No dataset licence on the primary pages (the paper text is CC BY 4.0, the data is not covered), and this record's bar is that a missing licence is a red light. Reopen if the authors state terms (a one-line email to the maintainers, owner's call) or if the owner accepts a local-only, unredistributed grading run; even then, nothing from the data is committed to the repo. Best-fit asset if reopened: it has Sysmon plus per-process labels and attacks that exercise process trees. | **RUN, conditional.** Licence is usable on the page's reading (CC BY or public domain, attribution kept). Before spending a 288 GB download: the owner reads `OpTC-data-release.md` (free login, owner's step) and confirms (a) a per-process unique id exists on process-creation events and (b) label granularity is finer than a day/host window. If either fails, drop it. Replay through the real WS-2 to WS-4 to WS-8 path is a separate WP. |
+
+Recorded cautions that travel with either dataset: both are lab or range
+exercises, so a pass on them says the linker follows real keys on real
+endpoint logs, not that it generalises to a customer estate; the ten
+attacks share a common set of attack steps (arXiv Sec 4) and the REAPr README
+calls them highly redundant, so attack-to-attack generalisation must not be
+claimed from it; the REAPr `atlasv2/` README also notes background experimenter
+activity that wrongly implicates some remote hosts in several attacks, which affects network labels,
+not the process chain.
 
 ## What "cleared" means and what it does NOT mean
 
