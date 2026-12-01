@@ -41,20 +41,22 @@ claims:
   source: README.md
   readme: hero
   quote: "raw logs to a verified incident and a draft NIS2 notification"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
-    - path: tools/demo_e2e.py
-      cmd: python tools/demo_e2e.py
-    - path: services/ws8-correlation/test_contract.py
-    - path: services/ws3-indexer/test_evidence_package.py
-    - path: services/ws3-indexer/test_nis2_template.py
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
     - path: eval/twin/report.py
   note: >-
-    Every stage is tested on its own, and the twin runs raw logs to a verified
-    evidence package, but no single test or command runs raw line -> alert ->
-    incident -> verified package -> NIS2 draft in one chain.
-  exit: "One command runs every stage in one chain and a test fails if any stage is skipped (roadmap R2) -> PASS, labelled synthetic input and stub AI."
+    One command runs raw lines -> OCSF -> alerts -> WS-8 incident -> evidence
+    package built by WS-3's route helper -> verify_evidence_package() -> NIS2
+    draft DE+EN, and a test fails if any stage is skipped. Shown on SYNTHETIC
+    IT input (Cisco ASA + sshd) with the stub AI; OT and AI-agent sources reach
+    incidents in the twin (row cap-twin), not in this command. The draft is a
+    draft: entity facts are placeholders, nothing is legally validated.
+  exit: "fengarde_demo.py or its stage test fails, or the clean-runner CI job one-minute-path goes red."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
@@ -216,6 +218,24 @@ claims:
       cmd: python tools/check_counts.py
   note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
   exit: "Page regenerated; the README row then drops the '46 of' wording."
+
+- id: try-one-minute
+  claim: "`pip install -e .` then `fengarde-demo`: synthetic raw lines to a verified incident and NIS2 drafts in about 3 seconds, stub AI, no Docker."
+  source: README.md
+  readme: "pip install -e . then fengarde-demo"
+  quote: "A test fails if any stage is skipped"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
+    - path: pyproject.toml
+      cmd: pip install -e .
+    - path: .github/workflows/ci.yml
+  note: "CI job one-minute-path runs exactly pip install -e . and fengarde-demo on a clean ubuntu runner; the stage test runs in run_all_tests.sh tier fast. 'About 3 seconds' is the local wall clock (2.3-3.0 s on the measuring laptop), not a gated number."
+  exit: "The clean-runner job or the stage test fails."
 
 - id: try-make-e2e
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."

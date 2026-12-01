@@ -267,6 +267,25 @@ jobs:
         run: PYTHON=python3 bash run_all_tests.sh
 
   # REQUIRED CHECK (branch protection name unchanged). Green only if every tier that should have run did:
+  # Roadmap R2, the one-minute path, exactly as README "Try it" tells a stranger:
+  # a clean runner, ONE pip install from pyproject.toml, ONE command. No
+  # ci-requirements, no PYTHONPATH, no repo scripts beyond what the README names.
+  # Deliberately not hash-pinned: --require-hashes here would test our CI lock
+  # files instead of the newcomer path. The stage-by-stage proof (skip any stage
+  # -> fail) is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
+  one-minute-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: pip install -e .
+        run: python -m pip install -e .
+      - name: fengarde-demo
+        run: fengarde-demo
+
   # the eval tiers must be success when the PR touched eval paths and skipped otherwise, full-gate must be
   # success on non-PR runs and skipped on PRs. A skipped/cancelled/failed tier anywhere else is red.
   contract-tests:
