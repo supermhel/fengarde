@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-01, roadmap S10: NIS2 incident draft timeline wording)
+
+- `services/ws3-indexer/nis2_template.py`: the incident draft's "Causal timeline" / "Kausaler Ablauf" is now
+  "Timeline of the incident" / "Zeitlicher Ablauf". Each line names its ADR-012 kind: entity edges read
+  `entity-linked` (tactic-derived kinds such as `caused_by` are marked as MITRE labels), ADR-012 links read
+  `key-linked` or `causal` by the same rules as the console's evidence panel (new `evidence_kind.py`; owner-ratified:
+  agent_session never causal, a tie keeps causal eligibility only on process_tree), and a member alert with no edge or
+  link gets its own line (the one-minute path listed 1 of 2 alerts before). A short gloss is printed only for kinds
+  the draft uses.
+- New `test_nis2_timeline_kinds.py`: 200 drafts (every basis x trust x order, DE and EN) say "causal" iff a link is
+  causal by ADR-012; 9 mutations of the template and the kind rules are caught. Claim row `nis2-draft-causal-heading`
+  is now PASS. `fixtures-ai-ot.json` regenerated (its incident reports changed). The demo's lab scenario is a
+  recording and keeps the old heading in its pre-recorded reports until it is re-recorded on a live stack.
+
 ### Added (2026-12-01, roadmap R2: one-minute path, tools/CI/packaging only, no services/ change)
 
 - `tools/fengarde_demo.py` (`fengarde-demo` after `pip install -e .`, or `make one-minute`): one command runs 32 synthetic raw

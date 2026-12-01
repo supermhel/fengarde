@@ -61,8 +61,8 @@ claims:
     cap-evidence-package and the guard row evidence-tamper-evident). The demo's
     tamper test mutates the package in memory, which shows the verifier works, not
     that stored evidence is protected. The draft is a draft: entity facts are
-    placeholders, nothing is legally validated, and its "causal timeline" wording is
-    its own row (nis2-draft-causal-heading).
+    placeholders, nothing is legally validated, and its timeline wording is its own
+    row (nis2-draft-causal-heading).
   exit: "The word 'verified' is qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident; the one-minute-path CI job stays green."
 
 - id: intro-pipeline
@@ -873,20 +873,27 @@ claims:
   exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
 
 - id: nis2-draft-causal-heading
-  claim: "The incident NIS2 draft presents a 'Causal timeline' (DE: 'Kausaler Ablauf') covering the incident's alerts."
+  claim: "The incident NIS2 draft's timeline ('Timeline of the incident' / 'Zeitlicher Ablauf') lists every member alert, labels each graph edge and key link by its ADR-012 kind, and says 'causal' only for a link that is causal by ADR-012."
   source: "printed by fengarde-demo and POST /incidents/{id}/report (services/ws3-indexer/nis2_template.py), not stated in the README"
-  status: AHEAD-OF-EVIDENCE
+  status: PASS
   runs_in: gate
   evidence:
     - path: services/ws3-indexer/nis2_template.py
+    - path: services/ws3-indexer/evidence_kind.py
+    - path: services/ws3-indexer/test_nis2_timeline_kinds.py
+      cmd: python services/ws3-indexer/test_nis2_timeline_kinds.py
     - path: tools/fengarde_demo.py
       cmd: fengarde-demo
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
-    Seen in the one-minute path: the draft's timeline has one entry, an entity-linked
-    `used_ip` edge (actor -> ip), under the heading "Causal timeline", which ADR-012
-    section 1 says an entity-linked edge must not be called. It also lists 1 of the 2
-    member alerts: the port-scan alert carries no actor, so WS-8 draws no edge for it and
-    the timeline drops it. Fixing it needs a services/ change (heading and which alerts
-    the timeline lists); recorded here, not changed in the R2 PR. Owner decision.
-  exit: "The heading follows ADR-012 wording for entity-linked edges and the timeline lists every member alert; then PASS."
+    Roadmap S10 (owner decision 2026-12-01). The heading was "Causal timeline" / "Kausaler Ablauf" over an
+    entity-linked `used_ip` edge, and the timeline dropped alerts with no edge (the one-minute path listed 1 of 2).
+    Now: entity edges read entity-linked (tactic-derived kinds such as caused_by are marked as MITRE labels), ADR-012
+    links carry their kind by the same rules as the console's evidence panel (agent_session never causal; a tie keeps
+    causal eligibility only on process_tree; asserted scope caps at key-linked), an alert with no edge or link gets its
+    own line, and a gloss is printed only for kinds the draft uses. The test renders 200 drafts (every basis x trust x
+    order, DE and EN) and asserts the word appears iff a link is causal; 9 mutations of the template and the kind rules
+    are caught. The one-minute path now lists both alerts and contains no "causal". Not changed: the lab scenario of
+    the console demo is a recording (docs/console-demo.md) and its pre-recorded incident reports still carry the old
+    heading until it is re-recorded on a live stack.
+  exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green; re-record the demo's lab fixtures to drop the old heading there."
