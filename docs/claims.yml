@@ -150,19 +150,19 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct."
 
 - id: why-evidence
-  claim: "Incidents carry a typed causal graph and a Merkle hash-chain evidence package that the API verifies before serving it."
+  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
   source: README.md
   readme: "Evidence, not just alerts."
-  quote: "Incidents carry a typed causal graph and a"
-  status: AHEAD-OF-EVIDENCE
+  quote: "Incidents carry a typed graph and a"
+  status: INSUFFICIENT
   runs_in: gate
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked.
-  exit: "Bullet uses ADR-012 wording (open PR #215), then PASS for the qualified text."
+    The README bullet now uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. INSUFFICIENT, not PASS: no order controls (mirror/swap/shift_1h) or mixed-path hop test behind the direction accuracy yet (roadmap B3), no real Sysmon/Zeek/Suricata capture, and the intro line 'grouped into incidents with a causal graph' is still unqualified (row hero/intro). See causal-key-linked.
+  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for the qualified text."
 
 - id: why-honest
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
@@ -352,8 +352,8 @@ claims:
   claim: "Causal incident graph: works."
   source: README.md
   readme: "Causal incident graph"
-  quote: "| **Causal incident graph** | ✅ Works |"
-  status: AHEAD-OF-EVIDENCE
+  quote: "| **Causal incident graph** | ⚠️ Partial |"
+  status: INSUFFICIENT
   runs_in: gate
   evidence:
     - path: services/ws8-correlation/test_incident_graph_v2.py
@@ -361,11 +361,8 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. "Causal" is licensed only
-    as ADR-012 section 3 words it; on main the gate passes at scope 'asserted'
-    on synthetic data, which caps the wording at "key-linked". See
-    causal-key-linked.
-  exit: "README row uses ADR-012 wording (open PR #215); this row then tracks causal-key-linked."
+    The typed DAG with per-edge evidence is tested. The README row now says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 126/297 (~42%). The observed-scope gate pass is on main (PR #214); direction accuracy has no order control behind it yet (roadmap B3). See causal-key-linked.
+  exit: "Order controls and hop test land (B3), or a real capture grades the links -> PASS for the qualified row."
 
 - id: cap-ws9
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
@@ -803,7 +800,7 @@ claims:
     Suricata/Zeek flows within one sensor, with ws1 directly reachable
     (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297
     attack alerts (~42%).
-  source: "open PR #215 (README wording, not merged)"
+  source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
   evidence:
@@ -817,9 +814,10 @@ claims:
     (19 of 20 seeds); coverage 126/297 = 0.424. ADR-012 section 3 caps an
     asserted-scope pass at "key-linked (scope asserted by the log record)".
     The observed-scope measurement that licenses "causal" with
-    FENGARDE_WS1_DIRECT=1 is in open PR #214, not on main. All data is
-    synthetic and builder-authored.
-  exit: "PR #214 merges (observed-scope pass on main) -> PASS for this exact wording, still synthetic-only."
+    FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
+    level). Still no order controls or mixed-path hop test (roadmap B3). All
+    data is synthetic and builder-authored.
+  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for this exact wording."
 
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
