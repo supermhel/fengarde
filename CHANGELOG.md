@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-01, roadmap R2: one-minute path, tools/CI/packaging only, no services/ change)
+
+- `tools/fengarde_demo.py` (`fengarde-demo` after `pip install -e .`, or `make one-minute`): one command runs 32 synthetic raw
+  lines (Cisco ASA port scan + sshd brute force from one IP) through the real WS-2, WS-4, WS-5 (offline stub), WS-8 and WS-3
+  code on the memory bus, builds the incident's evidence package with WS-3's own route helper, runs
+  `verify_evidence_package()`, and prints the German and English NIS2 incident drafts. A few seconds; zero infra.
+- `tools/test_fengarde_demo.py`: skipping any of the 8 stages fails naming it; a tampered package fails verification and
+  yields no draft. Wired into `run_all_tests.sh` tier fast next to `make e2e`.
+- `pyproject.toml` gains `[project]` (PyYAML only, `fengarde-demo` console script; version 0.0.0, not published). New CI
+  job `one-minute-path`: clean ubuntu runner, fresh venv, `pip install -e .`, `fengarde-demo`.
+- README "Try it" gets the command as its first row (in a venv, since system Pythons refuse a bare `pip install`), labelled
+  synthetic input and stub AI. Claim register: new rows `try-one-minute` (PASS) and `nis2-draft-causal-heading`
+  (AHEAD-OF-EVIDENCE); `hero` stays INSUFFICIENT. CI job `one-minute-path` is required through `contract-tests`.
+
 ### Added (2026-11-30, ADR-012 pooled gate at scope trust `observed`, W3c, eval only; stacked on PR #213)
 
 - `report.grade_causal_links(..., scope="observed")` rebuilds the alerts with `FENGARDE_WS1_DIRECT=1` (ws4 puts `siem.sender.ip` into the key hash and labels the keys `observed`; the twin builders already ship every host under its own stable `meta.shipper_ip`, which ws2 copies to `siem.sender.ip`, so no `services/` file changed). The SAME `causal_links.gate`, seed 7 and thresholds run beside the unchanged `asserted` pass, stored under `scenario_matrix` `causal_links.observed`. `scope_trust` is verified on the keys of the graded alerts and on the links ws8 emitted, not read off the env.
