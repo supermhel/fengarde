@@ -22,6 +22,9 @@ describe("linkVerdict (ADR-012 s.1)", () => {
   it("caps an asserted scope at key-linked", () => {
     expect(linkVerdict(link({ trust: "asserted" }))).toEqual({ kind: "key-linked", declared: false, reasons: ["scopeAsserted"] });
   });
+  it("treats a declared trust on a non-agent basis as not observed", () => {
+    expect(linkVerdict(link({ trust: "declared" }))).toEqual({ kind: "key-linked", declared: true, reasons: ["scopeNotObserved"] });
+  });
   it("fails closed on an unknown trust or order", () => {
     expect(linkVerdict(link({ trust: "trusted-by-me" })).reasons).toEqual(["scopeAsserted"]);
     expect(linkVerdict(link({ order: "backwards?" })).reasons).toEqual(["orderUnknown"]);

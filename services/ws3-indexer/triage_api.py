@@ -465,8 +465,9 @@ def route_get_entity(self, entity_id: str):
 
 
 def route_get_incident_graph(self, incident_id: str):
-    """GET /incidents/{id}/graph -- the typed causal DAG WS-8 emitted for
-    this incident (Phase 5, 2026-09-04)."""
+    """GET /incidents/{id}/graph -- the typed entity graph (ADR-010/011) WS-8
+    emitted for this incident, with its ADR-012 key links (Phase 5,
+    2026-09-04; link keys added on read, ADR-012 WP 9)."""
     if not incident_id:
         raise _BadRequest("incident_id required")
     session = self._require_role("read_only")
@@ -481,13 +482,20 @@ def route_get_incident_graph(self, incident_id: str):
     # ADR-012 WP 9 (additive, read side only): name the hashed keys behind
     # each link from the member alerts' own causal_keys. The stored doc and
     # the bus payload are untouched; a graph without links is served as is.
+    # A store error here (alerts index briefly unavailable) must not turn a
+    # readable graph into a 500: log it and serve the doc unannotated (the
+    # console then says the keys are not resolvable here).
     if doc.get("links"):
-        inc = self.deps.store.find_incident(incident_id)
-        same_tenant = inc is not None and inc[1].get("tenant_id") == doc.get("tenant_id")
-        member_ids = set(inc[1].get("member_alert_ids") or []) if same_tenant else set()
-        alerts = [a for a in (self.deps.store.find_alerts(member_ids) if member_ids else [])
-                  if a.get("tenant_id") == doc.get("tenant_id")]
-        doc = graph_links.annotate_links(doc, alerts)
+        try:
+            inc = self.deps.store.find_incident(incident_id)
+            same_tenant = inc is not None and inc[1].get("tenant_id") == doc.get("tenant_id")
+            member_ids = set(inc[1].get("member_alert_ids") or []) if same_tenant else set()
+            alerts = [a for a in (self.deps.store.find_alerts(member_ids) if member_ids else [])
+                      if a.get("tenant_id") == doc.get("tenant_id")]
+            doc = graph_links.annotate_links(doc, alerts)
+        except Exception as exc:  # noqa: BLE001 - fail open to the stored doc, never 500 a readable graph
+            _LOG.warn("incident graph link annotation skipped",
+                      incident_id=incident_id, error=f"{type(exc).__name__}: {exc}")
     return self._send(200, doc)
 
 

@@ -77,7 +77,7 @@ const de: typeof en = {
     "entity-linked": "gemeinsamer Akteur, IP oder Gerät in einem Alarm",
     "time-ordered": "Ereigniszeit-Intervalle geordnet, kein Schlüssel",
     "key-linked": "ein gemeinsamer Schlüssel verbindet beide Alarme, aber nicht jede Kausalbedingung ist erfüllt",
-    causal: "gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt verschlüsselt, Absender beobachtet",
+    causal: "gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über einen Schlüssel verknüpft, Absender beobachtet",
   },
   declared: "vom Agenten deklariert",
   basis: "Grundlage",
@@ -109,7 +109,7 @@ const de: typeof en = {
   },
   edgeOrder: "keine: Eine Entitätskante sagt nicht, welches Ereignis zuerst kam",
   notCausal: "Nicht kausal, weil",
-  isCausal: "Alle Bedingungen aus ADR-012 sind erfüllt: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt verschlüsselt, Absender beobachtet.",
+  isCausal: "Alle Bedingungen aus ADR-012 sind erfüllt: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über einen Schlüssel verknüpft, Absender beobachtet.",
   reasons: {
     entityEdge: "es eine Entitätskante ist: Gemeinsame Entitäten in einem Alarm sind nie ein kausaler Beleg.",
     tacticLabel: "ihre Art aus einem MITRE-Taktik-Label abgeleitet ist, nicht aus einem Beleg.",

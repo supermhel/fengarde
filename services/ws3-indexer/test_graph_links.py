@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from storage.memory import MemoryStore  # noqa: E402
 from router import route  # noqa: E402
+from shared.users import UserStore  # noqa: E402
 import graph_links  # noqa: E402
 import triage_api  # noqa: E402
 
@@ -91,6 +93,12 @@ def test_no_match_gives_empty_keys_and_never_drops_the_link():
     d = _alert("a-4", "ev-4", [_k("proc", "self", H1)])
     out2 = graph_links.annotate_links(_graph([_link("ev-3", "ev-4", "process_tree")]), [c, d])
     check(out2["links"][0]["keys"] == [], "reversed roles must not be reported as the link's key")
+    # same role on both ends: self/self and parent/parent are not a parent -> child key
+    for role in ("self", "parent"):
+        e = _alert("a-5", "ev-5", [_k("proc", role, H1)])
+        f = _alert("a-6", "ev-6", [_k("proc", role, H1)])
+        out3 = graph_links.annotate_links(_graph([_link("ev-5", "ev-6", "process_tree")]), [e, f])
+        check(out3["links"][0]["keys"] == [], f"proc {role}/{role} must not be listed as a process_tree key")
 
 
 def test_logon_and_malformed_keys_ignored_and_input_not_mutated():
@@ -125,6 +133,85 @@ def _get(url):
 def _put(store, doc):
     idx, doc_id = route(doc)
     store.index(idx, doc_id, doc)
+
+
+def _login(port, user, pw):
+    data = json.dumps({"username": user, "password": pw}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/auth/login", data=data, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return resp.headers.get("Set-Cookie").split(";")[0]
+
+
+def _get_cookie(url, cookie):
+    req = urllib.request.Request(url, headers={"Cookie": cookie})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.status, json.loads(r.read().decode())
+
+
+def test_route_incident_of_another_tenant_contributes_nothing():
+    """The incident doc with the graph's id belongs to ANOTHER tenant and lists this tenant's alerts as members:
+    the incident-tenant guard alone must stop it (the per-alert filter would let these alerts through)."""
+    store = MemoryStore()
+    _put(store, _alert("a-p", "ev-p", [_k("proc", "self", H1)]))
+    _put(store, _alert("a-c", "ev-c", [_k("proc", "parent", H1)]))
+    _put(store, {"incident_id": "inc-1", "tenant_id": "other", "first_seen": 1, "last_seen": 2,
+                 "member_alert_ids": ["a-p", "a-c"], "entity_type": "actor", "entity_value": "u"})
+    _put(store, _graph([_link("ev-p", "ev-c", "process_tree")]))
+    srv, port = _serve(store)
+    try:
+        code, body = _get(f"http://127.0.0.1:{port}/incidents/inc-1/graph")
+        lk = body["links"][0]
+        check(code == 200 and lk["keys"] == [] and lk["from_alert_ids"] == [] and lk["to_alert_ids"] == [],
+              f"a foreign-tenant incident must contribute no keys or alert ids: {code} {lk}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_route_store_error_serves_unannotated_graph():
+    """A transient store error during the annotation must not 500 a readable graph."""
+    store = MemoryStore()
+    g = _graph([_link("ev-p", "ev-c", "process_tree")])
+    _put(store, g)
+    _put(store, {"incident_id": "inc-1", "tenant_id": "default", "first_seen": 1, "last_seen": 2,
+                 "member_alert_ids": ["a-p"], "entity_type": "actor", "entity_value": "u"})
+
+    def boom(_ids):
+        raise ConnectionError("alerts index unavailable")
+    store.find_alerts = boom  # type: ignore[method-assign]
+    srv, port = _serve(store)
+    try:
+        code, body = _get(f"http://127.0.0.1:{port}/incidents/inc-1/graph")
+        check(code == 200, f"store error during annotation must still serve 200, got {code}")
+        check(body.get("links") == g["links"], f"the unannotated stored links must be served: {body.get('links')}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_route_with_rbac_on_annotates_for_the_own_tenant():
+    store = MemoryStore()
+    _put(store, _alert("a-p", "ev-p", [_k("proc", "self", H1)], tenant="acme"))
+    _put(store, _alert("a-c", "ev-c", [_k("proc", "parent", H1)], tenant="acme"))
+    _put(store, {"incident_id": "inc-1", "tenant_id": "acme", "first_seen": 1, "last_seen": 2,
+                 "member_alert_ids": ["a-p", "a-c"], "entity_type": "actor", "entity_value": "u"})
+    _put(store, _graph([_link("ev-p", "ev-c", "process_tree")], tenant="acme"))
+    users = UserStore(":memory:")
+    users.create_user("acme_ro", "pw", role="read_only", tenant_id="acme")
+    users.create_user("globex_ro", "pw", role="read_only", tenant_id="globex")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), triage_api.make_handler(store, users_db=users))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        code, body = _get_cookie(f"http://127.0.0.1:{port}/incidents/inc-1/graph", _login(port, "acme_ro", "pw"))
+        check(code == 200 and [k["h"] for k in body["links"][0]["keys"]] == [H1],
+              f"RBAC on, own tenant: the key must be named, got {code} {body.get('links')}")
+        try:
+            code2, _ = _get_cookie(f"http://127.0.0.1:{port}/incidents/inc-1/graph", _login(port, "globex_ro", "pw"))
+        except urllib.error.HTTPError as e:
+            code2 = e.code
+        check(code2 == 404, f"RBAC on, other tenant: the graph must 404 before any annotation, got {code2}")
+    finally:
+        srv.shutdown(); srv.server_close()
 
 
 def test_route_annotates_response_only_and_gates_tenant():
