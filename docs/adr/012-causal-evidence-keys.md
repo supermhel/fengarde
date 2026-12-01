@@ -4,7 +4,7 @@
 ("PRs oeffnen, Status Accepted"), together with ADR-011, which this ADR depends on. The
 sign-off checklist at the end was NOT ticked item by item and stays open as the
 list of sub-decisions and conditions. Accepting changes no file in `services/`,
-`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Date:** 2026-11-06. **Builds on:** ADR-011 (event-time ordering of
+`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
 graph evidence; Accepted 2026-11-13). **Amends, if
 accepted:** the no-transitive-inference rule of ADR-009 / ADR-010 by adding ONE
 narrowly defined exception (cross-alert link on an equal causal key), and the
