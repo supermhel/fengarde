@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type EvidencePackage, type Incident, type IncidentGraph, type Result } from "../data/api";
 import { Graph } from "../hmi/hmi";
+import { EvidenceDetail, LinksTable, type Picked } from "./GraphEvidence";
+import { G } from "./graph.i18n";
 import { downloadText } from "../lib/download";
 import { fmtTime } from "../lib/time";
 import { useConsole } from "../store";
@@ -55,6 +57,7 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
   const [entity, setEntity] = useState<{ id: string; r: Result<Record<string, unknown>> | null } | null>(null);
   const [rlang, setRlang] = useState<"de" | "en">(lang);
   const [report, setReport] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
 
   async function pick(id: string) {
     setEntity({ id, r: null });
@@ -86,7 +89,17 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
       <h2>{t.graph}</h2>
       {graph === null ? <p className="note">…</p>
         : !graph.ok ? <p className="note">{graph.status === 404 ? t.noGraph : `${t.unreachable}: ${graph.reason}`}</p>
-        : <><Graph nodes={graph.data.nodes} edges={graph.data.edges} onPick={pick} /><p className="note">{t.graphHint}</p></>}
+        : <>
+            <Graph nodes={graph.data.nodes} edges={graph.data.edges} onPick={pick}
+              onPickEdge={(i) => setPicked({ type: "edge", index: i })} selectedEdge={picked?.type === "edge" ? picked.index : null} />
+            <p className="note">{t.graphHint}</p>
+            <h2 style={{ marginTop: 14 }}>{G[lang].links} ({(graph.data.links || []).length})</h2>
+            <LinksTable links={graph.data.links || []} truncated={graph.data.links_truncated} picked={picked}
+              onPick={(i) => setPicked({ type: "link", index: i })} />
+            {(graph.data.links || []).length > 0 && <p className="note">{G[lang].linksHint}</p>}
+            {picked && <EvidenceDetail picked={picked} edges={graph.data.edges} links={graph.data.links || []}
+              nodes={graph.data.nodes} onClose={() => setPicked(null)} />}
+          </>}
       {entity && (
         <div className="report" aria-live="polite" style={{ marginTop: 8 }}>
           <b className="mono">{entity.id}</b>{"\n\n"}

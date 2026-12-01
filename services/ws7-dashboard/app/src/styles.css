@@ -320,6 +320,22 @@ textarea.note-in { width: 100%; min-height: 56px; background: var(--panel-2); bo
 }
 .graph .gnode.pick { cursor: pointer; }
 .graph .gnode.pick:hover rect, .graph .gnode.pick:focus-visible rect { fill: var(--brand-mid); }
+.graph .ghit { stroke: transparent; stroke-width: 14; fill: none; }
+.graph .gedge-g.pick { cursor: pointer; outline: none; }
+.graph .gedge-g.pick:hover .gedge, .graph .gedge-g.pick:focus-visible .gedge, .graph .gedge-g.sel .gedge { stroke: var(--brand); stroke-width: 3; }
+.graph .gedge-g.pick:focus-visible .gsub, .graph .gedge-g.sel .gsub { fill: var(--ink); font-weight: 700; }
+/* ---- edge / link evidence panel (ADR-012 WP 9) ---- */
+.evidence-detail { margin-top: 10px; background: var(--panel-2); border: 1px solid var(--rule); border-left: 3px solid var(--nominal); border-radius: 6px; padding: 10px 12px; }
+.evidence-detail.k-causal { border-left-color: var(--brand); }
+.evidence-detail h3 { display: flex; align-items: center; gap: 8px; font: 600 14px/1.3 var(--font); margin: 0 0 6px; }
+.evidence-detail h3 .aside { margin-left: auto; }
+.evidence-detail .kv { margin: 6px 0; grid-template-columns: 128px 1fr; font-size: 13px; }
+.evidence-detail .why { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.kind-tag { display: inline-block; white-space: nowrap; font: 600 12px/1.6 var(--mono); padding: 0 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); }
+.kind-tag.k-causal { background: var(--brand-soft); border-color: var(--brand); }
+table.data.links { font-size: 13px; }
+table.data.links td { white-space: nowrap; }
+.data tbody tr.clk:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pill.warn { background: color-mix(in oklab, var(--amber) 22%, var(--panel)); border-color: var(--amber); color: var(--ink); }
 
 /* ---- demo build only ---- */

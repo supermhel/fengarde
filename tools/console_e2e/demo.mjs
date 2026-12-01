@@ -39,7 +39,19 @@ await sleep(800);
 ok("replay: the incident appears in the nav", !!(await page.$('.nav a[href="#/incidents"] .count')));
 await page.goto(URL + "#/incidents"); await sleep(1200);
 await page.locator("table.data tbody tr.clk").first().click(); await sleep(900);
-ok("incident detail shows the causal graph", !!(await page.$(".graph")));
+ok("incident detail shows the entity graph", !!(await page.$(".graph")));
+{ // ADR-012 WP 9: product wording + the edge evidence panel on recorded data (entity edges only, no key links)
+  const fp = await page.textContent(".faceplate");
+  ok("graph is titled an entity graph with event-time evidence, never 'Causal graph'", fp.includes("entity graph with event-time evidence") && !/causal graph/i.test(fp));
+  ok("recorded incident: links section says there is no key link", !!(await page.$(".links-empty")));
+  await page.locator(".graph .gedge-g.pick").first().click(); await sleep(400);
+  ok("edge click opens the panel: entity-linked, basis entity, not causal because it is an entity edge",
+    (await page.getAttribute(".evidence-detail", "data-kind")) === "entity-linked" && (await page.textContent(".evidence-detail")).includes("Not causal because")
+    && !!(await page.$('.evidence-detail li[data-reason="entityEdge"]')) && (await page.textContent(".evidence-detail")).includes("Evidence interval (ADR-011)"));
+  await page.locator(".graph .gedge-g.pick").first().focus(); await page.keyboard.press("Enter"); await sleep(200);
+  ok("edges are keyboard-reachable buttons", (await page.getAttribute(".graph .gedge-g.pick", "aria-pressed")) === "true");
+  await shot("demo-edge-panel");
+}
 await page.locator("button.btn", { hasText: /build/i }).first().click(); await sleep(1500);
 ok("evidence package builds and reads Verified", (await page.textContent("main")).includes("Verified"));
 await shot("demo-incident");
@@ -114,6 +126,35 @@ await page.locator("button.btn", { hasText: /Erstellen/ }).first().click(); awai
 ok("ai-ot DE: evidence reads Geprüft", (await page.textContent("main")).includes("Geprüft"));
 await shot("demo-ai-ot-de");
 await page.click('.top .seg button:has-text("EN")'); await sleep(300);
+
+// third scenario: key-linked process tree (synthetic keyed storyline, real pipeline; scope asserted = shipped default)
+await page.selectOption(".demo-bar select", "keyed"); await sleep(600);
+ok("keyed: badged synthetic input, discloses scope asserted", /synthetic/i.test(await page.textContent(".chip.demo")) && /scope asserted/i.test(await page.textContent(".chip.demo")));
+await page.click("button:has-text('Replay the process tree')");
+await page.waitForFunction(() => document.querySelector(".demo-bar")?.textContent.includes("Replay again"), null, { timeout: 120000 });
+await page.goto(URL + "#/incidents"); await sleep(1200);
+await page.locator("table.data tbody tr.clk", { hasText: "wks-leg-12" }).first().click(); await sleep(1200);
+const kinds = await page.$$eval("table.links tbody tr .kind-tag", (els) => els.map((e) => e.textContent));
+ok(`keyed: the incident lists its key links (${kinds.length}), all key-linked, none causal`, kinds.length >= 1 && kinds.every((k) => k === "key-linked"), kinds.join(","));
+await page.locator("table.links tbody tr.clk").first().click(); await sleep(400);
+const panel = await page.textContent(".evidence-detail");
+ok("keyed: link panel shows kind key-linked, basis process tree, scope asserted, order forward",
+  (await page.getAttribute(".evidence-detail", "data-kind")) === "key-linked" && panel.includes("process tree") && panel.includes("asserted:") && panel.includes("forward:"), panel.slice(0, 200));
+const keyTitle = await page.getAttribute(".evidence-detail ul.keys code", "title");
+const keyText = await page.textContent(".evidence-detail ul.keys code");
+ok("keyed: the key is shown hashed and shortened (8 of 16 hex), with namespace and roles", /^[0-9a-f]{16}$/.test(keyTitle || "") && keyText === keyTitle.slice(0, 8) + "…" && panel.includes("process") && panel.includes("self → parent"));
+ok("keyed: 'not causal because' names the asserted scope", panel.includes("Not causal because") && !!(await page.$('.evidence-detail li[data-reason="scopeAsserted"]')));
+ok("keyed: the panel names the member alerts behind both ends", (panel.match(/Alerts:/g) || []).length === 2);
+await shot("demo-keyed-link");
+await page.locator("table.links tbody tr.clk").nth(1).focus(); await page.keyboard.press("Enter"); await sleep(300);
+ok("keyed: link rows are keyboard-selectable", (await page.locator("table.links tbody tr.clk").nth(1).getAttribute("aria-selected")) === "true");
+await page.click('.top .seg button:has-text("DE")'); await sleep(500);
+const panelDe = await page.textContent(".evidence-detail");
+ok("keyed DE: panel in German, kind term verbatim", panelDe.includes("Nicht kausal, weil") && panelDe.includes("Prozessbaum") && panelDe.includes("key-linked") && (await page.textContent(".faceplate")).includes("Entitätsgraph mit Ereigniszeit-Belegen"));
+await shot("demo-keyed-link-de");
+await page.click('.top .seg button:has-text("EN")'); await sleep(300);
+await page.locator(".graph .gedge-g.pick").first().click(); await sleep(300);
+ok("keyed: an edge of the same incident stays entity-linked", (await page.getAttribute(".evidence-detail", "data-kind")) === "entity-linked");
 await page.selectOption(".demo-bar select", "lab"); await sleep(600);
 ok("scenario switch back: lab is quiet and recorded again", (await page.textContent(".banner")).toLowerCase().includes("no active alarms") && (await page.textContent(".chip.demo")).toLowerCase().includes("recorded"));
 await page.goto(URL + "?scenario=ai-ot#/overview"); await sleep(1500);
@@ -130,15 +171,17 @@ for (const r of ["overview", "alarms", "incidents", "events", "coverage", "sourc
   if (!(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))) { ok(`mobile: #/${r} no horizontal overflow`, false); }
 }
 // the second scenario carries the longest badge ("... · 12x faster · stub AI"): it must wrap, not scroll the page, in DE and EN
-await page.selectOption(".demo-bar select", "ai-ot"); await sleep(400);
+for (const sc of ["ai-ot", "keyed"]) {
+await page.selectOption(".demo-bar select", sc); await sleep(400);
 for (const lg of ["DE", "EN"]) {
   await page.click(`.top .seg button:has-text("${lg}")`); await sleep(400);
   for (const r of ["overview", "alarms"]) {
     await page.goto(URL + "#/" + r); await sleep(500);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     const chipFits = await page.evaluate(() => { const c = document.querySelector(".chip.demo").getBoundingClientRect(); return c.left >= 0 && c.right <= window.innerWidth + 1; });
-    ok(`mobile ai-ot ${lg}: #/${r} no horizontal overflow and the disclosure chip is fully visible`, fits && chipFits);
+    ok(`mobile ${sc} ${lg}: #/${r} no horizontal overflow and the disclosure chip is fully visible`, fits && chipFits);
   }
+}
 }
 ok("demo: no uncaught errors and no failed requests", errs.length === 0 && bad.length === 0, errs.concat(bad).join(" | "));
 await b.close();
