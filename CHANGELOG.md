@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-01, roadmap M3, docs only: twin oracle `process_anomaly` inconsistency closed in the record)
+
+- `SSOT.md`: the OPEN 2026-09-03 item (oracle declares `process_anomaly` a `no_rule_exists` gap while the scenario emits a real FC6 write) is marked RESOLVED. The oracle change itself already shipped on 2026-10-01 (`5d2aacb3`): `process_anomaly` declares `ot_modbus_unauthorized_write` (high), `known_inconsistency` is gone. Re-measured on `main` (seed 7): severity confusion **7 correct / 0 over / 0 under / 0 unexpected** (was 6/0/0/1); the frozen `baseline.json` has no such cell and no baseline-delta number moves. Stale oracle counts in the SSOT claims table corrected (6 referenced rule ids, 2 declared gaps; were 8 and 3). No oracle, scenario, baseline, ratchet or threshold change.
+
 ### Added (2026-11-30, ADR-012 pooled gate at scope trust `observed`, W3c, eval only; stacked on PR #213)
 
 - `report.grade_causal_links(..., scope="observed")` rebuilds the alerts with `FENGARDE_WS1_DIRECT=1` (ws4 puts `siem.sender.ip` into the key hash and labels the keys `observed`; the twin builders already ship every host under its own stable `meta.shipper_ip`, which ws2 copies to `siem.sender.ip`, so no `services/` file changed). The SAME `causal_links.gate`, seed 7 and thresholds run beside the unchanged `asserted` pass, stored under `scenario_matrix` `causal_links.observed`. `scope_trust` is verified on the keys of the graded alerts and on the links ws8 emitted, not read off the env.
