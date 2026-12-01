@@ -11,6 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SSOT.md`: the OPEN 2026-09-03 item (oracle declares `process_anomaly` a `no_rule_exists` gap while the scenario emits a real FC6 write) is marked RESOLVED. The oracle change itself already shipped on 2026-10-01 (`5d2aacb3`): `process_anomaly` declares `ot_modbus_unauthorized_write` (high), `known_inconsistency` is gone. Re-measured on `main` (seed 7): severity confusion **7 correct / 0 over / 0 under / 0 unexpected** (was 6/0/0/1); the frozen `baseline.json` has no such cell and no baseline-delta number moves. Stale oracle counts in the SSOT claims table corrected (6 referenced rule ids, 2 declared gaps; were 8 and 3). No oracle, scenario, baseline, ratchet or threshold change.
 
+### Added (2026-12-01, roadmap B5 = ADR-012 WP 9: console edge/link evidence panel)
+
+- Incident view: every graph edge is a keyboard-reachable button and a new "Key evidence between alerts" list shows the
+  ADR-012 `links`. Selecting either opens a panel with the kind in ADR-012's fixed vocabulary (`entity-linked`,
+  `time-ordered`, `key-linked`, `causal`), basis, the hashed keys (shortened, with namespace and roles), the ADR-011
+  evidence interval, scope trust, order and a plain "not causal because ..." list, in German and English. The kind is
+  derived strictly (`services/ws7-dashboard/app/src/lib/evidence.ts`, 16 unit tests): causal only for a process-tree or
+  network-flow link with order forward (a tie is allowed on process_tree only), scope trust `observed`; `asserted` caps
+  at key-linked; agent sessions always read "declared by the agent"; unknown values fail closed; entity edges stay
+  entity-linked; a path through an entity edge is at best time-ordered; paths over 8 hops are capped.
+- WS-3 `GET /incidents/{id}/graph` adds `keys` and `from_alert_ids` / `to_alert_ids` to each link, looked up from the
+  member alerts' `causal_keys` (response only; the stored doc and the `incident.graph` bus payload are unchanged; a
+  foreign-tenant alert never contributes). `services/ws3-indexer/graph_links.py`, test `test_graph_links.py`.
+- Demo: third scenario `keyed` (`tools/build_keyed_fixtures.py`, staleness test `tools/test_build_keyed_fixtures.py`):
+  the twin's keyed storyline `endpoint_macro_c2` through the real pipeline at the shipped-default scope trust
+  (`asserted`), so its 16 links show as key-linked with the reason. `tools/console_e2e/demo.mjs` checks the panel (lab
+  edge, keyed link, keys, DE, keyboard); `check.mjs` gains read-only panel checks for the live stack (not run here).
+
+### Changed (2026-12-01, roadmap B5)
+
+- Console wording: "Causal graph" / "Kausalgraph" is now "Typed entity graph with event-time evidence" /
+  "Typisierter Entitätsgraph mit Ereigniszeit-Belegen" (ADR-012 s.3 wording table: no "causal" until the gate passes
+  at scope `observed` on real data and the owner decides).
+
 ### Added (2026-12-01, roadmap R2: one-minute path, tools/CI/packaging only, no services/ change)
 
 - `tools/fengarde_demo.py` (`fengarde-demo` after `pip install -e .`, or `make one-minute`): one command runs 32 synthetic raw
