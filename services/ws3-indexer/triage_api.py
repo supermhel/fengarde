@@ -122,6 +122,7 @@ import rules_view  # noqa: E402
 import nis2_template  # noqa: E402
 import audit  # noqa: E402
 import evidence_package  # noqa: E402
+import graph_links  # noqa: E402
 import inventory_write  # noqa: E402
 import admin_api  # noqa: E402
 
@@ -477,6 +478,16 @@ def route_get_incident_graph(self, incident_id: str):
     _, doc = found
     if not self._tenant_gate(session, doc, "incident graph not found"):
         return
+    # ADR-012 WP 9 (additive, read side only): name the hashed keys behind
+    # each link from the member alerts' own causal_keys. The stored doc and
+    # the bus payload are untouched; a graph without links is served as is.
+    if doc.get("links"):
+        inc = self.deps.store.find_incident(incident_id)
+        same_tenant = inc is not None and inc[1].get("tenant_id") == doc.get("tenant_id")
+        member_ids = set(inc[1].get("member_alert_ids") or []) if same_tenant else set()
+        alerts = [a for a in (self.deps.store.find_alerts(member_ids) if member_ids else [])
+                  if a.get("tenant_id") == doc.get("tenant_id")]
+        doc = graph_links.annotate_links(doc, alerts)
     return self._send(200, doc)
 
 

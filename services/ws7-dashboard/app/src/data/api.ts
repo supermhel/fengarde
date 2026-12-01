@@ -67,8 +67,20 @@ export interface Incident {
 }
 
 export interface GraphNode { entity_id: string; entity_type: string; entity_value: string; label?: string }
-export interface GraphEdge { from: string; to: string; kind: string; ts_ms?: number; event_id?: string }
-export interface IncidentGraph { nodes: GraphNode[]; edges: GraphEdge[]; incident_id: string }
+/** incident.graph v2 edge (services/ws8-correlation/INTERFACE.md): an ENTITY edge, with the ADR-011 evidence interval. */
+export interface GraphEdge {
+  from: string; to: string; kind: string; ts_ms?: number | null; event_id?: string;
+  first_ts_ms?: number | null; last_ts_ms?: number | null; evidence_count?: number; timed_evidence_count?: number;
+}
+/** One hashed key behind a link, added by WS-3's graph route from the member alerts' causal_keys (ADR-012 WP 9). */
+export interface LinkKey { ns: string; h: string; from_role: string; to_role: string; from_trust: string; to_trust: string }
+/** ADR-012 link between two member alerts (by event id). keys / *_alert_ids come from WS-3, the rest from WS-8. */
+export interface GraphLink {
+  from_event_id: string; to_event_id: string; basis: string; order: string;
+  from_ts_ms: number | null; to_ts_ms: number | null; trust: string;
+  keys?: LinkKey[]; from_alert_ids?: string[]; to_alert_ids?: string[];
+}
+export interface IncidentGraph { nodes: GraphNode[]; edges: GraphEdge[]; incident_id: string; links?: GraphLink[]; links_truncated?: boolean }
 export interface EvidencePackage {
   package_id: string; incident_id: string; built_at_ms: number;
   blocks: { block_id: string; content?: unknown; header_hash?: string }[];

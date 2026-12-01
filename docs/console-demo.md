@@ -50,6 +50,28 @@ domain and reads credential material, then a Modbus/TCP write outside the PLC ad
 - Regenerate with `python tools/build_ai_ot_fixtures.py`; `tools/test_build_ai_ot_fixtures.py` fails when the
   committed `fixtures-ai-ot.json` is stale (it ignores only wall-clock stamps).
 
+## The third scenario: key-linked process tree (generated, not recorded)
+
+Pick it in the demo bar's scenario list, or open `docs/demo/?scenario=keyed`. It exists so the incident graph's
+**edge and link evidence panel** (ADR-012 work package 9) has key links to show: neither the lab recording nor the
+AI-to-OT chain carries an ADR-012 key.
+
+- **Input is synthetic and builder-authored**: the evaluation twin's keyed storyline `endpoint_macro_c2`
+  (`eval/twin/storyline_endpoint_macro_c2.py`, seed 7). Its Sysmon-shaped records carry process GUIDs that the twin's
+  builder wrote. No real Sysmon capture exists in this repository.
+- **Everything after the input is the production code**, run in-process by `tools/build_keyed_fixtures.py` exactly as
+  the AI-to-OT builder runs it. The links come from WS-8's `incident.graph`, the hashed keys behind each link from
+  WS-3's graph route (`services/ws3-indexer/graph_links.py`).
+- **Scope trust is the shipped default** (`FENGARDE_WS1_DIRECT` unset), so every key and every link is `asserted` and
+  the console shows them as **key-linked, not causal**, with the reason. The demo never shows an `observed` link: that
+  needs an operator to declare ws1 directly reachable, which a static demo cannot honestly do.
+- Two incidents (the actor and the workstation, same 15 member alerts) carry 8 `process_tree` links each; the third
+  (the workstation's IP) carries none: only one of its 5 member alerts holds a key, so there is no pair to link.
+- **Per-alarm reports and NIS2 drafts are not part of this scenario** (the demo shows its plain note); the incident
+  report and the evidence package are. The 60 s between steps replay 12x faster, as in the AI-to-OT scenario.
+- Regenerate with `python tools/build_keyed_fixtures.py`; `tools/test_build_keyed_fixtures.py` fails when the committed
+  `fixtures-keyed.json` is stale, when a link has no key, or when any key or link is not `asserted`.
+
 ## What is edited
 
 - **Timestamps are shifted** so the recording reads as "just now" (history sits just before page load; the replayed

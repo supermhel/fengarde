@@ -51,8 +51,17 @@
   targets; `/api/ops/*` and `/api/prom/*` use the admin one.
 - `GET /entities/{id}` (Phase 5, 2026-09-04) — a WS-9-resolved entity's
   current canonical state (`entity.updates` topic, indexed).
-- `GET /incidents/{id}/graph` (Phase 5) — the typed causal DAG WS-8 emitted
-  for this incident (`incident.graph` v2, indexed).
+- `GET /incidents/{id}/graph` (Phase 5) — the typed entity graph WS-8 emitted
+  for this incident (`incident.graph` v2, indexed). When the graph carries
+  ADR-012 `links`, the RESPONSE (never the stored doc, never the bus payload)
+  adds to each link `keys` (`[{ns, h, from_role, to_role, from_trust,
+  to_trust}]`: the hashed keys of the link's namespace that both endpoints'
+  member alerts hold with the roles WS-8 links on) and `from_alert_ids` /
+  `to_alert_ids` (`graph_links.py`, ADR-012 WP 9; test
+  `test_graph_links.py`). Alerts of another tenant never contribute. An empty
+  `keys` means the member alerts were not found or hold no matching key; the
+  link is served as WS-8 emitted it. A graph without links is served
+  unchanged.
 - `GET /incidents/{id}/evidence` (Phase 5) — builds, hash-verifies, and
   serves this incident's evidence package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
