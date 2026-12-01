@@ -87,6 +87,7 @@ so any piece can be scaled or replaced without rewriting the others.
 
 | Way | Needs | What you get |
 |---|---|---|
+| **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run, with a replayable attack, the architecture, the rule list as recorded (46 of the 58 rules the repo ships today; the page has not been regenerated since) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
@@ -104,6 +105,8 @@ make demo        # docker compose up -- a real SSH brute-force alert appears
 No Docker on hand? The whole detection pipeline runs zero-infra:
 
 ```sh
+python3 -m venv .venv && . .venv/bin/activate   # Windows: python -m venv .venv && .venv\Scripts\activate
+pip install -e . && fengarde-demo   # raw lines -> incident -> evidence package -> NIS2 draft DE+EN (synthetic input, stub AI)
 make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker/Redis/OpenSearch
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```

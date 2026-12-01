@@ -1,3 +1,36 @@
+# Packaging exists for ONE purpose (roadmap R2, the one-minute path): a stranger runs
+#   git clone https://github.com/supermhel/fengarde.git && cd fengarde
+#   pip install -e .
+#   fengarde-demo
+# and sees raw log lines become a verified incident and a NIS2 draft, zero infra.
+# The services are NOT packaged (they run from the checkout and in their own
+# containers); the only module installed is tools/fengarde_demo.py, which finds the
+# checkout itself. Not published to PyPI: the version is a placeholder, and the git
+# release tag (vX.Y.Z) is the real version. PyYAML is a range, not the services'
+# exact 6.0.2 pin, so Python versions newer than 6.0.2's wheels still install.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fengarde"
+version = "0.0.0"
+description = "FENGARDE security evidence pipeline: zero-infra one-minute demo entry point"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6.0.2,<7"]
+
+[project.scripts]
+fengarde-demo = "fengarde_demo:main"
+
+[project.urls]
+Homepage = "https://github.com/supermhel/fengarde"
+
+[tool.setuptools]
+package-dir = {"" = "tools"}
+py-modules = ["fengarde_demo"]
+
 [tool.ruff]
 line-length = 135
 target-version = "py311"
