@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-01, Windows lab capture scripts, no code change)
+
+- `lab/windows/`: `run-lab.ps1` captures real Security, System and Sysmon records with Fluent Bit to a local file (the script behind the 2026-11-13 lab runs), with its Sysmon and Fluent Bit configs and a README. Run only on a dedicated lab VM (owner decision, roadmap B7). `-Undo` restores the audit policy from a backup taken on the first run, restores the prior `ProcessCreationIncludeCmdLine_Enabled` value, and uninstalls Sysmon only if the script installed it. Captures contain the throwaway lab user's password in command lines; scrub before sharing.
+
 ### Changed (2026-12-01, roadmap M3, docs only: twin oracle `process_anomaly` inconsistency closed in the record)
 
 - `SSOT.md`: the OPEN 2026-09-03 item (oracle declares `process_anomaly` a `no_rule_exists` gap while the scenario emits a real FC6 write) is marked RESOLVED. The oracle change itself already shipped on 2026-10-01 (`5d2aacb3`): `process_anomaly` declares `ot_modbus_unauthorized_write` (high), `known_inconsistency` is gone. Re-measured on `main` (seed 7): severity confusion **7 correct / 0 over / 0 under / 0 unexpected** (was 6/0/0/1); the frozen `baseline.json` has no such cell and no baseline-delta number moves. Stale oracle counts in the SSOT claims table corrected (6 referenced rule ids, 2 declared gaps; were 8 and 3). No oracle, scenario, baseline, ratchet or threshold change.
