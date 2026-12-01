@@ -56,14 +56,16 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     (r"^corpus_b/cross_case_merge_clean$", "higher"),
     (r"^quality/(macro_f1|[^/]+/f1)$", "higher"),
     # ADR-012 W3b: the pooled key-evidence (causal link) gate. gate_pass is True only for the verdict ``pass``.
-    (r"^causal/(gate_pass|gradable|storylines_contributing|precision|recall|direction_accuracy)$", "higher"),
-    (r"^causal/max_storyline_share$", "lower"),
-    (r"^causal/basis/[^/]+/gradable$", "higher"),
-    (r"^causal/key_shuffle/(precision|recall)$", "lower"),
-    (r"^causal/key_shuffle_sweep/collapsed_n$", "higher"),
-    (r"^causal/key_shuffle_sweep/(worst_precision|worst_recall)$", "lower"),
-    (r"^causal/controls/(key_drop_ok|key_collide_ok)$", "higher"),
-    (r"^causal/scn/[^/]+/(gradable|precision|recall)$", "higher"),
+    (r"^causal/(observed/)?(gate_pass|gradable|storylines_contributing|precision|recall|direction_accuracy|scope_verified)$", "higher"),
+    (r"^causal/(observed/)?max_storyline_share$", "lower"),
+    (r"^causal/(observed/)?basis/[^/]+/gradable$", "higher"),
+    (r"^causal/(observed/)?key_shuffle/(precision|recall)$", "lower"),
+    (r"^causal/(observed/)?key_shuffle_sweep/collapsed_n$", "higher"),
+    (r"^causal/(observed/)?key_shuffle_sweep/(worst_precision|worst_recall)$", "lower"),
+    (r"^causal/(observed/)?controls/(key_drop_ok|key_collide_ok|key_forge_ok)$", "higher"),
+    (r"^causal/(observed/)?scn/[^/]+/(gradable|precision|recall)$", "higher"),
+    # ADR-012 W3c: the scope negatives (flag unset / no sender / proxy) hold on every keyed storyline.
+    (r"^causal/observed/negatives_ok$", "higher"),
 )
 _COMPILED_DIRECTIONS = tuple((re.compile(p), d) for p, d in DIRECTION_RULES)
 
