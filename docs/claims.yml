@@ -44,19 +44,26 @@ claims:
   status: INSUFFICIENT
   runs_in: gate
   evidence:
-    - path: tools/demo_e2e.py
-      cmd: python tools/demo_e2e.py
-    - path: services/ws8-correlation/test_contract.py
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
     - path: services/ws3-indexer/test_evidence_package.py
-    - path: services/ws3-indexer/test_nis2_template.py
     - path: eval/twin/report.py
   note: >-
-    Every stage is tested, but no single test or command runs raw line -> alert ->
-    incident -> verified package -> NIS2 draft in one chain (roadmap R2 adds it).
-    Separately, "verified" reads as tamper-checked and is not: see cap-evidence-package
-    (the package is built and verified in the same call, nothing signed or anchored)
-    and the guard row evidence-tamper-evident.
-  exit: "R2 chain merged and the word 'verified' either qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident."
+    The chain is proven: one command runs raw lines -> OCSF -> alerts -> WS-8
+    incident -> evidence package built by WS-3's route helper ->
+    verify_evidence_package() -> NIS2 draft DE+EN, and a test fails if any stage is
+    skipped (synthetic IT input: Cisco ASA + sshd; stub AI; OT and AI-agent sources
+    reach incidents in the twin, row cap-twin, not in this command). What is not
+    proven is the word "verified" as a reader hears it: the package is built and
+    verified in the same call from the store, nothing signed or anchored (see
+    cap-evidence-package and the guard row evidence-tamper-evident). The demo's
+    tamper test mutates the package in memory, which shows the verifier works, not
+    that stored evidence is protected. The draft is a draft: entity facts are
+    placeholders, nothing is legally validated, and its "causal timeline" wording is
+    its own row (nis2-draft-causal-heading).
+  exit: "The word 'verified' is qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident; the one-minute-path CI job stays green."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
@@ -150,19 +157,19 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct."
 
 - id: why-evidence
-  claim: "Incidents carry a typed causal graph and a Merkle hash-chain evidence package that the API verifies before serving it."
+  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
   source: README.md
   readme: "Evidence, not just alerts."
-  quote: "Incidents carry a typed causal graph and a"
-  status: AHEAD-OF-EVIDENCE
+  quote: "Incidents carry a typed graph and a"
+  status: INSUFFICIENT
   runs_in: gate
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked.
-  exit: "Bullet uses ADR-012 wording (open PR #215), then PASS for the qualified text."
+    The README bullet now uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. INSUFFICIENT, not PASS: no order controls (mirror/swap/shift_1h) or mixed-path hop test behind the direction accuracy yet (roadmap B3), no real Sysmon/Zeek/Suricata capture, and the intro line 'grouped into incidents with a causal graph' is still unqualified (row hero/intro). See causal-key-linked.
+  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for the qualified text."
 
 - id: why-honest
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
@@ -220,6 +227,32 @@ claims:
       cmd: python tools/check_counts.py
   note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
   exit: "Page regenerated; the README row then drops the '46 of' wording."
+
+- id: try-one-minute
+  claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
+  source: README.md
+  readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
+  quote: "A test fails if any stage is skipped"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
+    - path: pyproject.toml
+      cmd: pip install -e .
+    - path: .github/workflows/ci.yml
+  note: >-
+    CI job one-minute-path creates a venv, runs pip install -e . and fengarde-demo on a
+    clean ubuntu runner, and is required through the contract-tests aggregator; the stage
+    test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
+    2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
+    Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
+    (Debian 12+, Ubuntu 23.04+, Homebrew). The NIS2 draft it prints has a caveat of its
+    own: row nis2-draft-causal-heading. "Verified" is the package's self-check, see
+    cap-evidence-package.
+  exit: "The clean-runner job or the stage test fails."
 
 - id: try-make-e2e
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
@@ -352,8 +385,8 @@ claims:
   claim: "Causal incident graph: works."
   source: README.md
   readme: "Causal incident graph"
-  quote: "| **Causal incident graph** | ✅ Works |"
-  status: AHEAD-OF-EVIDENCE
+  quote: "| **Causal incident graph** | ⚠️ Partial |"
+  status: INSUFFICIENT
   runs_in: gate
   evidence:
     - path: services/ws8-correlation/test_incident_graph_v2.py
@@ -361,11 +394,8 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. "Causal" is licensed only
-    as ADR-012 section 3 words it; on main the gate passes at scope 'asserted'
-    on synthetic data, which caps the wording at "key-linked". See
-    causal-key-linked.
-  exit: "README row uses ADR-012 wording (open PR #215); this row then tracks causal-key-linked."
+    The typed DAG with per-edge evidence is tested. The README row now says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 126/297 (~42%). The observed-scope gate pass is on main (PR #214); direction accuracy has no order control behind it yet (roadmap B3). See causal-key-linked.
+  exit: "Order controls and hop test land (B3), or a real capture grades the links -> PASS for the qualified row."
 
 - id: cap-ws9
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
@@ -803,7 +833,7 @@ claims:
     Suricata/Zeek flows within one sensor, with ws1 directly reachable
     (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297
     attack alerts (~42%).
-  source: "open PR #215 (README wording, not merged)"
+  source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
   evidence:
@@ -817,9 +847,10 @@ claims:
     (19 of 20 seeds); coverage 126/297 = 0.424. ADR-012 section 3 caps an
     asserted-scope pass at "key-linked (scope asserted by the log record)".
     The observed-scope measurement that licenses "causal" with
-    FENGARDE_WS1_DIRECT=1 is in open PR #214, not on main. All data is
-    synthetic and builder-authored.
-  exit: "PR #214 merges (observed-scope pass on main) -> PASS for this exact wording, still synthetic-only."
+    FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
+    level). Still no order controls or mixed-path hop test (roadmap B3). All
+    data is synthetic and builder-authored.
+  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for this exact wording."
 
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
@@ -840,3 +871,22 @@ claims:
     - path: services/ws3-indexer/triage_api.py
   note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain."
   exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
+
+- id: nis2-draft-causal-heading
+  claim: "The incident NIS2 draft presents a 'Causal timeline' (DE: 'Kausaler Ablauf') covering the incident's alerts."
+  source: "printed by fengarde-demo and POST /incidents/{id}/report (services/ws3-indexer/nis2_template.py), not stated in the README"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/nis2_template.py
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: >-
+    Seen in the one-minute path: the draft's timeline has one entry, an entity-linked
+    `used_ip` edge (actor -> ip), under the heading "Causal timeline", which ADR-012
+    section 1 says an entity-linked edge must not be called. It also lists 1 of the 2
+    member alerts: the port-scan alert carries no actor, so WS-8 draws no edge for it and
+    the timeline drops it. Fixing it needs a services/ change (heading and which alerts
+    the timeline lists); recorded here, not changed in the R2 PR. Owner decision.
+  exit: "The heading follows ADR-012 wording for entity-linked edges and the timeline lists every member alert; then PASS."
