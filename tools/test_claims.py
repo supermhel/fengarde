@@ -121,6 +121,22 @@ def stray_readme_count_fails():
 
 
 @case
+def stray_mitre_count_fails():
+    t = make_tree()
+    edit(t, "README.md", "Built for the European", "45 MITRE-tagged rules ship. Built for the European")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "'45 mitre' mentioned" in out, out
+
+
+@case
+def capitalised_stray_count_fails():
+    t = make_tree()
+    edit(t, "README.md", "Built for the European", "We ship 57 Rules. Built for the European")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "'57 rules' mentioned" in out, out
+
+
+@case
 def readme_pattern_removed_fails():
     t = make_tree()
     edit(t, "README.md", "rules carry a MITRE tag", "rules are tagged")

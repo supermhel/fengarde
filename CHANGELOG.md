@@ -12,27 +12,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/fengarde_demo.py` (`fengarde-demo` after `pip install -e .`, or `make one-minute`): one command runs 32 synthetic raw
   lines (Cisco ASA port scan + sshd brute force from one IP) through the real WS-2, WS-4, WS-5 (offline stub), WS-8 and WS-3
   code on the memory bus, builds the incident's evidence package with WS-3's own route helper, runs
-  `verify_evidence_package()`, and prints the German and English NIS2 incident drafts. About 3 s locally; zero infra.
+  `verify_evidence_package()`, and prints the German and English NIS2 incident drafts. A few seconds; zero infra.
 - `tools/test_fengarde_demo.py`: skipping any of the 8 stages fails naming it; a tampered package fails verification and
   yields no draft. Wired into `run_all_tests.sh` tier fast next to `make e2e`.
 - `pyproject.toml` gains `[project]` (PyYAML only, `fengarde-demo` console script; version 0.0.0, not published). New CI
-  job `one-minute-path`: clean ubuntu runner, `pip install -e .`, `fengarde-demo`.
-- README "Try it" gets the command as its first row, labelled synthetic input and stub AI; claim register row `hero`
-  moves from INSUFFICIENT to PASS (scope: synthetic IT input), new row `try-one-minute`.
+  job `one-minute-path`: clean ubuntu runner, fresh venv, `pip install -e .`, `fengarde-demo`.
+- README "Try it" gets the command as its first row (in a venv, since system Pythons refuse a bare `pip install`), labelled
+  synthetic input and stub AI. Claim register: new rows `try-one-minute` (PASS) and `nis2-draft-causal-heading`
+  (AHEAD-OF-EVIDENCE); `hero` stays INSUFFICIENT. CI job `one-minute-path` is required through `contract-tests`.
 
 ### Added (2026-12-01, roadmap R1: claim register + count check, tools and docs only)
 
 - `docs/claims.yml`: one row per public claim (every README claim anchor: hero, intro, Why bullets, callouts, Try-it rows,
   capability and eval table rows, performance tables; plus the project page counts and the ADR-012 causal wording), each
   with status (PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE), evidence paths and commands, where it runs and
-  its exit condition. 55 rows: 38 PASS, 4 FAIL, 6 INSUFFICIENT, 4 NOT TESTED, 3 AHEAD-OF-EVIDENCE.
+  its exit condition. 56 rows: 36 PASS, 4 FAIL, 8 INSUFFICIENT, 5 NOT TESTED, 3 AHEAD-OF-EVIDENCE. Review fixes (2026-12-01): README HA text corrected from "about 1 s promotion" to the measured 5-7 s; evidence-package rows state that the package is built and verified in the same call (no tamper evidence for stored data) and a NOT TESTED guard row records it; `hero`, `try-make-demo` and `cap-console` downgraded to INSUFFICIENT; the count sweep also catches `N MITRE-tagged` and case variants.
 - `tools/claims.py` renders `CLAIMS.md`; `--check` fails on a stale file, a README claim without a row, a quoted claim that
   changed without a register edit, a missing evidence path or a bad status.
 - `tools/check_counts.py` derives rule, stable/experimental, MITRE and parser counts from `contracts/rules/*.yml` and the
   parser registry and fails when README.md or `docs/index.html` disagree. The page's stale 46 rules / 45 MITRE / 19 parsers
   are a pinned exception on register row `page-rule-count` (FAIL): any other wrong number fails, and so does the page
   showing the true count while the exception is still registered.
-- `tools/test_claims.py` (19 cases) plants each mismatch and asserts the checks fail. All three run in `run_all_tests.sh`,
+- `tools/test_claims.py` (21 cases) plants each mismatch and asserts the checks fail. All three run in `run_all_tests.sh`,
   tier `fast`.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)

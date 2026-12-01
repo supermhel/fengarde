@@ -80,7 +80,7 @@ so any piece can be scaled or replaced without rewriting the others.
 
 | Way | Needs | What you get |
 |---|---|---|
-| **`pip install -e .` then `fengarde-demo`** | Python 3.11+ and a clone; installs only PyYAML | One command, about 3 seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
+| **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run, with a replayable attack, the architecture, the rule list as recorded (46 of the 58 rules the repo ships today; the page has not been regenerated since) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
@@ -98,7 +98,8 @@ make demo        # docker compose up -- a real SSH brute-force alert appears
 No Docker on hand? The whole detection pipeline runs zero-infra:
 
 ```sh
-pip install -e . && fengarde-demo   # raw lines -> incident -> verified evidence -> NIS2 draft DE+EN (synthetic input, stub AI)
+python3 -m venv .venv && . .venv/bin/activate   # Windows: python -m venv .venv && .venv\Scripts\activate
+pip install -e . && fengarde-demo   # raw lines -> incident -> evidence package -> NIS2 draft DE+EN (synthetic input, stub AI)
 make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker/Redis/OpenSearch
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
@@ -230,9 +231,11 @@ externally-usable detection numbers (macro-F1, per-rule TP/FP/FN/TN, twin
 scorecard — with units, methodology and the honest limits):
 **[`benchmark/`](benchmark/)**.
 
-Every claim on this page has a row in **[CLAIMS.md](CLAIMS.md)** with its status, evidence and
-exit condition (generated from [`docs/claims.yml`](docs/claims.yml); CI fails when this README
-and the register disagree).
+Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table below has a row in
+**[CLAIMS.md](CLAIMS.md)** with its status, evidence and exit condition (generated from
+[`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
+without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
+not enforced row by row.
 
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
@@ -252,7 +255,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | **Causal incident graph** | ✅ Works | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
-| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (about 1 s promotion, zero lost messages) and OpenSearch write round-robin both live-kill-tested |
+| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
 
 **Analyst workflow**
 

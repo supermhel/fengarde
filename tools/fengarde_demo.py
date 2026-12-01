@@ -228,7 +228,7 @@ def main() -> int:
     if errs:
         print("[FAIL] one-minute path:", *errs, sep="\n  - ")
         return 1
-    print(f"[OK] raw lines -> OCSF -> 2 tactics -> incident -> verified evidence package -> NIS2 draft DE+EN "
+    print(f"[OK] raw lines -> OCSF -> 2 tactics -> incident -> evidence package built and hash-verified -> NIS2 draft DE+EN "
           f"in {elapsed:.1f} s. Synthetic input, stub AI, zero infra.")
     return 0
 

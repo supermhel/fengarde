@@ -41,22 +41,29 @@ claims:
   source: README.md
   readme: hero
   quote: "raw logs to a verified incident and a draft NIS2 notification"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: gate
   evidence:
     - path: tools/fengarde_demo.py
       cmd: fengarde-demo
     - path: tools/test_fengarde_demo.py
       cmd: python tools/test_fengarde_demo.py
+    - path: services/ws3-indexer/test_evidence_package.py
     - path: eval/twin/report.py
   note: >-
-    One command runs raw lines -> OCSF -> alerts -> WS-8 incident -> evidence
-    package built by WS-3's route helper -> verify_evidence_package() -> NIS2
-    draft DE+EN, and a test fails if any stage is skipped. Shown on SYNTHETIC
-    IT input (Cisco ASA + sshd) with the stub AI; OT and AI-agent sources reach
-    incidents in the twin (row cap-twin), not in this command. The draft is a
-    draft: entity facts are placeholders, nothing is legally validated.
-  exit: "fengarde_demo.py or its stage test fails, or the clean-runner CI job one-minute-path goes red."
+    The chain is proven: one command runs raw lines -> OCSF -> alerts -> WS-8
+    incident -> evidence package built by WS-3's route helper ->
+    verify_evidence_package() -> NIS2 draft DE+EN, and a test fails if any stage is
+    skipped (synthetic IT input: Cisco ASA + sshd; stub AI; OT and AI-agent sources
+    reach incidents in the twin, row cap-twin, not in this command). What is not
+    proven is the word "verified" as a reader hears it: the package is built and
+    verified in the same call from the store, nothing signed or anchored (see
+    cap-evidence-package and the guard row evidence-tamper-evident). The demo's
+    tamper test mutates the package in memory, which shows the verifier works, not
+    that stored evidence is protected. The draft is a draft: entity facts are
+    placeholders, nothing is legally validated, and its "causal timeline" wording is
+    its own row (nis2-draft-causal-heading).
+  exit: "The word 'verified' is qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident; the one-minute-path CI job stays green."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
@@ -159,7 +166,9 @@ claims:
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/adr/012-causal-evidence-keys.md
-  note: "The hash-chain half is PASS (row evidence-package). The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked."
+  note: >-
+    The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
+    The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked.
   exit: "Bullet uses ADR-012 wording (open PR #215), then PASS for the qualified text."
 
 - id: why-honest
@@ -220,9 +229,9 @@ claims:
   exit: "Page regenerated; the README row then drops the '46 of' wording."
 
 - id: try-one-minute
-  claim: "`pip install -e .` then `fengarde-demo`: synthetic raw lines to a verified incident and NIS2 drafts in about 3 seconds, stub AI, no Docker."
+  claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
   source: README.md
-  readme: "pip install -e . then fengarde-demo"
+  readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
   quote: "A test fails if any stage is skipped"
   status: PASS
   runs_in: gate
@@ -234,7 +243,15 @@ claims:
     - path: pyproject.toml
       cmd: pip install -e .
     - path: .github/workflows/ci.yml
-  note: "CI job one-minute-path runs exactly pip install -e . and fengarde-demo on a clean ubuntu runner; the stage test runs in run_all_tests.sh tier fast. 'About 3 seconds' is the local wall clock (2.3-3.0 s on the measuring laptop), not a gated number."
+  note: >-
+    CI job one-minute-path creates a venv, runs pip install -e . and fengarde-demo on a
+    clean ubuntu runner, and is required through the contract-tests aggregator; the stage
+    test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
+    2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
+    Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
+    (Debian 12+, Ubuntu 23.04+, Homebrew). The NIS2 draft it prints has a caveat of its
+    own: row nis2-draft-causal-heading. "Verified" is the package's self-check, see
+    cap-evidence-package.
   exit: "The clean-runner job or the stage test fails."
 
 - id: try-make-e2e
@@ -250,17 +267,21 @@ claims:
   exit: "demo_e2e.py fails."
 
 - id: try-make-demo
-  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute."
+  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s)."
   source: README.md
   readme: "make demo"
   quote: "a real brute-force alert appears in the console within about a minute"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: docs/live-verification-2026-11-19.md
     - path: Makefile
-  note: "Needs Docker; last recorded live run 2026-11-19. No CI job starts the compose stack end to end."
-  exit: "A CI job runs make demo and waits for the alert (would make this runs_in: live-ci)."
+  note: >-
+    The only recorded live run (2026-11-19) brought the stack up by running the
+    Makefile recipes by hand (make and preflight do not work from Git Bash) and records
+    no time-to-first-alert. The 30-60 s figure exists only in the Makefile banner.
+    Nothing in CI starts the compose stack end to end.
+  exit: "A recorded `make demo` run with time-to-first-alert, or the README wording drops the time."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -402,22 +423,33 @@ claims:
     - path: tools/chaos_test.py
     - path: docs/live-verification-2026-11-19.md
   note: >-
-    The last recorded run (2026-11-19) exited FAIL (40 duplicates); the
-    duplicates were traced to a stale OpenSearch volume and the run re-scoped
-    to 40/40 by analysis, not by a clean re-run.
+    The first recorded run (2026-11-19 17:10Z) exited FAIL (40 duplicates); they
+    were traced to stale alerts in the persistent OpenSearch volume and the run
+    re-scoped to 40/40 by analysis. A second run at 18:40Z on the non-empty cluster
+    exited PASS (lost=0 duplicated=0) but printed distinct_alert_ids=0, a counter
+    quirk the same document says was not investigated. Not a clean run on a fresh
+    volume.
   exit: "A clean `make down && make chaos` run exits 0 and is recorded."
 
 - id: cap-ha
-  claim: "HA profile: Sentinel failover (about 1 s promotion, zero lost messages) and OpenSearch write round-robin, live-kill-tested."
+  claim: "HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested."
   source: README.md
   readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
-  quote: "| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in |"
+  quote: "promotion took 5-7 s in each of five consecutive master kills"
   status: PASS
   runs_in: manual
   evidence:
     - path: docs/handoff/live-proof-ha-2026-10-23.md
     - path: tools/sentinel_failover_live.py
-  exit: "A re-run of the live kill test loses messages."
+  note: >-
+    Corrected 2026-12-01: the README said "about 1 s promotion"; the recorded runs
+    show 6-7 s (item 1) and 5-7 s (five soak rounds), and
+    docs/ws8-shared-correlator-state-design.md shows 4.3-4.9 s. Nothing measured
+    supports ~1 s, so the README text now states the measured range. "No message lost"
+    holds (700 produced, 0 lost, window missing=0) but one run saw 420 deliveries
+    refused with NOREPLICAS while replicas re-attached; all were reclaimed.
+    Recorded live runs on one laptop, not a CI job.
+  exit: "A re-run measures a promotion time outside 5-7 s or loses messages."
 
 # ------------------------------------------------------ What is real: analyst workflow
 - id: cap-console
@@ -425,14 +457,19 @@ claims:
   source: README.md
   readme: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
+    - path: SSOT.md
     - path: tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
-    - path: docs/live-verification-2026-11-19.md
-  note: "Driven against a live stack by hand; not a CI job."
-  exit: "check.mjs or mfa.mjs fails on a live run."
+    - path: docs/gap-hunt-status.md
+  note: >-
+    The only recorded 90/90 run is the SSOT.md row dated 2026-10-16. PR #165 (GH-2,
+    sessions only in the browser) changed the console's auth afterwards, and
+    docs/gap-hunt-status.md records that check.mjs and mfa.mjs were not run in that
+    review/fix pass. docs/live-verification-2026-11-19.md does not mention either script.
+  exit: "check.mjs and mfa.mjs re-run against the current main stack and the result recorded with a date."
 
 - id: cap-static-demo
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
@@ -496,7 +533,9 @@ claims:
     - path: services/ws3-indexer/test_evidence_package.py
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
-  exit: "Tamper detection or the 409 path fails."
+  note: >-
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
+  exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
@@ -656,7 +695,7 @@ claims:
     - path: docs/syslog-tcp.md
     - path: services/ws1-collectors/test_syslog_tcp.py
       cmd: python services/ws1-collectors/test_syslog_tcp.py
-  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. RFC 5424 support was not checked for this row."
+  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. An RFC 5424 collector exists (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once path; whether the live UDP/TCP listener parses RFC 5424 was not verified, so the RFC 5424 half of the README row is unproven either way."
   exit: "README row says TCP plaintext ships and TLS is planned; then PASS."
 
 - id: notdone-s7
@@ -759,8 +798,12 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
-  note: "Contended host, one laptop, nothing longer than 12 minutes, measured before the 58-rule set."
-  exit: "Re-measured on an idle host with the current rule set."
+  note: >-
+    Contended host, one laptop, nothing longer than 12 minutes, measured before the
+    58-rule set. The README contradicts itself: its table reports 500 events/s for
+    12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
+    prose below it says "Nothing above 400 events/s offered".
+  exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
@@ -820,3 +863,32 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: "No real capture exists in the repo; every keyed storyline is builder-authored."
   exit: "A real capture is labelled and graded through the same gate."
+
+- id: evidence-tamper-evident
+  claim: "The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store)."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: services/ws3-indexer/triage_api.py
+  note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain."
+  exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
+
+- id: nis2-draft-causal-heading
+  claim: "The incident NIS2 draft presents a 'Causal timeline' (DE: 'Kausaler Ablauf') covering the incident's alerts."
+  source: "printed by fengarde-demo and POST /incidents/{id}/report (services/ws3-indexer/nis2_template.py), not stated in the README"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/nis2_template.py
+    - path: tools/fengarde_demo.py
+      cmd: fengarde-demo
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: >-
+    Seen in the one-minute path: the draft's timeline has one entry, an entity-linked
+    `used_ip` edge (actor -> ip), under the heading "Causal timeline", which ADR-012
+    section 1 says an entity-linked edge must not be called. It also lists 1 of the 2
+    member alerts: the port-scan alert carries no actor, so WS-8 draws no edge for it and
+    the timeline drops it. Fixing it needs a services/ change (heading and which alerts
+    the timeline lists); recorded here, not changed in the R2 PR. Owner decision.
+  exit: "The heading follows ADR-012 wording for entity-linked edges and the timeline lists every member alert; then PASS."
