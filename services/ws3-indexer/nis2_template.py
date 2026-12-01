@@ -423,10 +423,11 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                "entity-linked": ("entity-linked: beide Entitäten erscheinen gemeinsam in einem Alarm; das sagt nichts "
                                  "über Reihenfolge oder Ursprung."),
                "key-linked": ("key-linked: beide Alarme tragen denselben Prozess-, Netzwerkfluss- oder "
-                              "Agentensitzungs-Schlüssel (ADR-012), aber der Scope ist nicht authentifiziert, die "
-                              "Reihenfolge ist offen oder der Schlüssel ist vom Agenten deklariert."),
-               "causal": ("causal: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, Absender beobachtet "
-                          "(ADR-012 Abschnitt 1)."),
+                              "Agentensitzungs-Schlüssel (ADR-012), aber der Absender ist nicht beobachtet (Scope "
+                              "behauptet), die Reihenfolge ist offen oder widerspricht dem Schlüssel (conflict), oder "
+                              "der Schlüssel ist vom Agenten deklariert."),
+               "causal": ("causal: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über "
+                          "einen Schlüssel verknüpft, Absender beobachtet (ADR-012 Abschnitt 1)."),
            },
            "no_link": "keine Verknüpfung im Graphen", "mitre_label": "MITRE-Label",
            "bases": {"process_tree": "Prozessbaum", "network_flow": "Netzwerkfluss", "agent_session": "Agentensitzung",
@@ -441,9 +442,10 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                "entity-linked": ("entity-linked: both entities appear together in one alert; this says nothing "
                                  "about order or origin."),
                "key-linked": ("key-linked: both alerts carry the same process, network-flow or agent-session key "
-                              "(ADR-012), but the scope is not authenticated, the order is open or the key is "
-                              "declared by the agent."),
-               "causal": "causal: shared key, order not contradicted, sender observed (ADR-012 section 1).",
+                              "(ADR-012), but the sender is not observed (scope asserted), the order is open or "
+                              "contradicts the key (conflict), or the key is declared by the agent."),
+               "causal": ("causal: shared key, order not contradicted, every hop keyed, sender observed "
+                          "(ADR-012 section 1)."),
            },
            "no_link": "no graph link", "mitre_label": "MITRE label",
            "bases": {"process_tree": "process tree", "network_flow": "network flow", "agent_session": "agent session",

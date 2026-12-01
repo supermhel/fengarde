@@ -135,6 +135,43 @@ def test_heading_entity_edges_and_every_alert_listed():
           f"timeline not in event-time order: {tl}")
 
 
+def test_timeline_sorted_by_event_time_from_out_of_order_input():
+    """Review of #226: the sort was untested (removing it survived). Edges, links and alerts arrive out of order;
+    the rendered lines must follow event time, and an item without a time goes last."""
+    alerts = [_alert("a-9", "ev-9", 1_750_000_900_000, "Late lonely rule"),
+              _alert("a-1", "ev-1", 1_750_000_000_000, "Parent rule"),
+              _alert("a-2", "ev-2", 1_750_000_060_000, "Child rule"),
+              {"alert_id": "a-0", "event_ids": ["ev-0"], "rule_title": "Untimed rule", "level": "low"}]
+    late_edge = dict(EDGE, event_id="ev-2", ts_ms=1_750_000_500_000, kind="seen_at_ip")
+    early_edge = dict(EDGE, event_id="ev-1", ts_ms=1_750_000_000_000)
+    link = _link("process_tree", "asserted")  # from_ts 1_750_000_000_000 -> after the early edge (stable, same ms)
+    link = dict(link, from_ts_ms=1_750_000_030_000)
+    pkg = _pkg()
+    pkg["blocks"] = [b for b in pkg["blocks"] if b["type"] not in ("alert", "graph")]
+    pkg["blocks"] += [{"type": "alert", "content": a} for a in alerts]
+    pkg["blocks"].append({"type": "graph", "content": {"version": 2, "incident_id": "inc-1", "nodes": NODES,
+                                                       "edges": [late_edge, early_edge], "links": [link]}})
+    for lg, body in _bodies(pkg).items():
+        tl = [ln for ln in body.splitlines() if ln.startswith("- **")]
+        order = [next((m for m in ("`used_device`", "Parent rule → Child rule", "`seen_at_ip`", "Late lonely rule",
+                                   "Untimed rule") if m in ln), ln) for ln in tl]
+        check(order == ["`used_device`", "Parent rule → Child rule", "`seen_at_ip`", "Late lonely rule", "Untimed rule"],
+              f"{lg}: timeline must follow event time, untimed last: {order}")
+
+
+def test_key_linked_gloss_names_every_shortfall():
+    """Review of #226: the key-linked gloss must cover every reason a key link falls short (scope, open order,
+    conflict order, declared key)."""
+    for lg, words in (("en", ("not observed", "open", "conflict", "declared by the agent")),
+                      ("de", ("nicht beobachtet", "offen", "conflict", "vom Agenten deklariert"))):
+        gloss = nis2_template._INCIDENT_LABELS[lg]["gloss"]["key-linked"]
+        for w in words:
+            check(w in gloss, f"{lg}: key-linked gloss misses {w!r}: {gloss}")
+        causal = nis2_template._INCIDENT_LABELS[lg]["gloss"]["causal"]
+        check(("every hop keyed" if lg == "en" else "jeder Schritt über einen Schlüssel verknüpft") in causal,
+              f"{lg}: causal gloss must name the hop condition: {causal}")
+
+
 def test_no_graph_falls_back_to_alerts_without_kinds():
     for lg, body in _bodies(_pkg(graph=False)).items():
         tl = [ln for ln in body.splitlines() if ln.startswith("- **")]
