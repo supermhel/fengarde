@@ -4,7 +4,7 @@
 
 COMPOSE := docker compose -f infra/docker-compose.yml
 
-.PHONY: help preflight demo test adversarial e2e nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
+.PHONY: help preflight demo test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
 
 PYTHON ?= python3
 
@@ -14,6 +14,7 @@ help:
 	@echo "  make demo       - preflight + bring up the full stack (see banner for current limits)"
 	@echo "  make test       - run the full zero-infra contract test suite (no Docker needed)"
 	@echo "  make e2e        - zero-infra ACCEPTANCE test: SSH brute-force -> real alert (no Docker)"
+	@echo "  make one-minute - zero-infra: raw lines -> incident -> verified evidence -> NIS2 draft DE+EN"
 	@echo "  make nis2-demo  - zero-infra: bank-DB priv-esc alert -> German NIS2 draft (no Docker)"
 	@echo "  make up         - start the stack detached (docker compose up -d)"
 	@echo "  make down       - stop the stack and remove volumes"
@@ -71,6 +72,11 @@ adversarial:
 # idempotent under replay, with no Docker/Redis/OpenSearch.
 e2e:
 	@$(PYTHON) tools/demo_e2e.py
+
+# R2: one command, raw log lines -> verified incident -> NIS2 draft DE+EN (zero infra).
+# Same as `fengarde-demo` after `pip install -e .`.
+one-minute:
+	@$(PYTHON) tools/fengarde_demo.py
 
 # M5: proves the NIS2 public template layer end to end -- a real alert
 # (bank_db_priv_esc.yml) becomes a German NIS2/SS32 BSIG notification

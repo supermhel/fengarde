@@ -64,8 +64,15 @@ so any piece can be scaled or replaced without rewriting the others.
   under 20 % and error under 5 %, and carry 0 % stub share when measured `--direct`.
   Until then the console and the alert report name the engine (`stub` vs `ollama/<model>`)
   on every verdict so nothing is silently attributed to a model that did not run.
-- **Evidence, not just alerts.** Incidents carry a typed causal graph and a
+- **Evidence, not just alerts.** Incidents carry a typed graph and a
   Merkle hash-chain evidence package that the API verifies before serving it.
+  Links are *causal* only where an id the source itself assigned backs them:
+  Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor,
+  and only when ws1 is directly reachable (`FENGARDE_WS1_DIRECT=1`). Measured on
+  synthetic, builder-authored data (61 of 61 links; a shuffled-key control
+  collapses it); keyed coverage is 126 of 297 attack alerts (~42%); no real
+  capture yet. Everything else is entity- or time-linked,
+  not causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is
   written down in [SSOT.md](SSOT.md) and enforced by tests; this README only
   summarizes it.
@@ -80,6 +87,7 @@ so any piece can be scaled or replaced without rewriting the others.
 
 | Way | Needs | What you get |
 |---|---|---|
+| **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run, with a replayable attack, the architecture, the rule list as recorded (46 of the 58 rules the repo ships today; the page has not been regenerated since) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
@@ -97,6 +105,8 @@ make demo        # docker compose up -- a real SSH brute-force alert appears
 No Docker on hand? The whole detection pipeline runs zero-infra:
 
 ```sh
+python3 -m venv .venv && . .venv/bin/activate   # Windows: python -m venv .venv && .venv\Scripts\activate
+pip install -e . && fengarde-demo   # raw lines -> incident -> evidence package -> NIS2 draft DE+EN (synthetic input, stub AI)
 make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker/Redis/OpenSearch
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
@@ -249,7 +259,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Rule grammar and prefilter | ✅ Works | Boolean logic, comparisons, allowlist suppression (CIDR and exact), time of day; fails closed on malformed input; rules bucketed by `class_uid` |
 | Anti-dormancy and rule-boundary guardrails | ✅ Works | CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced (`python eval/attack/fire_check.py`, re-run 2026-11-26: 21 stateful and 26 stateless rules held; all 55 MITRE-tagged rules fire on their own producer fixture; 8 tagged rules and 2 of the 3 untagged rules are not negatively verified, and the script says so): engine-versus-declaration agreement, not a claim that thresholds are well chosen |
 | **Cross-alert correlation** (WS-8) | ✅ Works | Promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic `incident_id`; bounded memory |
-| **Causal incident graph** | ✅ Works | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference |
+| **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 126 of 297 attack alerts, ~42%, carry a causal key); all other edges are entity- or time-linked |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
 | HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
