@@ -202,9 +202,9 @@ def why_bullet_without_row_fails():
 
 @case
 def changed_claim_wording_fails():
-    # e.g. a PR flips the causal row to "Partial" without touching the register
+    # e.g. a PR flips a capability row to "Partial" without touching the register
     t = make_tree()
-    edit(t, "README.md", "| **Causal incident graph** | ✅ Works |", "| **Causal incident graph** | ⚠️ Partial |")
+    edit(t, "README.md", "| Entity resolution (WS-9) | ✅ Works |", "| Entity resolution (WS-9) | ⚠️ Partial |")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "quote no longer in README.md" in out, out
 
