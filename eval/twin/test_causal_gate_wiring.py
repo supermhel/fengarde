@@ -371,7 +371,7 @@ def test_order_controls(section: dict) -> None:
                oc["shift_1h_ok"] and d["shift_1h"] == d["baseline"] and c["shift_1h"] == c["baseline"])
         graded = [n for n, v in sec["scenarios"].items() if v["status"] == "graded"]
         _check(f"(f) {scope}: the order controls ran on every graded storyline",
-               all("order_controls" in sec["scenarios"][n] for n in graded) and graded)
+               bool(graded) and all("order_controls" in sec["scenarios"][n] for n in graded))
 
     # MUTANT 1 (mirror, swap): a ws8 that never reads the times for a link's order
     ws8 = kc.ws8_module()
