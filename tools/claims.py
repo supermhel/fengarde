@@ -1,0 +1,233 @@
+"""Claim register (roadmap R1): validate docs/claims.yml and render CLAIMS.md.
+
+    python tools/claims.py            # validate, then (re)write CLAIMS.md
+    python tools/claims.py --check    # validate, and fail if CLAIMS.md is stale
+
+Validation fails (exit 1) when:
+  - a row misses a field, repeats an id, or uses a status/runs_in outside the enums;
+  - an evidence path does not exist;
+  - a row's `quote` is no longer in README.md (whitespace-insensitive), so a README
+    edit to a claim forces a register edit in the same PR;
+  - a README claim anchor (hero, intro, Why bullets, callouts, Try-it rows,
+    capability and eval table rows, performance tables) has no row, or a row
+    points at an anchor the README no longer has.
+
+Counts (rules, parsers, MITRE tags) are checked by tools/check_counts.py, not here.
+Only dependency: pyyaml.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTER = Path("docs/claims.yml")
+RENDERED = Path("CLAIMS.md")
+README = Path("README.md")
+
+STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
+RUNS_IN = ("gate", "live-ci", "manual", "none")
+REQUIRED = ("id", "claim", "source", "status", "runs_in", "evidence", "exit")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+# README table headers whose rows are each a claim anchor (first cell, normalized).
+ROW_TABLES = ("Capability", "Way", "Command")
+# README tables that are one claim each, keyed by how their header starts.
+WHOLE_TABLES = {"Zero-infra": "Performance: zero-infra", "Live stack": "Performance: live stack"}
+
+
+def _ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _norm_cell(cell: str) -> str:
+    cell = cell.replace("**", "")
+    cell = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", cell)
+    return _ws(cell.replace("`", ""))
+
+
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def readme_anchors(text: str) -> list[str]:
+    """Every claim anchor in README.md, in order of appearance."""
+    anchors = ["hero", "intro"]
+    lines = text.splitlines()
+    section = ""
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("## "):
+            section = line[3:].strip()
+        m = re.match(r"^- \*\*(.+?)\*\*", line)
+        if m and section == "Why FENGARDE":
+            anchors.append(_ws(m.group(1)))
+        m = re.match(r"^> \*\*(.+?)\*\*", line)
+        if m:
+            anchors.append(_ws(m.group(1)))
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if line.startswith("|") and re.match(r"^\|\s*:?-{3,}", nxt):
+            head = _norm_cell(_cells(line)[0])
+            whole = next((v for k, v in WHOLE_TABLES.items() if head.startswith(k)), None)
+            if whole:
+                anchors.append(whole)
+            j = i + 2
+            while j < len(lines) and lines[j].startswith("|"):
+                if head in ROW_TABLES:
+                    anchors.append(_norm_cell(_cells(lines[j])[0]))
+                j += 1
+            i = j
+            continue
+        i += 1
+    return anchors
+
+
+def load(root: Path) -> list[dict]:
+    data = yaml.safe_load((root / REGISTER).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
+        raise ValueError(f"{REGISTER}: top level must be a mapping with a 'claims' list")
+    return data["claims"]
+
+
+def validate(root: Path, rows: list[dict]) -> list[str]:
+    errors: list[str] = []
+    readme = (root / README).read_text(encoding="utf-8")
+    readme_ws = _ws(readme)
+    seen: set[str] = set()
+    covered: set[str] = set()
+    for n, row in enumerate(rows):
+        where = f"row {n + 1} ({row.get('id', '?') if isinstance(row, dict) else '?'})"
+        if not isinstance(row, dict):
+            errors.append(f"{where}: not a mapping")
+            continue
+        for key in REQUIRED:
+            if row.get(key) in (None, "", []):
+                errors.append(f"{where}: missing '{key}'")
+        rid = str(row.get("id", ""))
+        if rid and not ID_RE.match(rid):
+            errors.append(f"{where}: id must be a lowercase slug")
+        if rid in seen:
+            errors.append(f"{where}: duplicate id '{rid}'")
+        seen.add(rid)
+        if row.get("status") not in STATUSES:
+            errors.append(f"{where}: status '{row.get('status')}' is not one of {', '.join(STATUSES)}")
+        if row.get("runs_in") not in RUNS_IN:
+            errors.append(f"{where}: runs_in '{row.get('runs_in')}' is not one of {', '.join(RUNS_IN)}")
+        for ev in row.get("evidence") or []:
+            path = ev.get("path") if isinstance(ev, dict) else None
+            if not path:
+                errors.append(f"{where}: evidence entry without 'path'")
+            elif not (root / path).exists():
+                errors.append(f"{where}: evidence path does not exist: {path}")
+        anchor = row.get("readme")
+        if anchor:
+            covered.add(anchor)
+            if row.get("source") != "README.md":
+                errors.append(f"{where}: has a README anchor but source is not README.md")
+            quote = row.get("quote")
+            if not quote:
+                errors.append(f"{where}: README rows need a verbatim 'quote'")
+            elif _ws(quote) not in readme_ws:
+                errors.append(f"{where}: quote no longer in README.md (claim changed? update the row): {quote!r}")
+        exc = row.get("count_exception")
+        if exc is not None:
+            if not isinstance(exc, dict) or not exc.get("file") or not isinstance(exc.get("metrics"), dict):
+                errors.append(f"{where}: count_exception needs 'file' and a 'metrics' mapping")
+            elif row.get("status") == "PASS":
+                errors.append(f"{where}: a row that carries a count_exception cannot be PASS")
+    anchors = readme_anchors(readme)
+    for a in anchors:
+        if a not in covered:
+            errors.append(f"README claim has no register row: {a!r}")
+    for a in sorted(covered - set(anchors)):
+        errors.append(f"register row points at a README anchor that no longer exists: {a!r}")
+    return errors
+
+
+def _esc(text: str) -> str:
+    return _ws(str(text)).replace("|", "\\|")
+
+
+def render(rows: list[dict]) -> str:
+    counts = {s: sum(1 for r in rows if r.get("status") == s) for s in STATUSES}
+    out = [
+        "# FENGARDE claim register",
+        "",
+        "<!-- GENERATED by tools/claims.py from docs/claims.yml. Do not edit; edit the YAML and re-run. -->",
+        "",
+        "Every public claim, the evidence behind it and what would change its status.",
+        "Source of truth: [`docs/claims.yml`](docs/claims.yml). CI fails when this file is stale,",
+        "when a README claim has no row, when a quoted claim changes without a register edit,",
+        "and when README, project page and `contracts/rules/*.yml` disagree on counts",
+        "(`tools/check_counts.py`).",
+        "",
+        "| Status | Meaning | Rows |",
+        "|---|---|---|",
+        f"| PASS | a named test, command or recorded run shows it | {counts['PASS']} |",
+        f"| FAIL | measured, and the claim as worded does not hold | {counts['FAIL']} |",
+        f"| INSUFFICIENT | some evidence, not enough for the claim as worded | {counts['INSUFFICIENT']} |",
+        f"| NOT TESTED | nothing measures it | {counts['NOT TESTED']} |",
+        f"| AHEAD-OF-EVIDENCE | the public wording goes further than the evidence | {counts['AHEAD-OF-EVIDENCE']} |",
+        "",
+        "`Runs in`: **gate** = `run_all_tests.sh` on every PR; **live-ci** = CI job with real Redis/OpenSearch;",
+        "**manual** = a recorded run, not in CI; **none** = nothing to run.",
+        "",
+        "| ID | Claim | Where | Status | Runs in | Evidence | Exit condition |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        where = r["source"] + (f" › {r['readme']}" if r.get("readme") else "")
+        ev = []
+        for e in r["evidence"]:
+            item = f"[`{e['path']}`]({e['path']})"
+            if e.get("cmd"):
+                item += f" (`{e['cmd']}`)"
+            ev.append(item)
+        claim = _esc(r["claim"])
+        if r.get("note"):
+            claim += f"<br>*Note: {_esc(r['note'])}*"
+        out.append(
+            f"| `{r['id']}` | {claim} | {_esc(where)} | **{r['status']}** | {r['runs_in']} | "
+            f"{'<br>'.join(ev).replace('|', chr(92) + '|')} | {_esc(r['exit'])} |"
+        )
+    out.append("")
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="fail if CLAIMS.md is stale (no write)")
+    ap.add_argument("--root", type=Path, default=root, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    root = args.root
+    try:
+        rows = load(root)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        print(f"[FAIL] cannot read {REGISTER}: {e}")
+        return 1
+    errors = validate(root, rows)
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}")
+        return 1
+    text = render(rows)
+    target = root / RENDERED
+    if args.check:
+        current = target.read_text(encoding="utf-8").replace("\r\n", "\n") if target.exists() else ""
+        if current != text:
+            print(f"[FAIL] {RENDERED} is stale; run: python tools/claims.py")
+            return 1
+        print(f"[OK] {len(rows)} claims valid, every README claim has a row, {RENDERED} is current")
+        return 0
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"[OK] wrote {RENDERED} ({len(rows)} claims)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

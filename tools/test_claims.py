@@ -1,0 +1,276 @@
+"""Tests for the claim register (tools/claims.py) and the count check (tools/check_counts.py).
+
+Each negative test plants one mismatch in a throwaway copy of the files the two
+tools read and asserts the check fails for that reason. Zero infra; pyyaml only.
+
+    python tools/test_claims.py
+"""
+from __future__ import annotations
+
+import atexit
+import contextlib
+import io
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+
+import check_counts  # noqa: E402
+import claims  # noqa: E402
+
+COPY = ["README.md", "CLAIMS.md", "docs/claims.yml", "docs/index.html",
+        "services/ws2-normalization/parsers/__init__.py"]
+
+
+def make_tree() -> Path:
+    tmp = Path(tempfile.mkdtemp(prefix="claims-test-"))
+    atexit.register(shutil.rmtree, tmp, True)
+    for rel in COPY:
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, tmp / rel)
+    shutil.copytree(ROOT / "contracts" / "rules", tmp / "contracts" / "rules")
+    # Evidence paths only need to exist; placeholders keep the copy small.
+    for row in claims.load(ROOT):
+        for ev in row["evidence"]:
+            src, dst = ROOT / ev["path"], tmp / ev["path"]
+            if dst.exists():
+                continue
+            if src.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.touch()
+    return tmp
+
+
+def run(fn, root: Path, *args: str) -> tuple[int, str]:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = fn(list(args) + ["--root", str(root)])
+    return code, buf.getvalue()
+
+
+def edit(root: Path, rel: str, old: str, new: str, count: int = 1) -> None:
+    p = root / rel
+    text = p.read_text(encoding="utf-8")
+    assert old in text, f"test setup: {old!r} not in {rel}"
+    p.write_text(text.replace(old, new, count), encoding="utf-8")
+
+
+def edit_register(root: Path, mutate) -> None:
+    p = root / "docs" / "claims.yml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    mutate(data["claims"])
+    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+CASES: list = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+# ------------------------------------------------------------------ real repo
+@case
+def real_repo_passes():
+    code, out = run(claims.main, ROOT, "--check")
+    assert code == 0, out
+    code, out = run(check_counts.main, ROOT)
+    assert code == 0, out
+    assert "KNOWN (claims row 'page-rule-count')" in out, out
+
+
+@case
+def copied_tree_passes():
+    t = make_tree()
+    assert run(claims.main, t, "--check")[0] == 0
+    assert run(check_counts.main, t)[0] == 0
+
+
+# ------------------------------------------------------------- count check
+@case
+def readme_rule_count_mismatch_fails():
+    t = make_tree()
+    edit(t, "README.md", "**Detection rules (58)**", "**Detection rules (57)**")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "Detection rules (N)' says 57" in out, out
+
+
+@case
+def extra_rule_file_fails():
+    t = make_tree()
+    shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/zz_planted.yml")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "the repo has 59" in out, out
+
+
+@case
+def stray_readme_count_fails():
+    t = make_tree()
+    edit(t, "README.md", "Built for the European", "Ships 60 rules. Built for the European")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "'60 rules' mentioned" in out, out
+
+
+@case
+def stray_mitre_count_fails():
+    t = make_tree()
+    edit(t, "README.md", "Built for the European", "45 MITRE-tagged rules ship. Built for the European")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "'45 mitre' mentioned" in out, out
+
+
+@case
+def capitalised_stray_count_fails():
+    t = make_tree()
+    edit(t, "README.md", "Built for the European", "We ship 57 Rules. Built for the European")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "'57 rules' mentioned" in out, out
+
+
+@case
+def readme_pattern_removed_fails():
+    t = make_tree()
+    edit(t, "README.md", "rules carry a MITRE tag", "rules are tagged")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "MITRE share not found" in out, out
+
+
+@case
+def parser_registry_drift_fails():
+    t = make_tree()
+    edit(t, "services/ws2-normalization/parsers/__init__.py", ", ZeekJsonParser())", ")")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "says 21 for parsers" in out, out
+
+
+@case
+def page_other_wrong_number_fails():
+    t = make_tree()
+    edit(t, "docs/index.html", "46 rules, all listed.", "50 rules, all listed.")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/index.html: rules mentions [46, 50]" in out, out
+
+
+@case
+def page_fixed_with_stale_exception_fails():
+    t = make_tree()
+    p = t / "docs/index.html"
+    text = p.read_text(encoding="utf-8")
+    for old, new in [("46 rules", "58 rules"), ("46 Regeln", "58 Regeln"), ('["46", ', '["58", ')]:
+        text = text.replace(old, new)
+    p.write_text(text, encoding="utf-8")
+    code, out = run(check_counts.main, t)
+    assert code == 1, out
+    assert "rules now matches the repo (58); remove the stale count_exception" in out, out
+    # ... and the README Try-it row ("46 of the 58") no longer matches the page.
+    assert "says 46 for page:rules" in out, out
+
+
+@case
+def page_without_exception_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: [r.pop("count_exception", None) for r in rows])
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "rules mentions [46], expected 58" in out, out
+
+
+# ------------------------------------------------------------ claim register
+@case
+def readme_claim_without_row_fails():
+    t = make_tree()
+    edit(t, "README.md", "| Triage workflow |", "| Planted capability | ✅ Works | x |\n| Triage workflow |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "README claim has no register row: 'Planted capability'" in out, out
+
+
+@case
+def why_bullet_without_row_fails():
+    t = make_tree()
+    edit(t, "README.md", "- **Honest status.**", "- **Planted bullet.** x\n- **Honest status.**")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "'Planted bullet.'" in out, out
+
+
+@case
+def changed_claim_wording_fails():
+    # e.g. a PR flips the causal row to "Partial" without touching the register
+    t = make_tree()
+    edit(t, "README.md", "| **Causal incident graph** | ✅ Works |", "| **Causal incident graph** | ⚠️ Partial |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "quote no longer in README.md" in out, out
+
+
+@case
+def removed_readme_claim_fails():
+    t = make_tree()
+    edit(t, "README.md", "| Outbound webhooks |", "| Outgoing hooks |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "anchor that no longer exists: 'Outbound webhooks'" in out, out
+
+
+@case
+def bad_status_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].update(status="MOSTLY"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "status 'MOSTLY' is not one of" in out, out
+
+
+@case
+def missing_evidence_path_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0]["evidence"].append({"path": "tools/does_not_exist.py"}))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "evidence path does not exist: tools/does_not_exist.py" in out, out
+
+
+@case
+def duplicate_id_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[1].update(id=rows[0]["id"]))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "duplicate id" in out, out
+
+
+@case
+def exception_on_pass_row_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: [r.update(status="PASS") for r in rows if r.get("count_exception")])
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "cannot be PASS" in out, out
+
+
+@case
+def stale_rendered_file_fails_then_regenerates():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].update(exit="Planted change."))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "CLAIMS.md is stale" in out, out
+    assert run(claims.main, t)[0] == 0
+    assert run(claims.main, t, "--check")[0] == 0
+
+
+def main() -> int:
+    failed = 0
+    for fn in CASES:
+        try:
+            fn()
+            print(f"  ok   {fn.__name__}")
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL {fn.__name__}: {e}")
+    print(f"[{'FAIL' if failed else 'OK'}] claim register + count check: {len(CASES) - failed}/{len(CASES)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
