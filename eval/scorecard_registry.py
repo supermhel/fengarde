@@ -464,7 +464,7 @@ CONTROLS: dict[str, ControlRef] = {
     "key_forge": ControlRef(
         "eval/twin/test_key_controls.py",
         "(e) NEGATIVE: a key hash that leaves the sender out lets the forger link (verdict FAILS)",
-        "key_forge can say no: a hash without the sender lets a replaying second sender link to a genuine event"),
+        "key_forge can say no: a hash without the sender lets a replaying second sender link to a genuine event (shared-hash level; on the real storylines the event-level forgery through the real ws4 is mutation-tested in test_causal_gate_wiring.py)"),
     "scope_negatives": ControlRef(
         "eval/twin/test_causal_gate_wiring.py",
         "(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
@@ -1264,7 +1264,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "direction_accuracy", observed=True),
         control_key="causal_direction",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Only process_tree links carry a direction.'),
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Only process_tree links carry a direction. KNOWN GAP (roadmap B3): the mirror / swap / shift_1h order controls are NOT run on the causal links and there is no mixed-path hop test yet, so direction accuracy has no order control behind it and the ADR-012 s.3 outcome row is not fully met.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_precision",
@@ -1308,7 +1308,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "forge", observed=True),
         control_key="key_forge",
         blind_spot=(
-            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair: zero links to genuine events. A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
+            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair (shared-hash level), PLUS an event-level forgery through the real ws4 key builder with a same-sender replay as the positive control: zero links to genuine events. A ws4 that labels keys observed but leaves the sender out of the hash is caught by the event-level run (mutation-tested). A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
     ),
     MetricSpec(
         key="causal_observed_negatives",

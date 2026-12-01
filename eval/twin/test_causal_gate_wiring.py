@@ -217,25 +217,101 @@ def test_observed(section: dict) -> None:
                op["graded_storylines"]), str(c))
     forged = [v["key_forge"] for v in obs["scenarios"].values() if v["status"] == "graded"]
     _check("(e) key_forge produced forged events and ZERO links between a forged and a genuine event",
-           all(f["applied"] and f["forged_events"] >= 3 and f["verdict"]["ok"] and not f["verdict"]["forged_vs_genuine"]
-               for f in forged))
+           all(f["applied"] and f["forged_events"] >= 3 and f["verdict"]["ok"] and f["verdict"]["hash_level_ok"]
+               and not f["verdict"]["forged_vs_genuine"] for f in forged))
 
-    # NON-VACUITY of the real-storyline key_forge: with a hash that ignores the sender and keys built WITHOUT the
-    # sender (asserted), the same forgery DOES link, so the control can say no on these storylines.
+    # F1 (PR #214 review): the eval-side forgery uses the shared hash helper and cannot see whether ws4 binds the
+    # sender, so the verdict also needs the EVENT-LEVEL forgery through the real ws4 key builder, with a same-sender
+    # replay as the positive control.
+    ev = [v["key_forge"]["event_level"] for v in obs["scenarios"].values() if v["status"] == "graded"]
+    _check("(e) event-level key_forge through the REAL ws4: a different sender yields different keys and zero links "
+           "to genuine events on every storyline",
+           bool(ev) and all(e["ok"] and e["forged"]["keys_equal_to_genuine"] == 0 and e["forged"]["links_to_genuine"] == 0
+                      and e["forged"]["events"] >= 1 for e in ev), str(ev[:1]))
+    _check("(e) ... and the same-sender replay reproduces the genuine hashes EXACTLY and DOES link (positive control)",
+           all(e["replay"]["keys_equal_to_genuine"] == e["replay"]["events"] >= 1 and e["replay"]["links_to_genuine"] > 0
+               for e in ev))
+
     import key_controls  # noqa: PLC0415
     sdef = reg.get(KEYED)
     result = reg.run(sdef, 7)
+    oracle = reg.load_oracle(sdef)
+    orig = report._WS4_MOD.build_causal_keys
+
+    def sender_blind_but_observed(event):
+        """The F1 mutant: ws4 keeps labelling keys ``observed`` but leaves the sender out of the hash."""
+        e = copy.deepcopy(event)
+        (e.get("siem") or {}).pop("sender", None)
+        with report._ws1_direct(True):
+            keys = orig(e)
+        for k in keys:
+            if k.get("scope_trust") == "asserted":
+                k["scope_trust"] = "observed"
+        return keys
+
+    report._WS4_MOD.build_causal_keys = sender_blind_but_observed
+    try:
+        mut = report.grade_causal_links(KEYED, result, oracle, scope="observed", sweep=(report.CAUSAL_SHUFFLE_SEED,))
+        mut_per = {KEYED: mut}
+        mut_pooled = report.causal_links_pooled(mut_per, scope="observed")
+    finally:
+        report._WS4_MOD.build_causal_keys = orig
+    _check("(e) MUTATION: a ws4 that labels keys observed but hashes WITHOUT the sender is caught by the event-level "
+           "key_forge (forged keys equal the genuine ones and link)",
+           mut["status"] == "graded" and mut["key_forge"]["event_level"]["ok"] is False
+           and mut["key_forge"]["event_level"]["forged"]["keys_equal_to_genuine"] > 0
+           and mut["key_forge"]["event_level"]["forged"]["links_to_genuine"] > 0
+           and mut["key_forge"]["verdict"]["ok"] is False, str(mut["key_forge"]["event_level"]))
+    _check("(e) MUTATION: ... the labels alone would NOT have caught it (scope_verified stays True), so key_forge is "
+           "what turns the pooled observed controls red",
+           mut_pooled["trust"]["scope_verified"] is True and mut_pooled["controls"]["key_forge_ok"] is False)
+    import scenario_matrix as sm_  # noqa: PLC0415
+    red = copy.deepcopy(section)
+    red["observed"]["pooled"] = mut_pooled
+    _check("(e) MUTATION: ... the scenario_matrix lane self-check goes red",
+           _quiet(sm_._selfcheck, {"causal_links": red, "scenarios": {}}) is False)
+    import ratchet  # noqa: PLC0415
+    import ratchet_measure  # noqa: PLC0415
+    good_atoms = ratchet_measure.atoms_from_causal_links(section)
+    bad_atoms = ratchet_measure.atoms_from_causal_links(red)
+    reg_ids = {f.atom for f in ratchet.compare(good_atoms, bad_atoms, {"waivers": []}, today="2026-12-01").failures
+               if f.kind == "REGRESSED"}
+    _check("(e) MUTATION: ... and the ratchet atom causal/observed/controls/key_forge_ok regresses",
+           "causal/observed/controls/key_forge_ok" in reg_ids, str(sorted(reg_ids)))
+    _check("(e) the real ws4 is restored after the mutation (no leak into later checks)",
+           report._WS4_MOD.build_causal_keys is orig)
+
+    # F4: the specs the proxy demo replays carry the trust ws4 gives them under the CURRENT flag
     parsed = [e for e in result.events if e.parsed]
     with report._ws1_direct(False):
-        items = report._build_chain_alerts(parsed)
-        specs = report._forge_specs(items)
-    alerts = [i["alert"] for i in items]
-    blind = lambda tenant, ns, sender, scope, value: kc.ck.key_hash(tenant, ns, "", scope, value)  # noqa: E731
-    f_alerts, f_info = key_controls.key_forge(alerts, specs, hash_fn=blind)
-    verdict = key_controls.check_forge(key_controls.run_correlation(f_alerts), f_info)
-    _check("(e) NEGATIVE: a key hash that ignores the sender lets the forgery link on a REAL storyline "
-           "(key_forge can say no there)", f_info["applied"] and verdict["ok"] is False and verdict["forged_vs_genuine"],
-           str(verdict))
+        unset_specs = report._forge_specs(report._build_chain_alerts(parsed))
+    with report._ws1_direct(True):
+        set_specs = report._forge_specs(report._build_chain_alerts(parsed))
+    _check("(e) forge specs are labelled asserted with the flag unset and observed with it set (never observed while "
+           "the flag is unset)",
+           unset_specs and "observed" not in {sp["trust"] for v in unset_specs.values() for sp in v}
+           and "asserted" in {sp["trust"] for v in unset_specs.values() for sp in v}
+           and "observed" in {sp["trust"] for v in set_specs.values() for sp in v})
+
+    # F3: declared agent keys / agent_session links never decide scope_verified
+    c = report._trust_census([{"causal_keys": [{"ns": "proc", "scope_trust": "observed"},
+                                               {"ns": "agent", "scope_trust": "declared"}]}],
+                             [{"basis": "process_tree", "trust": "observed"},
+                              {"basis": "agent_session", "trust": "declared"}])
+    _check("(e) the trust census counts agent keys and agent_session links apart from the scope check",
+           c["keys"] == {"observed": 1} and c["agent_keys"] == {"declared": 1} and c["links"] == {"observed": 1}
+           and c["agent_links"] == {"declared": 1})
+    with_agent = copy.deepcopy(obs["scenarios"])
+    first = next(k for k, v in with_agent.items() if v["status"] == "graded")
+    with_agent[first]["trust_census"]["agent_keys"] = {"declared": 2}
+    with_agent[first]["trust_census"]["agent_links"] = {"declared": 1}
+    pooled_agent = report.causal_links_pooled(with_agent, scope="observed")
+    _check("(e) a storyline with declared agent keys does not break scope_verified (and is reported)",
+           pooled_agent["trust"]["scope_verified"] is True
+           and pooled_agent["trust"]["agent_keys_declared"] == {"declared": 2})
+    with_agent[first]["trust_census"]["keys"] = {"observed": 3, "declared": 1}
+    _check("(e) NEGATIVE: a declared NON-agent key still breaks scope_verified",
+           report.causal_links_pooled(with_agent, scope="observed")["trust"]["scope_verified"] is False)
 
     nc = obs["negative_controls"]
     _check("(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",

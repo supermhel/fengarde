@@ -1570,19 +1570,26 @@ class _ws1_direct:
 def _trust_census(alerts: list, links: list) -> dict:
     """What scope trust the keys on the alerts and the emitted links actually carry (never inferred from the env)."""
     keys: dict = {}
+    agent_keys: dict = {}
     for a in alerts:
         for k in a.get("causal_keys") or []:
             if isinstance(k, dict):
                 t = str(k.get("scope_trust"))
-                keys[t] = keys.get(t, 0) + 1
+                target = agent_keys if k.get("ns") == "agent" else keys
+                target[t] = target.get(t, 0) + 1
     lk: dict = {}
+    agent_lk: dict = {}
     by_basis: dict = {}
     for link in links:
         t = str(link.get("trust"))
-        lk[t] = lk.get(t, 0) + 1
+        target = agent_lk if link.get("basis") == "agent_session" else lk
+        target[t] = target.get(t, 0) + 1
         b = by_basis.setdefault(str(link.get("basis")), {})
         b[t] = b.get(t, 0) + 1
+    # ``agent`` keys and ``agent_session`` links are ALWAYS ``declared`` (self-declared by the monitored software,
+    # ADR-012 s.1): counted apart, never part of the scope check (``scope_verified``).
     return {"keys": dict(sorted(keys.items())), "links": dict(sorted(lk.items())),
+            "agent_keys": dict(sorted(agent_keys.items())), "agent_links": dict(sorted(agent_lk.items())),
             "links_by_basis": {b: dict(sorted(v.items())) for b, v in sorted(by_basis.items())}}
 
 
@@ -1600,12 +1607,63 @@ def _forge_specs(items_all: list) -> dict:
         sender = ((ev.get("siem") or {}).get("sender") or {}).get("ip")
         bound = ca.ws1_direct() and isinstance(sender, str) and bool(sender.strip())
         specs = [{"ns": ns, "role": role, "scope": scope.strip(), "value": raw,
-                  "sender": sender.strip() if bound and isinstance(sender, str) else ""}
+                  "sender": sender.strip() if bound and isinstance(sender, str) else "",
+                  "trust": "declared" if ns == "agent" else ("observed" if bound else "asserted")}
                  for ns, role, raw, scope in ca._candidates(ev) if isinstance(scope, str) and scope.strip()]
         tenant = (ev.get("siem") or {}).get("tenant") or "default"
         if key_controls.make_keys(tenant, specs):
             out[key_controls._handle(it["alert"])] = specs
     return out
+
+
+def _event_level_forge(items_all: list, forged_sender: str = "203.0.113.250", limit: int = 3) -> dict:
+    """key_forge at EVENT level, through the REAL ws4 key builder (never the eval's own hash).
+
+    For up to ``limit`` keyed trigger events: deep-copy the genuine parsed event, set ``siem.sender.ip`` and let
+    ws4's ``build_causal_keys`` (the function ``make_alert`` calls, looked up on the ws4 module at call time) build
+    the keys under ``FENGARDE_WS1_DIRECT=1``. Two runs:
+
+    * ``forged``  a DIFFERENT sender replays the genuine scope and values. The keys must differ from the genuine
+                  ones and ws8 must emit no link between a forged and a genuine event.
+    * ``replay``  the SAME sender replays them (positive control). The keys must equal the genuine ones exactly and
+                  the link must form, so a green ``forged`` run cannot come from a forger that never matched anything.
+
+    A ws4 that labels keys ``observed`` but leaves the sender out of the hash makes ``forged`` produce the genuine
+    hashes, so this goes red (``test_causal_gate_wiring`` mutation-tests exactly that)."""
+    import key_controls  # noqa: PLC0415
+    build = _WS4_MOD.build_causal_keys
+    alerts = [i["alert"] for i in items_all]
+    keyed = [i for i in items_all if i["alert"].get("causal_keys")][:limit]
+    t0 = max((a.get("time") for a in alerts if isinstance(a.get("time"), int)), default=0)
+
+    def run(mode: str) -> dict:
+        extra: list = []
+        equal = 0
+        for n, it in enumerate(keyed, 1):
+            ev = copy.deepcopy(it["event"])
+            siem = ev.setdefault("siem", {})
+            sender_d = siem.setdefault("sender", {})
+            if mode == "forged":
+                sender_d["ip"] = forged_sender
+            with _ws1_direct(True):
+                keys = build(ev)
+            a = copy.deepcopy(it["alert"])
+            a["alert_id"], a["event_ids"], a["time"] = f"{mode}-{n}", [f"{mode}-ev-{n}"], t0 + n
+            a["causal_keys"] = keys
+            same = ({(k["ns"], k["h"]) for k in keys}
+                    == {(k["ns"], k["h"]) for k in it["alert"].get("causal_keys") or []})
+            equal += bool(same)
+            extra.append(a)
+        handles = {key_controls._handle(a) for a in extra}
+        links = key_controls.run_correlation(alerts + extra)
+        cross = [lk for lk in links
+                 if (str(lk.get("from_event_id")) in handles) != (str(lk.get("to_event_id")) in handles)]
+        return {"events": len(extra), "keys_equal_to_genuine": equal, "links_to_genuine": len(cross)}
+
+    forged, replay = run("forged"), run("replay")
+    ok = (bool(keyed) and forged["keys_equal_to_genuine"] == 0 and forged["links_to_genuine"] == 0
+          and replay["keys_equal_to_genuine"] == replay["events"] and replay["links_to_genuine"] > 0)
+    return {"ok": ok, "forged_sender": forged_sender, "forged": forged, "replay": replay}
 
 
 def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, *,
@@ -1663,7 +1721,13 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
         forge: dict = {"applied": bool(f_info["applied"]), "forged_events": len(f_info["forged_handles"]),
                        "forged_sender": f_info["forged_sender"]}
         if f_info["applied"]:
-            forge["verdict"] = key_controls.check_forge(key_controls.run_correlation(f_alerts), f_info)
+            hash_level = key_controls.check_forge(key_controls.run_correlation(f_alerts), f_info)
+            event_level = _event_level_forge(all_items)
+            forge["event_level"] = event_level
+            # ``hash_level`` forges with the eval's own shared key_hash (sender-in-hash + injective encoding of the
+            # shared helper); ``event_level`` forges through the real ws4. BOTH must hold.
+            forge["verdict"] = {**hash_level, "hash_level_ok": hash_level["ok"], "event_level_ok": event_level["ok"],
+                                "ok": bool(hash_level["ok"] and event_level["ok"])}
         else:
             forge["reason"] = "no alert of this storyline carries key material to replay"
     else:
@@ -1787,11 +1851,14 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
     n_alerts = sum(v["coverage"]["n"] for v in per_story.values())
     key_t: dict = {}
     link_t: dict = {}
+    agent_t: dict = {}
     for v in graded.values():
         for t, n in v["trust_census"]["keys"].items():
             key_t[t] = key_t.get(t, 0) + n
         for t, n in v["trust_census"]["links"].items():
             link_t[t] = link_t.get(t, 0) + n
+        for t, n in v["trust_census"].get("agent_keys", {}).items():
+            agent_t[t] = agent_t.get(t, 0) + n
     controls: dict = {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide)}
     if scope == "observed":
         forged = [v["key_forge"] for v in graded.values() if v["key_forge"].get("applied")]
@@ -1808,6 +1875,7 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         "coverage_all_storylines": {"keyed_attack_alerts": n_keyed, "attack_alerts": n_alerts,
                                     "value": _r(n_keyed, n_alerts)},
         "trust": {"keys": dict(sorted(key_t.items())), "links": dict(sorted(link_t.items())),
+                  "agent_keys_declared": dict(sorted(agent_t.items())),
                   "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},
         "controls": controls,
         "key_shuffle_sweep": {
