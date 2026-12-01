@@ -66,6 +66,8 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     # B3: what the order controls measured. They are CONTROLS, so the direction of "better" is the collapse:
     # a mirror / swap that keeps more correct directions or fewer conflicts is a weaker control (a ws8 that stopped
     # reading time); the shift_1h positive control must keep the baseline, so it ratchets like the baseline.
+    # The swap rate is pooled over the storyline mix (one swapped truth link per keyed storyline), so adding or
+    # removing a keyed storyline moves it and needs a ``refresh --reason`` even when no control got weaker.
     (r"^causal/(observed/)?order/(mirror|swap)/direction_accuracy$", "lower"),
     (r"^causal/(observed/)?order/(mirror|swap)/conflict$", "higher"),
     (r"^causal/(observed/)?order/shift_1h/direction_accuracy$", "higher"),

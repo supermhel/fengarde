@@ -16,10 +16,15 @@ re-runs the REAL ws8 Correlator and re-grades with ``causal_links``.
   (d) shift_1h  identical links and grades.
   (e) MUTANTS   each control can go red:
                   * a ws8 whose ``_link_order`` ignores the times (always ``forward``): mirror and swap both fail
-                  * a ws8 whose processing clock does not move with the data (frozen at the unshifted run's latest
-                    event): shift_1h fails, because the shifted times are skew-future to it and lose their order
+                  * a HARNESS mutant (shift_1h is a positive control, so no product mutant can be expected to break
+                    it): the processing clock frozen at the unshifted run's latest event; shift_1h fails, because the
+                    shifted times are skew-future to it and lose their order
                   * an identity "mirror" (times not moved) and an identity "swap" are rejected by the checks
   (f) pooled    the per-storyline results pool; ``swap_ok`` needs a directed swap.
+  (g) per basis direction accuracy per basis (process_tree 3/3 -> 0/3 under mirror); ``check_swap`` needs the
+                swapped pair itself to flip; ``check_mirror`` needs a movable correct baseline; and the LIMIT is
+                recorded: on a flow-only storyline a ws8 ignoring time still passes mirror and swap
+                (``order_testable`` False), which is why only process_tree storylines can fail them.
 """
 from __future__ import annotations
 
@@ -174,11 +179,57 @@ def test_pooled(case: dict, r: dict) -> None:
                                                                                          "shift_1h_ok")))
 
 
+def test_per_basis_and_limits(case: dict, r: dict) -> None:
+    d = r["direction_by_basis"]
+    _check("(g) direction per basis: process_tree 3/3 -> mirror 0/3, network_flow 1/1 -> mirror 0/1",
+           d["baseline"]["process_tree"] == {"k": 3, "n": 3} and d["mirror"]["process_tree"] == {"k": 0, "n": 3}
+           and d["baseline"]["network_flow"] == {"k": 1, "n": 1} and d["mirror"]["network_flow"] == {"k": 0, "n": 1},
+           str(d))
+    _check("(g) the swapped pair itself is still emitted and now conflict", r["swap_verdict"]["swapped_pair"]
+           == {"matched": True, "flipped": True}, str(r["swap_verdict"]))
+    links = kc.run_correlation(case["alerts"])
+    base = r["baseline"]
+    lower = copy.deepcopy(base)
+    lower["direction_accuracy"]["k"] -= 1
+    _check("(g) NEGATIVE: check_swap fails when only a match was lost (pair not flipped)",
+           loc.check_swap(base, lower, links, [dict(lk, order="conflict") for lk in links],
+                          {"applied": True, "basis": "process_tree"}, {"matched": True, "flipped": False})["ok"]
+           is False)
+    _check("(g) NEGATIVE: check_swap fails when the swapped pair vanished",
+           loc.check_swap(base, lower, links, [dict(lk, order="conflict") for lk in links],
+                          {"applied": True, "basis": "process_tree"}, {"matched": False, "flipped": False})["ok"]
+           is False)
+    zero = copy.deepcopy(base)
+    zero["direction_accuracy"]["k"] = 0
+    _check("(g) NEGATIVE: check_mirror does not pass on a baseline with 0 correct directions",
+           loc.check_mirror(zero, zero, 0)["ok"] is False)
+    p = loc.pooled({"order6": r})
+    _check("(g) pooled direction per basis and the testable storylines are reported",
+           p["direction_by_basis"]["process_tree"]["mirror"] == {"k": 0, "n": 3}
+           and p["order_testable_storylines"] == ["order6"] and p["order_untestable_storylines"] == [], str(p))
+
+    flow_only = copy.deepcopy(case)
+    flow_only["truth"] = [lk for lk in case["truth"] if lk["basis"] == "network_flow"]
+    ws8 = kc.ws8_module()
+    real = ws8._link_order
+    ws8._link_order = lambda f, t: "forward"  # a ws8 ignoring time on links
+    try:
+        rf = loc.run_order_controls(flow_only)
+    finally:
+        ws8._link_order = real
+    _check("(g) LIMIT recorded: on a flow-only storyline a ws8 ignoring time STILL passes mirror and swap "
+           "(the flow direction is the time order by construction), and the storyline is marked order_testable False",
+           rf["order_testable"] is False and rf["mirror_verdict"]["ok"] is True and rf["swap_verdict"]["ok"] is True,
+           f"{rf['mirror_verdict']} {rf['swap_verdict']}")
+    _check("(g) the real ws8 _link_order is restored", ws8._link_order is real)
+
+
 def main() -> int:
     case = make_case()
     r = test_baseline_and_controls(case)
     test_mutants(case)
     test_pooled(case, r)
+    test_per_basis_and_limits(case, r)
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")

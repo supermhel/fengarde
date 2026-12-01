@@ -369,6 +369,12 @@ def test_order_controls(section: dict) -> None:
                and c["swap"] > c["baseline"], str(oc["failures"]))
         _check(f"(f) {scope}: shift_1h changes nothing (links and grades identical on every storyline)",
                oc["shift_1h_ok"] and d["shift_1h"] == d["baseline"] and c["shift_1h"] == c["baseline"])
+        pt = oc["direction_by_basis"]["process_tree"]
+        _check(f"(f) {scope}: per basis, the key-carried process_tree direction collapses under mirror and drops "
+               "under swap; only storylines with process_tree truth links are order-testable",
+               pt["mirror"]["k"] == 0 and pt["mirror"]["n"] == pt["baseline"]["n"] == pt["baseline"]["k"]
+               and pt["swap"]["k"] < pt["baseline"]["k"] and len(oc["order_testable_storylines"]) == oc["swap_directed"]
+               and oc["order_untestable_storylines"], str(oc["direction_by_basis"]))
         graded = [n for n, v in sec["scenarios"].items() if v["status"] == "graded"]
         _check(f"(f) {scope}: the order controls ran on every graded storyline",
                bool(graded) and all("order_controls" in sec["scenarios"][n] for n in graded))

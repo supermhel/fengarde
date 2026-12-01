@@ -30,9 +30,17 @@ Why alert level and not raw-event level (``order_controls.mirror_event_time`` re
 time rewrite also moves ws4's sliding windows, so a stateful rule may stop firing and the control would measure
 ws4, not the linker. ws8 reads only the alert's ``time`` for a link's order and its own processing clock for
 membership, so rewriting the alert time isolates exactly what the direction metric grades. ``run_correlation``
-derives its processing clock from the (perturbed) alert times, so the clock moves with the data; that is also
-what makes ``shift_1h`` able to fail: a ws8 that judges event times against a clock that does NOT move (the
-"frozen clock" mutant in ``test_link_order_controls``) treats shifted times as skew-future and drops their order.
+derives its processing clock from the (perturbed) alert times, so the clock moves with the data. ``shift_1h`` is
+a POSITIVE control: a uniform shift keeps every difference, window and bucket relation, so it cannot catch a
+translation-invariant ws8 bug, and its only demonstrated failure is a HARNESS mutant (the processing clock pinned at
+the unshifted run's latest event, so shifted times read skew-future and lose their order), not a product mutant.
+
+WHAT CAN FAIL WHERE (B3 review, finding 4). ws8 directs a ``process_tree`` link by its keys (parent -> child) and
+orders it by time, so ``mirror`` / ``swap`` test a key-carried direction there. A ``network_flow`` link always runs
+from the earlier member to the later one (a time-sorted chain), so its "direction" IS the time order: ``mirror`` and
+``swap`` flip it by construction, it can never be ``conflict``, and a ws8 that ignored time on links would still pass
+both controls on a storyline whose truth links are all ``network_flow``. Only storylines with ``process_tree`` truth
+links can fail ``mirror`` / ``swap`` on ws8's order logic; ``direction_by_basis`` and ``order_testable`` say which.
 
 Everything here is deterministic: no randomness, fixed ordering, no wall clock. Inputs are never mutated.
 """
@@ -149,6 +157,35 @@ def _kn(grade: dict, m: str) -> tuple:
     return (grade[m]["k"], grade[m]["n"])
 
 
+def direction_by_basis(name: str, links: list, truth: list, items: list) -> dict:
+    """``{basis: {"k", "n"}}``: direction accuracy graded on one basis at a time (links and truth of that basis
+    only), so the key-carried ``process_tree`` direction is never pooled out of sight with the flow chain order."""
+    out: dict = {}
+    for b in sorted({lk.get("basis") for lk in truth or []}):
+        g = cl.grade_storyline(name, [lk for lk in links or [] if lk.get("basis") == b],
+                               [lk for lk in truth if lk.get("basis") == b], items)
+        out[b] = {"k": g["direction_accuracy"]["k"], "n": g["direction_accuracy"]["n"]}
+    return out
+
+
+def swapped_pair_state(links: list, items: list, a: str, b: str, basis) -> dict:
+    """How ws8 emitted the swapped truth pair itself: ``matched`` (some link of that basis joins the two steps) and
+    ``flipped`` (one of those links runs b -> a, or is ``conflict``). Uses the grader's own attribution."""
+    index = cl.index_items(cl.owner_items(items))
+    state = {"matched": False, "flipped": False}
+    for lk in links or []:
+        if lk.get("basis") != basis:
+            continue
+        fs = cl.endpoint_step(index, lk.get("from_event_id"), lk.get("from_ts_ms"))
+        ts = cl.endpoint_step(index, lk.get("to_event_id"), lk.get("to_ts_ms"))
+        if {fs, ts} != {a, b}:
+            continue
+        state["matched"] = True
+        if (fs, ts) == (b, a) or lk.get("order") == "conflict":
+            state["flipped"] = True
+    return state
+
+
 def immovable_matched(links: list, truth: list, items: list) -> int:
     """Matched step-pairs whose event links are ALL ``concurrent``/``unordered``: the only ones a time mirror cannot
     move, so the only ones allowed to keep a correct direction under ``mirror``. Computed on the BASELINE links with
@@ -160,26 +197,32 @@ def immovable_matched(links: list, truth: list, items: list) -> int:
 
 
 def check_mirror(baseline: dict, mirrored: dict, immovable: int) -> dict:
-    """``mirror``: precision and recall keep their exact (k, n); direction-correct links <= ``immovable``; and when
-    the baseline has a movable correct link, fewer correct directions than the baseline."""
+    """``mirror``: precision and recall keep their exact (k, n), and direction-correct links fall to <= ``immovable``
+    from a baseline that HAS a movable correct link (a baseline with nothing movable correct, e.g. 0 correct
+    directions, cannot show a collapse, so the control does not pass on it)."""
     keys_same = all(_kn(baseline, m) == _kn(mirrored, m) for m in ("precision", "recall"))
     k_base, k_mir = baseline["direction_accuracy"]["k"], mirrored["direction_accuracy"]["k"]
-    collapsed = k_mir <= immovable and (k_mir < k_base or k_base <= immovable)
+    collapsed = k_base > immovable and k_mir <= immovable
     return {"ok": bool(keys_same and collapsed and baseline["matched"] > 0), "links_unchanged": keys_same,
             "direction_collapsed": collapsed, "direction_correct_before": k_base,
             "direction_correct_after": k_mir, "immovable_matched": immovable,
             "direction_accuracy_after": mirrored["direction_accuracy"]["value"]}
 
 
-def check_swap(baseline: dict, swapped: dict, base_links: list, swap_links: list, info: dict) -> dict:
-    """``swap``: fewer correct directions than the baseline; on a directed link the conflict count rises."""
+def check_swap(baseline: dict, swapped: dict, base_links: list, swap_links: list, info: dict,
+               pair: Optional[dict] = None) -> dict:
+    """``swap``: fewer correct directions than the baseline; the swapped truth pair ITSELF is still emitted and now
+    runs the wrong way or is ``conflict`` (so lost matches alone cannot pass); on a directed link the conflict count
+    rises. ``pair`` is ``swapped_pair_state`` on the swapped run (missing = not shown, the check fails)."""
     if not info.get("applied"):
         return {"ok": None, "applied": False}
     k_base, k_swap = baseline["direction_accuracy"]["k"], swapped["direction_accuracy"]["k"]
     c_base, c_swap = conflict_links(base_links), conflict_links(swap_links)
     directed = info.get("basis") not in cl.SYMMETRIC_BASES
-    ok = k_swap < k_base and (c_swap > c_base if directed else True)
+    pair = pair or {"matched": False, "flipped": False}
+    ok = k_swap < k_base and pair["matched"] and pair["flipped"] and (c_swap > c_base if directed else True)
     return {"ok": bool(ok), "applied": True, "basis": info.get("basis"), "directed": directed,
+            "swapped_pair": dict(pair),
             "direction_correct_before": k_base, "direction_correct_after": k_swap,
             "conflict_before": c_base, "conflict_after": c_swap,
             "links_unchanged": all(_kn(baseline, m) == _kn(swapped, m) for m in ("precision", "recall"))}
@@ -226,18 +269,28 @@ def run_order_controls(case: dict, run: Callable = kc.run_correlation,
                                                    "reason": "no truth link with two alerted steps at distinct times"}
     s_links = run(s_alerts) if s_info.get("applied") else base_links
     swapped = regrade(s_alerts, s_links)
+    pair_state = (swapped_pair_state(s_links, kc._items_with_keys(items, s_alerts), pick["from"], pick["to"],
+                                     pick.get("basis"))
+                  if pick is not None and s_info.get("applied") else None)
 
     h_alerts, h_info = shift_times(alerts)
     h_links = run(h_alerts)
     shifted = regrade(h_alerts, h_links)
 
+    by_basis = {"baseline": direction_by_basis(name, base_links, truth, items),
+                "mirror": direction_by_basis(name, m_links, truth, kc._items_with_keys(items, m_alerts)),
+                "swap": direction_by_basis(name, s_links, truth, kc._items_with_keys(items, s_alerts)),
+                "shift_1h": direction_by_basis(name, h_links, truth, kc._items_with_keys(items, h_alerts))}
     return {
         "storyline": name,
+        # mirror / swap can fail on ws8's order logic only where a key carries the direction (process_tree)
+        "order_testable": any(lk.get("basis") not in cl.SYMMETRIC_BASES for lk in truth or []),
+        "direction_by_basis": by_basis,
         "baseline": baseline, "conflict_baseline": conflict_links(base_links),
         "mirror": mirrored, "mirror_info": m_info, "conflict_mirror": conflict_links(m_links),
         "mirror_verdict": check_mirror(baseline, mirrored, imm),
         "swap": swapped, "swap_info": s_info, "conflict_swap": conflict_links(s_links),
-        "swap_verdict": check_swap(baseline, swapped, base_links, s_links, s_info),
+        "swap_verdict": check_swap(baseline, swapped, base_links, s_links, s_info, pair_state),
         "shift_1h": shifted, "shift_info": h_info, "conflict_shift_1h": conflict_links(h_links),
         "shift_verdict": check_shift(baseline, shifted, base_links, h_links),
     }
@@ -273,6 +326,16 @@ def pooled(per_story: dict) -> dict:
         out["precision"][c] = comb["precision"]["value"] if comb else None
         out["recall"][c] = comb["recall"]["value"] if comb else None
         out["conflict"][c] = sum(per_story[n][f"conflict_{c}"] for n in names)
+    by_basis: dict = {}
+    for c in ("baseline",) + ORDER_CONTROLS:
+        for n in names:
+            for b, kn in (per_story[n].get("direction_by_basis") or {}).get(c, {}).items():
+                slot = by_basis.setdefault(b, {}).setdefault(c, {"k": 0, "n": 0})
+                slot["k"] += kn["k"]
+                slot["n"] += kn["n"]
+    out["direction_by_basis"] = by_basis
+    out["order_testable_storylines"] = sorted(n for n in names if per_story[n].get("order_testable"))
+    out["order_untestable_storylines"] = sorted(n for n in names if not per_story[n].get("order_testable"))
     swaps = [per_story[n]["swap_verdict"] for n in names if per_story[n]["swap_verdict"].get("applied")]
     out["mirror_ok"] = bool(names) and all(per_story[n]["mirror_verdict"]["ok"] for n in names)
     out["shift_1h_ok"] = bool(names) and all(per_story[n]["shift_verdict"]["ok"] for n in names)

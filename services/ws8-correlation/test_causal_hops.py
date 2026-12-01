@@ -13,14 +13,19 @@ emits; nothing re-implements the link logic.
                  exactly A -> B and D - E; no path through B ~ C or C ~ D is ever ``causal``; the two keyed
                  single hops are.
   2. ORDER/TRUST a directed link walked backwards is not a hop; a symmetric link walked backwards goes back in
-                 time (``key-linked``); an asserted hop, a conflict hop and an unordered hop are ``key-linked``.
+                 time (``key-linked``); an asserted hop, a conflict hop and an unordered hop are ``key-linked``; of
+                 parallel links on one pair the strongest carries the hop.
+  2b. PER BASIS  a tie (``concurrent``) keeps causal eligibility only on the directed ``process_tree``; on
+                 ``network_flow`` / ``agent_session`` it is ``key-linked``. ``declared`` trust is never causal, and
+                 an ``agent_session`` hop is never causal (key-linked, labelled declared; owner amendment 2026-12-01).
   3. PATH CAP    a keyed, ordered, observed process chain of 9 hops: the first 8 hops are ``causal``, all 9 are
                  ``key-linked`` (CAUSAL_PATH_MAX_HOPS = 8, the ADR's number).
   4. MUTATIONS   each property above must go red when its rule is removed from ws8:
                  (m1) the every-hop-keyed predicate ``_path_hops_keyed`` weakened to "any hop keyed";
                  (m2) the link logic ``_causal_link_candidates`` also linking members that share only the entity
                       track (no key): the "transitive through an entity edge" regression;
-                 (m3) the path cap removed.
+                 (m3) the path cap removed; (m4) ties accepted on every basis; (m5) declared / agent_session
+                      accepted as causal.
 
 Run: python services/ws8-correlation/test_causal_hops.py
 """
@@ -140,8 +145,60 @@ def order_trust_problems() -> list:
             out.append(f"an {field}={value} hop is {r['label']!r}, expected key-linked")
     g3 = dict(g, links=[dict(lk, trust="declared") if lk["basis"] == "network_flow" else lk for lk in g["links"]])
     r3 = C.causal_path_label(g3, ["ev-D", "ev-E"])
-    if (r3["label"], r3["trust"]) != ("causal", "declared"):
-        out.append(f"a declared hop must stay labelled declared: {r3}")
+    if r3["label"] != "key-linked":
+        out.append(f"a declared hop on network_flow must be key-linked (declared counts on agent_session only): {r3}")
+    # parallel links on one pair: the strongest carries the hop, whatever the sort order
+    weak = dict(g["links"][1], trust="asserted")
+    g4 = dict(g, links=[weak] + g["links"])
+    if C.causal_path_label(g4, ["ev-A", "ev-B"])["label"] != "causal":
+        out.append("an asserted parallel link sorted first hides the observed link on the same pair")
+    return out
+
+
+def basis_rule_problems() -> list:
+    """Real Correlator graphs: ties and declared trust, per basis (ADR-012 s.1 + the vocabulary line)."""
+    out = []
+    # a tie on each basis (both events at the same millisecond)
+    tie = _graph([
+        _a("P1", "TA0002", [K("proc", "1" * 16)], 7_000),
+        _a("P2", "TA0003", [K("proc", "1" * 16, role="parent")], 7_000),
+        _a("F1", "TA0011", [K("flow", "2" * 16)], 8_000),
+        _a("F2", "TA0010", [K("flow", "2" * 16)], 8_000),
+        _a("G1", "TA0001", [K("agent", "3" * 16, trust="declared")], 9_000),
+        _a("G2", "TA0004", [K("agent", "3" * 16, trust="declared")], 9_000),
+    ])
+    orders = {lk["basis"]: lk["order"] for lk in tie["links"]}
+    if orders != {"process_tree": "concurrent", "network_flow": "concurrent", "agent_session": "concurrent"}:
+        out.append(f"tie fixture: expected one concurrent link per basis, got {orders}")
+    lab = lambda *p: C.causal_path_label(tie, [f"ev-{x}" for x in p])  # noqa: E731
+    if lab("P1", "P2")["label"] != "causal":
+        out.append(f"a tie on process_tree (directed) must stay causal-eligible: {lab('P1', 'P2')}")
+    fpair = [(l_["from_event_id"], l_["to_event_id"]) for l_ in tie["links"] if l_["basis"] == "network_flow"][0]
+    r = C.causal_path_label(tie, list(fpair))
+    if r["label"] != "key-linked":
+        out.append(f"a tie on network_flow (symmetric) must be key-linked: {r}")
+    gpair = [(l_["from_event_id"], l_["to_event_id"]) for l_ in tie["links"] if l_["basis"] == "agent_session"][0]
+    r = C.causal_path_label(tie, list(gpair))
+    if r["label"] != "key-linked":
+        out.append(f"a tie on agent_session (symmetric) must be key-linked: {r}")
+    # declared trust is never causal; agent_session is never causal (owner-ratified ADR-012 amendment 2026-12-01)
+    dec = _graph([
+        _a("H1", "TA0001", [K("agent", "4" * 16, trust="declared")], 10_000),
+        _a("H2", "TA0004", [K("agent", "4" * 16, trust="declared")], 11_000),
+        _a("Q1", "TA0002", [K("proc", "5" * 16, trust="declared")], 12_000),
+        _a("Q2", "TA0003", [K("proc", "5" * 16, role="parent", trust="declared")], 13_000),
+    ])
+    r = C.causal_path_label(dec, ["ev-H1", "ev-H2"])
+    if (r["label"], r["trust"]) != ("key-linked", "declared"):
+        out.append(f"a declared agent_session hop must be key-linked, labelled declared: {r}")
+    obs_agent = dict(dec, links=[dict(lk, trust="observed") if lk["basis"] == "agent_session" else lk
+                                 for lk in dec["links"]])
+    r = C.causal_path_label(obs_agent, ["ev-H1", "ev-H2"])
+    if r["label"] != "key-linked":
+        out.append(f"an agent_session hop is never causal, even if a payload says observed: {r}")
+    r = C.causal_path_label(dec, ["ev-Q1", "ev-Q2"])
+    if r["label"] != "key-linked":
+        out.append(f"a declared process_tree hop must be key-linked (declared counts on agent_session only): {r}")
     return out
 
 
@@ -160,7 +217,8 @@ def cap_problems() -> list:
 
 
 def test_properties_hold():
-    for name, fn in (("mixed", mixed_problems), ("order/trust", order_trust_problems), ("cap", cap_problems)):
+    for name, fn in (("mixed", mixed_problems), ("order/trust", order_trust_problems), ("cap", cap_problems),
+                     ("basis rules", basis_rule_problems)):
         for p in fn():
             check(False, f"{name}: {p}")
     check(C.CAUSAL_PATH_MAX_HOPS == 8, "the path cap is the ADR's 8")
@@ -216,8 +274,29 @@ def test_mutation_no_cap():
     check(C.CAUSAL_PATH_MAX_HOPS == 8 and not cap_problems(), "m3: the real cap is restored")
 
 
+def test_mutation_basis_rules():
+    real_o, real_t = C._hop_order_ok, C._hop_trust_ok
+    C._hop_order_ok = lambda basis, order: order in ("forward", "concurrent")  # MUTANT m4: a tie is ok on any basis
+    try:
+        p4 = basis_rule_problems()
+    finally:
+        C._hop_order_ok = real_o
+    check(any("network_flow (symmetric)" in p for p in p4), f"m4: ties on any basis must break the tie test; got {p4}")
+    C._hop_trust_ok = lambda basis, trust: trust in ("observed", "declared")  # MUTANT m5: declared / agent ok
+    try:
+        p5 = basis_rule_problems() + order_trust_problems()
+    finally:
+        C._hop_trust_ok = real_t
+    check(any("declared process_tree" in p for p in p5) and any("declared hop on network_flow" in p for p in p5)
+          and any("agent_session hop" in p for p in p5),
+          f"m5: declared on any basis must break the declared tests; got {p5}")
+    check(C._hop_order_ok is real_o and C._hop_trust_ok is real_t and not basis_rule_problems(),
+          "m4/m5: the real rules are restored")
+
+
 def main() -> int:
-    for t in (test_properties_hold, test_mutation_any_hop, test_mutation_entity_bridge, test_mutation_no_cap):
+    for t in (test_properties_hold, test_mutation_any_hop, test_mutation_entity_bridge, test_mutation_no_cap,
+              test_mutation_basis_rules):
         t()
     if FAILS:
         for f in FAILS:
