@@ -62,7 +62,14 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     (r"^causal/(observed/)?key_shuffle/(precision|recall)$", "lower"),
     (r"^causal/(observed/)?key_shuffle_sweep/collapsed_n$", "higher"),
     (r"^causal/(observed/)?key_shuffle_sweep/(worst_precision|worst_recall)$", "lower"),
-    (r"^causal/(observed/)?controls/(key_drop_ok|key_collide_ok|key_forge_ok)$", "higher"),
+    (r"^causal/(observed/)?controls/(key_drop_ok|key_collide_ok|key_forge_ok|mirror_ok|swap_ok|shift_1h_ok)$", "higher"),
+    # B3: what the order controls measured. They are CONTROLS, so the direction of "better" is the collapse:
+    # a mirror / swap that keeps more correct directions or fewer conflicts is a weaker control (a ws8 that stopped
+    # reading time); the shift_1h positive control must keep the baseline, so it ratchets like the baseline.
+    (r"^causal/(observed/)?order/(mirror|swap)/direction_accuracy$", "lower"),
+    (r"^causal/(observed/)?order/(mirror|swap)/conflict$", "higher"),
+    (r"^causal/(observed/)?order/shift_1h/direction_accuracy$", "higher"),
+    (r"^causal/(observed/)?order/shift_1h/conflict$", "lower"),
     (r"^causal/(observed/)?scn/[^/]+/(gradable|precision|recall)$", "higher"),
     # ADR-012 W3c: the scope negatives (flag unset / no sender / proxy) hold on every keyed storyline.
     (r"^causal/observed/negatives_ok$", "higher"),

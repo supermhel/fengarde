@@ -55,6 +55,9 @@ CAUSAL LINKS (ADR-012 W3b) -- ANOTHER SEPARATE section, never pooled into a pass
     W3c: the same gate is run AGAIN at scope trust ``observed`` (``FENGARDE_WS1_DIRECT=1`` and ``siem.sender.ip``
     in the key hash) under ``causal_links.observed``, with ``key_forge`` on the real storylines and the scope
     negatives (flag unset / no sender / one-ip proxy must never read observed); the asserted pass is unchanged.
+    B3: both passes also run the ADR-012 s.3 ORDER controls (``link_order_controls.py``: ``mirror`` / ``swap`` /
+    ``shift_1h`` on the alert times, keys untouched); a control that does not do what the ADR table says blocks
+    the lane, like a failing key control.
 
 STDLIB ONLY. Deterministic: no wall clock, no network, no sampling.
 """
@@ -439,8 +442,9 @@ def _selfcheck(result: dict) -> bool:
         if gate["verdict"] == "fail":
             print(f"[FAIL] causal_links gate verdict is fail: {gate['failures']}")
             ok = False
-        for ctl, name in (("key_drop_ok", "key_drop"), ("key_collide_ok", "key_collide")):
-            if not pooled["controls"][ctl]:
+        for ctl, name in (("key_drop_ok", "key_drop"), ("key_collide_ok", "key_collide"),
+                          ("mirror_ok", "mirror"), ("swap_ok", "swap"), ("shift_1h_ok", "shift_1h")):
+            if not pooled["controls"].get(ctl):
                 print(f"[FAIL] causal_links control {name} did not hold on a real storyline")
                 ok = False
         if "observed" in result["causal_links"]:
@@ -449,7 +453,7 @@ def _selfcheck(result: dict) -> bool:
             if op["gate"]["verdict"] == "fail":
                 print(f"[FAIL] causal_links OBSERVED gate verdict is fail: {op['gate']['failures']}")
                 ok = False
-            for ctl in ("key_drop_ok", "key_collide_ok", "key_forge_ok"):
+            for ctl in ("key_drop_ok", "key_collide_ok", "key_forge_ok", "mirror_ok", "swap_ok", "shift_1h_ok"):
                 if not op["controls"].get(ctl):
                     print(f"[FAIL] causal_links observed control {ctl} did not hold on a real storyline")
                     ok = False
@@ -611,6 +615,12 @@ def main(argv: list | None = None) -> int:
           f"{ {m: (x['shuffled'], x['ok']) for m, x in ks['metrics'].items()} if ks else None}; "
           f"seed sweep (informational): collapsed {cl_pooled['key_shuffle_sweep']['collapsed']}/"
           f"{cl_pooled['key_shuffle_sweep']['of']}")
+
+    oc = cl_pooled["order_controls"]
+    print(f"  ORDER CONTROLS (ADR-012 s.3, alert times rewritten before ws8, keys untouched): direction "
+          f"{ {c: (d['k'], d['n']) for c, d in oc['direction_accuracy'].items()} } conflict {oc['conflict']} "
+          f"mirror_ok={oc['mirror_ok']} swap_ok={oc['swap_ok']} (applied {oc['swap_applied']}, directed "
+          f"{oc['swap_directed']}) shift_1h_ok={oc['shift_1h_ok']}")
 
     ob = result["causal_links"]["observed"]
     ob_p = ob["pooled"]["gate"]["pooled"]
