@@ -1,5 +1,5 @@
 <Sysmon schemaversion="4.90">
-  <!-- Lab config: log everything for the 4 EventIDs the FENGARDE adapter sniffs (1, 3, 5, 11). Not for production. -->
+  <!-- Lab config: log everything for EventIDs 1, 3 and 5, and EventID 11 only for paths containing "fb-lab". Not for production. -->
   <EventFiltering>
     <RuleGroup name="" groupRelation="or">
       <ProcessCreate onmatch="exclude" />

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-01, Windows lab capture scripts, no code change)
+
+- `lab/windows/`: `run-lab.ps1` captures real Security, System and Sysmon records with Fluent Bit to a local file (the script behind the 2026-11-13 lab runs), with its Sysmon and Fluent Bit configs and a README. Run only on a dedicated lab VM (owner decision, roadmap B7). `-Undo` restores the audit policy from a backup taken on the first run, restores the prior `ProcessCreationIncludeCmdLine_Enabled` value, and uninstalls Sysmon only if the script installed it. Captures contain the throwaway lab user's password in command lines; scrub before sharing.
+
 ### Added (2026-12-01, roadmap R2: one-minute path, tools/CI/packaging only, no services/ change)
 
 - `tools/fengarde_demo.py` (`fengarde-demo` after `pip install -e .`, or `make one-minute`): one command runs 32 synthetic raw
