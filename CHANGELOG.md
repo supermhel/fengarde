@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Stale status text corrected against the code and GitHub: `SSOT.md` (baseline note, branch rows for PRs #213, #214, #217, #218 and #131 now say merged, ADR count 12, the never-committed WS-8 build-plan row), `README.md` and `docs/deployment.md` (latest tag v0.12.0), `docs/upgrade.md` (0.12.0 dated 2026-11-19 as in this file), the edge-time proposal (superseded by ADR-011), ADR-012 (PRs #152/#153 merged 2026-11-19), `benchmark/README.md` (rule count at snapshot), the periodicity spec (`window.py` path). Not changed on purpose: `docs/index.html` counts and the `SSOT.md` split (both decided separately).
 
+### Changed (2026-12-01, roadmap M3, docs only: twin oracle `process_anomaly` inconsistency closed in the record)
+
+- `SSOT.md`: the OPEN 2026-09-03 item (oracle declares `process_anomaly` a `no_rule_exists` gap while the scenario emits a real FC6 write) is marked RESOLVED. The oracle change itself already shipped on 2026-10-01 (`5d2aacb3`): `process_anomaly` declares `ot_modbus_unauthorized_write` (high), `known_inconsistency` is gone. Re-measured on `main` (seed 7): severity confusion **7 correct / 0 over / 0 under / 0 unexpected** (was 6/0/0/1); the frozen `baseline.json` has no such cell and no baseline-delta number moves. Stale oracle counts in the SSOT claims table corrected (6 referenced rule ids, 2 declared gaps; were 8 and 3). No oracle, scenario, baseline, ratchet or threshold change.
+
 ### Added (2026-12-01, roadmap B5 = ADR-012 WP 9: console edge/link evidence panel)
 
 - Incident view: every graph edge is a keyboard-reachable button and a new "Key evidence between alerts" list shows the
