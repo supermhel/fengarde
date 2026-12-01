@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (2026-12-01, B6 dataset desk check, docs only)
 
-- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: no licence stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`. Process-creation GUID presence is UNVERIFIED for both.
+- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`. Process-creation GUID presence is UNVERIFIED for both.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)
 
