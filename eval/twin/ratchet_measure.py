@@ -63,42 +63,54 @@ def atoms_from_scenario_result(result: dict) -> dict[str, Any]:
     return out
 
 
+def _causal_atoms(root: str, pooled: dict, scenarios: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    gate = pooled.get("gate") or {}
+    p = gate.get("pooled") or {}
+    out[f"{root}/gate_pass"] = gate.get("verdict") == "pass"
+    out[f"{root}/gradable"] = p.get("n_gradable")
+    out[f"{root}/storylines_contributing"] = sum(1 for c in (p.get("per_storyline_gradable") or {}).values() if c > 0)
+    out[f"{root}/max_storyline_share"] = gate.get("max_storyline_share")
+    for field in ("precision", "recall", "direction_accuracy"):
+        out[f"{root}/{field}"] = (p.get(field) or {}).get("value")
+    for basis, v in sorted((p.get("per_basis") or {}).items()):
+        out[f"{root}/basis/{basis}/gradable"] = v.get("gradable")
+    shuf = ((gate.get("key_shuffle") or {}).get("metrics") or {})
+    for field in ("precision", "recall"):
+        if field in shuf:
+            out[f"{root}/key_shuffle/{field}"] = shuf[field].get("shuffled")
+    sweep = pooled.get("key_shuffle_sweep") or {}
+    out[f"{root}/key_shuffle_sweep/collapsed_n"] = sweep.get("collapsed")
+    out[f"{root}/key_shuffle_sweep/worst_precision"] = sweep.get("worst_precision")
+    out[f"{root}/key_shuffle_sweep/worst_recall"] = sweep.get("worst_recall")
+    controls = pooled.get("controls") or {}
+    out[f"{root}/controls/key_drop_ok"] = bool(controls.get("key_drop_ok"))
+    out[f"{root}/controls/key_collide_ok"] = bool(controls.get("key_collide_ok"))
+    if "key_forge_ok" in controls:  # observed scope only
+        out[f"{root}/controls/key_forge_ok"] = bool(controls["key_forge_ok"])
+    out[f"{root}/scope_verified"] = bool((pooled.get("trust") or {}).get("scope_verified"))
+    for name, v in sorted((scenarios or {}).items()):
+        if v.get("status") != "graded":
+            continue
+        b = v["baseline"]
+        out[f"{root}/scn/{name}/gradable"] = b["n_gradable"]
+        out[f"{root}/scn/{name}/precision"] = b["precision"]["value"]
+        out[f"{root}/scn/{name}/recall"] = b["recall"]["value"]
+    return out
+
+
 def atoms_from_causal_links(section: dict) -> dict[str, Any]:
-    """ADR-012 W3b: the pooled key-evidence gate (``scenario_matrix.latest.json["causal_links"]``).
+    """ADR-012 W3b/W3c: the pooled key-evidence gate (``scenario_matrix.latest.json["causal_links"]``) at scope
+    trust ``asserted`` (``causal/...``) and, when the section carries it, ``observed`` (``causal/observed/...``).
 
     Every atom is a measured number or a boolean; the verdict string itself is NOT an atom (``gate_pass`` is
     True only for ``pass``, so ``insufficient_n`` and ``fail`` both read as False and a drop from a pass is a
     ranked regression). Directions live in ``ratchet.DIRECTION_RULES`` (``causal/...``)."""
-    out: dict[str, Any] = {}
-    pooled = section.get("pooled") or {}
-    gate = pooled.get("gate") or {}
-    p = gate.get("pooled") or {}
-    out["causal/gate_pass"] = gate.get("verdict") == "pass"
-    out["causal/gradable"] = p.get("n_gradable")
-    out["causal/storylines_contributing"] = sum(1 for c in (p.get("per_storyline_gradable") or {}).values() if c > 0)
-    out["causal/max_storyline_share"] = gate.get("max_storyline_share")
-    for field in ("precision", "recall", "direction_accuracy"):
-        out[f"causal/{field}"] = (p.get(field) or {}).get("value")
-    for basis, v in sorted((p.get("per_basis") or {}).items()):
-        out[f"causal/basis/{basis}/gradable"] = v.get("gradable")
-    shuf = ((gate.get("key_shuffle") or {}).get("metrics") or {})
-    for field in ("precision", "recall"):
-        if field in shuf:
-            out[f"causal/key_shuffle/{field}"] = shuf[field].get("shuffled")
-    sweep = pooled.get("key_shuffle_sweep") or {}
-    out["causal/key_shuffle_sweep/collapsed_n"] = sweep.get("collapsed")
-    out["causal/key_shuffle_sweep/worst_precision"] = sweep.get("worst_precision")
-    out["causal/key_shuffle_sweep/worst_recall"] = sweep.get("worst_recall")
-    controls = pooled.get("controls") or {}
-    out["causal/controls/key_drop_ok"] = bool(controls.get("key_drop_ok"))
-    out["causal/controls/key_collide_ok"] = bool(controls.get("key_collide_ok"))
-    for name, v in sorted((section.get("scenarios") or {}).items()):
-        if v.get("status") != "graded":
-            continue
-        b = v["baseline"]
-        out[f"causal/scn/{name}/gradable"] = b["n_gradable"]
-        out[f"causal/scn/{name}/precision"] = b["precision"]["value"]
-        out[f"causal/scn/{name}/recall"] = b["recall"]["value"]
+    out = _causal_atoms("causal", section.get("pooled") or {}, section.get("scenarios") or {})
+    obs = section.get("observed")
+    if obs:
+        out.update(_causal_atoms("causal/observed", obs.get("pooled") or {}, obs.get("scenarios") or {}))
+        out["causal/observed/negatives_ok"] = bool((obs.get("negative_controls") or {}).get("ok"))
     return out
 
 

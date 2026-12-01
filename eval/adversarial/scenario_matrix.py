@@ -52,6 +52,9 @@ CAUSAL LINKS (ADR-012 W3b) -- ANOTHER SEPARATE section, never pooled into a pass
     ``fail``. A ``fail`` or a failing ``key_drop`` / ``key_collide`` control blocks the lane; ``insufficient_n``
     does not (it is the honest "no claim"), but the ratchet's ``causal/gate_pass`` atom pins it. All of this is
     SYNTHETIC, builder-authored telemetry.
+    W3c: the same gate is run AGAIN at scope trust ``observed`` (``FENGARDE_WS1_DIRECT=1`` and ``siem.sender.ip``
+    in the key hash) under ``causal_links.observed``, with ``key_forge`` on the real storylines and the scope
+    negatives (flag unset / no sender / one-ip proxy must never read observed); the asserted pass is unchanged.
 
 STDLIB ONLY. Deterministic: no wall clock, no network, no sampling.
 """
@@ -383,7 +386,14 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
     ``run_all``, never counted in a mutation pass rate. All telemetry is synthetic and builder-authored."""
     import report  # noqa: PLC0415  (imports the harness; keep it off module import)
     sdefs = [reg.get(n) for n in scenarios] if scenarios else list(reg.ALL)
-    per = {s.name: report.grade_causal_links(s.name, reg.run(s, seed), reg.load_oracle(s)) for s in sdefs}
+    runs = {s.name: reg.run(s, seed) for s in sdefs}
+    oracles = {s.name: reg.load_oracle(s) for s in sdefs}
+    per = {n: report.grade_causal_links(n, runs[n], oracles[n]) for n in runs}
+    # W3c: the SAME gate, seed and thresholds at scope trust ``observed`` (FENGARDE_WS1_DIRECT=1 + siem.sender.ip).
+    per_obs = {n: report.grade_causal_links(n, runs[n], oracles[n], scope="observed") for n in runs}
+    negatives = {n: report.scope_negative_controls(n, runs[n], oracles[n], reg.run(
+                 reg.get(n), seed, payload_source=_proxy_source(reg.get(n), report.PROXY_SHIPPER_IP)))
+                 for n in runs if per_obs[n]["status"] == "graded"}
     return {
         "note": "pooled ADR-012 key-evidence gate; synthetic builder-authored telemetry; NOT a mutation "
                 "pass rate and never folded into mutation_robustness",
@@ -391,7 +401,34 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
         "shuffle_seed": report.CAUSAL_SHUFFLE_SEED,
         "scenarios": per,
         "pooled": report.causal_links_pooled(per),
+        "observed": {
+            "note": "the same gate (causal_links.gate), seed and thresholds with FENGARDE_WS1_DIRECT=1 and every "
+                    "record carrying siem.sender.ip: observed here means the pipeline was CONFIGURED with ws1 "
+                    "directly reachable, not that any real deployment has been shown to be",
+            "scenarios": per_obs,
+            "pooled": report.causal_links_pooled(per_obs, scope="observed"),
+            "negative_controls": {"proxy_shipper_ip": report.PROXY_SHIPPER_IP, "scenarios": negatives,
+                                  "ok": bool(negatives) and all(v["ok"] for v in negatives.values())},
+        },
     }
+
+
+
+
+def _proxy_source(sdef, ip: str):
+    """A ``payload_source`` for ``sdef`` with every record's ``meta.shipper_ip`` rewritten to one proxy address."""
+    import copy  # noqa: PLC0415
+
+    def _src(seed: int):
+        payloads, *rest = sdef.build(seed)
+        out = []
+        for step, payload in payloads:
+            q = copy.deepcopy(payload)
+            if isinstance(q.get("meta"), dict) and q["meta"].get("shipper_ip"):
+                q["meta"]["shipper_ip"] = ip
+            out.append((step, q))
+        return (out, *rest)
+    return _src
 
 
 def _selfcheck(result: dict) -> bool:
@@ -405,6 +442,25 @@ def _selfcheck(result: dict) -> bool:
         for ctl, name in (("key_drop_ok", "key_drop"), ("key_collide_ok", "key_collide")):
             if not pooled["controls"][ctl]:
                 print(f"[FAIL] causal_links control {name} did not hold on a real storyline")
+                ok = False
+        if "observed" in result["causal_links"]:
+            obs = result["causal_links"]["observed"]
+            op = obs["pooled"]
+            if op["gate"]["verdict"] == "fail":
+                print(f"[FAIL] causal_links OBSERVED gate verdict is fail: {op['gate']['failures']}")
+                ok = False
+            for ctl in ("key_drop_ok", "key_collide_ok", "key_forge_ok"):
+                if not op["controls"].get(ctl):
+                    print(f"[FAIL] causal_links observed control {ctl} did not hold on a real storyline")
+                    ok = False
+            if not op["trust"]["scope_verified"]:
+                print(f"[FAIL] causal_links observed pass is NOT observed on the keys/links: {op['trust']}")
+                ok = False
+            if not pooled["trust"]["scope_verified"]:
+                print(f"[FAIL] causal_links asserted pass is NOT asserted on the keys/links: {pooled['trust']}")
+                ok = False
+            if not obs["negative_controls"]["ok"]:
+                print("[FAIL] causal_links scope negative controls (flag unset / no sender / proxy) did not hold")
                 ok = False
     if "metric_controls" in result:
         import order_controls  # noqa: PLC0415
@@ -555,6 +611,15 @@ def main(argv: list | None = None) -> int:
           f"{ {m: (x['shuffled'], x['ok']) for m, x in ks['metrics'].items()} if ks else None}; "
           f"seed sweep (informational): collapsed {cl_pooled['key_shuffle_sweep']['collapsed']}/"
           f"{cl_pooled['key_shuffle_sweep']['of']}")
+
+    ob = result["causal_links"]["observed"]
+    ob_p = ob["pooled"]["gate"]["pooled"]
+    print(f"  OBSERVED (FENGARDE_WS1_DIRECT=1, siem.sender.ip in the hash) gradable={ob_p['n_gradable']} per_basis="
+          f"{ {b: x['gradable'] for b, x in sorted(ob_p['per_basis'].items())} } precision={ob_p['precision']['value']} "
+          f"recall={ob_p['recall']['value']} direction={ob_p['direction_accuracy']['value']} VERDICT "
+          f"{ob['pooled']['gate']['verdict']}; trust on keys {ob['pooled']['trust']['keys']} links "
+          f"{ob['pooled']['trust']['links']}; controls {ob['pooled']['controls']}; scope negatives ok="
+          f"{ob['negative_controls']['ok']}")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:

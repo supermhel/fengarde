@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synthetic input and stub AI. Claim register: new rows `try-one-minute` (PASS) and `nis2-draft-causal-heading`
   (AHEAD-OF-EVIDENCE); `hero` stays INSUFFICIENT. CI job `one-minute-path` is required through `contract-tests`.
 
+### Added (2026-11-30, ADR-012 pooled gate at scope trust `observed`, W3c, eval only; stacked on PR #213)
+
+- `report.grade_causal_links(..., scope="observed")` rebuilds the alerts with `FENGARDE_WS1_DIRECT=1` (ws4 puts `siem.sender.ip` into the key hash and labels the keys `observed`; the twin builders already ship every host under its own stable `meta.shipper_ip`, which ws2 copies to `siem.sender.ip`, so no `services/` file changed). The SAME `causal_links.gate`, seed 7 and thresholds run beside the unchanged `asserted` pass, stored under `scenario_matrix` `causal_links.observed`. `scope_trust` is verified on the keys of the graded alerts and on the links ws8 emitted, not read off the env.
+- `key_forge` now runs on the real storylines at observed scope (raw key material from ws4's own `causal_alert._candidates`; a second sender replays a genuine event's scope and value, plus the delimiter-collision pair). Scope negatives: flag unset, flag set but no `siem.sender`, and a one-shipper-ip proxy with the flag unset must never read `observed`; the proxy with the flag set WRONGLY is recorded, not graded.
+- Ratchet `causal/observed/...` atoms, 11 scorecard rows, 2 new controls, test checks in `test_causal_gate_wiring.py`.
+- **Measured (seed 7, SYNTHETIC builder-authored telemetry; `observed` here means the pipeline was configured with ws1 directly reachable, not that any real deployment is):** observed pass = 61 gradable links (40 `process_tree` + 21 `network_flow`) over 9 keyed storylines, precision, recall and direction 61/61, `key_shuffle` precision 0.125 and recall 0.098, verdict `pass`; 171 of 171 graded keys and 61 of 61 emitted links carry trust `observed`; `key_forge` produced zero forged-to-genuine links on all 9 storylines, at the shared-hash level and (after the PR #214 review) as an event-level forgery through the real ws4 with a same-sender replay as positive control; a mutation test (ws4 labels `observed` but hashes without the sender) turns the event-level `key_forge`, the pooled controls, the lane self-check and the ratchet atom red, while `scope_verified` alone (labels only) stays green. Known gap (roadmap B3): no mirror / swap / shift_1h order controls on causal links and no mixed-path hop test yet, so direction accuracy 61/61 has no order control behind it. Declared `agent` keys and `agent_session` links are counted apart from `scope_verified`. Limits: the shuffle seed sweep is the same as asserted (19 of 20); a forger behind the SAME proxy ip joins genuine events and is labelled `observed` if the operator wrongly set the flag behind the proxy (with the flag unset it is labelled `asserted`).
+
 ### Added (2026-12-01, roadmap R1: claim register + count check, tools and docs only)
 
 - `docs/claims.yml`: one row per public claim (every README claim anchor: hero, intro, Why bullets, callouts, Try-it rows,
@@ -35,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   showing the true count while the exception is still registered.
 - `tools/test_claims.py` (21 cases) plants each mismatch and asserts the checks fail. All three run in `run_all_tests.sh`,
   tier `fast`.
+
+### Added (2026-12-01, B6 dataset desk check, docs only)
+
+- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`. Process-creation GUID presence is UNVERIFIED for both.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)
 
