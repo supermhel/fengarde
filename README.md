@@ -228,6 +228,10 @@ externally-usable detection numbers (macro-F1, per-rule TP/FP/FN/TN, twin
 scorecard — with units, methodology and the honest limits):
 **[`benchmark/`](benchmark/)**.
 
+Every claim on this page has a row in **[CLAIMS.md](CLAIMS.md)** with its status, evidence and
+exit condition (generated from [`docs/claims.yml`](docs/claims.yml); CI fails when this README
+and the register disagree).
+
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
 and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde/pull/92)) is merged.

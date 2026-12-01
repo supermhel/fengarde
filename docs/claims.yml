@@ -1,0 +1,802 @@
+# FENGARDE claim register (roadmap R1).
+#
+# One row per public claim. This file is the source; CLAIMS.md is generated
+# from it by `python tools/claims.py` and checked by `python tools/claims.py --check`
+# (run in run_all_tests.sh, tier fast, so in CI). Edit this file, never CLAIMS.md.
+#
+# Why YAML: pyyaml is already the repo's only runtime dependency (rules, oracles,
+# compose all use it), rows need multi-line text and comments, and the later
+# project site (roadmap P1) can read the same file for its /claims page.
+#
+# Fields per row
+#   id        stable slug; never reuse a retired id
+#   claim     the claim as the public sees it (short; the README has the long form)
+#   source    where it is said: README.md, docs/index.html, or an open PR
+#   readme    README anchor this row covers (see tools/claims.py: hero, intro,
+#             Why-bullet titles, Try-it rows, capability/eval table rows,
+#             callouts, performance tables). Every README anchor needs >= 1 row.
+#   quote     verbatim README text (whitespace-insensitive). --check fails when
+#             the README no longer says it, so README edits force a register edit.
+#   status    exactly one of:
+#               PASS              a named test, command or recorded run shows it
+#               FAIL              measured, and the claim as worded does not hold
+#               INSUFFICIENT      some evidence, not enough for the claim as worded
+#               NOT TESTED        nothing measures it
+#               AHEAD-OF-EVIDENCE the public wording goes further than the evidence
+#   runs_in   gate (run_all_tests.sh, every PR) | live-ci (CI job with real
+#             Redis/OpenSearch) | manual (recorded run, not in CI) | none
+#   evidence  files (must exist; --check verifies) and the command to re-run
+#   exit      what moves this row to another status
+#
+# Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
+# derives them from contracts/rules/*.yml and the parser registry and compares
+# README.md and docs/index.html against them. The one tolerated mismatch is the
+# row with `count_exception` below.
+
+claims:
+
+# ---------------------------------------------------------------- hero + intro
+- id: hero
+  claim: "Open-source security pipeline for IT, AI and OT: raw logs to a verified incident and a draft NIS2 notification."
+  source: README.md
+  readme: hero
+  quote: "raw logs to a verified incident and a draft NIS2 notification"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/demo_e2e.py
+      cmd: python tools/demo_e2e.py
+    - path: services/ws8-correlation/test_contract.py
+    - path: services/ws3-indexer/test_evidence_package.py
+    - path: services/ws3-indexer/test_nis2_template.py
+    - path: eval/twin/report.py
+  note: >-
+    Every stage is tested on its own, and the twin runs raw logs to a verified
+    evidence package, but no single test or command runs raw line -> alert ->
+    incident -> verified package -> NIS2 draft in one chain.
+  exit: "One command runs every stage in one chain and a test fails if any stage is skipped (roadmap R2) -> PASS, labelled synthetic input and stub AI."
+
+- id: intro-pipeline
+  claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
+  source: README.md
+  readme: intro
+  quote: "grouped into incidents with a causal graph and a hash-chained evidence package"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: docs/adr/012-causal-evidence-keys.md
+    - path: eval/twin/test_causal_gate_wiring.py
+      cmd: python eval/twin/test_causal_gate_wiring.py
+  note: >-
+    "causal graph" is unqualified. ADR-012 section 3 allows "causal" only for
+    key-linked links on Sysmon process trees and Suricata/Zeek flows at observed
+    scope; everything else is entity- or time-linked. Open PR #215 qualifies the
+    Why bullet and the capability row but not this sentence.
+  exit: "Sentence uses ADR-012 wording (e.g. 'a typed graph'), then this row becomes PASS."
+
+- id: intro-built-for
+  claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), AI triage that never leaves your network."
+  source: README.md
+  readme: intro
+  quote: "an opt-in HA profile (live-kill-tested, not just wired)"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/handoff/live-proof-ha-2026-10-23.md
+    - path: services/ws3-indexer/test_nis2_template.py
+    - path: services/ws3-indexer/test_rbac_api.py
+  note: "Each part has its own row below; HA is a recorded live run, not a CI job."
+  exit: "Any part's own row leaves PASS."
+
+# ----------------------------------------------------------------- Why FENGARDE
+- id: why-ocsf
+  claim: "OCSF-native: every source normalizes to one schema, so one rule covers SSH, Windows and AD logins."
+  source: README.md
+  readme: "OCSF-native, not retrofitted."
+  quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_contract.py
+      cmd: python services/ws2-normalization/test_contract.py
+    - path: tools/check_rule_producers.py
+      cmd: python tools/check_rule_producers.py
+    - path: contracts/rules/common_bruteforce.yml
+  exit: "A parser emits a non-OCSF shape or the brute-force rule stops matching one of the three sources."
+
+- id: why-ot-it
+  claim: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine, console and report path."
+  source: README.md
+  readme: "OT and IT in one pipeline."
+  quote: "OPC UA and Modbus/TCP normalize into the same schema"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/parsers/test_opcua_audit.py
+    - path: services/ws2-normalization/parsers/test_modbus_anomaly.py
+    - path: services/ws8-correlation/test_it_ot_chain.py
+      cmd: python services/ws8-correlation/test_it_ot_chain.py
+  note: "Shown on authored fixtures and twin storylines; no real plant capture."
+  exit: "An OT source needs a separate path, or a real capture contradicts the fixtures."
+
+- id: why-ai-local
+  claim: "AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine."
+  source: README.md
+  readme: "AI triage that never leaves your network."
+  quote: "Alert data is never piped through a third-party LLM API"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws5-ai/test_llm_adapter.py
+      cmd: python services/ws5-ai/test_llm_adapter.py
+    - path: services/ws5-ai/llm_adapter.py
+  note: "The only adapters are Ollama and the stub. OLLAMA_URL is operator-set; pointing it at a remote host sends data there."
+  exit: "A hosted-LLM adapter is added, or the stub makes a network call."
+
+- id: why-ai-quality
+  claim: "AI triage verdict quality clears the stated bar (eval/llm_triage/README.md, The bar)."
+  source: README.md
+  readme: "AI triage that never leaves your network."
+  quote: "AI triage is a seam, not a feature"
+  status: FAIL
+  runs_in: manual
+  evidence:
+    - path: eval/llm_triage/RESULTS.md
+    - path: eval/llm_triage/README.md
+    - path: eval/llm_triage/run_eval.py
+  note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54; both below always-malicious and the stub. The README says so; FAIL is the measured result."
+  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct."
+
+- id: why-evidence
+  claim: "Incidents carry a typed causal graph and a Merkle hash-chain evidence package that the API verifies before serving it."
+  source: README.md
+  readme: "Evidence, not just alerts."
+  quote: "Incidents carry a typed causal graph and a"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_evidence_package.py
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: "The hash-chain half is PASS (row evidence-package). The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked."
+  exit: "Bullet uses ADR-012 wording (open PR #215), then PASS for the qualified text."
+
+- id: why-honest
+  claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
+  source: README.md
+  readme: "Honest status."
+  quote: "written down in [SSOT.md](SSOT.md) and enforced by tests"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/claims.py
+      cmd: python tools/claims.py --check
+    - path: tools/check_counts.py
+      cmd: python tools/check_counts.py
+    - path: tools/generate_scorecard.py
+      cmd: python tools/generate_scorecard.py --check --lint-docs
+  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads."
+  exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
+
+# --------------------------------------------------------------------- callouts
+- id: callout-opensearch
+  claim: "Storage is OpenSearch, not Elasticsearch (no license asterisk)."
+  source: README.md
+  readme: "OpenSearch, not Elastic:"
+  quote: "no license asterisk on the storage engine"
+  status: PASS
+  runs_in: none
+  evidence:
+    - path: docs/adr/003-opensearch-not-elasticsearch.md
+    - path: infra/docker-compose.yml
+  exit: "The compose stack switches storage engine."
+
+- id: callout-no-ai
+  claim: "No AI required: the pipeline produces real alerts with zero infra and no LLM."
+  source: README.md
+  readme: "No AI required."
+  quote: "The pipeline produces real alerts with zero infra and no LLM"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/demo_e2e.py
+      cmd: python tools/demo_e2e.py
+  exit: "Alerts need a model to be produced."
+
+# ----------------------------------------------------------------------- Try it
+- id: try-project-page
+  claim: "The project page shows the real console on a recording of a lab run, with 46 of the 58 rules the repo ships today."
+  source: README.md
+  readme: "The project page"
+  quote: "46 of the 58 rules the repo ships today; the page has not been regenerated since"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: docs/console-demo.md
+    - path: tools/check_counts.py
+      cmd: python tools/check_counts.py
+  note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
+  exit: "Page regenerated; the README row then drops the '46 of' wording."
+
+- id: try-make-e2e
+  claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
+  source: README.md
+  readme: "make e2e"
+  quote: "SSH brute-force to a real alert, idempotent under replay"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/demo_e2e.py
+      cmd: python tools/demo_e2e.py
+  exit: "demo_e2e.py fails."
+
+- id: try-make-demo
+  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute."
+  source: README.md
+  readme: "make demo"
+  quote: "a real brute-force alert appears in the console within about a minute"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/live-verification-2026-11-19.md
+    - path: Makefile
+  note: "Needs Docker; last recorded live run 2026-11-19. No CI job starts the compose stack end to end."
+  exit: "A CI job runs make demo and waits for the alert (would make this runs_in: live-ci)."
+
+# --------------------------------------------------- What is real: pipeline/detection
+- id: cap-pipeline
+  claim: "Detection pipeline (collect, normalize, detect, index, console) works end to end."
+  source: README.md
+  readme: "Detection pipeline (collect, normalize, detect, index, console)"
+  quote: "| Detection pipeline (collect, normalize, detect, index, console) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/integration_e2e.py
+      cmd: python tools/integration_e2e.py
+    - path: tools/demo_e2e.py
+  exit: "integration_e2e.py fails."
+
+- id: cap-parsers
+  claim: "21 parsers, all to OCSF."
+  source: README.md
+  readme: "Parsers (21)"
+  quote: "| **Parsers (21)** | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_contract.py
+      cmd: python services/ws2-normalization/test_contract.py
+    - path: services/ws2-normalization/parsers/__init__.py
+    - path: tools/check_counts.py
+  note: "The count is checked against the parser registry by check_counts.py."
+  exit: "A parser stops producing valid OCSF, or the count drifts."
+
+- id: cap-live-syslog
+  claim: "Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst."
+  source: README.md
+  readme: "Live syslog routing (console rebuild)"
+  quote: "| **Live syslog routing** (console rebuild) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_syslog_udp_routing.py
+      cmd: python services/ws2-normalization/test_syslog_udp_routing.py
+    - path: services/ws1-collectors/test_syslog_udp.py
+  note: "Routing is gate-tested; the UDP burst that raised the alarm was a recorded live run."
+  exit: "Routing test fails."
+
+- id: cap-rules
+  claim: "58 detection rules (53 stable, 5 experimental); 55 carry a MITRE tag."
+  source: README.md
+  readme: "Detection rules (58)"
+  quote: "| **Detection rules (58)** | ✅ Works (53 stable; 5 experimental"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/validate_rules.py
+      cmd: python tools/validate_rules.py
+    - path: tools/check_counts.py
+      cmd: python tools/check_counts.py
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon and Suricata/Zeek rules rest on authored fixtures, not a real sensor capture (the README says so)."
+  exit: "A rule fails validation or a count drifts."
+
+- id: cap-rule-grammar
+  claim: "Rule grammar: boolean logic, comparisons, CIDR/exact allowlists, time of day; fails closed on malformed input."
+  source: README.md
+  readme: "Rule grammar and prefilter"
+  quote: "| Rule grammar and prefilter | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws4-detection/test_engine_boolean.py
+    - path: services/ws4-detection/test_v03_rule_grammar.py
+    - path: services/ws4-detection/test_engine_hardening.py
+  exit: "A grammar test fails."
+
+- id: cap-anti-dormancy
+  claim: "CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced."
+  source: README.md
+  readme: "Anti-dormancy and rule-boundary guardrails"
+  quote: "| Anti-dormancy and rule-boundary guardrails | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/check_rule_producers.py
+      cmd: python tools/check_rule_producers.py
+    - path: eval/attack/fire_check.py
+      cmd: python eval/attack/fire_check.py
+  note: "Engine-versus-declaration agreement, not a claim that thresholds are well chosen; 8 tagged and 2 untagged rules are not negatively verified."
+  exit: "Either check fails."
+
+- id: cap-ws8
+  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
+  source: README.md
+  readme: "Cross-alert correlation (WS-8)"
+  quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws8-correlation/test_contract.py
+      cmd: python services/ws8-correlation/test_contract.py
+  exit: "WS-8 contract test fails."
+
+- id: cap-causal-graph
+  claim: "Causal incident graph: works."
+  source: README.md
+  readme: "Causal incident graph"
+  quote: "| **Causal incident graph** | ✅ Works |"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: services/ws8-correlation/test_incident_graph_v2.py
+    - path: docs/adr/012-causal-evidence-keys.md
+    - path: eval/twin/test_causal_gate_wiring.py
+      cmd: python eval/twin/test_causal_gate_wiring.py
+  note: >-
+    The typed DAG with per-edge evidence is tested. "Causal" is licensed only
+    as ADR-012 section 3 words it; on main the gate passes at scope 'asserted'
+    on synthetic data, which caps the wording at "key-linked". See
+    causal-key-linked.
+  exit: "README row uses ADR-012 wording (open PR #215); this row then tracks causal-key-linked."
+
+- id: cap-ws9
+  claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
+  source: README.md
+  readme: "Entity resolution (WS-9)"
+  quote: "| Entity resolution (WS-9) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws9-resolver/test_contract.py
+      cmd: python services/ws9-resolver/test_contract.py
+  exit: "WS-9 contract test fails."
+
+- id: cap-chaos
+  claim: "`make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts."
+  source: README.md
+  readme: "Chaos-tested delivery"
+  quote: "| Chaos-tested delivery | ✅ Works |"
+  status: INSUFFICIENT
+  runs_in: manual
+  evidence:
+    - path: tools/chaos_test.py
+    - path: docs/live-verification-2026-11-19.md
+  note: >-
+    The last recorded run (2026-11-19) exited FAIL (40 duplicates); the
+    duplicates were traced to a stale OpenSearch volume and the run re-scoped
+    to 40/40 by analysis, not by a clean re-run.
+  exit: "A clean `make down && make chaos` run exits 0 and is recorded."
+
+- id: cap-ha
+  claim: "HA profile: Sentinel failover (about 1 s promotion, zero lost messages) and OpenSearch write round-robin, live-kill-tested."
+  source: README.md
+  readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
+  quote: "| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in |"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/handoff/live-proof-ha-2026-10-23.md
+    - path: tools/sentinel_failover_live.py
+  exit: "A re-run of the live kill test loses messages."
+
+# ------------------------------------------------------ What is real: analyst workflow
+- id: cap-console
+  claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (90 checks, three roles) and mfa.mjs pass live."
+  source: README.md
+  readme: "Console (React) (console rebuild)"
+  quote: "| **Console (React)** (console rebuild) | ✅ Works |"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: tools/console_e2e/check.mjs
+    - path: tools/console_e2e/mfa.mjs
+    - path: docs/live-verification-2026-11-19.md
+  note: "Driven against a live stack by hand; not a CI job."
+  exit: "check.mjs or mfa.mjs fails on a live run."
+
+- id: cap-static-demo
+  claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
+  source: README.md
+  readme: "Static console demo (console rebuild)"
+  quote: "| **Static console demo** (console rebuild) | ✅ Works |"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/console-demo.md
+    - path: docs/demo
+  exit: "The demo build breaks or stops labelling recorded data."
+
+- id: cap-triage
+  claim: "Triage workflow: status and note per alert; concurrent writes protected."
+  source: README.md
+  readme: "Triage workflow"
+  quote: "| Triage workflow | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_alert_triage_clobber.py
+    - path: services/ws3-indexer/test_storage_cas.py
+  exit: "A concurrency test fails."
+
+- id: cap-ai-triage
+  claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the two models measured."
+  source: README.md
+  readme: "AI triage (local Ollama)"
+  quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the two models measured |"
+  status: FAIL
+  runs_in: manual
+  evidence:
+    - path: eval/llm_triage/RESULTS.md
+    - path: services/ws5-ai/test_llm_adapter.py
+  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar; the README states this."
+  exit: "Same as why-ai-quality."
+
+- id: cap-reports
+  claim: "Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts."
+  source: README.md
+  readme: "Alert and incident reports"
+  quote: "| Alert and incident reports | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_nis2_template.py
+      cmd: python services/ws3-indexer/test_nis2_template.py
+    - path: tools/demo_nis2.py
+  note: "Structural compliance only; the content is not legally validated."
+  exit: "A report test fails."
+
+- id: cap-evidence-package
+  claim: "Evidence package: Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure)."
+  source: README.md
+  readme: "Evidence package"
+  quote: "| Evidence package | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_evidence_package.py
+      cmd: python services/ws3-indexer/test_evidence_package.py
+    - path: services/ws3-indexer/test_phase5_read_path.py
+  exit: "Tamper detection or the 409 path fails."
+
+- id: cap-ot-context
+  claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
+  source: README.md
+  readme: "OT business context and exposure scoring"
+  quote: "| OT business context and exposure scoring | ✅ Works, opt-in |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_ot_points_business_context.py
+    - path: services/ws4-detection/test_exposure_scoring.py
+  exit: "Either test fails."
+
+# ---------------------------------------------------------- What is real: operating it
+- id: cap-auth
+  claim: "Opt-in auth, RBAC, MFA/TOTP, append-only audit log."
+  source: README.md
+  readme: "Opt-in auth, RBAC, MFA/TOTP, audit log"
+  quote: "| Opt-in auth, RBAC, MFA/TOTP, audit log | ✅ Works, opt-in |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_auth.py
+    - path: services/ws3-indexer/test_rbac_api.py
+    - path: services/ws3-indexer/test_fix_mfa.py
+    - path: services/ws3-indexer/test_fix_audit.py
+  exit: "An auth test fails."
+
+- id: cap-sessions
+  claim: "Redis-backed sessions, every row HMAC-signed."
+  source: README.md
+  readme: "Redis-backed sessions"
+  quote: "| Redis-backed sessions | ✅ Works, opt-in |"
+  status: PASS
+  runs_in: live-ci
+  evidence:
+    - path: services/shared/test_sessions.py
+      cmd: python services/shared/test_sessions.py
+  exit: "Session test fails on the memory or Redis backend."
+
+- id: cap-tenancy
+  claim: "Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering."
+  source: README.md
+  readme: "Multi-tenancy"
+  quote: "| Multi-tenancy | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_multi_tenant_isolation.py
+    - path: services/ws4-detection/test_tenants.py
+    - path: services/shared/test_fairness.py
+  exit: "An isolation test fails."
+
+- id: cap-admin-api
+  claim: "Admin APIs (/users, /webhooks, rule enable, inventory assets): admin only, CSRF, audited."
+  source: README.md
+  readme: "Admin APIs (console rebuild)"
+  quote: "| **Admin APIs** (console rebuild) | ✅ Works, opt-in (RBAC) |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_admin_api.py
+  exit: "Admin API test fails."
+
+- id: cap-rest-api
+  claim: "Versioned REST API, OpenAPI 3.1; spec-versus-code drift is CI-tested."
+  source: README.md
+  readme: "Versioned REST API"
+  quote: "| Versioned REST API | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_api_v1.py
+    - path: contracts/triage-api.yaml
+  exit: "Drift test fails."
+
+- id: cap-webhooks
+  claim: "Outbound webhooks, HMAC-SHA256 signed."
+  source: README.md
+  readme: "Outbound webhooks"
+  quote: "| Outbound webhooks | ✅ Works, opt-in |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_webhooks.py
+  exit: "Webhook test fails."
+
+- id: cap-plugins
+  claim: "Parser and rule plugins via entry-point packages."
+  source: README.md
+  readme: "Parser and rule plugins"
+  quote: "| Parser and rule plugins | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/parsers/test_plugins.py
+    - path: services/ws4-detection/test_plugins.py
+  exit: "Plugin test fails."
+
+# -------------------------------------------------------- What is real: validation
+- id: cap-twin
+  claim: "AI-to-OT digital twin: offline harness, every number harness-measured, honest null where nothing exists."
+  source: README.md
+  readme: "AI-to-OT digital twin (eval/twin/)"
+  quote: "| AI-to-OT digital twin (`eval/twin/`) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/twin/report.py
+    - path: eval/twin/test_phase3_5.py
+  note: "All twin telemetry is synthetic and builder-authored."
+  exit: "Twin tier fails."
+
+- id: cap-adversarial
+  claim: "Adversarial mutation validation: blocking 8-axis matrix, curated corpus, advisory nightly adversary."
+  source: README.md
+  readme: "Adversarial mutation validation (eval/adversarial/)"
+  quote: "| Adversarial mutation validation (`eval/adversarial/`) | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/adversarial/test_scenario_harness.py
+    - path: eval/adversarial/test_evasion_axes.py
+  exit: "Matrix tier fails."
+
+- id: cap-trend-viewer
+  claim: "eval/trend.jsonl viewer renders the nightly history."
+  source: README.md
+  readme: "eval/trend.jsonl viewer"
+  quote: "| `eval/trend.jsonl` viewer | ✅ Works |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_generate_trend_viewer.py
+  exit: "Viewer test fails."
+
+# ------------------------------------------------------------ What is real: not done
+- id: notdone-parsers
+  claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
+  source: README.md
+  readme: "SNMP, NetFlow, custom-JSON, proxy parsers"
+  quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: services/ws2-normalization/parsers/__init__.py
+  exit: "A parser lands with a contract test."
+
+- id: notdone-syslog
+  claim: "RFC 5424 and TCP/TLS syslog are planned; UDP RFC 3164 only."
+  source: README.md
+  readme: "RFC 5424, TCP/TLS syslog"
+  quote: "| RFC 5424, TCP/TLS syslog | 🚧 Planned | UDP RFC 3164 only"
+  status: FAIL
+  runs_in: gate
+  evidence:
+    - path: docs/syslog-tcp.md
+    - path: services/ws1-collectors/test_syslog_tcp.py
+      cmd: python services/ws1-collectors/test_syslog_tcp.py
+  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. RFC 5424 support was not checked for this row."
+  exit: "README row says TCP plaintext ships and TLS is planned; then PASS."
+
+- id: notdone-s7
+  claim: "S7/PROFINET parser deferred (vocabulary behind a Siemens support login)."
+  source: README.md
+  readme: "S7/PROFINET parser"
+  quote: "| S7/PROFINET parser | 🚧 Deferred |"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: services/ws2-normalization/parsers/__init__.py
+  exit: "A parser lands with a contract test."
+
+- id: notdone-prometheus
+  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  source: README.md
+  readme: "Prometheus health panel with data"
+  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
+  status: NOT TESTED
+  runs_in: manual
+  evidence:
+    - path: tools/console_e2e/prom.mjs
+  exit: "A live run with a populated Prometheus is recorded."
+
+# --------------------------------------------------- Evaluation & detection quality
+- id: eval-attack-scorecard
+  claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
+  source: README.md
+  readme: "make attack-scorecard"
+  quote: "Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/attack/fire_check.py
+      cmd: python eval/attack/fire_check.py
+  exit: "fire_check fails."
+
+- id: eval-detection
+  claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
+  source: README.md
+  readme: "make eval-detection"
+  quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: eval/detection_accuracy/README.md
+    - path: .github/workflows/full-corpus.yml
+  note: "Dataset-gated: third-party corpora are fetched, not vendored; not part of the per-PR gate."
+  exit: "A corpus run regresses."
+
+- id: eval-nis2-demo
+  claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
+  source: README.md
+  readme: "make nis2-demo"
+  quote: "A real alert becomes a structurally-compliant NIS2 draft"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/demo_nis2.py
+      cmd: python tools/demo_nis2.py
+    - path: eval/report_generator
+  note: "Structural, not legal, compliance."
+  exit: "Report-generator eval fails."
+
+- id: eval-detection-quality
+  claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
+  source: README.md
+  readme: "python tools/detection_quality_eval.py"
+  quote: "Precision/recall/F1 regression trip-wire against a small hand-labeled corpus"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_detection_quality.py
+      cmd: python tools/test_detection_quality.py
+  note: "Engine-vs-labels agreement, not a real-world quality bar (the README says so)."
+  exit: "The trip-wire fires."
+
+# ------------------------------------------------------------------ Performance
+- id: perf-zero-infra
+  claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
+  source: README.md
+  readme: "Performance: zero-infra"
+  quote: "not re-measured on the 58-rule set"
+  status: INSUFFICIENT
+  runs_in: manual
+  evidence:
+    - path: benchmark/loadtest.md
+    - path: tools/fengarde_loadtest.py
+      cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
+  note: "Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules."
+  exit: "Re-measured on the current rule set and recorded in benchmark/loadtest.md."
+
+- id: perf-live
+  claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
+  source: README.md
+  readme: "Performance: live stack"
+  quote: "This is a laptop-scale result, not SIEM-scale."
+  status: INSUFFICIENT
+  runs_in: manual
+  evidence:
+    - path: benchmark/loadtest.md
+    - path: tools/fengarde_loadtest_live.py
+  note: "Contended host, one laptop, nothing longer than 12 minutes, measured before the 58-rule set."
+  exit: "Re-measured on an idle host with the current rule set."
+
+# ------------------------------------------------------- claims outside README.md
+- id: page-rule-count
+  claim: "Project page: '46 rules, all listed.', '46 rules, 45 MITRE-tagged', '19 parsers to OCSF' (English and German)."
+  source: docs/index.html
+  status: FAIL
+  runs_in: gate
+  evidence:
+    - path: docs/index.html
+    - path: tools/check_counts.py
+      cmd: python tools/check_counts.py
+  count_exception:
+    file: docs/index.html
+    metrics:
+      rules: 46
+      mitre: 45
+      parsers: 19
+  note: >-
+    The repo ships 58 rules, 55 MITRE-tagged, and 21 parsers. Owner decision
+    2026-12-01: no stopgap edit to the page; the redesign (roadmap P1)
+    regenerates it. check_counts.py tolerates exactly these values on the page,
+    fails on any other wrong number, and fails once the page shows the true
+    count while this exception is still here. Not count-checked: the page's
+    "7 for OT", "5 for AI agents" and "12 console views" (README says eleven).
+  exit: "Page regenerated with derived counts; delete count_exception and set PASS."
+
+- id: causal-key-linked
+  claim: >-
+    Key-linked causal links only on Sysmon process trees (ProcessGuid) and
+    Suricata/Zeek flows within one sensor, with ws1 directly reachable
+    (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297
+    attack alerts (~42%).
+  source: "open PR #215 (README wording, not merged)"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: docs/adr/012-causal-evidence-keys.md
+    - path: eval/twin/test_causal_gate_wiring.py
+      cmd: python eval/twin/test_causal_gate_wiring.py
+    - path: SSOT.md
+  note: >-
+    On main (PR #213): pooled gate passes at scope 'asserted', seed 7, 61 of 61
+    gradable links (40 process_tree, 21 network_flow), key_shuffle collapses
+    (19 of 20 seeds); coverage 126/297 = 0.424. ADR-012 section 3 caps an
+    asserted-scope pass at "key-linked (scope asserted by the log record)".
+    The observed-scope measurement that licenses "causal" with
+    FENGARDE_WS1_DIRECT=1 is in open PR #214, not on main. All data is
+    synthetic and builder-authored.
+  exit: "PR #214 merges (observed-scope pass on main) -> PASS for this exact wording, still synthetic-only."
+
+- id: causal-real-capture
+  claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: "No real capture exists in the repo; every keyed storyline is builder-authored."
+  exit: "A real capture is labelled and graded through the same gate."
