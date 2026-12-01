@@ -91,6 +91,27 @@ for (const role of ["admin", "analyst", "readonly"]) {
     const first = await page.$("table.data tbody tr.clk");
     if (first) { await first.click(); await sleep(500); ok("readonly: triage is read-only", (await page.textContent("main")).includes("Read-only role")); }
     else ok("readonly: (no alarm row to open)", true);
+    // ADR-012 WP 9: the incident graph's edge/link evidence panel (read side, so read_only is enough)
+    await page.goto(`${BASE}/#/incidents`); await sleep(1200);
+    const inc = await page.$("table.data tbody tr.clk");
+    if (inc) {
+      await inc.click(); await sleep(1500);
+      const fp = await page.textContent(".faceplate");
+      ok("readonly: incident graph is titled an entity graph with event-time evidence, never 'Causal graph'", fp.includes("entity graph with event-time evidence") && !/causal graph/i.test(fp));
+      const edge = await page.$(".graph .gedge-g.pick");
+      if (edge) {
+        await edge.click(); await sleep(400);
+        ok("readonly: an edge opens its evidence panel as entity-linked with a not-causal reason",
+          (await page.getAttribute(".evidence-detail", "data-kind")) === "entity-linked" && !!(await page.$('.evidence-detail li[data-reason="entityEdge"]')));
+      } else ok("readonly: (the incident graph has no edge to open)", true);
+      const link = await page.$("table.links tbody tr.clk");
+      if (link) {
+        await link.click(); await sleep(400);
+        const kind = await page.getAttribute(".evidence-detail", "data-kind");
+        const reasons = await page.$$(".evidence-detail li[data-reason]");
+        ok(`readonly: a link opens its panel (${kind}) and says why when it is not causal`, ["key-linked", "causal", "entity-linked"].includes(kind) && (kind === "causal" || reasons.length > 0));
+      } else ok("readonly: no key link on this incident, and the panel section says so", !!(await page.$(".links-empty")) || !(await page.$(".graph")));
+    } else ok("readonly: (no incident to open)", true);
   }
 
   // dark + DE + mobile overflow, on a representative view

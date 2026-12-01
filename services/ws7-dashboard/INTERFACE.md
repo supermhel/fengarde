@@ -36,12 +36,16 @@
   nav view's list. `/api/incidents/{id}/graph` and `/api/incidents/{id}/evidence`
   (Phase 5, 2026-09-04, separate nginx `location /api/incidents/` block —
   prefix match, does not disturb the exact-match list route above) feed the
-  incident detail panel's causal-graph SVG (rendered client-side, no chart
-  library — a layered-DAG layout derived from the edges themselves) and its
+  incident detail panel's entity-graph SVG (rendered client-side, no chart
+  library — a layered-DAG layout derived from the edges themselves), the
+  ADR-012 key-link list under it, the edge/link evidence panel (ADR-012 WP 9:
+  kind in ADR-012's vocabulary, derived in `app/src/lib/evidence.ts`; basis,
+  hashed keys, ADR-011 interval, scope trust, order and a "not causal
+  because ..." list; DE/EN in `app/src/views/graph.i18n.ts`) and its
   on-demand "Build + verify" evidence-package button. `/api/entities/{id}`
   exists (same pattern) but nothing calls it yet — `incident.graph`'s own
   nodes already carry `entity_type`/`entity_value`/`label` inline, so the
-  causal graph doesn't need a per-node entity lookup; it's there for a
+  graph doesn't need a per-node entity lookup; it's there for a
   possible future standalone entity-browser view.
 - `/api/audit` (2026-08-20) → WS-3's `GET /audit`, admin-scoped by the backend's
   own session check — the "Audit" nav view.
