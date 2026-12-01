@@ -149,8 +149,12 @@ export function Bars({ rows }: { rows: [string, number][] }) {
   );
 }
 
-/* Causal graph: entities top-down in first-seen order, edges labelled by kind. */
-export function Graph({ nodes, edges, onPick }: { nodes: GraphNode[]; edges: GraphEdge[]; onPick?: (entityId: string) => void }) {
+/* Typed entity graph (ADR-010/011): entities top-down in first-seen order, edges labelled by kind.
+   Every edge here is an ENTITY edge (entity-linked, ADR-012); onPickEdge opens its evidence panel. */
+export function Graph({ nodes, edges, onPick, onPickEdge, selectedEdge }: {
+  nodes: GraphNode[]; edges: GraphEdge[]; onPick?: (entityId: string) => void;
+  onPickEdge?: (index: number) => void; selectedEdge?: number | null;
+}) {
   const W = 420, rowH = 78, bw = 170, bh = 38;
   const order = nodes.map((n) => n.entity_id);
   const pos = (id: string) => {
@@ -160,7 +164,7 @@ export function Graph({ nodes, edges, onPick }: { nodes: GraphNode[]; edges: Gra
   const H = 20 + nodes.length * rowH;
   return (
     <div className="graph">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Causal graph with ${nodes.length} entities and ${edges.length} edges`}>
+      <svg viewBox={`0 0 ${W} ${H}`} role={onPick || onPickEdge ? "group" : "img"} aria-label={`Entity graph with ${nodes.length} entities and ${edges.length} edges`}>
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0 0 10 5 0 10z" fill="var(--nominal)" />
@@ -171,9 +175,17 @@ export function Graph({ nodes, edges, onPick }: { nodes: GraphNode[]; edges: Gra
           // leave from the side of `from` that faces `to`: an upward edge used to loop outside both boxes
           const down = b.y >= a.y, k = down ? 1 : -1;
           const x1 = a.x + bw / 2, y1 = down ? a.y + bh : a.y, x2 = b.x + bw / 2, y2 = down ? b.y : b.y + bh;
+          const d = `M${x1} ${y1} C${x1} ${y1 + 16 * k} ${x2} ${y2 - 16 * k} ${x2} ${y2 - 2 * k}`;
+          const fromV = nodes.find((n) => n.entity_id === e.from)?.entity_value || e.from;
+          const toV = nodes.find((n) => n.entity_id === e.to)?.entity_value || e.to;
           return (
-            <g key={i}>
-              <path className="gedge" d={`M${x1} ${y1} C${x1} ${y1 + 16 * k} ${x2} ${y2 - 16 * k} ${x2} ${y2 - 2 * k}`} />
+            <g key={i} className={`gedge-g${onPickEdge ? " pick" : ""}${selectedEdge === i ? " sel" : ""}`}
+              role={onPickEdge ? "button" : undefined} tabIndex={onPickEdge ? 0 : undefined}
+              aria-label={onPickEdge ? `${e.kind}: ${fromV} → ${toV}` : undefined} aria-pressed={onPickEdge ? selectedEdge === i : undefined}
+              onClick={onPickEdge ? () => onPickEdge(i) : undefined}
+              onKeyDown={onPickEdge ? (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onPickEdge(i); } } : undefined}>
+              {onPickEdge && <path className="ghit" d={d} />}
+              <path className="gedge" d={d} />
               <text className="gsub" x={(x1 + x2) / 2 + 6} y={(y1 + y2) / 2 + 3}>{e.kind}</text>
             </g>
           );

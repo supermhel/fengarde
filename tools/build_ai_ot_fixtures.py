@@ -75,9 +75,20 @@ def raw_payloads() -> list[dict]:
     return out
 
 
-def build() -> dict:
+AI_OT_META = {
+    "scenario": "ai-ot", "attacker": "10.20.0.50",
+    "timeScale": 12,  # replay compresses the twin's 60 s between steps to 5 s; evidence blocks keep the original times
+    "note": ("Synthetic AI-to-OT chain: the evaluation twin's deterministic raw records (seed 7) run through the real "
+             "WS-2/4/5/8/9/3 code in-process. Not recorded from a live stack, not a real attack."),
+}
+
+
+def build(payloads: list | None = None, meta: dict | None = None, alert_reports: bool = True) -> dict:
+    """Run the pipeline over ``payloads`` (default: the AI-to-OT chain) and collect the console's answers.
+    ``meta`` replaces the scenario-specific meta fields; ``alert_reports=False`` skips the per-alert report and NIS2
+    drafts (the demo then shows its plain "reports come from the live backend" note for those alarms)."""
     bus = Bus()
-    for p in raw_payloads():
+    for p in (raw_payloads() if payloads is None else payloads):
         bus.produce("raw.events", key=p["meta"].get("ip"), payload=p)
 
     ws2 = _import("ws2-normalization", "parsers")
@@ -161,10 +172,7 @@ def build() -> dict:
     inc = call(f"/incidents?tenant_id={TENANT}")
     fx = {
         "meta": {
-            "scenario": "ai-ot", "generatedAt": int(time.time() * 1000), "attacker": "10.20.0.50", "t0": t0,
-            "timeScale": 12,  # replay compresses the twin's 60 s between steps to 5 s; evidence blocks keep the original times
-            "note": ("Synthetic AI-to-OT chain: the evaluation twin's deterministic raw records (seed 7) run through the real "
-                     "WS-2/4/5/8/9/3 code in-process. Not recorded from a live stack, not a real attack."),
+            **(AI_OT_META if meta is None else meta), "generatedAt": int(time.time() * 1000), "t0": t0,
             "attackAlerts": len(atk_alerts), "attackEvents": len(atk_events), "aiBackend": "stub",
         },
         "alerts": al, "events": ev, "ai": ai_rows, "incidents": inc,
@@ -184,7 +192,7 @@ def build() -> dict:
                 fx["entity"][n["entity_id"]] = call(f"/entities/{n['entity_id']}?tenant_id={TENANT}")
     stages = ("early_warning", "notification", "final_report")
     queries = [""] + [f"?template=nis2&stage={s}&lang={lg}" for s in stages for lg in ("de", "en")]
-    for a in atk_alerts:
+    for a in (atk_alerts if alert_reports else []):
         aid = urllib.parse.quote(a["alert_id"], safe=":")
         for qs in queries:
             fx["reports"][f"{a['alert_id']}|{qs}"] = call(f"/alerts/{aid}/report{qs}", post=True)
