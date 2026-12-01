@@ -12,14 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/claims.yml`: one row per public claim (every README claim anchor: hero, intro, Why bullets, callouts, Try-it rows,
   capability and eval table rows, performance tables; plus the project page counts and the ADR-012 causal wording), each
   with status (PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE), evidence paths and commands, where it runs and
-  its exit condition. 55 rows: 38 PASS, 4 FAIL, 6 INSUFFICIENT, 4 NOT TESTED, 3 AHEAD-OF-EVIDENCE.
+  its exit condition. 56 rows: 36 PASS, 4 FAIL, 8 INSUFFICIENT, 5 NOT TESTED, 3 AHEAD-OF-EVIDENCE. Review fixes (2026-12-01): README HA text corrected from "about 1 s promotion" to the measured 5-7 s; evidence-package rows state that the package is built and verified in the same call (no tamper evidence for stored data) and a NOT TESTED guard row records it; `hero`, `try-make-demo` and `cap-console` downgraded to INSUFFICIENT; the count sweep also catches `N MITRE-tagged` and case variants.
 - `tools/claims.py` renders `CLAIMS.md`; `--check` fails on a stale file, a README claim without a row, a quoted claim that
   changed without a register edit, a missing evidence path or a bad status.
 - `tools/check_counts.py` derives rule, stable/experimental, MITRE and parser counts from `contracts/rules/*.yml` and the
   parser registry and fails when README.md or `docs/index.html` disagree. The page's stale 46 rules / 45 MITRE / 19 parsers
   are a pinned exception on register row `page-rule-count` (FAIL): any other wrong number fails, and so does the page
   showing the true count while the exception is still registered.
-- `tools/test_claims.py` (19 cases) plants each mismatch and asserts the checks fail. All three run in `run_all_tests.sh`,
+- `tools/test_claims.py` (21 cases) plants each mismatch and asserts the checks fail. All three run in `run_all_tests.sh`,
   tier `fast`.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)

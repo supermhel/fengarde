@@ -49,8 +49,9 @@ README_REQUIRED = [
 ]
 # README: every mention of these must equal the truth (catches new stray numbers).
 README_SWEEP = [
-    (r"\b(\d+) (?:detection )?rules\b", "rules"),
-    (r"\b(\d+) parsers\b", "parsers"),
+    (r"(?i)\b(\d+) (?:detection )?rules\b", "rules"),
+    (r"(?i)\b(\d+) parsers\b", "parsers"),
+    (r"(?i)\b(\d+) MITRE-tagged\b", "mitre"),
 ]
 # Page: every mention, English and German, per metric.
 PAGE_PATTERNS = {

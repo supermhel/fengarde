@@ -228,9 +228,11 @@ externally-usable detection numbers (macro-F1, per-rule TP/FP/FN/TN, twin
 scorecard — with units, methodology and the honest limits):
 **[`benchmark/`](benchmark/)**.
 
-Every claim on this page has a row in **[CLAIMS.md](CLAIMS.md)** with its status, evidence and
-exit condition (generated from [`docs/claims.yml`](docs/claims.yml); CI fails when this README
-and the register disagree).
+Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table below has a row in
+**[CLAIMS.md](CLAIMS.md)** with its status, evidence and exit condition (generated from
+[`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
+without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
+not enforced row by row.
 
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
@@ -250,7 +252,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | **Causal incident graph** | ✅ Works | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
-| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (about 1 s promotion, zero lost messages) and OpenSearch write round-robin both live-kill-tested |
+| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
 
 **Analyst workflow**
 

@@ -51,10 +51,12 @@ claims:
     - path: services/ws3-indexer/test_nis2_template.py
     - path: eval/twin/report.py
   note: >-
-    Every stage is tested on its own, and the twin runs raw logs to a verified
-    evidence package, but no single test or command runs raw line -> alert ->
-    incident -> verified package -> NIS2 draft in one chain.
-  exit: "One command runs every stage in one chain and a test fails if any stage is skipped (roadmap R2) -> PASS, labelled synthetic input and stub AI."
+    Every stage is tested, but no single test or command runs raw line -> alert ->
+    incident -> verified package -> NIS2 draft in one chain (roadmap R2 adds it).
+    Separately, "verified" reads as tamper-checked and is not: see cap-evidence-package
+    (the package is built and verified in the same call, nothing signed or anchored)
+    and the guard row evidence-tamper-evident.
+  exit: "R2 chain merged and the word 'verified' either qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
@@ -157,7 +159,9 @@ claims:
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/adr/012-causal-evidence-keys.md
-  note: "The hash-chain half is PASS (row evidence-package). The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked."
+  note: >-
+    The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
+    The unqualified word 'causal' is not licensed by ADR-012; see causal-key-linked.
   exit: "Bullet uses ADR-012 wording (open PR #215), then PASS for the qualified text."
 
 - id: why-honest
@@ -230,17 +234,21 @@ claims:
   exit: "demo_e2e.py fails."
 
 - id: try-make-demo
-  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute."
+  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s)."
   source: README.md
   readme: "make demo"
   quote: "a real brute-force alert appears in the console within about a minute"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: docs/live-verification-2026-11-19.md
     - path: Makefile
-  note: "Needs Docker; last recorded live run 2026-11-19. No CI job starts the compose stack end to end."
-  exit: "A CI job runs make demo and waits for the alert (would make this runs_in: live-ci)."
+  note: >-
+    The only recorded live run (2026-11-19) brought the stack up by running the
+    Makefile recipes by hand (make and preflight do not work from Git Bash) and records
+    no time-to-first-alert. The 30-60 s figure exists only in the Makefile banner.
+    Nothing in CI starts the compose stack end to end.
+  exit: "A recorded `make demo` run with time-to-first-alert, or the README wording drops the time."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -382,22 +390,33 @@ claims:
     - path: tools/chaos_test.py
     - path: docs/live-verification-2026-11-19.md
   note: >-
-    The last recorded run (2026-11-19) exited FAIL (40 duplicates); the
-    duplicates were traced to a stale OpenSearch volume and the run re-scoped
-    to 40/40 by analysis, not by a clean re-run.
+    The first recorded run (2026-11-19 17:10Z) exited FAIL (40 duplicates); they
+    were traced to stale alerts in the persistent OpenSearch volume and the run
+    re-scoped to 40/40 by analysis. A second run at 18:40Z on the non-empty cluster
+    exited PASS (lost=0 duplicated=0) but printed distinct_alert_ids=0, a counter
+    quirk the same document says was not investigated. Not a clean run on a fresh
+    volume.
   exit: "A clean `make down && make chaos` run exits 0 and is recorded."
 
 - id: cap-ha
-  claim: "HA profile: Sentinel failover (about 1 s promotion, zero lost messages) and OpenSearch write round-robin, live-kill-tested."
+  claim: "HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested."
   source: README.md
   readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
-  quote: "| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in |"
+  quote: "promotion took 5-7 s in each of five consecutive master kills"
   status: PASS
   runs_in: manual
   evidence:
     - path: docs/handoff/live-proof-ha-2026-10-23.md
     - path: tools/sentinel_failover_live.py
-  exit: "A re-run of the live kill test loses messages."
+  note: >-
+    Corrected 2026-12-01: the README said "about 1 s promotion"; the recorded runs
+    show 6-7 s (item 1) and 5-7 s (five soak rounds), and
+    docs/ws8-shared-correlator-state-design.md shows 4.3-4.9 s. Nothing measured
+    supports ~1 s, so the README text now states the measured range. "No message lost"
+    holds (700 produced, 0 lost, window missing=0) but one run saw 420 deliveries
+    refused with NOREPLICAS while replicas re-attached; all were reclaimed.
+    Recorded live runs on one laptop, not a CI job.
+  exit: "A re-run measures a promotion time outside 5-7 s or loses messages."
 
 # ------------------------------------------------------ What is real: analyst workflow
 - id: cap-console
@@ -405,14 +424,19 @@ claims:
   source: README.md
   readme: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
+    - path: SSOT.md
     - path: tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
-    - path: docs/live-verification-2026-11-19.md
-  note: "Driven against a live stack by hand; not a CI job."
-  exit: "check.mjs or mfa.mjs fails on a live run."
+    - path: docs/gap-hunt-status.md
+  note: >-
+    The only recorded 90/90 run is the SSOT.md row dated 2026-10-16. PR #165 (GH-2,
+    sessions only in the browser) changed the console's auth afterwards, and
+    docs/gap-hunt-status.md records that check.mjs and mfa.mjs were not run in that
+    review/fix pass. docs/live-verification-2026-11-19.md does not mention either script.
+  exit: "check.mjs and mfa.mjs re-run against the current main stack and the result recorded with a date."
 
 - id: cap-static-demo
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
@@ -476,7 +500,9 @@ claims:
     - path: services/ws3-indexer/test_evidence_package.py
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
-  exit: "Tamper detection or the 409 path fails."
+  note: >-
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
+  exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
@@ -636,7 +662,7 @@ claims:
     - path: docs/syslog-tcp.md
     - path: services/ws1-collectors/test_syslog_tcp.py
       cmd: python services/ws1-collectors/test_syslog_tcp.py
-  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. RFC 5424 support was not checked for this row."
+  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. An RFC 5424 collector exists (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once path; whether the live UDP/TCP listener parses RFC 5424 was not verified, so the RFC 5424 half of the README row is unproven either way."
   exit: "README row says TCP plaintext ships and TLS is planned; then PASS."
 
 - id: notdone-s7
@@ -739,8 +765,12 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
-  note: "Contended host, one laptop, nothing longer than 12 minutes, measured before the 58-rule set."
-  exit: "Re-measured on an idle host with the current rule set."
+  note: >-
+    Contended host, one laptop, nothing longer than 12 minutes, measured before the
+    58-rule set. The README contradicts itself: its table reports 500 events/s for
+    12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
+    prose below it says "Nothing above 400 events/s offered".
+  exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
@@ -800,3 +830,13 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: "No real capture exists in the repo; every keyed storyline is builder-authored."
   exit: "A real capture is labelled and graded through the same gate."
+
+- id: evidence-tamper-evident
+  claim: "The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store)."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: services/ws3-indexer/triage_api.py
+  note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain."
+  exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
