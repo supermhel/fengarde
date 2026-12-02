@@ -161,8 +161,8 @@ claims:
     - path: eval/llm_triage/RESULTS.md
     - path: eval/llm_triage/README.md
     - path: eval/llm_triage/run_eval.py
-  note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54; both below always-malicious and the stub. The README says so; FAIL is the measured result."
-  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct."
+  note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28); llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). None is above the stub (13/54; the Wilson intervals overlap) and all are far below always-malicious (44/54). The README says so; FAIL is the measured result."
+  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
 
 - id: why-evidence
   claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
@@ -551,16 +551,16 @@ claims:
   exit: "A concurrency test fails."
 
 - id: cap-ai-triage
-  claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the two models measured."
+  claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured."
   source: README.md
   readme: "AI triage (local Ollama)"
-  quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the two models measured |"
+  quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured |"
   status: FAIL
   runs_in: manual
   evidence:
     - path: eval/llm_triage/RESULTS.md
     - path: services/ws5-ai/test_llm_adapter.py
-  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar; the README states this."
+  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all three local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b; see why-ai-quality); the README states this."
   exit: "Same as why-ai-quality."
 
 - id: cap-reports

@@ -118,6 +118,77 @@ Reading: qwen2.5:7b on the same HOLDOUT cases, with the prompts chosen on the 3B
 
 The always-malicious baseline on these holdout cases is 85.7%.
 
+## Run 2026-12-02  (`results/2026-12-02_llama3.1-8b.json`)
+
+- hardware: Windows-11-10.0.26200-SP0; Intel64 Family 6 Model 142 Stepping 12, GenuineIntel; 8 logical CPUs; 15.3 GB RAM; GPU: not probed (assume none unless the operator says otherwise)
+- labelled set sha256 `13340f708cfe20dc...`, counts {'false_positive': 10, 'n': 54, 'reach_llm_tier_in_prod': 42, 'true_positive': 44}
+- **real-model run: performed (see per-model blocks)**
+
+- notes: Roadmap A1. llama3.1:8b (Ollama tag, 4.9 GB download, Q4_K_M), shipped prompt, OLLAMA_TIMEOUT_SECONDS=120, full 54 cases, one run each: production path (FallbackLLM) and --direct (no stub fallback). CPU-only, no GPU; the laptop had about 2.4 GB free RAM before the model loaded and about 0.2-0.3 GB during the run, no Docker stack running, so latency is indicative only. A first attempt the same day, with a compose stack still holding memory, stalled after one 120 s timeout and was discarded, not scored. Larger models (>=14B, about a 9 GB download) wait for the owner's approval of download and hardware. Result: 0 timeouts, 0 errors, 0 % stub share in both model runs, but the model answered benign on 35 (production) and 38 (direct) of the 44 real attacks and malicious on none, so accuracy 7/54 and 9/54, not above the stub (13/54; Wilson intervals overlap) and far below always-malicious (44/54). FAIL against the bar. Reproduce: run on commit 609b8b51 (eval code identical to main 44254c39) with ONE command, which runs the stub, the production path and the --direct pass in turn: `python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>`; --out pointed at a scratch path and the file was copied to results/2026-12-02_llama3.1-8b.json unchanged before this note was added.
+
+### `stub`
+
+- adapter: `StubLLM`; model: `None`; timeout: `None`; wall time 0.1 s; adapter fallback counter: `None`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 24.1%** (13/54; 95% Wilson 14.6% to 37.0%); abstain 57.4%; error 0.0%; accuracy when decisive 56.5% (coverage 42.6%); llm-tier subset n=42 accuracy 23.8%
+- **engine mix: {'stub': 54}; stub share 100.0%**; answered by a model: 0 (accuracy on those: n/a)
+- severity (vs rule-declared level, 54 scored): exact 64.8%, within one level 85.2%
+- latency per case (ms): mean 1.1, p50 0.2, p95 0.7, max 46.8
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 11 | 90.9% | 22.7% | 0.3636 |
+| false_positive | 10 | 12 | 25.0% | 30.0% | 0.2727 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 10 | 9 | 25 | 0 |
+| false_positive | 1 | 3 | 6 | 0 |
+
+### `ollama:llama3.1:8b`
+
+- adapter: `FallbackLLM`; model: `llama3.1:8b`; timeout: `120.0`; wall time 3084.1 s; adapter fallback counter: `0`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 13.0%** (7/54; 95% Wilson 6.4% to 24.4%); abstain 22.2%; error 0.0%; accuracy when decisive 16.7% (coverage 77.8%); llm-tier subset n=42 accuracy 9.5%
+- **engine mix: {'ollama': 54}; stub share 0.0%**; answered by a model: 54 (accuracy on those: 13.0%)
+- severity (vs rule-declared level, 54 scored): exact 18.5%, within one level 44.4%
+- latency per case (ms): mean 57111.1, p50 55498.3, p95 73055.8, max 74647.3
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 0 | n/a | 0.0% | n/a |
+| false_positive | 10 | 42 | 16.7% | 70.0% | 0.2692 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 0 | 35 | 9 | 0 |
+| false_positive | 0 | 7 | 3 | 0 |
+
+### `ollama:llama3.1:8b:direct`
+
+- adapter: `OllamaLLM(direct)`; model: `llama3.1:8b`; timeout: `120.0`; wall time 2192.3 s; adapter fallback counter: `None`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 16.7%** (9/54; 95% Wilson 9.0% to 28.7%); abstain 13.0%; error 0.0%; accuracy when decisive 19.1% (coverage 87.0%); llm-tier subset n=42 accuracy 14.3%
+- **engine mix: {'ollama': 54}; stub share 0.0%**; answered by a model: 54 (accuracy on those: 16.7%)
+- severity (vs rule-declared level, 54 scored): exact 18.5%, within one level 46.3%
+- latency per case (ms): mean 40596.9, p50 46884.0, p95 60167.7, max 64181.6
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 0 | n/a | 0.0% | n/a |
+| false_positive | 10 | 47 | 19.1% | 90.0% | 0.3158 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 0 | 38 | 6 | 0 |
+| false_positive | 0 | 9 | 1 | 0 |
+
 ## Run 2026-10-28  (`results/2026-10-28_qwen2.5-7b.json`)
 
 - hardware: Windows-11-10.0.26200-SP0; Intel64 Family 6 Model 142 Stepping 12, GenuineIntel; 8 logical CPUs; 15.3 GB RAM; GPU: not probed (assume none unless the operator says otherwise)
