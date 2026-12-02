@@ -181,6 +181,39 @@ def test_causal_links_atoms() -> None:
                                                             today="2026-11-26").status == "GREEN")
 
 
+def test_causal_order_atoms() -> None:
+    """B3: the ADR-012 s.3 order controls are ratcheted; a control that stops collapsing is a named regression."""
+    sec = _causal_section()
+    sec["pooled"]["controls"].update({"mirror_ok": True, "swap_ok": True, "shift_1h_ok": True})
+    sec["pooled"]["order_controls"] = {
+        "direction_accuracy": {"baseline": {"value": 1.0}, "mirror": {"value": 0.0}, "swap": {"value": 0.7368},
+                               "shift_1h": {"value": 1.0}},
+        "conflict": {"baseline": 0, "mirror": 40, "swap": 11, "shift_1h": 0}}
+    atoms = ratchet_measure.atoms_from_causal_links(sec)
+    _check("order atoms exist with explicit directions",
+           atoms["causal/controls/mirror_ok"] is True and atoms["causal/order/mirror/direction_accuracy"] == 0.0
+           and atoms["causal/order/swap/conflict"] == 11 and not ratchet.unmatched_direction_atoms(atoms),
+           str(ratchet.unmatched_direction_atoms(atoms)))
+    _check("a section without order controls carries no order atoms (old artifacts stay measurable)",
+           not any("/order/" in a or a.endswith(("mirror_ok", "swap_ok", "shift_1h_ok"))
+                   for a in ratchet_measure.atoms_from_causal_links(_causal_section())))
+    weak = copy.deepcopy(sec)  # what a ws8 that stopped reading time would produce
+    weak["pooled"]["controls"].update({"mirror_ok": False, "swap_ok": False})
+    weak["pooled"]["order_controls"]["direction_accuracy"]["mirror"]["value"] = 0.6557
+    weak["pooled"]["order_controls"]["conflict"].update({"mirror": 0, "swap": 0})
+    out = ratchet.compare(atoms, ratchet_measure.atoms_from_causal_links(weak), {"waivers": []}, today="2026-12-01")
+    ids = {f.atom for f in out.failures if f.kind == "REGRESSED"}
+    _check("a mirror that no longer collapses direction and conflicts that no longer appear are regressions",
+           {"causal/controls/mirror_ok", "causal/controls/swap_ok", "causal/order/mirror/direction_accuracy",
+            "causal/order/mirror/conflict", "causal/order/swap/conflict"} <= ids, str(sorted(ids)))
+    moved = copy.deepcopy(sec)
+    moved["pooled"]["order_controls"]["direction_accuracy"]["shift_1h"]["value"] = 0.9
+    ids2 = {f.atom for f in ratchet.compare(atoms, ratchet_measure.atoms_from_causal_links(moved), {"waivers": []},
+                                            today="2026-12-01").failures if f.kind == "REGRESSED"}
+    _check("a shift_1h that moves direction accuracy is a regression", "causal/order/shift_1h/direction_accuracy" in ids2,
+           str(sorted(ids2)))
+
+
 def test_technique_mapping_controls() -> None:
     oracle = {"detection_points": {
         "step": {"expected_rules": [{"rule_id": "r1"}, {"rule_id": "r2"}]},
@@ -343,7 +376,8 @@ def main() -> int:
     tests = [
         test_atom_direction_and_masking, test_null_and_improvement, test_waiver_validation,
         test_fingerprint_is_stable_and_sensitive, test_direction_table_completeness,
-        test_causal_links_atoms, test_causal_observed_atoms, test_technique_mapping_controls, test_trend_is_advisory,
+        test_causal_links_atoms, test_causal_observed_atoms, test_causal_order_atoms, test_technique_mapping_controls,
+        test_trend_is_advisory,
         test_guard_controls, test_refresh_lower_accepts_a_reviewed_regression,
         test_weakened_rule_mutation_proof,
     ]

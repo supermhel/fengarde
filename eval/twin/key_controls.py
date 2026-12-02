@@ -77,12 +77,16 @@ def ws8_module():
     return mod
 
 
-def run_correlation(alerts: list) -> list:
+def run_correlation(alerts: list, now_ms: Optional[int] = None) -> list:
     """Feed ``alerts`` (in the order given) through a fresh REAL Correlator and return the union of
-    ``links[]`` over every promoted incident's final graph, de-duplicated and in a stable order."""
+    ``links[]`` over every promoted incident's final graph, de-duplicated and in a stable order.
+
+    ws8's processing clock is the latest alert time + 1 h unless ``now_ms`` pins it (only the frozen-clock
+    mutant of ``test_link_order_controls`` does that)."""
     ws8 = ws8_module()
-    times = [a.get("time") for a in alerts if isinstance(a.get("time"), int)]
-    now_ms = (max(times) if times else 0) + HOUR_MS
+    if now_ms is None:
+        times = [a.get("time") for a in alerts if isinstance(a.get("time"), int)]
+        now_ms = (max(times) if times else 0) + HOUR_MS
     corr = ws8.Correlator(ws8.DequeWindowCounter(), allowlist=ws8.Allowlist([]),
                           now_fn=lambda: now_ms / 1000.0)
     seen_ids: set = set()

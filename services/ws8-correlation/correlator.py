@@ -343,6 +343,131 @@ def _sort_links(cands: list) -> list:
         -1 if lk["to_ts_ms"] is None else lk["to_ts_ms"]))
 
 
+# ---------------------------------------------------------------------------
+# ADR-012 s.1 condition 3 (the HOP condition): a path of member events is
+# causal only if EVERY hop is an emitted key link satisfying the key and the
+# order conditions; no hop may be an entity edge or a tactic label; at most
+# CAUSAL_PATH_MAX_HOPS hops. ws8 itself emits single-hop ``links[]`` only (it
+# composes no path), so this is the ONE function that turns a path over an
+# incident graph into the ADR-012 vocabulary. Pure, read-only, never called
+# on the hot path: nothing in the emitted payload changes.
+# ---------------------------------------------------------------------------
+#: ADR-012 "Maximum path length 8 (a design parameter; the ADR does not claim 8 is tuned)".
+CAUSAL_PATH_MAX_HOPS = 8
+_SYMMETRIC_BASES = frozenset({"network_flow", "agent_session"})
+_REVERSED_ORDER = {"forward": "conflict", "conflict": "forward"}
+
+
+def _hop_order_ok(basis, order) -> bool:
+    """ADR-012 condition 2 for ONE hop, in path direction. ``forward`` always;
+    ``concurrent`` (a tie) only on the DIRECTED basis ``process_tree``, where
+    process creation and its first event can share a millisecond; on a symmetric
+    basis a tie carries no order, so it is at most ``key-linked`` (the ADR
+    vocabulary line, and the same rule as the console's ``evidence.ts``).
+    ``conflict`` and ``unordered`` never."""
+    return order == "forward" or (order == "concurrent" and basis == "process_tree")
+
+
+def _hop_trust_ok(basis, trust) -> bool:
+    """ADR-012 s.1 scope trust for ONE hop: only ``observed``, and never on
+    ``agent_session``. An agent session id is self-declared by the monitored
+    software, so an ``agent_session`` link is at most ``key-linked``, always
+    labelled "declared by the agent" (owner-ratified amendment 2026-12-01).
+    ``asserted``, and ``declared`` on any basis, are never causal."""
+    return trust == "observed" and basis != "agent_session"
+
+
+def _hop_link(links, a: str, b: str):
+    """The emitted key link that carries the hop ``a -> b`` (with the hop's order
+    as seen in path direction), or ``(None, None)``. A ``process_tree`` link is
+    directed (parent -> child), so only a link FROM ``a`` TO ``b`` carries the
+    hop; a symmetric link carries either direction, and walked backwards its
+    order is mirrored (a ``forward`` link walked b -> a goes back in time).
+    Entity edges and tactic labels are never consulted: they are not links.
+    When several links carry the hop (``links[]`` does not de-duplicate links
+    from different keys), the STRONGEST is taken: order-eligible, then
+    trust-eligible, then higher trust, then the payload's own sort order, so the
+    label never depends on which parallel link happens to sort first."""
+    best, best_rank = (None, None), None
+    for i, lk in enumerate(links):
+        f, t = str(lk.get("from_event_id")), str(lk.get("to_event_id"))
+        basis, order = lk.get("basis"), lk.get("order")
+        if f == a and t == b:
+            o = order
+        elif f == b and t == a and basis in _SYMMETRIC_BASES:
+            o = _REVERSED_ORDER.get(order, order)
+        else:
+            continue
+        trust = lk.get("trust") if lk.get("trust") in _KEY_TRUST_RANK else "asserted"
+        rank = (not _hop_order_ok(basis, o), not _hop_trust_ok(basis, trust), -_KEY_TRUST_RANK[trust], i)
+        if best_rank is None or rank < best_rank:
+            best, best_rank = (lk, o), rank
+    return best
+
+
+def _path_hops_keyed(carried: list) -> bool:
+    """THE every-hop-keyed rule: each hop must be carried by an emitted key link
+    (``None`` = the hop is an entity edge, a tactic label or nothing at all)."""
+    return all(lk is not None for lk in carried)
+
+
+def causal_path_label(graph: dict, path) -> dict:
+    """ADR-012 s.1 label of a path of member events (event ids, in claimed causal
+    order) through ONE incident graph's ``links[]``.
+
+    Returns ``{"label", "trust", "hops", "reason"}`` with ``label`` one of
+      ``causal``        every hop a key link; every hop's order ``forward`` in path
+                        direction, or ``concurrent`` on ``process_tree``; every hop
+                        ``observed`` and none on ``agent_session``; and <= 8 hops
+      ``key-linked``    every hop a key link, but some hop fails the order rule
+                        (``conflict``, ``unordered``, a tie on a symmetric basis) or
+                        the trust rule (``asserted``, ``declared``, or any
+                        ``agent_session`` hop: then ``trust`` is ``declared`` and the
+                        UI must say "declared by the agent"), or the path is longer
+                        than ``CAUSAL_PATH_MAX_HOPS``
+      ``entity-linked`` some hop is NOT a key link (an entity edge, a shared
+                        actor/ip/device, a tactic label, or no relation at all)
+      ``None``          fewer than two events: not a path.
+    Never upgrades: a path is at most as strong as its weakest hop."""
+    links = (graph or {}).get("links") or []
+    ids = [str(x) for x in path or ()]
+    hops = len(ids) - 1
+    if hops < 1:
+        return {"label": None, "trust": None, "hops": max(hops, 0), "reason": "a path needs two or more events"}
+    carried, orders = [], []
+    for a, b in zip(ids, ids[1:]):
+        lk, order = _hop_link(links, a, b)
+        carried.append(lk)
+        orders.append(order)
+    if not _path_hops_keyed(carried):
+        bad = next((i for i, lk in enumerate(carried) if lk is None), None)
+        why = (f"hop {bad} ({ids[bad]} -> {ids[bad + 1]}) is not a key link" if bad is not None
+               else "a hop is not a key link")
+        return {"label": "entity-linked", "trust": None, "hops": hops, "reason": why}
+    # From here on only the hops that ARE links are read: with the rule above in
+    # force that is every hop (a mutation test removes the rule and must see a
+    # mixed path come out ``causal``, test_causal_hops.py).
+    keyed = [(i, lk, o) for i, (lk, o) in enumerate(zip(carried, orders)) if lk is not None]
+    trusts = {i: (lk.get("trust") if lk.get("trust") in _KEY_TRUST_RANK else "asserted") for i, lk, _ in keyed}
+    trust = "observed"
+    for t in trusts.values():
+        trust = _weaker_trust(trust, t)
+    if hops > CAUSAL_PATH_MAX_HOPS:
+        return {"label": "key-linked", "trust": trust, "hops": hops,
+                "reason": f"{hops} hops > CAUSAL_PATH_MAX_HOPS {CAUSAL_PATH_MAX_HOPS}"}
+    for i, lk, o in keyed:
+        if not _hop_order_ok(lk.get("basis"), o):
+            return {"label": "key-linked", "trust": trust, "hops": hops,
+                    "reason": f"hop {i} order is {o!r} on {lk.get('basis')}"}
+    for i, lk, _ in keyed:
+        if not _hop_trust_ok(lk.get("basis"), trusts[i]):
+            return {"label": "key-linked", "trust": trust, "hops": hops,
+                    "reason": (f"hop {i} is agent_session: self-declared by the agent, at most key-linked"
+                               if lk.get("basis") == "agent_session" else
+                               f"hop {i} trust is {trusts[i]!r} on {lk.get('basis')} (causal needs observed)")}
+    return {"label": "causal", "trust": trust, "hops": hops, "reason": "every hop is an ordered key link"}
+
+
 def _provenance_event_id(alert: dict, member_id: str) -> str:
     """The ``event_id`` provenance recorded on a graph edge.
 

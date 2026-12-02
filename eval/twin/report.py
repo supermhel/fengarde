@@ -1688,6 +1688,7 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
     candidate extraction (``_forge_specs``). At ``asserted`` it is recorded as not applied.
     """
     import key_controls  # noqa: PLC0415  (lazy: loads shared.causal_keys; shares the ws8 module name with this file)
+    import link_order_controls  # noqa: PLC0415  (lazy, same reason)
 
     if scope not in CAUSAL_SCOPES:
         raise ValueError(f"scope must be one of {CAUSAL_SCOPES}, got {scope!r}")
@@ -1706,6 +1707,8 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
         return {**base, "status": "no_keys", "trust_census": census}
     case = {"name": name, "alerts": alerts, "items": items, "truth": truth}
     ctl = key_controls.run_controls(case, seed)
+    # B3: the ADR-012 s.3 ORDER controls (mirror / swap / shift_1h) on the SAME alerts, keys untouched.
+    order_ctl = link_order_controls.run_order_controls(case)
     rows = []
     for s in sweep:
         if s == seed:
@@ -1744,6 +1747,7 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
         "key_collide": {k: {"applied": v["applied"], "ok": (v["verdict"]["ok"] if v["applied"] else None)}
                         for k, v in sorted(ctl["key_collide"].items())},
         "key_forge": forge,
+        "order_controls": order_ctl,
     }
 
 
@@ -1827,6 +1831,8 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
     ``key_forge``) control verdicts, the informational seed sweep of ``key_shuffle`` (is the collapse a property
     of the linker or of one lucky seed?) and ``scope_verified``: whether the trust the keys on the graded
     alerts and on the emitted links carry is REALLY the scope the pass was run at (never read off the env).
+    B3: ``order_controls`` pools the ADR-012 s.3 ``mirror`` / ``swap`` / ``shift_1h`` controls
+    (``link_order_controls.pooled``) and their three verdicts join ``controls``.
     """
     graded = {n: v for n, v in sorted(per_story.items()) if v.get("status") == "graded"}
     no_keys = sorted(n for n, v in per_story.items() if v.get("status") == "no_keys")
@@ -1860,6 +1866,11 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         for t, n in v["trust_census"].get("agent_keys", {}).items():
             agent_t[t] = agent_t.get(t, 0) + n
     controls: dict = {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide)}
+    # B3: the ADR-012 s.3 ORDER controls, pooled (link_order_controls.pooled); beside the gate, never inside it.
+    import link_order_controls  # noqa: PLC0415
+    order = link_order_controls.pooled({n: v["order_controls"] for n, v in graded.items() if "order_controls" in v})
+    controls.update({"mirror_ok": order["mirror_ok"], "swap_ok": order["swap_ok"],
+                     "shift_1h_ok": order["shift_1h_ok"]})
     if scope == "observed":
         forged = [v["key_forge"] for v in graded.values() if v["key_forge"].get("applied")]
         controls["key_forge_applied"] = len(forged)
@@ -1878,6 +1889,7 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
                   "agent_keys_declared": dict(sorted(agent_t.items())),
                   "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},
         "controls": controls,
+        "order_controls": order,
         "key_shuffle_sweep": {
             "gate_seed": CAUSAL_SHUFFLE_SEED, "informational": True, "per_seed": per_seed,
             "collapsed": sum(1 for r in per_seed if r["collapsed"]), "of": len(per_seed),
