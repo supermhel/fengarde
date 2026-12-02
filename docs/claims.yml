@@ -327,6 +327,10 @@ claims:
     every service being healthy" holds. The README's "within about a minute" of
     `make demo` does not: over a minute in every run, about 10 minutes once. Measured
     on OpenSearch, which the console reads; the console was not timed.
+    Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
+    images cached): build 231 s, then 141 s from `compose up` to the first alert;
+    528 s from `git clone` to the first alert. On Windows `make` does not exist, so
+    the page's `make preflight` / `make demo` fail as typed.
   exit: "The README states the measured time (about 80 s after the images are built, plus the build), or a fix gets runs under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -520,6 +524,10 @@ claims:
     correctly do, and its restore click could switch on a different rule. It now
     tracks the flipped rule by id. Manual only: no CI job runs a browser against the
     stack.
+    Fresh clone 2026-12-02 (docs/fresh-clone-2026-12-02.md): check.mjs 91/91 after
+    two check bugs were fixed (a hard-coded author account name, a 1.5 s wait for a
+    rule label that flips after ~2 s) and after RBAC plus three test accounts were set
+    up by hand, which the project page does not mention.
   exit: "Stays PASS while a dated re-run on current main passes both scripts."
 
 - id: cap-static-demo

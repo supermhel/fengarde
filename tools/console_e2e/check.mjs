@@ -144,7 +144,7 @@ for (const role of ["admin", "analyst", "readonly"]) {
   const stamp = Date.now() % 100000;
   // Settings: create + disable a user
   await page.goto(`${BASE}/#/settings`); await sleep(1000);
-  ok("admin: Settings lists ui-admin", (await page.textContent("main")).includes("ui-admin"));
+  ok(`admin: Settings lists the signed-in admin (${C.admin[0]})`, (await page.textContent("main")).includes(C.admin[0]));
   ok("admin: Settings shows real last-sign-in dates (not 1970)", !(await page.textContent("main")).includes("1970"));
   ok("admin: Settings marks the current user", (await page.textContent("main")).includes("you"));
   const uname = `ui-e2e-${stamp}`;
@@ -188,10 +188,13 @@ for (const role of ["admin", "analyst", "readonly"]) {
   const ruleBtn = () => page.locator("table.data tbody tr", { has: page.locator(".note.mono", { hasText: ruleIdRe }) }).locator("button.btn");
   const before = (await ruleBtn().textContent()).trim();
   const opposite = before === "switch off" ? "switch on" : "switch off";
-  await ruleBtn().click(); await sleep(1500);
-  ok(`admin: rule switch flips state in the UI (${ruleId.slice(0, 8)}: ${before} -> ${opposite})`, (await ruleBtn().textContent()).trim() === opposite);
-  await ruleBtn().click(); await sleep(1500);
-  ok("admin: the same rule is restored to its starting state", (await ruleBtn().textContent()).trim() === before);
+  // The label changes only after the console re-fetches /api/rules (measured ~2 s on a fresh stack),
+  // so wait for it (up to 10 s) instead of a fixed sleep.
+  const labelBecomes = async (want) => { for (let i = 0; i < 40; i++) { if ((await ruleBtn().textContent()).trim() === want) return true; await sleep(250); } return false; };
+  await ruleBtn().click();
+  ok(`admin: rule switch flips state in the UI (${ruleId.slice(0, 8)}: ${before} -> ${opposite})`, await labelBecomes(opposite));
+  await ruleBtn().click();
+  ok("admin: the same rule is restored to its starting state", await labelBecomes(before));
   // Sources: the first-event check must recognise a real syslog line even though WS-2 routes it to linux_ssh
   await page.goto(`${BASE}/#/sources`); await sleep(1200);
   await page.locator("button", { hasText: /rsyslog/i }).first().click();

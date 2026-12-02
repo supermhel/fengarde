@@ -5,7 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { BASE, REPO, creds, launch, sleep } from "./lib.mjs";
 
-const out = process.argv[2];
+// Absolute: ffmpeg's concat list resolves relative paths against the list's own folder, so a relative
+// outDir (`node tour.mjs out`) was looked up as out/out/frames.
+const out = path.resolve(process.argv[2] || "out");
 const C = creds();
 const TRAFFIC = path.join(REPO, "tools", "console_tour_traffic.py");
 const ATTACKER = "203.0.113.99";

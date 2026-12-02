@@ -1,9 +1,12 @@
+import path from "node:path";
 // Chapter: sign-in to settings. The sign-in page, what an analyst can and cannot do, then an admin adds a user,
 // changes a role, adds a device, switches a rule off and on, and finds each action in the audit trail.
 //   (remove a previous 'night-shift' user first: node's lab cleanup, or the stack's rbac.sqlite)   node chapter_access.mjs <outDir>
 import { record } from "./tourlib.mjs";
 
-const out = process.argv[2];
+// Absolute: ffmpeg's concat list resolves relative paths against the list's own folder, so a relative
+// outDir (`node tour.mjs out`) was looked up as out/out/frames.
+const out = path.resolve(process.argv[2] || "out");
 const stamp = String(Date.now() % 10000);
 await record("chapter-access", out, async ({ page, sleep, clickOn, typeInto, nav, signIn, signOut }) => {
   // the door: host, reachability, MFA field, roles; language and theme

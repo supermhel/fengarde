@@ -1,8 +1,11 @@
+import path from "node:path";
 // Chapter: an analyst works an alarm. Note and verdict, the NIS2 early-warning draft in German, the incident report,
 // and the log explorer (facets, keyboard, raw versus OCSF).      node chapter_triage.mjs <outDir>
 import { record } from "./tourlib.mjs";
 
-const out = process.argv[2];
+// Absolute: ffmpeg's concat list resolves relative paths against the list's own folder, so a relative
+// outDir (`node tour.mjs out`) was looked up as out/out/frames.
+const out = path.resolve(process.argv[2] || "out");
 await record("chapter-triage", out, async ({ page, sleep, clickOn, typeInto, nav, signIn }) => {
   await signIn("analyst", { look: 300, fast: true });
   await nav("alarms", 2200);
