@@ -18,7 +18,7 @@ body:
       label: Which path did you run?
       options:
         - "One-minute path: pip install -e . then fengarde-demo (no Docker)"
-        - "fengarde-verify on an evidence package"
+        - "fengarde-verify FILE (offline evidence package check)"
         - "make e2e (no Docker)"
         - "make test / run_all_tests.sh (no Docker)"
         - "Full stack: make preflight + make demo (Docker)"

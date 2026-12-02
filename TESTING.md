@@ -58,7 +58,9 @@ shape-preserving fakes (203.0.113.x, user `alice`). A security vulnerability is 
 report it privately as described in [SECURITY.md](SECURITY.md).
 
 Every public claim has a row with its status and evidence in [CLAIMS.md](CLAIMS.md). If your result
-contradicts a row, name the row; that is the fastest way to get a claim corrected.
+contradicts a row, name the row; that is the fastest way to get a claim corrected. To check claims
+yourself (release signatures, the claim register, the scorecard, the causal-link gate, the offline
+evidence verifier `fengarde-verify`), follow [REPRODUCE.md](REPRODUCE.md).
 
 ## What happens to your report
 
