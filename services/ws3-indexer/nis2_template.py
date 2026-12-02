@@ -26,6 +26,9 @@ and must never be treated as one).
 from __future__ import annotations
 
 import time
+from typing import Any
+
+import evidence_kind
 
 STAGES = ("early_warning", "notification", "final_report")
 LANGUAGES = ("de", "en")
@@ -343,12 +346,12 @@ def build_report(alert: dict, triage: dict, *, stage: str = "notification",
 # to_reporting_payload() (evidence_package.py) is NOT used here either --
 # it deliberately collapses a package to its primary_alert_id for the
 # alert-scoped seam. This reads the package's raw blocks directly so every
-# member alert (and the causal graph) survives into the narrative.
+# member alert (and the incident graph) survives into the narrative.
 # ---------------------------------------------------------------------------
 
 def _event_id_to_alert(alerts: list[dict]) -> dict:
     """event_id -> the alert that lists it in its own event_ids -- the join
-    that lets a causal-graph edge (which carries event_id, per ADR-010) be
+    that lets an incident-graph edge (which carries event_id, per ADR-010) be
     attributed to the alert/rule whose evidence produced it."""
     out: dict[str, dict] = {}
     for a in alerts:
@@ -357,54 +360,121 @@ def _event_id_to_alert(alerts: list[dict]) -> dict:
     return out
 
 
-def _causal_steps(alerts: list[dict], graph: dict | None) -> list[dict]:
-    """The narrative's real differentiator: ordered by the causal graph's
-    own edge timestamps when a graph exists, falling back to alert-arrival
-    order only when it doesn't (an incident promoted before Phase 2/3, or a
-    v1-only graph with no typed kinds). Every step states its `kind`
-    plainly when known and leaves it unlabeled rather than inventing one --
-    a causal claim the graph itself doesn't make must never appear stronger
-    in the prose than it is in the data (same discipline as WS-8's own
-    "never a transitive join" guarantee)."""
-    if graph and graph.get("edges"):
+def _timeline_steps(alerts: list[dict], graph: dict | None) -> list[dict]:
+    """The incident timeline: every graph ENTITY edge, every ADR-012 key LINK and every member alert that neither
+    names, ordered by event time (ADR-011; an item without a time sorts last, ties keep input order). Each step
+    carries its ADR-012 kind from ``evidence_kind`` -- the same rules the console's evidence panel uses -- so the
+    prose never claims more than the data: an entity edge is ``entity-linked``, a link is ``key-linked`` or, only
+    when every ADR-012 condition holds, ``causal``. With no graph the timeline is the alerts in arrival order, with
+    no kind (roadmap S10, owner decision 2026-12-01; was a "Causal timeline" listing only edge-bearing alerts)."""
+    steps: list[dict] = []
+    covered: set = set()
+    if graph:
         nodes = {n.get("entity_id"): n for n in (graph.get("nodes") or [])}
         ev2alert = _event_id_to_alert(alerts)
-        steps = []
-        for e in sorted(graph["edges"], key=lambda x: x.get("ts_ms") or 0):
+        for e in graph.get("edges") or []:
             alert = ev2alert.get(str(e.get("event_id")))
+            if alert is not None:
+                covered.add(id(alert))
             frm = nodes.get(e.get("from"), {})
             to = nodes.get(e.get("to"), {})
             steps.append({
-                "ts_ms": e.get("ts_ms"),
-                "kind": e.get("kind"),
+                "type": "edge", "ts_ms": e.get("ts_ms"), "verdict": evidence_kind.edge_verdict(e),
+                "edge_kind": e.get("kind"),
                 "from_label": frm.get("label") or frm.get("entity_value") or e.get("from"),
                 "to_label": to.get("label") or to.get("entity_value") or e.get("to"),
                 "rule_title": alert.get("rule_title") if alert else None,
                 "level": alert.get("level") if alert else None,
                 "alert_id": alert.get("alert_id") if alert else None,
             })
-        return steps
-    return [
-        {"ts_ms": a.get("time"), "kind": None, "from_label": None, "to_label": None,
-         "rule_title": a.get("rule_title"), "level": a.get("level"), "alert_id": a.get("alert_id")}
-        for a in sorted(alerts, key=lambda x: x.get("time") or 0)
-    ]
+        by_prov: dict = {}
+        for a in alerts:
+            pid = evidence_kind.provenance_event_id(a)
+            if pid is not None:
+                by_prov.setdefault(pid, a)
+        for lk in graph.get("links") or []:
+            if not isinstance(lk, dict):
+                continue
+            fa, ta = by_prov.get(str(lk.get("from_event_id"))), by_prov.get(str(lk.get("to_event_id")))
+            for end_alert in (fa, ta):
+                if end_alert is not None:
+                    covered.add(id(end_alert))
+            steps.append({
+                "type": "link", "ts_ms": lk.get("from_ts_ms") if lk.get("from_ts_ms") is not None else lk.get("to_ts_ms"),
+                "verdict": evidence_kind.link_verdict(lk),
+                "basis": lk.get("basis"), "trust": lk.get("trust"), "order": lk.get("order"),
+                "from_rule": fa.get("rule_title") if fa else None, "to_rule": ta.get("rule_title") if ta else None,
+                "from_event_id": lk.get("from_event_id"), "to_event_id": lk.get("to_event_id"),
+            })
+    for a in alerts:
+        if id(a) not in covered:
+            steps.append({"type": "alert", "ts_ms": a.get("time"), "verdict": None,
+                          "rule_title": a.get("rule_title"), "level": a.get("level"), "alert_id": a.get("alert_id")})
+    return sorted(steps, key=lambda x: (x["ts_ms"] is None, x["ts_ms"] or 0))
 
 
-_INCIDENT_LABELS = {
-    "de": {"timeline": "## Kausaler Ablauf", "timeline_note": (
-               "Reihenfolge nach den Zeitstempeln des kausalen Graphen (WS-8); "
-               "fällt auf die Reihenfolge des Alarmeingangs zurück, falls kein Graph vorliegt."),
+# The four kind names are ADR-012's fixed vocabulary and stay verbatim in both languages (as in the console).
+# The word for the strongest kind appears in a draft ONLY when a link actually is that kind (test_nis2_timeline_kinds).
+_INCIDENT_LABELS: dict[str, dict[str, Any]] = {
+    "de": {"timeline": "## Zeitlicher Ablauf", "timeline_note": (
+               "Reihenfolge nach Ereigniszeit (Kanten und Verknüpfungen des WS-8-Graphen, ADR-011); fällt auf die "
+               "Reihenfolge des Alarmeingangs zurück, falls kein Graph vorliegt. Jede Zeile nennt ihre Art nach ADR-012."),
+           "gloss": {
+               "entity-linked": ("entity-linked: beide Entitäten erscheinen gemeinsam in einem Alarm; das sagt nichts "
+                                 "über Reihenfolge oder Ursprung."),
+               "key-linked": ("key-linked: beide Alarme tragen denselben Prozess-, Netzwerkfluss- oder "
+                              "Agentensitzungs-Schlüssel (ADR-012), aber der Absender ist nicht beobachtet (Scope "
+                              "behauptet), die Reihenfolge ist offen oder widerspricht dem Schlüssel (conflict), oder "
+                              "der Schlüssel ist vom Agenten deklariert."),
+               "causal": ("causal: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über "
+                          "einen Schlüssel verknüpft, Absender beobachtet (ADR-012 Abschnitt 1)."),
+           },
+           "no_link": "keine Verknüpfung im Graphen", "mitre_label": "MITRE-Label",
+           "bases": {"process_tree": "Prozessbaum", "network_flow": "Netzwerkfluss", "agent_session": "Agentensitzung",
+                     "logon_session": "Anmeldesitzung"},
+           "scope": "Scope", "order": "Reihenfolge", "declared": "vom Agenten deklariert",
            "evidence_section": "## Beweispaket", "evidence_verified": "Verifiziert",
-           "evidence_id": "Paket-ID", "evidence_blocks": "Blöcke",
-           "no_kind": "(kein typisierter Kausalzusammenhang)"},
-    "en": {"timeline": "## Causal timeline", "timeline_note": (
-               "Ordered by the causal graph's (WS-8) own edge timestamps; falls back to "
-               "alert-arrival order when no graph exists."),
+           "evidence_id": "Paket-ID", "evidence_blocks": "Blöcke"},
+    "en": {"timeline": "## Timeline of the incident", "timeline_note": (
+               "Ordered by event time (WS-8 graph edges and links, ADR-011); falls back to alert-arrival order when "
+               "no graph exists. Each line names its kind in ADR-012's terms."),
+           "gloss": {
+               "entity-linked": ("entity-linked: both entities appear together in one alert; this says nothing "
+                                 "about order or origin."),
+               "key-linked": ("key-linked: both alerts carry the same process, network-flow or agent-session key "
+                              "(ADR-012), but the sender is not observed (scope asserted), the order is open or "
+                              "contradicts the key (conflict), or the key is declared by the agent."),
+               "causal": ("causal: shared key, order not contradicted, every hop keyed, sender observed "
+                          "(ADR-012 section 1)."),
+           },
+           "no_link": "no graph link", "mitre_label": "MITRE label",
+           "bases": {"process_tree": "process tree", "network_flow": "network flow", "agent_session": "agent session",
+                     "logon_session": "logon session"},
+           "scope": "scope", "order": "order", "declared": "declared by the agent",
            "evidence_section": "## Evidence package", "evidence_verified": "Verified",
-           "evidence_id": "Package ID", "evidence_blocks": "Blocks",
-           "no_kind": "(no typed causal relationship)"},
+           "evidence_id": "Package ID", "evidence_blocks": "Blocks"},
 }
+
+
+def _step_line(s: dict, IL: dict, ph: str) -> str:
+    when = _fmt_time(s["ts_ms"])
+    if s["type"] == "edge":
+        detail = f"`{s['edge_kind']}`" if s.get("edge_kind") else ""
+        if "tacticLabel" in s["verdict"]["reasons"]:
+            detail += f", {IL['mitre_label']}"
+        who = f"{s['from_label']} → {s['to_label']}"
+        inner = ", ".join(x for x in (detail, who) if x)
+        return f"- **{when}** — {s['verdict']['kind']} ({inner}): {s['rule_title'] or ph} ({s['level'] or '?'})"
+    if s["type"] == "link":
+        v = s["verdict"]
+        basis = IL["bases"].get(s.get("basis"), s.get("basis") or "?")
+        inner = f"{basis}, {IL['scope']} {s.get('trust') or '?'}, {IL['order']} {s.get('order') or '?'}"
+        if v["declared"]:
+            inner += f"; {IL['declared']}"
+        frm = s.get("from_rule") or s.get("from_event_id") or ph
+        to = s.get("to_rule") or s.get("to_event_id") or ph
+        return f"- **{when}** — {v['kind']} ({inner}): {frm} → {to}"
+    return f"- **{when}** — {IL['no_link']}: {s['rule_title'] or ph} ({s['level'] or '?'})"
 
 
 def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> str:
@@ -420,17 +490,13 @@ def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> st
     incident: dict = next((b["content"] for b in blocks if b.get("type") == "incident"), {})
     alerts = [b["content"] for b in blocks if b.get("type") == "alert"]
     graph = next((b["content"] for b in blocks if b.get("type") == "graph"), None)
-    steps = _causal_steps(alerts, graph)
+    steps = _timeline_steps(alerts, graph)
 
-    step_lines = []
-    for s in steps:
-        when = _fmt_time(s["ts_ms"])
-        kind = f"`{s['kind']}`" if s["kind"] else IL["no_kind"]
-        who = f" ({s['from_label']} → {s['to_label']})" if s.get("from_label") else ""
-        rule = s["rule_title"] or ph
-        level = s["level"] or "?"
-        step_lines.append(f"- **{when}** — {kind}{who}: {rule} ({level})")
+    step_lines = [_step_line(st, IL, ph) for st in steps]
     timeline = "\n".join(step_lines) if step_lines else f"- {ph}"
+    # one gloss per kind that actually occurs, in ADR-012's order; never a gloss for a kind the draft does not use
+    present = {st["verdict"]["kind"] for st in steps if st.get("verdict")}
+    glosses = [IL["gloss"][k] for k in ("entity-linked", "key-linked", "causal") if k in present]
 
     lines = [
         f"# {L['title']} — Incident",
@@ -453,6 +519,7 @@ def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> st
         "",
         IL["timeline"],
         IL["timeline_note"],
+        *[f"- {g}" for g in glosses],
         "",
         timeline,
         "",
