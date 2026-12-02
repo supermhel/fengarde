@@ -321,12 +321,13 @@ claims:
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
-    84.9 s from `compose up` to the first alert in alerts-*, and one run of about 10
-    minutes, in which Compose started ws3-indexer 8 minutes after OpenSearch was up
-    (cause not found). The critical path is OpenSearch (healthy at 66-76 s); the alert
+    84.9 s from `compose up` to the first alert in alerts-*. A third run of about 10
+    minutes was a fault in the timing script (it left Compose's output pipe unread, so
+    Compose blocked until the script exited), not a stack stall; see section 1 of that
+    record. The critical path is OpenSearch (healthy at 66-76 s); the alert
     lands 0-4 s after every service is healthy, so the Makefile banner's "~30-60 s of
     every service being healthy" holds. The README's "within about a minute" of
-    `make demo` does not: over a minute in every run, about 10 minutes once. Measured
+    `make demo` does not: over a minute in every valid run. Measured
     on OpenSearch, which the console reads; the console was not timed.
     Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
     images cached): build 231 s, then 141 s from `compose up` to the first alert;
