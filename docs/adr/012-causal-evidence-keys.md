@@ -584,6 +584,12 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
    bundled default for credentials: none issued. The shipped stack stays `asserted` until an operator gives a sender
    its own credential, and that applies to Docker Desktop too.
 
+   **Follow-up (S3 hardened profile, PR #238):** that profile provisions only the shared `FENGARDE_INGEST_TOKEN`. After
+   S2 a hardened install therefore gets no `observed` keys until it also provisions `FENGARDE_INGEST_SENDER_TOKENS_FILE`
+   (one token per shipper, mounted read-only into ws1). This is correct behaviour, not a regression, but the profile
+   should provision the file, or at least document the step, so `observed` can actually be reached there. Owned by
+   the S3 work package; not changed here.
+
 **Credentials and what each proves.**
 
 | method | channel fact ws1 verifies | sender id | state |
