@@ -81,7 +81,8 @@ LOGO = ('<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><pat
 GH_ICON = ('<svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 '
            '2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21'
            '-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63'
-           '-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9'
+           '-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 '
+           '.84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9'
            '-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 '
            '1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg>')
 THEME_ICON = ('<svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" '
@@ -257,9 +258,13 @@ def block_header(page: tuple) -> str:
         "      " + "\n      ".join(links),
         "    </nav>",
         '    <span class="spacer"></span>',
-        f'    <a class="btn star" id="starBtn" href="{REPO}" data-i18n-attr="aria-label:star_aria" aria-label="x">{GH_ICON}<span data-i18n="star">x</span></a>',
-        f'    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="x">{THEME_ICON}</button>',
-        '    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="x"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>',
+        f'    <a class="btn star" id="starBtn" href="{REPO}" data-i18n-attr="aria-label:star_aria" aria-label="x">'
+        f'{GH_ICON}<span data-i18n="star">x</span></a>',
+        f'    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" '
+        f'aria-label="x">{THEME_ICON}</button>',
+        '    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="x">'
+        '<button type="button" data-lang="de" aria-pressed="false">DE</button>'
+        '<button type="button" data-lang="en" aria-pressed="true">EN</button></span>',
         "  </div>",
         "</header>",
     ])
@@ -293,7 +298,8 @@ def block_tally(f: dict, root_prefix: str) -> str:
             bar.append(f'<span class="seg-{cls}" style="flex:{n}" title="{esc(st)}: {n}"></span>')
         legend.append(f'<li><a href="{root_prefix}claims/#status={cls}"><span class="badge s-{cls}">{esc(st)}</span>'
                       f'<b class="n">{n}</b><span class="m" data-i18n="{STATUS_KEY[st]}">x</span></a></li>')
-    return (f'<div class="tally-bar" role="img" aria-label="{esc(", ".join(f"{st} {f["tally"][st]}" for st in STATUSES))}">'
+    label = esc(", ".join(f"{st} {f['tally'][st]}" for st in STATUSES))
+    return (f'<div class="tally-bar" role="img" aria-label="{label}">'
             + "".join(bar) + f'</div>\n<ul class="tally-legend" data-total="{total}">' + "".join(legend) + "</ul>")
 
 
@@ -309,7 +315,8 @@ def block_rules(f: dict) -> str:
             exp = ' <span class="exp" data-i18n="ru_exp">x</span>' if r["status"] == "experimental" else ""
             out.append(f'<li class="rl"><span class="lv {r["level"]}" data-i18n="lv_{r["level"]}">x</span>'
                        f'<span class="rt">{esc(r["title"])}{exp}</span>'
-                       f'<span class="mt mono">{esc(tag)} · <a href="{GH}/contracts/rules/{esc(r["file"])}">{esc(r["file"])}</a></span></li>')
+                       f'<span class="mt mono">{esc(tag)} · '
+                       f'<a href="{GH}/contracts/rules/{esc(r["file"])}">{esc(r["file"])}</a></span></li>')
         out.append("</ul></section>")
     return "\n".join(out)
 
