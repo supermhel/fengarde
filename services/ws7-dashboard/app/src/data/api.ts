@@ -86,7 +86,12 @@ export interface EvidencePackage {
   blocks: { block_id: string; content?: unknown; header_hash?: string }[];
   chain?: unknown;
   /** Roadmap S11: events the alerts reference that the package does not hold (absent on older packages). */
-  missing_events?: { count: number; event_ids: string[]; by_alert: { alert_id: string; event_ids: string[] }[]; uncited_by_cap: number };
+  missing_events?: {
+    count: number; event_ids: string[]; by_alert: { alert_id: string; event_ids: string[] }[];
+    /** S11 review F3: alerts that cite no event at all (event_ids absent, empty or not a list). */
+    alerts_without_evidence?: { alert_id: string; reason: string }[];
+    uncited_by_cap: number;
+  };
 }
 
 export interface Rule {

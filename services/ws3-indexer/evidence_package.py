@@ -207,10 +207,15 @@ def missing_events_of(blocks) -> dict:
     an edited ``missing_events`` field is detected. An event block answers to its event_id and
     its siem.ingest_id (the same two handles ``_build_provenance`` joins on).
 
-    Returns ``{"count", "event_ids", "by_alert", "uncited_by_cap"}``: ``event_ids`` in first
-    reference order without repeats, ``by_alert`` only for alerts with a missing event, and
-    ``uncited_by_cap`` the sum of the alerts' own ``event_ids_omitted`` (contributing events WS-4
-    did not cite because of its per-alert cap, so the package cannot name them either)."""
+    Returns ``{"count", "event_ids", "by_alert", "alerts_without_evidence", "uncited_by_cap"}``:
+    ``event_ids`` in first reference order without repeats, ``by_alert`` only for alerts with a
+    missing event, ``alerts_without_evidence`` every alert that cites no event at all (its
+    ``event_ids`` absent, empty, or not a list -- S11 review F3: such an alert used to count as
+    "complete" with nothing behind it), and ``uncited_by_cap`` the sum of the alerts' own
+    ``event_ids_omitted`` (contributing events WS-4 did not cite because of its per-alert cap, so
+    the package cannot name them either; summed per alert, so overlapping alerts can count an
+    event twice: an upper bound). A package is complete when ``count`` is 0 and
+    ``alerts_without_evidence`` is empty (:func:`is_complete`)."""
     held: set = set()
     for blk in blocks if isinstance(blocks, list) else []:
         if not isinstance(blk, dict) or blk.get("type") != "event":
@@ -222,12 +227,17 @@ def missing_events_of(blocks) -> dict:
                 held.add(str(key))
     order: list = []
     by_alert: list = []
+    bare: list = []
     uncited = 0
     for blk in blocks if isinstance(blocks, list) else []:
         if not isinstance(blk, dict) or blk.get("type") != "alert":
             continue
         content = _as_dict(blk.get("content"))
         refs = content.get("event_ids")
+        if not isinstance(refs, list) or not refs:
+            reason = ("no event_ids" if "event_ids" not in content
+                      else "event_ids is not a list" if not isinstance(refs, list) else "event_ids is empty")
+            bare.append({"alert_id": content.get("alert_id"), "reason": reason})
         refs = refs if isinstance(refs, list) else []
         gone = [str(e) for e in refs if str(e) not in held]
         if gone:
@@ -238,7 +248,13 @@ def missing_events_of(blocks) -> dict:
         omitted = content.get("event_ids_omitted")
         if isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0:
             uncited += omitted
-    return {"count": len(order), "event_ids": order, "by_alert": by_alert, "uncited_by_cap": uncited}
+    return {"count": len(order), "event_ids": order, "by_alert": by_alert,
+            "alerts_without_evidence": bare, "uncited_by_cap": uncited}
+
+
+def is_complete(missing: dict) -> bool:
+    """Every referenced event is held and every alert cites at least one event."""
+    return not missing.get("count") and not missing.get("alerts_without_evidence")
 
 
 def build_evidence_package(incident: dict, alerts: list, events: list, graph,

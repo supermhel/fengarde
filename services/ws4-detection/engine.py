@@ -908,12 +908,22 @@ class Rule:
         if group_value is None:
             return ([own_id] if own_id else []), 0
         window_key = f"{self.id}:{self._namespaced_group(tenant, group_value)}"
+        keyed_capped = getattr(self._counter, "keyed_members_capped", None)
+        if self.distinct_field and keyed_capped is not None:
+            # Roadmap S11: one real event per distinct value (its newest), oldest value
+            # first; `omitted` counts the distinct values past the cap. Repeats of an
+            # already-cited value are not stored, so they are neither cited nor counted.
+            ids, omitted = keyed_capped(evidence_window_key(window_key), self._MAX_CONTRIBUTING_IDS)
+            ids = [str(i) for i in ids]
+            if not ids and own_id:
+                ids = [own_id]
+            return ids, omitted
         capped = getattr(self._counter, "members_capped", None)
         if capped is not None:
             # O(cap) read (the full window can hold thousands of entries);
             # `omitted` is the same number the slice below would compute.
-            # A distinct-count rule reads its sibling EVIDENCE window (ingest
-            # ids), never the distinct values (roadmap S11).
+            # A distinct-count rule on a counter without keyed windows reads its
+            # sibling count window of ingest ids, never the distinct values (S11).
             key = evidence_window_key(window_key) if self.distinct_field else window_key
             ids, omitted = capped(key, self._MAX_CONTRIBUTING_IDS, distinct=False)
             ids = [str(i) for i in ids]
@@ -1117,13 +1127,18 @@ class Rule:
 
     def record_distinct_evidence(self, plan) -> None:
         """Distinct-count rules: remember the event's real ingest id in the sibling
-        evidence window (same window length), so the alert cites events, not values.
+        evidence window (same window length), keyed by the counted value, so the alert
+        cites one real event per distinct value, never the values themselves.
         An event without an ingest id records nothing (never a fabricated id).
-        Uses the counter's ``record()`` where it has one: the evidence write must not
-        move the in-process counter's idle-key sweep (see DequeWindowCounter.record)."""
+        ``record_keyed`` keeps one id per value (bounded like the distinct window) and
+        does not move the in-process counter's idle-key sweep; a counter without it
+        (a minimal test double) falls back to a plain count window."""
         if plan.kind == "distinct" and plan.evidence_member:
-            write = getattr(self._counter, "record", None) or self._counter.hit
-            write(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.evidence_member)
+            keyed = getattr(self._counter, "record_keyed", None)
+            if keyed is not None:
+                keyed(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.value, plan.evidence_member)
+            else:
+                self._counter.hit(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.evidence_member)
 
     def _finish_stateful(self, plan, result) -> bool:
         if plan.kind == "periodic":

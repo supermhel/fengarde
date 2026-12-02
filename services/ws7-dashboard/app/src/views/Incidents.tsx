@@ -119,14 +119,24 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
         : (
           <>
             <p className="note"><b className="ok-text">{t.verified}</b> · {evidence.data.blocks.length} {t.blocks} · {fmtTime(evidence.data.built_at_ms, lang)} · <span className="mono">{evidence.data.package_id.slice(0, 40)}</span></p>
-            {evidence.data.missing_events && (evidence.data.missing_events.count > 0 ? (
+            {evidence.data.missing_events && evidence.data.missing_events.count > 0 && (
               <p className="note evidence-missing" role="status">
                 <b>{evidence.data.missing_events.count}</b> {t.missingEvents}{" "}
                 <span className="mono">{evidence.data.missing_events.event_ids.slice(0, 6).join(", ")}{evidence.data.missing_events.count > 6 ? " …" : ""}</span>
               </p>
-            ) : <p className="note evidence-complete">{t.eventsComplete}</p>)}
+            )}
+            {(evidence.data.missing_events?.alerts_without_evidence?.length ?? 0) > 0 && (
+              <p className="note evidence-missing evidence-bare" role="status">
+                <b>{evidence.data.missing_events!.alerts_without_evidence!.length}</b> {t.alertsWithoutEvidence}{" "}
+                <span className="mono">{evidence.data.missing_events!.alerts_without_evidence!.slice(0, 6).map((a) => a.alert_id).join(", ")}</span>
+              </p>
+            )}
+            {evidence.data.missing_events && evidence.data.missing_events.count === 0
+              && !(evidence.data.missing_events.alerts_without_evidence?.length) && (
+              <p className="note evidence-complete">{t.eventsComplete}</p>
+            )}
             {evidence.data.missing_events && evidence.data.missing_events.uncited_by_cap > 0 && (
-              <p className="note">{evidence.data.missing_events.uncited_by_cap} {t.uncitedByCap}</p>
+              <p className="note">{t.upTo} {evidence.data.missing_events.uncited_by_cap} {t.uncitedByCap}</p>
             )}
             <table className="data"><tbody>
               {evidence.data.blocks.map((b, i) => (

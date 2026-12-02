@@ -274,7 +274,8 @@ def test_missing_events_stated_not_silently_verified():
     pkg = _build(graph=_graph())
     me = pkg.get("missing_events")
     check(me == {"count": 1, "event_ids": ["ghost-9"], "by_alert": [{"alert_id": "a1", "event_ids": ["ghost-9"]}],
-                 "uncited_by_cap": 0}, f"missing_events must name ghost-9 for a1, got {me}")
+                 "alerts_without_evidence": [], "uncited_by_cap": 0},
+          f"missing_events must name ghost-9 for a1, got {me}")
     check(evidence_package.verify_evidence_package(pkg) == [], "a package that states its missing events verifies")
     prov = next(p for p in pkg["provenance"] if p["alert_id"] == "a1")
     check(prov["unresolved_event_ids"] == ["ghost-9"], "provenance and missing_events agree")
@@ -285,13 +286,35 @@ def test_complete_package_says_zero_and_cap_is_counted():
     alerts[0]["event_ids_omitted"] = 7
     pkg = evidence_package.build_evidence_package(_incident(), alerts, _events(), None, now_ms=NOW_MS,
                                                   package_id_prefix=PREFIX)
-    check(pkg["missing_events"] == {"count": 0, "event_ids": [], "by_alert": [], "uncited_by_cap": 7},
+    check(pkg["missing_events"] == {"count": 0, "event_ids": [], "by_alert": [], "alerts_without_evidence": [],
+                                    "uncited_by_cap": 7},
           f"complete package: count 0, cap counted, got {pkg['missing_events']}")
+    check(evidence_package.is_complete(pkg["missing_events"]), "cap-omitted events do not make a package incomplete")
+
+
+def test_alert_citing_nothing_is_incomplete():
+    """S11 review F3: an alert whose event_ids is absent, empty or not a list cites no evidence.
+    It used to fall through as "complete" (refs -> []), so --require-complete passed it."""
+    for label, edit, reason in (("empty", lambda a: dict(a, event_ids=[]), "event_ids is empty"),
+                                ("string", lambda a: dict(a, event_ids="ev-1"), "event_ids is not a list"),
+                                ("absent", lambda a: {k: v for k, v in a.items() if k != "event_ids"},
+                                 "no event_ids")):
+        alerts = [dict(a, event_ids=[e for e in a["event_ids"] if e != "ghost-9"]) for a in _alerts()]
+        alerts[0] = edit(alerts[0])
+        pkg = evidence_package.build_evidence_package(_incident(), alerts, _events(), None, now_ms=NOW_MS,
+                                                      package_id_prefix=PREFIX)
+        me = pkg["missing_events"]
+        check(me["count"] == 0 and me["alerts_without_evidence"] == [{"alert_id": alerts[0]["alert_id"],
+                                                                     "reason": reason}],
+              f"{label}: the alert is listed as citing no event, got {me}")
+        check(not evidence_package.is_complete(me), f"{label}: such a package is not complete")
+        check(evidence_package.verify_evidence_package(pkg) == [], f"{label}: the chain itself still verifies")
 
 
 def test_edited_missing_events_fails_verification():
     """missing_events is recomputed from the chained blocks: emptying or shortening it is an edit."""
-    for label, edit in (("emptied", lambda m: {"count": 0, "event_ids": [], "by_alert": [], "uncited_by_cap": 0}),
+    for label, edit in (("emptied", lambda m: {"count": 0, "event_ids": [], "by_alert": [],
+                                                "alerts_without_evidence": [], "uncited_by_cap": 0}),
                         ("count only", lambda m: dict(m, count=0))):
         pkg = _build(graph=_graph())
         pkg["missing_events"] = edit(pkg["missing_events"])
@@ -310,6 +333,8 @@ def main():
         ("a complete package says 0 missing; the per-alert cap is counted (S11)",
          test_complete_package_says_zero_and_cap_is_counted),
         ("an edited missing_events field fails verification (S11)", test_edited_missing_events_fails_verification),
+        ("an alert citing no event makes the package incomplete (S11 review F3)",
+         test_alert_citing_nothing_is_incomplete),
         ("built package verifies clean with real Merkle links", test_built_package_verifies_clean),
         ("single-byte alert-content tamper fails, naming the block", test_flip_one_byte_in_alert_content_fails_naming_block),
         ("same inputs twice -> byte-identical package + same package_id",

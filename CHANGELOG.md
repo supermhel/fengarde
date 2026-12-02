@@ -7,22 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed (2026-12-02, roadmap S11: evidence packages name every event, and say when one is missing)
+### Fixed (2026-12-02, roadmap S11: alerts cite real events, and evidence packages say what is missing)
 
 - **Root cause** of the demo package's 20 unresolved event ids for the port-scan alert: a distinct-count rule's
   window stores the counted distinct VALUES (dst ports), and WS-4 cited those values as the alert's `event_ids`
   (`"20"`, `"27"`, ...), so no event could be joined to the alert. The events were stored; the ids were wrong.
-  `services/ws4-detection/engine.py` now records each event's ingest id in a sibling count window
-  (`<window>#ev`) on both the batched (`hit_many`) and the unbatched path, and alerts cite those ids. An event
-  without an ingest id is not cited (nothing is fabricated). `test_design_a_event_ids.py` (which pinned the old
-  values) now asserts real ids; `test_window_pipeline.py` proves both paths cite the same events.
+  A distinct-count alert now cites **one real event per distinct value** (that value's newest event, by ingest
+  id), oldest value first, up to the per-alert cap of 50; `event_ids_omitted` counts the distinct values past the
+  cap. Repeats of an already-cited value are not stored, so they are neither cited nor counted. An event without
+  an ingest id is not cited (nothing is fabricated).
+- **How:** a new keyed window primitive in `services/shared/window.py`, `record_keyed(key, now, window, tag,
+  member)`: one member per tag, bounded like the distinct window (deque: compacted to about 2x the tag count;
+  Redis: a zset tag -> time plus a hash tag -> member, trimmed together by one Lua script, `_RECORD_KEYED_LUA`;
+  `hit_many` op `"keyed"`). WS-4 writes it as `<window>#ev` on both the batched and the unbatched path.
+- **Two earlier versions on this branch, found and fixed before merge:**
+  - The first version (5292eb05) wrote ingest ids into a plain count window through `hit()`. Each distinct event
+    then ticked the deque counter's idle-key sweep twice, so sweeps ran on different (under shuffled arrival:
+    late-stamped) hits. The eval ratchet caught it: **12 regressions** in `delivery/shuffle_arrival` (port scan
+    T1046 in it_intrusion, AD brute force T1110 in flow_suricata_c2_exfil). d1c3eeda moved the write to a
+    sweep-neutral `record()`.
+  - Review of PR #251 (F1/F4): that count window kept every event (a 24 h credential-stuffing burst of 50k
+    logins from one IP: 50,000 entries against 38 distinct values, each late event re-sorting all of them), and
+    it cited the oldest 50, which could all carry one value (60 denies to port 443, then 15 new ports: the alert
+    cited only port-443 events). `record_keyed` replaces it and `record()` is gone; `record_keyed` never ticks
+    the sweep either.
 - `services/ws3-indexer/evidence_package.py`: every package states `missing_events`
-  (`{count, event_ids, by_alert, uncited_by_cap}`): events the chained alerts reference that the package does not
-  hold (aged out by retention, never stored, or not found). `verify_evidence_package()` recomputes it from the
-  chained blocks, so an edited field fails. `fengarde-verify` prints INCOMPLETE with the missing ids;
-  `--require-complete` makes that exit 1. The console's evidence view shows "N events missing" or "Complete"
-  (DE/EN).
-- The committed sample package and the demo's generated fixtures are regenerated; the sample is now complete
+  (`{count, event_ids, by_alert, alerts_without_evidence, uncited_by_cap}`): events the chained alerts reference
+  that the package does not hold (aged out by retention, never stored, or not found), and alerts that cite no
+  event at all (`event_ids` absent, empty or not a list; review F3: those used to read as "complete").
+  `verify_evidence_package()` recomputes the field from the chained blocks, so an edited field fails.
+  `fengarde-verify` prints INCOMPLETE with the missing ids and the bare alerts; `--require-complete` makes either
+  exit 1. Events WS-4 left uncited because of its per-alert cap (`uncited_by_cap`, an upper bound: summed per
+  alert) are reported but do not fail it. The console's evidence view shows the same (DE/EN).
+- Tests: `test_design_a_event_ids.py` (real ids; one event per port with a dominant port; the cap counts distinct
+  values; the evidence window stays bounded), `test_window_pipeline.py` (both paths cite the same events; a
+  revert of the evidence write to `hit()` fails it, checked by mutation), `test_window.py` (deque == Redis fake),
+  `test_window_lua.py` (script dispatch), `test_window_redis_live.py` (real Lua on CI's Redis),
+  `test_evidence_package.py`, `tools/test_verify_evidence.py`.
+- The committed sample package and the demo's generated fixtures are regenerated; the sample is complete
   (36 blocks, the 20 ASA events included).
 
 ### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
