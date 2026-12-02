@@ -1,16 +1,194 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#13173a">
-  <title>FENGARDE console demo</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  
-  <script type="module" crossorigin src="./assets/index-BRVQTnxU.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BQMLVyzQ.css">
+<!-- GEN:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="dm_title">Demo · FENGARDE</title>
+<meta name="description" data-i18n-attr="content:dm_desc" content="Four uncut recordings next to the claims they show, every console view on recorded data, and the architecture lighting up during a replay.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Demo · FENGARDE">
+<meta property="og:description" content="Four uncut recordings next to the claims they show, every console view on recorded data, and the architecture lighting up during a replay.">
+<meta property="og:url" content="https://supermhel.github.io/fengarde/demo/">
+<meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://supermhel.github.io/fengarde/demo/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site/site.css">
+<script>(function(){var t;try{t=localStorage.getItem('fg.site.theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<!-- /GEN:head -->
+<script>
+/* The console used to live at demo/. Old deep links (demo/#/alarms, demo/?scenario=ai-ot) go on to it. */
+(function () {
+  function go() { if (/^#\//.test(location.hash) || /[?&]scenario=/.test(location.search)) location.replace("../console/" + location.search + location.hash); }
+  go(); window.addEventListener("hashchange", go);
+})();
+</script>
 </head>
-<body>
-<div id="root"></div>
+<body data-page="demo">
+<!-- GEN:header -->
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <nav class="nav" data-i18n-attr="aria-label:nav_label" aria-label="Pages">
+      <a href="../evaluators/" data-i18n="nav_eval">Evaluate</a>
+      <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a>
+      <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="../claims/" data-i18n="nav_claims">Claims</a>
+      <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a>
+      <a href="../demo/" data-i18n="nav_demo" aria-current="page">Demo</a>
+      <a href="../rules/" data-i18n="nav_rules">Rules</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
+    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="Switch between light and dark"><svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="Language"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>
+  </div>
+</header>
+<!-- /GEN:header -->
+
+<main id="main">
+  <section class="wrap page-hero">
+    <h1 class="cond" data-i18n="dm_h">Watch it work.</h1>
+    <p class="lede" data-i18n="dm_lede">No sign-up, nothing to install. The recordings are real time against a running stack; the console is the real one on a recorded lab run.</p>
+  </section>
+
+  <section class="block wrap" id="recordings" style="padding-top:56px">
+    <div class="sec-head">
+      <h2 class="big cond" data-i18n="dm_rec_h">Four recordings, no cuts.</h2>
+      <p data-i18n="dm_rec_p">Recorded in a scripted browser against a running stack, in real time. Each one sits next to the claim it shows.</p>
+    </div>
+    <div id="chapters">
+      <div class="vrow" id="ch-attack">
+        <div class="video-frame">
+          <video controls preload="none" playsinline poster="../video/fengarde-console-tour.jpg" data-i18n-attr="aria-label:ch1_t" aria-label="Attack to evidence">
+            <source src="../video/fengarde-console-tour.mp4" type="video/mp4">
+          </video>
+          <div class="vfoot">1:51 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+        </div>
+        <div class="vtext">
+          <h3 class="cond"><span class="n">1</span><span data-i18n="ch1_t">Attack to evidence</span><span class="d">1:51</span></h3>
+          <p data-i18n="ch1_p">A real SSH brute force and a DNS burst go in over UDP 5514 at about 0:30: quiet banner, alarm, incident, and the evidence package built and checked.</p>
+          <span class="tiny" data-i18n="dm_proves">Shows</span>
+          <div class="chips">
+            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a>
+            <a class="claim" data-claim="cap-evidence-package" href="../claims/#cap-evidence-package"><span class="badge s-pass">PASS</span><span class="ct">Evidence package: Merkle hash chain over an incident&#x27;s alerts, events and graph; the route verifies before serving (409 on failure).</span><span class="cid">cap-evidence-package</span></a>
+          </div>
+        </div>
+      </div>
+      <div class="vrow" id="ch-access">
+        <div class="video-frame">
+          <video controls preload="none" playsinline poster="../video/fengarde-chapter-access.jpg" data-i18n-attr="aria-label:ch2_t" aria-label="Sign-in to settings">
+            <source src="../video/fengarde-chapter-access.mp4" type="video/mp4">
+          </video>
+          <div class="vfoot">1:43 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+        </div>
+        <div class="vtext">
+          <h3 class="cond"><span class="n">2</span><span data-i18n="ch2_t">Sign-in to settings</span><span class="d">1:43</span></h3>
+          <p data-i18n="ch2_p">What an analyst can and cannot see, then an admin adds a user, a device and a rule switch, and finds each action in the audit trail.</p>
+          <span class="tiny" data-i18n="dm_proves">Shows</span>
+          <div class="chips">
+            <a class="claim" data-claim="cap-auth" href="../claims/#cap-auth"><span class="badge s-pass">PASS</span><span class="ct">Opt-in auth, RBAC, MFA/TOTP, append-only audit log.</span><span class="cid">cap-auth</span></a>
+            <a class="claim" data-claim="cap-admin-api" href="../claims/#cap-admin-api"><span class="badge s-pass">PASS</span><span class="ct">Admin APIs (/users, /webhooks, rule enable, inventory assets): admin only, CSRF, audited.</span><span class="cid">cap-admin-api</span></a>
+          </div>
+        </div>
+      </div>
+      <div class="vrow" id="ch-triage">
+        <div class="video-frame">
+          <video controls preload="none" playsinline poster="../video/fengarde-chapter-triage.jpg" data-i18n-attr="aria-label:ch3_t" aria-label="Triage and NIS2 in German">
+            <source src="../video/fengarde-chapter-triage.mp4" type="video/mp4">
+          </video>
+          <div class="vfoot">1:23 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+        </div>
+        <div class="vtext">
+          <h3 class="cond"><span class="n">3</span><span data-i18n="ch3_t">Triage and NIS2 in German</span><span class="d">1:23</span></h3>
+          <p data-i18n="ch3_p">Note and verdict on an alarm, the early-warning draft in German, the incident report, the log explorer.</p>
+          <span class="tiny" data-i18n="dm_proves">Shows</span>
+          <div class="chips">
+            <a class="claim" data-claim="cap-reports" href="../claims/#cap-reports"><span class="badge s-pass">PASS</span><span class="ct">Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts.</span><span class="cid">cap-reports</span></a>
+            <a class="claim" data-claim="cap-triage" href="../claims/#cap-triage"><span class="badge s-pass">PASS</span><span class="ct">Triage workflow: status and note per alert; concurrent writes protected.</span><span class="cid">cap-triage</span></a>
+          </div>
+        </div>
+      </div>
+      <div class="vrow" id="ch-onboard">
+        <div class="video-frame">
+          <video controls preload="none" playsinline poster="../video/fengarde-chapter-onboard.jpg" data-i18n-attr="aria-label:ch4_t" aria-label="Connect a device">
+            <source src="../video/fengarde-chapter-onboard.mp4" type="video/mp4">
+          </video>
+          <div class="vfoot">0:50 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+        </div>
+        <div class="vtext">
+          <h3 class="cond"><span class="n">4</span><span data-i18n="ch4_t">Connect a device</span><span class="d">0:50</span></h3>
+          <p data-i18n="ch4_p">Pick rsyslog, copy the config, a real syslog line arrives and the page confirms the first event.</p>
+          <span class="tiny" data-i18n="dm_proves">Shows</span>
+          <div class="chips">
+            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="views">
+    <div class="sec-head">
+      <h2 class="big cond" data-i18n="dm_views_h">Open any view.</h2>
+      <p data-i18n="dm_views_p">Each tile opens that view of the real console on the recorded lab data. The console has 11 views, in German and English, light and dark.</p>
+    </div>
+    <div class="views" id="viewGrid">
+      <a class="view" href="../console/#/overview"><img loading="lazy" src="../img/console-overview.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_overview">Overview</b><span data-i18n="v_overview_p">Quiet when nothing needs a person; the pipeline as a schematic.</span></div></a>
+      <a class="view" href="../console/#/alarms"><img loading="lazy" src="../img/console-alarms.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_alarms">Alarms</b><span data-i18n="v_alarms_p">Rule, MITRE, AI verdict, the events that fired it, triage and reports.</span></div></a>
+      <a class="view" href="../console/#/incidents"><img loading="lazy" src="../img/console-incidents.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_incidents">Incidents</b><span data-i18n="v_incidents_p">A typed graph whose edges say how they are linked, and the hash-chained evidence package.</span></div></a>
+      <a class="view" href="../console/#/events"><img loading="lazy" src="../img/console-events.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_events">Events</b><span data-i18n="v_events_p">Log explorer over the normalized stream.</span></div></a>
+      <a class="view" href="../console/#/coverage"><img loading="lazy" src="../img/console-coverage.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_coverage">Coverage</b><span data-i18n="v_coverage_p">MITRE tactics by what actually fired; rule switch for admins.</span></div></a>
+      <a class="view" href="../console/#/sources"><img loading="lazy" src="../img/console-sources.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_sources">Sources</b><span data-i18n="v_sources_p">How a device gets connected, step by step.</span></div></a>
+      <a class="view" href="../console/#/inventory"><img loading="lazy" src="../img/console-inventory.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_inventory">Inventory</b><span data-i18n="v_inventory_p">Assets by MAC with IP history; add a device.</span></div></a>
+      <a class="view" href="../console/#/operations"><img loading="lazy" src="../img/console-operations.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_operations">Operations</b><span data-i18n="v_operations_p">Per-service counters and health, honest when Prometheus is off.</span></div></a>
+      <a class="view" href="../console/#/audit"><img loading="lazy" src="../img/console-audit.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_audit">Audit</b><span data-i18n="v_audit_p">Every privileged action.</span></div></a>
+      <a class="view" href="../console/#/settings"><img loading="lazy" src="../img/console-settings.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_settings">Settings</b><span data-i18n="v_settings_p">Users and notification channels.</span></div></a>
+      <a class="view" href="../img/login.png"><img loading="lazy" src="../img/login.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_login">Sign-in</b><span data-i18n="v_login_p">The console&#x27;s own shell, the host, reachability and a warning on plain HTTP.</span></div></a>
+      <a class="view" href="../console/"><img loading="lazy" src="../img/console-overview-dark.png" alt="" width="1440" height="900"><div class="cap-txt"><b data-i18n="v_dark">Dark and German</b><span data-i18n="v_dark_p">Theme and language switch everywhere; phone widths hold.</span></div></a>
+    </div>
+  </section>
+
+  <section class="block wrap" id="architecture">
+    <div class="sec-head">
+      <h2 class="big cond" data-i18n="dm_arch_h">Nine services. One bus.</h2>
+      <p data-i18n="dm_arch_p">No service calls another. Each reads topics from the bus and writes topics back, so any stage can be restarted, swapped or scaled alone. Every box opens its directory on GitHub. Press replay and the boxes light as the attack passes through the real console below.</p>
+    </div>
+    <div class="arch-bar">
+      <button class="btn primary" id="replay" type="button"><span class="play" aria-hidden="true"></span><span class="lbl" data-i18n="replay">Replay the attack</span> <kbd>R</kbd></button>
+      <span class="arch-hint" data-i18n="arch_hint">Swipe sideways to see the whole bus.</span>
+    </div>
+    <div class="arch-wrap" id="archWrap"><svg id="archSvg" viewBox="0 0 1120 500" role="img" aria-labelledby="archT archD"></svg></div>
+    <p class="arch-note" data-i18n-html="arch_note_html">The bus is Redis Streams (in-memory in tests). Delivery is at-least-once and every id is deterministic, so a redelivery never duplicates an alarm. The console talks HTTP to WS-3 and WS-6 through one same-origin proxy and has no bus access. Topic contract: <code>contracts/bus-topics.md</code>.</p>
+    <div class="sr-only" id="live" aria-live="polite"></div>
+    <div class="terminal short lit-surface" id="console">
+      <div class="terminal-bar">
+        <span class="tiny" data-i18n="term_title">The real console</span>
+        <span class="sub" id="termSub" data-i18n="term_sub_lab">recorded lab data · changes are not saved</span>
+        <a class="ext" href="../console/" target="_blank" rel="noopener" data-i18n="term_open">Open full screen</a>
+      </div>
+      <iframe id="frame" title="FENGARDE console, demo build on recorded lab data and one generated scenario" data-i18n-attr="title:term_frame" data-src="../console/" loading="lazy" referrerpolicy="no-referrer"></iframe>
+    </div>
+  </section>
+</main>
+
+<!-- GEN:footer -->
+<footer class="foot">
+  <div class="wrap">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <div class="foot-row">
+      <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+    </div>
+  </div>
+</footer>
+<!-- /GEN:footer -->
+<script src="../site/data.js"></script>
+<script src="../site/site.js"></script>
 </body>
 </html>

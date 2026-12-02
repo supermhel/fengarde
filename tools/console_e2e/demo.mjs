@@ -1,9 +1,9 @@
-// Checks the static demo build (docs/demo) from a local static server, no backend needed.
+// Checks the static demo build (docs/console) from a local static server, no backend needed.
 //   python -m http.server 8099 --directory docs      (in another shell)
 //   node demo.mjs [shotDir]
 import { launch, sleep } from "./lib.mjs";
 
-const URL = process.env.FENGARDE_DEMO_URL || "http://127.0.0.1:8099/demo/";
+const URL = process.env.FENGARDE_DEMO_URL || "http://127.0.0.1:8099/console/";
 const shotDir = process.argv[2] || "";
 const res = [];
 const ok = (n, c, x = "") => { res.push(c); console.log(`${c ? "[ok]  " : "[FAIL]"} ${n}${!c && x ? "  " + x : ""}`); };

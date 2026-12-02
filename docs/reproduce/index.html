@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- GEN:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="rp_title">Reproduce · FENGARDE</title>
+<meta name="description" data-i18n-attr="content:rp_desc" content="The commands behind every status on the FENGARDE site, most of them needing only Python.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Reproduce · FENGARDE">
+<meta property="og:description" content="The commands behind every status on the FENGARDE site, most of them needing only Python.">
+<meta property="og:url" content="https://supermhel.github.io/fengarde/reproduce/">
+<meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://supermhel.github.io/fengarde/reproduce/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site/site.css">
+<script>(function(){var t;try{t=localStorage.getItem('fg.site.theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<!-- /GEN:head -->
+</head>
+<body data-page="reproduce">
+<!-- GEN:header -->
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <nav class="nav" data-i18n-attr="aria-label:nav_label" aria-label="Pages">
+      <a href="../evaluators/" data-i18n="nav_eval">Evaluate</a>
+      <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a>
+      <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="../claims/" data-i18n="nav_claims">Claims</a>
+      <a href="../reproduce/" data-i18n="nav_repro" aria-current="page">Reproduce</a>
+      <a href="../demo/" data-i18n="nav_demo">Demo</a>
+      <a href="../rules/" data-i18n="nav_rules">Rules</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
+    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="Switch between light and dark"><svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="Language"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>
+  </div>
+</header>
+<!-- /GEN:header -->
+
+<main id="main">
+  <section class="wrap page-hero">
+    <h1 class="cond" data-i18n="rp_h">Re-run it yourself.</h1>
+    <p class="lede" data-i18n="rp_lede">Every status on this site points at a command. These need nothing but Python and a clone, except the last one.</p>
+  </section>
+
+  <section class="wrap" style="padding-top:40px">
+    <ol class="steps">
+      <li class="step" id="one-minute">
+        <div><h3 class="cond"><span data-i18n="rp_s1_t">The one-minute path</span></h3><p data-i18n="rp_s1_p">Raw lines to an incident, a checked evidence package and NIS2 drafts, on synthetic input with the stub AI.</p>
+          <div class="chips"><a class="claim" data-claim="try-one-minute" href="../claims/#try-one-minute"><span class="badge s-pass">PASS</span><span class="ct"><code>pip install -e .</code> (in a venv) then <code>fengarde-demo</code>: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker.</span><span class="cid">try-one-minute</span></a></div></div>
+<pre class="cmd"><span class="p">$</span> python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+<span class="p">$</span> pip install -e . &amp;&amp; fengarde-demo</pre>
+      </li>
+      <li class="step" id="gate">
+        <div><h3 class="cond"><span data-i18n="rp_s2_t">The full gate</span></h3><p data-i18n="rp_s2_p">The contract validator and every workstream&#x27;s tests, zero-infra. The same script CI runs on every pull request.</p></div>
+<pre class="cmd"><span class="p">$</span> make test          <span class="c"># = ./run_all_tests.sh</span></pre>
+      </li>
+      <li class="step" id="e2e">
+        <div><h3 class="cond"><span data-i18n="rp_s3_t">The acceptance test</span></h3><p data-i18n="rp_s3_p">An SSH brute-force burst becomes a real alert, and replaying it does not duplicate the alert.</p>
+          <div class="chips"><a class="claim" data-claim="try-make-e2e" href="../claims/#try-make-e2e"><span class="badge s-pass">PASS</span><span class="ct"><code>make e2e</code>: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch.</span><span class="cid">try-make-e2e</span></a></div></div>
+<pre class="cmd"><span class="p">$</span> make e2e</pre>
+      </li>
+      <li class="step" id="site">
+        <div><h3 class="cond"><span data-i18n="rp_s4_t">This site&#x27;s own numbers</span></h3><p data-i18n="rp_s4_p">The claim register, the counts on README and site against contracts/rules and the parser registry, and the site&#x27;s generated pages.</p></div>
+<pre class="cmd"><span class="p">$</span> python tools/claims.py --check
+<span class="p">$</span> python tools/check_counts.py
+<span class="p">$</span> python tools/build_site.py --check</pre>
+      </li>
+      <li class="step" id="live">
+        <div><h3 class="cond"><span data-i18n="rp_s5_t">The live stack</span></h3><p data-i18n="rp_s5_p">Docker, Redis Streams and OpenSearch. A real SSH brute force reaches the console.</p>
+          <div class="chips"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div></div>
+<pre class="cmd"><span class="p">$</span> make preflight &amp;&amp; make demo</pre>
+      </li>
+    </ol>
+  </section>
+
+  <section class="block wrap">
+    <div class="split">
+      <div>
+        <h2 class="big cond" data-i18n="rp_coming_h">Being written</h2>
+        <p class="lede" style="margin:18px 0 22px" data-i18n="rp_coming_p">Open pull requests, not merged yet. Until they land, the commands above and the files below are what exists.</p>
+        <ul class="coming-list" id="coming">
+          <li><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c1_html"><b>REPRODUCE.md</b>: each check you can run yourself, what a pass shows and what it does not. Open as <a href="https://github.com/supermhel/fengarde/pull/230">PR #230</a>.</span></li>
+          <li><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c2_html"><b>TESTING.md</b> and issue forms: how to run FENGARDE on your own machine and report back. Open as <a href="https://github.com/supermhel/fengarde/pull/229">PR #229</a>.</span></li>
+          <li><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c3_html"><b>fengarde-verify</b>: checks an exported evidence package offline (hash chain consistent, nothing more). Open as <a href="https://github.com/supermhel/fengarde/pull/228">PR #228</a>.</span></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="big cond" data-i18n="rp_exists_h">Read now</h2>
+        <ul class="linklist" style="margin-top:22px">
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md" data-i18n="rp_e1">CLAIMS.md, the rendered register</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/README.md#try-it" data-i18n="rp_e2">README, Try it</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/SSOT.md" data-i18n="rp_e3">SSOT.md, proven versus claimed</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/console-demo.md" data-i18n="rp_e4">How the console demo is built</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/tools/fengarde_demo.py">tools/fengarde_demo.py</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/run_all_tests.sh">run_all_tests.sh</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- GEN:footer -->
+<footer class="foot">
+  <div class="wrap">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <div class="foot-row">
+      <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+    </div>
+  </div>
+</footer>
+<!-- /GEN:footer -->
+<script src="../site/data.js"></script>
+<script src="../site/site.js"></script>
+</body>
+</html>

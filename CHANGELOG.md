@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-02, project site redesign, roadmap P1)
+
+- The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
+- `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. REPRODUCE.md, TESTING.md and the verifier CLI (R3-R6) are marked "coming" on `/reproduce` until they exist.
+- The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light/dark and phone width.
+
 ### Added (2026-12-01, ADR-012 order controls and hop rule on causal links, roadmap B3)
 
 - `eval/twin/link_order_controls.py`: the ADR-012 s.3 order controls `mirror`, `swap` and `shift_1h` on the causal links, run in the asserted AND the observed pass (alert times rewritten before the real ws8, keys untouched), pooled in `report.causal_links_pooled`, blocking in the `scenario_matrix` self-check, ratcheted (`causal/(observed/)order/...`, `controls/{mirror,swap,shift_1h}_ok`) and on `eval/SCORECARD.md`. Test `eval/twin/test_link_order_controls.py` (a ws8 ignoring time breaks mirror and swap, a frozen ws8 clock breaks shift_1h); the real-storyline mutants are in `eval/twin/test_causal_gate_wiring.py` (f).
