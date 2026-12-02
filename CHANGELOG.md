@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
+
+- `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
+- `incident-graphs*` and `entities*` stay exempt on purpose: they are flat indices with one canonical document per id, updated in place, and ISM can only delete a whole index by age, so a 365-day policy would delete live graphs and entities a year after the index was created. They need date-bucketing by `first_seen` first (roadmap S7b).
+
+### Fixed (2026-12-02, docs/sizing.md retention note)
+
+- `docs/sizing.md` listed `assets*` as an index WS-3 writes without a policy. WS-3 never writes `assets` (WS-6 keeps the inventory in SQLite; the `assets` template is unused). The section now lists only the two real unbounded indices, with the reason, and names the new test. The 2026-11-06 SSOT row carries the same correction.
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
