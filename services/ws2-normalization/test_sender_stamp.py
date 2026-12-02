@@ -70,6 +70,25 @@ def main():
     ev, _ = ws2.normalize_one(raw)
     check(ev is not None and "sender" not in ev["siem"], "body-supplied sender fields are ignored")
 
+    # ADR-012 S2: meta.sender_auth (ws1's authenticated-channel marker) -> siem.sender.auth, from meta ONLY
+    ev = run({"received_at": 1700000000, "ingest_id": "a1", "shipper_ip": "172.21.0.1",
+              "sender_auth": {"method": "token", "id": "host-a"}})
+    check(ev["siem"].get("sender") == {"ip": "172.21.0.1", "auth": {"method": "token", "id": "host-a"}},
+          f"S2: sender_auth copied from meta, got {ev['siem'].get('sender')}")
+    check(not ws2.validate(ev), f"S2: event with siem.sender.auth validates: {ws2.validate(ev)}")
+    ev = run({"received_at": 1700000000, "ingest_id": "a2", "sender_auth": {"method": "token", "id": "host-a"}})
+    check(ev["siem"].get("sender") == {"auth": {"method": "token", "id": "host-a"}}, "S2: auth without an ip")
+    for bad in (None, "token:host-a", {"method": "token"}, {"id": "host-a"}, {"method": "token", "id": ""},
+                {"method": 1, "id": "host-a"}, {"method": "token", "id": "x" * 129}):
+        ev = run({"received_at": 1700000000, "ingest_id": "a3", "shipper_ip": "10.0.0.1", "sender_auth": bad})
+        check(ev["siem"].get("sender") == {"ip": "10.0.0.1"}, f"S2: unusable sender_auth {bad!r} is not copied")
+    raw = {"source_type": "linux_ssh", "raw": LINE, "sender_auth": {"method": "token", "id": "forged"},
+           "siem": {"sender": {"auth": {"method": "token", "id": "forged"}}},
+           "meta": {"received_at": 1700000000, "ingest_id": "a4", "shipper_ip": "10.0.0.1"}}
+    ev, _ = ws2.normalize_one(raw)
+    check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
+          "S2: a body-supplied sender_auth / siem.sender.auth is ignored")
+
     # Contract A: the ADR-012 additive optional fields validate; wrong types do not;
     # an event without them (every old fixture) still validates.
     base, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE,

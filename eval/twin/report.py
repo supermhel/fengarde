@@ -109,7 +109,8 @@ fabricated one:
                                        (``grade_causal_links`` / ``causal_links_pooled``
                                        here). SYNTHETIC, builder-authored telemetry.
                                        W3c: the same grade runs at scope trust ``observed``
-                                       (``FENGARDE_WS1_DIRECT=1``) with ``key_forge`` and the
+                                       (S2: every shipper authenticated by its own ingest
+                                       token, ``siem.sender.auth``) with ``key_forge`` and the
                                        scope negatives (``scope_negative_controls``).
   * incident_reconstruction_time_ms = NOW REAL (WP-3.5-A, 2026-09-03): the
                                        assembly wall-clock (median of N
@@ -1529,21 +1530,47 @@ def _baseline_delta(metrics: dict, path: Path = BASELINE_PATH) -> Optional[dict]
 CAUSAL_SHUFFLE_SEED = 7
 CAUSAL_SHUFFLE_SWEEP = tuple(range(20))
 
-#: The two scope trusts the gate is run at (ADR-012 s.1 "Scope trust"). ``asserted`` = ws4 as shipped by default
-#: (``FENGARDE_WS1_DIRECT`` unset: the sender is NOT in the key hash, the scope is whatever the record says).
-#: ``observed`` = the operator declared ws1 directly reachable (``FENGARDE_WS1_DIRECT=1``) AND the event carries
-#: ``siem.sender.ip``: the sender goes into the hash and the key is ``observed``. In this harness ``observed``
-#: therefore means "the pipeline was configured with ws1 directly reachable", NOT that any real deployment has
-#: been shown to be.
+#: The two scope trusts the gate is run at (ADR-012 s.1 "Scope trust", as amended by S2 2026-12-02). ``asserted``
+#: = the twin's records as the builders write them: they carry ``siem.sender.ip`` (one shipper ip per host) but no
+#: authenticated-channel marker, so the sender is NOT in the key hash. ``observed`` = the SAME records, each shipper
+#: authenticated by its OWN per-sender ingest token: ``siem.sender.auth = {"method": "token", "id": ...}`` with one
+#: id per shipper ip (``_with_sender_auth``), which is what ws1 writes for such a request. In this harness
+#: ``observed`` therefore means "every shipper was given its own ingest token", NOT that any real deployment has.
 CAUSAL_SCOPES = ("asserted", "observed")
-#: One shipper ip for every host: the proxy / NAT topology ws4's ``FENGARDE_WS1_DIRECT`` documents as NOT observed.
+#: One shipper ip for every host: the gateway / proxy / NAT topology (B8 measured it on Docker Desktop: every outside
+#: sender reaches ws1 as the gateway). A shared address is never an identity (S2).
 PROXY_SHIPPER_IP = "198.51.100.1"
+#: The id prefix of the per-sender token identity the observed pass gives each twin shipper.
+TWIN_SENDER_PREFIX = "twin-sender:"
 _WS1_DIRECT_ENV = "FENGARDE_WS1_DIRECT"
 
 
+def _sender_auth_for(ip: str) -> dict:
+    return {"method": "token", "id": TWIN_SENDER_PREFIX + ip}
+
+
+def _with_sender_auth(parsed: list, on: bool, ip_map: Optional[dict] = None) -> list:
+    """Copies of the chain events with ``siem.sender.auth`` set (``on``: one per-sender token identity per shipper
+    ip, as ws1 stamps it for a request that presented that sender's token) or removed (``not on``). ``ip_map``
+    (event index -> original shipper ip) lets a gateway run keep one identity per ORIGINAL host while every event
+    carries the shared gateway ip. Events without ``siem.sender.ip`` stay unauthenticated (fail closed)."""
+    out = []
+    for n, e in enumerate(parsed):
+        e2 = copy.copy(e)
+        e2.event = copy.deepcopy(e.event or {})
+        sender = (e2.event.get("siem") or {}).get("sender")
+        if isinstance(sender, dict):
+            sender.pop("auth", None)
+            ip = (ip_map or {}).get(n, sender.get("ip"))
+            if on and isinstance(ip, str) and ip.strip():
+                sender["auth"] = _sender_auth_for(ip.strip())
+        out.append(e2)
+    return out
+
+
 class _ws1_direct:
-    """Context manager: set (``on``) or clear (``not on``) ``FENGARDE_WS1_DIRECT`` and restore the old value.
-    ws4 reads the variable on every call (``causal_alert.ws1_direct``), so no module reload is needed."""
+    """Context manager: set (``on``) or clear (``not on``) the RETIRED ``FENGARDE_WS1_DIRECT`` and restore the old
+    value. Since S2 ws4 ignores it; the scope negatives run with it SET to show it upgrades nothing."""
 
     def __init__(self, on: bool):
         self.on = on
@@ -1596,18 +1623,16 @@ def _trust_census(alerts: list, links: list) -> dict:
 def _forge_specs(items_all: list) -> dict:
     """``{event handle: [key spec]}`` for ``key_controls.key_forge``: the raw key material (namespace, role, scope,
     value, sender) of each alert's TRIGGER event, taken from ws4's own candidate extraction
-    (``causal_alert._candidates``) and the event's ``siem.sender.ip`` under the CURRENT ``FENGARDE_WS1_DIRECT``
-    setting, so a spec reproduces the genuine alert's hash exactly. Only events that carry at least one key."""
+    (``causal_alert._candidates``) and ws4's own ``sender_binding`` (S2: only an authenticated-channel identity is a
+    sender), so a spec reproduces the genuine alert's hash exactly. Only events that carry at least one key."""
     import importlib  # noqa: PLC0415
     import key_controls  # noqa: PLC0415
     ca = importlib.import_module("causal_alert")  # ws4's module, already on sys.path once ws4 `main` is loaded
     out: dict = {}
     for it in items_all:
         ev = it.get("event") or {}
-        sender = ((ev.get("siem") or {}).get("sender") or {}).get("ip")
-        bound = ca.ws1_direct() and isinstance(sender, str) and bool(sender.strip())
-        specs = [{"ns": ns, "role": role, "scope": scope.strip(), "value": raw,
-                  "sender": sender.strip() if bound and isinstance(sender, str) else "",
+        sender, bound = ca.sender_binding(ev)
+        specs = [{"ns": ns, "role": role, "scope": scope.strip(), "value": raw, "sender": sender,
                   "trust": "declared" if ns == "agent" else ("observed" if bound else "asserted")}
                  for ns, role, raw, scope in ca._candidates(ev) if isinstance(scope, str) and scope.strip()]
         tenant = (ev.get("siem") or {}).get("tenant") or "default"
@@ -1616,14 +1641,16 @@ def _forge_specs(items_all: list) -> dict:
     return out
 
 
-def _event_level_forge(items_all: list, forged_sender: str = "203.0.113.250", limit: int = 3) -> dict:
+def _event_level_forge(items_all: list, forged_sender: str = "twin-forger", limit: int = 3) -> dict:
     """key_forge at EVENT level, through the REAL ws4 key builder (never the eval's own hash).
 
-    For up to ``limit`` keyed trigger events: deep-copy the genuine parsed event, set ``siem.sender.ip`` and let
-    ws4's ``build_causal_keys`` (the function ``make_alert`` calls, looked up on the ws4 module at call time) build
-    the keys under ``FENGARDE_WS1_DIRECT=1``. Two runs:
+    For up to ``limit`` keyed trigger events: deep-copy the genuine parsed event and let ws4's
+    ``build_causal_keys`` (the function ``make_alert`` calls, looked up on the ws4 module at call time) build the
+    keys. Two runs:
 
-    * ``forged``  a DIFFERENT sender replays the genuine scope and values. The keys must differ from the genuine
+    * ``forged``  a DIFFERENT authenticated sender (its own per-sender token, ``siem.sender.auth.id`` =
+                  ``forged_sender``) replays the genuine scope and values FROM THE SAME ADDRESS (``siem.sender.ip``
+                  untouched: behind a gateway every sender shares it). The keys must differ from the genuine
                   ones and ws8 must emit no link between a forged and a genuine event.
     * ``replay``  the SAME sender replays them (positive control). The keys must equal the genuine ones exactly and
                   the link must form, so a green ``forged`` run cannot come from a forger that never matched anything.
@@ -1644,9 +1671,8 @@ def _event_level_forge(items_all: list, forged_sender: str = "203.0.113.250", li
             siem = ev.setdefault("siem", {})
             sender_d = siem.setdefault("sender", {})
             if mode == "forged":
-                sender_d["ip"] = forged_sender
-            with _ws1_direct(True):
-                keys = build(ev)
+                sender_d["auth"] = {"method": "token", "id": forged_sender}
+            keys = build(ev)
             a = copy.deepcopy(it["alert"])
             a["alert_id"], a["event_ids"], a["time"] = f"{mode}-{n}", [f"{mode}-ev-{n}"], t0 + n
             a["causal_keys"] = keys
@@ -1676,10 +1702,10 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
     ``causal_links.grade_storyline`` and the controls re-run on the SAME alerts. DECOY alerts go through ws8 like
     everything else (a real SOC feed is not pre-filtered) and a link that joins one is a false link.
 
-    ``scope`` picks the ws4 configuration the alerts are built under: ``asserted`` (default, unchanged W3b
-    behaviour) or ``observed`` (``FENGARDE_WS1_DIRECT=1``). ``trust_census`` reports the scope trust the keys on
-    the alerts and the links ws8 emitted REALLY carry, so a pass is never labelled ``observed`` because an env var
-    was set.
+    ``scope`` picks the sender identity the alerts are built with: ``asserted`` (default, unchanged W3b behaviour:
+    no authenticated-channel marker) or ``observed`` (S2: each shipper authenticated by its own ingest token,
+    ``_with_sender_auth``). ``trust_census`` reports the scope trust the keys on the alerts and the links ws8
+    emitted REALLY carry, so a pass is never labelled ``observed`` because the harness asked for it.
 
     A storyline whose oracle declares no ``causal_links`` is ``no_keys``: it is excluded from the link
     denominators (never scored as a miss) and its alert coverage is still reported, so a high pooled link score
@@ -1692,10 +1718,9 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
 
     if scope not in CAUSAL_SCOPES:
         raise ValueError(f"scope must be one of {CAUSAL_SCOPES}, got {scope!r}")
-    parsed = [e for e in result.events if e.parsed]
-    with _ws1_direct(scope == "observed"):
-        all_items = _build_chain_alerts(parsed)
-        forge_specs = _forge_specs(all_items) if scope == "observed" else {}
+    parsed = _with_sender_auth([e for e in result.events if e.parsed], scope == "observed")
+    all_items = _build_chain_alerts(parsed)
+    forge_specs = _forge_specs(all_items) if scope == "observed" else {}
     attack_steps = set(oracle.get("expected_sequence") or [])
     items = [i for i in all_items if i["step"] in attack_steps] if attack_steps else all_items
     truth = list(oracle.get("causal_links") or [])
@@ -1753,21 +1778,27 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
 
 def scope_negative_controls(name: str, result: "scenario.ChainResult", oracle: dict,
                             proxy_result: "scenario.ChainResult") -> dict:
-    """The three ADR-012 scope negatives for ONE keyed storyline, measured on the real pipeline (W3c).
+    """The ADR-012 scope negatives for ONE keyed storyline, measured on the real pipeline (W3c, reworked by S2).
 
-    ``flag_unset``        ``FENGARDE_WS1_DIRECT`` unset: every key and every emitted link stays ``asserted``.
-    ``no_sender``         the flag is SET but the events carry no ``siem.sender``: ws4 must not upgrade them; every
-                          key and every link stays ``asserted`` (and the links still form, at the lower trust).
-    ``proxy_flag_unset``  proxy-like: every host ships through ONE shipper ip (``proxy_result``, same events with
-                          ``meta.shipper_ip`` rewritten) and the operator leaves the flag unset, as ws4 documents
-                          for a proxy/NAT: nothing may read ``observed``.
-    ``proxy_flag_set``    the same proxy topology with the flag set WRONGLY (operator error). NOT a pass
-                          criterion: it is recorded so the limit is on the card. The keys DO read ``observed``
-                          although one proxy ip vouches for no host; ws4 trusts the operator's declaration.
+    Every run has the RETIRED ``FENGARDE_WS1_DIRECT`` SET, so none of them can pass because the flag is off.
+
+    ``no_auth``                the twin's records as built (``siem.sender.ip`` per host, no authenticated-channel
+                               marker): every key and every emitted link stays ``asserted``.
+    ``no_sender``              the events carry no ``siem.sender`` at all: nothing reads ``observed`` (a Sysmon run
+                               keeps its host-scoped keys at ``asserted``; a sensor run fails closed, no flow key).
+    ``gateway_shared_ip``      every host ships through ONE address (``proxy_result``: same events with
+                               ``meta.shipper_ip`` rewritten, the B8 Docker Desktop gateway topology) with the shared
+                               token: only ``asserted``, and a forger reaching ws1 through the same address joins
+                               genuine events at ``asserted`` only (a shared address is never an identity).
+    ``gateway_authenticated``  the same gateway topology, each ORIGINAL host with its own per-sender token: every
+                               key and link ``observed``, the links still form, and a forger through the same
+                               gateway with its own token joins NO genuine event. This is what S2 buys: identity
+                               survives the gateway because it comes from the credential, not the address.
     """
     import key_controls  # noqa: PLC0415
 
-    def census_for(res, flag: bool, strip_sender: bool = False, forge_via: Optional[str] = None) -> dict:
+    def census_for(res, auth: bool = False, strip_sender: bool = False, forge_via: Optional[str] = None,
+                   ip_map: Optional[dict] = None) -> dict:
         parsed = [e for e in res.events if e.parsed]
         if strip_sender:
             stripped = []
@@ -1777,7 +1808,10 @@ def scope_negative_controls(name: str, result: "scenario.ChainResult", oracle: d
                 (e2.event.get("siem") or {}).pop("sender", None)
                 stripped.append(e2)
             parsed = stripped
-        with _ws1_direct(flag):
+        if ip_map is not None and len(ip_map) != len(parsed):
+            raise ValueError(f"{name}: gateway run has {len(parsed)} parsed events, the original {len(ip_map)}")
+        parsed = _with_sender_auth(parsed, auth, ip_map=ip_map)
+        with _ws1_direct(True):
             items = _build_chain_alerts(parsed)
             specs = _forge_specs(items) if forge_via is not None else {}
         alerts = [i["alert"] for i in items]
@@ -1786,8 +1820,9 @@ def scope_negative_controls(name: str, result: "scenario.ChainResult", oracle: d
         c["n_links"] = len(links)
         c["n_keys"] = sum(c["keys"].values())
         if forge_via is not None:
-            # a forger that reaches ws1 THROUGH the shared proxy: flag set -> its sender is the proxy address; flag
-            # unset -> ws4 ignores the sender for everyone, so the forger carries the same empty sender as the genuine host
+            # a forger that reaches ws1 THROUGH the shared gateway address: unauthenticated -> ws4 binds no sender for
+            # anyone, so the forger hashes like the genuine host (asserted); authenticated -> the forger's own token
+            # identity is in its hash and it can join no genuine event
             f_alerts, f_info = key_controls.key_forge(alerts, specs, forged_sender=forge_via)
             forged = {str(h) for h in f_info["forged_handles"]}
             cross = [lk for lk in key_controls.run_correlation(f_alerts)
@@ -1795,30 +1830,36 @@ def scope_negative_controls(name: str, result: "scenario.ChainResult", oracle: d
             t: dict = {}
             for lk in cross:
                 t[str(lk.get("trust"))] = t.get(str(lk.get("trust")), 0) + 1
-            c["forge_via_proxy"] = {"applied": bool(f_info["applied"]), "forged_vs_genuine_links": len(cross),
-                                    "trust": dict(sorted(t.items()))}
+            c["forge_via_gateway"] = {"applied": bool(f_info["applied"]), "forged_vs_genuine_links": len(cross),
+                                      "trust": dict(sorted(t.items()))}
         return c
 
-    def only_asserted(c: dict) -> bool:
-        return (c["n_keys"] > 0 and set(c["keys"]) == {"asserted"}
-                and c["n_links"] > 0 and set(c["links"]) == {"asserted"})
+    def only(c: dict, trust: str) -> bool:
+        return (c["n_keys"] > 0 and set(c["keys"]) == {trust}
+                and c["n_links"] > 0 and set(c["links"]) == {trust})
 
     def never_observed(c: dict) -> bool:
         return "observed" not in c["keys"] and "observed" not in c["links"]
 
-    # ws4 fails CLOSED on a sender-less flow event (no flow scope qualifier), so a sensor storyline without
-    # ``siem.sender`` carries no key at all; a Sysmon storyline keeps its host-scoped keys at ``asserted``. Either
-    # way nothing may read ``observed``.
-    out: dict = {"flag_unset": census_for(result, False), "no_sender": census_for(result, True, strip_sender=True),
-           "proxy_flag_unset": census_for(proxy_result, False, forge_via=""),
-           "proxy_flag_set": census_for(proxy_result, True, forge_via=PROXY_SHIPPER_IP)}
-    out["flag_unset"]["ok"] = only_asserted(out["flag_unset"])
+    # one identity per ORIGINAL host for the authenticated gateway run (the proxy run's events carry the gateway ip)
+    orig_parsed = [e for e in result.events if e.parsed]
+    ip_map = {n: ((e.event or {}).get("siem") or {}).get("sender", {}).get("ip") for n, e in enumerate(orig_parsed)}
+    out: dict = {
+        "no_auth": census_for(result),
+        "no_sender": census_for(result, strip_sender=True),
+        "gateway_shared_ip": census_for(proxy_result, forge_via=""),
+        "gateway_authenticated": census_for(proxy_result, auth=True, ip_map=ip_map,
+                                            forge_via='["token","twin-forger"]'),
+    }
+    out["no_auth"]["ok"] = only(out["no_auth"], "asserted")
     out["no_sender"]["ok"] = never_observed(out["no_sender"])
-    out["proxy_flag_unset"]["ok"] = (only_asserted(out["proxy_flag_unset"])
-                                     and set(out["proxy_flag_unset"]["forge_via_proxy"]["trust"]) <= {"asserted"})
-    out["proxy_flag_set"]["ok"] = None  # informational (operator error), never a pass criterion
+    gs = out["gateway_shared_ip"]
+    gs["ok"] = only(gs, "asserted") and set(gs["forge_via_gateway"]["trust"]) <= {"asserted"}
+    ga = out["gateway_authenticated"]
+    ga["ok"] = (only(ga, "observed") and ga["forge_via_gateway"]["applied"]
+                and ga["forge_via_gateway"]["forged_vs_genuine_links"] == 0)
     out["storyline"] = name
-    out["ok"] = all(out[k]["ok"] for k in ("flag_unset", "no_sender", "proxy_flag_unset"))
+    out["ok"] = all(out[k]["ok"] for k in ("no_auth", "no_sender", "gateway_shared_ip", "gateway_authenticated"))
     return out
 
 

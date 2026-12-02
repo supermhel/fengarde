@@ -1,0 +1,264 @@
+"""ADR-012 amendment S2: scope trust ``observed`` only for a sender identified by an AUTHENTICATED CHANNEL.
+
+Zero-infra (memory bus, ephemeral loopback port). Standalone, ``[OK]`` / ``[FAIL]`` lines, exit 0 only when every
+check passes. Run:
+
+    python tools/test_sender_trust_s2.py
+
+Every input goes through the REAL code: the ws1 HTTP listener (a real socket on 127.0.0.1) and the ws1 syslog
+dispatcher stamp ``raw.events``; the real WS-2 ``normalize_one`` turns them into OCSF events; the real WS-4
+``causal_alert.build_causal_keys`` builds the keys. ``FENGARDE_WS1_DIRECT=1`` is SET for the whole run, so a pass
+cannot come from the retired flag being off.
+
+  (a) SPOOFED UDP     a syslog datagram whose source address is forged (B8 measured 10.66.6.6 accepted as the peer
+                      inside the Docker network) never yields an observed key: not on the real generic_syslog path,
+                      and not even when that datagram's ws1 meta is attached to a key-carrying Sysmon record whose
+                      body claims ``sender_auth`` / ``siem.sender.auth``.
+  (b) GATEWAY HTTP    two hosts posting through one gateway (ws1 stamps ``shipper_ip = 172.21.0.1``, the Docker
+                      Desktop gateway B8 measured, via the real trusted-proxy path) with the SHARED ingest token get
+                      ``asserted`` keys, and the second host's forged Computer collides with the first host's keys
+                      (that is exactly why it must not be called observed).
+  (c) AUTHENTICATED   the same two hosts through the same gateway, each with its OWN per-sender token: ``observed``
+                      keys, and the forger (host-b's token, host-a's Computer and GUIDs) shares no key with host-a.
+  (d) MUTATION        each claim above is re-run against ws4 mutants: the pre-S2 rule (WS1_DIRECT + peer ip), a rule
+                      that accepts any ``siem.sender`` as an identity, a rule that accepts any auth method, and a rule
+                      that labels authenticated keys observed but hashes without the sender. Every mutant must make
+                      at least one claim fail, so this test cannot pass with the rule removed.
+"""
+from __future__ import annotations
+
+import http.client
+import importlib
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES = ROOT / "services"
+sys.path.insert(0, str(SERVICES))
+os.environ["BUS_BACKEND"] = "memory"
+os.environ["FENGARDE_WS1_DIRECT"] = "1"   # the retired flag is ON for every claim (it must change nothing)
+
+from shared.bus import Bus  # noqa: E402
+
+
+def _import(ws_dir: str, mod: str):
+    p = str(SERVICES / ws_dir)
+    if p in sys.path:
+        sys.path.remove(p)
+    sys.path.insert(0, p)
+    for m in ("main", "parsers", "collectors"):
+        sys.modules.pop(m, None)
+    return importlib.import_module(mod)
+
+
+http_mod = _import("ws1-collectors", "collectors.http_json_collector")
+dispatch_mod = _import("ws1-collectors", "collectors.syslog_dispatch")
+ws2 = _import("ws2-normalization", "main")
+ca = _import("ws4-detection", "causal_alert")
+
+FAILS: list = []
+SHARED = "shared-ingest-token-000"
+TOKENS = {"host-a": "per-sender-token-host-a-0001", "host-b": "per-sender-token-host-b-0002"}
+GATEWAY = "172.21.0.1"
+FORGED_UDP_SRC = "10.66.6.6"
+GUID_SELF = "11111111-2222-3333-4444-555555555555"
+GUID_PARENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def _check(name: str, ok: bool, detail: str = "") -> None:
+    print(f"[{'OK' if ok else 'FAIL'}] {name}" + (f" -- {detail}" if detail and not ok else ""))
+    if not ok:
+        FAILS.append(name)
+
+
+def sysmon(computer: str, **extra) -> dict:
+    rec = {"EventID": 1, "TimeCreated": 1750000000000, "Computer": computer,
+           "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd /c whoami", "ProcessId": "1234",
+           "ProcessGuid": "{" + GUID_SELF + "}", "ParentProcessGuid": "{" + GUID_PARENT + "}",
+           "ParentImage": "C:\\Windows\\explorer.exe", "ParentProcessId": "800", "User": "CORP\\jdoe"}
+    rec.update(extra)
+    return rec
+
+
+def post(port: int, token: str, record: dict) -> int:
+    """POST one Sysmon record through the gateway: the listener trusts 127.0.0.1 as a proxy, so the client
+    address ws1 stamps into meta.shipper_ip is the X-Forwarded-For hop, the Docker Desktop gateway."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("POST", "/v1/ingest?source_type=sysmon", body=json.dumps(record).encode(),
+                     headers={"Authorization": f"Bearer {token}", "X-Forwarded-For": GATEWAY})
+        r = conn.getresponse()
+        r.read()
+        return r.status
+    finally:
+        conn.close()
+
+
+def normalized(raw_payload: dict) -> dict:
+    ev, errors = ws2.normalize_one(raw_payload)
+    if ev is None or errors:
+        raise AssertionError(f"ws2 did not normalize {raw_payload.get('source_type')}: {errors}")
+    return ev
+
+
+def collect_inputs() -> dict:
+    """Run the real ws1 edges once; returns the normalized events every claim is graded on."""
+    out: dict = {}
+    # (a) spoofed UDP: the syslog dispatcher both listeners share, with the forged source as the peer
+    bus = Bus()
+    d = dispatch_mod.SyslogDispatcher(bus)
+    line = ('<134>Jun 10 13:55:36 wks-jdoe sysmon[1]: ProcessGuid={' + GUID_SELF + '} '
+            'sender_auth={"method":"token","id":"host-a"}')
+    d.handle_line(line, FORGED_UDP_SRC)
+    msgs = bus.drain("raw.events")
+    assert len(msgs) == 1 and msgs[0].key == FORGED_UDP_SRC, "the forged source must be the peer (as B8 measured)"
+    udp_raw = msgs[0].payload
+    out["udp_meta"] = udp_raw["meta"]
+    ev, _ = ws2.normalize_one(udp_raw)
+    out["udp_syslog"] = ev  # generic_syslog: may be None if the catch-all rejects it; graded either way
+    # the same datagram's meta on a KEY-CARRYING record whose body claims an authenticated sender
+    body = sysmon("wks-jdoe", sender_auth={"method": "token", "id": "host-a"},
+                  siem={"sender": {"ip": "10.0.0.5", "auth": {"method": "token", "id": "host-a"}}})
+    out["udp_keyed"] = normalized({"source_type": "sysmon", "raw": body, "meta": udp_raw["meta"]})
+
+    # (b)/(c) HTTP through the gateway: shared token and per-sender tokens on ONE real listener
+    bus = Bus()
+    c = http_mod.HttpJsonCollector(bus, ingest_token=SHARED, sender_tokens=TOKENS, host="127.0.0.1", port=0,
+                                   trusted_proxies="127.0.0.1/32")
+    c.start()
+    try:
+        sends = [("shared_a", SHARED, sysmon("wks-a")),
+                 ("shared_forger", SHARED, sysmon("wks-a")),          # host-b, shared token, claims host-a
+                 ("auth_a", TOKENS["host-a"], sysmon("wks-a")),
+                 ("auth_a_again", TOKENS["host-a"], sysmon("wks-a")),
+                 ("auth_forger", TOKENS["host-b"], sysmon("wks-a"))]  # host-b's own token, claims host-a
+        for name, tok, rec in sends:
+            st = post(c.port, tok, rec)
+            assert st == 200, f"{name}: ingest must accept, got {st}"
+        st = post(c.port, "per-sender-token-host-a-000X", sysmon("wks-a"))
+        assert st == 401, f"a near-miss per-sender token must be refused, got {st}"
+        msgs = bus.drain("raw.events")
+    finally:
+        c.stop()
+    assert len(msgs) == len(sends)
+    for (name, _, _), m in zip(sends, msgs):
+        out[name + "_meta"] = m.payload["meta"]
+        out[name] = normalized(m.payload)
+    return out
+
+
+def claims(inp: dict) -> dict:
+    """Every S2 claim on the CURRENT ``ca.build_causal_keys``: ``{claim: holds}``."""
+    results: dict = {}
+
+    def need(name: str, ok: bool) -> None:
+        results[name] = bool(ok)
+
+    def keys(ev):
+        return ca.build_causal_keys(ev) if ev else []
+
+    def trusts(ev):
+        return {k["scope_trust"] for k in keys(ev)}
+
+    def hashes(ev):
+        return {(k["ns"], k["role"], k["h"]) for k in keys(ev)}
+
+    need("(a) the spoofed UDP datagram's generic_syslog event carries no observed key",
+         "observed" not in trusts(inp["udp_syslog"]))
+    need("(a) the spoofed UDP meta on a key-carrying record yields keys, all asserted (body-claimed auth ignored)",
+         bool(keys(inp["udp_keyed"])) and trusts(inp["udp_keyed"]) == {"asserted"})
+    need("(b) gateway-stamped HTTP with the shared token: keys exist and are all asserted",
+         bool(keys(inp["shared_a"])) and trusts(inp["shared_a"]) == {"asserted"}
+         and trusts(inp["shared_forger"]) == {"asserted"})
+    need("(c) per-sender token through the same gateway: every key observed",
+         bool(keys(inp["auth_a"])) and trusts(inp["auth_a"]) == {"observed"})
+    need("(c) the same authenticated sender reproduces its keys exactly (positive control)",
+         hashes(inp["auth_a"]) == hashes(inp["auth_a_again"]) and bool(hashes(inp["auth_a"])))
+    need("(c) a forger with its OWN token and host-a's Computer/GUIDs shares NO key with host-a",
+         bool(hashes(inp["auth_forger"])) and hashes(inp["auth_forger"]).isdisjoint(hashes(inp["auth_a"])))
+    mtls = json.loads(json.dumps(inp["auth_a"]))
+    mtls["siem"]["sender"]["auth"]["method"] = "mtls"
+    need("(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted",
+         trusts(mtls) == {"asserted"})
+    return results
+
+
+def main() -> int:
+    inp = collect_inputs()
+    m = inp
+    _check("setup: ws1 stamped the gateway as shipper_ip on every HTTP batch (real trusted-proxy path)",
+           all(m[n + "_meta"].get("shipper_ip") == GATEWAY for n in
+               ("shared_a", "shared_forger", "auth_a", "auth_a_again", "auth_forger")))
+    _check("setup: ws1 wrote sender_auth ONLY for per-sender tokens, naming the token's sender",
+           "sender_auth" not in m["shared_a_meta"] and "sender_auth" not in m["shared_forger_meta"]
+           and m["auth_a_meta"].get("sender_auth") == {"method": "token", "id": "host-a"}
+           and m["auth_forger_meta"].get("sender_auth") == {"method": "token", "id": "host-b"})
+    _check("setup: the syslog path writes no shipper_ip and no sender_auth (B8: syslog never reaches siem.sender)",
+           "shipper_ip" not in m["udp_meta"] and "sender_auth" not in m["udp_meta"])
+    _check("setup: WS-2 carried siem.sender.auth from meta, and none for the UDP/body-claimed record",
+           m["auth_a"]["siem"]["sender"].get("auth") == {"method": "token", "id": "host-a"}
+           and "auth" not in (m["udp_keyed"]["siem"].get("sender") or {})
+           and "auth" not in m["shared_a"]["siem"]["sender"])
+    _check("setup: the shared-token forger's asserted keys COLLIDE with host-a's (why a shared address is no identity)",
+           {(k["ns"], k["h"]) for k in ca.build_causal_keys(m["shared_forger"])}
+           == {(k["ns"], k["h"]) for k in ca.build_causal_keys(m["shared_a"])})
+
+    results = claims(inp)
+    for name, ok in results.items():
+        _check(name, ok)
+
+    # (d) MUTATION: each mutant replaces ws4's sender_binding (build_causal_keys looks it up at call time)
+    orig = ca.sender_binding
+
+    def pre_s2(ev):
+        """The rule S2 replaces: WS1_DIRECT + any peer ip binds, and the ip is the hashed sender."""
+        ip = ((ev.get("siem") or {}).get("sender") or {}).get("ip")
+        bound = ca.ws1_direct_is_set() and isinstance(ip, str) and bool(ip.strip())
+        return (ip.strip() if bound else ""), bound
+
+    def any_sender(ev):
+        """Any siem.sender (ip, source or auth) counts as an identity."""
+        s = (ev.get("siem") or {}).get("sender") or {}
+        return (json.dumps(s, sort_keys=True), True) if s else ("", False)
+
+    def any_method(ev):
+        """The method allowlist removed: any auth marker with an id binds."""
+        a = (((ev.get("siem") or {}).get("sender") or {}).get("auth") or {})
+        sid = a.get("id")
+        return (json.dumps([a.get("method"), sid]), True) if isinstance(sid, str) and sid.strip() else ("", False)
+
+    def unhashed(ev):
+        """Authenticated keys labelled observed, but the sender left out of the hash."""
+        _, bound = orig(ev)
+        return "", bound
+
+    for label, mutant, must_fail in (
+            ("pre-S2 rule (WS1_DIRECT + peer ip)", pre_s2,
+             "(b) gateway-stamped HTTP with the shared token: keys exist and are all asserted"),
+            ("any siem.sender is an identity", any_sender,
+             "(b) gateway-stamped HTTP with the shared token: keys exist and are all asserted"),
+            ("any auth method accepted", any_method,
+             "(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted"),
+            ("observed label without the sender in the hash", unhashed,
+             "(c) a forger with its OWN token and host-a's Computer/GUIDs shares NO key with host-a")):
+        ca.sender_binding = mutant
+        try:
+            got = [n for n, ok in claims(inp).items() if not ok]
+        finally:
+            ca.sender_binding = orig
+        _check(f"(d) MUTATION {label}: the claim set goes red, incl. '{must_fail[:60]}...'",
+               must_fail in got, str(got))
+    _check("(d) the real ws4 sender_binding is restored", ca.sender_binding is orig)
+
+    print()
+    if FAILS:
+        print(f"FAILED: {len(FAILS)} check(s)")
+        return 1
+    print("[OK] ADR-012 S2 sender trust: all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

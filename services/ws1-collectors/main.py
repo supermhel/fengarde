@@ -24,6 +24,7 @@ from collectors.netflow_collector import NetflowCollector  # noqa: E402
 from collectors.syslog_udp_server import udp_rcvbuf_errors  # noqa: E402  # gap-hunt #71: needed at module scope by _syslog_metrics (was import-only-inside-main)
 from collectors.http_json_collector import (  # noqa: E402  # WP-1.1: HTTP/JSON ingest
     HttpJsonCollector,
+    parse_sender_tokens,
     DEFAULT_HOST as INGEST_DEFAULT_HOST,
     DEFAULT_PORT as INGEST_DEFAULT_PORT,
     DEFAULT_MAX_BODY_BYTES as INGEST_DEFAULT_MAX_BODY_BYTES,
@@ -320,9 +321,18 @@ def main() -> None:
                 logger=log)
             log.info("http ingest zero-loss spool enabled",
                      path=ingest_spool_path)
+        # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
+        # authenticated AS that sender (meta.sender_auth); an unreadable or malformed file refuses the listener.
+        sender_tokens = None
+        sender_tokens_path = os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE")
+        if sender_tokens_path:
+            with open(sender_tokens_path, encoding="utf-8") as fh:
+                sender_tokens = parse_sender_tokens(fh.read())
+            log.info("http ingest per-sender tokens loaded", senders=len(sender_tokens))
         http = HttpJsonCollector(
             bus,
             ingest_token=os.getenv("FENGARDE_INGEST_TOKEN"),
+            sender_tokens=sender_tokens,
             dev_loopback=bool(os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")),
             host=os.getenv("INGEST_HTTP_HOST", INGEST_DEFAULT_HOST),
             port=_int_env("INGEST_HTTP_PORT", INGEST_DEFAULT_PORT, log,
