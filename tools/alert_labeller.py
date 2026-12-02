@@ -58,8 +58,16 @@ _ALERT_PSEUDO_RE = re.compile(r"^alert-[0-9a-f]{12}$")
 # SIDs (S-1-5-18, S-1-5-32-544, ...) are public constants and stay readable.
 _MAC_RE = re.compile(
     r"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
+# The user segment may contain spaces ("C:\Users\Ann Marie Smith\x"). The first
+# alternative takes up to 64 chars including inner spaces, but only when a path
+# separator, a quote or the end of the line follows (the name is then delimited);
+# otherwise the second alternative takes the first whitespace-free token, so
+# "C:\Users\bob ran x" scrubs "bob" and keeps " ran x". A spaced name that ends
+# mid-sentence with no delimiter is the one shape still cut at the first space.
 _PROFILE_RE = re.compile(
-    r"((?:[A-Za-z]:)?[\\/]{1,2}Users[\\/]{1,2}|/home/)([^\\/\s\"':*?<>|,;]+)", re.I)
+    r"((?:[A-Za-z]:)?[\\/]{1,2}Users[\\/]{1,2}|/home/)"
+    r"([^\\/\s\"':*?<>|,;](?:[^\\/\"':*?<>|,;\r\n]{0,62}[^\\/\s\"':*?<>|,;])?(?=[\\/\"'\r\n]|$)"
+    r"|[^\\/\s\"':*?<>|,;]+)", re.I)
 _PROFILE_PUBLIC = frozenset({"public", "default", "shared", "all users", "default user"})
 _SID_RE = re.compile(r"(?<![\w-])S-1-5-21(?:-\d+){3,4}(?!\d)", re.I)
 _WELLKNOWN_SID_RE = re.compile(r"^S-1-\d+(?:-\d+)*$", re.I)
