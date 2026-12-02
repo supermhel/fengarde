@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
+
+- `tools/alert_labeller.py` `_PROFILE_RE` cut the user segment of `C:\Users\<name>\...` and `/home/<name>/...` at the first space, so "Ann Marie Smith" became a pseudonym plus "Marie Smith" left in the path (found while scrubbing the B7 lab slice). A spaced name is now taken whole when a path separator, a quote or the end of the line follows; a name followed by plain text ("C:\Users\bob ran x") is still cut at the first space and the text kept. The same cut also pseudonymised the "All Users" public profile into "user-<hash> Users"; public profile directories with spaces (`All Users`, `Default User`) now stay readable. The publish re-scan gate uses the same pattern, so it flags an unscrubbed spaced name. Known limit: a spaced name that ends mid-sentence with no delimiter is still cut at the first space.
+- Test `tools/test_alert_labeller.py::test_scrub_profile_path_user_with_spaces` (fails on the old pattern, passes on the new).
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
