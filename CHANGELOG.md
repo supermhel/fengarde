@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/test_reproduce_doc.py` (run_all_tests.sh tier fast): relative links and anchors resolve, every script, make
   target, console script and claim row it names exists, the snapshot is dated, the three required limits are present.
 - README "What is real" links REPRODUCE.md.
+- Review of PR #230: section 6 and the limitations say exactly what the verifier covers (the chained blocks) and what no
+  hash covers (top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra keys); the 150 events/s line
+  carries its "lag flat only for the first 6 minutes" caveat; the report section names the existing `author-verified`
+  label; `tools/test_reproduce_doc.py` also checks every status the page quotes for a claim row.
 
 ### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
 

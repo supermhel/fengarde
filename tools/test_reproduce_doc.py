@@ -8,7 +8,8 @@ dropped heading breaks it silently. This checks, offline:
 - every `python3 <path>` / `python <path>` in a code block names a real file;
 - every `make <target>` names a real Makefile target;
 - every `fengarde-*` command is a console script in pyproject.toml;
-- every claim row it names (`row-id` before "claim row(s)") exists in docs/claims.yml;
+- every claim row it names (`row-id` before "claim row(s)") exists in docs/claims.yml,
+  and a status quoted for a row ("`row` stays NOT TESTED", "`row`, FAIL") is its current status;
 - the snapshot is dated (YYYY-MM-DD) and the limitations section names the
   three limits the roadmap requires.
 
@@ -21,6 +22,8 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "REPRODUCE.md"
@@ -85,6 +88,12 @@ def main() -> int:
             named += 1
             if row not in row_ids:
                 errs.append(f"claim row named but not in docs/claims.yml: {row}")
+    statuses = "PASS|FAIL|INSUFFICIENT|NOT TESTED|AHEAD-OF-EVIDENCE"
+    current = {row["id"]: row.get("status") for row in yaml.safe_load(claims)["claims"]}
+    quoted = re.findall(rf"`([a-z0-9-]+)`(?:,|\s+stays)\s+({statuses})\b", text)
+    for row, status in quoted:
+        if current.get(row) != status:
+            errs.append(f"REPRODUCE.md says row {row} is {status}, docs/claims.yml says {current.get(row)!r}")
     if named == 0:
         errs.append("no claim row named (the pattern 'claim row `id`' found nothing; did the wording change?)")
 

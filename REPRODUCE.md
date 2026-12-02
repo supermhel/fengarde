@@ -93,7 +93,7 @@ To regenerate it from scratch and compare with the committed card:
 make scorecard-run     # = python3 tools/generate_scorecard.py --run --check, then --lint-docs
 ```
 
-It takes several minutes and writes under `eval/*/out/`; do not run it at the same time as `make test`.
+It takes several minutes and writes under `eval/*/out/` and `eval/twin/report.latest.json`; do not run it at the same time as `make test`.
 `--check` fails if anything in your fresh render differs from the committed file.
 
 - **Shows:** the committed numbers are what the harness produces at this commit.
@@ -130,12 +130,17 @@ fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed syn
 
 [`tools/verify_evidence.py`](tools/verify_evidence.py) recomputes every block hash, every link, the chain
 head and the package id, with no stack and no network, and names the block that fails. Try it: change one
-character inside any block of `pkg.json` and run it again; it fails and names that block. The test that
-does exactly this is [`tools/test_verify_evidence.py`](tools/test_verify_evidence.py). A package from a
-running stack comes from `GET /incidents/{id}/evidence`.
+character inside the `content` of any block in `pkg.json` and run it again; it fails and names that block.
+The test that does exactly this is [`tools/test_verify_evidence.py`](tools/test_verify_evidence.py). A
+package from a running stack comes from `GET /incidents/{id}/evidence`.
 
-- **Shows:** the file is internally consistent, so a change to it after export is caught.
-- **Does not show:** that the stored alerts and events are the ones originally ingested. See limitations.
+- **Shows:** the chained blocks (incident, alerts, events, graph) are consistent with their hash chain, so
+  an edit to any of them after export is caught and named.
+- **Does not show:** anything about the fields no hash covers. The top-level `tenant_id`,
+  `primary_alert_id`, `built_at_ms` and `provenance`, any extra top-level key and any extra key added
+  inside a block can be edited and the file still passes; treat them as unverified (the test pins this
+  as a known limit). Nor does it show that the stored alerts and events are the ones originally
+  ingested. See limitations.
 
 ## Limitations
 
@@ -145,13 +150,15 @@ Read these before you quote a result.
   all run on data written by the project. No number on this page comes from real production traffic;
   [SSOT.md](SSOT.md) says which fixtures are real captures and which are derived.
 - **Laptop-scale capacity.** Every throughput number was measured on one contended laptop (Intel
-  i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica, 100
+  i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
+  first 6 minutes, so not a flat hold), 100
   events/s sustained with three. Nothing is extrapolated to other hardware; see
   [`docs/sizing.md`](docs/sizing.md) and [`benchmark/loadtest.md`](benchmark/loadtest.md).
 - **Evidence is rebuilt, not sealed.** The evidence package is built from the store on each request and
-  verified in the same call. It is not signed, not persisted and not anchored outside the store. A
-  verifier PASS therefore means "consistent with itself", not "unchanged since ingest"; whoever can
-  change the store can produce a new package that also passes. A signature or external anchor is roadmap
+  verified in the same call. It is not signed, not persisted and not anchored outside the store, and its
+  top-level metadata is hashed by nothing. A verifier PASS therefore means "the blocks are consistent
+  with their chain", not "unchanged since ingest"; whoever can change the store can produce a new
+  package that also passes. A signature or external anchor is roadmap
   item S1, not built. Claim row `evidence-tamper-evident` stays NOT TESTED until it is.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. Real triage needs a local Ollama (`OLLAMA_URL`).
@@ -163,6 +170,6 @@ Read these before you quote a result.
 
 A result that contradicts a claim, or confirms one, is worth an issue:
 [open one here](https://github.com/supermhel/fengarde/issues/new/choose) and name the claim row and the
-exact commands you ran. Say whether only you have run it; the project marks such results as
-author-verified until someone else reruns them. A security problem goes to [SECURITY.md](SECURITY.md),
+exact commands you ran. Say whether only you have run it: the maintainer then labels the issue
+`author-verified`, and the label comes off when someone else posts a rerun. A security problem goes to [SECURITY.md](SECURITY.md),
 never a public issue.
