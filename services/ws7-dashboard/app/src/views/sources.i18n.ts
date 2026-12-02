@@ -1,10 +1,10 @@
 // Strings for the Sources / onboarding view. Every claim here is backed by the repo
-// (WS-1 UDP listener, WS-2 parser routing, WS-6 MAC-keyed inventory); see Sources.tsx.
+// (WS-1 UDP/TCP syslog listener, WS-2 parser routing, WS-6 MAC-keyed inventory); see Sources.tsx.
 
 const en = {
   types: "source types",
   flowLabel: "How it flows",
-  flow: ["Device", "WS-1 (UDP 5514 or JSONL shipper)", "WS-2 parser", "WS-4 detection", "Alarms"],
+  flow: ["Device", "WS-1 (UDP 5514, TCP 5515 or JSONL shipper)", "WS-2 parser", "WS-4 detection", "Alarms"],
   flowNote: "Inventory is fed separately: only MAC-bearing asset observations (today the bundled SNMP mock) or a POST /assets/upsert to the inventory API add a device there.",
 
   connect: "Connect a device",
@@ -61,7 +61,7 @@ const en = {
   health: "WS-1 ingest health",
   noMetrics: "No metrics: the WS-1 /metrics endpoint did not answer",
   noListener: "WS-1 answered but reports no UDP listener counters: the listener did not bind (port in use or missing permission). Check the ws1-collectors logs.",
-  healthNote: "UDP listener only. Events from the JSONL shipper go straight onto the bus and are not counted here.",
+  healthNote: "UDP and TCP syslog listeners (one shared set of counters). Events from the JSONL shipper go straight onto the bus and are not counted here.",
   counters: {
     events_produced: "Produced to raw.events",
     events_dropped: "Dropped (bus write failed)",
@@ -88,18 +88,18 @@ const en = {
 
   limits: "Not connectable today",
   limitItems: [
-    "Cisco ASA, sshd and CEF lines sent over UDP do not reach their own parsers: WS-1 stamps every datagram source_type=generic_syslog and WS-2 treats that as authoritative, so cisco_asa, linux_ssh and cef (and the rules built on them, such as SSH brute force) never see UDP traffic. Lines without an RFC 3164 header, such as default ASA or IOS output, are dead-lettered.",
+    "Syslog lines carry no product label: WS-2 hands a line to cisco_asa, linux_ssh, cef or dns_query only when that parser recognises it. Every other line goes to generic_syslog, which reads RFC 3164 headers only; lines without one, such as IOS output, are dead-lettered.",
     "RFC 5424 senders (syslog-ng syslog() driver, rsyslog RFC 5424 templates): generic_syslog reads RFC 3164 headers only; other lines are dead-lettered.",
-    "Syslog over TCP or TLS is not implemented; the listener is UDP only.",
+    "Syslog over TLS (RFC 5425) is not implemented yet. Plain TCP syslog (RFC 6587 framing) listens on port 5515, published on 127.0.0.1 only in the shipped compose file.",
     "SNMP and NetFlow: WS-1 reads bundled mock files only; live polling and flow receivers are not wired.",
-    "The UDP listener is unauthenticated: keep it on a trusted segment or behind a VPN.",
+    "The UDP and TCP listeners are unauthenticated: keep them on a trusted segment or behind a VPN.",
   ],
 };
 
 const de: typeof en = {
   types: "Quelltypen",
   flowLabel: "So fließen die Daten",
-  flow: ["Gerät", "WS-1 (UDP 5514 oder JSONL-Shipper)", "WS-2-Parser", "WS-4-Erkennung", "Alarme"],
+  flow: ["Gerät", "WS-1 (UDP 5514, TCP 5515 oder JSONL-Shipper)", "WS-2-Parser", "WS-4-Erkennung", "Alarme"],
   flowNote: "Das Inventar wird getrennt befüllt: Nur Asset-Beobachtungen mit MAC-Adresse (derzeit der mitgelieferte SNMP-Mock) oder ein POST /assets/upsert an die Inventar-API legen dort ein Gerät an.",
 
   connect: "Gerät anbinden",
@@ -156,7 +156,7 @@ const de: typeof en = {
   health: "WS-1-Eingangszustand",
   noMetrics: "Keine Metriken: Der /metrics-Endpunkt von WS-1 hat nicht geantwortet",
   noListener: "WS-1 antwortet, meldet aber keine Zähler des UDP-Listeners: Der Listener konnte nicht binden (Port belegt oder fehlende Berechtigung). Logs von ws1-collectors prüfen.",
-  healthNote: "Nur der UDP-Listener. Ereignisse vom JSONL-Shipper gehen direkt auf den Bus und werden hier nicht gezählt.",
+  healthNote: "UDP- und TCP-Syslog-Listener (gemeinsame Zähler). Ereignisse vom JSONL-Shipper gehen direkt auf den Bus und werden hier nicht gezählt.",
   counters: {
     events_produced: "An raw.events übergeben",
     events_dropped: "Verworfen (Bus-Schreiben fehlgeschlagen)",
@@ -183,11 +183,11 @@ const de: typeof en = {
 
   limits: "Derzeit nicht anbindbar",
   limitItems: [
-    "Cisco-ASA-, sshd- und CEF-Zeilen per UDP erreichen ihre eigenen Parser nicht: WS-1 versieht jedes Datagramm mit source_type=generic_syslog, und WS-2 behandelt das als verbindlich. cisco_asa, linux_ssh und cef (und die darauf aufbauenden Regeln, etwa SSH-Brute-Force) sehen UDP-Verkehr daher nie. Zeilen ohne RFC-3164-Kopf, etwa die Standardausgabe von ASA oder IOS, landen in der Dead-Letter-Queue.",
+    "Syslog-Zeilen nennen ihr Produkt nicht: WS-2 gibt eine Zeile nur dann an cisco_asa, linux_ssh, cef oder dns_query, wenn dieser Parser sie erkennt. Alle anderen Zeilen gehen an generic_syslog, das nur RFC-3164-Köpfe liest; Zeilen ohne solchen Kopf, etwa IOS-Ausgaben, landen in der Dead-Letter-Queue.",
     "Absender mit RFC 5424 (syslog-ng-Treiber syslog(), rsyslog-Vorlagen für RFC 5424): generic_syslog liest nur RFC-3164-Köpfe; andere Zeilen landen in der Dead-Letter-Queue.",
-    "Syslog über TCP oder TLS ist nicht implementiert; der Listener spricht nur UDP.",
+    "Syslog über TLS (RFC 5425) ist noch nicht implementiert. Einfaches TCP-Syslog (Framing nach RFC 6587) lauscht auf Port 5515, in der mitgelieferten Compose-Datei nur auf 127.0.0.1 veröffentlicht.",
     "SNMP und NetFlow: WS-1 liest nur mitgelieferte Mock-Dateien; echtes Polling und Flow-Empfang sind nicht angebunden.",
-    "Der UDP-Listener ist nicht authentifiziert: Nur in einem vertrauenswürdigen Segment oder hinter einem VPN betreiben.",
+    "Die UDP- und TCP-Listener sind nicht authentifiziert: Nur in einem vertrauenswürdigen Segment oder hinter einem VPN betreiben.",
   ],
 };
 
