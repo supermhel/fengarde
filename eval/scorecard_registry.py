@@ -101,6 +101,11 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_key_shuffle_recall": "causal/key_shuffle/recall",
     "causal_key_shuffle_sweep": "causal/key_shuffle_sweep/",
     "causal_controls_hold": "causal/controls/",
+    # B4: keyed coverage, overall and split (eval/twin/keyed_coverage.py).
+    "causal_coverage_all_storylines": "causal/coverage/value",
+    "causal_coverage_by_source": "causal/coverage/source/",
+    "causal_coverage_by_family": "causal/coverage/family/",
+    "causal_unkeyed_reasons": "causal/coverage/unkeyed/",
     "causal_observed_gate": "causal/observed/gate_pass",
     "causal_observed_gradable": "causal/observed/gradable",
     "causal_observed_by_basis": "causal/observed/basis/",
@@ -468,6 +473,11 @@ CONTROLS: dict[str, ControlRef] = {
         "eval/twin/test_key_controls.py",
         "(e) NEGATIVE: a key hash that leaves the sender out lets the forger link (verdict FAILS)",
         "key_forge can say no: a hash without the sender lets a replaying second sender link to a genuine event (shared-hash level; on the real storylines the event-level forgery through the real ws4 is mutation-tested in test_causal_gate_wiring.py)"),
+    "keyed_coverage_split": ControlRef(
+        "eval/twin/test_keyed_coverage.py",
+        "(c) MUTANT: a ws4 key builder that drops process keys moves sysmon coverage down and the ratchet goes red",
+        "the coverage split can move: a ws4 that stops emitting process keys lowers the sysmon / win counts and "
+        "regresses their ratchet atoms, and a split that does not add up to the pooled coverage is rejected"),
     "scope_negatives": ControlRef(
         "eval/twin/test_causal_gate_wiring.py",
         "(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
@@ -629,6 +639,14 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return f"{s['collapsed']}/{s['of']}"
     if field == "coverage":
         return pooled["coverage_all_storylines"]["value"]
+    if field in ("cov_source", "cov_family"):
+        kc = pooled["keyed_coverage"]["by_" + field.split("_")[1]]
+        return {k: f"{v['keyed']}/{v['alerts']}" for k, v in kc.items()}
+    if field == "cov_unkeyed":
+        kc = pooled["keyed_coverage"]
+        out = {f"reason_{k}": v for k, v in kc["unkeyed"].items() if v}
+        out.update({f"record_{k}": v["alerts"] for k, v in kc["unkeyed_by_record_type"].items()})
+        return out
     if field == "controls":
         c = pooled["controls"]
         return bool(c["key_drop_ok"] and c["key_collide_ok"])
@@ -1122,6 +1140,60 @@ METRICS: tuple[MetricSpec, ...] = (
             "is the easy case: real telemetry has PID reuse, shared sessions and collisions this does not model."),
     ),
     MetricSpec(
+        key="causal_coverage_all_storylines",
+        label="causal coverage, attack alerts carrying a key (all storylines)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "coverage"),
+        control_key="key_drop",
+        blind_spot=(
+            "Keyed attack alerts over ALL attack alerts of ALL storylines, no_keys storylines (syslog, ASA, DNS, "
+            "CloudTrail, OPC UA, ...) included at 0: the honesty number a high link score cannot hide."),
+    ),
+    MetricSpec(
+        key="causal_coverage_by_source",
+        label="causal keyed coverage by source (attack alerts with a key / attack alerts, all storylines)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "cov_source"),
+        control_key="keyed_coverage_split",
+        blind_spot=(
+            "Source = siem.source_type of the alert's trigger event. Only sources whose records carry a producer id "
+            "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid). The unkeyed Sysmon "
+            "alerts come from twin records built without a ProcessGuid; real Sysmon always carries it. "
+            'Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only); 56-59% of the real normalized events would carry a key, but only 2 of 12 alerts did.'),
+    ),
+    MetricSpec(
+        key="causal_coverage_by_family",
+        label="causal keyed coverage by rule family (rule file prefix: win, common, ot, agent, ...)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "cov_family"),
+        control_key="keyed_coverage_split",
+        blind_spot=(
+            "Family = the contracts/rules file prefix. A family mixes sources: win holds Sysmon-triggered rules "
+            "(keyed) and Security / PowerShell / System-triggered rules (never keyed), common holds flow rules "
+            "(keyed) and syslog / ASA / DNS rules (never keyed)."),
+    ),
+    MetricSpec(
+        key="causal_unkeyed_reasons",
+        label="causal unkeyed attack alerts by reason and trigger record type",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "cov_unkeyed"),
+        control_key="keyed_coverage_split",
+        blind_spot=(
+            "Reason read off ws4's own key extraction on the trigger event: source_emits_no_key (no record of that "
+            "source in the corpus carries a producer key), no_producer_key_on_record (the source keys other records, "
+            "not this one), pid_only (a PID without a producer GUID, not causal-grade per ADR-012), scope_missing "
+            "(a key value without its scope: ws4 fails closed, e.g. MCP session ids with no key scope), weak_value. "
+            "Record type = source:EventID from the raw record. The twin has no Security 4688 or 4662 trigger."),
+    ),
+    MetricSpec(
         key="causal_links_recall",
         label="causal_links recall (pooled)",
         direction="higher_better",
@@ -1194,18 +1266,6 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "Informational, NOT part of the verdict: the same control at seeds 0-19. Fewer than all of them "
             "collapsing means the verdict at seed 7 has a chance component, which a bigger corpus would shrink."),
-    ),
-    MetricSpec(
-        key="causal_coverage_all_storylines",
-        label="causal coverage, attack alerts carrying a key (all storylines)",
-        direction="info",
-        source="scenario_matrix",
-        scope="global",
-        extract=lambda d, s: _cl(d, "coverage"),
-        control_key="key_drop",
-        blind_spot=(
-            "Keyed attack alerts over ALL attack alerts of ALL storylines, no_keys storylines (syslog, ASA, DNS, "
-            "CloudTrail, OPC UA, ...) included at 0: the honesty number a high link score cannot hide."),
     ),
     MetricSpec(
         key="causal_controls_hold",

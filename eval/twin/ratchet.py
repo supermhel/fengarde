@@ -73,6 +73,13 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     (r"^causal/(observed/)?order/shift_1h/direction_accuracy$", "higher"),
     (r"^causal/(observed/)?order/shift_1h/conflict$", "lower"),
     (r"^causal/(observed/)?scn/[^/]+/(gradable|precision|recall)$", "higher"),
+    # B4: keyed coverage per source / rule family. Keyed counts and the overall value may only rise; the alert
+    # counts are pinned (a new storyline or rule changes them and must be recorded with refresh --reason); an
+    # unkeyed reason count may only fall.
+    (r"^causal/coverage/value$", "higher"),
+    (r"^causal/coverage/(source|family)/[^/]+/keyed$", "higher"),
+    (r"^causal/coverage/(source|family)/[^/]+/alerts$", "pinned"),
+    (r"^causal/coverage/unkeyed/[^/]+$", "lower"),
     # ADR-012 W3c: the scope negatives (flag unset / no sender / proxy) hold on every keyed storyline.
     (r"^causal/observed/negatives_ok$", "higher"),
 )
