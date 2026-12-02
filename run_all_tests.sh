@@ -600,6 +600,9 @@ echo
 echo "== M5 NIS2 template: DE/EN renderer, stage cumulativeness, HTTP wiring =="; LAST_HEADER="== M5 NIS2 template: DE/EN renderer, stage cumulativeness, HTTP wiring =="
 $PY services/ws3-indexer/test_nis2_template.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== roadmap S10: NIS2 incident draft says causal only for an ADR-012-causal link; every member alert listed =="; LAST_HEADER="== roadmap S10: NIS2 incident draft says causal only for an ADR-012-causal link; every member alert listed =="
+$PY services/ws3-indexer/test_nis2_timeline_kinds.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== M5 eval: >=10 synthetic incidents -> NIS2 drafts -> checklist (CI-runnable) =="; LAST_HEADER="== M5 eval: >=10 synthetic incidents -> NIS2 drafts -> checklist (CI-runnable) =="
 $PY eval/report_generator/run_eval.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

@@ -451,7 +451,7 @@ def main():
           "GET /incidents/{id}/evidence all serve real data over real HTTP; "
           "evidence route verifies before serving (409 mutation-proven, not just "
           "asserted); cross-tenant entity/graph/evidence fetches 404, never leak; "
-          "POST /incidents/{id}/report renders a causal-ordered narrative (proven "
+          "POST /incidents/{id}/report renders a graph-ordered narrative (proven "
           "against alert-arrival order, not just asserted), falls back honestly with "
           "no graph, 409s on verification failure (mutation-proven), and its "
           "report_id format never collides with the alert-scoped seam's own")
