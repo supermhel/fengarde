@@ -55,6 +55,14 @@ def main() -> int:
     check(keyed and all(k["scope_trust"] == "asserted" for a in keyed for k in a["causal_keys"]),
           "every key on the alerts must be asserted (FENGARDE_WS1_DIRECT unset)")
 
+    # roadmap S10: the incident drafts name each link's ADR-012 kind and never say causal for an asserted link
+    for iid, g in linked.items():
+        for lg in ("en", "de"):
+            body = (fx["incidentReport"].get(f"{iid}|{lg}") or {}).get("body") or ""
+            check(body.count("— key-linked (") == len(g["links"]),
+                  f"{iid} {lg}: the incident draft must name every link key-linked ({len(g['links'])})")
+            check(not re.search(r"causal|kausal", body, re.IGNORECASE), f"{iid} {lg}: the incident draft says causal")
+
     committed = json.loads(b.OUT.read_text(encoding="utf-8"))
     check(strip(committed) == strip(fx), f"{b.OUT.name} is stale: rerun python tools/build_keyed_fixtures.py")
 

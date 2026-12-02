@@ -564,7 +564,7 @@ def route_get_incident_evidence(self, incident_id: str):
 
 
 def route_post_incident_report(self, incident_id: str):
-    """POST /incidents/{id}/report -- a causal-ordered NIS2-style draft for
+    """POST /incidents/{id}/report -- an event-time-ordered NIS2-style draft for
     a whole incident (Phase 5, 2026-09-04). A genuinely SEPARATE surface
     from POST /alerts/{id}/report: own report_id format
     ("{incident_id}:incident-report", never "{alert_id}:report"), own
