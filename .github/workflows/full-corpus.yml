@@ -118,7 +118,7 @@ jobs:
           # turned into a step failure after a good pull (run 41859200473). `|| true` keeps the count, not the exit code.
           pointers="$(find "$dest/datasets/attack_techniques" -name '*.log' -print0 | { xargs -0 -r grep -l '^version https://git-lfs' || true; } | wc -l)"
           log_files="$(find "$dest/datasets/attack_techniques" -name '*.log' | wc -l)"
-          echo "raw-XML .log files materialized: $log_files (nightly subset: 57); un-fetched LFS pointers: $pointers"
+          echo "raw-XML .log files materialized: $log_files (the nightly reads only the pre-registered Q13 subset, <= 60 files); un-fetched LFS pointers: $pointers"
           if [ "$pointers" -ne 0 ]; then
             echo "[FAIL] $pointers .log file(s) still un-fetched Git LFS pointers -- full-corpus numbers would not be complete"
             exit 1

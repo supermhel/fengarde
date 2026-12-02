@@ -35,6 +35,7 @@ Also wired into .github/workflows/nightly-eval.yml (regenerate after each run).
 """
 from __future__ import annotations
 
+import functools
 import json
 import sys
 from datetime import datetime, timezone
@@ -53,6 +54,13 @@ OUT = ROOT / "benchmark" / "results.json"
 # it (it is the earliest twin row); the guard makes that explicit and loud.
 FABRICATED_TWIN_FPR = 0.25
 
+
+
+@functools.lru_cache(maxsize=1)
+def _parser_count() -> int:
+    """Built-in parsers registered in ws2 (the same count tools/check_counts.py enforces against the README)."""
+    import check_counts  # noqa: PLC0415  (tools/ sibling; reads services/ws2-normalization/parsers/__init__.py)
+    return check_counts.truth(ROOT)["parsers"]
 
 def load_trend_rows(path: Path) -> list[dict]:
     """All JSON objects in the trend file (comment/blank lines skipped)."""
@@ -136,7 +144,7 @@ def _caveats(corpus: dict, twin: dict) -> list[str]:
     out += [
         "parser_coverage_pct is a corpus-shape measurement: it means 'that share "
         "of THIS EVTX corpus's Security+Sysmon records parse', not 'that share of "
-        "all log formats FENGARDE can ingest'; most of the 19 shipped parsers "
+        f"all log formats FENGARDE can ingest'; most of the {_parser_count()} shipped parsers "
         "cover IT/OT formats these corpora do not contain.",
         f"twin metrics are harness-measured on a deterministic in-process plc "
         f"simulator replay (seed {twin.get('seed')}, basis={twin.get('basis')}); "
