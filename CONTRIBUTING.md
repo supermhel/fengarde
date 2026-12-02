@@ -205,6 +205,18 @@ full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_
 
 ---
 
+## Governance, review rights and how merges happen
+
+FENGARDE has one maintainer today. [GOVERNANCE.md](GOVERNANCE.md) has the contributor ladder (first
+contribution, regular contributor, reviewer) with the criteria for each step, and states the current
+merge policy plainly: until a second reviewer qualifies, merges use an admin bypass of the required
+review, each with the owner's recorded OK for that pull request. There is no paid or swapped review.
+Who is a maintainer or reviewer is in [MAINTAINERS.md](MAINTAINERS.md); review requests follow
+[`.github/CODEOWNERS`](.github/CODEOWNERS). Results that only their author has run are labelled
+`author-verified` (GOVERNANCE.md says how that label comes off).
+
+---
+
 ## Code of conduct
 
 Be respectful and constructive. We want FENGARDE to be a welcoming project for
