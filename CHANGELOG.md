@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
 
+### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
+
+- `tools/alert_labeller.py` `_PROFILE_RE` cut the user segment of `C:\Users\<name>\...` and `/home/<name>/...` at the first space, so "Ann Marie Smith" became a pseudonym plus "Marie Smith" left in the path (found while scrubbing the B7 lab slice). A spaced name is now taken whole when a path separator, a quote or the end of the line follows; a name followed by plain text ("C:\Users\bob ran x") is still cut at the first space and the text kept. The same cut also pseudonymised the "All Users" public profile into "user-<hash> Users"; public profile directories with spaces (`All Users`, `Default User`) now stay readable. The publish re-scan gate uses the same pattern, so it flags an unscrubbed spaced name. Known limit: a spaced name that ends mid-sentence with no delimiter is still cut at the first space.
+- Test `tools/test_alert_labeller.py::test_scrub_profile_path_user_with_spaces` (fails on the old pattern, passes on the new).
+
 ### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
 
 - `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
