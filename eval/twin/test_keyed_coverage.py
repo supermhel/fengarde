@@ -12,6 +12,7 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 MUTANT ws4 key builder that drops process keys lowers sysmon coverage, the dropped alerts surface as
                 key_not_on_alert (a defect, never folded away), and the ratchet atoms regress.
   (d) RULES     every contracts/rules file maps to a family.
+  (e) LINKABLE  ``keyed_linkable`` counts proc / flow / agent keys only: a logon-only alert is keyed, not linkable.
 """
 from __future__ import annotations
 
@@ -70,14 +71,16 @@ def test_pool() -> None:
               {"step": "s2", "family": "common", "rule": "common_y", "source": "cisco_asa",
                "record_type": "cisco_asa", "keyed": False, "pre_reason": "no_candidate"},
               {"step": "s3", "family": "win", "rule": "win_z", "source": "sysmon", "record_type": "sysmon:1",
-               "keyed": True, "pre_reason": None}]
+               "keyed": True, "keyed_linkable": True, "pre_reason": None}]
     census = {"sysmon": {"events": 3, "keyed": 1}, "cisco_asa": {"events": 2, "keyed": 0}}
     p = kcov.pool({"a": {"rows": rows_a, "census": census}})
     _check("(b) no_candidate on a source that keys other records -> no_producer_key_on_record; on a keyless source "
            "-> source_emits_no_key",
            p["unkeyed"]["no_producer_key_on_record"] == 1 and p["unkeyed"]["source_emits_no_key"] == 1, str(p["unkeyed"]))
-    _check("(b) totals and groups", p["total"] == {"keyed": 1, "alerts": 3, "value": 0.3333}
-           and p["by_source"]["sysmon"] == {"keyed": 1, "alerts": 2, "value": 0.5}
+    _check("(b) totals and groups", p["total"] == {"keyed": 1, "keyed_linkable": 1, "alerts": 3, "value": 0.3333,
+                                                   "linkable_value": 0.3333}
+           and p["by_source"]["sysmon"] == {"keyed": 1, "keyed_linkable": 1, "alerts": 2, "value": 0.5,
+                                            "linkable_value": 0.5}
            and p["by_family"]["common"]["alerts"] == 1 and p["sources_with_keys"] == ["sysmon"], str(p))
     _check("(b) the split is consistent with the coverage it splits", kcov.check_consistent(p, 1, 3) is None)
     _check("(b) NEGATIVE: a split that lost a row is rejected", kcov.check_consistent(p, 1, 4) is not None)
@@ -86,6 +89,26 @@ def test_pool() -> None:
            kcov.record_type("windows_eventlog", {"raw": json.dumps({"EventID": 4104})}) == "windows_eventlog:4104"
            and kcov.record_type("sysmon", {"raw": {"EventID": 1}}) == "sysmon:1"
            and kcov.record_type("cisco_asa", {"raw": "%ASA-6-302013"}) == "cisco_asa")
+
+
+def test_linkable() -> None:
+    idx = {"r1": ("win", "win_a"), "r2": ("win", "win_b"), "r3": ("common", "common_c")}
+    items = [{"step": "a", "alert": {"rule_id": "r1", "causal_keys": [{"ns": "logon", "role": "self", "h": "x"}]},
+              "event": {"siem": {"source_type": "windows_eventlog", "ingest_id": "i1"}}},
+             {"step": "b", "alert": {"rule_id": "r2", "causal_keys": [{"ns": "proc", "role": "self", "h": "y"},
+                                                                   {"ns": "logon", "role": "self", "h": "z"}]},
+              "event": {"siem": {"source_type": "sysmon", "ingest_id": "i2"}}},
+             {"step": "c", "alert": {"rule_id": "r3", "causal_keys": [{"ns": "flow", "role": "self", "h": "w"}]},
+              "event": {"siem": {"source_type": "zeek_json", "ingest_id": "i3"}}}]
+    rows = kcov.storyline_rows(items, {}, idx, ca._candidates, ck.key_hash)
+    p = kcov.pool({"s": {"rows": rows, "census": {}}})
+    _check("(e) keyed_linkable: a logon-only alert is keyed but NOT linkable; proc / flow keys are both",
+           [r["keyed_linkable"] for r in rows] == [False, True, True]
+           and p["total"]["keyed"] == 3 and p["total"]["keyed_linkable"] == 2
+           and p["by_source"]["windows_eventlog"] == {"keyed": 1, "keyed_linkable": 0, "alerts": 1, "value": 1.0,
+                                                       "linkable_value": 0.0}, str(p["total"]))
+    _check("(e) the linkable namespaces are exactly ws8's link bases (proc, flow, agent; never logon)",
+           kcov.LINKABLE_NS == {"proc", "flow", "agent"})
 
 
 def _grade(name: str) -> dict:
@@ -141,6 +164,7 @@ def test_rules() -> None:
 def main() -> int:
     test_reasons()
     test_pool()
+    test_linkable()
     test_pipeline()
     test_rules()
     print()

@@ -31,6 +31,10 @@ claim can name where keys come from and why the rest has none:
       key_not_on_alert           ws4's candidates hash to a key, yet the alert carries none: a defect in the alert
                                  path, never expected; counted so it cannot hide
 
+    keyed_linkable  next to ``keyed`` (owner decision 2026-12-02): an alert counts only if it carries a key in a
+                 LINK-CAPABLE namespace (``proc``, ``flow``, ``agent``). A ``logon`` key counts as keyed but never as
+                 linkable: ws8 has no logon basis (no boot epoch, ADR-012 s.1), so it can never form a link.
+
     record_type  ``<source_type>:<EventID>`` from the RAW record when it carries one (Windows / Sysmon), else the
                  source type: the "which trigger record" column of the unkeyed table.
 
@@ -46,6 +50,9 @@ from typing import Any, Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES_DIR = ROOT / "contracts" / "rules"
+
+#: Namespaces ws8 can link (``correlator._KEY_BASIS``); ``logon`` is stored but never linked.
+LINKABLE_NS = frozenset({"proc", "flow", "agent"})
 
 REASONS = ("pid_only", "scope_missing", "weak_value", "no_producer_key_on_record", "source_emits_no_key",
            "key_not_on_alert")
@@ -106,9 +113,11 @@ def storyline_rows(items: list, raw_by_ingest: dict, rules: dict, candidates_fn:
         fam, stem = rules.get(str(alert.get("rule_id") or "").lower(), ("unknown", str(alert.get("rule_id"))))
         src = _d(event.get("siem")).get("source_type") or "unknown"
         ingest = _d(event.get("siem")).get("ingest_id") or alert.get("trigger_event_id")
-        keyed = bool(alert.get("causal_keys"))
+        keys = [k for k in alert.get("causal_keys") or [] if isinstance(k, dict)]
+        keyed = bool(keys)
         rows.append({"step": it.get("step"), "family": fam, "rule": stem, "source": src,
                      "record_type": record_type(src, raw_by_ingest.get(ingest)), "keyed": keyed,
+                     "keyed_linkable": any(k.get("ns") in LINKABLE_NS for k in keys),
                      "pre_reason": None if keyed else classify_unkeyed(event, candidates_fn, hash_fn)})
     return rows
 
@@ -125,8 +134,9 @@ def event_census(events: list, build_keys: Callable) -> dict:
     return out
 
 
-def _rate(k: int, n: int) -> dict:
-    return {"keyed": k, "alerts": n, "value": round(k / n, 4) if n else None}
+def _rate(k: int, n: int, kl: int) -> dict:
+    return {"keyed": k, "keyed_linkable": kl, "alerts": n, "value": round(k / n, 4) if n else None,
+            "linkable_value": round(kl / n, 4) if n else None}
 
 
 def pool(per_story: dict) -> dict:
@@ -143,9 +153,10 @@ def pool(per_story: dict) -> dict:
     def group(field: str) -> dict:
         g: dict = {}
         for r in rows:
-            slot = g.setdefault(r[field], [0, 0])
+            slot = g.setdefault(r[field], [0, 0, 0])
             slot[0] += r["keyed"]
             slot[1] += 1
+            slot[2] += r.get("keyed_linkable", False)
         return {k: _rate(*v) for k, v in sorted(g.items())}
 
     unkeyed: dict = {r: 0 for r in REASONS}
@@ -163,9 +174,10 @@ def pool(per_story: dict) -> dict:
         slot["alerts"] += 1
         slot["reasons"][reason] = slot["reasons"].get(reason, 0) + 1
     k = sum(r["keyed"] for r in rows)
+    kl = sum(r.get("keyed_linkable", False) for r in rows)
     return {
         "basis": "harness-measured (SYNTHETIC, builder-authored telemetry); attack alerts of every storyline",
-        "total": _rate(k, len(rows)),
+        "total": _rate(k, len(rows), kl),
         "by_source": group("source"),
         "by_family": group("family"),
         "by_rule": group("rule"),

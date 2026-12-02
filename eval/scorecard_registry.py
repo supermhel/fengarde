@@ -641,7 +641,8 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return pooled["coverage_all_storylines"]["value"]
     if field in ("cov_source", "cov_family"):
         kc = pooled["keyed_coverage"]["by_" + field.split("_")[1]]
-        return {k: f"{v['keyed']}/{v['alerts']}" for k, v in kc.items()}
+        return {k: f"{v['keyed']}/{v['alerts']} (linkable {v.get('keyed_linkable', v['keyed'])})"
+                for k, v in kc.items()}
     if field == "cov_unkeyed":
         kc = pooled["keyed_coverage"]
         out = {f"reason_{k}": v for k, v in kc["unkeyed"].items() if v}
@@ -1153,21 +1154,22 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         key="causal_coverage_by_source",
-        label="causal keyed coverage by source (attack alerts with a key / attack alerts, all storylines)",
+        label="causal keyed coverage by source (keyed / attack alerts, and keyed_linkable: a proc/flow/agent key)",
         direction="info",
         source="scenario_matrix",
         scope="global",
         extract=lambda d, s: _cl(d, "cov_source"),
         control_key="keyed_coverage_split",
         blind_spot=(
-            "Source = siem.source_type of the alert's trigger event. Only sources whose records carry a producer id "
+            "keyed_linkable counts only keys ws8 can link (proc, flow, agent); a logon key is keyed but never "
+            "linkable (no logon basis). Source = siem.source_type of the alert's trigger event. Only sources whose records carry a producer id "
             "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid). The unkeyed Sysmon "
             "alerts come from twin records built without a ProcessGuid; real Sysmon always carries it. "
             'Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset).'),
     ),
     MetricSpec(
         key="causal_coverage_by_family",
-        label="causal keyed coverage by rule family (rule file prefix: win, common, ot, agent, ...)",
+        label="causal keyed coverage by rule family (keyed / attack alerts, and keyed_linkable; rule file prefix)",
         direction="info",
         source="scenario_matrix",
         scope="global",

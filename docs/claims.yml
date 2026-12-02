@@ -918,7 +918,9 @@ claims:
     Ratcheted (causal/coverage/...). Real lab slice (B7, local, one machine,
     not in the repo): Sysmon 1/5/11 always keyed, Security 4688 never (PID
     only), real 4624/4648 keyed (logon); only 2 of 12 alerts carried a key,
-    all lab keys scope trust asserted.
+    all lab keys scope trust asserted. keyed_linkable (owner decision 2026-12-02:
+    proc/flow/agent keys only, a logon key is never linkable) is 126 of 297,
+    equal to keyed on the twin (no twin alert carries a logon key).
   exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
