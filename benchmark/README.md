@@ -10,7 +10,7 @@ limitations in [`methodology.md`](methodology.md).
 > hand-labeled corpora*, not a field-trial detection rate. The benchmark's
 > credibility is exactly this boundary being stated, not blurred.
 >
-> **Scope:** the real-corpus numbers below grade **6 of the 46 rules**. What evidence exists for each rule, what is not
+> **Scope:** the real-corpus numbers below grade **6 of the 46 rules** (the rule count at the 2026-10-22 snapshot; the repo has 58 rule files today, see `rule-evidence.md` for current per-rule evidence). What evidence exists for each rule, what is not
 > measured anywhere, and the plan to close the gap: [`rule-evidence.md`](rule-evidence.md).
 
 > **Throughput and saturation** (zero-infra per-stage rates, live-stack ramp/soak, bottleneck): see [`loadtest.md`](loadtest.md). The detection numbers below are a separate lane.

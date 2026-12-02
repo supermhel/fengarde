@@ -13,6 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Measured (seed 7, SYNTHETIC builder-authored telemetry):** 126 of 297 attack alerts (0.424) carry keys, every one triggered by a Sysmon (61 of 69), Suricata (34 of 34) or Zeek (31 of 31) record; by rule family `common` 76/166, `win` 50/77, every other family 0 (agent 0/17, ot 0/13, dc 0/11, bank 0/8, n8n 0/2, cloud, email, m365 0/1). Unkeyed 171, reason read off ws4's own key extraction: 146 `source_emits_no_key` (Windows Security / PowerShell / System triggers 4104, 4624, 1102, 7045, 4728 / 4732 / 4726, 5136, 4672; Active Directory 4625; syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...), 17 `scope_missing` (MCP session ids without a key scope: ws4 fails closed), 4 `pid_only` and 4 `no_producer_key_on_record` (twin Sysmon records built without ProcessGuid; real Sysmon carries it), 0 `key_not_on_alert`. The twin has no Security 4688 or 4662 trigger.
 - Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only); 56-59% of the real normalized events would carry a key, but only 2 of 12 alerts did.
 
+### Fixed (2026-12-01, docs truth pass, docs only)
+
+- Stale status text corrected against the code and GitHub: `SSOT.md` (baseline note, branch rows for PRs #213, #214, #217, #218 and #131 now say merged, ADR count 12, the never-committed WS-8 build-plan row), `README.md` and `docs/deployment.md` (latest tag v0.12.0), `docs/upgrade.md` (0.12.0 dated 2026-11-19 as in this file), the edge-time proposal (superseded by ADR-011), ADR-012 (PRs #152/#153 merged 2026-11-19), `benchmark/README.md` (rule count at snapshot), the periodicity spec (`window.py` path). Not changed on purpose: `docs/index.html` counts and the `SSOT.md` split (both decided separately).
+
+### Changed (2026-12-01, roadmap S10: NIS2 incident draft timeline wording)
+
+- `services/ws3-indexer/nis2_template.py`: the incident draft's "Causal timeline" / "Kausaler Ablauf" is now
+  "Timeline of the incident" / "Zeitlicher Ablauf". Each line names its ADR-012 kind: entity edges read
+  `entity-linked` (tactic-derived kinds such as `caused_by` are marked as MITRE labels), ADR-012 links read
+  `key-linked` or `causal` by the same rules as the console's evidence panel (new `evidence_kind.py`; owner-ratified:
+  agent_session never causal, a tie keeps causal eligibility only on process_tree), and a member alert with no edge or
+  link gets its own line (the one-minute path listed 1 of 2 alerts before). A short gloss is printed only for kinds
+  the draft uses.
+- New `test_nis2_timeline_kinds.py`: 200 drafts (every basis x trust x order, DE and EN) say "causal" iff a link is
+  causal by ADR-012; 9 mutations of the template and the kind rules are caught. Claim row `nis2-draft-causal-heading`
+  is now PASS. `fixtures-ai-ot.json` regenerated (its incident reports changed). The demo's lab scenario is a
+  recording and keeps the old heading in its pre-recorded reports until it is re-recorded on a live stack.
+
 ### Added (2026-12-01, ADR-012 order controls and hop rule on causal links, roadmap B3)
 
 - `eval/twin/link_order_controls.py`: the ADR-012 s.3 order controls `mirror`, `swap` and `shift_1h` on the causal links, run in the asserted AND the observed pass (alert times rewritten before the real ws8, keys untouched), pooled in `report.causal_links_pooled`, blocking in the `scenario_matrix` self-check, ratcheted (`causal/(observed/)order/...`, `controls/{mirror,swap,shift_1h}_ok`) and on `eval/SCORECARD.md`. Test `eval/twin/test_link_order_controls.py` (a ws8 ignoring time breaks mirror and swap, a frozen ws8 clock breaks shift_1h); the real-storyline mutants are in `eval/twin/test_causal_gate_wiring.py` (f).

@@ -62,7 +62,7 @@ coincidentally look periodic. Both limitations are stated in the rule's own
 
 ## What shipped
 
-- `services/ws4-detection/window.py`: `hit_periodic()` on both backends,
+- `services/shared/window.py` (at the time `services/ws4-detection/window.py`; moved 2026-08-18): `hit_periodic()` on both backends,
   `_coefficient_of_variation()` helper.
 - `services/ws4-detection/engine.py`: `Rule.periodicity`, wired into
   `evaluate()`'s stateful branch.
