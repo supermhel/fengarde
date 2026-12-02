@@ -50,8 +50,11 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 - **Who checked it:** CI. The [Verify release workflow](https://github.com/supermhel/fengarde/actions/workflows/verify-release.yml)
   (`.github/workflows/verify-release.yml`) runs these commands, plus `cosign verify` on every service image and a
   match of each image digest against the provenance subjects, after every tag release and on demand. It fails on any
-  mismatch, and its run summary lists each artifact and digest it verified. v0.11.0 to v0.11.2 do not verify as
-  written (scope note in SECURITY.md).
+  mismatch, and its run summary lists each artifact and digest it verified. Latest recorded check: v0.12.0 on
+  2026-12-02, [run 46931667327](https://github.com/supermhel/fengarde/actions/runs/46931667327) (cosign v3.1.4;
+  tarball bundle and SLSA provenance `Verified OK`, all 10 service images verified and listed in the provenance).
+  GitHub keeps run logs for 90 days; a newer run of the workflow supersedes this one. v0.11.0 to v0.11.2 do not
+  verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path
 
