@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
+
+- `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
+  offline with WS-3's own `verify_evidence_package()`, loaded by file path (no stack, network, bus, store or service
+  config; the module is stdlib-only). Prints `PASS`, or one line per failure naming the block (exit 1); exit 2 for an
+  unreadable file or invalid JSON. Help text, output and README say what a PASS is not: proof that the stored data is
+  unchanged since ingest (the package is rebuilt from the store, not signed or anchored; roadmap S1).
+- `fengarde-demo --evidence-out FILE` writes the one-minute path's evidence package. Committed synthetic sample
+  `fixtures/evidence/sample-evidence-package.json` (16 blocks) exported that way.
+- `tools/test_verify_evidence.py` (run_all_tests.sh tier fast): the sample passes; a one-byte tamper inside an event
+  block fails naming that block; an edited head, a dropped block and a swapped order fail; an isolated interpreter
+  imports nothing outside the stdlib; a fresh demo export passes. CI job `one-minute-path` also runs the installed
+  `fengarde-verify` on a fresh export and the sample.
+- README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
+  (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+- Review of PR #228: coverage stated exactly. The chained blocks, head, block count and package_id are covered; the
+  top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra top-level keys and extra keys inside a
+  block are hashed by nothing, so edits to them still pass. Help text, PASS output, README and claim row say so, and the
+  test pins each as a known limit (roadmap S1 must flip it). The CLI answers valid non-object JSON with a failure line
+  (`verify_evidence_package()` raises on it; not changed here), prints which `evidence_package.py` judged the file, and
+  warns when that code comes from the current directory instead of its own checkout.
+
 ### Fixed (2026-12-01, docs truth pass, docs only)
 
 - Stale status text corrected against the code and GitHub: `SSOT.md` (baseline note, branch rows for PRs #213, #214, #217, #218 and #131 now say merged, ADR count 12, the never-committed WS-8 build-plan row), `README.md` and `docs/deployment.md` (latest tag v0.12.0), `docs/upgrade.md` (0.12.0 dated 2026-11-19 as in this file), the edge-time proposal (superseded by ADR-011), ADR-012 (PRs #152/#153 merged 2026-11-19), `benchmark/README.md` (rule count at snapshot), the periodicity spec (`window.py` path). Not changed on purpose: `docs/index.html` counts and the `SSOT.md` split (both decided separately).
