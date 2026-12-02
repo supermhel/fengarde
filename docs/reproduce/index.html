@@ -58,6 +58,12 @@
 <pre class="cmd"><span class="p">$</span> python3 -m venv .venv &amp;&amp; . .venv/bin/activate
 <span class="p">$</span> pip install -e . &amp;&amp; fengarde-demo</pre>
       </li>
+      <li class="step" id="verify">
+        <div><h3 class="cond"><span data-i18n="rp_sv_t">Check an evidence package offline</span></h3><p data-i18n="rp_sv_p">fengarde-verify recomputes every block hash, every link and the chain head of an exported package, with no stack, network or service config, and names the block that fails. A pass shows the file is internally consistent, not that the stored data is unchanged: the package is rebuilt from the store on each request and is not signed.</p>
+          <div class="chips"><a class="claim" data-claim="try-verify-evidence" href="../claims/#try-verify-evidence"><span class="badge s-pass">PASS</span><span class="ct"><code>fengarde-verify FILE</code> checks an exported evidence package offline and names the failing block; internal consistency only, not proof the stored data is unchanged since ingest.</span><span class="cid">try-verify-evidence</span></a><a class="claim" data-claim="evidence-tamper-evident" href="../claims/#evidence-tamper-evident"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store).</span><span class="cid">evidence-tamper-evident</span></a></div></div>
+<pre class="cmd"><span class="p">$</span> fengarde-demo --evidence-out pkg.json
+<span class="p">$</span> fengarde-verify pkg.json</pre>
+      </li>
       <li class="step" id="gate">
         <div><h3 class="cond"><span data-i18n="rp_s2_t">The full gate</span></h3><p data-i18n="rp_s2_p">The contract validator and every workstream&#x27;s tests, zero-infra. The same script CI runs on every pull request.</p></div>
 <pre class="cmd"><span class="p">$</span> make test          <span class="c"># = ./run_all_tests.sh</span></pre>
@@ -85,21 +91,21 @@
     <div class="split">
       <div>
         <h2 class="big cond" data-i18n="rp_coming_h">Being written</h2>
-        <p class="lede" style="margin:18px 0 22px" data-i18n="rp_coming_p">Open pull requests, not merged yet. Until they land, the commands above and the files below are what exists.</p>
+        <p class="lede" style="margin:18px 0 22px" data-i18n="rp_coming_p">An open pull request, not merged yet. Until it lands, the commands above and the files beside it are what exists.</p>
         <ul class="coming-list" id="coming">
-          <li data-coming="REPRODUCE.md"><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c1_html"><b>REPRODUCE.md</b>: each check you can run yourself, what a pass shows and what it does not. Open as <a href="https://github.com/supermhel/fengarde/pull/230">PR #230</a>.</span></li>
           <li data-coming="TESTING.md"><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c2_html"><b>TESTING.md</b> and issue forms: how to run FENGARDE on your own machine and report back. Open as <a href="https://github.com/supermhel/fengarde/pull/229">PR #229</a>.</span></li>
-          <li data-coming="tools/verify_evidence.py"><span class="tag-coming" data-i18n="coming">coming</span><span data-i18n-html="rp_c3_html"><b>fengarde-verify</b>: checks an exported evidence package offline (hash chain consistent, nothing more). Open as <a href="https://github.com/supermhel/fengarde/pull/228">PR #228</a>.</span></li>
         </ul>
       </div>
       <div>
         <h2 class="big cond" data-i18n="rp_exists_h">Read now</h2>
         <ul class="linklist" style="margin-top:22px">
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/REPRODUCE.md" data-i18n="rp_e0">REPRODUCE.md, every outside check with what a pass shows and what it does not</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md" data-i18n="rp_e1">CLAIMS.md, the rendered register</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/README.md#try-it" data-i18n="rp_e2">README, Try it</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/SSOT.md" data-i18n="rp_e3">SSOT.md, proven versus claimed</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/console-demo.md" data-i18n="rp_e4">How the console demo is built</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/tools/fengarde_demo.py">tools/fengarde_demo.py</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/tools/verify_evidence.py">tools/verify_evidence.py</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/run_all_tests.sh">run_all_tests.sh</a></li>
         </ul>
       </div>

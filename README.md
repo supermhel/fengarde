@@ -89,6 +89,7 @@ so any piece can be scaled or replaced without rewriting the others.
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 58 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
+| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
@@ -113,6 +114,34 @@ bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo
 
 Debian/Ubuntu: `sudo apt install python3-venv` before `python3 -m venv`. macOS: use a Python 3.11+ from Homebrew
 or python.org; the one from Apple's command-line tools can be older than the 3.11 that `pip install -e .` requires.
+
+### Checking an evidence package offline
+
+```sh
+fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
+fengarde-verify pkg.json                     # or: python tools/verify_evidence.py pkg.json
+fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
+```
+
+[`tools/verify_evidence.py`](tools/verify_evidence.py) runs WS-3's own `verify_evidence_package()` on the
+file, with no stack, network or service config (it loads one standard-library-only module). It prints
+`PASS`, or one line per failure naming the block (exit 1); a test flips one byte of the sample and
+expects the failure ([`tools/test_verify_evidence.py`](tools/test_verify_evidence.py)).
+
+What a PASS covers: the chained blocks (the incident, its alerts, their events and the graph). Their
+content hashes, `prev_hash` links, the chain head, the block count and the `package_id` all recompute,
+so an edit to any of those blocks after export is caught and named.
+
+What a PASS does **not** cover:
+
+- **Fields no hash covers.** The top-level `tenant_id`, `primary_alert_id`, `built_at_ms` and
+  `provenance` (the alert-to-event join list), any extra top-level key, and any extra key added inside
+  a block can be edited and the file still passes. Treat them as unverified. The test pins this as a
+  known limit, so the fix (roadmap S1) has to flip it.
+- **The store.** The package is rebuilt from the store on each request and is not signed or anchored
+  outside it, so a changed store, or blocks re-hashed end to end, gives a package that also passes.
+  It does not show that the alerts and events are the ones originally ingested. A signature or
+  external anchor is roadmap item S1, not built.
 
 **What you're seeing:** 10 failed logins from one IP within 60 seconds (SSH
 `Failed password` or Windows `EventID 4625` — both normalize to the same OCSF
@@ -245,7 +274,9 @@ Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table bel
 **[CLAIMS.md](CLAIMS.md)** with its status, evidence and exit condition (generated from
 [`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
 without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
-not enforced row by row.
+not enforced row by row. To rerun the checks yourself (release signatures, the one-minute path, the
+register, the scorecard, the causal-link gate, the evidence verifier) and read the limits, see
+**[REPRODUCE.md](REPRODUCE.md)**.
 
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)

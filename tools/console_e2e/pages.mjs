@@ -93,7 +93,12 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
 
     // ---------------- /reproduce: unmerged work is marked, not linked ----------------
     await page.goto(URL + "reproduce/", { waitUntil: "load" }); await sleep(200);
-    ok(`${tag}: /reproduce marks REPRODUCE.md, TESTING.md and the verifier as coming, without links`, (await page.$$("#coming .tag-coming")).length === 3 && (await page.$$('a[href*="REPRODUCE.md"], a[href*="TESTING.md"]')).length === 0);
+    const rp = await page.evaluate(() => {
+      const coming = [...document.querySelectorAll("#coming li")].map((li) => li.getAttribute("data-coming"));
+      const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"));
+      return { coming, linked: coming.filter((p) => p && hrefs.some((h) => h.includes("/main/" + p))), reproduce: hrefs.some((h) => h.endsWith("/main/REPRODUCE.md")), verify: !!document.querySelector("#verify a.claim .badge") };
+    });
+    ok(`${tag}: /reproduce: each coming item names its path and is not linked; merged REPRODUCE.md and the verifier step are`, rp.coming.length >= 1 && rp.coming.every(Boolean) && rp.linked.length === 0 && rp.reproduce && rp.verify, JSON.stringify(rp));
 
     // ---------------- lanes: matching chapter + claim chips ----------------
     for (const [p, vid] of [["evaluators/", "fengarde-console-tour"], ["mittelstand/", "fengarde-chapter-triage"], ["mssp/", "fengarde-chapter-access"]]) {

@@ -10,9 +10,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (2026-12-02, project site redesign, roadmap P1)
 
 - The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
-- `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. REPRODUCE.md, TESTING.md and the verifier CLI (R3-R6) are marked "coming" on `/reproduce` until they exist.
+- `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`, 13 cases) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. `/reproduce` links REPRODUCE.md and runs `fengarde-verify` as a step; TESTING.md stays marked "coming" until it exists.
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
+
+### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
+
+- `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
+  (commands from SECURITY.md; v0.12.0 not re-verified for this page, last recorded check v0.11.3), the one-minute path
+  and its stage test, the claim register check, the scorecard rerun, the causal-link gate, and the R3 offline evidence
+  verifier, each with what a pass shows and does not show. Limitations: synthetic data, laptop-scale capacity, evidence
+  rebuilt from the store and not sealed, stub AI, the project page is a stale recording. Snapshot dated 2026-12-02.
+- `tools/test_reproduce_doc.py` (run_all_tests.sh tier fast): relative links and anchors resolve, every script, make
+  target, console script and claim row it names exists, the snapshot is dated, the three required limits are present.
+- README "What is real" links REPRODUCE.md.
+- Review of PR #230: section 6 and the limitations say exactly what the verifier covers (the chained blocks) and what no
+  hash covers (top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra keys); the 150 events/s line
+  carries its "lag flat only for the first 6 minutes" caveat; the report section names the existing `author-verified`
+  label; `tools/test_reproduce_doc.py` also checks every status the page quotes for a claim row.
+
+### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
+
+- `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
+  offline with WS-3's own `verify_evidence_package()`, loaded by file path (no stack, network, bus, store or service
+  config; the module is stdlib-only). Prints `PASS`, or one line per failure naming the block (exit 1); exit 2 for an
+  unreadable file or invalid JSON. Help text, output and README say what a PASS is not: proof that the stored data is
+  unchanged since ingest (the package is rebuilt from the store, not signed or anchored; roadmap S1).
+- `fengarde-demo --evidence-out FILE` writes the one-minute path's evidence package. Committed synthetic sample
+  `fixtures/evidence/sample-evidence-package.json` (16 blocks) exported that way.
+- `tools/test_verify_evidence.py` (run_all_tests.sh tier fast): the sample passes; a one-byte tamper inside an event
+  block fails naming that block; an edited head, a dropped block and a swapped order fail; an isolated interpreter
+  imports nothing outside the stdlib; a fresh demo export passes. CI job `one-minute-path` also runs the installed
+  `fengarde-verify` on a fresh export and the sample.
+- README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
+  (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+- Review of PR #228: coverage stated exactly. The chained blocks, head, block count and package_id are covered; the
+  top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra top-level keys and extra keys inside a
+  block are hashed by nothing, so edits to them still pass. Help text, PASS output, README and claim row say so, and the
+  test pins each as a known limit (roadmap S1 must flip it). The CLI answers valid non-object JSON with a failure line
+  (`verify_evidence_package()` raises on it; not changed here), prints which `evidence_package.py` judged the file, and
+  warns when that code comes from the current directory instead of its own checkout.
 
 ### Fixed (2026-12-01, docs truth pass, docs only)
 
