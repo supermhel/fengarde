@@ -1118,9 +1118,12 @@ class Rule:
     def record_distinct_evidence(self, plan) -> None:
         """Distinct-count rules: remember the event's real ingest id in the sibling
         evidence window (same window length), so the alert cites events, not values.
-        An event without an ingest id records nothing (never a fabricated id)."""
+        An event without an ingest id records nothing (never a fabricated id).
+        Uses the counter's ``record()`` where it has one: the evidence write must not
+        move the in-process counter's idle-key sweep (see DequeWindowCounter.record)."""
         if plan.kind == "distinct" and plan.evidence_member:
-            self._counter.hit(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.evidence_member)
+            write = getattr(self._counter, "record", None) or self._counter.hit
+            write(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.evidence_member)
 
     def _finish_stateful(self, plan, result) -> bool:
         if plan.kind == "periodic":

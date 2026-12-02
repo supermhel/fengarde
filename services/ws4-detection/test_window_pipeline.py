@@ -36,6 +36,7 @@ class RecordingCounter(DequeWindowCounter):
     def __init__(self):
         super().__init__()
         self.single_calls = 0
+        self.records = 0
         self.batches: list[int] = []
 
     def hit(self, *a, **k):
@@ -46,11 +47,16 @@ class RecordingCounter(DequeWindowCounter):
         self.single_calls += 1
         return super().hit_distinct(*a, **k)
 
+    def record(self, *a, **k):
+        self.records += 1
+        return super().record(*a, **k)
+
     def hit_many(self, ops):
         self.batches.append(len(ops))
         out = []
         for kind, key, now, win, arg in ops:
             out.append(super().hit(key, now, win, arg) if kind == "hit"
+                       else self.record(key, now, win, arg) if kind == "record"
                        else super().hit_distinct(key, now, win, arg))
         return out
 
@@ -105,8 +111,10 @@ def test_batched_equals_sequential_and_uses_one_call_per_event():
     # every event contributes at most ONE batched call, and the total number of
     # window ops is identical either way
     check(len(c_pipe.batches) <= len(evs), "at most one hit_many per event")
-    total_pipe = sum(c_pipe.batches) + c_pipe.single_calls
+    # (S11 evidence writes go through record() on both paths and are counted apart)
+    total_pipe = sum(c_pipe.batches) - c_pipe.records + c_pipe.single_calls
     check(total_pipe == c_seq.single_calls, f"same number of window ops: {total_pipe} vs {c_seq.single_calls}")
+    check(c_pipe.records == c_seq.records, f"same number of evidence writes: {c_pipe.records} vs {c_seq.records}")
     # and the window state ends up identical
     check(c_seq._w == c_pipe._w and c_seq._dw == c_pipe._dw, "window state differs after the stream")
 
@@ -168,9 +176,31 @@ def test_distinct_rule_cites_ingest_ids_on_both_paths():
     check(cited.get(False) == cited.get(True), f"batched and sequential cite different events: {cited}")
 
 
+def test_evidence_window_does_not_move_the_sweep():
+    """S11 follow-up: the ``#ev`` evidence write uses ``record()``, which does not advance the
+    in-process counter's 1-in-N idle-key sweep. With ``hit()`` every distinct event ticked the sweep
+    twice, so sweeps ran on different (under shuffled arrival: late-stamped) hits and the eval
+    ratchet lost brute-force/port-scan detections in ``delivery/shuffle_arrival``."""
+    c = DequeWindowCounter()
+    c.record("k#ev", 1_000, 60_000, "a")
+    check(c._hits == 0, f"record() must not tick the sweep, _hits={c._hits}")
+    check(c.members("k#ev") == ["a"], f"record() must still store the member, got {c.members('k#ev')}")
+    c.hit("k", 1_000, 60_000, "a")
+    check(c._hits == 1, f"hit() ticks the sweep once, _hits={c._hits}")
+    _L, _ws2, ws4, det, counter = build(False)
+    for ev in _denies():
+        det.process(dict(ev, siem=dict(ev["siem"])))
+    check(counter._hits == counter.single_calls,
+          f"sweep ticks ({counter._hits}) must equal rule window ops ({counter.single_calls}); "
+          "the evidence window must not add ticks")
+    ev_keys = [k for k in counter._w if k.endswith("#ev")]
+    check(ev_keys and all(m.startswith("deny-") for k in ev_keys for m in counter.members(k)),
+          f"evidence window must hold the ingest ids, keys={ev_keys}")
+
+
 def main() -> int:
     for fn in (test_batched_equals_sequential_and_uses_one_call_per_event, test_env_switch_and_fallbacks,
-               test_distinct_rule_cites_ingest_ids_on_both_paths):
+               test_distinct_rule_cites_ingest_ids_on_both_paths, test_evidence_window_does_not_move_the_sweep):
         n = len(FAILS)
         try:
             fn()

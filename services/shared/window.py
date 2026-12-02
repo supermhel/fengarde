@@ -227,6 +227,22 @@ class DequeWindowCounter:
                 heapq.heappush(heap, (cur, k))  # hit since this entry was queued
 
     def hit(self, key: str, now_ms: int, window_ms: int, member=None) -> int:
+        count = self._record(key, now_ms, window_ms, member)
+        self._sweep(now_ms)
+        return count
+
+    def record(self, key: str, now_ms: int, window_ms: int, member=None) -> int:
+        """``hit()`` without advancing the idle-key sweep (S11, 2026-12-02).
+
+        For side windows that only keep evidence, e.g. WS-4's ``<window>#ev`` ingest
+        ids for distinct-count rules. The sweep runs every ``_SWEEP_EVERY`` hits on
+        the triggering hit's own clock (see ``_sweep``), so an extra hit per event
+        would change WHEN it runs and WHOSE clock judges the other keys; under
+        shuffled arrival that evicted live brute-force/scan state (eval ratchet,
+        ``delivery/shuffle_arrival``). A recorded key is still swept when idle."""
+        return self._record(key, now_ms, window_ms, member)
+
+    def _record(self, key: str, now_ms: int, window_ms: int, member=None) -> int:
         w = self._w[key]
         members = self._live_members[key]
         horizon = now_ms - window_ms
@@ -304,7 +320,6 @@ class DequeWindowCounter:
             self._live_members.pop(key, None)
             self._last.pop(key, None)
             self._exp.pop(key, None)
-        self._sweep(now_ms)
         return count
 
     def hit_distinct(self, key: str, now_ms: int, window_ms: int,
@@ -506,11 +521,16 @@ class RedisWindowCounter:
         res = pipe.execute()
         return int(res[2])  # ZCARD result
 
+    def record(self, key: str, now_ms: int, window_ms: int, member=None) -> int:
+        """Same as ``hit()``: Redis expires per key and has no sweep to disturb."""
+        return self.hit(key, now_ms, window_ms, member)
+
     def hit_many(self, ops: list) -> list:
         """Run several ``hit`` / ``hit_distinct`` calls in ONE round trip.
 
-        ``ops``: ``("hit", key, now_ms, window_ms, member)`` or
-        ``("distinct", key, now_ms, window_ms, value)`` tuples; returns the
+        ``ops``: ``("hit", key, now_ms, window_ms, member)``,
+        ``("record", key, now_ms, window_ms, member)`` (same as ``hit`` here, see
+        :meth:`record`) or ``("distinct", key, now_ms, window_ms, value)`` tuples; returns the
         counts in the same order. Each op is the same single EVALSHA as
         :meth:`hit` / :meth:`hit_distinct` (each atomic on its own key), queued
         on one non-transactional pipeline, so the result of every op equals
@@ -519,13 +539,13 @@ class RedisWindowCounter:
         if not ops:
             return []
         if not self._use_lua or any(op[0] == "distinct" for op in ops) and not self._gt_supported():
-            return [self.hit(op[1], op[2], op[3], op[4]) if op[0] == "hit"
+            return [self.hit(op[1], op[2], op[3], op[4]) if op[0] in ("hit", "record")
                     else self.hit_distinct(op[1], op[2], op[3], value=op[4]) for op in ops]
         pipe = self.r.pipeline(transaction=False)
         for kind, key, now_ms, window_ms, arg in ops:
             horizon = now_ms - window_ms
             ttl = max(1, window_ms // 1000 + 1)
-            if kind == "hit":
+            if kind in ("hit", "record"):
                 zkey = f"{self.ns}:{key}"
                 m = str(arg) if arg is not None else str(now_ms)
                 self._script("hit", _HIT_LUA)(keys=[zkey], args=[m, now_ms, horizon - 1, ttl], client=pipe)

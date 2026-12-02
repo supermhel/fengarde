@@ -444,7 +444,8 @@ class Detector:
                                    else ("hit", p.key, p.now, p.window_ms, p.member))
                         if p.kind == "distinct" and p.evidence_member:
                             # roadmap S11: the distinct rule's sibling evidence window, same round trip
-                            ops.append(("hit", evidence_window_key(p.key), p.now, p.window_ms, p.evidence_member))
+                            # ("record": a counter with an idle-key sweep must not tick it for this op)
+                            ops.append(("record", evidence_window_key(p.key), p.now, p.window_ms, p.evidence_member))
                     raw = counter.hit_many(ops)
                     results = [raw[i] for i in at]
                 except (TypeError, ValueError):
