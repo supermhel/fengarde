@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/claims.yml` / `CLAIMS.md`: `hero`, `intro-pipeline` and `notdone-syslog` move to PASS with the new wording; `why-evidence`, `cap-causal-graph` and `causal-key-linked` stay INSUFFICIENT with exit conditions updated for B3 (#221): what remains is a real capture graded through the gate (RD1/RD2). `perf-zero-infra` stays INSUFFICIENT: a re-measure on a contended host was discarded and is pending on an idle one.
 - Not changed: `docs/index.html` and the console Sources text still say "verified incident" / UDP only.
 
+### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
+
+- `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
+  page), what each shows and does not show, which issue template fits which result, what to redact, and that failed
+  runs are welcome and counted (owner decision: run reports, failures included, are the first adoption measure).
+- `.github/ISSUE_TEMPLATE/`: issue forms `run_report.yml` (OS, Python, Docker or not, which path, outcome, output),
+  `install_problem.yml`, `demo_feedback.yml`, `detection_feedback.yml`, `evaluation_finding.yml`, and `config.yml`
+  with a private security-advisory link. The five existing Markdown templates are unchanged.
+- `tools/test_issue_templates.py` (run_all_tests.sh tier fast): every form parses against the issue-form fields used,
+  ids and labels are unique, TESTING.md's local links resolve and it links every form, README links TESTING.md.
+- README "Try it" and CONTRIBUTING link TESTING.md.
+
 ### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
 
 - `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
