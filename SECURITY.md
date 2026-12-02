@@ -456,18 +456,19 @@ and release:
 ```bash
 cosign verify \
   ghcr.io/supermhel/fengarde-ws3-indexer:<VERSION> \
-  --certificate-identity-regexp \
-    '^https://github.com/supermhel/fengarde/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+  --certificate-identity \
+    'https://github.com/supermhel/fengarde/.github/workflows/release.yml@refs/tags/<VERSION>' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
 ```
 
-The `--certificate-identity-regexp` pins the signing identity to this repo's
-`release.yml` running at the release tag — a signature minted by an attacker's
-fork of the workflow won't match it, even though both use the same public
-Sigstore root of trust. The pattern accepts an optional semver pre-release
-suffix (`-rc1`, `-alpha.1`, ...) because `release.yml` triggers and signs on
-any `v*` tag, not just stable releases — see its `:latest` image-tag gating
-(stable tags only) for the *separate* decision of which tag moves `:latest`.
+`--certificate-identity` is matched as a literal string: it pins the signing identity to this repo's
+`release.yml` running at exactly the tag you are verifying. A signature minted by an attacker's fork of the
+workflow won't match it, even though both use the same public Sigstore root of trust, and neither will this
+repository's own signature for a different tag (so an older release relabelled as a newer one fails). Put the
+full tag in place of `<VERSION>`, including any pre-release suffix (`v1.2.0-rc1`): `release.yml` signs on any
+`v*` tag (see its `:latest` image-tag gating, stable tags only, for which tag moves `:latest`). Until 2026-12-02
+this page showed a `--certificate-identity-regexp` that accepted any version tag: it checked the signature and
+the repository, but not which release the file belongs to.
 
 ### 2. Verify the source-tarball release artifact (sign-blob)
 
@@ -481,8 +482,8 @@ files from the release and verify:
 ```bash
 cosign verify-blob \
   --bundle   fengarde-<VERSION>.tar.gz.bundle \
-  --certificate-identity-regexp \
-    '^https://github.com/supermhel/fengarde/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+  --certificate-identity \
+    'https://github.com/supermhel/fengarde/.github/workflows/release.yml@refs/tags/<VERSION>' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   fengarde-<VERSION>.tar.gz
 ```
@@ -514,12 +515,22 @@ cosign verify-blob-attestation \
   --certificate-identity-regexp \
     '^https://github.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_generic_slsa3\.yml@refs/tags/v2\.1\.0$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  --certificate-github-workflow-repository 'supermhel/fengarde' \
+  --certificate-github-workflow-ref 'refs/tags/<VERSION>' \
   --bundle <provenance>.intoto.jsonl \
   --type slsaprovenance \
   fengarde-<VERSION>.tar.gz
 ```
 
-(Tested 2026-10-22 with cosign v3.0.2 against the v0.11.2 release: `Verified OK`; with cosign 2.4.x add
+The certificate's identity is the generator's reusable workflow, which any repository can call, so the identity
+alone does not say whose build this is. The two `--certificate-github-workflow-*` flags pin the calling repository
+and tag (Fulcio's GitHub workflow repository and ref extensions); without them, a provenance file made by another
+repository with the same generator version would also pass. The signed statement says the same in
+`.predicate.invocation.configSource` (`uri` `git+https://github.com/supermhel/fengarde@refs/tags/<VERSION>`,
+`entryPoint` `.github/workflows/release.yml`), which the CI check below also compares.
+
+(Tested 2026-10-22 with cosign v3.0.2 against the v0.11.2 release: `Verified OK`, before the two repository/ref
+flags were added on 2026-12-02; the flags are exercised by the CI check below. With cosign 2.4.x add
 `--new-bundle-format`. The attested subjects are the tarball and every service image digest.)
 
 where `<provenance>` is the attestation filename from the release (it is the
@@ -528,7 +539,7 @@ tarball name with `.intoto.jsonl` appended, e.g.
 
 **Re-runs.** The signing identity is the workflow ref that ran: a release run by pushing a `v*` tag is signed as
 `release.yml@refs/tags/vX.Y.Z` and passes every check above. A manual `workflow_dispatch` re-run is signed as
-`release.yml@refs/heads/main` and does NOT match these regular expressions (it also re-signs the images), so
+`release.yml@refs/heads/main` and does NOT match these identities (it also re-signs the images), so
 release by pushing a new tag; use a dispatch run only to repair an incomplete release and say so in its notes.
 (v0.11.2 was re-run by dispatch on 2026-10-22: its tarball bundle and image signatures carry the `main` identity.)
 
@@ -540,6 +551,16 @@ that FENGARDE is free of vulnerabilities. That trust still rests on code
 review, the CI gate, and the threat boundary documented above. See
 `.github/workflows/release.yml` for how the signing is wired, and
 `tools/verify_action_pins.py` for how every action it runs stays SHA-pinned.
+
+**Checked in CI.** `.github/workflows/verify-release.yml` runs steps 1 to 3 above, with the identities pinned to
+the exact tag as shown. It is set to run after a Release run started by a tag push, on demand for any tag
+(`workflow_dispatch`), and on a PR that edits it (against the latest release). It downloads the tarball, its
+bundle and the provenance file, verifies both, compares the provenance's `configSource`, verifies the signature of
+every service image (the list is every `services/*/Dockerfile` in the verified tarball), and checks that each
+image digest is a subject of the provenance. Negative controls follow: the same files checked against another
+repository or another tag must be rejected. Any mismatch fails the run; the run summary lists what was verified.
+The post-release trigger takes effect from the first tag pushed after the workflow merged; until then the record
+is the pull-request run cited in REPRODUCE.md (v0.12.0, 2026-12-02, negative controls included).
 
 ---
 

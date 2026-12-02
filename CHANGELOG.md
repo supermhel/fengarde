@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, release verification in CI)
+
+- `.github/workflows/verify-release.yml`: after every Release run started by a tag push, and on demand for any tag,
+  runs SECURITY.md's cosign commands against the published release (tarball bundle, SLSA provenance, every service
+  image) and checks each image digest against the provenance subjects; fails on any mismatch. The image list comes
+  from the verified tarball's `services/*/Dockerfile`, not a typed list. A PR that edits the workflow runs it against
+  the latest release. REPRODUCE.md now cites this workflow instead of the 2026-10-22 manual check of v0.11.3.
+- Every check is pinned to this repository and the exact tag: the tarball and image identity is the literal
+  `release.yml@refs/tags/<tag>` (`--certificate-identity`), and the SLSA provenance, whose certificate names the
+  shared generator, must also carry this repository and tag as the calling workflow
+  (`--certificate-github-workflow-repository/-ref`) and in its `configSource`. Negative controls (another repository
+  or another tag) must be rejected. SECURITY.md and REPRODUCE.md show the same pinned commands; the earlier
+  documented regex accepted any version tag, and the provenance command accepted a file made by any repository using
+  the same generator (review of PR #247).
+
 ### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
 
 - `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.
-
 
 ### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
 
