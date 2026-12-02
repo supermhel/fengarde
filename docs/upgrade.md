@@ -59,7 +59,7 @@ Every release section in `CHANGELOG.md` documents its own upgrade contract
 under an **Upgrade notes** heading (added by the release-prep commit):
 
 ```
-## [0.12.0] - 2026-11-05
+## [0.12.0] - 2026-11-19
 
 ### Upgrade notes
 - None (no schema/migration/backward-incompatible changes).
