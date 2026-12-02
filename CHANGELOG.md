@@ -12,10 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lab/windows/sandbox/`: `start-capture.cmd` (double-click) stages this repo's lab configs plus the Sysmon and Fluent Bit binaries the owner places under `tools\` (git-ignored, hashes printed, nothing is downloaded), writes a `.wsb` from `fengarde-capture.wsb.template` and starts Windows Sandbox with no network, clipboard, audio, video, printer or GPU, one read-only input mapping and one empty per-run read-write output folder. `sandbox-capture.ps1` (refuses to run outside the sandbox user) installs Sysmon, starts Fluent Bit and plays 19 marked steps: benign processes, a cmd -> powershell -> cmd process tree, a loopback connection between two processes, file writes, local account and logon activity (4720, 4625 x8, 4624, 4648), and a local attack simulation (discovery, encoded PowerShell, add to Administrators, scheduled task, account removal); it exports `records.ndjson`, `sequence-manifest.json` (steps, times, expected parent/child and connection pairs), `environment.json` and `SHA256SUMS.txt`, checks that the promised records exist (`DONE.txt` only when they do, otherwise `INCOMPLETE.txt` and the sandbox stays open), replaces the throwaway password in the output copy, then shuts down so everything else is wiped. The Administrators group name is resolved from its SID so the capture also works on a German Windows. README covers enabling the Windows Sandbox feature once (admin), the one double-click start, and that outputs are scrubbed and owner-reviewed before any commit. Not yet run: the owner runs it.
 - `tools/test_lab_sandbox.py` (run_all_tests.sh tier fast): static checks only (wsb isolation and mappings, sandbox-only guard before any state change, no network or host-path access in the in-sandbox script, step markers, staging, `.gitignore`, README, and a PowerShell parse of both scripts where a PowerShell exists).
 
+### Added (2026-12-02, release verification in CI)
+
+- `.github/workflows/verify-release.yml`: after every Release run started by a tag push, and on demand for any tag,
+  runs SECURITY.md's cosign commands against the published release (tarball bundle, SLSA provenance, every service
+  image) and checks each image digest against the provenance subjects; fails on any mismatch. The image list comes
+  from the verified tarball's `services/*/Dockerfile`, not a typed list. A PR that edits the workflow runs it against
+  the latest release. REPRODUCE.md now cites this workflow instead of the 2026-10-22 manual check of v0.11.3.
+- Every check is pinned to this repository and the exact tag: the tarball and image identity is the literal
+  `release.yml@refs/tags/<tag>` (`--certificate-identity`), and the SLSA provenance, whose certificate names the
+  shared generator, must also carry this repository and tag as the calling workflow
+  (`--certificate-github-workflow-repository/-ref`) and in its `configSource`. Negative controls (another repository
+  or another tag) must be rejected. SECURITY.md and REPRODUCE.md show the same pinned commands; the earlier
+  documented regex accepted any version tag, and the provenance command accepted a file made by any repository using
+  the same generator (review of PR #247).
+
 ### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
 
 - `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.
-
 
 ### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
 
