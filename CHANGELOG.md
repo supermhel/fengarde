@@ -12,10 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
   with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
   maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
-  so merges use an admin bypass of that review, each with the owner's recorded OK for that PR; required CI still has
+  so merges use an admin bypass of that review, each with the owner's written OK for that PR given before the merge
+  (a merge by the owner's account alone is not evidence of an OK, since AI sessions run `gh` with those credentials); required CI still has
   to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
   ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
-  only their author has run, and how it becomes "reproduced by @name".
+  only their author has run, from this PR on (existing numbers not marked yet), and how it becomes "reproduced by @name".
 - `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
   paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
   are unchanged.

@@ -56,7 +56,8 @@ def main() -> int:
     gov = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
     for needle in ("admin bypass", "recorded OK", "When this ends", "### 1. First contribution",
                    "### 2. Regular contributor", "### 3. Reviewer", "no paid review", "author-verified",
-                   "good first issue"):
+                   "good first issue", "given before the merge",
+                   "not by itself evidence of an OK", "Not applied yet to existing numbers"):
         if needle.lower() not in gov.lower():
             errs.append(f"GOVERNANCE.md: missing {needle!r}")
     errs += links_resolve(ROOT / "GOVERNANCE.md") + links_resolve(ROOT / "MAINTAINERS.md")

@@ -68,9 +68,12 @@ person qualified to review. So, stated plainly:
 
 - **Merges to `main` use an admin bypass** of the required-review rule. The bypass skips only the
   missing human approval; required CI checks still have to pass.
-- **Each bypass needs the owner's recorded OK for that pull request**: a comment by the owner on the
-  pull request, or a merge by the owner's own account after reading it. An OK for one pull request does
-  not carry over to another, and no automation merges with the bypass on its own.
+- **Each bypass needs the owner's recorded OK for that pull request, given before the merge**: the
+  owner's own written approval naming that pull request, either as a comment on it or as an explicit
+  message to the agent doing the merge (quoted on the pull request when the merge happens). **A merge by
+  the owner's account is not by itself evidence of an OK**: AI sessions run `gh` with the owner's
+  credentials, so a merge event cannot show who decided. An OK for one pull request does not carry over
+  to another, and no automation merges with the bypass without that written OK.
 - Before the owner's OK, the change gets an **independent review** that did not write the change (today
   usually an AI review run in a separate session, with its findings posted to or linked from the pull
   request). That review is recorded, but it is **not** the qualified second reviewer this policy is
@@ -86,10 +89,12 @@ when no reviewer answers in time; such a merge says so in its description and ge
 Numbers and findings about FENGARDE (detection rates, throughput, a claim checked, a run report with
 measurements) are only as good as the number of people who have rerun them. The convention:
 
-- A result that **only its author has run** is marked **`author-verified`**: the label on its issue or
-  pull request, and the words "author-verified" next to the result where it is published (README, docs,
-  a write-up). This includes the maintainer's own results: almost every number in this repository is
-  author-verified today.
+- **From this pull request on**, a result that **only its author has run** is marked **`author-verified`**:
+  the label on its issue or pull request, and the words "author-verified" next to the result where it is
+  published (README, docs, a write-up). This includes the maintainer's own results.
+- **Not applied yet to existing numbers.** Almost every number already in the README and docs has been
+  run only by the maintainer, but none carries the marker yet; marking them is a follow-up. Until then,
+  read an unmarked number in this repository as author-verified, not as reproduced.
 - When **someone else reruns it** following `REPRODUCE.md` (roadmap R5) and posts their run (commands,
   commit, output), the result is marked **reproduced by @name** with a link to that run, and the label
   is removed. A rerun that disagrees is posted next to the original, not instead of it.
