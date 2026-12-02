@@ -6,7 +6,11 @@
   exported by `fengarde-demo --evidence-out`) passes, exit 0;
 - changing ONE byte inside a block's content fails, exit 1, naming that block;
 - an edited chain head, a dropped block and a swapped block order each fail;
-- an unreadable file or invalid JSON exits 2;
+- an unreadable file or invalid JSON exits 2; valid JSON that is not an object fails
+  with a line (exit 1), not a traceback;
+- KNOWN LIMIT, pinned: edits to fields no hash covers (top-level tenant_id,
+  primary_alert_id, built_at_ms, provenance, extra top-level keys, extra keys inside
+  a block) still PASS. When roadmap S1 covers them, these checks must be flipped;
 - the verifier loads no service module beyond evidence_package.py and nothing
   outside the standard library (no bus, store or service config);
 - a package freshly exported by `fengarde-demo --evidence-out` passes too, so the
@@ -69,6 +73,9 @@ def main() -> int:
     code, out = run(SAMPLE)
     expect("committed sample package passes", code == 0 and out.startswith("PASS"), out)
     expect("PASS output states the limit (no signature or anchor)", "not proof" in out.lower() and "anchor" in out, out)
+    expect("PASS output names the unhashed fields", all(f in out for f in ("tenant_id", "built_at_ms", "provenance")), out)
+    expect("PASS output names the verifier code that judged the file", "verifier code:" in out
+           and "evidence_package.py" in out, out)
 
     with tempfile.TemporaryDirectory() as tmp_name:
         tmp = Path(tmp_name)
@@ -102,6 +109,27 @@ def main() -> int:
         code, out = run(SAMPLE, write(tmp, "t2.json", mutated))
         expect("several files: worst result wins", code == 1 and "PASS" in out and "FAIL" in out, out)
 
+        for label, data in (("list", b"[]"), ("null", b"null"), ("string", b'"pkg"')):
+            code, out = run(write(tmp, f"top-{label}.json", data))
+            expect(f"top-level JSON {label} fails with a line, no traceback",
+                   code == 1 and "must be a JSON object" in out, out)
+
+        # KNOWN LIMIT (review of PR #228): these fields are covered by no hash, so an edit
+        # passes. This pins the documented gap; covering them (roadmap S1) must flip it.
+        uncovered = {
+            "tenant_id": lambda p: p.__setitem__("tenant_id", "other-tenant"),
+            "primary_alert_id": lambda p: p.__setitem__("primary_alert_id", "forged"),
+            "built_at_ms": lambda p: p.__setitem__("built_at_ms", 1),
+            "provenance": lambda p: p.__setitem__("provenance", []),
+            "extra top-level key": lambda p: p.__setitem__("note", "added after export"),
+            "extra key inside a block": lambda p: p["blocks"][1].__setitem__("note", "added after export"),
+        }
+        for field, edit in uncovered.items():
+            pkg = json.loads(raw)
+            edit(pkg)
+            code, out = run(write(tmp, "uncovered.json", json.dumps(pkg).encode()))
+            expect(f"KNOWN LIMIT: an edit to {field} still passes (not hashed; roadmap S1)", code == 0, out)
+
         # Standalone: a fresh interpreter, isolated (-I: no PYTHONPATH, no user site),
         # runs the verifier on the sample and reports every non-stdlib module it loaded.
         probe = (
@@ -133,7 +161,7 @@ def main() -> int:
     if failed:
         print(f"[FAIL] verify_evidence: {len(failed)} check(s) failed: {failed}")
         return 1
-    print("[OK] verify_evidence: sample passes, one-byte tamper and chain edits fail naming the block, stdlib only")
+    print("[OK] verify_evidence: sample passes, chain edits fail naming the block, unhashed metadata is a pinned known limit")
     return 0
 
 

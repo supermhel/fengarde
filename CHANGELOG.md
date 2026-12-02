@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fengarde-verify` on a fresh export and the sample.
 - README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
   (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+- Review of PR #228: coverage stated exactly. The chained blocks, head, block count and package_id are covered; the
+  top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra top-level keys and extra keys inside a
+  block are hashed by nothing, so edits to them still pass. Help text, PASS output, README and claim row say so, and the
+  test pins each as a known limit (roadmap S1 must flip it). The CLI answers valid non-object JSON with a failure line
+  (`verify_evidence_package()` raises on it; not changed here), prints which `evidence_package.py` judged the file, and
+  warns when that code comes from the current directory instead of its own checkout.
 
 ### Fixed (2026-12-01, docs truth pass, docs only)
 
