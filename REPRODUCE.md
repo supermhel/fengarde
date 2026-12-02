@@ -30,15 +30,20 @@ authoritative commands, the identity they pin and the scope notes are in
 V=v0.12.0
 # the source tarball and its signature bundle
 cosign verify-blob --bundle fengarde-$V.tar.gz.bundle \
-  --certificate-identity-regexp '^https://github.com/supermhel/fengarde/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+  --certificate-identity "https://github.com/supermhel/fengarde/.github/workflows/release.yml@refs/tags/$V" \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   fengarde-$V.tar.gz
 # the SLSA provenance, against the same tarball
 cosign verify-blob-attestation --bundle fengarde-$V.tar.gz.intoto.jsonl --type slsaprovenance \
   --certificate-identity-regexp '^https://github.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_generic_slsa3\.yml@refs/tags/v2\.1\.0$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  --certificate-github-workflow-repository supermhel/fengarde \
+  --certificate-github-workflow-ref "refs/tags/$V" \
   fengarde-$V.tar.gz
 ```
+
+Both checks are pinned to this repository and to the tag in `$V`: a file signed for another tag, or a provenance
+made by another repository with the same SLSA generator, fails.
 
 SECURITY.md also shows how to verify a service image (`cosign verify ghcr.io/supermhel/fengarde-<service>:<VERSION>`)
 and how to compare an image digest with the provenance subjects. With cosign 2.4.x add
@@ -47,8 +52,16 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 - **A pass shows** the file you downloaded is byte for byte what this repository's release workflow built and
   signed for that tag.
 - **It does not show** that the code is correct or free of vulnerabilities.
-- **Who checked it:** SECURITY.md records a check of v0.11.3 (2026-10-22, cosign v3.0.2). v0.12.0 was not
-  re-verified for this page. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
+- **Who checked it:** CI. v0.12.0 was verified on 2026-12-02 by
+  [run 46941517887](https://github.com/supermhel/fengarde/actions/runs/46941517887), a pull-request run of the
+  [Verify release workflow](https://github.com/supermhel/fengarde/actions/workflows/verify-release.yml)
+  (`.github/workflows/verify-release.yml`; cosign v3.1.4), with the commands above pinned to v0.12.0: tarball
+  bundle and SLSA provenance `Verified OK`; the provenance's `configSource` names this repository at
+  `refs/tags/v0.12.0` and `.github/workflows/release.yml`; all 10 service images verified, each digest found in the
+  provenance; and four negative controls (the provenance or the tarball checked against another repository or
+  another tag) rejected with cosign's identity-mismatch error. The workflow is set to run after every release pushed
+  as a tag, from the next tag on (the trigger is new), and on demand. GitHub keeps run logs for 90 days. v0.11.0 to
+  v0.11.2 do not verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path
 
