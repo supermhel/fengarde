@@ -9,8 +9,10 @@
   5. NEGATIVE CONTROL: with the sender_auth stamp removed from handle_batch, check 4 fails (it is load-bearing)
   6. review M1 (PR #245): a line written in the wrong order is refused, non-ASCII tokens are refused, and NO error
      text ever contains either column of the offending line (a token must never reach the log)
-  7. review M2: a file with a UTF-8 byte-order mark loads; a missing file raises OSError; with a sender token file
-     configured, a listener that did not start turns the ws1 health worker red
+  7. review M2: a file with a UTF-8 byte-order mark loads; a missing file raises OSError
+  8. review M2b: the REAL ws1 daemon (subprocess) EXITS with status 2 when a sender token file is configured and the
+     listener is refused (swapped line, missing file), and logs no token; with a valid file it stays up and /health
+     answers 200 (positive control)
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -49,6 +51,64 @@ def raises(fn) -> bool:
     except ValueError:
         return True
     return False
+
+
+def _free_port() -> int:
+    import socket  # noqa: PLC0415
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0) -> tuple[int | None, str]:
+    """Run the real ws1 daemon (main.py) with a sender token file. expect_exit: return its exit code. Otherwise wait
+    for /health to answer, return the HTTP status, then stop it. Memory bus, loopback, ephemeral ports."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    port = _free_port()
+    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
+           "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": str(port),
+           "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
+           "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
+    for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE"):
+        env.pop(k, None)
+    proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                            errors="replace")
+    try:
+        if expect_exit:
+            try:
+                out, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, _ = proc.communicate()
+                return None, out
+            return proc.returncode, out
+        status = None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                conn.request("GET", "/health")
+                status = conn.getresponse().status
+                conn.close()
+                if status == 200:
+                    time.sleep(1.0)   # let the 'loaded' line flush
+                    break
+            except OSError:
+                pass
+            time.sleep(0.3)
+        proc.terminate()
+        try:
+            out, _ = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+        return status, out
+    finally:
+        if proc.poll() is None:
+            proc.kill()
 
 
 def error_text(fn) -> str:
@@ -164,7 +224,7 @@ def main() -> int:
         kw.pop("sender_id", None)
         return orig(self, *a, **kw)
 
-    HttpJsonCollector.handle_batch = no_stamp
+    setattr(HttpJsonCollector, "handle_batch", no_stamp)  # noqa: B010 (mypy method-assign)
     bus = Bus()
     c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
     c.start()
@@ -174,7 +234,7 @@ def main() -> int:
         check(len(m) == 1 and "sender_auth" not in m[0], "NEGATIVE CONTROL: without the stamp no sender_auth appears")
     finally:
         c.stop()
-        HttpJsonCollector.handle_batch = orig
+        setattr(HttpJsonCollector, "handle_batch", orig)  # noqa: B010
     check(mod.SENDER_AUTH_TOKEN == "token", "the stamped method is 'token'")
 
     # 6. review M1: swapped lines, non-ASCII tokens, and error texts that never quote a value
@@ -182,6 +242,10 @@ def main() -> int:
     cases = {
         "swapped line": f"{TOK_A} host-a\n",
         "swapped line with a long id": f"{TOK_A} {long_id}\n",
+        # both columns >= 32 characters: ONLY the id length limit refuses this one (raising MAX_SENDER_ID_LEN to 128
+        # would let it through with the token as the sender id), so it pins that limit
+        "swapped line with a 32+ char id": f"{TOK_A} plc-line-3-hall-b-cabinet-07-rack-0042\n",
+        "id of 32 characters": f"{'a' * 32} {TOK_A}\n",
         "non-ASCII token": "host-a per-sender-token-host-a-\u00e9\u00e9\u00e9\u00e9-0123456789abcdef\n",
         "short token": "host-a short-token\n",
         "three fields": f"host-a {TOK_A} extra\n",
@@ -201,7 +265,9 @@ def main() -> int:
         check(bool(msg) and not any(v in msg for v in values),
               f"M1: validate error for '{label}' is raised and quotes no id or token, got {msg!r}")
 
-    # 7. review M2: BOM file, missing file, health worker
+    check(mod.MAX_SENDER_ID_LEN < mod.MIN_SENDER_TOKEN_LEN, "M1: an id can never be long enough to be a token")
+
+    # 7. review M2: BOM file, missing file
     import os  # noqa: PLC0415
     import tempfile  # noqa: PLC0415
     with tempfile.TemporaryDirectory() as d:
@@ -217,24 +283,26 @@ def main() -> int:
             pass
         check(raises(lambda: mod.load_sender_tokens(bom, TOK_A)),
               "M2: load_sender_tokens also refuses a token equal to the shared token (full validation before 'loaded')")
-    import importlib  # noqa: PLC0415
-    ws1_main = importlib.import_module("main")
-
-    class _Up:
-        def is_running(self):
-            return True
-
-    _, (_, h_req) = next(iter(ws1_main.build_health_handlers(_Up(), None, None, http_required=True).items()))
-    try:
-        h_req({})
-        check(False, "M2: health must fail when the sender token file is set but HTTP ingest did not start")
-    except RuntimeError as exc:
-        check("FENGARDE_INGEST_SENDER_TOKENS_FILE" in str(exc), f"M2: the health error names the cause, got {exc}")
-    _, (_, h_opt) = next(iter(ws1_main.build_health_handlers(_Up(), None, None).items()))
-    try:
-        h_opt({})
-    except RuntimeError as exc:
-        check(False, f"M2: without a sender token file a missing HTTP listener stays optional, got {exc}")
+    # 8. review M2b: the real daemon exits when the configured sender token file refuses the listener
+    with tempfile.TemporaryDirectory() as d:
+        swapped = os.path.join(d, "swapped.txt")
+        with open(swapped, "w", encoding="utf-8") as fh:
+            fh.write(f"{TOK_A} host-a\n")
+        good = os.path.join(d, "good.txt")
+        with open(good, "w", encoding="utf-8") as fh:
+            fh.write(f"host-a {TOK_A}\n")
+        for label, path in (("swapped line", swapped), ("missing file", os.path.join(d, "missing.txt"))):
+            code, out = run_daemon(path, expect_exit=True)
+            check(code == 2, f"M2b: ws1 exits with status 2 on a refused sender token file ({label}), got {code}: "
+                             f"{out[-600:]}")
+            check("FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start" in out,
+                  f"M2b: the exit is logged with its cause ({label})")
+            check(TOK_A not in out and "host-a" not in out, f"M2b: the daemon log quotes no token or id ({label})")
+        code, out = run_daemon(good, expect_exit=False)
+        check(code == 200, f"M2b positive control: with a valid file ws1 stays up and /health is 200, got {code}: "
+                           f"{out[-600:]}")
+        check("per-sender tokens loaded" in out and TOK_A not in out,
+              "M2b positive control: 'loaded' is logged (after validation and start), without the token")
 
     if FAILS:
         print(f"[FAIL] ws1 per-sender tokens: {len(FAILS)} problem(s)")

@@ -82,9 +82,10 @@ plc-gw-07  a81e...64 hex chars...
   it never names a sender.
 - **Rotation:** up to 4 lines per sender id. Add the new token, switch the shipper, delete the old line,
   restart ws1. The sender's keys stay the same throughout. **Revocation:** delete the line and restart.
-- **Refused:** a short, non-ASCII, duplicated or shared-equal token, or a malformed line. The HTTP listener
-  then does not start, the log names the line number (never a value), and ws1 `/health` fails because the
-  file is configured. The file may carry a UTF-8 byte-order mark.
+- **Refused:** a missing file, a short, non-ASCII, duplicated or shared-equal token, or a malformed line
+  (including one written as `<token> <id>`). The log names the line number (never a value) and ws1 exits with
+  status 2, so the orchestrator restarts or flags it; it does not stay up without its authenticated path. The
+  file may carry a UTF-8 byte-order mark.
 - Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate
   identity (mTLS, syslog over TLS, a cert verified by a trusted proxy).
 

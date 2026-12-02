@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file on main set it, so the shipped default (`asserted` everywhere) is unchanged. Evidence: B8,
   `docs/live-verification-2026-12-02.md` section 5.
 - ws1 HTTP ingest: optional per-sender tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, `<sender_id> <token>` per
-  line, up to 4 tokens per id for rotation, refused at start when short, duplicated or equal to the shared token,
-  constant-time comparison). Such a request gets `meta.sender_auth`; WS-2 copies it from `meta` only to
+  line, up to 4 tokens per id for rotation, constant-time comparison). Tokens are 32-512 printable ASCII and ids at
+  most 31 characters, so a swapped line fails; errors name the line, never a value. A missing or invalid file, or a
+  listener that does not start, makes ws1 exit with status 2 (it does not stay up looking healthy). Such a request gets `meta.sender_auth`; WS-2 copies it from `meta` only to
   `siem.sender.auth` (schema + `bus-topics.md` updated, additive).
 - Twin: the observed pass gives each shipper its own token identity instead of `FENGARDE_WS1_DIRECT=1`. Same gate,
   seed and thresholds; numbers unchanged (61/61 gradable links, `key_shuffle` precision 0.125 / recall 0.0984, verdict pass). The

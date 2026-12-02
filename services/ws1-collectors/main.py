@@ -137,12 +137,8 @@ _HEALTH_TOPIC = "ws1.liveness"
 _HEALTH_GROUP = "ws1-health"
 
 
-def build_health_handlers(udp, http=None, tcp=None, http_required=False):
-    """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring).
-
-    ``http_required`` (review M2, PR #245): the operator configured ``FENGARDE_INGEST_SENDER_TOKENS_FILE``, so HTTP
-    ingest is expected; a listener that did not start (bad file, bad path, bind failure) turns /health red instead of
-    leaving ws1 "healthy" with its authenticated ingest path silently gone."""
+def build_health_handlers(udp, http=None, tcp=None):
+    """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
@@ -151,9 +147,6 @@ def build_health_handlers(udp, http=None, tcp=None, http_required=False):
             raise RuntimeError("syslog UDP ingest daemon is not running")
         if http is not None and not http.is_running():
             raise RuntimeError("HTTP/JSON ingest daemon is not running")
-        if http is None and http_required:
-            raise RuntimeError("HTTP/JSON ingest is required (FENGARDE_INGEST_SENDER_TOKENS_FILE is set) but did "
-                               "not start; see the 'HTTP/JSON ingest not started' log line")
         if tcp is not None and not tcp.is_running():
             raise RuntimeError("syslog TCP ingest daemon is not running")
 
@@ -329,8 +322,9 @@ def main() -> None:
             log.info("http ingest zero-loss spool enabled",
                      path=ingest_spool_path)
         # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
-        # authenticated AS that sender (meta.sender_auth). An unreadable or invalid file refuses the listener, and
-        # /health then fails (build_health_handlers http_required). Errors never quote a token (review M1).
+        # authenticated AS that sender (meta.sender_auth). With this file set, a listener that does not start (bad
+        # or missing file, bind failure) makes ws1 EXIT with status 2 (see the except branch below). Errors never
+        # quote a token or an id (review M1).
         sender_tokens = None
         sender_tokens_path = os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE")
         if sender_tokens_path:
@@ -359,6 +353,15 @@ def main() -> None:
             log.info("http ingest per-sender tokens loaded", senders=len(sender_tokens))
     except (ValueError, OSError) as exc:
         log.error("HTTP/JSON ingest not started", error=str(exc))
+        if os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"):
+            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest. Staying up would leave
+            # /health green with that path gone (the runner's /health reflects bus reachability only; a liveness
+            # handler error is logged, not surfaced), so fail the process instead: the orchestrator sees the exit.
+            log.error("exiting: FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start",
+                      exit_code=2)
+            if udp is not None:
+                udp.stop()
+            raise SystemExit(2) from None
 
     # WP-1.2: TCP syslog listener (RFC 6587 framing: newline or
     # octet-counting via SYSLOG_TCP_FRAMING). Shares the UDP path's dispatch,
@@ -411,8 +414,7 @@ def main() -> None:
     # hardcoded-200 lie; the liveness producer feeds the self-check worker.
     liveness_thread = _start_syslog_liveness_producer(bus, log, shutdown)
     try:
-        serve(build_health_handlers(udp, http, tcp,
-                                    http_required=bool(os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"))),
+        serve(build_health_handlers(udp, http, tcp),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
               metrics_provider=lambda: _syslog_metrics(udp, http, tcp),
