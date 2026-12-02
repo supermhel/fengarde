@@ -93,6 +93,10 @@ so any piece can be scaled or replaced without rewriting the others.
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
+Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](TESTING.md) lists the paths and the
+[run report](https://github.com/supermhel/fengarde/issues/new?template=run_report.yml) template asks for OS, Python,
+Docker or not, and what happened.
+
 ## Quickstart
 
 ```sh
@@ -111,6 +115,9 @@ pip install -e . && fengarde-demo   # raw lines -> incident -> evidence package 
 make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker/Redis/OpenSearch
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
+
+Debian/Ubuntu: `sudo apt install python3-venv` before `python3 -m venv`. macOS: use a Python 3.11+ from Homebrew
+or python.org; the one from Apple's command-line tools can be older than the 3.11 that `pip install -e .` requires.
 
 ### Checking an evidence package offline
 
