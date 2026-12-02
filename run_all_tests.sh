@@ -564,6 +564,9 @@ echo "== R2 one-minute path (raw -> incident -> verified evidence -> NIS2 DE+EN;
 $PY tools/fengarde_demo.py > /dev/null || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_fengarde_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== R3 offline evidence verifier (sample passes, one-byte tamper fails naming the block, stdlib only) =="; LAST_HEADER="== R3 offline evidence verifier =="
+$PY tools/test_verify_evidence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

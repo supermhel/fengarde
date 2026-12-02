@@ -1,0 +1,1058 @@
+{
+  "blocks": [
+    {
+      "block_id": "incident",
+      "content": {
+        "entity_type": "ip",
+        "entity_value": "203.0.113.5",
+        "first_seen": 1750000014000,
+        "incident_id": "default:ip:203.0.113.5:20254",
+        "last_seen": 1750000041000,
+        "member_alert_ids": [
+          "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+          "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667"
+        ],
+        "member_count": 2,
+        "severity": 140,
+        "tactics": [
+          "TA0006",
+          "TA0007"
+        ],
+        "tenant_id": "default",
+        "truncated": false
+      },
+      "content_hash": "f0290f38eabdaf7fb0a545412b6eb8527cec71b3897abc5e6a8194e514be5dd9",
+      "index": 0,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "type": "incident"
+    },
+    {
+      "block_id": "alert:1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+      "content": {
+        "actor": {},
+        "alert_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 153
+        },
+        "event_ids": [
+          "20",
+          "27",
+          "34",
+          "41",
+          "48",
+          "55",
+          "62",
+          "69",
+          "76",
+          "83",
+          "90",
+          "97",
+          "104",
+          "111",
+          "118",
+          "125",
+          "132",
+          "139",
+          "146",
+          "153"
+        ],
+        "level": "high",
+        "mitre": {
+          "tactic": "TA0007",
+          "technique": "T1046"
+        },
+        "rule_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05",
+        "rule_title": "Port scan from single source (many distinct destination ports)",
+        "score": 70,
+        "sector": "common",
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40019,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "tenant_id": "default",
+        "time": 1750000019000,
+        "triage": {
+          "status": "new"
+        },
+        "trigger_event_id": "demo-scan-19"
+      },
+      "content_hash": "f9f92be79dad4687c4acae1003fe4b8bcac23c713907404387acf256299b5798",
+      "index": 1,
+      "prev_hash": "981b964ccd73163fd9425e9cadae284def0b050bb4c0316c2ea562a2db3a8a8b",
+      "type": "alert"
+    },
+    {
+      "block_id": "alert:6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667",
+      "content": {
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "alert_id": "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667",
+        "dst_endpoint": {},
+        "event_ids": [
+          "demo-ssh-0",
+          "demo-ssh-1",
+          "demo-ssh-2",
+          "demo-ssh-3",
+          "demo-ssh-4",
+          "demo-ssh-5",
+          "demo-ssh-6",
+          "demo-ssh-7",
+          "demo-ssh-8",
+          "demo-ssh-9",
+          "demo-ssh-10",
+          "demo-ssh-11"
+        ],
+        "level": "high",
+        "mitre": {
+          "tactic": "TA0006",
+          "technique": "T1110"
+        },
+        "rule_id": "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01",
+        "rule_title": "Authentication brute-force from single source",
+        "score": 70,
+        "sector": "common",
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51011,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "tenant_id": "default",
+        "time": 1750000041000,
+        "triage": {
+          "status": "new"
+        },
+        "trigger_event_id": "demo-ssh-11"
+      },
+      "content_hash": "e2548c168d98870abb639205caeeb0faec7b3a01efe4ccd17afcb49044918407",
+      "index": 2,
+      "prev_hash": "d9980776dd466295b7fb5bad90119fe9a8bf8ed6f535e25f2484ab4889beea37",
+      "type": "alert"
+    },
+    {
+      "block_id": "event:demo-ssh-0",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000030000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-0",
+          "received_ms": 1750000030000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "6b3f95f9-0b6c-4820-8c34-2872ea46e7a3"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51000,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000030000,
+        "type_uid": 300204
+      },
+      "content_hash": "0d3064a3080a95dd7ca9f93c5b80d134c0b63d4ae75d8997290a9cb6eb3ed1b4",
+      "index": 3,
+      "prev_hash": "9cbde17359d3674b6690fccde5dc1642303bc39d97535baaab37791ae70d809d",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-1",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000031000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-1",
+          "received_ms": 1750000031000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "2c749203-3524-4d30-aec9-dfddfc07b9a3"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51001,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000031000,
+        "type_uid": 300204
+      },
+      "content_hash": "cf75ccce2d6840c7e245ae05a325dcdb33e473d3deb4f4b1b6e2a2662239ad3c",
+      "index": 4,
+      "prev_hash": "b309e63ac262b1e0eb77e9b0c88b2f3a0b5fc41425969e4735efccd94f0f837e",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-2",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000032000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-2",
+          "received_ms": 1750000032000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "40e59c48-6f32-497b-b089-010091eea623"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51002,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000032000,
+        "type_uid": 300204
+      },
+      "content_hash": "cc1eeaa1dbde4795091bf50504cc8a404e7dcdd095647b1c1f0022b9db406cf9",
+      "index": 5,
+      "prev_hash": "f29cd71cee159f459eff8956f0c3e87ebec0b072d948c02bbe3b872f304229a4",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-3",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000033000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-3",
+          "received_ms": 1750000033000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "d43dac1d-af46-4103-8028-ad358865e048"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51003,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000033000,
+        "type_uid": 300204
+      },
+      "content_hash": "37291e719a9c049388ca2088ec6c96b4b5db5bdcd85291d5abc60a6f2a439486",
+      "index": 6,
+      "prev_hash": "5901e93006551f1884760fc6ce4a3dc31690cdea26d804401cbc35c595906e2e",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-4",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000034000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-4",
+          "received_ms": 1750000034000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "6cca19bb-8f62-440b-b40e-4abfa6923e1d"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51004,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000034000,
+        "type_uid": 300204
+      },
+      "content_hash": "a7844423063a1a8b644f333b78568548dafd053f63dad27d7de8ac28149942b1",
+      "index": 7,
+      "prev_hash": "d3d12e71481c2e0df8ec967468f2c923179c62996feb2bf16274652205699efe",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-5",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000035000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-5",
+          "received_ms": 1750000035000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "7cc1f33b-95fd-4a28-a1c1-1fd057c0ff10"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51005,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000035000,
+        "type_uid": 300204
+      },
+      "content_hash": "3085a28cc8eb650cf76aa665703d27a0e2d31841e7ca223129dc24fd5cd516b6",
+      "index": 8,
+      "prev_hash": "5303f33027f6bdb15a8ea85d781d37853eb20f2f6a2027b21c593f11769abf8b",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-6",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000036000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-6",
+          "received_ms": 1750000036000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "8df356bd-9e75-483c-b5b3-bbb235c9cbde"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51006,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000036000,
+        "type_uid": 300204
+      },
+      "content_hash": "801bf412a1856cb85a76db351d045670620106ec117693bd1486c47deea605e4",
+      "index": 9,
+      "prev_hash": "aea3bdb6ce9236d931316421eeda2aa346a11941a5958a1d1293cb2bbad8da1c",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-7",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000037000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-7",
+          "received_ms": 1750000037000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "61705174-3646-46db-bb1e-e9b3a2f64fe6"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51007,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000037000,
+        "type_uid": 300204
+      },
+      "content_hash": "12afd404a208599795db8a4c064f7c1e4364db6306bfb53e31e0ccb135e8b4a0",
+      "index": 10,
+      "prev_hash": "3e53dd71371c5b2e1d8750d626f62974a888eb5b6b6108107b2db9690b16a92c",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-8",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000038000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-8",
+          "received_ms": 1750000038000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "7686e923-6dfc-4f6c-a216-a5dfea25e14c"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51008,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000038000,
+        "type_uid": 300204
+      },
+      "content_hash": "74cdc7c16b3b0c0e867def615ff98347b0aa6b8de594c9594671726008770ec4",
+      "index": 11,
+      "prev_hash": "6fefafa16a438abd77cbb993c562461e7c67ccc743d7e720f38b5130b0326dd9",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-9",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000039000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-9",
+          "received_ms": 1750000039000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "b6c6ea0e-45db-4593-a54e-7bfc3f8ca84d"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51009,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000039000,
+        "type_uid": 300204
+      },
+      "content_hash": "5efd0dafc029a18e575251bda10fc36fec14424387c525c813d93786f3174d9a",
+      "index": 12,
+      "prev_hash": "e47aaed273459fae78de975a63e87e3e6ad46b62cbc4664dffdefc66a96d6b9d",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-10",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000040000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-10",
+          "received_ms": 1750000040000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "4b8ad812-056d-4148-855a-88f11979e54b"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51010,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000040000,
+        "type_uid": 300204
+      },
+      "content_hash": "5bee11d69861112242607973a0ce476ba10dbdac9fef8882df43f7beebba8092",
+      "index": 13,
+      "prev_hash": "1e319f8d29a588940fdede28d7349a10e7b5d58d8e7efdaa01762ccc3f639591",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-ssh-11",
+      "content": {
+        "activity_id": 4,
+        "actor": {
+          "user": {
+            "name": "deploy"
+          }
+        },
+        "category_uid": 3,
+        "class_uid": 3002,
+        "message": "SSH failed logon for user deploy from 203.0.113.5",
+        "metadata": {
+          "logged_time": 1750000041000,
+          "original_format": "syslog",
+          "product": {
+            "name": "OpenSSH",
+            "vendor_name": "OpenBSD"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 4,
+        "siem": {
+          "ingest_id": "demo-ssh-11",
+          "received_ms": 1750000041000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "linux_ssh",
+          "tenant": "default",
+          "trace_id": "b623ec09-0550-43a0-bba8-7138dd0dede4"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 51011,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000041000,
+        "type_uid": 300204
+      },
+      "content_hash": "fdabce1277a692c30e4744b7b119a64e4bb2afeb83d8917dc1251f0f4f68c481",
+      "index": 14,
+      "prev_hash": "274b4bcd5e3cb6dc01e61751aced0d678bd0db3ac6e6449dc7b33af0295eb0c9",
+      "type": "event"
+    },
+    {
+      "block_id": "graph",
+      "content": {
+        "edges": [
+          {
+            "event_id": "demo-ssh-0",
+            "evidence_count": 1,
+            "first_ts_ms": 1750000041000,
+            "from": "bb532f1d41d65ace0dd9717bfe57487f0285c3303986c75f37b1168761cd72c9",
+            "kind": "used_ip",
+            "last_ts_ms": 1750000041000,
+            "timed_evidence_count": 1,
+            "to": "87d63cd1d4873fd96fa0938b8cba4bd5376101d65c31795c3aa439eb72476c19",
+            "ts_ms": 1750000041000
+          }
+        ],
+        "incident_id": "default:ip:203.0.113.5:20254",
+        "links": [],
+        "links_truncated": false,
+        "nodes": [
+          {
+            "entity_id": "87d63cd1d4873fd96fa0938b8cba4bd5376101d65c31795c3aa439eb72476c19",
+            "entity_type": "ip",
+            "entity_value": "203.0.113.5",
+            "label": "ip:203.0.113.5"
+          },
+          {
+            "entity_id": "bb532f1d41d65ace0dd9717bfe57487f0285c3303986c75f37b1168761cd72c9",
+            "entity_type": "actor",
+            "entity_value": "deploy",
+            "label": "actor:deploy"
+          }
+        ],
+        "tactic_sources": {
+          "TA0006": [
+            "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667"
+          ],
+          "TA0007": [
+            "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666"
+          ]
+        },
+        "tenant_id": "default",
+        "version": 2
+      },
+      "content_hash": "a770952a8a450a818919327d3cd2b32961b5cd0255e3d6f9f48ea5fb9d1f4853",
+      "index": 15,
+      "prev_hash": "66736770be14d9e3cedfc18d5d44469803a450bf7c9b046b5005b57ac9e69109",
+      "type": "graph"
+    }
+  ],
+  "built_at_ms": 1796213868912,
+  "chain": {
+    "block_count": 16,
+    "head_hash": "13dd7467411c96ccd0d8a3cbbff11fd8b7648f8576f5911437a87cbd4a97aea2"
+  },
+  "incident_id": "default:ip:203.0.113.5:20254",
+  "package_id": "ws3-live:default:ip:203.0.113.5:20254:c3256eef38b07cc6034c0ed67c1b73535d86a9b3ed65bbdf67b3aa6f9ff74aa3",
+  "primary_alert_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+  "provenance": [
+    {
+      "alert_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+      "block_id": "alert:1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
+      "event_ids": [
+        "20",
+        "27",
+        "34",
+        "41",
+        "48",
+        "55",
+        "62",
+        "69",
+        "76",
+        "83",
+        "90",
+        "97",
+        "104",
+        "111",
+        "118",
+        "125",
+        "132",
+        "139",
+        "146",
+        "153"
+      ],
+      "resolved": [],
+      "unresolved_event_ids": [
+        "20",
+        "27",
+        "34",
+        "41",
+        "48",
+        "55",
+        "62",
+        "69",
+        "76",
+        "83",
+        "90",
+        "97",
+        "104",
+        "111",
+        "118",
+        "125",
+        "132",
+        "139",
+        "146",
+        "153"
+      ]
+    },
+    {
+      "alert_id": "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667",
+      "block_id": "alert:6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667",
+      "event_ids": [
+        "demo-ssh-0",
+        "demo-ssh-1",
+        "demo-ssh-2",
+        "demo-ssh-3",
+        "demo-ssh-4",
+        "demo-ssh-5",
+        "demo-ssh-6",
+        "demo-ssh-7",
+        "demo-ssh-8",
+        "demo-ssh-9",
+        "demo-ssh-10",
+        "demo-ssh-11"
+      ],
+      "resolved": [
+        {
+          "block_id": "event:demo-ssh-0",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-0",
+          "raw_fragment": null,
+          "time": 1750000030000
+        },
+        {
+          "block_id": "event:demo-ssh-1",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-1",
+          "raw_fragment": null,
+          "time": 1750000031000
+        },
+        {
+          "block_id": "event:demo-ssh-2",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-2",
+          "raw_fragment": null,
+          "time": 1750000032000
+        },
+        {
+          "block_id": "event:demo-ssh-3",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-3",
+          "raw_fragment": null,
+          "time": 1750000033000
+        },
+        {
+          "block_id": "event:demo-ssh-4",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-4",
+          "raw_fragment": null,
+          "time": 1750000034000
+        },
+        {
+          "block_id": "event:demo-ssh-5",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-5",
+          "raw_fragment": null,
+          "time": 1750000035000
+        },
+        {
+          "block_id": "event:demo-ssh-6",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-6",
+          "raw_fragment": null,
+          "time": 1750000036000
+        },
+        {
+          "block_id": "event:demo-ssh-7",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-7",
+          "raw_fragment": null,
+          "time": 1750000037000
+        },
+        {
+          "block_id": "event:demo-ssh-8",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-8",
+          "raw_fragment": null,
+          "time": 1750000038000
+        },
+        {
+          "block_id": "event:demo-ssh-9",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-9",
+          "raw_fragment": null,
+          "time": 1750000039000
+        },
+        {
+          "block_id": "event:demo-ssh-10",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-10",
+          "raw_fragment": null,
+          "time": 1750000040000
+        },
+        {
+          "block_id": "event:demo-ssh-11",
+          "class_uid": 3002,
+          "event_handle": "demo-ssh-11",
+          "raw_fragment": null,
+          "time": 1750000041000
+        }
+      ],
+      "unresolved_event_ids": []
+    }
+  ],
+  "schema": "fengarde.evidence-package.v1",
+  "tenant_id": "default"
+}

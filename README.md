@@ -89,6 +89,7 @@ so any piece can be scaled or replaced without rewriting the others.
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run, with a replayable attack, the architecture, the rule list as recorded (46 of the 58 rules the repo ships today; the page has not been regenerated since) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
+| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet). See [Checking an evidence package offline](#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
@@ -110,6 +111,26 @@ pip install -e . && fengarde-demo   # raw lines -> incident -> evidence package 
 make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker/Redis/OpenSearch
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
+
+### Checking an evidence package offline
+
+```sh
+fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
+fengarde-verify pkg.json                     # or: python tools/verify_evidence.py pkg.json
+fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
+```
+
+[`tools/verify_evidence.py`](tools/verify_evidence.py) runs WS-3's own `verify_evidence_package()` on the
+file, with no stack, network or service config (it loads one standard-library-only module). It prints
+`PASS`, or one line per failure naming the block (exit 1); a test flips one byte of the sample and
+expects the failure ([`tools/test_verify_evidence.py`](tools/test_verify_evidence.py)).
+
+What a PASS means: the file is consistent with itself. Content hashes, `prev_hash` links, the chain
+head, the block count and the `package_id` all recompute, so a change to the file after export is
+caught. What it does **not** mean: that the alerts and events in it are the ones originally ingested.
+The package is rebuilt from the store on each request and is not signed or anchored outside it, so a
+changed store, or a file re-hashed end to end, gives a package that also passes. A signature or
+external anchor is roadmap item S1, not built.
 
 **What you're seeing:** 10 failed logins from one IP within 60 seconds (SSH
 `Failed password` or Windows `EventID 4625` — both normalize to the same OCSF

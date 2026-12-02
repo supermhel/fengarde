@@ -287,7 +287,10 @@ jobs:
       - name: pip install -e .
         run: .venv/bin/pip install -e .
       - name: fengarde-demo
-        run: .venv/bin/fengarde-demo
+        run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
+      # Roadmap R3: the exported package checks out offline with the installed verifier.
+      - name: fengarde-verify
+        run: .venv/bin/fengarde-verify "$RUNNER_TEMP/evidence.json" fixtures/evidence/sample-evidence-package.json
 
   # REQUIRED CHECK (branch protection name unchanged). Green only if every tier that should have run did:
   # the eval tiers must be success when the PR touched eval paths and skipped otherwise, full-gate must be

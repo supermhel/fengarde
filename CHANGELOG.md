@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
+
+- `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
+  offline with WS-3's own `verify_evidence_package()`, loaded by file path (no stack, network, bus, store or service
+  config; the module is stdlib-only). Prints `PASS`, or one line per failure naming the block (exit 1); exit 2 for an
+  unreadable file or invalid JSON. Help text, output and README say what a PASS is not: proof that the stored data is
+  unchanged since ingest (the package is rebuilt from the store, not signed or anchored; roadmap S1).
+- `fengarde-demo --evidence-out FILE` writes the one-minute path's evidence package. Committed synthetic sample
+  `fixtures/evidence/sample-evidence-package.json` (16 blocks) exported that way.
+- `tools/test_verify_evidence.py` (run_all_tests.sh tier fast): the sample passes; a one-byte tamper inside an event
+  block fails naming that block; an edited head, a dropped block and a swapped order fail; an isolated interpreter
+  imports nothing outside the stdlib; a fresh demo export passes. CI job `one-minute-path` also runs the installed
+  `fengarde-verify` on a fresh export and the sample.
+- README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
+  (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+
 ### Added (2026-12-01, ADR-012 order controls and hop rule on causal links, roadmap B3)
 
 - `eval/twin/link_order_controls.py`: the ADR-012 s.3 order controls `mirror`, `swap` and `shift_1h` on the causal links, run in the asserted AND the observed pass (alert times rewritten before the real ws8, keys untouched), pooled in `report.causal_links_pooled`, blocking in the `scenario_matrix` self-check, ratcheted (`causal/(observed/)order/...`, `controls/{mirror,swap,shift_1h}_ok`) and on `eval/SCORECARD.md`. Test `eval/twin/test_link_order_controls.py` (a ws8 ignoring time breaks mirror and swap, a frozen ws8 clock breaks shift_1h); the real-storyline mutants are in `eval/twin/test_causal_gate_wiring.py` (f).

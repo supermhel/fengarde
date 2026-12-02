@@ -2,6 +2,7 @@
 
     pip install -e .        # from a fresh clone; installs PyYAML, the only dependency
     fengarde-demo           # or: python tools/fengarde_demo.py
+    fengarde-demo --evidence-out pkg.json && fengarde-verify pkg.json   # export + offline check (R3)
 
 No Docker, Redis, OpenSearch or model: the real service code runs on the in-memory
 bus and the in-memory store, and AI triage is the deterministic offline stub.
@@ -22,7 +23,9 @@ skipping any one stage, or tampering with the package before verification, fails
 """
 from __future__ import annotations
 
+import argparse
 import importlib
+import json
 import os
 import sys
 import time
@@ -188,7 +191,11 @@ def check(res: dict) -> list[str]:
     return errs
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="fengarde-demo", description="FENGARDE one-minute path (synthetic input, stub AI).")
+    parser.add_argument("--evidence-out", type=Path, metavar="FILE",
+                        help="also write the incident's evidence package as JSON, for `fengarde-verify FILE`")
+    args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the drafts contain arrows and umlauts
     t0 = time.perf_counter()
@@ -225,6 +232,10 @@ def main() -> int:
             print(rule)
             print(draft["body"])
     print(rule)
+    if args.evidence_out is not None and res.get("package"):
+        args.evidence_out.write_text(json.dumps(res["package"], indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                                     encoding="utf-8")
+        print(f"evidence package written to {args.evidence_out}; check it offline with: fengarde-verify {args.evidence_out}")
     if errs:
         print("[FAIL] one-minute path:", *errs, sep="\n  - ")
         return 1
