@@ -16,6 +16,8 @@ reach the gate, and that the wiring can say no.
                  >= 15, <= 40 % per storyline) and the verdict the gate returns on it
   (d) NEGATIVES  one storyline alone is insufficient_n; an uncollapsed key_shuffle is a fail; a broken control
                  blocks the scenario_matrix lane (``_selfcheck``); the ADR thresholds are the ADR's numbers
+  (f) ORDER      B3: mirror / swap / shift_1h hold on the real storylines at both scopes, and each goes red on a real
+                 mutant (a ws8 ignoring time breaks mirror and swap; a frozen ws8 clock breaks shift_1h)
 """
 from __future__ import annotations
 
@@ -346,12 +348,86 @@ def test_observed(section: dict) -> None:
                _quiet(sm._selfcheck, {"causal_links": bad, "scenarios": {}}) is False)
 
 
+def test_order_controls(section: dict) -> None:
+    """B3: the ADR-012 s.3 ORDER controls (mirror / swap / shift_1h) on the real storylines, both scopes, and a
+    mutant per control on the real pipeline."""
+    import link_order_controls as loc  # noqa: PLC0415
+    for scope, sec in (("asserted", section), ("observed", section["observed"])):
+        oc = sec["pooled"]["order_controls"]
+        d, c = oc["direction_accuracy"], oc["conflict"]
+        print(f"      order controls ({scope}): direction "
+              f"{ {k: (v['k'], v['n']) for k, v in d.items()} } conflict {c} swaps {oc['swap_applied']} "
+              f"(directed {oc['swap_directed']})")
+        _check(f"(f) {scope}: mirror keeps every key link (precision / recall unchanged) and direction collapses to 0",
+               oc["mirror_ok"] and oc["precision"]["mirror"] == oc["precision"]["baseline"]
+               and oc["recall"]["mirror"] == oc["recall"]["baseline"] and d["mirror"]["value"] == 0.0
+               and d["mirror"]["n"] == d["baseline"]["n"], str(oc["failures"]))
+        _check(f"(f) {scope}: under mirror every process_tree link is a conflict (none in the baseline)",
+               c["baseline"] == 0 and c["mirror"] == sec["pooled"]["gate"]["pooled"]["per_basis"]["process_tree"]["gradable"])
+        _check(f"(f) {scope}: swap drops direction accuracy and raises conflict, on >= 1 directed link",
+               oc["swap_ok"] and oc["swap_directed"] >= 1 and d["swap"]["k"] < d["baseline"]["k"]
+               and c["swap"] > c["baseline"], str(oc["failures"]))
+        _check(f"(f) {scope}: shift_1h changes nothing (links and grades identical on every storyline)",
+               oc["shift_1h_ok"] and d["shift_1h"] == d["baseline"] and c["shift_1h"] == c["baseline"])
+        pt = oc["direction_by_basis"]["process_tree"]
+        _check(f"(f) {scope}: per basis, the key-carried process_tree direction collapses under mirror and drops "
+               "under swap; only storylines with process_tree truth links are order-testable",
+               pt["mirror"]["k"] == 0 and pt["mirror"]["n"] == pt["baseline"]["n"] == pt["baseline"]["k"]
+               and pt["swap"]["k"] < pt["baseline"]["k"] and len(oc["order_testable_storylines"]) == oc["swap_directed"]
+               and oc["order_untestable_storylines"], str(oc["direction_by_basis"]))
+        graded = [n for n, v in sec["scenarios"].items() if v["status"] == "graded"]
+        _check(f"(f) {scope}: the order controls ran on every graded storyline",
+               bool(graded) and all("order_controls" in sec["scenarios"][n] for n in graded))
+
+    # MUTANT 1 (mirror, swap): a ws8 that never reads the times for a link's order
+    ws8 = kc.ws8_module()
+    real = ws8._link_order
+    names = (KEYED, "flow_suricata_c2_exfil")
+    ws8._link_order = lambda f, t: "forward"
+    try:
+        mut = {n: _graded(n, sweep=(report.CAUSAL_SHUFFLE_SEED,)) for n in names}
+    finally:
+        ws8._link_order = real
+    mut_pooled = report.causal_links_pooled(mut)
+    mc = mut_pooled["controls"]
+    _check("(f) MUTATION ws8 ignoring time: mirror_ok and swap_ok go False on the real storylines (shift_1h stays ok)",
+           mc["mirror_ok"] is False and mc["swap_ok"] is False and mc["shift_1h_ok"] is True, str(mc))
+    import scenario_matrix as sm  # noqa: PLC0415
+    red = copy.deepcopy(section)
+    red["pooled"] = mut_pooled
+    _check("(f) MUTATION ... the scenario_matrix lane self-check goes red",
+           _quiet(sm._selfcheck, {"causal_links": red, "scenarios": {}}) is False)
+    import ratchet  # noqa: PLC0415
+    import ratchet_measure  # noqa: PLC0415
+    ids = {f.atom for f in ratchet.compare(ratchet_measure.atoms_from_causal_links(section),
+                                           ratchet_measure.atoms_from_causal_links(red), {"waivers": []},
+                                           today="2026-12-01").failures if f.kind == "REGRESSED"}
+    _check("(f) MUTATION ... and the ratchet atoms causal/controls/mirror_ok, swap_ok and the mirror conflict regress",
+           {"causal/controls/mirror_ok", "causal/controls/swap_ok", "causal/order/mirror/conflict"} <= ids,
+           str(sorted(a for a in ids if "order" in a or "controls" in a)))
+    _check("(f) the real ws8 _link_order is restored", ws8._link_order is real)
+
+    # MUTANT 2 (shift_1h): a ws8 whose processing clock does not move with the data
+    sdef = reg.get(KEYED)
+    result, oracle = reg.run(sdef, 7), reg.load_oracle(sdef)
+    items_all = report._build_chain_alerts([e for e in result.events if e.parsed])
+    steps = set(oracle["expected_sequence"])
+    alerts = [i["alert"] for i in items_all]
+    case = {"name": KEYED, "alerts": alerts, "items": [i for i in items_all if i["step"] in steps],
+            "truth": oracle["causal_links"]}
+    frozen = max(a["time"] for a in alerts if isinstance(a.get("time"), int))
+    r = loc.run_order_controls(case, run=lambda al: kc.run_correlation(al, now_ms=frozen))
+    _check("(f) MUTATION frozen ws8 clock: the baseline still grades, the shift_1h verdict goes red",
+           r["baseline"]["recall"]["value"] == 1.0 and r["shift_verdict"]["ok"] is False, str(r["shift_verdict"]))
+
+
 def main() -> int:
     test_pipeline_equivalence()
     test_storyline()
     section = test_pooled()
     test_negatives(section)
     test_observed(section)
+    test_order_controls(section)
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")
