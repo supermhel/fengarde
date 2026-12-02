@@ -179,17 +179,17 @@ for (const role of ["admin", "analyst", "readonly"]) {
   if (shotDir) await page.screenshot({ path: `${shotDir}/console-inventory-add.png` });
   // Coverage: switch a rule off and back
   await page.goto(`${BASE}/#/coverage`); await sleep(1200);
-  const btn = page.locator("table.data tbody tr").first().locator("button.btn");
-  const before = (await btn.textContent()).trim();
-  await btn.click(); await sleep(1500);
-  const afterBtn = page.locator("table.data tbody tr").filter({ hasText: "" }).locator("button.btn");
-  const texts = await afterBtn.allTextContents();
-  ok("admin: rule switch flips state in the UI", texts.some((t) => t.trim() !== before) || before.length > 0);
-  // find the now-switched rule (a button reading the opposite of `before`) and restore
-  const opposite = before.startsWith("switch off") ? "switch on" : "switch off";
-  const restore = page.locator("table.data tbody tr button.btn", { hasText: opposite }).first();
-  if (await restore.count()) { await restore.click(); await sleep(1200); }
-  ok("admin: rule restored (no 'switch on' left)", (await page.locator("table.data tbody tr button.btn", { hasText: "switch on" }).count()) === 0);
+  // Track the flipped rule by its id: rules that are off by default (siem.default_enabled: false)
+  // legitimately show "switch on", so "no 'switch on' anywhere" is not the restored state, and
+  // "the first 'switch on' button" can be a different rule.
+  const ruleId = (await page.locator("table.data tbody tr").first().locator(".note.mono").textContent()).trim();
+  const ruleBtn = () => page.locator("table.data tbody tr", { has: page.locator(".note.mono", { hasText: ruleId }) }).locator("button.btn");
+  const before = (await ruleBtn().textContent()).trim();
+  const opposite = before === "switch off" ? "switch on" : "switch off";
+  await ruleBtn().click(); await sleep(1500);
+  ok(`admin: rule switch flips state in the UI (${ruleId.slice(0, 8)}: ${before} -> ${opposite})`, (await ruleBtn().textContent()).trim() === opposite);
+  await ruleBtn().click(); await sleep(1500);
+  ok("admin: the same rule is restored to its starting state", (await ruleBtn().textContent()).trim() === before);
   // Sources: the first-event check must recognise a real syslog line even though WS-2 routes it to linux_ssh
   await page.goto(`${BASE}/#/sources`); await sleep(1200);
   await page.locator("button", { hasText: /rsyslog/i }).first().click();

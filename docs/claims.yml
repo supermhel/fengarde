@@ -304,17 +304,22 @@ claims:
   source: README.md
   readme: "make demo"
   quote: "a real brute-force alert appears in the console within about a minute"
-  status: INSUFFICIENT
+  status: FAIL
   runs_in: manual
   evidence:
-    - path: docs/live-verification-2026-11-19.md
+    - path: docs/live-verification-2026-12-02.md
     - path: Makefile
   note: >-
-    The only recorded live run (2026-11-19) brought the stack up by running the
-    Makefile recipes by hand (make and preflight do not work from Git Bash) and records
-    no time-to-first-alert. The 30-60 s figure exists only in the Makefile banner.
-    Nothing in CI starts the compose stack end to end.
-  exit: "A recorded `make demo` run with time-to-first-alert, or the README wording drops the time."
+    Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
+    fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
+    84.9 s from `compose up` to the first alert in alerts-*, and one run of about 10
+    minutes, in which Compose started ws3-indexer 8 minutes after OpenSearch was up
+    (cause not found). The critical path is OpenSearch (healthy at 66-76 s); the alert
+    lands 0-4 s after every service is healthy, so the Makefile banner's "~30-60 s of
+    every service being healthy" holds. The README's "within about a minute" of
+    `make demo` does not: over a minute in every run, about 10 minutes once. Measured
+    on OpenSearch, which the console reads; the console was not timed.
+  exit: "The README states the measured time (about 80 s after the images are built, plus the build), or a fix gets runs under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -447,19 +452,22 @@ claims:
   source: README.md
   readme: "Chaos-tested delivery"
   quote: "| Chaos-tested delivery | ✅ Works |"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/chaos_test.py
-    - path: docs/live-verification-2026-11-19.md
+      cmd: python tools/chaos_test.py
+    - path: docs/live-verification-2026-12-02.md
   note: >-
-    The first recorded run (2026-11-19 17:10Z) exited FAIL (40 duplicates); they
-    were traced to stale alerts in the persistent OpenSearch volume and the run
-    re-scoped to 40/40 by analysis. A second run at 18:40Z on the non-empty cluster
-    exited PASS (lost=0 duplicated=0) but printed distinct_alert_ids=0, a counter
-    quirk the same document says was not investigated. Not a clean run on a fresh
-    volume.
-  exit: "A clean `make down && make chaos` run exits 0 and is recorded."
+    Clean run 2026-12-02 14:04-14:09Z on main 44254c39 against a stack with fresh
+    volumes (its own compose project, so the cluster held only the demo feeder's
+    alert): exit 0, scenarios=40 lost=0 duplicated=0, 7 services killed and restarted
+    mid-replay (live-verification-2026-12-02.md section 2). distinct_alert_ids=0 is a
+    failure counter (scenarios with more than one alert_id), so 0 is the passing value;
+    that settles the 2026-11-19 "counter quirk". The replay thread overran its join
+    budget (warning printed); all 40 scenarios still fired exactly once. Manual only:
+    no CI job starts the compose stack.
+  exit: "Stays PASS while a recorded re-run on a fresh cluster exits 0; a CI job running it would move runs_in to live-ci."
 
 - id: cap-ha
   claim: "HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested."
@@ -483,23 +491,28 @@ claims:
 
 # ------------------------------------------------------ What is real: analyst workflow
 - id: cap-console
-  claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (90 checks, three roles) and mfa.mjs pass live."
+  claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (93 checks, three roles) and mfa.mjs pass live."
   source: README.md
   readme: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: manual
   evidence:
-    - path: SSOT.md
     - path: tools/console_e2e/check.mjs
+      cmd: node tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
-    - path: docs/gap-hunt-status.md
+      cmd: node tools/console_e2e/mfa.mjs
+    - path: docs/live-verification-2026-12-02.md
   note: >-
-    The only recorded 90/90 run is the SSOT.md row dated 2026-10-16. PR #165 (GH-2,
-    sessions only in the browser) changed the console's auth afterwards, and
-    docs/gap-hunt-status.md records that check.mjs and mfa.mjs were not run in that
-    review/fix pass. docs/live-verification-2026-11-19.md does not mention either script.
-  exit: "check.mjs and mfa.mjs re-run against the current main stack and the result recorded with a date."
+    Re-run 2026-12-02 on main 44254c39, RBAC on, live stack
+    (live-verification-2026-12-02.md section 3): check.mjs 93/93 at 14:28Z with a
+    real incident, so the ADR-012 panel checks ran on data, and mfa.mjs 7/7 at 14:12Z.
+    The 92/93 seen in the PR #220 review was a wrong check, fixed in the same change:
+    it asserted that no rule offers "switch on", but five rules are off by default and
+    correctly do, and its restore click could switch on a different rule. It now
+    tracks the flipped rule by id. Manual only: no CI job runs a browser against the
+    stack.
+  exit: "Stays PASS while a dated re-run on current main passes both scripts."
 
 - id: cap-static-demo
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
@@ -744,11 +757,19 @@ claims:
   source: README.md
   readme: "Prometheus health panel with data"
   quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: NOT TESTED
+  status: FAIL
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
-  exit: "A live run with a populated Prometheus is recorded."
+      cmd: node tools/console_e2e/prom.mjs
+    - path: docs/live-verification-2026-12-02.md
+  note: >-
+    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    main 44254c39 with the observability profile's prometheus service
+    (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
+    the seven targets, all up, with scrape ages and per-target event rates. CPU and
+    memory stay hidden because the runners export no process_* metrics.
+  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -882,7 +903,13 @@ claims:
     The observed-scope measurement that licenses "causal" with
     FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
     level). Still no order controls or mixed-path hop test (roadmap B3). All
-    data is synthetic and builder-authored.
+    data is synthetic and builder-authored. Live check B8 (2026-12-02,
+    live-verification-2026-12-02.md section 5): on Docker Desktop with published
+    ports, "ws1 directly reachable" does not hold. HTTP 8554 stamps siem.sender =
+    the Docker gateway 172.21.0.1 for every outside sender, so WS1_DIRECT=1 makes keys
+    observed while binding them to one shared address; UDP 5514 and TCP 5515 never
+    set siem.sender, so syslog keys stay asserted and a forged UDP source produced no
+    key. Not measured on a Linux Docker host.
   exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for this exact wording."
 
 - id: causal-real-capture
