@@ -5,7 +5,7 @@
 <p align="center"><a href="https://www.bestpractices.dev/projects/14443"><img src="https://www.bestpractices.dev/projects/14443/badge" alt="OpenSSF Best Practices"></a></p>
 
 <p align="center"><b>Logs in. Evidence out.</b><br>
-Open-source security pipeline for IT, AI and OT: raw logs to a verified incident and a draft NIS2 notification.</p>
+Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</p>
 
 <p align="center">
 <a href="https://supermhel.github.io/fengarde/"><b>Project page and live demo</b></a> ·
@@ -40,7 +40,7 @@ wired), and AI triage that never leaves your network.
 
 Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/)),
 run through correlation rules over a sliding window, grouped into incidents with
-a causal graph and a hash-chained evidence package, and indexed in OpenSearch.
+a typed graph and a hash-chained evidence package, and indexed in OpenSearch.
 Every service is independent and talks to the rest only through a message bus,
 so any piece can be scaled or replaced without rewriting the others.
 
@@ -230,6 +230,7 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 | 8000 | `ws6-inventory` | Inventory API (IP/MAC history) |
 | 8080 | `ws7-dashboard` | FENGARDE alert console |
 | 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
+| 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/syslog-tcp.md](docs/syslog-tcp.md) |
 | 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
 | 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
 | 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
@@ -341,7 +342,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Capability | Status | Notes |
 |---|---|---|
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](CONTRIBUTING.md) |
-| RFC 5424, TCP/TLS syslog | 🚧 Planned | UDP RFC 3164 only; the Sources view says so |
+| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/syslog-tcp.md](docs/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | Needed vocabulary sits behind a Siemens support login |
 | Prometheus health panel with data | ⚠️ Not proven | The unreachable state is tested; the populated state is not |
 

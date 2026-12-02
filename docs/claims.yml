@@ -37,11 +37,11 @@ claims:
 
 # ---------------------------------------------------------------- hero + intro
 - id: hero
-  claim: "Open-source security pipeline for IT, AI and OT: raw logs to a verified incident and a draft NIS2 notification."
+  claim: "Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
   source: README.md
   readme: hero
-  quote: "raw logs to a verified incident and a draft NIS2 notification"
-  status: INSUFFICIENT
+  quote: "raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification"
+  status: PASS
   runs_in: gate
   evidence:
     - path: tools/fengarde_demo.py
@@ -55,33 +55,41 @@ claims:
     incident -> evidence package built by WS-3's route helper ->
     verify_evidence_package() -> NIS2 draft DE+EN, and a test fails if any stage is
     skipped (synthetic IT input: Cisco ASA + sshd; stub AI; OT and AI-agent sources
-    reach incidents in the twin, row cap-twin, not in this command). What is not
-    proven is the word "verified" as a reader hears it: the package is built and
-    verified in the same call from the store, nothing signed or anchored (see
-    cap-evidence-package and the guard row evidence-tamper-evident). The demo's
-    tamper test mutates the package in memory, which shows the verifier works, not
-    that stored evidence is protected. The draft is a draft: entity facts are
-    placeholders, nothing is legally validated, and its timeline wording is its own
-    row (nis2-draft-causal-heading).
-  exit: "The word 'verified' is qualified in the hero line (e.g. 'hash-chained') or backed by evidence-tamper-evident; the one-minute-path CI job stays green."
+    reach incidents in the twin, row cap-twin, not in this command). The hero line
+    no longer says "verified incident" (D1, 2026-12-02): the word was heard as
+    "tamper-evident", which it is not, because the package is built and checked in
+    the same call from the store and nothing is signed or anchored (see
+    cap-evidence-package and the guard row evidence-tamper-evident). It now says
+    "hash-chained evidence package", which is what the demo builds and checks. The
+    demo's tamper test mutates the package in memory, which shows the verifier
+    works, not that stored evidence is protected. The draft is a draft: entity
+    facts are placeholders, nothing is legally validated, and its timeline wording
+    is its own row (nis2-draft-causal-heading). Not changed here: docs/index.html
+    and the demo/Makefile/pyproject docstrings still say "verified incident"
+    (project-page counts and wording are tracked separately).
+  exit: "The hero wording changes back to 'verified', or the one-minute-path CI job or tools/test_fengarde_demo.py goes red."
 
 - id: intro-pipeline
-  claim: "Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package."
+  claim: "Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package."
   source: README.md
   readme: intro
-  quote: "grouped into incidents with a causal graph and a hash-chained evidence package"
-  status: AHEAD-OF-EVIDENCE
+  quote: "grouped into incidents with a typed graph and a hash-chained evidence package"
+  status: PASS
   runs_in: gate
   evidence:
+    - path: services/ws8-correlation/test_incident_graph_v2.py
+    - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/adr/012-causal-evidence-keys.md
-    - path: eval/twin/test_causal_gate_wiring.py
-      cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    "causal graph" is unqualified. ADR-012 section 3 allows "causal" only for
-    key-linked links on Sysmon process trees and Suricata/Zeek flows at observed
-    scope; everything else is entity- or time-linked. Open PR #215 qualifies the
-    Why bullet and the capability row but not this sentence.
-  exit: "Sentence uses ADR-012 wording (e.g. 'a typed graph'), then this row becomes PASS."
+    D1, 2026-12-02: the sentence said "a causal graph", which ADR-012 section 3
+    allows only for key-linked links on Sysmon process trees and Suricata/Zeek
+    flows at observed scope. It now says "a typed graph" (typed edges, each
+    grounded in one alert's evidence, tested in test_incident_graph_v2.py); the
+    Why bullet and the capability row carry the causal qualification (rows
+    why-evidence, cap-causal-graph, causal-key-linked). "Hash-chained" is a
+    consistency check, not tamper evidence (rows cap-evidence-package,
+    evidence-tamper-evident).
+  exit: "The sentence says 'causal' again without the ADR-012 qualification, or the typed graph test goes red."
 
 - id: intro-built-for
   claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), AI triage that never leaves your network."
@@ -168,8 +176,8 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet now uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. INSUFFICIENT, not PASS: no order controls (mirror/swap/shift_1h) or mixed-path hop test behind the direction accuracy yet (roadmap B3), no real Sysmon/Zeek/Suricata capture, and the intro line 'grouped into incidents with a causal graph' is still unqualified (row hero/intro). See causal-key-linked.
-  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for the qualified text."
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+  exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
@@ -427,8 +435,8 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. The README row now says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 126/297 (~42%). The observed-scope gate pass is on main (PR #214); direction accuracy has no order control behind it yet (roadmap B3). See causal-key-linked.
-  exit: "Order controls and hop test land (B3), or a real capture grades the links -> PASS for the qualified row."
+    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 126/297 (~42%). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real capture graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+  exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified row."
 
 - id: cap-ws9
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
@@ -715,18 +723,19 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-syslog
-  claim: "RFC 5424 and TCP/TLS syslog are planned; UDP RFC 3164 only."
+  claim: "Plaintext TCP syslog (RFC 6587, port 5515) ships; TLS syslog (RFC 5425) and RFC 5424 are planned; UDP is RFC 3164 only."
   source: README.md
-  readme: "RFC 5424, TCP/TLS syslog"
-  quote: "| RFC 5424, TCP/TLS syslog | 🚧 Planned | UDP RFC 3164 only"
-  status: FAIL
+  readme: "TLS syslog (RFC 5425), RFC 5424"
+  quote: "| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog"
+  status: PASS
   runs_in: gate
   evidence:
     - path: docs/syslog-tcp.md
     - path: services/ws1-collectors/test_syslog_tcp.py
       cmd: python services/ws1-collectors/test_syslog_tcp.py
-  note: "Under-claim: a plaintext TCP listener (RFC 6587 framing) ships and is gate-tested. TLS is not built. An RFC 5424 collector exists (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once path; whether the live UDP/TCP listener parses RFC 5424 was not verified, so the RFC 5424 half of the README row is unproven either way."
-  exit: "README row says TCP plaintext ships and TLS is planned; then PASS."
+  note: >-
+    D1, 2026-12-02: the row was an under-claim (README said UDP only while a plaintext TCP listener with RFC 6587 framing shipped and is gate-tested). The README row and the ports table now say TCP plaintext ships (unauthenticated, 127.0.0.1 publish by default) and TLS is planned. The RFC 5424 half is stated as "not verified on the live listener": an RFC 5424 collector exists (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once path. Still stale and not touched here: the console's Sources view text (services/ws7-dashboard/app/src/views/sources.i18n.ts, "Syslog over TCP or TLS is not implemented; the listener is UDP only") and docs/index.html "Syslog over TCP/TLS and RFC 5424: Not implemented".
+  exit: "TLS ships (then the README row moves to Works), or the TCP listener test goes red."
 
 - id: notdone-s7
   claim: "S7/PROFINET parser deferred (vocabulary behind a Siemens support login)."
@@ -815,8 +824,11 @@ claims:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
-  note: "Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules."
-  exit: "Re-measured on the current rule set and recorded in benchmark/loadtest.md."
+  note: >-
+    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules.
+    D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
+    The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
+  exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
 
 - id: perf-live
   claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
@@ -881,9 +893,14 @@ claims:
     asserted-scope pass at "key-linked (scope asserted by the log record)".
     The observed-scope measurement that licenses "causal" with
     FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
-    level). Still no order controls or mixed-path hop test (roadmap B3). All
-    data is synthetic and builder-authored.
-  exit: "Order controls and hop test land (B3) and a real capture grades the same links -> PASS for this exact wording."
+    level). B3 is merged (PR #221, 2026-12-01): the ADR-012 s.3 controls mirror,
+    swap and shift_1h run in both passes (baseline direction 61/61; mirror takes
+    direction to 0/61, swap to 42/57, shift_1h leaves links unchanged), and the
+    multi-hop rule is a tested labelling function (ws8 emits single-hop links
+    only, so no product surface composes multi-hop paths). The controls bite
+    only through the 5 storylines with process_tree links. All data is synthetic
+    and builder-authored; no real capture has been graded.
+  exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for this exact wording."
 
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
