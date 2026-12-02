@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   image) and checks each image digest against the provenance subjects; fails on any mismatch. The image list comes
   from the verified tarball's `services/*/Dockerfile`, not a typed list. A PR that edits the workflow runs it against
   the latest release. REPRODUCE.md now cites this workflow instead of the 2026-10-22 manual check of v0.11.3.
+- Every check is pinned to this repository and the exact tag: the tarball and image identity is the literal
+  `release.yml@refs/tags/<tag>` (`--certificate-identity`), and the SLSA provenance, whose certificate names the
+  shared generator, must also carry this repository and tag as the calling workflow
+  (`--certificate-github-workflow-repository/-ref`) and in its `configSource`. Negative controls (another repository
+  or another tag) must be rejected. SECURITY.md and REPRODUCE.md show the same pinned commands; the earlier
+  documented regex accepted any version tag, and the provenance command accepted a file made by any repository using
+  the same generator (review of PR #247).
 
 ### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
 
