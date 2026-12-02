@@ -17,11 +17,11 @@ limitations in [`methodology.md`](methodology.md).
 
 > **Throughput and saturation** (zero-infra per-stage rates, live-stack ramp/soak, bottleneck): see [`loadtest.md`](loadtest.md). The detection numbers below are a separate lane.
 
-## Current snapshot (nightly corpus run **2026-12-01**, Nightly Eval run 46738677661 on `cdddafd` — the CI log reports `rules loaded : 58`; pinned corpora EVTX `4ceed2f` / splunk `800ef65`, the pre-registered Q13 LFS subset, now 59 files; twin run **2026-12-01T20:36Z**, same run)
+## Current snapshot (nightly corpus run **2026-12-01**, Nightly Eval run 46738677661 on `cdddafd` — the CI log reports `rules loaded : 58`; pinned corpora EVTX `4ceed2f` / splunk `800ef65`, the pre-registered Q13 LFS subset, now 59 files (57 on the 46-rule build: the pre-registered predicate in `fetch_corpora.py` selects by the technique families of the rules in `contracts/rules`, capped at 60 files, so it moved with the rule set; it never looks at what fires); twin run **2026-12-01T20:36Z**, same run)
 
 | Metric | Value | Meaning (see methodology.md) |
 |---|---|---|
-| Rules loaded / graded on real data | **58 / 6** | the corpus oracle labels only `bruteforce`, `password_spray`, `lateral_movement`, `priv_grant`, `after_hours_admin`, `bruteforce_sourceless` |
+| Rules loaded / graded on real data | **58 / 6** (5 with real positives; `password_spray` negatives only) | the corpus oracle labels only `bruteforce`, `password_spray`, `lateral_movement`, `priv_grant`, `after_hours_admin`, `bruteforce_sourceless` |
 | Detection macro-F1 | **0.875** | unweighted mean per-rule F1, engine-vs-labels, 10-event canary (4 scored rules); unchanged since the 36-rule build |
 | Corpus records replayed | **3,346** | EVTX-ATTACK-SAMPLES 2,082 (278 files) + splunk/attack_data 1,264 (59 raw-XML files, the Q13 subset); 0 parser dead-letters, 0 oracle mismatches. **Not comparable to the full-corpus runs** (263,261 splunk records, below) |
 | Per-rule confusion (corpus files) | `priv_grant` TP=3 (EVTX 1 + splunk 2), `after_hours_admin` TP=4 (EVTX), `bruteforce_sourceless` TP=2 (splunk); **FP=0, FN=0 everywhere** | TP/FP/FN/TN per rule, counted in corpus FILES (not events); synthetic fixtures excluded |
@@ -160,10 +160,10 @@ lanes**, true positives identical to the 46-rule runs: splunk `bruteforce` 3, `l
 | Graded rules / FP / FN | 6 / 0 / 0 | 6 / 0 / 0 |
 | Splunk files / supported records | 1,034 / 263,261 | 1,034 / 263,261 |
 | Blind recall: fetched units / scoreable | 1,387 of 1,509 / 177 | 1,387 of 1,509 / 196 |
-| Blind recall: techniques with a hit, of 331 fetched | 6 | **15** (51 exact, 10 family hits; 135 misses) |
+| Blind recall: techniques with a hit, of 331 fetched | 6 | **15** (units: 51 exact hits, 10 family hits, 135 misses) |
 | Blind recall: techniques with a rule | 58 techniques have a rule | 62 techniques have a rule (46 rules declare an enterprise ATT&CK technique and are indexed) |
 
-Ungraded rules that fire on corpus files with no oracle label (file-level fires, neither TP nor FP; 13 rules, 150 fires):
+Ungraded rules that fire on corpus files (file-level fires, neither TP nor FP for that rule; 13 rules, 161 fires in 136 files: 130 files with no oracle label, plus 6 labelled files where an ungraded rule fired next to the graded one):
 `win_powershell_encoded_command` 69, `common_beaconing` 29, `win_scheduled_task_created` 14, `win_service_created_cmdline`
 13, `win_office_spawns_shell` 11, `win_local_account_created` 7, `win_shadow_copy_deleted` 5, `win_lsass_dump_cmdline` 3,
 `win_certutil_download` 2, `common_password_spray_by_source` 2, `common_lateral_movement_by_source` 2,
