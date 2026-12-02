@@ -304,7 +304,9 @@ def test_scrub_profile_path_user_with_spaces():
     raw = {"message": "C:\\Users\\Ann Marie Smith\\x"}
     check(any("profile-path" in h for h in lab.find_private(raw)), "gate must flag a spaced profile name")
     # text after a space-free name is kept; public / variable segments stay readable
-    mixed = lab.Scrubber(b"k").scrub_doc({"message": "C:\\Users\\bob ran x; C:\\Users\\All Users\\y; C:\\Users\\Default User\\z; C:\\Users\\%USERNAME%\\q"})
+    mixed_text = ("C:\\Users\\bob ran x; C:\\Users\\All Users\\y; "
+                  "C:\\Users\\Default User\\z; C:\\Users\\%USERNAME%\\q")
+    mixed = lab.Scrubber(b"k").scrub_doc({"message": mixed_text})
     m2 = mixed["message"]
     check("bob" not in m2 and " ran x" in m2, f"text after a plain name must survive: {m2}")
     check("All Users" in m2 and "Default User" in m2 and "%USERNAME%" in m2, f"public/variable segments must survive: {m2}")
@@ -473,7 +475,8 @@ def main() -> int:
              test_pseudonyms_keyed_not_dictionary_reversible,
              test_ip_pseudonyms_consistent_and_collision_free,
              test_scrub_file_multiline_labels_and_note,
-             test_publish_gate, test_scrub_mac_profile_path_sid, test_scrub_profile_path_user_with_spaces, test_output_paths_must_be_ignored,
+             test_publish_gate, test_scrub_mac_profile_path_sid, test_scrub_profile_path_user_with_spaces,
+             test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
     try:
