@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/alert_labeller.py` `_PROFILE_RE` cut the user segment of `C:\Users\<name>\...` and `/home/<name>/...` at the first space, so "Ann Marie Smith" became a pseudonym plus "Marie Smith" left in the path (found while scrubbing the B7 lab slice). A spaced name is now taken whole when a path separator, a quote or the end of the line follows; a name followed by plain text ("C:\Users\bob ran x") is still cut at the first space and the text kept. The same cut also pseudonymised the "All Users" public profile into "user-<hash> Users"; public profile directories with spaces (`All Users`, `Default User`) now stay readable. The publish re-scan gate uses the same pattern, so it flags an unscrubbed spaced name. Known limit: a spaced name that ends mid-sentence with no delimiter is still cut at the first space.
 - Test `tools/test_alert_labeller.py::test_scrub_profile_path_user_with_spaces` (fails on the old pattern, passes on the new).
 
+### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
+
+- `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
+  with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
+  maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
+  so merges use an admin bypass of that review, each with the owner's written OK for that PR given before the merge
+  (a merge by the owner's account alone is not evidence of an OK, since AI sessions run `gh` with those credentials); required CI still has
+  to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
+  ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
+  only their author has run, from this PR on (existing numbers not marked yet), and how it becomes "reproduced by @name".
+- `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
+  paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
+  are unchanged.
+- `tools/test_governance.py` (run_all_tests.sh tier fast): CODEOWNERS owners are in MAINTAINERS.md, its paths exist,
+  the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
+- CONTRIBUTING: governance section.
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
