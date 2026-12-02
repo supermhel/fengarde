@@ -29,5 +29,6 @@ conversation gets recorded once made).
 | [010](010-incident-graph-v2-typed-causal-dag.md) | `incident.graph` v2 typed causal DAG (WS-9-canonical node identity, typed edge kinds) | Accepted (owner-ratified 2026-09-02, roadmap §5.2), live |
 | [011](011-ws8-edge-time-direction.md) | Event time on `incident.graph` v2 edges (optional `first_ts_ms`/`last_ts_ms`/evidence counts; WS-8 edge-time option C) | **Accepted 2026-11-13** (blanket owner decision; checklist items still open; no code yet) |
 | [012](012-causal-evidence-keys.md) | Causal evidence keys (process tree, logon session, network flow, agent session): `links[]` on `incident.graph` v2, alert `causal_keys`, key-shuffle control; builds on 011 | **Accepted 2026-11-13** (blanket owner decision; checklist items still open; no code yet; depends on ADR-011, accepted the same day) |
+| [013](013-evidence-sealing.md) | Sealing evidence at ingest: per-tenant append-only hash log with signed checkpoints outside OpenSearch, write-once storage, optional RFC 3161 / Rekor anchoring, evidence package v2 | **Proposed 2026-12-02** (roadmap S1; design only, owner decides) |
 
 Format: lightweight [Michael Nygard-style](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions) ADRs — Context / Decision / Consequences.
