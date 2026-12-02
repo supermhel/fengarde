@@ -99,17 +99,35 @@ def run():
     check(fired_rule2 is not None, "port-scan rule never fired -- can't test its event_ids")
     if fired_rule2 is not None:
         alert2 = ws4.make_alert(fired_event2, fired_rule2, fired_event2["siem"]["score"])
-        check(len(alert2["event_ids"]) == 15,
-              f"distinct-count stateful alert should reference all 15 distinct "
-              f"port values, got {len(alert2['event_ids'])}: {alert2['event_ids']}")
-        check(set(alert2["event_ids"]) == {str(10000 + i) for i in range(15)},
-              f"distinct-count contributing values must be the real dst ports, "
-              f"got {alert2['event_ids']}")
-        # the WS-5 triage doc is keyed by the triggering ingest id, so the alert must carry it separately
+        # roadmap S11 (2026-12-02): event_ids are the contributing EVENTS' ingest ids,
+        # never the distinct values the window counts (it used to cite the ports
+        # "10000".."10014", which no event could be joined to)
+        check(alert2["event_ids"] == [f"scan-{i}" for i in range(15)],
+              f"distinct-count stateful alert must reference the 15 contributing "
+              f"events' ingest ids, oldest first, got {alert2['event_ids']}")
+        check(not any(e.isdigit() for e in alert2["event_ids"]),
+              f"a distinct value (port) must never be cited as an event id: {alert2['event_ids']}")
         check(alert2["trigger_event_id"] == fired_event2["siem"]["ingest_id"],
               f"alert must carry the triggering ingest id, got {alert2.get('trigger_event_id')!r}")
-        check(alert2["trigger_event_id"] not in alert2["event_ids"],
-              "trigger_event_id is a separate join key, not one of the counted port values")
+        check(alert2["trigger_event_id"] in alert2["event_ids"],
+              "the triggering event is one of the contributing events")
+
+    # --- same distinct-count rule, a repeated port and an event without an ingest id ---
+    det2b = ws4.Detector()
+    fired2b = None
+    for i in range(16):
+        ev = denied_conn("198.51.100.10", 10000 + (i if i < 15 else 3), 1750000000000 + i * 1000, i)
+        if i == 7:
+            ev["siem"].pop("ingest_id")
+        ev, matched, _ = det2b.process(ev)
+        for r in matched:
+            if "Port scan" in r.title:
+                fired2b = (ev, r)
+    check(fired2b is not None, "port-scan rule never fired (repeat/no-id case)")
+    if fired2b is not None:
+        alert2b = ws4.make_alert(fired2b[0], fired2b[1], fired2b[0]["siem"]["score"])
+        check("scan-7" not in alert2b["event_ids"] and all(e.startswith("scan-") for e in alert2b["event_ids"]),
+              f"an event with no ingest id is not cited and nothing is fabricated: {alert2b['event_ids']}")
 
     # --- non-stateful rule: single id, unchanged behavior ---
     det3 = ws4.Detector()

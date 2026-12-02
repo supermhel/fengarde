@@ -197,6 +197,46 @@ def _build_provenance(alerts_sorted: list, blocks: list) -> list:
     return entries
 
 
+def missing_events_of(blocks: list) -> dict:
+    """The events the chained ALERT blocks reference that no chained EVENT block holds
+    (roadmap S11). Derived from hashed block content only, so the verifier recomputes it and
+    an edited ``missing_events`` field is detected. An event block answers to its event_id and
+    its siem.ingest_id (the same two handles ``_build_provenance`` joins on).
+
+    Returns ``{"count", "event_ids", "by_alert", "uncited_by_cap"}``: ``event_ids`` in first
+    reference order without repeats, ``by_alert`` only for alerts with a missing event, and
+    ``uncited_by_cap`` the sum of the alerts' own ``event_ids_omitted`` (contributing events WS-4
+    did not cite because of its per-alert cap, so the package cannot name them either)."""
+    held: set = set()
+    for blk in blocks if isinstance(blocks, list) else []:
+        if not isinstance(blk, dict) or blk.get("type") != "event":
+            continue
+        content = blk.get("content") if isinstance(blk.get("content"), dict) else {}
+        siem = content.get("siem") if isinstance(content.get("siem"), dict) else {}
+        for key in (_event_handle(content), content.get("event_id"), siem.get("ingest_id")):
+            if key not in (None, ""):
+                held.add(str(key))
+    order: list = []
+    by_alert: list = []
+    uncited = 0
+    for blk in blocks if isinstance(blocks, list) else []:
+        if not isinstance(blk, dict) or blk.get("type") != "alert":
+            continue
+        content = blk.get("content") if isinstance(blk.get("content"), dict) else {}
+        refs = content.get("event_ids")
+        refs = refs if isinstance(refs, list) else []
+        gone = [str(e) for e in refs if str(e) not in held]
+        if gone:
+            by_alert.append({"alert_id": content.get("alert_id"), "event_ids": gone})
+            for e in gone:
+                if e not in order:
+                    order.append(e)
+        omitted = content.get("event_ids_omitted")
+        if isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0:
+            uncited += omitted
+    return {"count": len(order), "event_ids": order, "by_alert": by_alert, "uncited_by_cap": uncited}
+
+
 def build_evidence_package(incident: dict, alerts: list, events: list, graph,
                            *, now_ms: int, package_id_prefix: str) -> dict:
     """Build an immutable, hash-chained evidence package for an incident.
@@ -246,6 +286,9 @@ def build_evidence_package(incident: dict, alerts: list, events: list, graph,
         "blocks": blocks,
         "chain": {"block_count": len(blocks), "head_hash": _header_hash(blocks[-1])},
         "provenance": _build_provenance(alerts_sorted, blocks),
+        # roadmap S11: what the alerts reference but the package does not hold, stated
+        # explicitly (aged out by retention, never stored, or not found) instead of a silent PASS
+        "missing_events": missing_events_of(blocks),
     }
 
 
@@ -261,7 +304,20 @@ def verify_evidence_package(pkg: dict) -> list[str]:
     failures: list[str] = []
     _verify_envelope(pkg, failures)
     _verify_chain(pkg, failures)
+    _verify_missing_events(pkg, failures)
     return failures
+
+
+def _verify_missing_events(pkg: dict, failures: list[str]) -> None:
+    """``missing_events`` is derived from the chained blocks, so a package that states it must
+    state it truthfully (an emptied or shortened list is an edit). A package without the field
+    (built before roadmap S11) is not failed for that; callers recompute it with
+    ``missing_events_of(pkg["blocks"])``."""
+    if not isinstance(pkg, dict) or "missing_events" not in pkg:
+        return
+    if pkg.get("missing_events") != missing_events_of(pkg.get("blocks")):
+        failures.append("missing_events does not match the events the chained alert blocks reference "
+                        "but the package does not hold (edited)")
 
 
 def _verify_envelope(pkg: dict, failures: list[str]) -> None:

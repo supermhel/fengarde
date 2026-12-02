@@ -136,8 +136,41 @@ def test_env_switch_and_fallbacks():
     check(verdicts(d3, evs) == verdicts(d4, evs), "no-hit_many counter falls back to identical verdicts")
 
 
+def _denies(n=25):
+    base = (int(time.time()) - 600) * 1000
+    return [{"class_uid": 4001, "category_uid": 4, "activity_id": 6, "type_uid": 400106, "severity_id": 3,
+             "time": base + i * 1000, "src_endpoint": {"ip": "198.51.100.77"},
+             "dst_endpoint": {"ip": "10.0.0.10", "port": 20 + i * 7},
+             "siem": {"sector": "common", "source_type": "cisco_asa", "ingest_id": f"deny-{i}"}} for i in range(n)]
+
+
+def test_distinct_rule_cites_ingest_ids_on_both_paths():
+    """Roadmap S11: a distinct-count rule (port scan) records each event's ingest id in its sibling
+    evidence window on the batched (hit_many) path exactly as on the sequential path, so the alert
+    cites events, never the counted port values."""
+    cited = {}
+    for pipeline in (False, True):
+        _L, _ws2, ws4, det, counter = build(pipeline)
+        alert = None
+        for ev in _denies():
+            out, matched, _a = det.process(dict(ev, siem=dict(ev["siem"])))
+            for r in matched:
+                if r.distinct_field and alert is None:
+                    alert = ws4.make_alert(out, r, out["siem"].get("score", 0))
+        check(alert is not None, f"pipeline={pipeline}: no distinct-count rule fired on the deny stream")
+        if alert is not None:
+            cited[pipeline] = alert["event_ids"]
+            check(all(e.startswith("deny-") for e in alert["event_ids"]),
+                  f"pipeline={pipeline}: event_ids must be ingest ids, got {alert['event_ids'][:5]}")
+        if pipeline:
+            check(counter.batches and max(counter.batches) > 1,
+                  f"the deny stream must exercise hit_many, batches={sorted(set(counter.batches))}")
+    check(cited.get(False) == cited.get(True), f"batched and sequential cite different events: {cited}")
+
+
 def main() -> int:
-    for fn in (test_batched_equals_sequential_and_uses_one_call_per_event, test_env_switch_and_fallbacks):
+    for fn in (test_batched_equals_sequential_and_uses_one_call_per_event, test_env_switch_and_fallbacks,
+               test_distinct_rule_cites_ingest_ids_on_both_paths):
         n = len(FAILS)
         try:
             fn()

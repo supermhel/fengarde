@@ -36,26 +36,26 @@
           "port": 153
         },
         "event_ids": [
-          "20",
-          "27",
-          "34",
-          "41",
-          "48",
-          "55",
-          "62",
-          "69",
-          "76",
-          "83",
-          "90",
-          "97",
-          "104",
-          "111",
-          "118",
-          "125",
-          "132",
-          "139",
-          "146",
-          "153"
+          "demo-scan-0",
+          "demo-scan-1",
+          "demo-scan-2",
+          "demo-scan-3",
+          "demo-scan-4",
+          "demo-scan-5",
+          "demo-scan-6",
+          "demo-scan-7",
+          "demo-scan-8",
+          "demo-scan-9",
+          "demo-scan-10",
+          "demo-scan-11",
+          "demo-scan-12",
+          "demo-scan-13",
+          "demo-scan-14",
+          "demo-scan-15",
+          "demo-scan-16",
+          "demo-scan-17",
+          "demo-scan-18",
+          "demo-scan-19"
         ],
         "level": "high",
         "mitre": {
@@ -89,7 +89,7 @@
         },
         "trigger_event_id": "demo-scan-19"
       },
-      "content_hash": "f9f92be79dad4687c4acae1003fe4b8bcac23c713907404387acf256299b5798",
+      "content_hash": "daa33164524e9d4308ae3817ca626ff13f7c24def878aa8f338eaf2e34fdb8ee",
       "index": 1,
       "prev_hash": "981b964ccd73163fd9425e9cadae284def0b050bb4c0316c2ea562a2db3a8a8b",
       "type": "alert"
@@ -152,8 +152,1128 @@
       },
       "content_hash": "e2548c168d98870abb639205caeeb0faec7b3a01efe4ccd17afcb49044918407",
       "index": 2,
-      "prev_hash": "d9980776dd466295b7fb5bad90119fe9a8bf8ed6f535e25f2484ab4889beea37",
+      "prev_hash": "0d310d1757a89ec75068b825cca618428d8fadb3a04822bf935b657382f36bbb",
       "type": "alert"
+    },
+    {
+      "block_id": "event:demo-scan-0",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 20
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40000 dst inside:10.0.0.10/20 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000000000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-0",
+          "received_ms": 1750000000000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "27ff8591-3c1b-45dc-b2e4-5c48aa1621f5"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40000,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000000000,
+        "type_uid": 400106
+      },
+      "content_hash": "7b40ee4dd8acc752370943ef316eda347656d757f85d77545753927cbe8c12b9",
+      "index": 3,
+      "prev_hash": "22e18c951e81a158198dbbdf422e11ea1fd0f7d28248409c954c846508b069ce",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-1",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 27
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40001 dst inside:10.0.0.10/27 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000001000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-1",
+          "received_ms": 1750000001000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "5a080c87-1f05-4af1-aaa4-41368036b49b"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40001,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000001000,
+        "type_uid": 400106
+      },
+      "content_hash": "314b4f03863ee1852a691453235f4690bb104f940de88f563e55201f424bfdbc",
+      "index": 4,
+      "prev_hash": "ce8dacd6dd0d8131200813412f06788b7e1a81d6d90933dd173a3c5d1646424b",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-2",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 34
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40002 dst inside:10.0.0.10/34 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000002000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-2",
+          "received_ms": 1750000002000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "9d4b5418-46d0-44d6-bed6-ab98651dfaa7"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40002,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000002000,
+        "type_uid": 400106
+      },
+      "content_hash": "7926c4df2ccd018d931cfd05b35738ada6c30f3b18b45fca16883af216d103bb",
+      "index": 5,
+      "prev_hash": "52f204ac82d6c5b63febf4005b2a4519fb6af6dc6deaa1c8be89ac01e5e985dd",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-3",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 41
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40003 dst inside:10.0.0.10/41 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000003000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-3",
+          "received_ms": 1750000003000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "22195e9b-b813-43eb-b956-2818d7e0e440"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40003,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000003000,
+        "type_uid": 400106
+      },
+      "content_hash": "960a68189f0a7f4d82eee8cec3e014c194a3c4a3460b6d4007f1094ddd849aec",
+      "index": 6,
+      "prev_hash": "5bd6d21d2808ef38ae5401960f965d4ffdf175d6437ecbdb3b13d42aec677dad",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-4",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 48
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40004 dst inside:10.0.0.10/48 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000004000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-4",
+          "received_ms": 1750000004000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "3bfc3f7b-0cc2-4dd2-b862-b800b24b2cde"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40004,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000004000,
+        "type_uid": 400106
+      },
+      "content_hash": "f663d21cb033116eec0443476a49b0ac1175a33f555d3ee73bceb1941df181a2",
+      "index": 7,
+      "prev_hash": "18287db620e02fe7c91c4c0e05915624c29a7be67183ae9892d5d85a54974ccf",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-5",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 55
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40005 dst inside:10.0.0.10/55 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000005000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-5",
+          "received_ms": 1750000005000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "15c47d93-9ceb-46ea-8ad9-dec3953e6c14"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40005,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000005000,
+        "type_uid": 400106
+      },
+      "content_hash": "ea8da6260db2d21da3e7b75ede95a149e1fbf4924d26cba798b29e2558e3e959",
+      "index": 8,
+      "prev_hash": "a92a55fa7885d6dfbbbe254f472eb47dc597f6a5b78aba36e884779503b85b11",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-6",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 62
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40006 dst inside:10.0.0.10/62 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000006000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-6",
+          "received_ms": 1750000006000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "0fad8d5e-5994-4fe3-ad2f-b09d3195e894"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40006,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000006000,
+        "type_uid": 400106
+      },
+      "content_hash": "7a700846b8a1027a063fa6f3fe94f98e1f6ae22187e5a13ef1de23c13d11fdec",
+      "index": 9,
+      "prev_hash": "a2d7a58e735210aa0b6327ea7e116ca8a0f7c7a1967877afcc6fcf9acd179b4f",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-7",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 69
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40007 dst inside:10.0.0.10/69 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000007000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-7",
+          "received_ms": 1750000007000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "c56723fc-b224-4ce4-b915-2cf356269bc8"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40007,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000007000,
+        "type_uid": 400106
+      },
+      "content_hash": "101e6bf16afc554632740d4b442b907554e5f6eaec07eb49c7197edcf199d37e",
+      "index": 10,
+      "prev_hash": "9d6dd5eea8a8beb2438a0b37d60d8329498cb3f256b3187ada4be778c972505d",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-8",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 76
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40008 dst inside:10.0.0.10/76 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000008000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-8",
+          "received_ms": 1750000008000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "1cd21589-1d77-4dfa-82ad-f7a8f44ea8ef"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40008,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000008000,
+        "type_uid": 400106
+      },
+      "content_hash": "2d2a92b9c7c38cf1558e746207cfe6280ba71125542d587799db66229df674bf",
+      "index": 11,
+      "prev_hash": "dfb6dfca896f6ec553c10fbfed85c4f876ab266e69b5cd807d5845e42dac801e",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-9",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 83
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40009 dst inside:10.0.0.10/83 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000009000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-9",
+          "received_ms": 1750000009000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "83ec43b9-ce57-41cc-807c-085660eb0be8"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40009,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000009000,
+        "type_uid": 400106
+      },
+      "content_hash": "fd5692c49b03e02cc05ee2d8e613f31093a2c8d56a3aa521322ef42a0e85beac",
+      "index": 12,
+      "prev_hash": "7e242dfce32f7b63c240121f47d6840cba178ff53b081f1dd46220e4b4eef101",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-10",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 90
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40010 dst inside:10.0.0.10/90 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000010000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-10",
+          "received_ms": 1750000010000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "00173353-0a68-4e98-b78e-79c17b299f8e"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40010,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000010000,
+        "type_uid": 400106
+      },
+      "content_hash": "578ed5162dbbdcc38fc95481f732bcff17fc2bb8aab78254fdc3eaf80a2ab46e",
+      "index": 13,
+      "prev_hash": "ad29a390e80b4acfe800b63cd9fdf82946f42a12566ed28d6383d5a22563ad98",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-11",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 97
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40011 dst inside:10.0.0.10/97 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000011000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-11",
+          "received_ms": 1750000011000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "5c2bdc26-cecb-4336-b050-c88afe7cab55"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40011,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000011000,
+        "type_uid": 400106
+      },
+      "content_hash": "54082f99ddd4350c91d58562527f7eedd82a77fef0b6277e572b69402d96d7ec",
+      "index": 14,
+      "prev_hash": "f0daa83053d45da34d36a0519bbec0a503b47aeed597b8dab8f2e57be364fb2f",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-12",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 104
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40012 dst inside:10.0.0.10/104 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000012000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-12",
+          "received_ms": 1750000012000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "fe34b117-89c1-4824-83de-2601d8bb73d6"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40012,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000012000,
+        "type_uid": 400106
+      },
+      "content_hash": "3247d95a8080195463dd379cf1e024441c0380bf31bd768fcf3790ac244cea84",
+      "index": 15,
+      "prev_hash": "0cc5e9f56defc2e4f05d48dab943c1c02d62b2c09549d985d3c1bd3d1e3585d2",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-13",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 111
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40013 dst inside:10.0.0.10/111 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000013000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-13",
+          "received_ms": 1750000013000,
+          "score": 0,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "78fe1e12-a084-48ee-9c64-136d0cb3a0f1"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40013,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000013000,
+        "type_uid": 400106
+      },
+      "content_hash": "45a5ce377c26d28c119a4983a3a40b946c232bf309333e352b5d828914395b9e",
+      "index": 16,
+      "prev_hash": "c8943b470b944841a4c6fda277b696a9b9b13f3755b48a22532c83b16e224881",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-14",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 118
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40014 dst inside:10.0.0.10/118 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000014000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-14",
+          "received_ms": 1750000014000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "4d1560f7-e69b-499a-ba2e-57f861b6a176"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40014,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000014000,
+        "type_uid": 400106
+      },
+      "content_hash": "f12942eef43e8b98902710c726405d1b17ed6cf72b703625f0b9bb85814a7aa5",
+      "index": 17,
+      "prev_hash": "8917a24b16c95c4c201b73df54cdde4cd4a99cb0b2910555725fe19ee40e5f6f",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-15",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 125
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40015 dst inside:10.0.0.10/125 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000015000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-15",
+          "received_ms": 1750000015000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "0ce36992-eb40-4d5a-8337-cef4e8753440"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40015,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000015000,
+        "type_uid": 400106
+      },
+      "content_hash": "9e0aa62ec76a640dde307f5b16c0cc3de638e91eb8338fd5ad0f796399999f0f",
+      "index": 18,
+      "prev_hash": "50a818d1e94a86fb308582130386224458177ff66e044d774d26565c445b28ec",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-16",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 132
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40016 dst inside:10.0.0.10/132 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000016000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-16",
+          "received_ms": 1750000016000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "96a531a9-b3e6-4891-a6b3-d5fd0b729f78"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40016,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000016000,
+        "type_uid": 400106
+      },
+      "content_hash": "d2b4a8f9d570b6d7aa6d7b49c3f4dfd1e814e827498be59163f1b039f0a84392",
+      "index": 19,
+      "prev_hash": "e17ad41ae4d05567ea4f5b4227359e3e066d677a92fc1449e5d6b710860379ca",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-17",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 139
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40017 dst inside:10.0.0.10/139 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000017000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-17",
+          "received_ms": 1750000017000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "c45af201-1df4-48cc-a05f-69b3f5a1f496"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40017,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000017000,
+        "type_uid": 400106
+      },
+      "content_hash": "fc5051322c7919f7f059deef576b5592c272fae95228975fb95e9de18bdeac40",
+      "index": 20,
+      "prev_hash": "793894f03579223cee9c7c0f784b87636c7b591756d9a4b487e673eca739d8b4",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-18",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 146
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40018 dst inside:10.0.0.10/146 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000018000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-18",
+          "received_ms": 1750000018000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "7d544288-2bfd-43da-a826-223bd53a17b5"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40018,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000018000,
+        "type_uid": 400106
+      },
+      "content_hash": "0a4c58d3b89d6f358bc0c57ecc120a743489cd74794df7dbfe4192ba7c765f72",
+      "index": 21,
+      "prev_hash": "6ba66ce28f4bdabe9b4bb022749ebead632f1bc8a7dbf502abc17b51aaaa0111",
+      "type": "event"
+    },
+    {
+      "block_id": "event:demo-scan-19",
+      "content": {
+        "activity_id": 6,
+        "category_uid": 4,
+        "class_uid": 4001,
+        "dst_endpoint": {
+          "ip": "10.0.0.10",
+          "port": 153
+        },
+        "message": "Deny tcp src outside:203.0.113.5/40019 dst inside:10.0.0.10/153 by access-group acl_out",
+        "metadata": {
+          "logged_time": 1750000019000,
+          "original_format": "syslog",
+          "product": {
+            "name": "ASA",
+            "vendor_name": "Cisco"
+          },
+          "schema_version": "1.0",
+          "version": "1.1.0"
+        },
+        "severity_id": 3,
+        "siem": {
+          "ingest_id": "demo-scan-19",
+          "received_ms": 1750000019000,
+          "score": 70,
+          "sector": "common",
+          "source_type": "cisco_asa",
+          "tenant": "default",
+          "trace_id": "5f39e5bc-eb18-4bc4-b8c9-08459e6265cd"
+        },
+        "src_endpoint": {
+          "ip": "203.0.113.5",
+          "location": {
+            "country": "RU",
+            "source": "local-geoip"
+          },
+          "port": 40019,
+          "reputation": {
+            "categories": [
+              "scanner",
+              "brute-force"
+            ],
+            "score": 90,
+            "source": "local-ioc"
+          }
+        },
+        "status": "Failure",
+        "time": 1750000019000,
+        "type_uid": 400106
+      },
+      "content_hash": "0062d6c62dd1cc693efa7f4e7f05631b74dec44a58cc641991adecadb60fb7c5",
+      "index": 22,
+      "prev_hash": "54d8b3fd28ca7790c50f87edcbaeaf31254d42aed85e93e25960364d1abfd033",
+      "type": "event"
     },
     {
       "block_id": "event:demo-ssh-0",
@@ -185,7 +1305,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "6b3f95f9-0b6c-4820-8c34-2872ea46e7a3"
+          "trace_id": "284dae96-e350-41ac-9028-8176ff98f408"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -207,9 +1327,9 @@
         "time": 1750000030000,
         "type_uid": 300204
       },
-      "content_hash": "0d3064a3080a95dd7ca9f93c5b80d134c0b63d4ae75d8997290a9cb6eb3ed1b4",
-      "index": 3,
-      "prev_hash": "9cbde17359d3674b6690fccde5dc1642303bc39d97535baaab37791ae70d809d",
+      "content_hash": "cbd8d7574a5ccc62cab90f11c149003c9505bea1eef436d42bcb2a0a42d2baa8",
+      "index": 23,
+      "prev_hash": "45cd348c8fa41f186ffeb31616a33b4977b05a163861b7148a09ffddb1323627",
       "type": "event"
     },
     {
@@ -242,7 +1362,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "2c749203-3524-4d30-aec9-dfddfc07b9a3"
+          "trace_id": "6c51c6f0-737f-480d-b4e5-fa669427135c"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -264,9 +1384,9 @@
         "time": 1750000031000,
         "type_uid": 300204
       },
-      "content_hash": "cf75ccce2d6840c7e245ae05a325dcdb33e473d3deb4f4b1b6e2a2662239ad3c",
-      "index": 4,
-      "prev_hash": "b309e63ac262b1e0eb77e9b0c88b2f3a0b5fc41425969e4735efccd94f0f837e",
+      "content_hash": "85cd0d9850e3ca9d8a84fc8c1e4f1dc0e892b8b97111eadb7a54c3a99a83769d",
+      "index": 24,
+      "prev_hash": "d564d9bd6382ff1bde9b7948c974dd6faeccd925ba86488456f42816621da597",
       "type": "event"
     },
     {
@@ -299,7 +1419,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "40e59c48-6f32-497b-b089-010091eea623"
+          "trace_id": "a4c09343-9e76-4ac8-afad-4f6003f5e475"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -321,9 +1441,9 @@
         "time": 1750000032000,
         "type_uid": 300204
       },
-      "content_hash": "cc1eeaa1dbde4795091bf50504cc8a404e7dcdd095647b1c1f0022b9db406cf9",
-      "index": 5,
-      "prev_hash": "f29cd71cee159f459eff8956f0c3e87ebec0b072d948c02bbe3b872f304229a4",
+      "content_hash": "82dbcc89dc8fc60cae9ed37c7747b8c1351cb2a7f81570db673057b9f68ffac8",
+      "index": 25,
+      "prev_hash": "6f3eaafea2ef7ac291e306d9744747488b40b2b5bef267b9b9b99355e5003005",
       "type": "event"
     },
     {
@@ -356,7 +1476,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "d43dac1d-af46-4103-8028-ad358865e048"
+          "trace_id": "fac60542-538e-4576-8d5d-07ec66f1e896"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -378,9 +1498,9 @@
         "time": 1750000033000,
         "type_uid": 300204
       },
-      "content_hash": "37291e719a9c049388ca2088ec6c96b4b5db5bdcd85291d5abc60a6f2a439486",
-      "index": 6,
-      "prev_hash": "5901e93006551f1884760fc6ce4a3dc31690cdea26d804401cbc35c595906e2e",
+      "content_hash": "40acb67aed1197767c1bd44c45534253f25342fdfca42898bb9a5711a28c7eea",
+      "index": 26,
+      "prev_hash": "d00f09b2d0236c3fcb462695d9a6e5db11a1d0be5d1663b5a81cdaa01a0c77bb",
       "type": "event"
     },
     {
@@ -413,7 +1533,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "6cca19bb-8f62-440b-b40e-4abfa6923e1d"
+          "trace_id": "2f55983b-5496-43fc-9d8e-5e9b960f9e6f"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -435,9 +1555,9 @@
         "time": 1750000034000,
         "type_uid": 300204
       },
-      "content_hash": "a7844423063a1a8b644f333b78568548dafd053f63dad27d7de8ac28149942b1",
-      "index": 7,
-      "prev_hash": "d3d12e71481c2e0df8ec967468f2c923179c62996feb2bf16274652205699efe",
+      "content_hash": "4440ab41c31b8fcf59fd26c127e734ff2a5422d3e00937fa79768070d27de700",
+      "index": 27,
+      "prev_hash": "e6a0f2b548d6a64769c8de7013100d0af3d554a340a90a5cc878c2fdb6c2a810",
       "type": "event"
     },
     {
@@ -470,7 +1590,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "7cc1f33b-95fd-4a28-a1c1-1fd057c0ff10"
+          "trace_id": "e98fa441-b85e-4265-a6f1-b2613293e6f2"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -492,9 +1612,9 @@
         "time": 1750000035000,
         "type_uid": 300204
       },
-      "content_hash": "3085a28cc8eb650cf76aa665703d27a0e2d31841e7ca223129dc24fd5cd516b6",
-      "index": 8,
-      "prev_hash": "5303f33027f6bdb15a8ea85d781d37853eb20f2f6a2027b21c593f11769abf8b",
+      "content_hash": "1731b553b0119220cbf242c93c74a6171b101bbb34dca6ba066aaa926335cb92",
+      "index": 28,
+      "prev_hash": "9178fca1ddb4f41cade87bdbdfb14b89f79103b06f6a04a26151fac0a4a6479b",
       "type": "event"
     },
     {
@@ -527,7 +1647,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "8df356bd-9e75-483c-b5b3-bbb235c9cbde"
+          "trace_id": "0196ba0e-6792-47eb-9cf4-3c9c2a379b8a"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -549,9 +1669,9 @@
         "time": 1750000036000,
         "type_uid": 300204
       },
-      "content_hash": "801bf412a1856cb85a76db351d045670620106ec117693bd1486c47deea605e4",
-      "index": 9,
-      "prev_hash": "aea3bdb6ce9236d931316421eeda2aa346a11941a5958a1d1293cb2bbad8da1c",
+      "content_hash": "6331f55a751d53afd8f28c96dd598c953bccf0a1e09e6b2d13ed3feb324012e0",
+      "index": 29,
+      "prev_hash": "854bc10f537869a0f76047c89c7ef96c2a9cd3001facb9f55659aff15cb9c668",
       "type": "event"
     },
     {
@@ -584,7 +1704,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "61705174-3646-46db-bb1e-e9b3a2f64fe6"
+          "trace_id": "521773b5-8df9-4210-9ce9-b594552bf4b6"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -606,9 +1726,9 @@
         "time": 1750000037000,
         "type_uid": 300204
       },
-      "content_hash": "12afd404a208599795db8a4c064f7c1e4364db6306bfb53e31e0ccb135e8b4a0",
-      "index": 10,
-      "prev_hash": "3e53dd71371c5b2e1d8750d626f62974a888eb5b6b6108107b2db9690b16a92c",
+      "content_hash": "be970c041a6d0b39beaf87011def9ea17a4d78d579c5f3bdfc244ba8cfa2d6a9",
+      "index": 30,
+      "prev_hash": "6161a6474ef6e3506933c773b14cb6a25769bc104bb69cb40fb94b7646a9726c",
       "type": "event"
     },
     {
@@ -641,7 +1761,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "7686e923-6dfc-4f6c-a216-a5dfea25e14c"
+          "trace_id": "5bef6b70-f742-47f5-acfb-babb95700035"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -663,9 +1783,9 @@
         "time": 1750000038000,
         "type_uid": 300204
       },
-      "content_hash": "74cdc7c16b3b0c0e867def615ff98347b0aa6b8de594c9594671726008770ec4",
-      "index": 11,
-      "prev_hash": "6fefafa16a438abd77cbb993c562461e7c67ccc743d7e720f38b5130b0326dd9",
+      "content_hash": "a2211bb5141b76f7e33631c74edfd6edd15e2780a497b1fa53e18d807b456682",
+      "index": 31,
+      "prev_hash": "bdfeb41cfcf59cd712facb41a6b27c02cec72fcf1956eaa52f33693a60d6c808",
       "type": "event"
     },
     {
@@ -698,7 +1818,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "b6c6ea0e-45db-4593-a54e-7bfc3f8ca84d"
+          "trace_id": "e58a764c-b600-4cd8-a674-ab1355aca3dc"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -720,9 +1840,9 @@
         "time": 1750000039000,
         "type_uid": 300204
       },
-      "content_hash": "5efd0dafc029a18e575251bda10fc36fec14424387c525c813d93786f3174d9a",
-      "index": 12,
-      "prev_hash": "e47aaed273459fae78de975a63e87e3e6ad46b62cbc4664dffdefc66a96d6b9d",
+      "content_hash": "58bb4453bd24ac284c77d331b50fb82481ac6efc6ff6f7779b08033626343f32",
+      "index": 32,
+      "prev_hash": "02da0b1722691721ce3002ec68eb2e889917f21d00831cbadb0c1933acfb9f8d",
       "type": "event"
     },
     {
@@ -755,7 +1875,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "4b8ad812-056d-4148-855a-88f11979e54b"
+          "trace_id": "96722b05-02fd-4cce-b058-a4a59138320b"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -777,9 +1897,9 @@
         "time": 1750000040000,
         "type_uid": 300204
       },
-      "content_hash": "5bee11d69861112242607973a0ce476ba10dbdac9fef8882df43f7beebba8092",
-      "index": 13,
-      "prev_hash": "1e319f8d29a588940fdede28d7349a10e7b5d58d8e7efdaa01762ccc3f639591",
+      "content_hash": "a36067267d5a2f8f5ac6ca776e7ded94445e7762abe05faaa204b094517c4774",
+      "index": 33,
+      "prev_hash": "8d47fdea75c5ea391777aec60f314e3eabfb2a3fee2142cea627c11014b758e5",
       "type": "event"
     },
     {
@@ -812,7 +1932,7 @@
           "sector": "common",
           "source_type": "linux_ssh",
           "tenant": "default",
-          "trace_id": "b623ec09-0550-43a0-bba8-7138dd0dede4"
+          "trace_id": "7ce930d3-bff5-4216-b87a-bd531fa7eba0"
         },
         "src_endpoint": {
           "ip": "203.0.113.5",
@@ -834,9 +1954,9 @@
         "time": 1750000041000,
         "type_uid": 300204
       },
-      "content_hash": "fdabce1277a692c30e4744b7b119a64e4bb2afeb83d8917dc1251f0f4f68c481",
-      "index": 14,
-      "prev_hash": "274b4bcd5e3cb6dc01e61751aced0d678bd0db3ac6e6449dc7b33af0295eb0c9",
+      "content_hash": "50df34105ea01b9c108ad6b883e86ea2a4b7a49d2989b4b93f46946e309d92aa",
+      "index": 34,
+      "prev_hash": "13d739186375f4c083b2f7c8be9639b08195a7e87eb2c124538716d0d452c7eb",
       "type": "event"
     },
     {
@@ -884,68 +2004,194 @@
         "version": 2
       },
       "content_hash": "a770952a8a450a818919327d3cd2b32961b5cd0255e3d6f9f48ea5fb9d1f4853",
-      "index": 15,
-      "prev_hash": "66736770be14d9e3cedfc18d5d44469803a450bf7c9b046b5005b57ac9e69109",
+      "index": 35,
+      "prev_hash": "1768531c24d0ee877fcfe1e4bc78bfeaf9a3d4ac45f6a38c0a6c68f984678d36",
       "type": "graph"
     }
   ],
-  "built_at_ms": 1796213868912,
+  "built_at_ms": 1796224863297,
   "chain": {
-    "block_count": 16,
-    "head_hash": "13dd7467411c96ccd0d8a3cbbff11fd8b7648f8576f5911437a87cbd4a97aea2"
+    "block_count": 36,
+    "head_hash": "124febf244677ea8d06484db4a0019bf8f6986ba2632d6d8b5e3d8d0f9959dee"
   },
   "incident_id": "default:ip:203.0.113.5:20254",
-  "package_id": "ws3-live:default:ip:203.0.113.5:20254:c3256eef38b07cc6034c0ed67c1b73535d86a9b3ed65bbdf67b3aa6f9ff74aa3",
+  "missing_events": {
+    "by_alert": [],
+    "count": 0,
+    "event_ids": [],
+    "uncited_by_cap": 0
+  },
+  "package_id": "ws3-live:default:ip:203.0.113.5:20254:869638e5000195053349e68dcabd8f7c220c910ad13d3461ad26f4c4ba8294d4",
   "primary_alert_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
   "provenance": [
     {
       "alert_id": "1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
       "block_id": "alert:1d2c3b4a-5e6f-4708-8a91-0b1c2d3e4f05:default:11:203.0.113.5:29166666",
       "event_ids": [
-        "20",
-        "27",
-        "34",
-        "41",
-        "48",
-        "55",
-        "62",
-        "69",
-        "76",
-        "83",
-        "90",
-        "97",
-        "104",
-        "111",
-        "118",
-        "125",
-        "132",
-        "139",
-        "146",
-        "153"
+        "demo-scan-0",
+        "demo-scan-1",
+        "demo-scan-2",
+        "demo-scan-3",
+        "demo-scan-4",
+        "demo-scan-5",
+        "demo-scan-6",
+        "demo-scan-7",
+        "demo-scan-8",
+        "demo-scan-9",
+        "demo-scan-10",
+        "demo-scan-11",
+        "demo-scan-12",
+        "demo-scan-13",
+        "demo-scan-14",
+        "demo-scan-15",
+        "demo-scan-16",
+        "demo-scan-17",
+        "demo-scan-18",
+        "demo-scan-19"
       ],
-      "resolved": [],
-      "unresolved_event_ids": [
-        "20",
-        "27",
-        "34",
-        "41",
-        "48",
-        "55",
-        "62",
-        "69",
-        "76",
-        "83",
-        "90",
-        "97",
-        "104",
-        "111",
-        "118",
-        "125",
-        "132",
-        "139",
-        "146",
-        "153"
-      ]
+      "resolved": [
+        {
+          "block_id": "event:demo-scan-0",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-0",
+          "raw_fragment": null,
+          "time": 1750000000000
+        },
+        {
+          "block_id": "event:demo-scan-1",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-1",
+          "raw_fragment": null,
+          "time": 1750000001000
+        },
+        {
+          "block_id": "event:demo-scan-2",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-2",
+          "raw_fragment": null,
+          "time": 1750000002000
+        },
+        {
+          "block_id": "event:demo-scan-3",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-3",
+          "raw_fragment": null,
+          "time": 1750000003000
+        },
+        {
+          "block_id": "event:demo-scan-4",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-4",
+          "raw_fragment": null,
+          "time": 1750000004000
+        },
+        {
+          "block_id": "event:demo-scan-5",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-5",
+          "raw_fragment": null,
+          "time": 1750000005000
+        },
+        {
+          "block_id": "event:demo-scan-6",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-6",
+          "raw_fragment": null,
+          "time": 1750000006000
+        },
+        {
+          "block_id": "event:demo-scan-7",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-7",
+          "raw_fragment": null,
+          "time": 1750000007000
+        },
+        {
+          "block_id": "event:demo-scan-8",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-8",
+          "raw_fragment": null,
+          "time": 1750000008000
+        },
+        {
+          "block_id": "event:demo-scan-9",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-9",
+          "raw_fragment": null,
+          "time": 1750000009000
+        },
+        {
+          "block_id": "event:demo-scan-10",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-10",
+          "raw_fragment": null,
+          "time": 1750000010000
+        },
+        {
+          "block_id": "event:demo-scan-11",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-11",
+          "raw_fragment": null,
+          "time": 1750000011000
+        },
+        {
+          "block_id": "event:demo-scan-12",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-12",
+          "raw_fragment": null,
+          "time": 1750000012000
+        },
+        {
+          "block_id": "event:demo-scan-13",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-13",
+          "raw_fragment": null,
+          "time": 1750000013000
+        },
+        {
+          "block_id": "event:demo-scan-14",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-14",
+          "raw_fragment": null,
+          "time": 1750000014000
+        },
+        {
+          "block_id": "event:demo-scan-15",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-15",
+          "raw_fragment": null,
+          "time": 1750000015000
+        },
+        {
+          "block_id": "event:demo-scan-16",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-16",
+          "raw_fragment": null,
+          "time": 1750000016000
+        },
+        {
+          "block_id": "event:demo-scan-17",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-17",
+          "raw_fragment": null,
+          "time": 1750000017000
+        },
+        {
+          "block_id": "event:demo-scan-18",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-18",
+          "raw_fragment": null,
+          "time": 1750000018000
+        },
+        {
+          "block_id": "event:demo-scan-19",
+          "class_uid": 4001,
+          "event_handle": "demo-scan-19",
+          "raw_fragment": null,
+          "time": 1750000019000
+        }
+      ],
+      "unresolved_event_ids": []
     },
     {
       "alert_id": "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:11:203.0.113.5:29166667",

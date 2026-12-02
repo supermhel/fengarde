@@ -28,7 +28,7 @@ sys.path.insert(0, str(SERVICES))
 from shared.bus import Bus  # noqa: E402
 from shared.envelope import valid_tenant_id  # noqa: E402
 import engine as _engine  # noqa: E402
-from engine import load_rules  # noqa: E402
+from engine import evidence_window_key, load_rules  # noqa: E402
 from causal_alert import build_causal_keys  # noqa: E402
 from shared.window import DequeWindowCounter  # noqa: E402
 from scoring import Scorer  # noqa: E402
@@ -436,9 +436,16 @@ class Detector:
             else:
                 try:
                     assert counter is not None
-                    results = counter.hit_many([
-                        ("distinct", p.key, p.now, p.window_ms, p.value) if p.kind == "distinct"
-                        else ("hit", p.key, p.now, p.window_ms, p.member) for _r, p in todo])
+                    ops, at = [], []
+                    for _r, p in todo:
+                        at.append(len(ops))
+                        ops.append(("distinct", p.key, p.now, p.window_ms, p.value) if p.kind == "distinct"
+                                   else ("hit", p.key, p.now, p.window_ms, p.member))
+                        if p.kind == "distinct" and p.evidence_member:
+                            # roadmap S11: the distinct rule's sibling evidence window, same round trip
+                            ops.append(("hit", evidence_window_key(p.key), p.now, p.window_ms, p.evidence_member))
+                    raw = counter.hit_many(ops)
+                    results = [raw[i] for i in at]
                 except (TypeError, ValueError):
                     # keep evaluate()'s per-rule fail-closed guard: re-run singly
                     results = [None if (ok := r._finish_unbatched(p)) is None else ok for r, p in todo]

@@ -119,6 +119,15 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
         : (
           <>
             <p className="note"><b className="ok-text">{t.verified}</b> · {evidence.data.blocks.length} {t.blocks} · {fmtTime(evidence.data.built_at_ms, lang)} · <span className="mono">{evidence.data.package_id.slice(0, 40)}</span></p>
+            {evidence.data.missing_events && (evidence.data.missing_events.count > 0 ? (
+              <p className="note evidence-missing" role="status">
+                <b>{evidence.data.missing_events.count}</b> {t.missingEvents}{" "}
+                <span className="mono">{evidence.data.missing_events.event_ids.slice(0, 6).join(", ")}{evidence.data.missing_events.count > 6 ? " …" : ""}</span>
+              </p>
+            ) : <p className="note evidence-complete">{t.eventsComplete}</p>)}
+            {evidence.data.missing_events && evidence.data.missing_events.uncited_by_cap > 0 && (
+              <p className="note">{evidence.data.missing_events.uncited_by_cap} {t.uncitedByCap}</p>
+            )}
             <table className="data"><tbody>
               {evidence.data.blocks.map((b, i) => (
                 <tr key={b.block_id + i} style={{ cursor: "default" }}><td className="num" style={{ width: 30 }}>{i}</td><td className="mono" style={{ fontSize: 12 }}>{b.block_id}</td></tr>

@@ -85,6 +85,8 @@ export interface EvidencePackage {
   package_id: string; incident_id: string; built_at_ms: number;
   blocks: { block_id: string; content?: unknown; header_hash?: string }[];
   chain?: unknown;
+  /** Roadmap S11: events the alerts reference that the package does not hold (absent on older packages). */
+  missing_events?: { count: number; event_ids: string[]; by_alert: { alert_id: string; event_ids: string[] }[]; uncited_by_cap: number };
 }
 
 export interface Rule {
