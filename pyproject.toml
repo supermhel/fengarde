@@ -5,7 +5,9 @@
 # and sees raw log lines become a verified incident and a NIS2 draft, zero infra.
 # The services are NOT packaged (they run from the checkout and in their own
 # containers); the only module installed is tools/fengarde_demo.py, which finds the
-# checkout itself. Not published to PyPI: the version is a placeholder, and the git
+# checkout itself; tools/verify_evidence.py (`fengarde-verify`, roadmap R3) is the
+# offline evidence-package check, which loads one stdlib-only module from the same
+# checkout. Not published to PyPI: the version is a placeholder, and the git
 # release tag (vX.Y.Z) is the real version. PyYAML is a range, not the services'
 # exact 6.0.2 pin, so Python versions newer than 6.0.2's wheels still install.
 [build-system]
@@ -23,13 +25,14 @@ dependencies = ["PyYAML>=6.0.2,<7"]
 
 [project.scripts]
 fengarde-demo = "fengarde_demo:main"
+fengarde-verify = "verify_evidence:main"
 
 [project.urls]
 Homepage = "https://github.com/supermhel/fengarde"
 
 [tool.setuptools]
 package-dir = {"" = "tools"}
-py-modules = ["fengarde_demo"]
+py-modules = ["fengarde_demo", "verify_evidence"]
 
 [tool.ruff]
 line-length = 135

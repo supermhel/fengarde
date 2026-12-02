@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
+
+- `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
+  offline with WS-3's own `verify_evidence_package()`, loaded by file path (no stack, network, bus, store or service
+  config; the module is stdlib-only). Prints `PASS`, or one line per failure naming the block (exit 1); exit 2 for an
+  unreadable file or invalid JSON. Help text, output and README say what a PASS is not: proof that the stored data is
+  unchanged since ingest (the package is rebuilt from the store, not signed or anchored; roadmap S1).
+- `fengarde-demo --evidence-out FILE` writes the one-minute path's evidence package. Committed synthetic sample
+  `fixtures/evidence/sample-evidence-package.json` (16 blocks) exported that way.
+- `tools/test_verify_evidence.py` (run_all_tests.sh tier fast): the sample passes; a one-byte tamper inside an event
+  block fails naming that block; an edited head, a dropped block and a swapped order fail; an isolated interpreter
+  imports nothing outside the stdlib; a fresh demo export passes. CI job `one-minute-path` also runs the installed
+  `fengarde-verify` on a fresh export and the sample.
+- README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
+  (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+
 ### Changed (2026-12-01, roadmap S10: NIS2 incident draft timeline wording)
 
 - `services/ws3-indexer/nis2_template.py`: the incident draft's "Causal timeline" / "Kausaler Ablauf" is now
