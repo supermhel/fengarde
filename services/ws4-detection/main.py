@@ -436,7 +436,8 @@ class Detector:
             else:
                 try:
                     assert counter is not None
-                    ops, at = [], []
+                    ops: list = []
+                    at: list[int] = []
                     for _r, p in todo:
                         at.append(len(ops))
                         ops.append(("distinct", p.key, p.now, p.window_ms, p.value) if p.kind == "distinct"

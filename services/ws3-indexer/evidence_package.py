@@ -197,7 +197,11 @@ def _build_provenance(alerts_sorted: list, blocks: list) -> list:
     return entries
 
 
-def missing_events_of(blocks: list) -> dict:
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def missing_events_of(blocks) -> dict:
     """The events the chained ALERT blocks reference that no chained EVENT block holds
     (roadmap S11). Derived from hashed block content only, so the verifier recomputes it and
     an edited ``missing_events`` field is detected. An event block answers to its event_id and
@@ -211,8 +215,8 @@ def missing_events_of(blocks: list) -> dict:
     for blk in blocks if isinstance(blocks, list) else []:
         if not isinstance(blk, dict) or blk.get("type") != "event":
             continue
-        content = blk.get("content") if isinstance(blk.get("content"), dict) else {}
-        siem = content.get("siem") if isinstance(content.get("siem"), dict) else {}
+        content = _as_dict(blk.get("content"))
+        siem = _as_dict(content.get("siem"))
         for key in (_event_handle(content), content.get("event_id"), siem.get("ingest_id")):
             if key not in (None, ""):
                 held.add(str(key))
@@ -222,7 +226,7 @@ def missing_events_of(blocks: list) -> dict:
     for blk in blocks if isinstance(blocks, list) else []:
         if not isinstance(blk, dict) or blk.get("type") != "alert":
             continue
-        content = blk.get("content") if isinstance(blk.get("content"), dict) else {}
+        content = _as_dict(blk.get("content"))
         refs = content.get("event_ids")
         refs = refs if isinstance(refs, list) else []
         gone = [str(e) for e in refs if str(e) not in held]
