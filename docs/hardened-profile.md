@@ -22,7 +22,7 @@ make up-hardened                                            # check (strict), th
 Without `make`:
 
 ```sh
-python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --strict
+python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
 ```
@@ -32,10 +32,18 @@ Then trust Caddy's local root once and open the console at `https://siem.interna
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
 env file, then enable TOTP for that account on the Account page.
 
-Every required secret is written `${VAR:?...}` in the override, so compose refuses to render the
-stack when one is missing: there is no silent fallback to the demo behaviour. On top of that,
+Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
+key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
+compose refuses to render the stack when one is missing: there is no silent fallback to the demo
+behaviour. The one exception is Grafana, which is in the opt-in observability profile: a `:?` there
+would stop every hardened start without that profile, so its password is checked by a start-up
+guard instead (Grafana refuses to start; the rest of the stack runs). On top of that,
 `FENGARDE_PROFILE=prod` arms the start-up gate of [secure-defaults.md](secure-defaults.md), which
 refuses short or default values.
+
+You need Docker Compose 2.24 or newer: the override uses `!reset` and `!override`. The demo feeder
+(`devkit-feeder`, which injects a synthetic brute-force burst) is moved to a profile nobody
+enables, so it never runs in a hardened install.
 
 ## Design note: every SECURITY.md surface, and what the hardened profile does to it
 
@@ -43,13 +51,14 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|
-| 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`). Redis and OpenSearch: not published. |
+| 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
 | 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
-| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only |
+| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies use the plugin's default cookie password (LIMIT below). |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
-| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD`; the console shows its login page. MFA (TOTP) is available per user, not forced (LIMIT below). |
+| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
+| 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
 | 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
 | 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
 | 4 | Demo credentials | the demo has defaults | no default credential anywhere; secrets come from `infra/hardened.env` (git-ignored) |
@@ -103,8 +112,46 @@ in it.
 - **Moving from the demo to the hardened profile on the same volumes** keeps the demo's
   unsecured OpenSearch data and Grafana's `admin` password. Start the hardened profile on fresh
   volumes.
-- **The live boot is not part of CI yet.** The claim row `hardened-profile-live` stays NOT TESTED
-  until a recorded run of the procedure below.
+- **Dashboards cookie password not set.** `opensearch_security.cookie.password` keeps the plugin's
+  default, so Dashboards session cookies are signed with a known key. Setting it needs a mounted
+  `opensearch_dashboards.yml` (follow-up).
+- **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
+  the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
+- **The users file is rewritten when the OpenSearch container is recreated.** The marker
+  `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
+  security index in `os-data` is already initialised and is not re-read from the file.
+- **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
+  secrets mount: add it in your own override.
+- **Grafana is guarded at start-up, not by compose.** See "Start" for why.
+- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
+  only.
+
+## Live run, 2026-12-02 (by hand, Docker Desktop on Windows 11)
+
+The procedure below was run on a fresh set of volumes. What it showed:
+
+- **OpenSearch**: the entrypoint override wrote the three users before first boot; the image
+  installer kept them. Anonymous requests and every demo credential (including `admin:admin` and
+  `readall:readall`) got 401; `admin`, `kibanaserver` and `fengarde_indexer` with their own
+  passwords got 200. First boot took about 2.5 minutes, hence the 300 s healthcheck start period.
+  Provisioning exited 0, and WS-3 indexed alerts, events, entities and reports as
+  `fengarde_indexer`.
+- **Host ports**: 8080 (console), 9200 (OpenSearch), 6379 (Redis), 8554, 5515 and 8013 were not
+  reachable from the host. `https://siem.internal` answered 200 with Caddy's root certificate and
+  failed without it.
+- **Console and triage API**: anonymous `/api/alerts`, `/api/inventory` and a triage POST got 401; a
+  wrong password got 401; the admin login got 200 with a cookie flagged `HttpOnly; SameSite=Strict;
+  Secure`. The admin login still worked after a ws3 restart (persistent RBAC store).
+- **Dashboards**: anonymous 401, `readall` 401, `admin` 200.
+- **Grafana guard**: an empty, `admin` or short password stopped the container with its message; a
+  strong password kept it running.
+
+Not yet booted on a real stack, because the changes came after that run: the healthcheck form that
+passes the password to curl on stdin, the `:?` on `FENGARDE_ADMIN_PASSWORD` and
+`FENGARDE_INGEST_TOKEN`, and the demo feeder's exclusion (the run showed the feeder running, which
+is why it is now excluded). Those are covered by the configuration check and its tests; the
+healthcheck command was also run locally against a basic-auth test server (right password exit 0,
+wrong password exit 1).
 
 ## Live check (manual, not reproduced in CI)
 

@@ -50,6 +50,20 @@ LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
          "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
 GRAFANA_GUARD = "refusing to start Grafana"
+# Why each known service may publish a port, and which surface row decides whether it is safe.
+# A published port of a service not listed here is OPEN: nobody recorded a reason for it.
+PORT_REASONS = {
+    "caddy": "TLS edge (console login and ingest token behind it; see tls-edge)",
+    "redis": "bus (see redis-auth)",
+    "opensearch": "search store (see opensearch-security)",
+    "dashboards": "OpenSearch Dashboards (see dashboards-security)",
+    "ws1-collectors": "ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth)",
+    "ws6-inventory": "inventory API (see inventory-api-auth)",
+    "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
+    "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
+    "grafana": "Grafana (see grafana-default-credential)",
+    "goatcounter": "visit counter, own login created at first run",
+}
 
 
 class RenderError(Exception):
@@ -325,8 +339,15 @@ def evaluate(cfg: dict) -> list[Finding]:
         if lan:
             detail += "; on an operator-chosen address: " + ", ".join(lan)
         add("CLOSED", "published-on-all-interfaces", "1", detail)
-    add("INFO", "published-on-loopback", "1",
-        ("loopback only (this host's users): " + ", ".join(local)) if local else "nothing published on loopback")
+    for name, svc in sorted(svcs.items()):
+        for p in _ports(svc):
+            scope = ("all interfaces" if p["host_ip"] in ALL_IFACES
+                     else "loopback" if p["host_ip"] in LOOPBACK else "operator-chosen address")
+            reason = PORT_REASONS.get(name)
+            if reason is None:
+                add("OPEN", f"port {name} {_where(p)}", "1", f"published on {scope} with no recorded reason")
+            else:
+                add("INFO", f"port {name} {_where(p)}", "1", f"{scope}: {reason}")
 
     # 2. syslog UDP
     udp = [(n, p) for n, s in svcs.items() for p in _ports(s) if p["protocol"] == "udp"]
@@ -371,6 +392,8 @@ def evaluate(cfg: dict) -> list[Finding]:
                 + (f" on {', '.join(pub)}" if pub else ""))
         else:
             add("CLOSED", "dashboards-security", "1", "OpenSearch Dashboards security plugin on (login page)")
+            add("LIMIT", "dashboards-cookie-password", "1",
+                "Dashboards session cookies use the plugin's default cookie password (opensearch_security.cookie.password not set)")
 
     # 4. console login, triage API, prod gate
     ws3 = _env(cfg, "ws3-indexer")
@@ -415,6 +438,16 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("CLOSED", "api-key-pepper", "10", "API key pepper set")
         else:
             add("OPEN", "api-key-pepper", "10", "no API key pepper: a leaked keys table can be brute-forced offline")
+
+    # 5b. HTTP ingest (WP-1.1): bearer token, or the listener stays off
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        if ws1.get("FENGARDE_INGEST_TOKEN"):
+            add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
+        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
+            add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
+        else:
+            add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
 
     # 6. TLS at the edge
     ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]

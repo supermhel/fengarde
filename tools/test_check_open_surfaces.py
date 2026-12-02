@@ -36,7 +36,8 @@ import hardened_env  # noqa: E402
 
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
-            "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD")
+            "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
+            "FENGARDE_INGEST_TOKEN")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -103,6 +104,13 @@ def test_hardened() -> None:
 
     svcs = cfg["services"]
     check("caddy" in svcs, "caddy must run in hardened without --profile tls")
+    check("devkit-feeder" not in svcs, "the demo feeder must not run in the hardened profile")
+    check("devkit-feeder" in yaml_cfg("demo", {})["services"], "the demo profile keeps its feeder")
+    check(f["http-ingest-auth"].status == "CLOSED", "hardened HTTP ingest must require the token")
+    check(svcs["ws1-collectors"]["environment"].get("FENGARDE_PROFILE") == "prod", "ws1 keeps the prod gate")
+    ports = [s for s in f if s.startswith("port ")]
+    check(ports and all(f[s].status == "INFO" for s in ports), f"every published port needs a reason: {ports}")
+    check(f["dashboards-cookie-password"].status == "LIMIT", "Dashboards cookie password disclosed as LIMIT")
     for name in ("redis", "opensearch", "ws7-dashboard"):
         check(not svcs[name].get("ports"), f"{name} must publish nothing in hardened, got {svcs[name].get('ports')}")
     check(svcs["ws1-collectors"].get("ports") == ["127.0.0.1:5514:5514/udp"],
@@ -110,8 +118,10 @@ def test_hardened() -> None:
     os_env = svcs["opensearch"]["environment"]
     check(os_env.get("DISABLE_SECURITY_PLUGIN") == "false", "OpenSearch security plugin must be on")
     check(os_env.get("OPENSEARCH_INITIAL_ADMIN_PASSWORD") == env["OPENSEARCH_ADMIN_PASSWORD"], "admin password wiring")
-    check("admin:$OPENSEARCH_INITIAL_ADMIN_PASSWORD" in " ".join(svcs["opensearch"]["healthcheck"]["test"]),
-          "OpenSearch healthcheck must authenticate")
+    hc = " ".join(svcs["opensearch"]["healthcheck"]["test"])
+    check("curl -sf -K -" in hc and '"$OPENSEARCH_INITIAL_ADMIN_PASSWORD"' in hc and "admin:%s" in hc,
+          "OpenSearch healthcheck must authenticate as admin")
+    check(" -u " not in hc, "the healthcheck password must not be on curl's command line")
     ws3 = svcs["ws3-indexer"]["environment"]
     check(ws3.get("OPENSEARCH_USERNAME") == "fengarde_indexer", "WS-3 must use its own OpenSearch user, not admin")
     check(ws3.get("OPENSEARCH_PASSWORD") == env["OPENSEARCH_INDEXER_PASSWORD"], "WS-3 OpenSearch password wiring")
@@ -227,6 +237,55 @@ def test_hardened_env() -> None:
         check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
 
 
+def test_mutations() -> None:
+    """Opening any one surface on the rendered hardened config must produce an OPEN line."""
+    import copy
+
+    base = yaml_cfg("hardened", secrets_env())
+
+    def env_of(cfg: dict, svc: str) -> dict:
+        return cfg["services"][svc]["environment"]
+
+    cases = {
+        "redis on all interfaces": (lambda c: c["services"]["redis"].__setitem__("ports", ["6379:6379"]),
+                                    "published-on-all-interfaces"),
+        "OpenSearch security off": (lambda c: env_of(c, "opensearch").__setitem__("DISABLE_SECURITY_PLUGIN", "true"),
+                                    "opensearch-security"),
+        "Dashboards security off": (lambda c: env_of(c, "dashboards").__setitem__(
+            "DISABLE_SECURITY_DASHBOARDS_PLUGIN", "true"), "dashboards-security"),
+        "no RBAC store": (lambda c: env_of(c, "ws3-indexer").__setitem__("FENGARDE_RBAC_DB", ""), "console-login"),
+        "ws5 out of prod": (lambda c: env_of(c, "ws5-ai").__setitem__("FENGARDE_PROFILE", ""), "prod-gate"),
+        "console published": (lambda c: c["services"]["ws7-dashboard"].__setitem__("ports", ["127.0.0.1:8080:80"]),
+                              "tls-edge"),
+        "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
+        "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
+        "unknown service on loopback": (lambda c: c["services"].__setitem__(
+            "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
+    }
+    for label, (mutate, surface) in cases.items():
+        cfg = copy.deepcopy(base)
+        mutate(cfg)
+        f = by_surface(cos.evaluate(cfg))
+        check(surface in f and f[surface].status == "OPEN", f"mutation '{label}' must open {surface}")
+
+
+def test_strict_exit_codes() -> None:
+    """--strict through main(): demo exits 1, hardened 0, a missing secret 2 (env passed via os.environ)."""
+    saved = dict(os.environ)
+    try:
+        for k in list(hardened_env.SECRETS) + ["FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND"]:
+            os.environ.pop(k, None)
+        check(cos.main(["--renderer", "yaml", "--strict"]) == 1, "demo --strict must exit 1")
+        check(cos.main(["--renderer", "yaml", "--profile", "hardened"]) == 2, "hardened without secrets must exit 2")
+        os.environ.update(secrets_env())
+        check(cos.main(["--renderer", "yaml", "--profile", "hardened", "--strict", "--observability"]) == 0,
+              "hardened with every secret must exit 0 under --strict")
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -239,7 +298,8 @@ def test_wiring() -> None:
 
 if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
-               test_docker_agrees, test_opensearch_entrypoint, test_provision_auth, test_hardened_env, test_wiring):
+               test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
+               test_provision_auth, test_hardened_env, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

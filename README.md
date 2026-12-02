@@ -500,7 +500,8 @@ that is not a demo, use the **hardened profile** (`make up-hardened`,
 **[docs/hardened-profile.md](docs/hardened-profile.md)**): TLS at a Caddy edge,
 console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
 The hardened profile has no open surface in the configuration check
-(`tools/check_open_surfaces.py`); its live boot is not yet part of CI. The
+(`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02 (results in
+the doc), and the live boot is not part of CI. The
 RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
 detection engine executes rule files — only run rules you trust.
 See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to

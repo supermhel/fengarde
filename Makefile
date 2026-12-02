@@ -97,7 +97,7 @@ HARDENED_ENV ?= infra/hardened.env
 HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --strict
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability --strict
 	$(HARDENED_COMPOSE) up -d
 
 down-hardened:

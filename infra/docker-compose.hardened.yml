@@ -48,7 +48,8 @@ services:
       - ./opensearch/hardened-entrypoint.sh:/fengarde/hardened-entrypoint.sh:ro
     ports: !reset []
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf -u \"admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" http://localhost:9200/_cluster/health || exit 1"]
+      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell builtin).
+      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf -K - http://localhost:9200/_cluster/health || exit 1"]
       # First boot initialises the security index (about 2.5 minutes on a laptop, live run
       # 2026-12-02); the demo's 10 x 10 s budget marked it unhealthy before it finished.
       start_period: 300s
@@ -71,7 +72,11 @@ services:
     # bearer token). Syslog UDP is unauthenticated (SECURITY.md section 5), so it comes back on
     # loopback only; set FENGARDE_SYSLOG_BIND to a management-segment address to receive from devices.
     ports: !override ["${FENGARDE_SYSLOG_BIND:-127.0.0.1}:5514:5514/udp"]
-    environment: *prod-env
+    environment:
+      FENGARDE_PROFILE: prod
+      # Without a token ws1 keeps running but refuses HTTP ingest, which would leave
+      # https://ingest.internal silently dead: require it instead.
+      FENGARDE_INGEST_TOKEN: "${FENGARDE_INGEST_TOKEN:?hardened profile: set FENGARDE_INGEST_TOKEN (tools/hardened_env.py)}"
 
   ws2-normalization:
     environment: *prod-env
@@ -83,6 +88,10 @@ services:
     environment:
       FENGARDE_PROFILE: prod
       FENGARDE_RBAC_DB: ${FENGARDE_RBAC_DB:-/app/ws3-indexer/data/rbac.sqlite}
+      # First console admin, used only while the RBAC store is empty. Required here so a missing
+      # value stops compose instead of the ws3 prod gate at runtime. (FENGARDE_FIRST_BOOT_FILE, the
+      # gate's other option, needs a secrets mount: add it in your own override.)
+      FENGARDE_ADMIN_PASSWORD: "${FENGARDE_ADMIN_PASSWORD:?hardened profile: set FENGARDE_ADMIN_PASSWORD (12+ characters)}"
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
       # The console is only served over TLS here, so the session cookie must never travel in clear.
       FENGARDE_COOKIE_SECURE: "true"
@@ -101,6 +110,11 @@ services:
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY}"
       # SECURITY.md section 10: without a pepper a leaked keys table can be brute-forced offline.
       FENGARDE_API_KEY_PEPPER: "${FENGARDE_API_KEY_PEPPER:?hardened profile: set FENGARDE_API_KEY_PEPPER (tools/hardened_env.py)}"
+
+  # The demo feeder injects a synthetic SSH brute-force burst. It must never run in a real install:
+  # a profile nobody enables keeps it out (live run 2026-12-02 showed it running otherwise).
+  devkit-feeder:
+    profiles: ["demo-feed-never"]
 
   ws8-correlation:
     environment: *prod-env
