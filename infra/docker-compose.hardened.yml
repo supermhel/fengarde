@@ -49,6 +49,10 @@ services:
     ports: !reset []
     healthcheck:
       test: ["CMD-SHELL", "curl -sf -u \"admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" http://localhost:9200/_cluster/health || exit 1"]
+      # First boot initialises the security index (about 2.5 minutes on a laptop, live run
+      # 2026-12-02); the demo's 10 x 10 s budget marked it unhealthy before it finished.
+      start_period: 300s
+      retries: 30
 
   dashboards:
     # Dashboards' own security plugin ON: login page, operator accounts only. Still loopback.
@@ -80,6 +84,8 @@ services:
       FENGARDE_PROFILE: prod
       FENGARDE_RBAC_DB: ${FENGARDE_RBAC_DB:-/app/ws3-indexer/data/rbac.sqlite}
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
+      # The console is only served over TLS here, so the session cookie must never travel in clear.
+      FENGARDE_COOKIE_SECURE: "true"
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
 

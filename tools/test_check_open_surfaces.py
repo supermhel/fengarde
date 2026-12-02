@@ -96,7 +96,7 @@ def test_hardened() -> None:
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
-              "grafana-default-credential", "published-on-all-interfaces"):
+              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
     for s in ("console-mfa", "opensearch-transport-certs", "opensearch-http-plaintext"):
         check(f[s].status == "LIMIT", f"hardened must disclose {s} as LIMIT")

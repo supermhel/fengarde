@@ -378,6 +378,13 @@ def evaluate(cfg: dict) -> list[Finding]:
     if rbac:
         add("CLOSED", "console-login", "2", f"RBAC on (FENGARDE_RBAC_DB={rbac}): the console asks for a login")
         add("LIMIT", "console-mfa", "2", "TOTP MFA is per-user opt-in; nothing forces an admin to enable it")
+        if ws3.get("FENGARDE_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"):
+            add("CLOSED", "session-cookie-secure", "2", "session cookie carries Secure (HTTPS only)")
+        elif "caddy" in svcs:
+            add("OPEN", "session-cookie-secure", "2",
+                "console behind TLS but the session cookie lacks Secure (set FENGARDE_COOKIE_SECURE=true)")
+        else:
+            add("INFO", "session-cookie-secure", "2", "no TLS edge, so the session cookie cannot be Secure")
     else:
         add("OPEN", "console-login", "2", "no RBAC store: the console has no login")
     if rbac or key:
