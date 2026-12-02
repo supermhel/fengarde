@@ -179,7 +179,8 @@ full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_
 
 - **Open an issue first** for anything beyond a small fix, so we can agree on the
   approach. Use the [issue templates](.github/ISSUE_TEMPLATE/) — there's a dedicated
-  one for parser requests.
+  one for parser requests. Ran FENGARDE and want to report how it went, failed runs
+  included? [TESTING.md](TESTING.md) says which template fits.
 - **Tests pass.** `make test` (i.e. `./run_all_tests.sh`) must be green. New behavior
   needs a contract test or sample that exercises it.
 - **One logical change per PR.** A new parser is one PR; don't bundle unrelated

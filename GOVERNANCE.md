@@ -10,7 +10,7 @@ rights. Written for the project as it is: **one maintainer**, no company, no pai
 | **Maintainer** | 1, listed in [MAINTAINERS.md](MAINTAINERS.md) | Merge, release, decide scope and roadmap, grant the roles below. |
 | **Reviewer** | none yet | Their approval counts as the required review on a pull request in their areas. |
 | **Contributor** | anyone with a merged pull request | Open issues and pull requests, review others' pull requests (non-binding). |
-| **User / evaluator** | anyone | Run FENGARDE and report results (`TESTING.md`, roadmap R4), check claims ([REPRODUCE.md](REPRODUCE.md)). |
+| **User / evaluator** | anyone | Run FENGARDE and report results ([TESTING.md](TESTING.md)), check claims ([REPRODUCE.md](REPRODUCE.md)). |
 
 ## Contributor ladder
 
