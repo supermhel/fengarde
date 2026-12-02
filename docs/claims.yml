@@ -971,7 +971,8 @@ claims:
     causal eligibility only on process_tree; asserted scope caps at key-linked), an alert with no edge or link gets its
     own line, and a gloss is printed only for kinds the draft uses. The test renders 200 drafts (every basis x trust x
     order, DE and EN) and asserts the word appears iff a link is causal; 9 mutations of the template and the kind rules
-    are caught. The one-minute path now lists both alerts and contains no "causal". Not changed: the lab scenario of
-    the console demo is a recording (docs/console-demo.md) and its pre-recorded incident reports still carry the old
-    heading until it is re-recorded on a live stack.
-  exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green; re-record the demo's lab fixtures to drop the old heading there."
+    are caught. The one-minute path now lists both alerts and contains no "causal". The console demo's lab scenario
+    (a recording, docs/console-demo.md) was re-recorded on a live stack on 2026-12-02 (roadmap L1): its incident
+    reports now carry the new heading and no "Causal timeline" / "Kausaler Ablauf" remains in the fixture or the built
+    demo (tools/console_e2e/demo.mjs 59/59).
+  exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green and the demo recording keeps the current heading."
