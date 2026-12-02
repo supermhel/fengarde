@@ -10,7 +10,7 @@ and when README, project page and `contracts/rules/*.yml` disagree on counts
 
 | Status | Meaning | Rows |
 |---|---|---|
-| PASS | a named test, command or recorded run shows it | 38 |
+| PASS | a named test, command or recorded run shows it | 39 |
 | FAIL | measured, and the claim as worded does not hold | 4 |
 | INSUFFICIENT | some evidence, not enough for the claim as worded | 10 |
 | NOT TESTED | nothing measures it | 5 |
