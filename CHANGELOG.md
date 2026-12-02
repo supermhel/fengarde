@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
 
+### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
+
+- `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
+  with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
+  maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
+  so merges use an admin bypass of that review, each with the owner's written OK for that PR given before the merge
+  (a merge by the owner's account alone is not evidence of an OK, since AI sessions run `gh` with those credentials); required CI still has
+  to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
+  ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
+  only their author has run, from this PR on (existing numbers not marked yet), and how it becomes "reproduced by @name".
+- `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
+  paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
+  are unchanged.
+- `tools/test_governance.py` (run_all_tests.sh tier fast): CODEOWNERS owners are in MAINTAINERS.md, its paths exist,
+  the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
+- CONTRIBUTING: governance section.
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
