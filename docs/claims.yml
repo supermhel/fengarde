@@ -775,23 +775,23 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
-  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
-  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: FAIL
+  quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/live-verification-2026-12-02.md
   note: >-
-    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
+  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
