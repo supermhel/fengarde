@@ -3,7 +3,8 @@
 Real compose stack: Docker Desktop 29.6.1 (WSL2 backend), Compose 5.1.4, Windows 11, Git Bash, laptop with an
 Intel i5-8365U (8 vCPU / ~7 GiB for Docker). Code at `origin/main` = `44254c39` (PR #230). All times UTC.
 Everything below is copied from real command output, trimmed to the decisive lines. Product code was not changed;
-the one fix is in a test script (section 3).
+the one fix is in a test script (section 3). The timings come from a git worktree checkout of the repository with the images already
+built, not from a fresh `git clone`; a fresh-clone run of the project page's commands follows as a separate record.
 
 ## Verdict
 
@@ -146,7 +147,7 @@ on network `fengarde-l1b_default` (gateway `172.21.0.1`).
 | Path | ws1 sees peer | `siem.sender` in the event |
 |---|---|---|
 | UDP 5514 from the host, 127.0.0.1 | 172.21.0.1 (gateway) | none |
-| UDP 5514 from the host to its LAN address 192.168.178.21 | 172.21.0.1 | none |
+| UDP 5514 from the host to its own LAN address | 172.21.0.1 | none |
 | UDP 5514 from a container on another Docker network via the published port | 172.21.0.1 | none |
 | TCP 5515 from the host, 127.0.0.1 | 172.21.0.1 | none |
 | HTTP 8554 from the host, 127.0.0.1 (bearer token) | 172.21.0.1 | `{"ip": "172.21.0.1"}` |

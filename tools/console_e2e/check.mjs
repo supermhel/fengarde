@@ -183,7 +183,9 @@ for (const role of ["admin", "analyst", "readonly"]) {
   // legitimately show "switch on", so "no 'switch on' anywhere" is not the restored state, and
   // "the first 'switch on' button" can be a different rule.
   const ruleId = (await page.locator("table.data tbody tr").first().locator(".note.mono").textContent()).trim();
-  const ruleBtn = () => page.locator("table.data tbody tr", { has: page.locator(".note.mono", { hasText: ruleId }) }).locator("button.btn");
+  // Exact match on the id cell: hasText with a string is a substring match, so an id that is a prefix of another would hit two rows.
+  const ruleIdRe = new RegExp("^\\s*" + ruleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$");
+  const ruleBtn = () => page.locator("table.data tbody tr", { has: page.locator(".note.mono", { hasText: ruleIdRe }) }).locator("button.btn");
   const before = (await ruleBtn().textContent()).trim();
   const opposite = before === "switch off" ? "switch on" : "switch off";
   await ruleBtn().click(); await sleep(1500);
