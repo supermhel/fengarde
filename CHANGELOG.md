@@ -13,6 +13,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/claims.yml` / `CLAIMS.md`: `hero`, `intro-pipeline` and `notdone-syslog` move to PASS with the new wording; `why-evidence`, `cap-causal-graph` and `causal-key-linked` stay INSUFFICIENT with exit conditions updated for B3 (#221): what remains is a real capture graded through the gate (RD1/RD2). `perf-zero-infra` stays INSUFFICIENT: a re-measure on a contended host was discarded and is pending on an idle one.
 - Not changed: `docs/index.html` and the console Sources text still say "verified incident" / UDP only.
 
+### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
+
+- `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
+  with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
+  maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
+  so merges use an admin bypass of that review, each with the owner's written OK for that PR given before the merge
+  (a merge by the owner's account alone is not evidence of an OK, since AI sessions run `gh` with those credentials); required CI still has
+  to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
+  ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
+  only their author has run, from this PR on (existing numbers not marked yet), and how it becomes "reproduced by @name".
+- `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
+  paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
+  are unchanged.
+- `tools/test_governance.py` (run_all_tests.sh tier fast): CODEOWNERS owners are in MAINTAINERS.md, its paths exist,
+  the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
+- CONTRIBUTING: governance section.
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
