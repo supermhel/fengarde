@@ -930,3 +930,39 @@ claims:
     the console demo is a recording (docs/console-demo.md) and its pre-recorded incident reports still carry the old
     heading until it is re-recorded on a live stack.
   exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green; re-record the demo's lab fixtures to drop the old heading there."
+
+- id: hardened-profile-config
+  claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
+  source: README.md
+  quote: "The hardened profile has no open surface in the configuration check"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: infra/docker-compose.hardened.yml
+    - path: tools/check_open_surfaces.py
+      cmd: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --strict
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: services/ws3-indexer/test_opensearch_auth.py
+      cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: docs/hardened-profile.md
+  note: >-
+    Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
+    merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
+    asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
+    secret refuses to render when missing, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
+    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
+    authenticates every call. Disclosed as LIMIT by the check itself: MFA is per-user opt-in, OpenSearch HTTP is
+    plaintext inside the compose network, transport TLS uses the image's demo certificates. Whether the stack boots
+    with these settings is the separate row hardened-profile-live.
+  exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
+
+- id: hardened-profile-live
+  claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
+  source: "not claimed publicly (guard row; README says the live boot is not yet part of CI)"
+  status: NOT TESTED
+  runs_in: manual
+  evidence:
+    - path: docs/hardened-profile.md
+  note: "No live run recorded yet: only one Docker stack runs at a time on the build machine. The procedure is in docs/hardened-profile.md (Live check)."
+  exit: "A recorded live run of that procedure, then a CI job that boots the hardened profile."

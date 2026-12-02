@@ -4,7 +4,7 @@
 
 COMPOSE := docker compose -f infra/docker-compose.yml
 
-.PHONY: help preflight demo test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
+.PHONY: help preflight demo up-hardened down-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
 
 PYTHON ?= python3
 
@@ -16,7 +16,9 @@ help:
 	@echo "  make e2e        - zero-infra ACCEPTANCE test: SSH brute-force -> real alert (no Docker)"
 	@echo "  make one-minute - zero-infra: raw lines -> incident -> verified evidence -> NIS2 draft DE+EN"
 	@echo "  make nis2-demo  - zero-infra: bank-DB priv-esc alert -> German NIS2 draft (no Docker)"
-	@echo "  make up         - start the stack detached (docker compose up -d)"
+	@echo "  make up         - start the DEMO stack detached (no login, OpenSearch security off; not for real data)"
+	@echo "  make up-hardened - start the hardened profile: TLS edge, console login, OpenSearch security (needs infra/hardened.env)"
+	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
 	@echo "  make down       - stop the stack and remove volumes"
 	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
 	@echo "  make ha-down    - stop the HA profile and remove its volumes"
@@ -85,7 +87,26 @@ nis2-demo:
 	@$(PYTHON) tools/demo_nis2.py
 
 up: preflight
+	@echo "FENGARDE DEMO profile: no login, OpenSearch security off. For real data use 'make up-hardened' (docs/hardened-profile.md)."
 	$(COMPOSE) up -d
+
+# S3: the hardened profile, the default for any install that is not a demo. Secrets come from
+# infra/hardened.env (python tools/hardened_env.py --write infra/hardened.env); the strict
+# open-surface check runs first and stops the start if anything is OPEN.
+HARDENED_ENV ?= infra/hardened.env
+HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml --env-file $(HARDENED_ENV)
+
+up-hardened: preflight
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --strict
+	$(HARDENED_COMPOSE) up -d
+
+down-hardened:
+	$(HARDENED_COMPOSE) down
+
+check-surfaces:
+	$(PYTHON) tools/check_open_surfaces.py --profile demo
+	@echo
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV)
 
 down:
 	$(COMPOSE) down -v

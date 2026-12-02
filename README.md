@@ -178,8 +178,10 @@ Other targets:
 
 ```sh
 make test     # full zero-infra contract test suite, no Docker needed
-make up       # start the stack detached
+make up       # start the DEMO stack detached: no login, OpenSearch security off
 make down     # stop the stack, remove volumes
+make up-hardened  # non-demo install: TLS edge, console login, OpenSearch security, prod gate
+make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
 make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
 make ha-down  # stop the HA profile, remove its volumes
 ```
@@ -491,13 +493,16 @@ if you'd like to be listed.
 ## Security
 
 FENGARDE services are designed for a **localhost / Docker-Compose network only**
-and are **not** hardened for internet exposure. Authentication is **opt-in**
-(`FENGARDE_API_KEY`, dashboard basic-auth, Redis `AUTH` — all off by default).
-A real identity/RBAC layer (`FENGARDE_RBAC_DB`) exists, also opt-in and off
-by default (single-process session store, not yet HA — see `SSOT.md` §2). The
-detection engine executes rule files — only run rules you trust. Need to
-reach the dashboard from outside the host? See
-**[docs/deployment.md](docs/deployment.md)** for a reverse-proxy TLS example.
+and are **not** hardened for internet exposure. `make up` and the zero-infra
+paths are the **demo profile**: authentication off (`FENGARDE_API_KEY`, RBAC,
+Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything
+that is not a demo, use the **hardened profile** (`make up-hardened`,
+**[docs/hardened-profile.md](docs/hardened-profile.md)**): TLS at a Caddy edge,
+console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
+The hardened profile has no open surface in the configuration check
+(`tools/check_open_surfaces.py`); its live boot is not yet part of CI. The
+RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
+detection engine executes rule files — only run rules you trust.
 See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to
 report a vulnerability.
 

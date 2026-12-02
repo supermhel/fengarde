@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap S3: hardened default profile for non-demo installs, includes console need C1)
+
+- `infra/docker-compose.hardened.yml` + `make up-hardened`: base compose + the Caddy TLS override + this override.
+  OpenSearch security plugin on (`infra/opensearch/hardened-entrypoint.sh` writes users `admin`, `kibanaserver`,
+  `fengarde_indexer` with operator passwords before first boot; the image's demo users are not created; HTTP plaintext
+  inside the compose network only, port not published), Dashboards login on, console login on (RBAC store in the ws3
+  volume), `FENGARDE_PROFILE=prod` on all gated services, Caddy always on, Redis unpublished, syslog UDP on loopback
+  (`FENGARDE_SYSLOG_BIND` to open it), API key pepper required, Grafana start-up guard refuses empty/`admin`/short
+  passwords. Every required secret is `${VAR:?}`: compose refuses to render without it.
+- `tools/check_open_surfaces.py` (+ `make check-surfaces`): renders the compose stack (docker compose config, or a
+  built-in renderer) and lists every SECURITY.md surface as OPEN / CLOSED / ACCEPTED / LIMIT / INFO; `--strict` exits 1
+  on OPEN and gates `make up-hardened`. Demo profile: 12 OPEN; hardened: 0 OPEN, 3 LIMIT (MFA opt-in, internal
+  OpenSearch HTTP plaintext, demo transport certificates).
+- `tools/hardened_env.py`: writes `infra/hardened.env` (git-ignored, mode 600, never overwritten) from `secrets`.
+- WS-3 `OpenSearchStore` sends HTTP basic auth when `OPENSEARCH_USERNAME` is set (none when unset: demo requests
+  unchanged); `infra/provision.sh` authenticates every call through a curl config file.
+- Tests (run_all_tests.sh tier fast): `tools/test_check_open_surfaces.py`, `services/ws3-indexer/test_opensearch_auth.py`.
+- Docs: `docs/hardened-profile.md` (surface-by-surface design note, limits, manual live check), SECURITY.md demo vs.
+  hardened note, secure-defaults pointer, README "Security" section and make targets, `make up` prints a DEMO banner.
+  Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (NOT TESTED: no live boot yet).
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project

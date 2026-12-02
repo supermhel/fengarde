@@ -1,0 +1,130 @@
+# Hardened profile (roadmap S3)
+
+FENGARDE ships two profiles:
+
+| Profile | Start it with | For |
+|---|---|---|
+| **Demo** | `make up`, `docker compose -f infra/docker-compose.yml up`, and every zero-infra path (`make e2e`, `make one-minute`, `fengarde-demo`) | trying FENGARDE on synthetic data on your own machine. No login, OpenSearch security off, Grafana `admin`/`admin`. Not for real data. |
+| **Hardened** | `make up-hardened` | any install that is not a demo: real logs, a shared host, a LAN. |
+
+The hardened profile is the base compose file plus two overrides, loaded in this order:
+`infra/docker-compose.tls.yml` (the Caddy TLS edge of [tls-profile.md](tls-profile.md)) and
+`infra/docker-compose.hardened.yml`. It does not change the demo path: the base file, the
+zero-infra tools and their tests are untouched.
+
+## Start
+
+```sh
+python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, mode 600, git-ignored
+make up-hardened                                            # check (strict), then compose up
+```
+
+Without `make`:
+
+```sh
+python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --strict
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
+```
+
+Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
+[tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
+127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
+env file, then enable TOTP for that account on the Account page.
+
+Every required secret is written `${VAR:?...}` in the override, so compose refuses to render the
+stack when one is missing: there is no silent fallback to the demo behaviour. On top of that,
+`FENGARDE_PROFILE=prod` arms the start-up gate of [secure-defaults.md](secure-defaults.md), which
+refuses short or default values.
+
+## Design note: every SECURITY.md surface, and what the hardened profile does to it
+
+Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
+
+| § | Surface | Demo profile | Hardened profile |
+|---|---|---|---|
+| 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`). Redis and OpenSearch: not published. |
+| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
+| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only |
+| 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
+| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD`; the console shows its login page. MFA (TOTP) is available per user, not forced (LIMIT below). |
+| 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
+| 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
+| 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
+| 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
+| 4 | Demo credentials | the demo has defaults | no default credential anywhere; secrets come from `infra/hardened.env` (git-ignored) |
+| 5 | Syslog UDP (unauthenticated) | all interfaces | loopback; `FENGARDE_SYSLOG_BIND` puts it on a management segment you choose. Authenticated ingest is HTTPS via `https://ingest.internal` with `FENGARDE_INGEST_TOKEN`. |
+| 6 | LLM triage prompt injection | advisory | unchanged (advisory by design) |
+| 7 | Triage API (WS-3) | unauthenticated | session or `FENGARDE_API_KEY`; not published, reached through the console only |
+| 8 | Ingest spool in cleartext | off | off; the check flags it if you enable it |
+| 9 | Webhooks | none configured | unchanged (operator configuration) |
+| 10 | API key pepper | empty | required (`FENGARDE_API_KEY_PEPPER`) |
+| 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it |
+| 11 | `/metrics` endpoints | open by design | unchanged: open by design, compose network only (ACCEPTED) |
+| 12 | Modbus change ticket | unvalidated | unchanged (no ticketing system to check against) |
+
+## Checking an install: `tools/check_open_surfaces.py`
+
+```sh
+python tools/check_open_surfaces.py                                   # the demo profile
+python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
+python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
+make check-surfaces                                                   # both profiles
+```
+
+It renders the merged compose configuration the way `docker compose up` would (with
+`docker compose config` when the CLI is present; nothing is started) and prints one line per
+surface: `OPEN`, `CLOSED`, `ACCEPTED` (open on purpose), `LIMIT` (a gap configuration cannot close)
+or `INFO` (operator configuration). `--strict` exits 1 when anything is OPEN; `make up-hardened`
+runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces and
+the hardened profile none.
+
+It reads configuration, not a running stack. It tells you what a fresh install of these files
+exposes, not what is listening right now; a port you published by hand outside these files is not
+in it.
+
+## Known limits (the check prints them as LIMIT)
+
+- **MFA is not forced.** TOTP is per-user opt-in; enable it for every admin right after the first
+  login. Enforcing it needs a ws3 change (follow-up).
+- **OpenSearch HTTP is plaintext inside the compose network.** It uses basic auth and is not
+  published; TLS terminates at Caddy. Anyone who can join the compose network can see that
+  traffic.
+- **Transport TLS uses the image's demo certificates.** That is fine for the single node here.
+  Replace them before running a cluster; `infra/docker-compose.ha.yml` is not covered by this
+  profile.
+- **Passwords are applied on first boot only.** OpenSearch copies its users into the security
+  index on the first start of an empty `os-data` volume. Grafana keeps its admin password in
+  `grafana-data`, and the RBAC store keeps the first admin. A new `infra/hardened.env` does not
+  change passwords on existing volumes. To rotate, use the OpenSearch security REST API (or
+  `securityadmin.sh`), Grafana's admin UI and the console's user management, then update the env
+  file. Or start from fresh volumes (`make down-hardened`, then `docker volume rm` the volumes;
+  this deletes data).
+- **Moving from the demo to the hardened profile on the same volumes** keeps the demo's
+  unsecured OpenSearch data and Grafana's `admin` password. Start the hardened profile on fresh
+  volumes.
+- **The live boot is not part of CI yet.** The claim row `hardened-profile-live` stays NOT TESTED
+  until a recorded run of the procedure below.
+
+## Live check (manual, not reproduced in CI)
+
+Only one stack at a time: the hardened profile uses the same container names and ports as the
+demo stack.
+
+```sh
+python tools/hardened_env.py --write infra/hardened.env
+make up-hardened
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env ps   # all healthy, provision exited 0
+set -a; . infra/hardened.env; set +a
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/            # 401
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' -u "readall:readall" http://localhost:9200/   # 401
+docker exec siem-store curl -s -u "admin:$OPENSEARCH_ADMIN_PASSWORD" http://localhost:9200/_cat/indices   # FENGARDE indices
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/        # 000: the console is not published
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9200/        # 000: OpenSearch is not published
+curl --cacert fengarde-root.crt --resolve siem.internal:443:127.0.0.1 -s -o /dev/null \
+  -w '%{http_code}\n' https://siem.internal/api/alerts                  # 401 until you log in
+```
+
+Export `fengarde-root.crt` as in [tls-profile.md](tls-profile.md). After `make down-hardened`, remove
+`infra/hardened.env` if the run was a test.

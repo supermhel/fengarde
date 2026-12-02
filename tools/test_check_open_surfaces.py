@@ -1,0 +1,246 @@
+"""Contract test for the S3 hardened profile and tools/check_open_surfaces.py.
+
+What must hold, on the MERGED compose config (built-in renderer always; `docker compose config`
+as a cross-check when the docker CLI is present, starting no container):
+
+- demo profile (base file alone) lists exactly the surfaces SECURITY.md calls open, so the
+  check cannot silently go blind;
+- hardened profile with a full secrets file has no OPEN surface, and each change is the one
+  the design note promises (security plugins on, console login, prod gate, TLS edge, Redis and
+  OpenSearch unpublished, syslog loopback, Grafana guard);
+- a missing secret refuses to render (fail closed), for every required variable;
+- operator binds are reported, not hidden (FENGARDE_SYSLOG_BIND, FENGARDE_TLS_BIND);
+- the OpenSearch first-boot script replaces the demo users and never puts a password on a
+  command line; provisioning authenticates every curl call;
+- tools/hardened_env.py creates mode-600 files, never overwrites, and meets OpenSearch's rules.
+
+The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
+
+Run: python tools/test_check_open_surfaces.py
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import check_open_surfaces as cos  # noqa: E402
+import hardened_env  # noqa: E402
+
+FAILS: list[str] = []
+REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
+            "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD")
+DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
+             "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
+             "api-key-pepper", "tls-edge", "grafana-default-credential"}
+
+
+def check(cond: object, msg: str) -> None:
+    if not cond:
+        FAILS.append(msg)
+
+
+def secrets_env() -> dict[str, str]:
+    return {n: hardened_env.make_secret(length, classes)
+            for n, (length, classes, _c) in hardened_env.SECRETS.items()}
+
+
+def by_surface(findings) -> dict[str, cos.Finding]:
+    return {f.surface: f for f in findings}
+
+
+def yaml_cfg(profile: str, env: dict[str, str], observability: bool = True) -> dict:
+    return cos.render(profile, env, observability=observability, renderer="yaml")
+
+
+def test_interpolation() -> None:
+    env = {"A": "a", "EMPTY": ""}
+    cases = {"${A}": "a", "${B:-d}": "d", "${EMPTY:-d}": "d", "${EMPTY-d}": "", "$$X": "$X",
+             "${B:-${A:-z}}": "a", "${B:-${C:-z}}": "z", "x${A}y": "xay", "${A:?no}": "a"}
+    for text, want in cases.items():
+        got = cos.interpolate(text, env)
+        check(got == want, f"interpolate({text!r}) = {got!r}, want {want!r}")
+    for text in ("${B:?need B}", "${EMPTY:?need it}", "${B?need B}"):
+        try:
+            cos.interpolate(text, env)
+            FAILS.append(f"interpolate({text!r}) should refuse")
+        except cos.RenderError:
+            pass
+
+
+def test_demo() -> None:
+    f = by_surface(cos.evaluate(yaml_cfg("demo", {})))
+    opened = {s for s, x in f.items() if x.status == "OPEN"}
+    check(opened == DEMO_OPEN, f"demo OPEN set changed: extra {opened - DEMO_OPEN}, missing {DEMO_OPEN - opened}")
+    check("5514/udp" in f["syslog-udp"].detail, "demo syslog finding must name 5514/udp")
+    check(f["metrics-endpoints"].status == "ACCEPTED", "metrics endpoints are the accepted surface")
+    for sec in ("3", "4", "6", "9", "12"):
+        check(f"security-md-{sec}" in f, f"SECURITY.md section {sec} must be listed")
+    no_obs = by_surface(cos.evaluate(yaml_cfg("demo", {}, observability=False)))
+    check(no_obs["grafana-default-credential"].status == "CLOSED", "no observability profile -> no Grafana surface")
+
+
+def test_hardened() -> None:
+    env = secrets_env()
+    cfg = yaml_cfg("hardened", env)
+    f = by_surface(cos.evaluate(cfg))
+    opened = [s for s, x in f.items() if x.status == "OPEN"]
+    check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
+    for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
+              "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
+              "grafana-default-credential", "published-on-all-interfaces"):
+        check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
+    for s in ("console-mfa", "opensearch-transport-certs", "opensearch-http-plaintext"):
+        check(f[s].status == "LIMIT", f"hardened must disclose {s} as LIMIT")
+
+    svcs = cfg["services"]
+    check("caddy" in svcs, "caddy must run in hardened without --profile tls")
+    for name in ("redis", "opensearch", "ws7-dashboard"):
+        check(not svcs[name].get("ports"), f"{name} must publish nothing in hardened, got {svcs[name].get('ports')}")
+    check(svcs["ws1-collectors"].get("ports") == ["127.0.0.1:5514:5514/udp"],
+          f"ws1 must publish only loopback syslog UDP, got {svcs['ws1-collectors'].get('ports')}")
+    os_env = svcs["opensearch"]["environment"]
+    check(os_env.get("DISABLE_SECURITY_PLUGIN") == "false", "OpenSearch security plugin must be on")
+    check(os_env.get("OPENSEARCH_INITIAL_ADMIN_PASSWORD") == env["OPENSEARCH_ADMIN_PASSWORD"], "admin password wiring")
+    check("admin:$OPENSEARCH_INITIAL_ADMIN_PASSWORD" in " ".join(svcs["opensearch"]["healthcheck"]["test"]),
+          "OpenSearch healthcheck must authenticate")
+    ws3 = svcs["ws3-indexer"]["environment"]
+    check(ws3.get("OPENSEARCH_USERNAME") == "fengarde_indexer", "WS-3 must use its own OpenSearch user, not admin")
+    check(ws3.get("OPENSEARCH_PASSWORD") == env["OPENSEARCH_INDEXER_PASSWORD"], "WS-3 OpenSearch password wiring")
+    check(ws3.get("FENGARDE_ADMIN_PASSWORD") == env["FENGARDE_ADMIN_PASSWORD"], "first-admin password reaches WS-3")
+    check(svcs["dashboards"]["environment"].get("OPENSEARCH_PASSWORD") == env["OPENSEARCH_DASHBOARDS_PASSWORD"],
+          "Dashboards server password wiring")
+    check(svcs["provision"]["environment"].get("OPENSEARCH_USERNAME") == "admin", "provisioning authenticates")
+    check(svcs["ws7-dashboard"]["environment"].get("WS6_INVENTORY_KEY") == env["FENGARDE_API_KEY"],
+          "console's server-side inventory key follows FENGARDE_API_KEY")
+
+
+def test_fail_closed() -> None:
+    full = secrets_env()
+    for name in REQUIRED:
+        env = {k: v for k, v in full.items() if k != name}
+        try:
+            yaml_cfg("hardened", env)
+            FAILS.append(f"hardened profile rendered without {name}")
+        except cos.RenderError as exc:
+            check(name in str(exc), f"refusal for missing {name} must name it: {exc}")
+
+
+def test_operator_binds() -> None:
+    env = {**secrets_env(), "FENGARDE_SYSLOG_BIND": "0.0.0.0"}
+    f = by_surface(cos.evaluate(yaml_cfg("hardened", env)))
+    check(f["syslog-udp"].status == "OPEN", "syslog bound to 0.0.0.0 must be OPEN")
+    check(f["published-on-all-interfaces"].status == "OPEN", "0.0.0.0 bind must show as all interfaces")
+    env["FENGARDE_SYSLOG_BIND"] = "192.0.2.10"
+    env["FENGARDE_TLS_BIND"] = "192.0.2.10"
+    f = by_surface(cos.evaluate(yaml_cfg("hardened", env)))
+    check(f["syslog-udp"].status == "ACCEPTED" and "192.0.2.10" in f["syslog-udp"].detail,
+          "syslog on a chosen segment is ACCEPTED and named")
+    check("caddy 192.0.2.10:443/tcp" in f["published-on-all-interfaces"].detail,
+          "a LAN TLS bind must be listed as operator-chosen")
+    env["GF_SECURITY_ADMIN_PASSWORD"] = "admin"
+    f = by_surface(cos.evaluate(yaml_cfg("hardened", env)))
+    check(f["grafana-default-credential"].status == "CLOSED" and "WILL REFUSE" in f["grafana-default-credential"].detail,
+          "hardened Grafana with admin password must say it will refuse to start")
+
+
+def test_docker_agrees() -> None:
+    if not shutil.which("docker"):
+        print("  (docker CLI absent: docker compose config cross-check skipped)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        env_file = Path(tmp) / "h.env"
+        env_file.write_text("".join(f"{k}={v}\n" for k, v in secrets_env().items()), encoding="utf-8")
+        clean = {k: v for k, v in os.environ.items() if k not in hardened_env.SECRETS
+                 and k not in ("FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND", "FENGARDE_PROFILE")}
+        for profile, ef in (("demo", None), ("hardened", env_file)):
+            try:
+                d = cos.render(profile, clean, observability=True, renderer="docker", env_file=ef)
+            except cos.RenderError as exc:
+                print(f"  (docker compose config unavailable: {str(exc)[:120]}; cross-check skipped)")
+                return
+            y = cos.render(profile, clean, observability=True, renderer="yaml", env_file=ef)
+            a = [(x.status, x.surface, x.detail) for x in cos.evaluate(d)]
+            b = [(x.status, x.surface, x.detail) for x in cos.evaluate(y)]
+            check(a == b, f"{profile}: docker and built-in renderers disagree: "
+                  f"{[(p, q) for p, q in zip(a, b) if p != q][:3]}")
+
+
+def test_opensearch_entrypoint() -> None:
+    text = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    check("-env \"$1\"" in text and not re.search(r"hash\.sh\"?\s+-p\b", text),
+          "hash.sh must read passwords from the environment (-env), never -p")
+    users = text.split("internal_users.yml\" <<EOF", 1)[1].split("\nEOF", 1)[0]
+    defined = set(re.findall(r"^([a-z_]+):$", users, flags=re.M)) - {"_meta"}
+    check(defined == {"admin", "kibanaserver", "fengarde_indexer"}, f"internal users must be exactly three, got {defined}")
+    for demo in ("readall", "logstash", "kibanaro", "snapshotrestore", "anomalyadmin"):
+        check(f"\n{demo}:" not in users, f"demo user {demo} must not be created")
+    check('allowed_actions: ["indices_all"]' in text and "all_access" not in text.split("roles.yml", 1)[1],
+          "fengarde_indexer role must stay on its own indices")
+    check(text.rstrip().endswith('exec "$HOME_DIR/opensearch-docker-entrypoint.sh" "$@"'),
+          "script must hand over to the stock entrypoint")
+    bash = shutil.which("bash")
+    if bash:
+        r = subprocess.run([bash, "-n", str(ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh")],
+                           capture_output=True, text=True)
+        check(r.returncode == 0, f"hardened-entrypoint.sh syntax: {r.stderr}")
+
+
+def test_provision_auth() -> None:
+    code = [ln for ln in (ROOT / "infra" / "provision.sh").read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")]
+    calls = [ln for ln in code if re.search(r"\bcurl\s+-", ln) or re.search(r"\bcurl\s+\$AUTH", ln)]
+    check(calls and all("curl $AUTH" in ln for ln in calls), f"every curl call must carry $AUTH: {calls}")
+    check(any("user = " in ln for ln in code), "credential must go through a curl config file")
+
+
+def test_hardened_env() -> None:
+    for name, (length, classes, _c) in hardened_env.SECRETS.items():
+        v = hardened_env.make_secret(length, classes)
+        check(len(v) == length and set(v) <= set(hardened_env.ALPHABET), f"{name}: length/charset")
+        if classes:
+            check(any(c.isupper() for c in v) and any(c.islower() for c in v) and any(c.isdigit() for c in v)
+                  and any(c in "-_" for c in v), f"{name}: needs all four character classes")
+    check(hardened_env.SECRETS["REDIS_PASSWORD"][0] >= 16,
+          "Redis password must meet the prod gate (16+)")
+    check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hardened.env"
+        check(hardened_env.main(["--write", str(path)]) == 0, "first write must succeed")
+        first = path.read_text(encoding="utf-8")
+        check(hardened_env.main(["--write", str(path)]) == 1, "second write must refuse")
+        check(path.read_text(encoding="utf-8") == first, "refused write must leave the file unchanged")
+        if os.name == "posix":
+            check((path.stat().st_mode & 0o777) == 0o600, f"mode must be 600, got {oct(path.stat().st_mode & 0o777)}")
+        env = cos.read_env_file(path)
+        check(set(hardened_env.SECRETS) <= set(env), "env file must carry every secret")
+        f = by_surface(cos.evaluate(cos.render("hardened", {}, observability=True, renderer="yaml", env_file=path)))
+        check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
+
+
+def test_wiring() -> None:
+    check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    block = mk.split("\nup-hardened:", 1)[1].split("\n\n", 1)[0] if "\nup-hardened:" in mk else ""
+    check("check_open_surfaces.py --profile hardened" in block and "--strict" in block,
+          "make up-hardened must run the strict surface check first")
+    check(block.find("--strict") < block.find(" up -d") if " up -d" in block else False,
+          "the check must run before compose up")
+
+
+if __name__ == "__main__":
+    for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
+               test_docker_agrees, test_opensearch_entrypoint, test_provision_auth, test_hardened_env, test_wiring):
+        fn()
+    if FAILS:
+        print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
+        sys.exit(1)
+    print("[OK] hardened profile: demo lists 12 OPEN surfaces, hardened 0 OPEN with every change in place; "
+          "missing secrets refuse to render; OpenSearch demo users replaced; provisioning authenticated")
