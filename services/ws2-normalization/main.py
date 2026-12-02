@@ -224,9 +224,15 @@ def _stamp_sender(event: dict, raw_payload: dict) -> None:
     becomes ``siem.sender.auth``. Copied only when both parts are usable strings
     and never truncated (a cut id could make two senders equal: dropped
     instead). WS-4 decides which methods count; this stage only carries it."""
-    meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
     siem = event.get("siem")
-    if not isinstance(meta, dict) or not isinstance(siem, dict):
+    if not isinstance(siem, dict):
+        return  # no siem block at all: nothing to stamp and nothing a parser could have planted there
+    # Review L1 (PR #245): ws1's meta is the ONLY source of siem.sender. A parser (a plugin one included) that put a
+    # sender block on the event must not survive: otherwise a parser-made siem.sender.auth on syslog input would
+    # reach ws4 and read "observed". Drop it first, then rebuild from meta.
+    siem.pop("sender", None)
+    meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
+    if not isinstance(meta, dict):
         return
     sender: dict = {}
     for src_key, dst_key in (("shipper_ip", "ip"), ("source", "source")):

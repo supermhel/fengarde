@@ -60,6 +60,34 @@ request → `401`. For local development only, an explicit loopback-only switch
 (`FENGARDE_INGEST_DEV_LOOPBACK=1`) allows a missing token while bound to
 loopback.
 
+### Per-sender tokens (ADR-012 amendment S2)
+
+The shared token says "some holder of the token", not which sender, and the
+TCP peer address is a routing fact (behind Docker Desktop's published ports
+every sender arrives as the gateway). To let causal keys reach scope trust
+`observed`, give each shipper its own token in a file and point
+`FENGARDE_INGEST_SENDER_TOKENS_FILE` at it:
+
+```text
+# <sender_id> <token>     one per line; # comments and blank lines are ignored
+wks-jdoe   3f9c...64 hex chars...
+plc-gw-07  a81e...64 hex chars...
+```
+
+- **sender id:** 1-31 characters of `[A-Za-z0-9._:@-]`. **token:** 32-512 printable ASCII characters, no
+  spaces (generate with `openssl rand -hex 32`). The length rule makes a line written in the wrong order fail
+  instead of turning the id into the bearer token.
+- A request with `Authorization: Bearer <that token>` gets `meta.sender_auth = {method: "token", id}`.
+  The token, not the address or `X-Fengarde-Source`, names the sender. The shared token keeps working, but
+  it never names a sender.
+- **Rotation:** up to 4 lines per sender id. Add the new token, switch the shipper, delete the old line,
+  restart ws1. The sender's keys stay the same throughout. **Revocation:** delete the line and restart.
+- **Refused:** a short, non-ASCII, duplicated or shared-equal token, or a malformed line. The HTTP listener
+  then does not start, the log names the line number (never a value), and ws1 `/health` fails because the
+  file is configured. The file may carry a UTF-8 byte-order mark.
+- Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate
+  identity (mTLS, syslog over TLS, a cert verified by a trusted proxy).
+
 TLS is **not** terminated here. Put the endpoint behind the reverse proxy
 described in `docs/deployment.md` (Caddy) for transport encryption; the
 deployment profile is WP-3.1.

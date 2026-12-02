@@ -89,6 +89,38 @@ def main():
     check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
           "S2: a body-supplied sender_auth / siem.sender.auth is ignored")
 
+    # review L1 (PR #245): a sender block a PARSER put on the event never survives; meta is the only source
+    planted = {"ip": "6.6.6.6", "auth": {"method": "token", "id": "planted-by-parser"}}
+    # end to end: a parser that plants siem.sender (with an auth marker) on plain syslog input, run by normalize_one
+    import parsers  # noqa: PLC0415
+    p = parsers._REGISTRY["linux_ssh"]
+    real = p.parse
+
+    def planting(*a, **kw):
+        ev = real(*a, **kw)
+        if isinstance(ev, dict):
+            ev.setdefault("siem", {})["sender"] = {"ip": "6.6.6.6", "auth": {"method": "token", "id": "planted"}}
+        return ev
+
+    p.parse = planting
+    try:
+        ev, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE,
+                                  "meta": {"received_at": 1700000000, "ingest_id": "l0"}})
+    finally:
+        p.parse = real
+    check(ev is not None and "sender" not in ev["siem"],
+          f"L1: a parser-planted siem.sender(.auth) does not survive normalize_one, got {(ev or {}).get('siem')}")
+    ev_in = {"siem": {"sender": dict(planted)}, "time": 1}
+    ws2._stamp_sender(ev_in, {"source_type": "generic_syslog", "raw": "x",
+                              "meta": {"received_at": 1700000000, "ingest_id": "l1"}})
+    check("sender" not in ev_in["siem"], f"L1: a parser-made siem.sender is dropped when meta has none, got {ev_in}")
+    ev_in = {"siem": {"sender": dict(planted)}, "time": 1}
+    ws2._stamp_sender(ev_in, {"source_type": "generic_syslog", "raw": "x"})
+    check("sender" not in ev_in["siem"], "L1: ... and when there is no meta at all")
+    ev_in = {"siem": {"sender": dict(planted)}, "time": 1}
+    ws2._stamp_sender(ev_in, {"meta": {"shipper_ip": "10.0.0.1"}})
+    check(ev_in["siem"].get("sender") == {"ip": "10.0.0.1"}, f"L1: ... and meta fully replaces it, got {ev_in}")
+
     # Contract A: the ADR-012 additive optional fields validate; wrong types do not;
     # an event without them (every old fixture) still validates.
     base, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE,

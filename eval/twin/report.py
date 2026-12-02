@@ -1535,7 +1535,8 @@ CAUSAL_SHUFFLE_SWEEP = tuple(range(20))
 #: authenticated-channel marker, so the sender is NOT in the key hash. ``observed`` = the SAME records, each shipper
 #: authenticated by its OWN per-sender ingest token: ``siem.sender.auth = {"method": "token", "id": ...}`` with one
 #: id per shipper ip (``_with_sender_auth``), which is what ws1 writes for such a request. In this harness
-#: ``observed`` therefore means "every shipper was given its own ingest token", NOT that any real deployment has.
+#: ``observed`` therefore means "a per-sender token marker injected by the harness for every shipper" (no ws1
+#: listener involved), NOT that any real deployment issues tokens.
 CAUSAL_SCOPES = ("asserted", "observed")
 #: One shipper ip for every host: the gateway / proxy / NAT topology (B8 measured it on Docker Desktop: every outside
 #: sender reaches ws1 as the gateway). A shared address is never an identity (S2).

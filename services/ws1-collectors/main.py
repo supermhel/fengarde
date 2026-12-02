@@ -24,7 +24,7 @@ from collectors.netflow_collector import NetflowCollector  # noqa: E402
 from collectors.syslog_udp_server import udp_rcvbuf_errors  # noqa: E402  # gap-hunt #71: needed at module scope by _syslog_metrics (was import-only-inside-main)
 from collectors.http_json_collector import (  # noqa: E402  # WP-1.1: HTTP/JSON ingest
     HttpJsonCollector,
-    parse_sender_tokens,
+    load_sender_tokens,
     DEFAULT_HOST as INGEST_DEFAULT_HOST,
     DEFAULT_PORT as INGEST_DEFAULT_PORT,
     DEFAULT_MAX_BODY_BYTES as INGEST_DEFAULT_MAX_BODY_BYTES,
@@ -137,8 +137,12 @@ _HEALTH_TOPIC = "ws1.liveness"
 _HEALTH_GROUP = "ws1-health"
 
 
-def build_health_handlers(udp, http=None, tcp=None):
-    """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
+def build_health_handlers(udp, http=None, tcp=None, http_required=False):
+    """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring).
+
+    ``http_required`` (review M2, PR #245): the operator configured ``FENGARDE_INGEST_SENDER_TOKENS_FILE``, so HTTP
+    ingest is expected; a listener that did not start (bad file, bad path, bind failure) turns /health red instead of
+    leaving ws1 "healthy" with its authenticated ingest path silently gone."""
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
@@ -147,6 +151,9 @@ def build_health_handlers(udp, http=None, tcp=None):
             raise RuntimeError("syslog UDP ingest daemon is not running")
         if http is not None and not http.is_running():
             raise RuntimeError("HTTP/JSON ingest daemon is not running")
+        if http is None and http_required:
+            raise RuntimeError("HTTP/JSON ingest is required (FENGARDE_INGEST_SENDER_TOKENS_FILE is set) but did "
+                               "not start; see the 'HTTP/JSON ingest not started' log line")
         if tcp is not None and not tcp.is_running():
             raise RuntimeError("syslog TCP ingest daemon is not running")
 
@@ -322,13 +329,12 @@ def main() -> None:
             log.info("http ingest zero-loss spool enabled",
                      path=ingest_spool_path)
         # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
-        # authenticated AS that sender (meta.sender_auth); an unreadable or malformed file refuses the listener.
+        # authenticated AS that sender (meta.sender_auth). An unreadable or invalid file refuses the listener, and
+        # /health then fails (build_health_handlers http_required). Errors never quote a token (review M1).
         sender_tokens = None
         sender_tokens_path = os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE")
         if sender_tokens_path:
-            with open(sender_tokens_path, encoding="utf-8") as fh:
-                sender_tokens = parse_sender_tokens(fh.read())
-            log.info("http ingest per-sender tokens loaded", senders=len(sender_tokens))
+            sender_tokens = load_sender_tokens(sender_tokens_path, os.getenv("FENGARDE_INGEST_TOKEN"))
         http = HttpJsonCollector(
             bus,
             ingest_token=os.getenv("FENGARDE_INGEST_TOKEN"),
@@ -349,6 +355,8 @@ def main() -> None:
             trusted_proxies=os.getenv("INGEST_HTTP_TRUSTED_PROXIES", ""),
             logger=log)
         http.start()
+        if sender_tokens:
+            log.info("http ingest per-sender tokens loaded", senders=len(sender_tokens))
     except (ValueError, OSError) as exc:
         log.error("HTTP/JSON ingest not started", error=str(exc))
 
@@ -403,7 +411,8 @@ def main() -> None:
     # hardcoded-200 lie; the liveness producer feeds the self-check worker.
     liveness_thread = _start_syslog_liveness_producer(bus, log, shutdown)
     try:
-        serve(build_health_handlers(udp, http, tcp),
+        serve(build_health_handlers(udp, http, tcp,
+                                    http_required=bool(os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"))),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
               metrics_provider=lambda: _syslog_metrics(udp, http, tcp),

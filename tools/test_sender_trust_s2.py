@@ -60,7 +60,8 @@ ca = _import("ws4-detection", "causal_alert")
 
 FAILS: list = []
 SHARED = "shared-ingest-token-000"
-TOKENS = {"host-a": "per-sender-token-host-a-0001", "host-b": "per-sender-token-host-b-0002"}
+TOKENS = {"host-a": "per-sender-token-host-a-0001-abcdef0123456789",
+          "host-b": "per-sender-token-host-b-0002-abcdef0123456789"}
 GATEWAY = "172.21.0.1"
 FORGED_UDP_SRC = "10.66.6.6"
 GUID_SELF = "11111111-2222-3333-4444-555555555555"
@@ -137,7 +138,7 @@ def collect_inputs() -> dict:
         for name, tok, rec in sends:
             st = post(c.port, tok, rec)
             assert st == 200, f"{name}: ingest must accept, got {st}"
-        st = post(c.port, "per-sender-token-host-a-000X", sysmon("wks-a"))
+        st = post(c.port, TOKENS["host-a"][:-1] + "X", sysmon("wks-a"))
         assert st == 401, f"a near-miss per-sender token must be refused, got {st}"
         msgs = bus.drain("raw.events")
     finally:

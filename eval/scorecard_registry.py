@@ -1230,7 +1230,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "verdict", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. Same causal_links.gate, seed 7 and thresholds as the asserted row. scope_trust is verified on the keys and the emitted links (see the trust row), not read off the env.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Same causal_links.gate, seed 7 and thresholds as the asserted row. scope_trust is verified on the keys and the emitted links (see the trust row), not read off the env.'),
     ),
     MetricSpec(
         key="causal_observed_gradable",
@@ -1241,7 +1241,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "gradable", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. Same truth links as the asserted pass; the sender in the hash must not cost a link.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Same truth links as the asserted pass; the sender in the hash must not cost a link.'),
     ),
     MetricSpec(
         key="causal_observed_by_basis",
@@ -1252,7 +1252,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "by_basis", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            "OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. ADR-012 s.3 allows 'causal' per basis only with >= 15 gradable links in that basis."),
+            "OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. ADR-012 s.3 allows 'causal' per basis only with >= 15 gradable links in that basis."),
     ),
     MetricSpec(
         key="causal_observed_precision",
@@ -1263,7 +1263,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "precision", observed=True),
         control_key="causal_precision",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_recall",
@@ -1274,7 +1274,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "recall", observed=True),
         control_key="causal_recall",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_direction_accuracy",
@@ -1285,7 +1285,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "direction_accuracy", observed=True),
         control_key="causal_direction",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_precision",
@@ -1296,7 +1296,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "shuffle_precision", observed=True),
         control_key="key_shuffle",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. Must fall to <= 0.25 x baseline; the seed sweep is informational only.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Must fall to <= 0.25 x baseline; the seed sweep is informational only.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_recall",
@@ -1307,7 +1307,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "shuffle_recall", observed=True),
         control_key="key_shuffle",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_trust",
@@ -1329,7 +1329,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "forge", observed=True),
         control_key="key_forge",
         blind_spot=(
-            "OBSERVED scope (ADR-012 W3c, S2 rule): every twin shipper authenticated by its own per-sender ingest token (siem.sender.auth), so that identity is in the key hash; a peer ip never is. In this harness that means each shipper was GIVEN its own token, on synthetic builder-authored telemetry with one identity per host; it does not show that any real deployment issues them. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair (shared-hash level), PLUS an event-level forgery through the real ws4 key builder with a same-sender replay as the positive control: zero links to genuine events. A ws4 that labels keys observed but leaves the sender out of the hash is caught by the event-level run (mutation-tested). A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
+            "OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair (shared-hash level), PLUS an event-level forgery through the real ws4 key builder with a same-sender replay as the positive control: zero links to genuine events. A ws4 that labels keys observed but leaves the sender out of the hash is caught by the event-level run (mutation-tested). A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
     ),
     MetricSpec(
         key="causal_observed_negatives",
@@ -1689,9 +1689,9 @@ LIMITS: tuple[LimitSpec, ...] = (
         "them, and no real Sysmon, Zeek or Suricata capture exists in the repository. They show the "
         "linker follows keys; they do not show real logs carry usable keys. At the default configuration "
         "(no per-sender ingest token) sender scope is asserted by the record, which ADR-012 s.3 caps at "
-        "'key-linked'. The OBSERVED rows rerun the same data with every shipper GIVEN its own per-sender token "
-        "(ADR-012 S2): that is a configuration of the harness, not evidence that any real deployment issues "
-        "them, and key_forge is run only there.",
+        "'key-linked'. The OBSERVED rows rerun the same data with a per-sender token marker injected by the "
+        "harness for every shipper (ADR-012 S2, no ws1 listener involved): a configuration of the harness, not "
+        "evidence that any real deployment issues tokens, and key_forge is run only there.",
         static=True),
 )
 

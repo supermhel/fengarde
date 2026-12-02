@@ -601,12 +601,14 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
 
 **Token design (built).**
 - *Mapping.* One `<sender_id> <token>` per line. The id uses the device-label character class (`[A-Za-z0-9._:@-]`,
-  at most 128 characters). The token, not the address or the label, names the sender: the label stays a display
+  at most 31 characters; tokens are at least 32, so the two columns cannot be confused). The token, not the address or the label, names the sender: the label stays a display
   label.
 - *Scope.* The key scope is unchanged (the host or sensor from the record). The token's identity is added to the
   hash, so a key is scoped to (token sender, host). A sender can therefore only forge within its own identity, which
   is the "compromised host" limit already in Risks.
-- *Refused at start.* Any of these stops ws1 from starting: a token shorter than 16 characters, a token listed for
+- *Refused at start.* Any of these refuses the HTTP listener (the rest of ws1 keeps running, and its `/health`
+  fails because a sender token file is configured): a token that is not 32-512 printable ASCII characters, a
+  sender id longer than 31 characters (so a line written as `<token> <id>` cannot pass), a token listed for
   two senders or twice, a token equal to the shared token, a malformed line.
 - *Comparison.* Every presented token is compared in constant time against every registered token, with no early
   exit.
@@ -630,12 +632,14 @@ flag set:
 - the same gateway with one token per host: must read `observed`, and a forger with its own token must join no
   genuine event.
 
-`observed` in the twin means "every shipper was given its own token". It is not evidence that any real deployment
-issues tokens.
+`observed` in the twin means "the harness injected a per-sender token marker for every shipper" (no ws1 listener is
+involved; the HTTP path itself is proven by `tools/test_sender_trust_s2.py`). It is not evidence that any real
+deployment issues tokens.
 
 **Residual risks.** A leaked per-sender token lets its holder speak as that sender: keys bind to the credential, not
 the machine. Rotation limits the window. Anyone with write access to the bus can write `meta.sender_auth`, but bus
-access is already full trust (`contracts/bus-topics.md`).
+access is outside this rule: a producer that can write `raw.events` can set any `meta` field, exactly as it can
+set `meta.shipper_ip` today. Error messages and logs name a line number, never a token or an id.
 
 **Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
 address.

@@ -7,6 +7,10 @@
   4. only a per-sender token writes meta.sender_auth; the shared token and the dev-loopback mode never do;
      no header can choose it
   5. NEGATIVE CONTROL: with the sender_auth stamp removed from handle_batch, check 4 fails (it is load-bearing)
+  6. review M1 (PR #245): a line written in the wrong order is refused, non-ASCII tokens are refused, and NO error
+     text ever contains either column of the offending line (a token must never reach the log)
+  7. review M2: a file with a UTF-8 byte-order mark loads; a missing file raises OSError; with a sender token file
+     configured, a listener that did not start turns the ws1 health worker red
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -27,8 +31,9 @@ from collectors.http_json_collector import HttpJsonCollector, parse_sender_token
 
 FAILS: list = []
 SHARED = "shared-ingest-token-000"
-TOK_A = "per-sender-token-host-a-0001"
-TOK_A2 = "per-sender-token-host-a-0002-rotated"
+TOK_A = "per-sender-token-host-a-0001-abcdef0123456789"
+TOK_A2 = "per-sender-token-host-a-0002-rotated-abcdef0123"
+TOK_B = "per-sender-token-host-b-0002-abcdef0123456789"
 URL = "/v1/ingest?source_type=windows_eventlog"
 REC = json.dumps({"EventID": 4625, "Computer": "WIN-DEV-01"})
 
@@ -44,6 +49,14 @@ def raises(fn) -> bool:
     except ValueError:
         return True
     return False
+
+
+def error_text(fn) -> str:
+    try:
+        fn()
+    except ValueError as exc:
+        return str(exc)
+    return ""
 
 
 def post(port, token, headers=None):
@@ -65,15 +78,15 @@ def metas(bus):
 
 def main() -> int:
     # 1. file format
-    got = parse_sender_tokens("# comment\n\nhost-a  " + TOK_A + "\n  host-b\tper-sender-token-host-b-0002 \n")
-    check(got == {"host-a": (TOK_A,), "host-b": ("per-sender-token-host-b-0002",)}, f"parsed map, got {got}")
+    got = parse_sender_tokens("# comment\n\nhost-a  " + TOK_A + "\n  host-b\t" + TOK_B + " \n")
+    check(got == {"host-a": (TOK_A,), "host-b": (TOK_B,)}, f"parsed map, got {got}")
     check(raises(lambda: parse_sender_tokens("host-a\n")), "a line without a token is an error")
     check(raises(lambda: parse_sender_tokens("host-a a b\n")), "a line with three fields is an error")
     got = parse_sender_tokens(f"host-a {TOK_A}\nhost-a {TOK_A2}\n")
     check(got == {"host-a": (TOK_A, TOK_A2)}, f"rotation: one sender id on two lines holds both tokens, got {got}")
     check(raises(lambda: validate_sender_tokens({"host-a": [TOK_A, TOK_A]}, None)),
           "the same token listed twice for one sender is refused")
-    check(raises(lambda: validate_sender_tokens({"host-a": [f"rot-token-{i:010d}" for i in range(5)]}, None)),
+    check(raises(lambda: validate_sender_tokens({"host-a": [f"rot-token-{i:030d}" for i in range(5)]}, None)),
           "more than MAX_TOKENS_PER_SENDER tokens is refused")
     check(raises(lambda: validate_sender_tokens({"host-a": []}, None)), "a sender with no token is refused")
 
@@ -81,7 +94,7 @@ def main() -> int:
     check(raises(lambda: validate_sender_tokens({"host-a": "short"}, None)), "a short token is refused")
     check(raises(lambda: validate_sender_tokens({"host-a": TOK_A, "host-b": TOK_A}, None)),
           "one token registered to two senders is refused")
-    check(raises(lambda: validate_sender_tokens({"host-a": SHARED + "-padding"}, SHARED + "-padding")),
+    check(raises(lambda: validate_sender_tokens({"host-a": SHARED + "-padding-0123456789"}, SHARED + "-padding-0123456789")),
           "a sender token equal to the shared token is refused")
     check(raises(lambda: validate_sender_tokens({"bad id": TOK_A}, None)), "a malformed sender id is refused")
     check(raises(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A, "x": TOK_A},
@@ -163,6 +176,65 @@ def main() -> int:
         c.stop()
         HttpJsonCollector.handle_batch = orig
     check(mod.SENDER_AUTH_TOKEN == "token", "the stamped method is 'token'")
+
+    # 6. review M1: swapped lines, non-ASCII tokens, and error texts that never quote a value
+    long_id = "plc-line-3-hall-b-cabinet-07"   # 28 chars: a long, guessable sender id
+    cases = {
+        "swapped line": f"{TOK_A} host-a\n",
+        "swapped line with a long id": f"{TOK_A} {long_id}\n",
+        "non-ASCII token": "host-a per-sender-token-host-a-\u00e9\u00e9\u00e9\u00e9-0123456789abcdef\n",
+        "short token": "host-a short-token\n",
+        "three fields": f"host-a {TOK_A} extra\n",
+        "bad id": f"bad/id {TOK_A}\n",
+    }
+    for label, text in cases.items():
+        msg = error_text(lambda: parse_sender_tokens(text))
+        fields = text.split()
+        check(bool(msg), f"M1: {label} is refused")
+        check(not any(f in msg for f in fields), f"M1: the error for '{label}' quotes no field value, got {msg!r}")
+        check("line 1" in msg, f"M1: the error for '{label}' names the line number, got {msg!r}")
+    for label, tokens, shared in (("duplicate token", {"host-a": TOK_A, "host-b": TOK_A}, None),
+                                  ("token equals shared", {"host-a": TOK_A}, TOK_A),
+                                  ("swapped map entry", {TOK_A: "host-a"}, None)):
+        msg = error_text(lambda: validate_sender_tokens(tokens, shared))
+        values = [v for kv in tokens.items() for v in kv]
+        check(bool(msg) and not any(v in msg for v in values),
+              f"M1: validate error for '{label}' is raised and quotes no id or token, got {msg!r}")
+
+    # 7. review M2: BOM file, missing file, health worker
+    import os  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as d:
+        bom = os.path.join(d, "tokens.txt")
+        with open(bom, "w", encoding="utf-8-sig") as fh:      # what PowerShell 5.1 -Encoding utf8 writes
+            fh.write(f"host-a {TOK_A}\r\nhost-b {TOK_B}\r\n")
+        got = mod.load_sender_tokens(bom)
+        check(got == {"host-a": (TOK_A,), "host-b": (TOK_B,)}, f"M2: a BOM + CRLF file loads, got {got}")
+        try:
+            mod.load_sender_tokens(os.path.join(d, "missing.txt"))
+            check(False, "M2: a missing token file must raise")
+        except OSError:
+            pass
+        check(raises(lambda: mod.load_sender_tokens(bom, TOK_A)),
+              "M2: load_sender_tokens also refuses a token equal to the shared token (full validation before 'loaded')")
+    import importlib  # noqa: PLC0415
+    ws1_main = importlib.import_module("main")
+
+    class _Up:
+        def is_running(self):
+            return True
+
+    _, (_, h_req) = next(iter(ws1_main.build_health_handlers(_Up(), None, None, http_required=True).items()))
+    try:
+        h_req({})
+        check(False, "M2: health must fail when the sender token file is set but HTTP ingest did not start")
+    except RuntimeError as exc:
+        check("FENGARDE_INGEST_SENDER_TOKENS_FILE" in str(exc), f"M2: the health error names the cause, got {exc}")
+    _, (_, h_opt) = next(iter(ws1_main.build_health_handlers(_Up(), None, None).items()))
+    try:
+        h_opt({})
+    except RuntimeError as exc:
+        check(False, f"M2: without a sender token file a missing HTTP listener stays optional, got {exc}")
 
     if FAILS:
         print(f"[FAIL] ws1 per-sender tokens: {len(FAILS)} problem(s)")

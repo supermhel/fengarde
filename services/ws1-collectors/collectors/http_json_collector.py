@@ -157,11 +157,29 @@ def _is_loopback(ip: str) -> bool:
 
 #: ADR-012 S2: the authentication method this listener stamps into ``meta.sender_auth`` for a per-sender token.
 SENDER_AUTH_TOKEN = "token"
-#: A per-sender token shorter than this is refused at start (a guessable token would let anyone speak as that sender).
-MIN_SENDER_TOKEN_LEN = 16
+#: Swap detection (review M1, PR #245): a token is at least 32 printable ASCII characters and a sender id at most 31,
+#: so a line written in the wrong order ("<token> <sender_id>") is refused instead of turning the guessable id into
+#: the bearer token and stamping the real token into every event.
+MIN_SENDER_TOKEN_LEN = 32
+MAX_SENDER_TOKEN_LEN = 512
+MAX_SENDER_ID_LEN = MIN_SENDER_TOKEN_LEN - 1
+_SENDER_TOKEN_RE = re.compile(r"^[\x21-\x7e]{%d,%d}$" % (MIN_SENDER_TOKEN_LEN, MAX_SENDER_TOKEN_LEN))
+_SENDER_ID_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,%d}$" % MAX_SENDER_ID_LEN)
 #: Rotation: a sender id may hold this many tokens at once (old + new during a rollover, plus headroom). Bounds the
 #: constant-time comparison loop.
 MAX_TOKENS_PER_SENDER = 4
+#: Every error below names a line or a position, NEVER a field value: a misordered line would otherwise put a token
+#: into ws1's log (review M1).
+_ID_RULE = f"a sender id must be 1-{MAX_SENDER_ID_LEN} characters of [A-Za-z0-9._:@-]"
+_TOKEN_RULE = (f"a token must be {MIN_SENDER_TOKEN_LEN}-{MAX_SENDER_TOKEN_LEN} printable ASCII characters "
+               "without spaces (e.g. openssl rand -hex 32)")
+
+
+def _check_pair(where: str, sid, tok) -> None:
+    if not isinstance(sid, str) or not _SENDER_ID_RE.match(sid):
+        raise ValueError(f"{where}: {_ID_RULE} (is the line written as '<sender_id> <token>'?)")
+    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.match(tok):
+        raise ValueError(f"{where}: {_TOKEN_RULE}")
 
 
 def parse_sender_tokens(text: str) -> dict:
@@ -169,8 +187,8 @@ def parse_sender_tokens(text: str) -> dict:
 
     One ``<sender_id> <token>`` per line; blank lines and ``#`` comments are ignored. The SAME sender id may appear on
     several lines: that is token rotation (issue the new token, let the shipper switch, delete the old line, restart
-    ws1); every listed token authenticates as that one sender. A malformed line raises ValueError (fail loud at
-    start); ``validate_sender_tokens`` checks the tokens themselves."""
+    ws1); every listed token authenticates as that one sender. Each line is checked here so an error can name its
+    line number; no error ever quotes a field value."""
     out: dict = {}
     for n, line in enumerate(text.splitlines(), 1):
         line = line.strip()
@@ -180,6 +198,7 @@ def parse_sender_tokens(text: str) -> dict:
         if len(parts) != 2:
             raise ValueError(f"sender token file line {n}: expected '<sender_id> <token>'")
         sid, tok = parts
+        _check_pair(f"sender token file line {n}", sid, tok)
         out.setdefault(sid, []).append(tok)
     return {sid: tuple(toks) for sid, toks in out.items()}
 
@@ -187,26 +206,33 @@ def parse_sender_tokens(text: str) -> dict:
 def validate_sender_tokens(sender_tokens, shared_token: Optional[str]) -> dict:
     """Check a ``{sender_id: token | [token, ...]}`` map; returns ``{sender_id: (token, ...)}`` or raises ValueError.
     A token registered to two senders (or twice), or equal to the shared token, would identify nobody, so it is
-    refused; so is a sender with no token or more than ``MAX_TOKENS_PER_SENDER``."""
+    refused; so is a sender with no token or more than ``MAX_TOKENS_PER_SENDER``. Errors name the sender's POSITION
+    in the map, never an id or a token."""
     out: dict = {}
     seen: set = set()
-    for sid, toks in dict(sender_tokens or {}).items():
-        if not isinstance(sid, str) or not _SOURCE_ID_RE.match(sid):
-            raise ValueError(f"sender id {sid!r} must match {_SOURCE_ID_RE.pattern}")
+    for i, (sid, toks) in enumerate(dict(sender_tokens or {}).items(), 1):
+        where = f"sender #{i}"
         toks = (toks,) if isinstance(toks, str) else tuple(toks or ())
         if not toks or len(toks) > MAX_TOKENS_PER_SENDER:
-            raise ValueError(f"sender {sid!r}: needs 1..{MAX_TOKENS_PER_SENDER} tokens, got {len(toks)}")
-        for tok in toks:
-            if not isinstance(tok, str) or len(tok) < MIN_SENDER_TOKEN_LEN or any(c.isspace() for c in tok):
-                raise ValueError(f"sender {sid!r}: token must be >= {MIN_SENDER_TOKEN_LEN} non-space characters")
+            raise ValueError(f"{where}: needs 1..{MAX_TOKENS_PER_SENDER} tokens, got {len(toks)}")
+        for j, tok in enumerate(toks, 1):
+            _check_pair(f"{where} token #{j}", sid, tok)
             if tok in seen:
-                raise ValueError(f"sender {sid!r}: a token is registered twice (it must name exactly one sender)")
+                raise ValueError(f"{where} token #{j}: a token is registered twice (it must name exactly one sender)")
             if shared_token and tok == shared_token:
-                raise ValueError(f"sender {sid!r}: token equals the shared FENGARDE_INGEST_TOKEN (it would identify "
+                raise ValueError(f"{where} token #{j}: equals the shared FENGARDE_INGEST_TOKEN (it would identify "
                                  "nobody)")
             seen.add(tok)
         out[sid] = toks
     return out
+
+
+def load_sender_tokens(path: str, shared_token: Optional[str] = None) -> dict:
+    """Read and fully validate ``FENGARDE_INGEST_SENDER_TOKENS_FILE`` (review M2). ``utf-8-sig`` so a file written
+    with a byte-order mark (Windows PowerShell 5.1 ``-Encoding utf8``) parses. Raises OSError / ValueError; the
+    caller logs success only after this returns."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return validate_sender_tokens(parse_sender_tokens(fh.read()), shared_token)
 
 
 def parse_trusted_proxies(spec) -> tuple:

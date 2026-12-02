@@ -407,9 +407,9 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
         "scenarios": per,
         "pooled": report.causal_links_pooled(per),
         "observed": {
-            "note": "the same gate (causal_links.gate), seed and thresholds with every twin shipper authenticated "
-                    "by its own per-sender ingest token (siem.sender.auth, ADR-012 S2): observed here means the "
-                    "harness gave each shipper its own token, not that any real deployment has been shown to",
+            "note": "the same gate (causal_links.gate), seed and thresholds with a per-sender token marker "
+                    "(siem.sender.auth, ADR-012 S2) injected by the harness for every twin shipper, no ws1 "
+                    "listener involved: not evidence that any real deployment issues tokens",
             "scenarios": per_obs,
             "pooled": report.causal_links_pooled(per_obs, scope="observed"),
             "negative_controls": {"proxy_shipper_ip": report.PROXY_SHIPPER_IP, "scenarios": negatives,
