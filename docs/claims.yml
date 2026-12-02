@@ -987,12 +987,16 @@ claims:
   evidence:
     - path: docs/hardened-profile.md
   note: >-
-    One recorded run by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes), results in
-    docs/hardened-profile.md "Live run": OpenSearch 401 for anonymous and every demo credential, 200 for the three
-    FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer; console,
-    OpenSearch and Redis not reachable from the host; console over https://siem.internal only with Caddy's root;
-    anonymous API and triage calls 401, admin login 200 with a Secure cookie, surviving a ws3 restart; Dashboards
-    login enforced; Grafana guard refuses empty/admin/short passwords. Manual, not CI. Not booted on a real stack
-    yet: the stdin healthcheck form, the required admin password and ingest token, the demo feeder's exclusion
-    (configuration-tested only).
+    Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
+    docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
+    the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
+    console, OpenSearch and Redis not reachable from the host; console over https://siem.internal only with Caddy's
+    root; anonymous API and triage calls 401, admin login 200 with a Secure cookie, surviving a ws3 restart;
+    Dashboards login enforced; Grafana guard refuses empty/admin/short passwords. Re-run on PR #238 head 658f21c4:
+    compose up refuses (exit 1, no container) without FENGARDE_ADMIN_PASSWORD and without FENGARDE_INGEST_TOKEN;
+    strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
+    healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
+    first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
+    CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

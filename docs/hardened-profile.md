@@ -132,9 +132,11 @@ in it.
 - **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
   only.
 
-## Live run, 2026-12-02 (by hand, Docker Desktop on Windows 11)
+## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-The procedure below was run on a fresh set of volumes. What it showed:
+Two runs, each on a fresh set of volumes. Neither is part of CI.
+
+### First run
 
 - **OpenSearch**: the entrypoint override wrote the three users before first boot; the image
   installer kept them. Anonymous requests and every demo credential (including `admin:admin` and
@@ -151,13 +153,40 @@ The procedure below was run on a fresh set of volumes. What it showed:
 - **Dashboards**: anonymous 401, `readall` 401, `admin` 200.
 - **Grafana guard**: an empty, `admin` or short password stopped the container with its message; a
   strong password kept it running.
+- It also showed the demo feeder running in the hardened stack; the feeder was then excluded.
 
-Not yet booted on a real stack, because the changes came after that run: the healthcheck form that
-passes the password to curl on stdin, the `:?` on `FENGARDE_ADMIN_PASSWORD` and
-`FENGARDE_INGEST_TOKEN`, and the demo feeder's exclusion (the run showed the feeder running, which
-is why it is now excluded). Those are covered by the configuration check and its tests; the
-healthcheck command was also run locally against a basic-auth test server (right password exit 0,
-wrong password exit 1).
+### Re-run on the review fixes (PR #238 head 658f21c4)
+
+The compose files at that head are the ones in this commit, except for `WS1_SEED_MOCK` (last item).
+
+- **Required secrets**: `docker compose ... up -d` with `FENGARDE_ADMIN_PASSWORD` removed from the
+  env file exited 1 with "required variable FENGARDE_ADMIN_PASSWORD is missing a value: hardened
+  profile: set FENGARDE_ADMIN_PASSWORD (12+ characters)" and created no container. The same with
+  `FENGARDE_INGEST_TOKEN` removed: exit 1, its message, no container.
+- **Open-surface check**: `--strict` on the run's env file: 0 OPEN, exit 0.
+- **Boot**: `up -d` exited 0 after 255 s on fresh volumes (first boot included); every service
+  running, healthy where it has a healthcheck; provisioning exited 0.
+- **Demo feeder**: not in the rendered services and no container created.
+- **OpenSearch healthcheck (password on stdin)**: healthy, failing streak 0, the last five probes
+  exited 0. The healthcheck as stored by Docker holds the variable name, not the password, and a
+  20 s scan of every process command line in the container found no password (it caught no probe
+  in flight, so that scan shows only that nothing else held it).
+- **OpenSearch auth**: anonymous, `admin:admin` and `readall:readall` 401; `admin` and
+  `fengarde_indexer` with their own passwords 200.
+- **Host ports**: 8080, 9200 and 6379 not reachable; 5601 (Dashboards) answered with its login
+  redirect, 8000 (inventory) with 401.
+- **Console over TLS**: `https://siem.internal` 200 with Caddy's root, no answer without it;
+  anonymous `/api/alerts` 401; a wrong password 401; `admin` with `FENGARDE_ADMIN_PASSWORD` 200,
+  cookie `HttpOnly; SameSite=Strict; Secure`.
+- **HTTP ingest through Caddy**: no token 401, a wrong token 401, the right token 200 with
+  `accepted: 1` (also 200 straight to ws1 inside the compose network). ws1 logged
+  `token_set: true, dev_loopback: false`. A first right-token attempt got no answer because of a
+  defect in the test script (the request never reached ws1); repeated with a fixed script.
+- **Mock seed**: the re-run showed ws1 seeding its bundled mock events (`seeded raw_events 9`).
+  The override now sets `WS1_SEED_MOCK=0`; a boot with that change logged `mock seed disabled`.
+
+Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
+Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
 
 ## Live check (manual, not reproduced in CI)
 
@@ -172,7 +201,7 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 set -a; . infra/hardened.env; set +a
 docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/            # 401
 docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' -u "readall:readall" http://localhost:9200/   # 401
-docker exec siem-store curl -s -u "admin:$OPENSEARCH_ADMIN_PASSWORD" http://localhost:9200/_cat/indices   # FENGARDE indices
+printf 'user = "admin:%s"\n' "$OPENSEARCH_ADMIN_PASSWORD" | docker exec -i siem-store curl -s -K - http://localhost:9200/_cat/indices   # FENGARDE indices
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/        # 000: the console is not published
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9200/        # 000: OpenSearch is not published
 curl --cacert fengarde-root.crt --resolve siem.internal:443:127.0.0.1 -s -o /dev/null \

@@ -108,6 +108,7 @@ def test_hardened() -> None:
     check("devkit-feeder" in yaml_cfg("demo", {})["services"], "the demo profile keeps its feeder")
     check(f["http-ingest-auth"].status == "CLOSED", "hardened HTTP ingest must require the token")
     check(svcs["ws1-collectors"]["environment"].get("FENGARDE_PROFILE") == "prod", "ws1 keeps the prod gate")
+    check(svcs["ws1-collectors"]["environment"].get("WS1_SEED_MOCK") == "0", "hardened ws1 must not seed mock events")
     ports = [s for s in f if s.startswith("port ")]
     check(ports and all(f[s].status == "INFO" for s in ports), f"every published port needs a reason: {ports}")
     check(f["dashboards-cookie-password"].status == "LIMIT", "Dashboards cookie password disclosed as LIMIT")

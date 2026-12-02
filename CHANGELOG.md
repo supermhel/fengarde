@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`FENGARDE_SYSLOG_BIND` to open it), API key pepper required, Grafana start-up guard refuses empty/`admin`/short
   passwords. Every required secret of the core stack (8, including the first console admin and the HTTP ingest token)
   is `${VAR:?}`: compose refuses to render without it; Grafana (opt-in profile) is checked by its start-up guard
-  instead. Console session cookie `Secure`; the demo feeder never runs; OpenSearch healthcheck passes its password to
+  instead. Console session cookie `Secure`; the demo feeder never runs and ws1's mock seed is off (`WS1_SEED_MOCK=0`); OpenSearch healthcheck passes its password to
   curl on stdin. Needs Docker Compose 2.24+.
 - `tools/check_open_surfaces.py` (+ `make check-surfaces`): renders the compose stack (docker compose config, or a
   built-in renderer) and lists every SECURITY.md surface as OPEN / CLOSED / ACCEPTED / LIMIT / INFO; `--strict` exits 1
@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: `docs/hardened-profile.md` (surface-by-surface design note, limits, manual live check), SECURITY.md demo vs.
   hardened note, secure-defaults pointer, README "Security" section and make targets, `make up` prints a DEMO banner.
   Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
-  on 2026-12-02, results in the doc; not in CI).
+  twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
 
 ### Fixed (2026-12-02, README claim wording, roadmap D1, docs only)
 

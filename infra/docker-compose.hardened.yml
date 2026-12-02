@@ -77,6 +77,9 @@ services:
       # Without a token ws1 keeps running but refuses HTTP ingest, which would leave
       # https://ingest.internal silently dead: require it instead.
       FENGARDE_INGEST_TOKEN: "${FENGARDE_INGEST_TOKEN:?hardened profile: set FENGARDE_INGEST_TOKEN (tools/hardened_env.py)}"
+      # ws1 seeds bundled mock events and assets on every start unless this is 0 (live re-run
+      # 2026-12-02 showed "seeded raw_events 9"): a real install must not get fake events.
+      WS1_SEED_MOCK: "0"
 
   ws2-normalization:
     environment: *prod-env
