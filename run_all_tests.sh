@@ -43,6 +43,9 @@ $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
+$PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== R4: issue forms + TESTING.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + TESTING.md =="
 $PY tools/test_issue_templates.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

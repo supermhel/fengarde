@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lab/windows/sandbox/`: `start-capture.cmd` (double-click) stages this repo's lab configs plus the Sysmon and Fluent Bit binaries the owner places under `tools\` (git-ignored, hashes printed, nothing is downloaded), writes a `.wsb` from `fengarde-capture.wsb.template` and starts Windows Sandbox with no network, clipboard, audio, video, printer or GPU, one read-only input mapping and one empty per-run read-write output folder. `sandbox-capture.ps1` (refuses to run outside the sandbox user) installs Sysmon, starts Fluent Bit and plays 18 marked steps: benign processes, a cmd -> powershell -> cmd process tree, a loopback connection between two processes, file writes, local account and logon activity (4720, 4625 x8, 4624, 4648), and a local attack simulation (discovery, encoded PowerShell, add to Administrators, scheduled task, account removal); it exports `records.ndjson`, `sequence-manifest.json` (steps, times, expected parent/child and connection pairs), `environment.json` and `SHA256SUMS.txt`, then shuts down so everything else is wiped. README covers enabling the Windows Sandbox feature once (admin), the one double-click start, and that outputs are scrubbed and owner-reviewed before any commit. Not yet run: the owner runs it.
 - `tools/test_lab_sandbox.py` (run_all_tests.sh tier fast): static checks only (wsb isolation and mappings, sandbox-only guard before any state change, no network or host-path access in the in-sandbox script, step markers, staging, `.gitignore`, README, and a PowerShell parse of both scripts where a PowerShell exists).
 
+### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
+
+- `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
+  with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
+  maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
+  so merges use an admin bypass of that review, each with the owner's written OK for that PR given before the merge
+  (a merge by the owner's account alone is not evidence of an OK, since AI sessions run `gh` with those credentials); required CI still has
+  to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
+  ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
+  only their author has run, from this PR on (existing numbers not marked yet), and how it becomes "reproduced by @name".
+- `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
+  paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
+  are unchanged.
+- `tools/test_governance.py` (run_all_tests.sh tier fast): CODEOWNERS owners are in MAINTAINERS.md, its paths exist,
+  the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
+- CONTRIBUTING: governance section.
+
 ### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
 
 - `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
