@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
   twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
 
+### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
+
+- `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.
+
+
 ### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
 
 - `docs/proposals/2026-12-reconstructed-process-links.md`: ADR-012 amendment (accepted with amendments 2026-12-02) for a separately labelled
@@ -217,7 +222,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (2026-12-01, B6 dataset desk check, docs only)
 
-- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`. Process-creation GUID presence is UNVERIFIED for both.
+- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`; **superseded 2026-12-02, see the Changed entry above: DON'T RUN for causal grading (RD2 dropped).** Process-creation GUID presence is UNVERIFIED for ATLASv2.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)
 
