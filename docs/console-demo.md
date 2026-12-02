@@ -68,9 +68,10 @@ AI-to-OT chain carries an ADR-012 key.
 - **Everything after the input is the production code**, run in-process by `tools/build_keyed_fixtures.py` exactly as
   the AI-to-OT builder runs it. The links come from WS-8's `incident.graph`, the hashed keys behind each link from
   WS-3's graph route (`services/ws3-indexer/graph_links.py`).
-- **Scope trust is the shipped default** (`FENGARDE_WS1_DIRECT` unset), so every key and every link is `asserted` and
-  the console shows them as **key-linked, not causal**, with the reason. The demo never shows an `observed` link: that
-  needs an operator to declare ws1 directly reachable, which a static demo cannot honestly do.
+- **Scope trust is the shipped default** (no per-sender ingest token issued), so every key and every link is
+  `asserted` and the console shows them as **key-linked, not causal**, with the reason. The demo never shows an
+  `observed` link: that needs each sender authenticated by its own credential (ADR-012 amendment S2), which a
+  static demo cannot honestly do.
 - Two incidents (the actor and the workstation, same 15 member alerts) carry 8 `process_tree` links each; the third
   (the workstation's IP) carries none: only one of its 5 member alerts holds a key, so there is no pair to link.
 - **Per-alarm reports and NIS2 drafts are not part of this scenario** (the demo shows its plain note); the incident

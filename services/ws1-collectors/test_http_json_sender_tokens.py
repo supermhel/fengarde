@@ -1,6 +1,7 @@
 """ADR-012 amendment S2: per-sender ingest tokens on the HTTP/JSON edge.
 
-  1. the token file format: '<sender_id> <token>' per line, comments/blank lines ignored, malformed or duplicate = error
+  1. the token file format: '<sender_id> <token>' per line, comments/blank lines ignored, malformed = error;
+     one sender id on several lines = rotation (each token authenticates as that sender)
   2. a token map that would identify nobody is refused at start (short, shared by two ids, equal to the shared token)
   3. sender tokens alone are enough to start the listener; a request without a valid token is still a 401
   4. only a per-sender token writes meta.sender_auth; the shared token and the dev-loopback mode never do;
@@ -27,6 +28,7 @@ from collectors.http_json_collector import HttpJsonCollector, parse_sender_token
 FAILS: list = []
 SHARED = "shared-ingest-token-000"
 TOK_A = "per-sender-token-host-a-0001"
+TOK_A2 = "per-sender-token-host-a-0002-rotated"
 URL = "/v1/ingest?source_type=windows_eventlog"
 REC = json.dumps({"EventID": 4625, "Computer": "WIN-DEV-01"})
 
@@ -64,11 +66,16 @@ def metas(bus):
 def main() -> int:
     # 1. file format
     got = parse_sender_tokens("# comment\n\nhost-a  " + TOK_A + "\n  host-b\tper-sender-token-host-b-0002 \n")
-    check(got == {"host-a": TOK_A, "host-b": "per-sender-token-host-b-0002"}, f"parsed map, got {got}")
+    check(got == {"host-a": (TOK_A,), "host-b": ("per-sender-token-host-b-0002",)}, f"parsed map, got {got}")
     check(raises(lambda: parse_sender_tokens("host-a\n")), "a line without a token is an error")
     check(raises(lambda: parse_sender_tokens("host-a a b\n")), "a line with three fields is an error")
-    check(raises(lambda: parse_sender_tokens(f"host-a {TOK_A}\nhost-a other-token-0000000000\n")),
-          "a duplicate sender id is an error")
+    got = parse_sender_tokens(f"host-a {TOK_A}\nhost-a {TOK_A2}\n")
+    check(got == {"host-a": (TOK_A, TOK_A2)}, f"rotation: one sender id on two lines holds both tokens, got {got}")
+    check(raises(lambda: validate_sender_tokens({"host-a": [TOK_A, TOK_A]}, None)),
+          "the same token listed twice for one sender is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": [f"rot-token-{i:010d}" for i in range(5)]}, None)),
+          "more than MAX_TOKENS_PER_SENDER tokens is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": []}, None)), "a sender with no token is refused")
 
     # 2. maps that identify nobody
     check(raises(lambda: validate_sender_tokens({"host-a": "short"}, None)), "a short token is refused")
@@ -93,6 +100,25 @@ def main() -> int:
         check(len(m) == 1 and m[0].get("sender_auth") == {"method": "token", "id": "host-a"},
               f"the per-sender token names host-a whatever the source label says, got {m}")
         check(m and m[0].get("source") == "host-b", "the self-label is still recorded, only as a label")
+    finally:
+        c.stop()
+
+    # rotation: old and new token both authenticate as the SAME sender while both are listed
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": (TOK_A, TOK_A2)}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, TOK_A) == 200 and post(c.port, TOK_A2) == 200, "rotation: old and new token accepted")
+        m = metas(bus)
+        check([x.get("sender_auth") for x in m] == [{"method": "token", "id": "host-a"}] * 2,
+              f"rotation: both tokens name host-a, so the sender's keys survive the rollover, got {m}")
+    finally:
+        c.stop()
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": (TOK_A2,)}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, TOK_A) == 401, "rotation: once the old line is removed the old token is a 401")
     finally:
         c.stop()
 

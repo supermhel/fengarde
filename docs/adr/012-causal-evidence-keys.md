@@ -217,6 +217,11 @@ product ONLY for a link that satisfies all three conditions:
    | `asserted` | the scope comes only from the record body; the sender is unauthenticated or shared (proxy, relay, flat token, no `siem.sender`) | the default today |
    | `declared` | the id is set by the monitored software itself (agent session) | `agent_session` |
 
+   *2026-12-02, Proposed (S2, owner decides):* the `observed` row above is replaced by "Amendment S2" below: the
+   identity comes from a credential ws1 verified (per-sender ingest token now, client certificates next), never from
+   `siem.sender.ip`, and `FENGARDE_WS1_DIRECT` is retired. B8 measured why: behind Docker Desktop's gateway every
+   sender has the same address.
+
    Effect of binding the sender: an attacker holding the shared token, sending
    from their own address with `Computer: victim-host`, hashes to a different
    key than the victim's genuine events, so no link is forced. A host that
@@ -538,6 +543,97 @@ CI lane (not local).
 - **J. Carry every contributing event's keys on a stateful alert.** Rejected for
   now: unbounded; revisit if recall is the binding constraint.
 
+## Amendment S2 (2026-12-02): sender identity by credential, never by address
+
+**Status: Proposed, owner decides.** The owner set the direction on 2026-12-02 ("identity by credential":
+`observed` must be reachable on real deployments, including behind NAT and Docker Desktop's gateway, and never
+granted on an address). The PR that adds this section (roadmap S2) also implements step 1 below; merging that PR is
+the decision for step 1. Until then, the section 1 "Scope trust" table above stays in force on `main`. Principle the
+owner set the same day: claim exactly, build boldly. Label each capability at the level it is proven, and build the
+path to the stronger label.
+
+**Why the section 1 rule fails.** Section 1 made `siem.sender.ip` the identity "when ws1 is reached directly". Nothing
+checks that topology at run time, and the only measured deployment breaks it. B8
+(`docs/live-verification-2026-12-02.md` section 5) measured this on Docker Desktop with published ports: every
+outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENGARDE_WS1_DIRECT=1` would make keys
+`observed` while one shared address vouches for every host. A UDP source address can be forged: B8 saw a forged
+`10.66.6.6` accepted as the peer inside the Docker network. A peer address is a routing fact, not an identity.
+
+**Rule.**
+
+1. A causal key is `observed` only when its trigger event carries `siem.sender.auth = {method, id}`. The `method`
+   must be one ws4 accepts (`causal_alert.AUTHENTICATED_METHODS`) and `id` must be non-empty. The sender part of the
+   key hash is the canonical JSON `["<method>", "<id>"]`, so `("a", "b:c")` and `("a:b", "c")` cannot collide.
+   `siem.sender.ip` is never hashed as the sender and never decides trust.
+2. Only ws1 writes the marker, in `meta.sender_auth`, at the moment its channel verified a credential that names
+   ONE sender. WS-2 copies it from `meta` only, never from the record body, as it already does for `shipper_ip`. An
+   id that is too long is dropped, never cut.
+3. These are never an identity, so they always give `asserted`, whatever `FENGARDE_WS1_DIRECT` says:
+   - any peer address: direct, gateway, NAT, proxy, or an `X-Forwarded-For` hop, even one from a trusted proxy;
+   - UDP and plain TCP syslog: no credential exists on these channels;
+   - HTTP with the shared `FENGARDE_INGEST_TOKEN`: every holder presents the same token, so it says "a sender", not
+     which one;
+   - `X-Fengarde-Source` / `meta.source`: a self-label;
+   - anything in the record body.
+
+   A gateway- or NAT-stamped address is never an identity. The rule does not try to detect gateways, which would
+   need topology knowledge ws1 does not have. It never uses an address at all, so a gateway address cannot become one.
+4. **`FENGARDE_WS1_DIRECT` is retired.** It no longer upgrades trust and no longer changes the hash. ws4 logs a
+   warning at start if it is still set. Bundled default: no compose file on `main` sets it, and B8 found that ws4's
+   compose does not pass it through, so the shipped behaviour (`asserted` everywhere) does not change. Proposed
+   bundled default for credentials: none issued. The shipped stack stays `asserted` until an operator gives a sender
+   its own credential, and that applies to Docker Desktop too.
+
+**Credentials and what each proves.**
+
+| method | channel fact ws1 verifies | sender id | state |
+|---|---|---|---|
+| `token` | the HTTP ingest request presented a per-sender bearer token listed in `FENGARDE_INGEST_SENDER_TOKENS_FILE` | the sender id that token is registered to | **built (S2 PR)**, tested end to end behind a shared gateway address |
+| `mtls` | the ws1 listener itself verified a TLS client certificate against an operator CA | certificate subject plus SHA-256 fingerprint | **not built**: ws1 terminates no TLS today (TLS is the reverse proxy's job). Next PR. ws4 does not accept the method until then (fail closed) |
+| `syslog_tls` | RFC 5425 syslog over TLS with a verified client certificate | as `mtls` | **not built**, same |
+| `proxy_mtls` | the S3 Caddy edge verified a client certificate and forwards its identity in a header | as `mtls` | **not built**. Accepted only from a peer in `INGEST_HTTP_TRUSTED_PROXIES`, only when the proxy strips any client-supplied copy of the header, and never derived from `X-Forwarded-For` |
+
+**Token design (built).**
+- *Mapping.* One `<sender_id> <token>` per line. The id uses the device-label character class (`[A-Za-z0-9._:@-]`,
+  at most 128 characters). The token, not the address or the label, names the sender: the label stays a display
+  label.
+- *Scope.* The key scope is unchanged (the host or sensor from the record). The token's identity is added to the
+  hash, so a key is scoped to (token sender, host). A sender can therefore only forge within its own identity, which
+  is the "compromised host" limit already in Risks.
+- *Refused at start.* Any of these stops ws1 from starting: a token shorter than 16 characters, a token listed for
+  two senders or twice, a token equal to the shared token, a malformed line.
+- *Comparison.* Every presented token is compared in constant time against every registered token, with no early
+  exit.
+- *Issuance.* The operator generates one random token per shipper (for example `openssl rand -hex 32`), adds the
+  line, restarts ws1 and configures the shipper. The token travels as `Authorization: Bearer`, so it must only ever
+  cross TLS: the reverse proxy in front of ws1.
+- *Rotation.* Up to four lines may share one sender id. Add the new token, switch the shipper, delete the old line,
+  restart ws1. Both tokens name the same id, so the sender's keys stay equal across the rollover. After the old line
+  is removed, the old token gets a 401.
+- *Revocation.* Delete the line and restart.
+- *Not built.* Hot reload without a restart, and a ws1-side token store.
+
+**What changes for measured claims.** W3c (2026-11-30) measured the observed pass under `FENGARDE_WS1_DIRECT=1`
+with the IP in the hash. After S2, the twin's observed pass gives each twin shipper its own per-sender token
+identity, one per shipper IP, which is the same partition the IP gave. The scope negatives now run with the retired
+flag set:
+- no authenticated sender: must stay `asserted`;
+- no `siem.sender`: must stay `asserted`;
+- one shared gateway address with the shared token: must stay `asserted`. This was a recorded "operator error" row
+  before; it is now a pass criterion;
+- the same gateway with one token per host: must read `observed`, and a forger with its own token must join no
+  genuine event.
+
+`observed` in the twin means "every shipper was given its own token". It is not evidence that any real deployment
+issues tokens.
+
+**Residual risks.** A leaked per-sender token lets its holder speak as that sender: keys bind to the credential, not
+the machine. Rotation limits the window. Anyone with write access to the bus can write `meta.sender_auth`, but bus
+access is already full trust (`contracts/bus-topics.md`).
+
+**Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
+address.
+
 ## Open questions
 
 1. Should `links` also appear on the `incidents` payload? Proposed no (that
@@ -594,6 +690,8 @@ links are never causal: they cap at `key-linked` and are always labelled "declar
 may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal eligibility only on the directed basis
 `process_tree`; on a symmetric basis a tie is `key-linked` (the vocabulary line). ws8 `causal_path_label` and the console
 (`evidence.ts`, #220/#222) implement both.
+**Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
+retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
 No code, contract, schema or eval file is changed by this document.
 
 **Review status.** An independent Opus review of 2026-11-06 found six issues;

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)
+
+- A causal key is `observed` only when ws1 verified a per-sender credential: `causal_alert.sender_binding` accepts
+  `siem.sender.auth = {method, id}` with method `token` and hashes `[method, id]` as the sender. A peer address
+  (Docker Desktop gateway, NAT, proxy, spoofed UDP source) and the shared `FENGARDE_INGEST_TOKEN` never give
+  `observed`. `FENGARDE_WS1_DIRECT` is retired: it changes no key; ws4 logs a warning when it is set. No compose
+  file on main set it, so the shipped default (`asserted` everywhere) is unchanged. Evidence: B8,
+  `docs/live-verification-2026-12-02.md` section 5.
+- ws1 HTTP ingest: optional per-sender tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, `<sender_id> <token>` per
+  line, up to 4 tokens per id for rotation, refused at start when short, duplicated or equal to the shared token,
+  constant-time comparison). Such a request gets `meta.sender_auth`; WS-2 copies it from `meta` only to
+  `siem.sender.auth` (schema + `bus-topics.md` updated, additive).
+- Twin: the observed pass gives each shipper its own token identity instead of `FENGARDE_WS1_DIRECT=1`. Same gate,
+  seed and thresholds; numbers unchanged (61/61 gradable links, `key_shuffle` precision 0.125 / recall 0.0984, verdict pass). The
+  scope negatives now run with the retired flag SET and include a shared gateway ip (must stay asserted; was an
+  ungraded operator-error row) and the same gateway with per-sender tokens (must be observed, forger links 0).
+- Tests: `tools/test_sender_trust_s2.py` (real ws1 -> WS-2 -> ws4, spoofed UDP / gateway HTTP / per-sender tokens,
+  four mutants incl. the pre-S2 rule), `services/ws1-collectors/test_http_json_sender_tokens.py`.
+- Not built: client-certificate identity (mTLS on ws1, syslog over TLS, proxy-verified cert); ws4 rejects those
+  methods until a listener verifies them (next PR). ADR-012 gains section "Amendment S2" (Proposed).
+
 ### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
 
 - `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)

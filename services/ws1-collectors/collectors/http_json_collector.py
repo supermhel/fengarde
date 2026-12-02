@@ -159,13 +159,18 @@ def _is_loopback(ip: str) -> bool:
 SENDER_AUTH_TOKEN = "token"
 #: A per-sender token shorter than this is refused at start (a guessable token would let anyone speak as that sender).
 MIN_SENDER_TOKEN_LEN = 16
+#: Rotation: a sender id may hold this many tokens at once (old + new during a rollover, plus headroom). Bounds the
+#: constant-time comparison loop.
+MAX_TOKENS_PER_SENDER = 4
 
 
 def parse_sender_tokens(text: str) -> dict:
-    """``FENGARDE_INGEST_SENDER_TOKENS_FILE`` contents -> ``{sender_id: token}``.
+    """``FENGARDE_INGEST_SENDER_TOKENS_FILE`` contents -> ``{sender_id: (token, ...)}``.
 
-    One ``<sender_id> <token>`` per line; blank lines and ``#`` comments are ignored. A malformed line or a duplicate
-    sender id raises ValueError (fail loud at start); ``validate_sender_tokens`` checks the tokens themselves."""
+    One ``<sender_id> <token>`` per line; blank lines and ``#`` comments are ignored. The SAME sender id may appear on
+    several lines: that is token rotation (issue the new token, let the shipper switch, delete the old line, restart
+    ws1); every listed token authenticates as that one sender. A malformed line raises ValueError (fail loud at
+    start); ``validate_sender_tokens`` checks the tokens themselves."""
     out: dict = {}
     for n, line in enumerate(text.splitlines(), 1):
         line = line.strip()
@@ -175,28 +180,33 @@ def parse_sender_tokens(text: str) -> dict:
         if len(parts) != 2:
             raise ValueError(f"sender token file line {n}: expected '<sender_id> <token>'")
         sid, tok = parts
-        if sid in out:
-            raise ValueError(f"sender token file line {n}: duplicate sender id {sid!r}")
-        out[sid] = tok
-    return out
+        out.setdefault(sid, []).append(tok)
+    return {sid: tuple(toks) for sid, toks in out.items()}
 
 
 def validate_sender_tokens(sender_tokens, shared_token: Optional[str]) -> dict:
-    """Check a ``{sender_id: token}`` map; returns a plain dict copy or raises ValueError. A token registered to two
-    senders, or equal to the shared token, would identify nobody, so it is refused."""
-    tokens = dict(sender_tokens or {})
+    """Check a ``{sender_id: token | [token, ...]}`` map; returns ``{sender_id: (token, ...)}`` or raises ValueError.
+    A token registered to two senders (or twice), or equal to the shared token, would identify nobody, so it is
+    refused; so is a sender with no token or more than ``MAX_TOKENS_PER_SENDER``."""
+    out: dict = {}
     seen: set = set()
-    for sid, tok in tokens.items():
+    for sid, toks in dict(sender_tokens or {}).items():
         if not isinstance(sid, str) or not _SOURCE_ID_RE.match(sid):
             raise ValueError(f"sender id {sid!r} must match {_SOURCE_ID_RE.pattern}")
-        if not isinstance(tok, str) or len(tok) < MIN_SENDER_TOKEN_LEN or any(c.isspace() for c in tok):
-            raise ValueError(f"sender {sid!r}: token must be >= {MIN_SENDER_TOKEN_LEN} non-space characters")
-        if tok in seen:
-            raise ValueError(f"sender {sid!r}: token is registered to another sender too (it would identify neither)")
-        if shared_token and tok == shared_token:
-            raise ValueError(f"sender {sid!r}: token equals the shared FENGARDE_INGEST_TOKEN (it would identify nobody)")
-        seen.add(tok)
-    return tokens
+        toks = (toks,) if isinstance(toks, str) else tuple(toks or ())
+        if not toks or len(toks) > MAX_TOKENS_PER_SENDER:
+            raise ValueError(f"sender {sid!r}: needs 1..{MAX_TOKENS_PER_SENDER} tokens, got {len(toks)}")
+        for tok in toks:
+            if not isinstance(tok, str) or len(tok) < MIN_SENDER_TOKEN_LEN or any(c.isspace() for c in tok):
+                raise ValueError(f"sender {sid!r}: token must be >= {MIN_SENDER_TOKEN_LEN} non-space characters")
+            if tok in seen:
+                raise ValueError(f"sender {sid!r}: a token is registered twice (it must name exactly one sender)")
+            if shared_token and tok == shared_token:
+                raise ValueError(f"sender {sid!r}: token equals the shared FENGARDE_INGEST_TOKEN (it would identify "
+                                 "nobody)")
+            seen.add(tok)
+        out[sid] = toks
+    return out
 
 
 def parse_trusted_proxies(spec) -> tuple:
@@ -272,7 +282,7 @@ class HttpJsonCollector:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus
         self.token = ingest_token or None
-        # ADR-012 S2: {sender_id: token}; a request presenting one of these is authenticated AS that sender.
+        # ADR-012 S2: {sender_id: (token, ...)}; a request presenting one of these is authenticated AS that sender.
         self.sender_tokens = sender_tokens
         # Parser plugins register source types ws1 cannot see (separate image); the operator lists them here
         # (INGEST_HTTP_EXTRA_SOURCE_TYPES) so the edge does not 400 a type ws2 would parse.
@@ -707,9 +717,10 @@ class _IngestHandler(BaseHTTPRequestHandler):
                 presented, c.token.encode("utf-8", "replace"))
             # ADR-012 S2: compare against EVERY registered sender token (no early exit), so the time taken does not
             # say which sender a near-miss token belongs to.
-            for sid, tok in c.sender_tokens.items():
-                if hmac.compare_digest(presented, tok.encode("utf-8", "replace")) and token:
-                    sender_id = sid
+            for sid, toks in c.sender_tokens.items():
+                for tok in toks:
+                    if hmac.compare_digest(presented, tok.encode("utf-8", "replace")) and token:
+                        sender_id = sid
             if not shared_ok and sender_id is None:
                 c.bump("requests_rejected")
                 self._send_json(401, {"error": "unauthorized"})
