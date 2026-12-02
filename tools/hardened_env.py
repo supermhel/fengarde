@@ -5,8 +5,8 @@
 Every value comes from `secrets` (the OS random source). The file is created with mode 600 and
 never overwritten: delete it yourself to start over, and remember that a fresh file does not
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
-(docs/hardened-profile.md, "Rotating"). infra/hardened.env is git-ignored. Nothing is printed
-except the path and the variable names.
+(docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
+except the path.
 
 Character set: letters, digits, '-' and '_' only, so a value is safe in an env file, in a
 redis:// URL, in a curl config line and on a shell command line. OpenSearch passwords also get
@@ -78,7 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(render())
-    print(f"hardened_env: wrote {path} (mode 600): {', '.join(SECRETS)}")
+    # Only the path: nothing derived from the generated values (or the table that holds them) is printed.
+    print(f"hardened_env: wrote {path} (mode 600); the variable names are in the file's comments")
     return 0
 
 

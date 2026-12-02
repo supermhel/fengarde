@@ -48,8 +48,9 @@ def check(cond: object, msg: str) -> None:
 
 
 def secrets_env() -> dict[str, str]:
-    return {n: hardened_env.make_secret(length, classes)
-            for n, (length, classes, _c) in hardened_env.SECRETS.items()}
+    """Fixed, obviously fake values (not from `secrets`): this test renders config and may write
+    them to a temp env file; real generation is tested in test_hardened_env."""
+    return {n: f"Test-only-{n.lower().replace('_', '-')}-0123456789" for n in hardened_env.SECRETS}
 
 
 def by_surface(findings) -> dict[str, cos.Finding]:
