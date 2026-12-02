@@ -322,6 +322,7 @@ claims:
   status: FAIL
   runs_in: manual
   evidence:
+    - path: docs/fresh-clone-2026-12-02.md
     - path: docs/live-verification-2026-12-02.md
     - path: Makefile
   note: >-
@@ -334,7 +335,12 @@ claims:
     every service being healthy" holds. The README's "within about a minute" of
     `make demo` does not: over a minute in every run, about 10 minutes once. Measured
     on OpenSearch, which the console reads; the console was not timed.
-  exit: "The README states the measured time (about 80 s after the images are built, plus the build), or a fix gets runs under a minute and the stall is explained."
+    Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
+    images cached): build 231 s, then 141 s from `compose up` to the first alert;
+    534 s from `git clone` to the first alert, counting both preflights that the
+    page's `make preflight` + `make demo` run (129 s and 8 s; the repeat measured
+    separately). On Windows `make` does not exist, so both commands fail as typed.
+  exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -517,6 +523,7 @@ claims:
       cmd: node tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
       cmd: node tools/console_e2e/mfa.mjs
+    - path: docs/fresh-clone-2026-12-02.md
     - path: docs/live-verification-2026-12-02.md
   note: >-
     Re-run 2026-12-02 on main 44254c39, RBAC on, live stack
@@ -527,6 +534,12 @@ claims:
     correctly do, and its restore click could switch on a different rule. It now
     tracks the flipped rule by id. Manual only: no CI job runs a browser against the
     stack.
+    Fresh clone 2026-12-02 (docs/fresh-clone-2026-12-02.md): check.mjs 91/91 (the 93
+    minus the two incident-panel checks, which need an incident; the fresh stack had
+    none) after two check bugs were fixed (a hard-coded author account name, a
+    1.5 s wait for a rule label that flips after ~2 s) and after RBAC plus three test
+    accounts were set up, which the project page does not mention. mfa.mjs was not
+    run on the fresh clone.
   exit: "Stays PASS while a dated re-run on current main passes both scripts."
 
 - id: cap-static-demo
