@@ -112,6 +112,9 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_observed_trust": "causal/observed/scope_verified",
     "causal_observed_key_forge": "causal/observed/controls/key_forge_ok",
     "causal_observed_negatives": "causal/observed/negatives_ok",
+    # B3: the ADR-012 s.3 order controls on the causal links (both scopes).
+    "causal_order_controls": "causal/order/",
+    "causal_observed_order_controls": "causal/observed/order/",
 }
 
 #: The card itself.
@@ -469,6 +472,12 @@ CONTROLS: dict[str, ControlRef] = {
         "eval/twin/test_causal_gate_wiring.py",
         "(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
         "scope never upgrades to observed without FENGARDE_WS1_DIRECT AND a sender, nor behind a shared proxy ip"),
+    "order_controls": ControlRef(
+        "eval/twin/test_link_order_controls.py",
+        "(e) MUTANT ws8 ignoring time: the mirror verdict goes red (process_tree directions survive the mirror)",
+        "the order controls can say no: a ws8 that ignores time keeps directions under mirror and shows no "
+        "conflict under swap (on process_tree storylines; flow-only ones pass by construction), and a frozen processing clock (a harness mutant) changes the links under shift_1h; each turns its control red "
+        "(on the real storylines too, test_causal_gate_wiring.py (f))"),
     "layer_a_coverage": ControlRef(
         "eval/adversarial/test_layer_a.py",
         "def _test_coverage",
@@ -634,6 +643,18 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return out
     if field == "negatives":
         return bool(section["negative_controls"]["ok"])
+    if field == "order":
+        o = pooled["order_controls"]
+        da = o["direction_accuracy"]
+        c = o["conflict"]
+        ctl = ("baseline", "mirror", "swap", "shift_1h")
+        out = {"direction_" + k: f"{da[k]['k']}/{da[k]['n']}" for k in ctl}
+        out.update({f"{b}_{k}": f"{v[k]['k']}/{v[k]['n']}"
+                    for b, v in sorted((o.get("direction_by_basis") or {}).items()) for k in ctl if k in v})
+        out.update({"conflict_" + k: c[k] for k in ctl})
+        out["order_testable_storylines"] = len(o.get("order_testable_storylines") or [])
+        out["ok"] = bool(o["mirror_ok"] and o["swap_ok"] and o["shift_1h_ok"])
+        return out
     raise KeyError(field)
 
 
@@ -1122,8 +1143,7 @@ METRICS: tuple[MetricSpec, ...] = (
         control_key="causal_direction",
         blind_spot=(
             "Among matched links, the share pointing the truth way with an ADR-011 order that is not "
-            "'conflict'. Symmetric bases (network_flow) have no direction of their own, so only the "
-            "process_tree links test it."),
+            "'conflict'. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test."),
     ),
     MetricSpec(
         key="causal_links_max_storyline_share",
@@ -1264,7 +1284,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "direction_accuracy", observed=True),
         control_key="causal_direction",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Only process_tree links carry a direction. KNOWN GAP (roadmap B3): the mirror / swap / shift_1h order controls are NOT run on the causal links and there is no mixed-path hop test yet, so direction accuracy has no order control behind it and the ADR-012 s.3 outcome row is not fully met.'),
+            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_precision",
@@ -1320,6 +1340,25 @@ METRICS: tuple[MetricSpec, ...] = (
         control_key="scope_negatives",
         blind_spot=(
             'Flag unset, flag set but no siem.sender, and a one-shipper-ip proxy with the flag unset must NEVER read observed. The proxy with the flag set WRONGLY (operator error) is recorded in the artifact, NOT graded: ws4 then labels keys observed although one proxy ip vouches for no host, and a forger behind the same proxy ip joins genuine events.'),
+    ),    MetricSpec(
+        key="causal_order_controls",
+        label="causal order controls mirror / swap / shift_1h (pooled, direction k/n and conflict links)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "order"),
+        control_key="order_controls",
+        blind_spot=("ADR-012 s.3 order controls (B3): the alert times are rewritten BEFORE ws8 (keys untouched) and the real ws8 re-run. mirror (t -> lo + hi - t) must keep every key link and collapse direction accuracy; swap (the two steps of one truth link exchange start times, a process_tree link where the storyline has one) must lower it and raise the conflict count; shift_1h (+1 h) must change nothing. Direction is correct matched links / matched links. Under swap a network_flow chain re-links its neighbours by time, so precision and recall also move there (the link, not only its direction, follows the clock in a symmetric group of 3+). Alert level, not raw-event level: ws4's windows are not re-run. Only process_tree links carry a key-carried direction: a network_flow link always runs earlier -> later, so mirror and swap flip it by construction and it is never conflict. On the 4 flow-only storylines mirror and swap therefore pass by construction (a ws8 that ignored time would still pass there); only the 5 storylines with process_tree links (40 links, order_testable_storylines) can fail them. shift_1h is a positive control; its demonstrated failure is a harness mutant (a frozen processing clock), not a product mutant."),
+    ),
+    MetricSpec(
+        key="causal_observed_order_controls",
+        label="causal order controls OBSERVED mirror / swap / shift_1h (pooled, direction k/n and conflict links)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "order", observed=True),
+        control_key="order_controls",
+        blind_spot=("OBSERVED scope: the same order controls on the observed-scope alerts. ADR-012 s.3 order controls (B3): the alert times are rewritten BEFORE ws8 (keys untouched) and the real ws8 re-run. mirror (t -> lo + hi - t) must keep every key link and collapse direction accuracy; swap (the two steps of one truth link exchange start times, a process_tree link where the storyline has one) must lower it and raise the conflict count; shift_1h (+1 h) must change nothing. Direction is correct matched links / matched links. Under swap a network_flow chain re-links its neighbours by time, so precision and recall also move there (the link, not only its direction, follows the clock in a symmetric group of 3+). Alert level, not raw-event level: ws4's windows are not re-run. Only process_tree links carry a key-carried direction: a network_flow link always runs earlier -> later, so mirror and swap flip it by construction and it is never conflict. On the 4 flow-only storylines mirror and swap therefore pass by construction (a ws8 that ignored time would still pass there); only the 5 storylines with process_tree links (40 links, order_testable_storylines) can fail them. shift_1h is a positive control; its demonstrated failure is a harness mutant (a frozen processing clock), not a product mutant."),
     ),
 )
 

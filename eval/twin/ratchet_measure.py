@@ -88,6 +88,15 @@ def _causal_atoms(root: str, pooled: dict, scenarios: dict) -> dict[str, Any]:
     out[f"{root}/controls/key_collide_ok"] = bool(controls.get("key_collide_ok"))
     if "key_forge_ok" in controls:  # observed scope only
         out[f"{root}/controls/key_forge_ok"] = bool(controls["key_forge_ok"])
+    # B3: the ADR-012 s.3 order controls on the causal links (both scopes)
+    order = pooled.get("order_controls") or {}
+    if order:
+        for name in ("mirror_ok", "swap_ok", "shift_1h_ok"):
+            out[f"{root}/controls/{name}"] = bool(controls.get(name))
+        for ctl in ("mirror", "swap", "shift_1h"):
+            out[f"{root}/order/{ctl}/direction_accuracy"] = ((order.get("direction_accuracy") or {}).get(ctl)
+                                                             or {}).get("value")
+            out[f"{root}/order/{ctl}/conflict"] = (order.get("conflict") or {}).get(ctl)
     out[f"{root}/scope_verified"] = bool((pooled.get("trust") or {}).get("scope_verified"))
     for name, v in sorted((scenarios or {}).items()):
         if v.get("status") != "graded":
