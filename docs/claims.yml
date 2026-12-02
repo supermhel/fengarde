@@ -274,8 +274,14 @@ claims:
     an event block fails naming that block; an edited head, a dropped block and a swapped order
     fail; an isolated interpreter (-I) imports nothing outside the standard library. CI job
     one-minute-path runs the installed fengarde-verify on a fresh export and on the sample.
+    Coverage is the chained blocks only (incident, alerts, events, graph: type, block_id, index,
+    prev_hash, content_hash, content) plus chain head, block count and package_id. NOT hashed, so an
+    edit still passes: top-level tenant_id, primary_alert_id, built_at_ms, provenance, extra
+    top-level keys, extra keys inside a block (found in review of PR #228; the test pins each as a
+    KNOWN LIMIT, to be flipped when roadmap S1 covers them; no services/ change in R3). Valid JSON
+    that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
-    or re-hash a whole file, produces a package that also passes. That stays the guard row
+    or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
     evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1). The sample's
     provenance lists 20 unresolved event ids for the port-scan alert (its ASA events are not in
     the package); the verifier checks the chain, not completeness.
