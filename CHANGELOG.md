@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/sizing.md` listed `assets*` as an index WS-3 writes without a policy. WS-3 never writes `assets` (WS-6 keeps the inventory in SQLite; the `assets` template is unused). The section now lists only the two real unbounded indices, with the reason, and names the new test. The 2026-11-06 SSOT row carries the same correction.
 
 
+### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
+
+- `docs/proposals/2026-12-reconstructed-process-links.md`: ADR-012 amendment (accepted with amendments 2026-12-02) for a separately labelled
+  `reconstructed` process-link tier (host + PID + start time, tracked over 4688/4689 and ETW process start/end) for
+  sources without a producer process GUID; never causal, graded against Sysmon `ProcessGuid` on the same hosts; links a child to its nearest alerted ancestor. No code changed.
+
 ### Changed (2026-12-02, roadmap S5: benchmark refreshed at 58 rules, docs + synced nightly rows)
 
 - `benchmark/README.md`: dated current snapshot on the 58-rule build, read from the existing lanes: nightly 2026-12-01 (Nightly Eval run 46738677661 on `cdddafd`, `rules loaded : 58`, Q13 subset: 3,346 records, macro-F1 0.875, `priv_grant` TP=3, `after_hours_admin` TP=4, `bruteforce_sourceless` TP=2, FP=FN=0, parser coverage 43.2%) and the full corpus 2026-12-02 (workflow_dispatch run 46898645052 on `362e4c2`: splunk 1,034 files / 263,261 records + EVTX 278 / 2,082, 0 mismatches, 0 dead letters, FP=FN=0 on all 6 graded rules, true positives identical to the 46-rule runs; blind recall 15 of 331 fetched techniques with a hit, up from 6). Still 6 of 58 rules graded on real data; 13 ungraded rules fire unlabelled; `password_spray` fixture-only. The 46-rule tables stay as earlier, not-comparable snapshots; parser count corrected to 21.
