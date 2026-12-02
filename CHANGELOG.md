@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
   twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
 
+### Changed (2026-12-02, roadmap S5: benchmark refreshed at 58 rules, docs + synced nightly rows)
+
+- `benchmark/README.md`: dated current snapshot on the 58-rule build, read from the existing lanes: nightly 2026-12-01 (Nightly Eval run 46738677661 on `cdddafd`, `rules loaded : 58`, Q13 subset: 3,346 records, macro-F1 0.875, `priv_grant` TP=3, `after_hours_admin` TP=4, `bruteforce_sourceless` TP=2, FP=FN=0, parser coverage 43.2%) and the full corpus 2026-12-02 (workflow_dispatch run 46898645052 on `362e4c2`: splunk 1,034 files / 263,261 records + EVTX 278 / 2,082, 0 mismatches, 0 dead letters, FP=FN=0 on all 6 graded rules, true positives identical to the 46-rule runs; blind recall 15 of 331 fetched techniques with a hit, up from 6). Still 6 of 58 rules graded on real data; 13 ungraded rules fire unlabelled; `password_spray` fixture-only. The 46-rule tables stay as earlier, not-comparable snapshots; parser count corrected to 21.
+- `eval/trend.jsonl`, `eval/twin/report.json`, `benchmark/results.json`, `eval/trend_viewer.html`: synced from Nightly Eval run 46738677661's `detection-accuracy-trend` artifact (the documented no-auto-commit convention).
+- Claim row `eval-detection`: note cites the dated numbers.
+
 ### Fixed (2026-12-02, README claim wording, roadmap D1, docs only)
 
 - `README.md`: the hero line no longer says "verified incident" (it says "an incident with a hash-chained evidence package"); the intro says "a typed graph" instead of "a causal graph" (ADR-012: "causal" only for key-linked links); the syslog row now says plaintext TCP syslog (RFC 6587, port 5515) ships and TLS (RFC 5425) is planned, and the ports table lists 5515/tcp.
