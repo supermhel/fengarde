@@ -786,7 +786,17 @@ claims:
   evidence:
     - path: eval/detection_accuracy/README.md
     - path: .github/workflows/full-corpus.yml
-  note: "Dataset-gated: third-party corpora are fetched, not vendored; not part of the per-PR gate."
+  note: >-
+    Dataset-gated: third-party corpora are fetched, not vendored; not part of
+    the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
+    nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the
+    full corpus 2026-12-02 (run 46898645052, splunk 263,261 + EVTX 2,082
+    supported records): 6 of 58 rules are graded on real data (5 with real
+    positives; password_spray negatives only), FP=0 and FN=0
+    on all 6, true positives identical to the 46-rule runs; password_spray is
+    graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
+    corpus's Security+Sysmon records. The other 52 rules have no oracle label
+    there (13 fire unlabelled), so this is not a whole-ruleset FP claim.
   exit: "A corpus run regresses."
 
 - id: eval-nis2-demo

@@ -159,9 +159,12 @@ class TestSelection(unittest.TestCase):
     def test_output_is_deterministic_modulo_generated_at(self):
         d1 = G.build_document(CORPUS_NEW, REAL_TWIN)
         d2 = G.build_document(CORPUS_NEW, REAL_TWIN)
-        json1 = json.dumps(d1, indent=2, sort_keys=True)
-        json2 = json.dumps(d2, indent=2, sort_keys=True)
+        # compare through the generator's own --check normaliser: generated_at is the one field that may differ
+        # (two renders can straddle a second boundary), every other field must be identical
+        json1 = G._strip_ts(json.dumps(d1, indent=2, sort_keys=True))
+        json2 = G._strip_ts(json.dumps(d2, indent=2, sort_keys=True))
         self.assertEqual(json1, json2)
+        self.assertIn("generated_at", d1)
 
 
 class TestCheckMode(unittest.TestCase):
