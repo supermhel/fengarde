@@ -1,0 +1,66 @@
+name: Install problem
+description: Something failed before FENGARDE ran (clone, venv, pip install, Docker, preflight, ports).
+title: "[install] "
+labels: ["install"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Sorry it did not install. Please include the exact command and its output; we cannot reproduce from
+        "it doesn't work". If you got further and it ran but behaved oddly, use **Run report** instead.
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did it fail?
+      options:
+        - "git clone"
+        - "python -m venv / activating the venv"
+        - "pip install -e ."
+        - "make preflight"
+        - "make demo / docker compose up"
+        - "A container starts but stays unhealthy"
+        - "Something else (say below)"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g. Debian 12, macOS 14, Windows 11 + WSL2"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "e.g. Python 3.11.9"
+    validations:
+      required: true
+  - type: dropdown
+    id: docker
+    attributes:
+      label: Docker
+      options:
+        - "No Docker used"
+        - "Docker Desktop"
+        - "Docker Engine + Compose v2"
+        - "Podman or another runtime"
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and full output
+      description: The command you ran and everything it printed. For Docker, also `docker version` and `make preflight`.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or release
+      placeholder: "git rev-parse --short HEAD"
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you already tried (optional)

@@ -1,0 +1,53 @@
+name: Demo feedback
+description: Feedback on fengarde-demo, the project page or the console demo (what it shows, what it claims, what confused you).
+title: "[demo] "
+labels: ["demo-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The demos run on **synthetic** input and the offline **stub** AI; the project page replays a recording.
+        Feedback that a demo says more than it shows is exactly what we want. Each public claim has a row in
+        [CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/CLAIMS.md); name the row if you know it.
+  - type: dropdown
+    id: demo
+    attributes:
+      label: Which demo?
+      options:
+        - "fengarde-demo (one-minute path)"
+        - "Project page (supermhel.github.io/fengarde)"
+        - "Console on the live stack (make demo)"
+        - "Recorded walkthrough or asciinema cast"
+        - "Something else (say below)"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of feedback
+      multiple: true
+      options:
+        - "A claim looks stronger than what the demo shows"
+        - "Something was unclear or hard to follow"
+        - "Something looked broken"
+        - "Wording or translation (German/English)"
+        - "It was useful, and here is why"
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback
+      description: What you saw, where (screen, line of output, page section), and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: claim
+    attributes:
+      label: Claim row in CLAIMS.md (optional)
+      placeholder: "e.g. try-one-minute, hero"
+  - type: input
+    id: env
+    attributes:
+      label: Browser or OS (optional)
+      placeholder: "e.g. Firefox 133 on Ubuntu, Python 3.12 on macOS"
