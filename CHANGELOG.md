@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-02, roadmap S11: evidence packages name every event, and say when one is missing)
+
+- **Root cause** of the demo package's 20 unresolved event ids for the port-scan alert: a distinct-count rule's
+  window stores the counted distinct VALUES (dst ports), and WS-4 cited those values as the alert's `event_ids`
+  (`"20"`, `"27"`, ...), so no event could be joined to the alert. The events were stored; the ids were wrong.
+  `services/ws4-detection/engine.py` now records each event's ingest id in a sibling count window
+  (`<window>#ev`) on both the batched (`hit_many`) and the unbatched path, and alerts cite those ids. An event
+  without an ingest id is not cited (nothing is fabricated). `test_design_a_event_ids.py` (which pinned the old
+  values) now asserts real ids; `test_window_pipeline.py` proves both paths cite the same events.
+- `services/ws3-indexer/evidence_package.py`: every package states `missing_events`
+  (`{count, event_ids, by_alert, uncited_by_cap}`): events the chained alerts reference that the package does not
+  hold (aged out by retention, never stored, or not found). `verify_evidence_package()` recomputes it from the
+  chained blocks, so an edited field fails. `fengarde-verify` prints INCOMPLETE with the missing ids;
+  `--require-complete` makes that exit 1. The console's evidence view shows "N events missing" or "Complete"
+  (DE/EN).
+- The committed sample package and the demo's generated fixtures are regenerated; the sample is now complete
+  (36 blocks, the 20 ASA events included).
+
 ### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
 
 - `tools/alert_labeller.py` `_PROFILE_RE` cut the user segment of `C:\Users\<name>\...` and `/home/<name>/...` at the first space, so "Ann Marie Smith" became a pseudonym plus "Marie Smith" left in the path (found while scrubbing the B7 lab slice). A spaced name is now taken whole when a path separator, a quote or the end of the line follows; a name followed by plain text ("C:\Users\bob ran x") is still cut at the first space and the text kept. The same cut also pseudonymised the "All Users" public profile into "user-<hash> Users"; public profile directories with spaces (`All Users`, `Default User`) now stay readable. The publish re-scan gate uses the same pattern, so it flags an unscrubbed spaced name. Known limit: a spaced name that ends mid-sentence with no delimiter is still cut at the first space.
