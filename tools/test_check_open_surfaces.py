@@ -153,25 +153,26 @@ def test_operator_binds() -> None:
 
 
 def test_docker_agrees() -> None:
+    """Same findings from `docker compose config` and the built-in renderer. The fake secrets go
+    in through the process environment (compose interpolates from it), so this test writes no
+    credential-shaped file; the --env-file path is covered by test_hardened_env."""
     if not shutil.which("docker"):
         print("  (docker CLI absent: docker compose config cross-check skipped)")
         return
-    with tempfile.TemporaryDirectory() as tmp:
-        env_file = Path(tmp) / "h.env"
-        env_file.write_text("".join(f"{k}={v}\n" for k, v in secrets_env().items()), encoding="utf-8")
-        clean = {k: v for k, v in os.environ.items() if k not in hardened_env.SECRETS
-                 and k not in ("FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND", "FENGARDE_PROFILE")}
-        for profile, ef in (("demo", None), ("hardened", env_file)):
-            try:
-                d = cos.render(profile, clean, observability=True, renderer="docker", env_file=ef)
-            except cos.RenderError as exc:
-                print(f"  (docker compose config unavailable: {str(exc)[:120]}; cross-check skipped)")
-                return
-            y = cos.render(profile, clean, observability=True, renderer="yaml", env_file=ef)
-            a = [(x.status, x.surface, x.detail) for x in cos.evaluate(d)]
-            b = [(x.status, x.surface, x.detail) for x in cos.evaluate(y)]
-            check(a == b, f"{profile}: docker and built-in renderers disagree: "
-                  f"{[(p, q) for p, q in zip(a, b) if p != q][:3]}")
+    clean = {k: v for k, v in os.environ.items() if k not in hardened_env.SECRETS
+             and k not in ("FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND", "FENGARDE_PROFILE")}
+    for profile, extra in (("demo", {}), ("hardened", secrets_env())):
+        env = {**clean, **extra}
+        try:
+            d = cos.render(profile, env, observability=True, renderer="docker")
+        except cos.RenderError as exc:
+            print(f"  (docker compose config unavailable: {str(exc)[:120]}; cross-check skipped)")
+            return
+        y = cos.render(profile, env, observability=True, renderer="yaml")
+        a = [(x.status, x.surface, x.detail) for x in cos.evaluate(d)]
+        b = [(x.status, x.surface, x.detail) for x in cos.evaluate(y)]
+        check(a == b, f"{profile}: docker and built-in renderers disagree: "
+              f"{[(p, q) for p, q in zip(a, b) if p != q][:3]}")
 
 
 def test_opensearch_entrypoint() -> None:
