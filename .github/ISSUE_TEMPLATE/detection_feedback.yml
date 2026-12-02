@@ -1,0 +1,66 @@
+name: Detection feedback
+description: A rule fired when it should not (false positive), did not fire when it should (false negative), or scored oddly.
+title: "[detection] "
+labels: ["detection"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rules live in `contracts/rules/*.yml`. To propose a new rule use **New detection rule** instead.
+        **Redact real IPs, user names, hosts and secrets** from any log line you paste; a shape-preserving
+        fake (203.0.113.x, user `alice`) is fine. A way to evade detection that you consider a vulnerability goes
+        to [SECURITY.md](https://github.com/supermhel/fengarde/blob/main/SECURITY.md).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem?
+      options:
+        - "False positive: fired on benign activity"
+        - "False negative: did not fire on activity it should catch"
+        - "Wrong severity, score or MITRE tag"
+        - "Wrong incident grouping or graph link"
+        - "Something else (say below)"
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule id(s)
+      placeholder: "e.g. common_bruteforce (file name without .yml)"
+  - type: input
+    id: source
+    attributes:
+      label: Log source / parser
+      placeholder: "e.g. linux_ssh, windows_eventlog, suricata_eve"
+    validations:
+      required: true
+  - type: dropdown
+    id: data
+    attributes:
+      label: What data was this?
+      options:
+        - "Real logs from my environment (redacted below)"
+        - "A lab or test environment"
+        - "Synthetic or hand-written lines"
+        - "The FENGARDE demo or twin data"
+    validations:
+      required: true
+  - type: textarea
+    id: lines
+    attributes:
+      label: Raw log line(s), redacted
+      description: The smallest set of raw lines that shows the problem.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What happened and what you expected
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or release
+      placeholder: "git rev-parse --short HEAD"

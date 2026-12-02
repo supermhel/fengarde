@@ -165,8 +165,6 @@
     "rp_s4_p": "The claim register, the counts on README and site against contracts/rules and the parser registry, and the site's generated pages.",
     "rp_s5_t": "The live stack",
     "rp_s5_p": "Docker, Redis Streams and OpenSearch. A real SSH brute force reaches the console.",
-    "rp_coming_h": "Being written",
-    "rp_coming_p": "An open pull request, not merged yet. Until it lands, the commands above and the files beside it are what exists.",
     "rp_exists_h": "Read now",
     "rp_e1": "CLAIMS.md, the rendered register",
     "rp_e2": "README, Try it",
@@ -250,10 +248,10 @@
     "lv_low": "low",
     "ru_parsers_h": "What feeds them",
     "ru_parsers_p": "{parsers} parsers turn raw logs into OCSF, one module per source:",
-    "rp_c2_html": "<b>TESTING.md</b> and issue forms: how to run FENGARDE on your own machine and report back. Open as <a href=\"{repo}/pull/229\">PR #229</a>.",
     "rp_sv_t": "Check an evidence package offline",
     "rp_sv_p": "fengarde-verify recomputes every block hash, every link and the chain head of an exported package, with no stack, network or service config, and names the block that fails. A pass shows the file is internally consistent, not that the stored data is unchanged: the package is rebuilt from the store on each request and is not signed.",
-    "rp_e0": "REPRODUCE.md, every outside check with what a pass shows and what it does not"
+    "rp_e0": "REPRODUCE.md, every outside check with what a pass shows and what it does not",
+    "rp_e5": "TESTING.md, run it on your own machine and tell us how it went"
   },
   "de": {
     "skip": "Zum Inhalt",
@@ -420,8 +418,6 @@
     "rp_s4_p": "Das Aussagenregister, die Zahlen in README und auf der Seite gegen contracts/rules und das Parser-Register, und die erzeugten Seiten.",
     "rp_s5_t": "Der Live-Stack",
     "rp_s5_p": "Docker, Redis Streams und OpenSearch. Ein echter SSH-Brute-Force erreicht die Konsole.",
-    "rp_coming_h": "In Arbeit",
-    "rp_coming_p": "Ein offener Pull-Request, noch nicht gemergt. Bis dahin gelten die Befehle oben und die Dateien daneben.",
     "rp_exists_h": "Jetzt lesen",
     "rp_e1": "CLAIMS.md, das gerenderte Register",
     "rp_e2": "README, Ausprobieren",
@@ -505,9 +501,9 @@
     "lv_low": "niedrig",
     "ru_parsers_h": "Was sie speist",
     "ru_parsers_p": "{parsers} Parser machen aus rohen Logs OCSF, ein Modul je Quelle:",
-    "rp_c2_html": "<b>TESTING.md</b> und Issue-Formulare: FENGARDE auf dem eigenen Rechner ausführen und Rückmeldung geben. Offen als <a href=\"{repo}/pull/229\">PR #229</a>.",
     "rp_sv_t": "Ein Beweispaket offline prüfen",
     "rp_sv_p": "fengarde-verify berechnet jeden Block-Hash, jede Verkettung und den Kettenkopf eines exportierten Pakets neu, ohne Stack, Netzwerk oder Dienstkonfiguration, und nennt den Block, der durchfällt. Ein Bestehen zeigt, dass die Datei in sich stimmig ist, nicht, dass die gespeicherten Daten unverändert sind: Das Paket wird bei jeder Anfrage aus dem Speicher neu gebaut und ist nicht signiert.",
-    "rp_e0": "REPRODUCE.md, jede Prüfung von außen, mit dem, was ein Bestehen zeigt und was nicht"
+    "rp_e0": "REPRODUCE.md, jede Prüfung von außen, mit dem, was ein Bestehen zeigt und was nicht",
+    "rp_e5": "TESTING.md, auf dem eigenen Rechner ausführen und Rückmeldung geben"
   }
 }

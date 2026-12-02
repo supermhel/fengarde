@@ -161,12 +161,16 @@ def link_to_missing_repo_file_fails():
 
 @case
 def coming_item_whose_file_exists_fails():
-    # e.g. TESTING.md merges (roadmap R4) while /reproduce still lists it as coming
+    # a page may list unmerged work as coming, naming its path; once the path exists the page must link it
     t = make_tree()
-    assert 'data-coming="TESTING.md"' in (t / "docs/reproduce/index.html").read_text(encoding="utf-8")
-    (t / "TESTING.md").write_text("# Testing\n", encoding="utf-8")
+    edit(t, "docs/reproduce/index.html", "</main>",
+         '<ul id="coming"><li data-coming="ZZ_PLANTED.md"><span data-i18n="coming">x</span></li></ul></main>')
+    assert run(t)[0] == 0  # regenerate the planted page; while the path is missing, the site is current
     code, out = run(t, "--check")
-    assert code == 1 and "TESTING.md now exists in the repository but the page still marks it as coming" in out, out
+    assert code == 0, out
+    (t / "ZZ_PLANTED.md").write_text("# planted\n", encoding="utf-8")
+    code, out = run(t, "--check")
+    assert code == 1 and "ZZ_PLANTED.md now exists in the repository but the page still marks it as coming" in out, out
 
 
 @case

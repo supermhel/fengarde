@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
 
+### Added (2026-12-02, roadmap R4: TESTING.md and issue forms, docs/templates only)
+
+- `TESTING.md`: the paths an outsider can run (one-minute `fengarde-demo`, `make e2e`, `make test`, full stack, project
+  page), what each shows and does not show, which issue template fits which result, what to redact, and that failed
+  runs are welcome and counted (owner decision: run reports, failures included, are the first adoption measure).
+- `.github/ISSUE_TEMPLATE/`: issue forms `run_report.yml` (OS, Python, Docker or not, which path, outcome, output),
+  `install_problem.yml`, `demo_feedback.yml`, `detection_feedback.yml`, `evaluation_finding.yml`, and `config.yml`
+  with a private security-advisory link. The five existing Markdown templates are unchanged.
+- `tools/test_issue_templates.py` (run_all_tests.sh tier fast): every form parses against the issue-form fields used,
+  ids and labels are unique, TESTING.md's local links resolve and it links every form, README links TESTING.md.
+- README "Try it" and CONTRIBUTING link TESTING.md.
+
 ### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
 
 - `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
