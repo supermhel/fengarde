@@ -115,6 +115,9 @@ make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
 
+Debian/Ubuntu: `sudo apt install python3-venv` before `python3 -m venv`. macOS: use a Python 3.11+ from Homebrew
+or python.org; the one from Apple's command-line tools can be older than the 3.11 that `pip install -e .` requires.
+
 **What you're seeing:** 10 failed logins from one IP within 60 seconds (SSH
 `Failed password` or Windows `EventID 4625` — both normalize to the same OCSF
 Authentication event) trip
