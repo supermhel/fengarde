@@ -285,6 +285,31 @@ def test_publish_gate():
         check(not (d / "dst_m").exists(), "partial publish happened")
 
 
+def test_scrub_profile_path_user_with_spaces():
+    """S8: a profile-path user name with spaces is scrubbed whole, not cut at the first
+    space (B7 found "Mel" replaced and "Dylan Djomou" left in the path)."""
+    doc = {"alert_id": "a1", "rule_id": "r1", "contributing_events": [{"message": (
+        "ran C:\\Users\\Ann Marie Smith\\AppData\\x.exe and /home/jo anna/.ssh/k "
+        "and C:/Users/Bob Lee/y.txt dir=\"C:\\Users\\Eve Ray\" end C:\\Users\\Zed Quinn")}]}
+    out = lab.Scrubber(b"k").scrub_doc(doc)
+    blob = json.dumps(out)
+    for needle in ("Ann", "Marie", "Smith", "anna", "jo ", "Bob", "Lee", "Eve", "Ray", "Zed", "Quinn"):
+        check(needle not in blob, f"spaced profile name leaked {needle!r}: {blob}")
+    msg = out["contributing_events"][0]["message"]
+    check("\\AppData\\" in msg and "/.ssh/k" in msg and "C:/Users/user-" in msg, f"path shape lost: {msg}")
+    check(lab.find_private(lab._stamp(out)) == [], f"rescan flags clean output: {lab.find_private(out)}")
+    again = lab.Scrubber(b"k").scrub_doc(doc)
+    check(again == out, "spaced-name scrub must stay deterministic")
+    # the rescan gate flags an unscrubbed spaced name
+    raw = {"message": "C:\\Users\\Ann Marie Smith\\x"}
+    check(any("profile-path" in h for h in lab.find_private(raw)), "gate must flag a spaced profile name")
+    # text after a space-free name is kept; public / variable segments stay readable
+    mixed = lab.Scrubber(b"k").scrub_doc({"message": "C:\\Users\\bob ran x; C:\\Users\\All Users\\y; C:\\Users\\Default User\\z; C:\\Users\\%USERNAME%\\q"})
+    m2 = mixed["message"]
+    check("bob" not in m2 and " ran x" in m2, f"text after a plain name must survive: {m2}")
+    check("All Users" in m2 and "Default User" in m2 and "%USERNAME%" in m2, f"public/variable segments must survive: {m2}")
+
+
 def test_scrub_mac_profile_path_sid():
     sid = "S-1-5-21-1111111111-2222222222-3333333333-1001"
     doc = {"alert_id": "a1", "rule_id": "r1", "contributing_events": [{
@@ -448,7 +473,7 @@ def main() -> int:
              test_pseudonyms_keyed_not_dictionary_reversible,
              test_ip_pseudonyms_consistent_and_collision_free,
              test_scrub_file_multiline_labels_and_note,
-             test_publish_gate, test_scrub_mac_profile_path_sid, test_output_paths_must_be_ignored,
+             test_publish_gate, test_scrub_mac_profile_path_sid, test_scrub_profile_path_user_with_spaces, test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
     try:
