@@ -15,14 +15,19 @@ claim can name where keys come from and why the rest has none:
                                  ADR-012 s.1 says a PID without a start time is not causal-grade (Security 4688,
                                  or a synthetic Sysmon record the twin builds without ProcessGuid)
       scope_missing              a key value is present but its scope (``siem.key_scope`` host / sensor qualifier)
-                                 is not, so ws4 fails closed and emits no key
+                                 is not, so ws4 emits no key (on the twin: the mcp_agent parser stamps no key scope,
+                                 the ADR-012 agent_session scope is not implemented). Checked before weak_value: a
+                                 value with no scope is scope_missing whatever its shape
       weak_value                 value and scope are present but the shared canonicaliser drops the value
                                  (``0``, ``0x0``, ``-``, a non-GUID process id, ...)
       no_producer_key_on_record  the record carries no producer key at all, while OTHER records of the same source
                                  in the same corpus do (e.g. a Sysmon record type without a GUID field)
-      source_emits_no_key        no record of this source anywhere in the corpus carries a producer key (syslog,
-                                 ASA, DNS, CloudTrail, OPC UA, ... and, in the twin, Windows Security / PowerShell /
-                                 System records: 4104, 7045, 1102, 4624, 4672, 4720/4726/4728/4732, 5136)
+      source_emits_no_key        CORPUS-relative: no record of this source in THIS corpus carried a key. That covers
+                                 sources with no producer id (syslog, ASA, DNS, CloudTrail, OPC UA, ...) AND twin
+                                 records authored without a field the parser would key (twin Windows 4624 / 4672 lack
+                                 TargetLogonId / SubjectLogonId, which the parser maps to a logon key when present).
+                                 A parser regression that dropped e.g. ProcessGuid from every record of a source would
+                                 also land here; the per-source keyed ratchet atom still goes red on it
       key_not_on_alert           ws4's candidates hash to a key, yet the alert carries none: a defect in the alert
                                  path, never expected; counted so it cannot hide
 
