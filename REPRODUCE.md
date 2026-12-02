@@ -52,16 +52,16 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 - **A pass shows** the file you downloaded is byte for byte what this repository's release workflow built and
   signed for that tag.
 - **It does not show** that the code is correct or free of vulnerabilities.
-- **Who checked it:** CI, once so far. v0.12.0 was verified on 2026-12-02 by
-  [run 46931667327](https://github.com/supermhel/fengarde/actions/runs/46931667327), a pull-request run of the
+- **Who checked it:** CI. v0.12.0 was verified on 2026-12-02 by
+  [run 46941517887](https://github.com/supermhel/fengarde/actions/runs/46941517887), a pull-request run of the
   [Verify release workflow](https://github.com/supermhel/fengarde/actions/workflows/verify-release.yml)
-  (`.github/workflows/verify-release.yml`; cosign v3.1.4): tarball bundle and SLSA provenance `Verified OK`, all 10
-  service images verified, each digest found in the provenance. That run used the first version of the workflow,
-  whose identity accepted any version tag and whose provenance check did not pin this repository. The pins shown
-  above, the `configSource` comparison and the negative controls (another repository or another tag is rejected)
-  were added afterwards and have not run in CI yet. The workflow is set to run after every release pushed as a tag,
-  from the next tag on (the trigger is new), and on demand. GitHub keeps run logs for 90 days. v0.11.0 to v0.11.2 do
-  not verify as written (scope note in SECURITY.md).
+  (`.github/workflows/verify-release.yml`; cosign v3.1.4), with the commands above pinned to v0.12.0: tarball
+  bundle and SLSA provenance `Verified OK`; the provenance's `configSource` names this repository at
+  `refs/tags/v0.12.0` and `.github/workflows/release.yml`; all 10 service images verified, each digest found in the
+  provenance; and four negative controls (the provenance or the tarball checked against another repository or
+  another tag) rejected with cosign's identity-mismatch error. The workflow is set to run after every release pushed
+  as a tag, from the next tag on (the trigger is new), and on demand. GitHub keeps run logs for 90 days. v0.11.0 to
+  v0.11.2 do not verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path
 

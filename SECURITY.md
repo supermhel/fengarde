@@ -560,7 +560,7 @@ every service image (the list is every `services/*/Dockerfile` in the verified t
 image digest is a subject of the provenance. Negative controls follow: the same files checked against another
 repository or another tag must be rejected. Any mismatch fails the run; the run summary lists what was verified.
 The post-release trigger takes effect from the first tag pushed after the workflow merged; until then the record
-is the pull-request run cited in REPRODUCE.md.
+is the pull-request run cited in REPRODUCE.md (v0.12.0, 2026-12-02, negative controls included).
 
 ---
 
