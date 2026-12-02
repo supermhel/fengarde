@@ -43,6 +43,9 @@ $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== R4: issue forms + TESTING.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + TESTING.md =="
+$PY tools/test_issue_templates.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== A6: anti-dormancy check (rules must be satisfiable by a real parser) =="; LAST_HEADER="== A6: anti-dormancy check (rules must be satisfiable by a real parser) =="
 $PY tools/check_rule_producers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -563,6 +566,12 @@ echo
 echo "== R2 one-minute path (raw -> incident -> verified evidence -> NIS2 DE+EN; every stage required) =="; LAST_HEADER="== R2 one-minute path =="
 $PY tools/fengarde_demo.py > /dev/null || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_fengarde_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== R3 offline evidence verifier (sample passes, one-byte tamper fails naming the block, stdlib only) =="; LAST_HEADER="== R3 offline evidence verifier =="
+$PY tools/test_verify_evidence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== R5: REPRODUCE.md stays runnable (links, anchors, scripts, make targets, claim rows) =="; LAST_HEADER="== R5: REPRODUCE.md =="
+$PY tools/test_reproduce_doc.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

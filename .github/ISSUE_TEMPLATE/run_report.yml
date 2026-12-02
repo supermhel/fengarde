@@ -1,0 +1,93 @@
+name: Run report (failed runs welcome)
+description: You ran FENGARDE. Tell us what happened, whether it worked or not.
+title: "[run] "
+labels: ["run-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for running FENGARDE. **A failed run is as useful as a working one**: it is the only way we learn
+        where the documented path breaks on a machine that is not ours. Run reports, failed ones included, are
+        what the project counts as its first measure of outside use. See [TESTING.md](https://github.com/supermhel/fengarde/blob/main/TESTING.md).
+
+        Do not paste secrets, real customer logs or real IPs/user names. A security vulnerability goes to
+        [SECURITY.md](https://github.com/supermhel/fengarde/blob/main/SECURITY.md), never here.
+  - type: dropdown
+    id: path
+    attributes:
+      label: Which path did you run?
+      options:
+        - "One-minute path: pip install -e . then fengarde-demo (no Docker)"
+        - "fengarde-verify FILE (offline evidence package check)"
+        - "make e2e (no Docker)"
+        - "make test / run_all_tests.sh (no Docker)"
+        - "Full stack: make preflight + make demo (Docker)"
+        - "Project page in a browser"
+        - "Something else (say below)"
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Outcome
+      options:
+        - "Worked as the README says"
+        - "Worked, but something was off or unclear"
+        - "Failed"
+        - "Gave up before the end"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g. Ubuntu 24.04, macOS 15 (Apple silicon), Windows 11 + WSL2, Windows 11 native"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: Output of `python3 --version` (or `python --version` on Windows).
+      placeholder: "e.g. Python 3.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: docker
+    attributes:
+      label: Docker
+      options:
+        - "No Docker used"
+        - "Docker Desktop"
+        - "Docker Engine + Compose v2"
+        - "Podman or another runtime"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or release
+      description: Output of `git rev-parse --short HEAD`, or the release tag.
+      placeholder: "e.g. c73bc968 or v0.12.0"
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you ran, in order, and what you saw. "It failed at step 2 with the error below" is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The last lines of the output, or the error. Remove anything private.
+      render: shell
+  - type: input
+    id: time
+    attributes:
+      label: Time taken (optional)
+      placeholder: "e.g. 4 s for fengarde-demo, 20 min to get the stack up"
+  - type: textarea
+    id: unclear
+    attributes:
+      label: What was unclear or surprising? (optional)

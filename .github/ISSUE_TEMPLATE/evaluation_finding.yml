@@ -1,0 +1,64 @@
+name: Evaluation finding
+description: You checked a published number, claim, scorecard row or reproduction step, and it did not hold (or it did).
+title: "[eval] "
+labels: ["evaluation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For results you produced by checking FENGARDE's own claims: the claim register
+        ([CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/CLAIMS.md)), the scorecard
+        (`eval/SCORECARD.md`), the causal-link gate, the evidence verifier, or a step in REPRODUCE.md.
+        A confirmation is a finding too. Please say exactly what you ran, so someone else can rerun it.
+  - type: input
+    id: claim
+    attributes:
+      label: What did you check?
+      description: A CLAIMS.md row id, a scorecard line, a README sentence, or a file and line.
+      placeholder: "e.g. row cap-evidence-package, eval/SCORECARD.md 'direction accuracy'"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - "Does not hold as worded"
+        - "Holds, but the wording overstates it"
+        - "Holds as worded (confirmation)"
+        - "Could not rerun it (the steps or files are missing)"
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: What you ran
+      description: Commands, commit, seed, data. Enough for someone else to get the same result.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What you observed versus what is claimed
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or release
+      placeholder: "git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: dropdown
+    id: public
+    attributes:
+      label: Are you publishing this result elsewhere?
+      description: A result only its author has run is labelled `author-verified` until someone else reruns it.
+      options:
+        - "No, only here"
+        - "Yes, link below"
+  - type: input
+    id: link
+    attributes:
+      label: Link to your write-up (optional)
