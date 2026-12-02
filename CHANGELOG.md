@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-02, README claim wording, roadmap D1, docs only)
+
+- `README.md`: the hero line no longer says "verified incident" (it says "an incident with a hash-chained evidence package"); the intro says "a typed graph" instead of "a causal graph" (ADR-012: "causal" only for key-linked links); the syslog row now says plaintext TCP syslog (RFC 6587, port 5515) ships and TLS (RFC 5425) is planned, and the ports table lists 5515/tcp.
+- `docs/claims.yml` / `CLAIMS.md`: `hero`, `intro-pipeline` and `notdone-syslog` move to PASS with the new wording; `why-evidence`, `cap-causal-graph` and `causal-key-linked` stay INSUFFICIENT with exit conditions updated for B3 (#221): what remains is a real capture graded through the gate (RD1/RD2). `perf-zero-infra` stays INSUFFICIENT: a re-measure on a contended host was discarded and is pending on an idle one.
+- Not changed: `docs/index.html` and the console Sources text still say "verified incident" / UDP only.
+
 ### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
 
 - `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
