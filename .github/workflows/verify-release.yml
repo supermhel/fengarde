@@ -1,0 +1,172 @@
+# Verify a published release  (cosign signatures + SLSA provenance, as a consumer would)
+#
+# Runs the verification commands from SECURITY.md, "Verifying release artifacts", against what the release
+# actually published: the source tarball and its bundle, the SLSA provenance file, and every service image on
+# GHCR. It fails on any mismatch. REPRODUCE.md cites this workflow's runs as the record of who checked a release.
+#
+# When: after every Release run that a tag push started (workflow_run, so the assets and the provenance are
+# already uploaded), by hand for any tag (workflow_dispatch; empty input = the latest release), and on a PR that
+# edits this file (against the latest release). A Release
+# re-run by workflow_dispatch is skipped on purpose: it signs as refs/heads/main, which SECURITY.md says does not
+# verify as written, and that is exactly what a manual run of this workflow would then report.
+#
+# Nothing here signs, pushes or checks out code: it downloads public release files and reads the registry.
+# The image list is not typed in: it is every services/*/Dockerfile inside the verified tarball, so a service
+# added to release.yml cannot be skipped here, and an image missing from the provenance fails the run.
+#
+# All `uses:` are pinned to 40-char commit SHAs (tools/verify_action_pins.py checks them on every PR); the
+# cosign-installer pin matches release.yml.
+
+name: Verify release (cosign + SLSA)
+
+on:
+  workflow_run:
+    workflows: ["Release (cosign signing + SLSA provenance)"]
+    types: [completed]
+  # A PR that edits this file runs it against the latest release, so a broken edit shows up before it merges
+  # (the gap tools/verify_action_pins.py describes for workflows that never run on pull requests).
+  pull_request:
+    paths: [".github/workflows/verify-release.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify, e.g. v0.12.0 (empty = latest release; v0.11.2 and older do not verify as written)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # workflow_run: only a successful Release started by a tag push (see the header).
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # download the release assets
+      packages: read    # read image manifests and signatures on GHCR
+    env:
+      IMAGE_IDENTITY: '^https://github.com/supermhel/fengarde/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+      SLSA_IDENTITY: '^https://github.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_generic_slsa3\.yml@refs/tags/v2\.1\.0$'
+      OIDC_ISSUER: 'https://token.actions.githubusercontent.com'
+    steps:
+      - name: Resolve and validate the tag
+        id: tag
+        env:
+          # Passed via env, never interpolated into the script: a tag name is untrusted text.
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
+            TAG="$RUN_TAG"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          fi
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "refusing to verify: '$TAG' is not a version tag like v1.2.3" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Verifying release $TAG"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+
+      - name: Log in to GHCR (read only)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Download the release files
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern "fengarde-$TAG.tar.gz" \
+            --pattern "fengarde-$TAG.tar.gz.bundle" \
+            --pattern "fengarde-$TAG.tar.gz.intoto.jsonl"
+          for f in "fengarde-$TAG.tar.gz" "fengarde-$TAG.tar.gz.bundle" "fengarde-$TAG.tar.gz.intoto.jsonl"; do
+            [ -s "dist/$f" ] || { echo "release $TAG has no $f" >&2; exit 1; }
+          done
+          ls -l dist
+
+      - name: Verify the source tarball signature (SECURITY.md step 2)
+        working-directory: dist
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cosign version
+          cosign verify-blob \
+            --bundle "fengarde-$TAG.tar.gz.bundle" \
+            --certificate-identity-regexp "$IMAGE_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            "fengarde-$TAG.tar.gz"
+
+      - name: Verify the SLSA provenance against the tarball (SECURITY.md step 3)
+        working-directory: dist
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cosign verify-blob-attestation \
+            --certificate-identity-regexp "$SLSA_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --bundle "fengarde-$TAG.tar.gz.intoto.jsonl" \
+            --type slsaprovenance \
+            "fengarde-$TAG.tar.gz"
+
+      - name: Verify every service image and match it to the provenance (SECURITY.md steps 1 and 3)
+        working-directory: dist
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # Subjects of the (now verified) provenance: "<sha256hex>  <name>" per line.
+          jq -r .dsseEnvelope.payload "fengarde-$TAG.tar.gz.intoto.jsonl" | base64 -d \
+            | jq -r '.subject[] | "\(.digest.sha256)  \(.name)"' > subjects.txt
+          echo "provenance subjects:"; cat subjects.txt
+          # The services this release must carry: every services/<name>/Dockerfile in the verified tarball.
+          services=$(tar -tzf "fengarde-$TAG.tar.gz" | sed -nE 's#^services/([^/]+)/Dockerfile$#\1#p' | sort)
+          [ -n "$services" ] || { echo "no services/*/Dockerfile in the tarball" >&2; exit 1; }
+          {
+            echo "### Release $TAG verified"
+            echo
+            echo "cosign: \`$(cosign version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]]*//p')\`"
+            echo
+            echo "| Artifact | Digest | Signature | In provenance |"
+            echo "|---|---|---|---|"
+            echo "| \`fengarde-$TAG.tar.gz\` | \`sha256:$(sha256sum "fengarde-$TAG.tar.gz" | cut -d' ' -f1)\` | verified | verified |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0
+          for svc in $services; do
+            img="ghcr.io/$OWNER/fengarde-$svc"
+            if ! out=$(cosign verify "$img:$TAG" \
+                  --certificate-identity-regexp "$IMAGE_IDENTITY" \
+                  --certificate-oidc-issuer "$OIDC_ISSUER" --output json 2>/dev/null); then
+              echo "::error::$img:$TAG: signature does not verify"
+              fail=1; continue
+            fi
+            digest=$(printf '%s' "$out" | jq -r '.[0].critical.image."docker-manifest-digest"')
+            hex=${digest#sha256:}
+            if grep -qxF "$hex  $img@$digest" subjects.txt; then
+              echo "OK  $img:$TAG  $digest"
+              echo "| \`$img:$TAG\` | \`$digest\` | verified | verified |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$img:$TAG is signed, but its digest $digest is not a subject of the provenance"
+              fail=1
+            fi
+          done
+          exit "$fail"

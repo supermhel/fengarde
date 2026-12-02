@@ -47,8 +47,11 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 - **A pass shows** the file you downloaded is byte for byte what this repository's release workflow built and
   signed for that tag.
 - **It does not show** that the code is correct or free of vulnerabilities.
-- **Who checked it:** SECURITY.md records a check of v0.11.3 (2026-10-22, cosign v3.0.2). v0.12.0 was not
-  re-verified for this page. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
+- **Who checked it:** CI. The [Verify release workflow](https://github.com/supermhel/fengarde/actions/workflows/verify-release.yml)
+  (`.github/workflows/verify-release.yml`) runs these commands, plus `cosign verify` on every service image and a
+  match of each image digest against the provenance subjects, after every tag release and on demand. It fails on any
+  mismatch, and its run summary lists each artifact and digest it verified. v0.11.0 to v0.11.2 do not verify as
+  written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path
 

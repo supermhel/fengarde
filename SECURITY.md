@@ -541,6 +541,12 @@ review, the CI gate, and the threat boundary documented above. See
 `.github/workflows/release.yml` for how the signing is wired, and
 `tools/verify_action_pins.py` for how every action it runs stays SHA-pinned.
 
+**Checked in CI.** `.github/workflows/verify-release.yml` runs steps 1 to 3 above against every release after its
+Release run finishes (tag pushes only), and on demand for any tag (`workflow_dispatch`). It downloads the tarball,
+its bundle and the provenance file, verifies both, verifies the signature of every service image (the list is
+every `services/*/Dockerfile` in the verified tarball), and checks that each image digest is a subject of the
+provenance. Any mismatch fails the run; the run summary lists what was verified.
+
 ---
 
 ## Dashboard session gate (WP-6.1, replaces gap-hunt R4-52)
