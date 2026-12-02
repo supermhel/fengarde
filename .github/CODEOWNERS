@@ -1,3 +1,21 @@
+# Code owners (roadmap R6). GitHub uses the LAST matching rule, so the catch-all comes first.
+# Owners here are requested for review automatically. Branch protection does not require a
+# code-owner review today (single maintainer: see GOVERNANCE.md, merge policy); a reviewer who
+# reaches ladder step 3 is added for their areas. Every owner must be listed in MAINTAINERS.md
+# (tools/test_governance.py).
+*                                   @supermhel
+
+# Security-relevant: the detection engine executes rule files; auth, sessions, evidence, CI, release.
+/contracts/rules/                   @supermhel
+/services/ws4-detection/            @supermhel
+/services/shared/sessions.py        @supermhel
+/services/ws3-indexer/evidence_package.py @supermhel
+/.github/workflows/                 @supermhel
+/SECURITY.md                        @supermhel
+/GOVERNANCE.md                      @supermhel
+/MAINTAINERS.md                     @supermhel
+/.github/CODEOWNERS                 @supermhel
+
 # Phase 6 ratchet changes affect the published evaluation claim.
 /eval/twin/baseline_scenarios.json @supermhel
 /eval/twin/ratchet_waivers.json @supermhel

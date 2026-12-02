@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
+
+- `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
+  with written criteria per step; owner decision: the ladder is the only route, no paid or swapped review. Single-
+  maintainer merge policy stated plainly: branch protection requires one approving review, nobody else qualifies yet,
+  so merges use an admin bypass of that review, each with the owner's recorded OK for that PR; required CI still has
+  to pass; an independent (today usually AI) review is recorded but is not the qualified second reviewer; the bypass
+  ends for routine merges when one person reaches the reviewer step. `author-verified` label convention for results
+  only their author has run, and how it becomes "reproduced by @name".
+- `MAINTAINERS.md` (one maintainer, no reviewers yet). `.github/CODEOWNERS` gains a catch-all and the security-relevant
+  paths (rules, ws4, sessions, evidence package, workflows, SECURITY/GOVERNANCE/MAINTAINERS); the eval ratchet entries
+  are unchanged.
+- `tools/test_governance.py` (run_all_tests.sh tier fast): CODEOWNERS owners are in MAINTAINERS.md, its paths exist,
+  the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
+- CONTRIBUTING: governance section.
+
 ### Changed (2026-12-01, roadmap S10: NIS2 incident draft timeline wording)
 
 - `services/ws3-indexer/nis2_template.py`: the incident draft's "Causal timeline" / "Kausaler Ablauf" is now
