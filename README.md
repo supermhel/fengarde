@@ -271,7 +271,9 @@ Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table bel
 **[CLAIMS.md](CLAIMS.md)** with its status, evidence and exit condition (generated from
 [`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
 without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
-not enforced row by row.
+not enforced row by row. To rerun the checks yourself (release signatures, the one-minute path, the
+register, the scorecard, the causal-link gate, the evidence verifier) and read the limits, see
+**[REPRODUCE.md](REPRODUCE.md)**.
 
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
