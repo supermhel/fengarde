@@ -192,6 +192,13 @@ for (const role of ["admin", "analyst", "readonly"]) {
   ok("admin: rule restored (no 'switch on' left)", (await page.locator("table.data tbody tr button.btn", { hasText: "switch on" }).count()) === 0);
   // Sources: the first-event check must recognise a real syslog line even though WS-2 routes it to linux_ssh
   await page.goto(`${BASE}/#/sources`); await sleep(1200);
+  // C1: syslog transport wording (plain TCP 5515 ships, TLS is planned), EN and DE; the old text said "UDP only" / "nur UDP"
+  const srcEn = await page.textContent("main");
+  ok("admin: Sources names TCP 5515 syslog and TLS as planned (EN)", srcEn.includes("TCP 5515") && srcEn.includes("RFC 5425") && !srcEn.includes("UDP only"));
+  await page.click('.top .seg button:has-text("DE")'); await sleep(300);
+  const srcDe = await page.textContent("main");
+  ok("admin: Sources names TCP 5515 syslog and TLS as planned (DE)", srcDe.includes("TCP 5515") && srcDe.includes("RFC 5425") && !srcDe.includes("nur UDP"));
+  await page.click('.top .seg button:has-text("EN")'); await sleep(300);
   await page.locator("button", { hasText: /rsyslog/i }).first().click();
   const sender = `198.51.100.${(stamp % 200) + 20}`;
   await page.locator("input.ctl.mono").last().fill(sender); await sleep(1500);
