@@ -10,12 +10,36 @@ limitations in [`methodology.md`](methodology.md).
 > hand-labeled corpora*, not a field-trial detection rate. The benchmark's
 > credibility is exactly this boundary being stated, not blurred.
 >
-> **Scope:** the real-corpus numbers below grade **6 of the 46 rules** (the rule count at the 2026-10-22 snapshot; the repo has 58 rule files today, see `rule-evidence.md` for current per-rule evidence). What evidence exists for each rule, what is not
-> measured anywhere, and the plan to close the gap: [`rule-evidence.md`](rule-evidence.md).
+> **Scope:** the real-corpus numbers below grade **6 of the 58 rules** (nightly 2026-12-01 and full-corpus run
+> 2026-12-02, both on the 58-rule build). The other 52 have no oracle label in these corpora: 13 of them fire on
+> corpus files with no label (neither TP nor FP, listed below), the rest never fire there. What evidence exists for
+> each rule, what is not measured anywhere, and the plan to close the gap: [`rule-evidence.md`](rule-evidence.md).
 
 > **Throughput and saturation** (zero-infra per-stage rates, live-stack ramp/soak, bottleneck): see [`loadtest.md`](loadtest.md). The detection numbers below are a separate lane.
 
-## Current snapshot (corpus run **2026-10-22**, nightly CI run 39747085824 on `25f22ba` — the first nightly after the 46-rule build of PR #112 (the CI log reports `rules loaded : 46`); pinned corpora EVTX `4ceed2f` / splunk `800ef65`, the pre-registered Q13 LFS subset; twin run **2026-10-22T08:24Z**, same run)
+## Current snapshot (nightly corpus run **2026-12-01**, Nightly Eval run 46738677661 on `cdddafd` — the CI log reports `rules loaded : 58`; pinned corpora EVTX `4ceed2f` / splunk `800ef65`, the pre-registered Q13 LFS subset, now 59 files; twin run **2026-12-01T20:36Z**, same run)
+
+| Metric | Value | Meaning (see methodology.md) |
+|---|---|---|
+| Rules loaded / graded on real data | **58 / 6** | the corpus oracle labels only `bruteforce`, `password_spray`, `lateral_movement`, `priv_grant`, `after_hours_admin`, `bruteforce_sourceless` |
+| Detection macro-F1 | **0.875** | unweighted mean per-rule F1, engine-vs-labels, 10-event canary (4 scored rules); unchanged since the 36-rule build |
+| Corpus records replayed | **3,346** | EVTX-ATTACK-SAMPLES 2,082 (278 files) + splunk/attack_data 1,264 (59 raw-XML files, the Q13 subset); 0 parser dead-letters, 0 oracle mismatches. **Not comparable to the full-corpus runs** (263,261 splunk records, below) |
+| Per-rule confusion (corpus files) | `priv_grant` TP=3 (EVTX 1 + splunk 2), `after_hours_admin` TP=4 (EVTX), `bruteforce_sourceless` TP=2 (splunk); **FP=0, FN=0 everywhere** | TP/FP/FN/TN per rule, counted in corpus FILES (not events); synthetic fixtures excluded |
+| Untested in this nightly | `bruteforce`, `password_spray`, `lateral_movement` | zero expected-positive files in the 59-file subset or the EVTX corpus. `bruteforce` and `lateral_movement` ARE graded in the full-corpus run (TP=3 each, 2026-12-02, below); `password_spray` is graded only by a committed synthetic fixture (TP=1) |
+| Parser coverage | **43.2%** | % of Security+Sysmon records in the EVTX corpus a parser can normalize (corpus-shape-limited; Security-only 10.9%) |
+| Twin TPR / FPR | **1.0 / 0.0** | deterministic PLC-sim replay, seed 7 |
+| Twin time to detect | **60 s** | chain start → first expected detection, seed-derived timestamps of one scenario |
+| Twin MTTI | 360 s | **modeled**: 12 measured investigation steps × a documented 30 s/step constant |
+| Chain fidelity | **0.6** | share of the oracle's allowed causal pairs joined in the incident graph |
+| Evidence completeness | 0.9375 | share of expected evidence fields present |
+| False-correlation rate | **1.0 (worst possible)** | share of oracle-*forbidden* causal pairs the graph joined anyway — 2 of 2; lower is better |
+| Alert-reduction ratio | 0.7143 | 1 − incidents/raw alerts (7 alerts → 2 incidents) |
+
+The graded results of the six rules are the same as on the 46-rule build: the twelve rules added since (Sysmon EID 1
+process rules, flow rules, AD and OT rules) change none of them. The 2026-12-01 corpus and twin rows are synced into
+`eval/trend.jsonl` from that run's `detection-accuracy-trend` artifact, and `results.json` is regenerated from them.
+
+## Earlier snapshot: nightly, 46 rules (corpus run **2026-10-22**, nightly CI run 39747085824 on `25f22ba` — the first nightly after the 46-rule build of PR #112 (the CI log reports `rules loaded : 46`); pinned corpora EVTX `4ceed2f` / splunk `800ef65`, the pre-registered Q13 LFS subset; twin run **2026-10-22T08:24Z**, same run)
 
 | Metric | Value | Meaning (see methodology.md) |
 |---|---|---|
@@ -40,7 +64,7 @@ pairs, 12 investigation steps and 7 alerts → 2 incidents from the committed
 
 ## Earlier snapshot: full corpus, 36 rules (2026-10-14)
 
-The table above is the latest nightly (46 rules, 57-file splunk subset, because the nightly pulls only the pre-registered Q13
+The 2026-10-22 table above is a nightly (46 rules, 57-file splunk subset, because the nightly pulls only the pre-registered Q13
 LFS subset; a full clone is over 9 GB), so it is **not comparable** with the table below, the last CI run on the **full**
 splunk corpus before the ten recall rules of PR #112. The full corpus has since been re-measured on 46 rules (next section).
 
@@ -76,8 +100,8 @@ Reading it:
 - On the identical corpus (middle column) the ten rules added since 2026-10-14 change **none** of the six graded results.
 - The 21-file difference between the middle and right columns is the splunk pin (`800ef65` vs `eac2f8f`): checking the same
   container out at `eac2f8f` reproduces the snapshot's 1,055 files and 263,322 records exactly.
-- Both lanes grade only the six oracle-backed rules. The other 40 rules fire on Sysmon files with no oracle label (neither TP
-  nor FP), so "FP = 0" holds for the six graded rules only, never for all 46.
+- Both lanes grade only the six oracle-backed rules. The other 40 rules (of 46 then) fire on Sysmon files with no oracle label
+  (neither TP nor FP), so "FP = 0" holds for the six graded rules only, never for all 46 (or, today, all 58).
 - Commands: `fetch_corpora.py --corpus evtx-attack-samples --corpus splunk-attack-data --no-lfs`, then
   `git lfs pull --include="datasets/attack_techniques/**/*.log"` in the splunk checkout, then `evtx_eval.py` and `splunk_eval.py`
   (EVTX pin `4ceed2f`; about 17 min LFS pull, 7 min EVTX lane, 10 to 16 min splunk lane in the container).
@@ -122,6 +146,31 @@ labelled units (177 scoreable) and found a hit for 6 of 331 fetched techniques (
 figure, not a recall rate. As everywhere in this file: only the 6 graded rules are graded on real data; the other 40 fire on the
 same files unlabelled. A first attempt (run 41859200473) failed in the workflow's own pointer check, not in the lanes; fixed in #145.
 
+**Run on the 58-rule build (measured 2026-12-02, GitHub Actions run 46898645052 on `362e4c2`, workflow_dispatch).** Same
+pins (splunk `800ef65`, every `datasets/attack_techniques/**/*.log` LFS object materialized: 1,881 `.log` files, 0
+un-fetched pointers; EVTX `4ceed2f`; EVTX-to-MITRE `4748560`). Splunk lane: 1,034 raw-XML files, 263,261 supported records
+(3,751 Security, 259,510 Sysmon), 0 oracle mismatches, 0 dead letters. EVTX lane: 278 files, 2,082 supported records, 0
+mismatches, 0 dead letters, parser coverage 43.2%. **0 false positives and 0 false negatives on all 6 graded rules in both
+lanes**, true positives identical to the 46-rule runs: splunk `bruteforce` 3, `lateral_movement` 3, `priv_grant` 4,
+`after_hours_admin` 8, `bruteforce_sourceless` 8; EVTX `priv_grant` 1, `after_hours_admin` 4. `password_spray`: untested
+(TP=FP=FN=0; fixture only).
+
+| | 46 rules, run 41860733387 (2026-11-04) | 58 rules, run 46898645052 (2026-12-02) |
+|---|---|---|
+| Graded rules / FP / FN | 6 / 0 / 0 | 6 / 0 / 0 |
+| Splunk files / supported records | 1,034 / 263,261 | 1,034 / 263,261 |
+| Blind recall: fetched units / scoreable | 1,387 of 1,509 / 177 | 1,387 of 1,509 / 196 |
+| Blind recall: techniques with a hit, of 331 fetched | 6 | **15** (51 exact, 10 family hits; 135 misses) |
+| Blind recall: techniques with a rule | 58 techniques have a rule | 62 techniques have a rule (46 rules declare an enterprise ATT&CK technique and are indexed) |
+
+Ungraded rules that fire on corpus files with no oracle label (file-level fires, neither TP nor FP; 13 rules, 150 fires):
+`win_powershell_encoded_command` 69, `common_beaconing` 29, `win_scheduled_task_created` 14, `win_service_created_cmdline`
+13, `win_office_spawns_shell` 11, `win_local_account_created` 7, `win_shadow_copy_deleted` 5, `win_lsass_dump_cmdline` 3,
+`win_certutil_download` 2, `common_password_spray_by_source` 2, `common_lateral_movement_by_source` 2,
+`win_event_log_cleared_cmdline` 2, `common_bruteforce_by_account` 2. Blind recall is a FETCH and hit count, not a recall
+rate: 794 units have no parser, 383 no rule. As before, this lane does not append to `eval/trend.jsonl`; its numbers are
+read from the run log (the `full-corpus-eval-results` artifact holds the lane JSONs).
+
 **Reproduction.** GitHub Actions → **Full-Corpus Eval (manual, WP-4.3)** → *Run workflow*. Locally,
 the identical corpus + lanes are the documented 2026-10-23 container procedure in the section
 above: `fetch_corpora.py --corpus evtx-attack-samples --corpus splunk-attack-data --no-lfs`, then
@@ -133,7 +182,7 @@ three lane scripts. A Windows host with antivirus is not supported (Defender qua
 
 - **Parser coverage (43.2% in this snapshot) is real and disclosed.** It
   measures this corpus — Security/Sysmon-centric — not FENGARDE's reach; most
-  of the 19 shipped parsers cover IT/OT sources these corpora never contain.
+  of the 21 shipped parsers cover IT/OT sources these corpora never contain.
 - **`password_spray` is untested by the corpora** — neither public corpus
   contains the one-account-many-IPs shape. A committed synthetic fixture
   (`eval/detection_accuracy/attack_fixtures.py`) exercises that shape through

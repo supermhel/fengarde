@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-02, roadmap S5: benchmark refreshed at 58 rules, docs + synced nightly rows)
+
+- `benchmark/README.md`: dated current snapshot on the 58-rule build, read from the existing lanes: nightly 2026-12-01 (Nightly Eval run 46738677661 on `cdddafd`, `rules loaded : 58`, Q13 subset: 3,346 records, macro-F1 0.875, `priv_grant` TP=3, `after_hours_admin` TP=4, `bruteforce_sourceless` TP=2, FP=FN=0, parser coverage 43.2%) and the full corpus 2026-12-02 (workflow_dispatch run 46898645052 on `362e4c2`: splunk 1,034 files / 263,261 records + EVTX 278 / 2,082, 0 mismatches, 0 dead letters, FP=FN=0 on all 6 graded rules, true positives identical to the 46-rule runs; blind recall 15 of 331 fetched techniques with a hit, up from 6). Still 6 of 58 rules graded on real data; 13 ungraded rules fire unlabelled; `password_spray` fixture-only. The 46-rule tables stay as earlier, not-comparable snapshots; parser count corrected to 21.
+- `eval/trend.jsonl`, `eval/twin/report.json`, `benchmark/results.json`, `eval/trend_viewer.html`: synced from Nightly Eval run 46738677661's `detection-accuracy-trend` artifact (the documented no-auto-commit convention).
+- Claim row `eval-detection`: note cites the dated numbers.
+
 ### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
 
 - `tools/alert_labeller.py` `_PROFILE_RE` cut the user segment of `C:\Users\<name>\...` and `/home/<name>/...` at the first space, so "Ann Marie Smith" became a pseudonym plus "Marie Smith" left in the path (found while scrubbing the B7 lab slice). A spaced name is now taken whole when a path separator, a quote or the end of the line follows; a name followed by plain text ("C:\Users\bob ran x") is still cut at the first space and the text kept. The same cut also pseudonymised the "All Users" public profile into "user-<hash> Users"; public profile directories with spaces (`All Users`, `Default User`) now stay readable. The publish re-scan gate uses the same pattern, so it flags an unscrubbed spaced name. Known limit: a spaced name that ends mid-sentence with no delimiter is still cut at the first space.
