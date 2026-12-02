@@ -4,9 +4,11 @@ Scripts to capture **real** Windows Security, System and Sysmon records for
 FENGARDE's parsers and the ADR-012 causal-key evaluation. Output is a local file
 only; nothing leaves the machine.
 
-**Preferred: [`sandbox/`](sandbox/README.md)** runs the same capture inside a
-disposable Windows Sandbox from one double-click (no install, no audit-policy change,
-nothing from the host goes in). The rest of this page is the manual path for a lab VM.
+**Alternative, not yet run: [`sandbox/`](sandbox/README.md)** runs the same capture
+inside a disposable Windows Sandbox from one double-click (nothing is installed in
+your system and its audit policy is untouched; needs the one-time Windows Sandbox
+feature and no data from your machine goes in). The rest of this page is the manual
+path for a lab VM, which has been run.
 
 **Run this on a dedicated lab VM, never on a working machine.** A capture
 records everything the machine does while it runs: command lines, user names,

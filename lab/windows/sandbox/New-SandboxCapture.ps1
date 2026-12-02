@@ -19,6 +19,11 @@ foreach ($f in @($sysmon, $fbExe)) {
   if (-not (Test-Path -LiteralPath $f)) { throw "Missing $f . Download Sysmon and the Fluent Bit Windows zip from the vendors and place them under tools\ as README.md describes." }
 }
 
+$sig = Get-AuthenticodeSignature -LiteralPath $sysmon
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+  throw "Sysmon64.exe does not carry a valid Microsoft signature (status $($sig.Status)). Download it again from the Sysinternals page."
+}
+
 # Staging: recreated every run so nothing stale is mapped.
 $staging = Join-Path $here 'staging'
 if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
@@ -38,11 +43,11 @@ $wsb = (Get-Content -LiteralPath (Join-Path $here 'fengarde-capture.wsb.template
 $wsbPath = Join-Path $here 'fengarde-capture.generated.wsb'
 Set-Content -LiteralPath $wsbPath -Value $wsb -Encoding UTF8
 
-'Tool hashes (compare with the vendor download pages before you trust the capture):'
-'  Sysmon64.exe    SHA256 {0}' -f (Get-FileHash -LiteralPath $sysmon -Algorithm SHA256).Hash
-'  fluent-bit.exe  SHA256 {0}' -f (Get-FileHash -LiteralPath $fbExe -Algorithm SHA256).Hash
+'Hashes of the staged tool copies (compare with the vendor download pages; close the sandbox window if they differ):'
+'  Sysmon64.exe    SHA256 {0}  (Microsoft Authenticode signature: valid)' -f (Get-FileHash -LiteralPath "$staging\tools\Sysmon64.exe" -Algorithm SHA256).Hash
+'  fluent-bit.exe  SHA256 {0}' -f (Get-FileHash -LiteralPath "$staging\tools\fluent-bit\bin\fluent-bit.exe" -Algorithm SHA256).Hash
 "Output folder for this run: $output"
-'The sandbox shuts itself down about 3 to 5 minutes after it starts. Do not close its window before DONE.txt exists in the output folder.'
+'The sandbox shuts itself down about 3 to 5 minutes after it starts if every check passed. Do not close its window before DONE.txt exists in the output folder; INCOMPLETE.txt or ERROR.txt means it stays open on purpose.'
 
 if ($NoLaunch) { "Not launching (-NoLaunch). Config: $wsbPath"; return }
 Start-Process -FilePath $wsbExe -ArgumentList "`"$wsbPath`""

@@ -1,13 +1,17 @@
 """RD1: static checks for the Windows Sandbox capture kit (lab/windows/sandbox/).
 
 The kit is run by the owner on Windows; CI cannot run it. This pins what can be
-checked without a sandbox: the .wsb template is well-formed XML and keeps its
-isolation (no network, no clipboard, exactly two mapped folders, the input one
-read-only, no host path baked in), the in-sandbox script refuses to run outside
-Windows Sandbox and makes no network or host-path access, every step marker the
-README promises exists in the script, the staging script copies only the lab
-files, the .gitignore keeps tools, captures and the generated config out of git,
-and (where a PowerShell is installed) every .ps1 parses.
+checked without a sandbox. Property checks (real structure): the .wsb template
+parsed as XML keeps its isolation (no network or clipboard, exactly two mapped
+folders, the input one read-only, no host path baked in); the step ids are derived
+from the script and must be unique and match the count the README states; both
+scripts parse as PowerShell where one is installed. Code-line checks (comments
+ignored, so a comment cannot satisfy them): the in-sandbox script's guard throws
+before its first state change, nothing in it is locale-bound (the Administrators
+group comes from its SID), it makes no network access beyond loopback, DONE.txt and
+the shutdown exist only on the all-checks-passed path, and the output copy of the
+records goes through the password redaction; the host script is free of every
+state-changing command.
 
 Run: python tools/test_lab_sandbox.py
 """
@@ -23,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SB = ROOT / "lab" / "windows" / "sandbox"
 FAILS: list[str] = []
+NOTES: list[str] = []
 
 
 def check(cond, msg):
@@ -34,9 +39,21 @@ def text(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
+def code_lines(s: str) -> list[str]:
+    """Script lines with whole-line comments removed (a comment must not satisfy a check)."""
+    return [ln for ln in s.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
+def first_index(lines: list[str], pattern: str) -> int:
+    for i, ln in enumerate(lines):
+        if re.search(pattern, ln):
+            return i
+    return -1
+
+
 def test_wsb_template():
     raw = text(SB / "fengarde-capture.wsb.template")
-    root = ET.fromstring(raw)
+    root = ET.fromstring(raw)  # repo-controlled file, not untrusted input
     check(root.tag == "Configuration", "root must be <Configuration>")
     val = {c.tag: (c.text or "").strip() for c in root}
     for tag in ("Networking", "ClipboardRedirection", "AudioInput", "VideoInput", "PrinterRedirection", "vGPU"):
@@ -60,38 +77,90 @@ def test_wsb_template():
 
 def test_inside_script():
     s = text(SB / "sandbox-capture.ps1")
-    check("WDAGUtilityAccount" in s and "Refusing to run" in s, "script must refuse to run outside Windows Sandbox")
-    # the guard comes before the first state change
-    guard = s.index("Refusing to run")
-    for change in ("auditpol /set", "net user", "-accepteula", "Set-ItemProperty"):
-        check(s.index(change) > guard, f"'{change}' must come after the sandbox guard")
-    # no network and no host access
-    for bad in (r"Invoke-WebRequest", r"Invoke-RestMethod", r"Start-BitsTransfer", r"curl\b", r"wget\b",
-                r"https?://", r"\$env:USERPROFILE", r"\$env:HOMEPATH", r"[A-Za-z]:\\Users\\"):
-        check(not re.search(bad, s, re.I), f"in-sandbox script must not contain {bad!r}")
-    # every documented phase and marker exists, plus the manifest and the shutdown
-    for marker in ("FBLAB-A01", "FBLAB-B01", "FBLAB-B02", "FBLAB-B03", "FBLAB-C01", "FBLAB-C02", "FBLAB-D01",
-                   "FBLAB-D02", "FBLAB-E01", "FBLAB-E02", "FBLAB-E03", "FBLAB-E04", "FBLAB-E05", "FBLAB-F01",
-                   "FBLAB-F02", "FBLAB-F03", "FBLAB-F04", "FBLAB-F05"):
-        check(marker in s, f"step marker {marker} missing")
-    for needle in ("sequence-manifest.json", "environment.json", "SHA256SUMS.txt", "DONE.txt", "ERROR.txt",
-                   "expected_edges", "shutdown /s"):
-        check(needle in s, f"{needle} missing from the in-sandbox script")
-    # the sandbox only ever reads C:\fb-in and writes C:\fb-out
-    check(len(re.findall(r"Copy-Item[^\n]*\$outD", s)) >= 2, "outputs must be copied to $outD")
-    # Sysmon loopback-only connection, nothing external
-    check("127.0.0.1" in s and "49321" in s, "network phase must stay on loopback")
+    code = code_lines(s)
+    joined = "\n".join(code)
+
+    # guard: a code line that tests the sandbox user, immediately followed by a throw, before the first state change
+    g = first_index(code, r"^if \(\$env:USERNAME -ne 'WDAGUtilityAccount'")
+    check(g >= 0, "sandbox-user guard missing")
+    if g >= 0:
+        check("throw" in code[g + 1], "the guard must throw on the next line")
+        for change in (r"auditpol /set", r"\bnet user\b", r"-accepteula", r"Set-ItemProperty", r"schtasks /create",
+                       r"Start-Process -FilePath \$fbExe"):
+            i = first_index(code, change)
+            check(i < 0 or i > g, f"state change /{change}/ at code line {i} must come after the guard at {g}")
+
+    # elevation is checked before the first audit change (the logon command's token is unverified)
+    e = first_index(code, r"IsInRole\(\[Security\.Principal\.WindowsBuiltInRole\]::Administrator\)")
+    a = first_index(code, r"auditpol /set")
+    check(0 <= e < a, "an elevation check must come before the first auditpol change")
+
+    # locale: the Administrators group is resolved from its SID, never typed
+    check("S-1-5-32-544" in joined and "$adm" in joined, "the Administrators group must be resolved from S-1-5-32-544")
+    check(not re.search(r"net localgroup administrators", joined, re.I),
+          "a hard-coded English group name would fail on German Windows")
+    check(len(re.findall(r"net localgroup \$adm", joined)) >= 3, "F01, F03 and F05 must use the resolved group name")
+
+    # no network, no host access
+    for bad in (r"Invoke-WebRequest", r"Invoke-RestMethod", r"Start-BitsTransfer", r"\bcurl\b", r"\bwget\b", r"https?://",
+                r"Test-NetConnection", r"Resolve-DnsName", r"\bnslookup\b", r"System\.Net\.WebClient", r"\bssh\b",
+                r"\$env:USERPROFILE", r"\$env:HOMEPATH", r"[A-Za-z]:\\Users\\"):
+        check(not re.search(bad, joined, re.I), f"in-sandbox script must not contain {bad!r}")
+    ips = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", joined))
+    check(ips <= {"127.0.0.1"}, f"only loopback addresses are allowed in the script, found {sorted(ips)}")
+
+    # steps: derived, unique, phases A-F, count matches what the README states
+    steps = re.findall(r"^\s*Step '(FBLAB-[A-F]\d\d)'", s, re.M)
+    check(len(steps) == len(set(steps)), f"duplicate step ids: {steps}")
+    check({x[6] for x in steps} == set("ABCDEF"), f"phases present: {sorted({x[6] for x in steps})}")
+    readme = text(SB / "README.md")
+    m = re.search(r"(\d+) scripted steps", readme)
+    stated = m.group(1) if m else None
+    check(m is not None and int(stated) == len(steps), f"README states {stated} scripted steps, script has {len(steps)}")
+    for needle in ("sequence-manifest.json", "environment.json", "SHA256SUMS.txt", "expected_edges", "nonzero_exit_expected"):
+        check(needle in joined, f"{needle} missing from the in-sandbox script")
+
+    # the promised records are checked: 11 (channel, id) pairs, each named in the README
+    req = re.findall(r"@\(\$(?:secCh|sysCh), (\d+)\)", joined)
+    check(len(req) == 11, f"expected 11 required (channel, EventID) pairs, got {len(req)}")
+    for eid in set(req):
+        check(eid in readme, f"README does not mention required EventID {eid}")
+
+    # DONE.txt and the shutdown only on the all-checks-passed path; INCOMPLETE.txt on the other
+    mo = re.search(r"^\s*if \(\$okRun\) \{", joined, re.M)
+    ok = mo.start() if mo else -1
+    els = joined.find("} else {", ok) if ok >= 0 else -1
+    done = joined.find("DONE.txt", ok) if ok >= 0 else -1
+    shut = joined.find("shutdown /s")
+    inc = joined.find("INCOMPLETE.txt", els) if els >= 0 else -1
+    check(ok >= 0 and els > ok and ok < done < els, "DONE.txt must be written only inside the all-checks-passed branch")
+    check(ok >= 0 and els > ok and ok < shut < els, "the shutdown must be inside the all-checks-passed branch")
+    check(inc > els >= 0, "INCOMPLETE.txt must be written in the failure branch")
+    check("ERROR.txt" in joined, "ERROR.txt missing")
+    # the password is redacted in the copy that leaves the sandbox, and the raw file is not copied out directly
+    check(re.search(r"WriteAllText\(\"\$outD\\records\.ndjson\", \$text\.Replace\(\$pw, \$redacted\)", joined) is not None,
+          "records.ndjson must leave the sandbox through the password redaction")
+    check(not re.search(r"Copy-Item[^\n]*records\.ndjson", joined), "the raw records file must not be copied out directly")
 
 
 def test_host_script_and_files():
     h = text(SB / "New-SandboxCapture.ps1")
-    check("WindowsSandbox.exe" in h and "Containers-DisposableClientVM" in h, "host script must name the feature and exe")
+    hc = "\n".join(code_lines(h))
+    # host safety: the host-side script changes nothing but its own staging and output folders
+    for bad in (r"auditpol", r"Set-ItemProperty", r"New-ItemProperty", r"\bnet user\b", r"\bnet localgroup\b", r"Start-Service",
+                r"Stop-Service", r"-Verb RunAs", r"\breg add\b", r"Add-LocalGroupMember", r"\bsc\.exe\b", r"Invoke-WebRequest",
+                r"Start-BitsTransfer", r"\bcurl\b", r"https?://"):
+        check(not re.search(bad, hc, re.I), f"host script must not contain {bad!r}")
+    for ln in hc.splitlines():
+        if "Enable-WindowsOptionalFeature" in ln:
+            check(ln.strip().startswith("throw"), "Enable-WindowsOptionalFeature may appear only inside the error message")
+    check("WindowsSandbox.exe" in hc and "Containers-DisposableClientVM" in hc, "host script must name the feature and exe")
     for src in ("sandbox-capture.ps1", "sysmon-lab.xml", "fb-lab.conf", "Sysmon64.exe", "fluent-bit"):
-        check(src in h, f"staging must copy {src}")
-    check("Remove-Item -LiteralPath $staging" in h, "staging must be recreated every run")
-    check(re.search(r"output\\run-\$stamp", h) is not None, "each run needs its own output folder")
-    check(not re.search(r"Invoke-WebRequest|Start-BitsTransfer|curl\b|https?://", h), "host script must not download anything")
-    check("Get-FileHash" in h, "host script must print the tool hashes")
+        check(src in hc, f"staging must copy {src}")
+    check("Remove-Item -LiteralPath $staging" in hc, "staging must be recreated every run")
+    check(re.search(r"output\\run-\$stamp", hc) is not None, "each run needs its own output folder")
+    check("Get-FileHash" in hc and "Get-AuthenticodeSignature" in hc,
+          "host script must print staged hashes and check the Sysmon signature")
     cmdf = text(SB / "start-capture.cmd")
     check("New-SandboxCapture.ps1" in cmdf and "%~dp0" in cmdf, "start-capture.cmd must call the host script by its own path")
     gi = text(SB / ".gitignore").split()
@@ -102,39 +171,45 @@ def test_host_script_and_files():
 
 
 def test_readme():
-    r = text(SB / "README.md")
-    for need in ("Enable-WindowsOptionalFeature", "Containers-DisposableClientVM", "start-capture.cmd", "double-click",
-                 "scrub", "owner", "Does not run", "tools\\Sysmon64.exe", r"tools\fluent-bit\bin\fluent-bit.exe",
-                 "no network"):
-        if need == "Does not run":
-            check("Claude does not" in r, "README must say the owner runs it, not Claude")
-        else:
-            check(need.lower() in r.lower(), f"README must mention {need!r}")
+    r = text(SB / "README.md").lower()
+    for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
+                 "scrub", "owner", "claude does not", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
+                 "no network", "incomplete.txt", "done.txt", "error.txt", "has not been run yet", "no committed scrubber"):
+        if need == "containers-disposablevm":
+            need = "containers-disposableclientvm"
+        check(need in r, f"README must mention {need!r}")
+    # the scrub instruction must not point at the dangling B7 notes or claim the labeller accepts this file
+    check("b7 notes" not in r, "README must not point at B7 notes that do not exist")
 
 
-def test_powershell_parses():
+def test_powershell_parses() -> bool:
     ps = shutil.which("powershell") or shutil.which("pwsh")
     if not ps:
-        print("note: no PowerShell on this machine; skipping the .ps1 parse check")
-        return
+        NOTES.append("no PowerShell on this machine, .ps1 parse check SKIPPED")
+        return False
     for f in ("sandbox-capture.ps1", "New-SandboxCapture.ps1"):
         path = str(SB / f).replace("'", "''")
         cmd = ("$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('" + path +
                "',[ref]$null,[ref]$e); if($e){ $e | ForEach-Object { $_.ToString() }; exit 1 } else { exit 0 }")
         r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, text=True, timeout=60)
         check(r.returncode == 0, f"{f} does not parse: {r.stdout.strip()[:300]} {r.stderr.strip()[:200]}")
+    return True
 
 
 def main() -> int:
-    for t in (test_wsb_template, test_inside_script, test_host_script_and_files, test_readme, test_powershell_parses):
+    for t in (test_wsb_template, test_inside_script, test_host_script_and_files, test_readme):
         t()
+    parsed = test_powershell_parses()
+    for n in NOTES:
+        print("note:", n)
     if FAILS:
         print(f"[FAIL] lab sandbox kit: {len(FAILS)} problem(s)")
         for f in FAILS:
             print("  -", f)
         return 1
-    print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access, 18 step markers, "
-          "host staging, gitignore, README, ps1 parse")
+    print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard before any change, elevation check, SID-resolved group, "
+          "no network or host access, derived step ids match the README, DONE/shutdown only after checks, password redaction, "
+          "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)"))
     return 0
 
 
