@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (2026-12-02, roadmap S13: proposal only, owner decides)
+### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
 
-- `docs/proposals/2026-12-reconstructed-process-links.md`: proposed ADR-012 amendment for a separately labelled
+- `docs/proposals/2026-12-reconstructed-process-links.md`: ADR-012 amendment (accepted with amendments 2026-12-02) for a separately labelled
   `reconstructed` process-link tier (host + PID + start time, tracked over 4688/4689 and ETW process start/end) for
-  sources without a producer process GUID; never causal, graded against Sysmon `ProcessGuid` on the same hosts. No code changed.
+  sources without a producer process GUID; never causal, graded against Sysmon `ProcessGuid` on the same hosts; links a child to its nearest alerted ancestor. No code changed.
 
 ### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
 

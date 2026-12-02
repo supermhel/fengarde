@@ -1,7 +1,10 @@
 # Proposal: ADR-012 amendment, a separately labelled "reconstructed process link" tier
 
-**Status: Proposed, owner decides.** Draft only. No file in `services/`, `contracts/`, `eval/` or the console changes
-because of this document. If the owner accepts it (whole or in part), the accepted text moves into
+**Status: Accepted with amendments by the owner, 2026-12-02** (relayed by the planning session). The amendments are
+worked into the text below: ancestor linking (3.6, control in 6.3), a local B7 measurement step before code (WP-R0b),
+an ETW producer-key check before the ETW parser (WP-R6b), R3 after S2's sender identity (3.1, WP table), the gate's
+host definition (6.4), and R1 started now. Section 9 records each answer. Still a design record: no file in
+`services/`, `contracts/`, `eval/` or the console changes because of this document. The accepted text moves into
 `docs/adr/012-causal-evidence-keys.md` as a dated amendment, and each work package below gets its own PR.
 **Date:** 2026-12-02. **Amends, if accepted:** ADR-012 section 1 (vocabulary and namespace table), 2b (alert
 `causal_keys`), 2c (`links[]`), 3 (evaluation) and 4 (honest scope). ADR-010 / ADR-011 are unchanged.
@@ -38,7 +41,7 @@ the owner rule rejects. This proposal adds a tier that shows the relation, grade
 ### 2.1 Name and place
 
 **Kind name: `reconstructed`.** Full label: **"reconstructed process link"**. Link basis in data:
-`process_reconstructed`. Alert key namespace: `rproc`.
+`process_reconstructed`. Hash namespace: `rproc` (carried in the alert's `lineage` field, 3.6, not in `causal_keys`).
 
 Why not "inferred": ADR-012 Alternative B reserves `inferred` for a future ML suggestion layer. Two different
 mechanisms must not share one word. "Reconstructed" says what happened: FENGARDE rebuilt the link, and the log source
@@ -104,6 +107,14 @@ Canonical value `"<pid>@<start_ms>"`. Hash input, reusing ADR-012's normative ca
 `shared.causal_keys.key_hash`. Separate namespace `rproc`, so an `rproc` hash can never equal a `proc` hash, even for
 the same host and pid.
 
+**Sender dependency (owner, 2026-12-02).** `sender` here is ADR-012's sender identity. Roadmap S2 (in progress)
+replaces `siem.sender.ip` with a credential-based identity (per-sender token or mTLS). R3 lands after S2 and uses S2's
+definition of `sender`; it does not freeze the IP-based one.
+
+**Where the identities ride (amended by 3.6).** The reconstructed identities are carried in a separate optional alert
+field `lineage`, **not** in `causal_keys`. That keeps them out of the 6-key cap and out of every code path that reads
+`causal_keys` for the causal gate.
+
 ### 3.2 Child side: no state needed
 
 The child's own start record (4688 or ETW Start) gives `NewProcessId` / `ProcessId` and its own time. Its `self`
@@ -149,9 +160,55 @@ bare-PID match, which ADR-012 Alternative D rejected for good reason. On a cold 
   snapshot record proves "pid p existed at snapshot time T" but gives no `start_ms`. The proposal then treats it as a
   start record with `start_ms = T` and flag `from_snapshot`, and links from it only at grade `lifetime_untracked`
   with the sub-line "parent known from a process snapshot".
+- **A possible producer key on newer ETW (check before R7).** The planning session recalls that the Windows 10+
+  manifest provider `Microsoft-Windows-Kernel-Process` writes, on ProcessStart, a per-boot **process sequence
+  number** for the process and for its parent, next to `CreateTime`. This is **[UNVERIFIED]**. If it holds, a live
+  ETW source would carry a producer-assigned, boot-scoped process identity. ADR-012 would then treat it as a producer
+  key (scoped by host and boot, the same boot-epoch question as `logon_session`), and that beats this tier. WP-R6b
+  checks it from the provider manifest and a short trace in the sandbox. It would not help OpTC: OpTC's records come
+  from the classic kernel logger (`MSNT_SystemTrace`), and the #241 head sample shows PID and parent PID only.
 - **4688 history** has no snapshot equivalent. The tracker is cold until it has seen starts. Warming it by replaying
   the Security log backlog at first connect (a WS-1 shipper option, Fluent Bit `Read_Existing_Events`) is possible,
   and that backlog is subject to the same reuse checks.
+
+### 3.6 Ancestor linking: the nearest alerted ancestor (owner amendment, 2026-12-02)
+
+The immediate parent is often not alerted. Example: `winword.exe -> cmd.exe -> powershell.exe`, with alerts on
+`winword` and `powershell` only. Linking only immediate parents would leave those two alerts unconnected. So the link
+goes to the child's **nearest alerted ancestor**.
+
+**Walk.** For a child alert's trigger process, the tracker walks up the chain: parent, grandparent, and so on. Each
+hop is a full 3.3 lookup with all its hard rejects. The walk stops at the first hop that fails, at a process whose
+start was never seen, or at **8 hops** (ADR-012's path cap). It never skips a hop.
+
+**What the alert carries.** WS-4 does not know which ancestors are, or will be, alerted: a stateful rule can fire on
+an ancestor after the child's alert. So WS-4 does not pick the ancestor. It sends the whole verified chain, and WS-8,
+which holds all incident members, picks the nearest alerted one:
+
+```
+"lineage": {"self": "<16 hex>",
+            "ancestors": [{"h": "<16 hex>", "hops": 1, "grade": "lifetime_tracked"|"lifetime_untracked"}, ...],
+            "trust": "observed"|"asserted"}
+```
+
+- `self` = the trigger process's own `rproc` identity hash (3.1). `ancestors[k]` = the hash of the ancestor k+1 hops
+  up, in order, at most 8 entries.
+- `grade` on entry k is the **weakest grade of hops 1..k**, so the weakest hop names the link.
+- Size: at most 9 hashes plus small fields, under 500 bytes **[ESTIMATE]**. The field is outside the 6-key cap and
+  outside `causal_keys`.
+
+**WS-8.** For each member with `lineage`, take the smallest `hops` whose `h` equals another live member's
+`lineage.self` in the **same incident**. Emit one link from that member to the child: basis `process_reconstructed`,
+plus `hops`, `grade` from that entry, and `trust` as the weaker of the two. Only the nearest alerted ancestor is
+linked, not every alerted ancestor; the path rule (2.2) covers longer paths. Cross-incident matches emit nothing and
+are counted, as in ADR-012 2c rule 1. Order-independent: the link appears whenever both members are live, whichever
+alert came first.
+
+**Display.** Console and NIS2 add "via N unalerted processes" (German: "über N Prozesse ohne Alarm") when `hops` > 1.
+The intermediate process names are drill-down data from WS-4's chain, not graph members.
+
+**Accuracy.** Errors compound per hop: if each hop is right with probability p, a k-hop link is right with roughly
+p^k. Precision is therefore printed per hop bucket (1, 2, 3 or more) next to the pooled number (6.4).
 
 ## 4. PID reuse, clocks, state loss (question 3)
 
@@ -224,13 +281,14 @@ both `lab/windows/run-lab.ps1` and the RD1 kit (`lab/windows/sandbox/sandbox-cap
 | WS-2 normalization | yes | **No.** Stateless by design and scaled freely; making it stateful breaks that. |
 | **WS-4 detection (recommended)** | yes (every normalized event) | Already stateful (windows); already builds `causal_keys` at alert time (`causal_alert.py`), which is where the parent key is needed. |
 | New stage between WS-2 and WS-4 | yes | Cleanest separation, but adds a topic and a hop. ADR-004 bus-only coupling allows it; cost not justified for one lookup. |
-| WS-8 correlation | **no** (only alerts) | The parent's start is usually not an alert, so WS-8 cannot reconstruct. It only links equal `rproc` hashes, like other keys. |
+| WS-8 correlation | **no** (only alerts) | The parent's start is usually not an alert, so WS-8 cannot reconstruct. It only links matching `lineage` hashes (3.6). |
 
 ### 5.2 Design (recommended)
 
 `services/ws4-detection/lineage.py`: a `LineageState` interface with `MemoryLineageState` and `RedisLineageState`,
 mirroring WS-8's `TrackState` (`docs/ws8-shared-correlator-state-design.md`). Every normalized 4688/4689/ETW
-Start/End event updates it before rule evaluation. `build_causal_keys` gains the `rproc` self/parent pair from it.
+Start/End event updates it before rule evaluation. `make_alert` fills the alert's `lineage` field (3.6) from it;
+`build_causal_keys` is unchanged.
 Redis keys `ws4:lin:<tenant>:<host-hash>:<pid>` → small sorted list of `(start_ms, end_ms|null, image_hash,
 from_snapshot)`, with EXPIRE = horizon. Writes are idempotent per `(host, pid, start_ms)` (at-least-once safe).
 
@@ -251,8 +309,10 @@ from_snapshot)`, with EXPIRE = horizon. Writes are idempotent per `(host, pid, s
 - Redis backend: one round trip per process event (pipelining possible).
 - **Customer ingest cost:** turning on 4689 roughly doubles process-event volume from Windows Security. That is the
   real cost of the `lifetime_tracked` grade, and it has to be stated in the shipping docs.
-- Payload: two extra `causal_keys` entries per process alert (inside the existing 6-key cap), plus an optional
-  `grade` / `checks` object per reconstructed link in `incident.graph` v2 (additive; `version` stays 2).
+- Payload: one optional `lineage` field per process alert (3.6, under 500 bytes, outside `causal_keys`), plus optional
+  `hops` / `grade` / `checks` fields per reconstructed link in `incident.graph` v2 (additive; `version` stays 2).
+- Ancestor walk: up to 8 lookups per process alert (not per event) **[ESTIMATE]**: negligible next to rule
+  evaluation.
 
 ## 6. Evaluation (question 5)
 
@@ -292,6 +352,8 @@ OpTC labels are per event (`suspicious_activity`), per host (`compromised`) and 
   connect to the labelled root on the same host. Reported as "chain connectivity on labelled events", never as
   precision.
 
+**Timing (owner, 2026-12-02): later.** OpTC runs only after the sandbox grade (6.1, 6.4) has passed.
+
 Handling: stream the tarball and decompress on the fly, keep only kernel-process Start/End (+ DCStart if present)
 records, and write a transient filtered file outside the repo. Nothing committed, nothing redistributed. This
 reopens OpTC for this tier only. PR #241's verdict (no causal grading) stays true and would gain one sentence (owner
@@ -317,16 +379,19 @@ test**, so the controls run at the **raw event** level as well:
 | `state_loss` | tracker | restart the tracker mid-stream (memory backend) | zero links whose child predates `warm_since + lag_guard`; no precision drop |
 | `clock_step` | raw | step one host's clock back 30 s mid-stream | no link across the step; counter fires |
 | `cross_host` | raw | copy host A's process stream onto host B's name from a second sender | zero links across A/B (the `key_forge` analogue; sender and host are in the hash) |
+| `ancestor_chain` | raw + truth | truth ancestors come from the Sysmon `ParentProcessGuid` chain. (a) Delete one intermediate start; (b) give one intermediate hop a wrong `ParentProcessName` (reuse); (c) build a 9-level chain with alerts only at both ends; (d) alert on two ancestors at different depths | (a) and (b): no link reaches past the broken hop (no skipping); (c): no link (8-hop cap); (d): only the nearer ancestor is linked. Precision per hop bucket is printed; a mutant that skips failed hops or links the farther ancestor turns it red |
 | `tier_leak` (mutation) | code | a ws8 that maps `rproc` to `process_tree` | the eval and `test_causal_hops.py` turn red; `reconstructed` links never appear in `causal_links` metrics |
 
-### 6.4 What number makes it shippable (owner to ratify)
+### 6.4 What number makes it shippable (accepted by the owner, 2026-12-02)
 
-Proposed gate, per grade and per source family:
+Gate, per grade and per source family:
 
-- n >= **300** gradable links from >= **2 hosts** (lab or sandbox runs on different machines), no host above 60 %;
+- n >= **300** gradable links from >= **2 hosts**, no host above 60 %. **Host = a distinct machine or OS install.**
+  Several sandbox runs on one machine count as one host;
 - precision **Wilson 95 % lower bound >= 0.95**. For scale: 0 errors in 300 gives a lower bound of ≈ 0.987; 5
   errors in 300 gives p̂ ≈ 0.983 and a lower bound of ≈ 0.962;
 - every control in 6.3 behaves as stated;
+- precision also printed per hop bucket (1, 2, 3 or more) for ancestor links (3.6);
 - recall and coverage reported next to precision, with no gate. A tier with high precision and 10 % recall is still
   shown, but the claim must print the recall.
 
@@ -352,7 +417,7 @@ That is the owner rule: claim exactly. No README or CLAIMS.md line until the gat
 - **Upgrade scope trust or kind.** `observed` scope on a reconstructed link stays `reconstructed`. A reconstructed
   hop caps any path (2.2).
 - **Write `actor.process.uid`.** That field means a producer-assigned id (ADR-012 2a). The reconstructed identity
-  goes to a FENGARDE extension field (`siem.lineage`) and to `rproc` keys only.
+  goes to a FENGARDE extension field (`siem.lineage`) and to the alert `lineage` field only (3.6).
 - **Move alerts between incidents, merge tracks or incidents** (ADR-010 and ADR-012 2c rule 1 apply unchanged).
 - **Link across source families or hosts**, or fall back to a bare-PID guess when the parent start is missing.
 - **Look like causal in any surface** (2.3 visual rule).
@@ -362,39 +427,42 @@ Fail-closed today: `evidence_kind.link_verdict` and the console's `evidence.ts` 
 before ws8 or the console knows it) understates and never overstates. That ordering property should be kept as a
 test.
 
-## 8. Work packages (only if accepted)
+## 8. Work packages (accepted 2026-12-02; order as amended)
 
 | WP | Work | Size | Depends on |
 |---|---|---|---|
-| R0 | Owner decisions (section 9) and ADR-012 amendment text | S | this proposal |
-| R1 | RD1 kit and `run-lab.ps1`: enable Process Termination (4689); add a PID-churn phase; capture | S (owner runs) | PR #237 |
+| R0 | Owner decisions (section 9, done 2026-12-02) and ADR-012 amendment text | S | this proposal |
+| R0b | **Step 0, before R3-R6 (owner amendment):** on the owner's local B7 slice, count how many 4688-only alerts would gain a link (a) to the immediate parent and (b) to the nearest alerted ancestor (3.6), with hop counts. Local only, numbers only; nothing from the slice is committed | S | R0 |
+| R1 | RD1 kit and `run-lab.ps1`: enable Process Termination (4689); add a PID-churn phase. **In progress now** (owner amendment), before the owner's first sandbox run | S (owner runs) | PR #237 |
 | R2 | WS-2: 4688 reads creator `ProcessId` → `actor.process.parent_process.pid`; 4689 parsed (class 1002, activity Terminate); `siem.lineage` extension in the restricted profile; DST and hex-PID negative tests | S | R0 |
-| R3 | WS-4: `lineage.py` (memory + Redis), lookup rules 3.3, grades 3.4, tombstones, `warm_since`, replica startup check; `rproc` keys in `causal_alert.py` | M | R2 |
-| R4 | WS-8: `rproc` → basis `process_reconstructed`, `grade` and `checks` on links, path rule 2.2 in `causal_path_label`; tier-leak mutation test | S | R3 |
-| R5 | Eval: Sysmon-twin pairing harness, metrics, the controls in 6.3, scorecard rows, `reconstructed/...` ratchet atoms | L | R1, R3, R4 |
-| R6 | Console (`evidence.ts`, `graph.i18n.ts`) and NIS2 (`evidence_kind.py`, `nis2_template.py`) wording from 2.3; consistency test that both sides agree | M | R4 |
-| R7 | ETW parser (Process Start/End, DCStart) for OpTC; streamed filter; scale run | M | R3, owner question 9 |
+| R3 | WS-4: `lineage.py` (memory + Redis), lookup rules 3.3, grades 3.4, ancestor walk 3.6, tombstones, `warm_since`, replica startup check; alert `lineage` field | M | R2, R0b, **S2 merged** (sender identity, 3.1) |
+| R4 | WS-8: `lineage` → links with basis `process_reconstructed`, nearest alerted ancestor, `hops` / `grade` / `checks` on links, path rule 2.2 in `causal_path_label`; tier-leak mutation test | S | R3 |
+| R5 | Eval: Sysmon-twin pairing harness, metrics, the controls in 6.3 (incl. `ancestor_chain`), scorecard rows, `reconstructed/...` ratchet atoms | L | R1, R3, R4 |
+| R6 | Console (`evidence.ts`, `graph.i18n.ts`) and NIS2 (`evidence_kind.py`, `nis2_template.py`) wording from 2.3 and 3.6; consistency test that both sides agree | M | R4 |
+| R6b | **Before R7 (owner amendment):** check whether Windows 10+ `Microsoft-Windows-Kernel-Process` ProcessStart carries a per-boot process sequence number for the process and its parent (3.5). If yes, write the ADR-012 producer-key option for live ETW sources (boot-scoped) before building R7 on this tier | S | none |
+| R7 | ETW parser (Process Start/End, DCStart) for OpTC; streamed filter; scale run | M | R3, R6b, sandbox gate passed (6.2) |
 | R8 | Claim lines in README / SSOT / CLAIMS.md | S | R5 gate passes |
 
-## 9. Open questions for the owner
+## 9. Owner answers (2026-12-02, relayed by the planning session)
 
-1. **Name:** `reconstructed` / "reconstructed process link" / German "rekonstruiert"? (Alternatives considered:
-   "inferred" is reserved for an ML layer; "derived" and "heuristic" are vaguer.)
-2. **Place:** below `key-linked` and terminal (never upgradable), as proposed?
-3. **Show `lifetime_untracked`?** Proposed yes, with the sub-line. The alternative is to show only `lifetime_tracked`,
-   which in practice means "only where 4689 auditing is on".
-4. **Parent start never seen:** no link (proposed), or a weaker visible hint?
-5. **State location:** WS-4 `lineage.py` (proposed), or a new stage between WS-2 and WS-4?
-6. **Replicas:** refuse to start WS-4 with the memory lineage backend when more than one replica is configured, or
-   document it only? (Proposed: refuse, or disable `rproc` emission, at startup.)
-7. **Gate:** n >= 300, >= 2 hosts, precision Wilson lower bound >= 0.95, per grade and family. Accept, or set your
-   own?
-8. **Exit source mixing:** may Sysmon 5 close a 4688-family lifetime in the tracker? (Proposed no: it would grade a
-   configuration no Sysmon-less customer has.)
-9. **OpTC:** reopen it for this tier only as a scale and label-connectivity benchmark (6.2), with a one-line note on
-   PR #241's verdict? The download is 288 GB compressed, streamed and filtered, nothing committed.
-10. **ETW snapshot (DCStart):** allow snapshot-known parents at `lifetime_untracked` (3.5), or no link?
-11. **Customer docs:** state the 4689 ingest cost and recommend Sysmon in the same paragraph?
+Decision: **accepted with amendments** (see Status). Questions 1-6, 8, 10 and 11: the proposed default is accepted.
+
+1. **Name:** `reconstructed` / "reconstructed process link" / German "rekonstruiert". *Answered: default accepted.*
+2. **Place:** below `key-linked`, terminal (never upgradable). *Answered: default accepted.*
+3. **Show `lifetime_untracked`:** yes, with the sub-line. *Answered: default accepted.*
+4. **Parent start never seen:** no link. *Answered: default accepted.*
+5. **State location:** WS-4 `lineage.py`. *Answered: default accepted.*
+6. **Replicas:** refuse to start, or disable reconstructed lineage emission, with the memory backend and more than one
+   replica. *Answered: default accepted.*
+7. **Gate:** n >= 300, >= 2 hosts, no host above 60 %, precision Wilson lower bound >= 0.95, per grade and family,
+   recall printed. *Answered: accepted.* Amendment: a host is a distinct machine or OS install (6.4).
+8. **Exit source mixing:** Sysmon 5 does not close a 4688-family lifetime. *Answered: default accepted.*
+9. **OpTC:** *Answered: later*, only after the sandbox grade passes (6.2).
+10. **ETW snapshot (DCStart):** snapshot-known parents allowed at `lifetime_untracked`. *Answered: default accepted.*
+11. **Customer docs:** state the 4689 ingest cost and recommend Sysmon in the same paragraph. *Answered: default
+    accepted.*
+
+Added by the owner: ancestor linking (3.6), step R0b, check R6b, R3 after S2 (3.1), and R1 now.
 
 **Known shared limit (both tiers):** the "parent" is the parent *of record*. PPID spoofing (setting a different parent
 at process creation) changes what 4688, ETW and Sysmon all report. Neither this tier nor ADR-012's `process_tree`
