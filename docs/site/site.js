@@ -37,7 +37,22 @@
     var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     try { localStorage.setItem("fg.site.theme", next); } catch (e) { /* storage blocked */ }
+    syncConsoleTheme(next);
   });
+  /* The embedded console (same origin) keeps its theme in fg.theme: follow the site so a dark page does not
+     frame a light console. Seeded before the frame loads; a later switch also updates the open frame. */
+  function syncConsoleTheme(t) {
+    try { localStorage.setItem("fg.theme", t); } catch (e) { /* storage blocked */ }
+    var f = document.getElementById("frame");
+    try { if (f && f.contentDocument && f.contentDocument.documentElement) f.contentDocument.documentElement.dataset.theme = t; } catch (e) { /* not loaded */ }
+  }
+
+  /* ---------------- phone nav: fade the right edge while more links sit off-screen ---------------- */
+  var navRow = $(".top .nav");
+  if (navRow) {
+    var navMore = function () { navRow.classList.toggle("more", navRow.scrollWidth - navRow.clientWidth - navRow.scrollLeft > 4); };
+    navRow.addEventListener("scroll", navMore, { passive: true }); window.addEventListener("resize", navMore); navMore();
+  }
 
   /* ---------------- videos: one plays at a time ---------------- */
   $$("video").forEach(function (v) { v.addEventListener("play", function () { $$("video").forEach(function (o) { if (o !== v) o.pause(); }); }); });
@@ -172,6 +187,7 @@
     var frameLoaded = false, frameWaiters = [];
     var loadFrame = function () {
       if (frame.getAttribute("src")) return;
+      syncConsoleTheme(document.documentElement.getAttribute("data-theme") || "light");
       frame.addEventListener("load", function () { frameLoaded = true; frameWaiters.splice(0).forEach(function (f) { f(); }); });
       frame.setAttribute("src", frame.getAttribute("data-src"));
     };

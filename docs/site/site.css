@@ -302,6 +302,7 @@ main > .wrap:last-child{padding-bottom:20px}
   .top-row{flex-wrap:wrap;padding-top:8px}
   .nav{order:5;flex:1 1 100%;margin:0 -8px;padding:2px 0 8px;overflow-x:auto;scrollbar-width:none}
   .nav::-webkit-scrollbar{display:none}
+  .nav.more{-webkit-mask-image:linear-gradient(to right,#000 78%,transparent);mask-image:linear-gradient(to right,#000 78%,transparent)}
 }
 @media (max-width:900px){
   .hero-grid,.split,.vrow,.row,.step,.foot-row,.closing .wrap{grid-template-columns:minmax(0,1fr)}

@@ -100,6 +100,9 @@ GEN_RE = re.compile(r"(<!-- GEN:([\w-]+) -->)(.*?)(<!-- /GEN:\2 -->)", re.S)
 CHIP_RE = re.compile(r'(<a class="claim[^"]*" data-claim="([\w-]+)"[^>]*>)(.*?)(</a>)', re.S)
 I18N_RE = re.compile(r'(<(\w+)\b[^>]*?\sdata-i18n(-html)?="([\w]+)"[^>]*>)(.*?)(</\2>)', re.S)
 ATTR_RE = re.compile(r'<[^>]*\sdata-i18n-attr="([^"]+)"[^>]*>')
+# A "coming" item names the repo path it waits for: <li data-coming="REPRODUCE.md">. Once that path exists,
+# --check fails, so the page cannot keep saying "coming" after the work has merged.
+COMING_RE = re.compile(r'data-coming="([^"]+)"')
 REPO_LINK_RE = re.compile(r"https://github\.com/supermhel/fengarde/(?:blob|tree)/main/([^\s\"'#<>)?]+)")
 EXTERNAL_LOAD_RES = [
     re.compile(r"<(?:script|img|iframe|video|audio|source|embed|track)\b[^>]*\ssrc=[\"']?(?:https?:)?//", re.I),
@@ -434,6 +437,11 @@ def lint(root: Path, rendered: dict[str, str], s: dict) -> list[str]:
         for rx in EXTERNAL_LOAD_RES:
             for m in rx.finditer(text):
                 errors.append(f"{path}: loads from another host: {m.group(0)[:90]!r}")
+    for path, text in rendered.items():
+        for rel in COMING_RE.findall(text):
+            if (root / rel).exists():
+                errors.append(f"{path}: {rel} now exists in the repository but the page still marks it as coming; "
+                              "link it and drop the coming item")
     corpus = dict(rendered)
     corpus[str(STRINGS)] = json.dumps(s, ensure_ascii=False)
     for path, text in corpus.items():

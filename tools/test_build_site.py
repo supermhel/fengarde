@@ -160,6 +160,16 @@ def link_to_missing_repo_file_fails():
 
 
 @case
+def coming_item_whose_file_exists_fails():
+    # e.g. REPRODUCE.md merges (roadmap R5) while /reproduce still lists it as coming
+    t = make_tree()
+    assert 'data-coming="REPRODUCE.md"' in (t / "docs/reproduce/index.html").read_text(encoding="utf-8")
+    (t / "REPRODUCE.md").write_text("# Reproducing\n", encoding="utf-8")
+    code, out = run(t, "--check")
+    assert code == 1 and "REPRODUCE.md now exists in the repository but the page still marks it as coming" in out, out
+
+
+@case
 def new_rule_makes_site_stale_then_regenerates():
     t = make_tree()
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/common_zz_planted.yml")

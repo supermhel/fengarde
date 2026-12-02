@@ -11,6 +11,8 @@ const shotDir = process.argv[2] || "";
 const PAGES = ["", "evaluators/", "mittelstand/", "mssp/", "claims/", "reproduce/", "demo/", "rules/"];
 const H1_DE = { "": "Nachweis-Pipeline", "evaluators/": "In einer Minute", "mittelstand/": "IT und OT", "mssp/": "Ein Stack", "claims/": "Jede Aussage", "reproduce/": "Selbst nachprüfen", "demo/": "Zusehen", "rules/": "Regeln, alle aufgelistet" };
 const TRAIN = /\b(on time|cancelled|departures?|replacement service|on request|pünktlich|fällt aus|Abfahrt|Gleis|Ersatzverkehr)\b/i;
+// wording the register does not support: the chain is rebuilt per request and unsigned; the audit log is append-only
+const OVERCLAIM = /tampered copy fails|manipulierte Kopie fällt|tamper-proof|fälschungssicher|immutable|unveränderlich/i;
 const STATUSES = ["PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE"];
 const res = [];
 const ok = (n, c, x = "") => { res.push(c); console.log(`${c ? "[ok]  " : "[FAIL]"} ${n}${!c && x ? "  " + x : ""}`); };
@@ -28,7 +30,7 @@ async function playVideo(page, sel) {
 }
 
 for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
-  for (const scheme of name === "desktop" ? ["light", "dark"] : ["dark"]) {
+  for (const scheme of ["light", "dark"]) {
     const ctx = await b.newContext({ viewport: { width: w, height: h }, locale: "en-GB", colorScheme: scheme });
     const page = await ctx.newPage();
     const errs = [], external = [];
@@ -48,7 +50,12 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
       ok(`${label}: English h1, page marked in the nav`, (await page.textContent("h1")).trim().length > 4 && (p === "" || (await page.$$('.nav a[aria-current="page"]')).length === 1));
       ok(`${label}: Star button links to the repository`, (await page.getAttribute("#starBtn", "href")) === "https://github.com/supermhel/fengarde");
       ok(`${label}: no horizontal overflow`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      if (name === "mobile") ok(`${label}: phone nav fades its right edge while links are off-screen, not once scrolled to the end`, await page.evaluate(async () => {
+        const n = document.querySelector(".top .nav"); const before = n.classList.contains("more");
+        n.scrollLeft = n.scrollWidth; await new Promise((r) => setTimeout(r, 120)); const after = n.classList.contains("more"); n.scrollLeft = 0;
+        return before && !after; }));
       ok(`${label}: the top bar fits (language toggle not clipped)`, await page.evaluate(() => document.querySelector(".top .seg").getBoundingClientRect().right <= window.innerWidth - 8));
+      ok(`${label}: no wording beyond the register (EN)`, !OVERCLAIM.test(await page.textContent("body")), ((await page.textContent("body")).match(OVERCLAIM) || [""])[0]);
       ok(`${label}: no train-status words (EN)`, !TRAIN.test(await page.textContent("body")), ((await page.textContent("body")).match(TRAIN) || [""])[0]);
       await page.click('[data-lang="de"]'); await sleep(200);
       const de = await page.evaluate(() => {
@@ -58,6 +65,7 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
       });
       ok(`${label}: German from the same source (lang=de, every string filled)`, de.lang === "de" && de.h1.includes(H1_DE[p]) && de.bad.length === 0 && de.title.includes("FENGARDE"), JSON.stringify(de));
       ok(`${label}: no train-status words (DE)`, !TRAIN.test(await page.textContent("body")));
+      ok(`${label}: no wording beyond the register (DE)`, !OVERCLAIM.test(await page.textContent("body")), ((await page.textContent("body")).match(OVERCLAIM) || [""])[0]);
       if (p === "") await shot("home-de");
       await page.click('[data-lang="en"]'); await sleep(150);
       await page.click("#themeBtn"); const flipped = await page.getAttribute("html", "data-theme"); await page.click("#themeBtn");
@@ -118,6 +126,7 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
     await page.waitForSelector("#boardBody .st.checked", { timeout: 15000 }).catch(() => {});
     ok(`${tag}: building the evidence package in the console flips the incident row to "chain checked"`, !!(await page.$("#boardBody .st.checked")) && /chain checked/i.test(await text(page, "#boardBody")),
       JSON.stringify(await page.evaluate(() => window.__msgs.map((m) => [m.type, m.id || m.incident || ""]))) + " " + (await page.textContent("#boardBody")).slice(0, 160));
+    ok(`${tag}: the embedded console follows the page theme (${scheme})`, await page.frameLocator("#frame").locator("html").getAttribute("data-theme") === scheme);
     await page.locator("#console").scrollIntoViewIfNeeded(); await sleep(400);
     await shot("replayed");
     await page.click('[data-lang="de"]'); await sleep(300);

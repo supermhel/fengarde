@@ -58,14 +58,14 @@
 <span class="p">$</span> python3 -m venv .venv &amp;&amp; . .venv/bin/activate
 <span class="p">$</span> pip install -e .
 <span class="p">$</span> fengarde-demo</pre>
-        <p class="note" data-i18n-html="ev_venv_html">Needs Python 3.11 or newer. Debian, Ubuntu and Homebrew Python refuse a system-wide <code>pip install</code> (PEP 668), so create a venv first, as above. On Windows: <code>python -m venv .venv</code>, then <code>.venv\Scripts\activate</code>.</p>
+        <p class="note" data-i18n-html="ev_venv_html">Needs Python 3.11 or newer. Debian, Ubuntu and Homebrew Python refuse a system-wide <code>pip install</code> (PEP 668), so create a venv first, as above. On stock Debian and Ubuntu, <code>python3 -m venv</code> itself needs <code>sudo apt install python3-venv</code> first. On Windows: <code>python -m venv .venv</code>, then <code>.venv\Scripts\activate</code>.</p>
       </div>
       <div>
         <h2 class="cond" style="font-size:28px;margin:0 0 14px" data-i18n="ev_see_h">What you will see</h2>
         <ul class="ticks">
           <li data-i18n="ev_see1">32 synthetic log lines, written by the script: a Cisco ASA port scan and an SSH brute force from one address, normalized to OCSF.</li>
           <li data-i18n="ev_see2">Two alerts from the shipped rules, then one incident with two MITRE tactics (credential access and discovery).</li>
-          <li data-i18n="ev_see3">The evidence package built and checked in the same run. It is a hash chain over the incident&#x27;s alerts, events and graph, not a signature: a tampered copy fails the check.</li>
+          <li data-i18n="ev_see3">The evidence package built and checked in the same run. It is a hash chain over the incident&#x27;s alerts, events and graph, rebuilt from the store on each request and not signed: a copy edited without recomputing the chain fails the check, but it does not show that the stored data was not changed (register row evidence-tamper-evident, below).</li>
           <li data-i18n="ev_see4">A German and an English NIS2 draft. Facts the system cannot know stay explicit placeholders.</li>
         </ul>
       </div>
