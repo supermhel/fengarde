@@ -24,6 +24,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the catch-all comes first; GOVERNANCE.md states the policy, ladder and label; links resolve; CONTRIBUTING links it.
 - CONTRIBUTING: governance section.
 
+### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
+
+- `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
+  (commands from SECURITY.md; v0.12.0 not re-verified for this page, last recorded check v0.11.3), the one-minute path
+  and its stage test, the claim register check, the scorecard rerun, the causal-link gate, and the R3 offline evidence
+  verifier, each with what a pass shows and does not show. Limitations: synthetic data, laptop-scale capacity, evidence
+  rebuilt from the store and not sealed, stub AI, the project page is a stale recording. Snapshot dated 2026-12-02.
+- `tools/test_reproduce_doc.py` (run_all_tests.sh tier fast): relative links and anchors resolve, every script, make
+  target, console script and claim row it names exists, the snapshot is dated, the three required limits are present.
+- README "What is real" links REPRODUCE.md.
+- Review of PR #230: section 6 and the limitations say exactly what the verifier covers (the chained blocks) and what no
+  hash covers (top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra keys); the 150 events/s line
+  carries its "lag flat only for the first 6 minutes" caveat; the report section names the existing `author-verified`
+  label; `tools/test_reproduce_doc.py` also checks every status the page quotes for a claim row.
+
+### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
+
+- `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
+  offline with WS-3's own `verify_evidence_package()`, loaded by file path (no stack, network, bus, store or service
+  config; the module is stdlib-only). Prints `PASS`, or one line per failure naming the block (exit 1); exit 2 for an
+  unreadable file or invalid JSON. Help text, output and README say what a PASS is not: proof that the stored data is
+  unchanged since ingest (the package is rebuilt from the store, not signed or anchored; roadmap S1).
+- `fengarde-demo --evidence-out FILE` writes the one-minute path's evidence package. Committed synthetic sample
+  `fixtures/evidence/sample-evidence-package.json` (16 blocks) exported that way.
+- `tools/test_verify_evidence.py` (run_all_tests.sh tier fast): the sample passes; a one-byte tamper inside an event
+  block fails naming that block; an edited head, a dropped block and a swapped order fail; an isolated interpreter
+  imports nothing outside the stdlib; a fresh demo export passes. CI job `one-minute-path` also runs the installed
+  `fengarde-verify` on a fresh export and the sample.
+- README: "Try it" row and a "Checking an evidence package offline" section. Claim register row `try-verify-evidence`
+  (PASS, narrow); guard row `evidence-tamper-evident` stays NOT TESTED.
+- Review of PR #228: coverage stated exactly. The chained blocks, head, block count and package_id are covered; the
+  top-level `tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, extra top-level keys and extra keys inside a
+  block are hashed by nothing, so edits to them still pass. Help text, PASS output, README and claim row say so, and the
+  test pins each as a known limit (roadmap S1 must flip it). The CLI answers valid non-object JSON with a failure line
+  (`verify_evidence_package()` raises on it; not changed here), prints which `evidence_package.py` judged the file, and
+  warns when that code comes from the current directory instead of its own checkout.
+
 ### Fixed (2026-12-01, docs truth pass, docs only)
 
 - Stale status text corrected against the code and GitHub: `SSOT.md` (baseline note, branch rows for PRs #213, #214, #217, #218 and #131 now say merged, ADR count 12, the never-committed WS-8 build-plan row), `README.md` and `docs/deployment.md` (latest tag v0.12.0), `docs/upgrade.md` (0.12.0 dated 2026-11-19 as in this file), the edge-time proposal (superseded by ADR-011), ADR-012 (PRs #152/#153 merged 2026-11-19), `benchmark/README.md` (rule count at snapshot), the periodicity spec (`window.py` path). Not changed on purpose: `docs/index.html` counts and the `SSOT.md` split (both decided separately).

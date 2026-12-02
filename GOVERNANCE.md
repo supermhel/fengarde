@@ -10,7 +10,7 @@ rights. Written for the project as it is: **one maintainer**, no company, no pai
 | **Maintainer** | 1, listed in [MAINTAINERS.md](MAINTAINERS.md) | Merge, release, decide scope and roadmap, grant the roles below. |
 | **Reviewer** | none yet | Their approval counts as the required review on a pull request in their areas. |
 | **Contributor** | anyone with a merged pull request | Open issues and pull requests, review others' pull requests (non-binding). |
-| **User / evaluator** | anyone | Run FENGARDE and report results (`TESTING.md`, roadmap R4), check claims (`REPRODUCE.md`, roadmap R5). |
+| **User / evaluator** | anyone | Run FENGARDE and report results (`TESTING.md`, roadmap R4), check claims ([REPRODUCE.md](REPRODUCE.md)). |
 
 ## Contributor ladder
 
@@ -95,7 +95,7 @@ measurements) are only as good as the number of people who have rerun them. The 
 - **Not applied yet to existing numbers.** Almost every number already in the README and docs has been
   run only by the maintainer, but none carries the marker yet; marking them is a follow-up. Until then,
   read an unmarked number in this repository as author-verified, not as reproduced.
-- When **someone else reruns it** following `REPRODUCE.md` (roadmap R5) and posts their run (commands,
+- When **someone else reruns it** following [REPRODUCE.md](REPRODUCE.md) and posts their run (commands,
   commit, output), the result is marked **reproduced by @name** with a link to that run, and the label
   is removed. A rerun that disagrees is posted next to the original, not instead of it.
 - The label says nothing bad about a result. It tells the reader how many people have checked it.
