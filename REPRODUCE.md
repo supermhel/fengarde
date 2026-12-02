@@ -1,0 +1,168 @@
+# Reproducing FENGARDE's results yourself
+
+This page is for someone who does not want to take the project's word for anything. Each section is a
+check you can run on your own machine, what a pass shows, and what it does not show. None of it needs
+an account, a key or the maintainer.
+
+> **Snapshot, 2026-12-02.** Written against `main` at `c73bc968`. Latest release then: **v0.12.0**
+> (2026-11-19), with release assets `fengarde-v0.12.0.tar.gz`, `.tar.gz.bundle` and `.tar.gz.intoto.jsonl`.
+> Numbers quoted below are from that snapshot; the commands give you today's.
+
+Before you start: Python 3.11 or newer and a clone.
+
+```sh
+git clone https://github.com/supermhel/fengarde.git && cd fengarde
+python3 -m venv .venv && . .venv/bin/activate   # Windows: python -m venv .venv && .venv\Scripts\activate
+pip install -e .                                 # installs PyYAML and the fengarde-demo / fengarde-verify commands
+```
+
+On Windows, use `python` where this page says `python3`, and `make PYTHON=python ...` for make targets.
+
+## 1. Verify a release: signatures and SLSA provenance
+
+Releases from **v0.11.3** on are signed keylessly with Sigstore cosign and carry SLSA provenance. The
+authoritative commands, the identity they pin and the scope notes are in
+[SECURITY.md, "Verifying release artifacts"](SECURITY.md#verifying-release-artifacts). In short, with
+[cosign](https://github.com/sigstore/cosign) v2 or later and the three files downloaded from the
+[release page](https://github.com/supermhel/fengarde/releases):
+
+```sh
+V=v0.12.0
+# the source tarball and its signature bundle
+cosign verify-blob --bundle fengarde-$V.tar.gz.bundle \
+  --certificate-identity-regexp '^https://github.com/supermhel/fengarde/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  fengarde-$V.tar.gz
+# the SLSA provenance, against the same tarball
+cosign verify-blob-attestation --bundle fengarde-$V.tar.gz.intoto.jsonl --type slsaprovenance \
+  --certificate-identity-regexp '^https://github.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_generic_slsa3\.yml@refs/tags/v2\.1\.0$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  fengarde-$V.tar.gz
+```
+
+SECURITY.md also shows how to verify a service image (`cosign verify ghcr.io/supermhel/fengarde-<service>:<VERSION>`)
+and how to compare an image digest with the provenance subjects. With cosign 2.4.x add
+`--new-bundle-format`.
+
+- **A pass shows** the file you downloaded is byte for byte what this repository's release workflow built and
+  signed for that tag.
+- **It does not show** that the code is correct or free of vulnerabilities.
+- **Who checked it:** SECURITY.md records a check of v0.11.3 (2026-10-22, cosign v3.0.2). v0.12.0 was not
+  re-verified for this page. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
+
+## 2. Rerun the one-minute path
+
+```sh
+fengarde-demo                  # or: python3 tools/fengarde_demo.py
+```
+
+It ends with `[OK] raw lines -> OCSF -> 2 tactics -> incident -> evidence package built and hash-verified ->
+NIS2 draft DE+EN`. 32 synthetic raw lines go through the real WS-2, WS-4, WS-5 (offline stub), WS-8 and
+WS-3 code on an in-memory bus, in a few seconds, with no Docker. To see that each stage is really checked,
+run the stage test, which skips each stage in turn and expects a failure naming it:
+
+```sh
+python3 tools/test_fengarde_demo.py
+```
+
+- **Shows:** the chain from raw line to NIS2 draft runs, end to end, on the real service code.
+- **Does not show:** behaviour on real data (input is written by the script), a real model (the stub
+  answers), or anything about scale.
+
+## 3. Check the claim register
+
+Every public claim in the README has a row in [CLAIMS.md](CLAIMS.md) with a status (PASS, FAIL,
+INSUFFICIENT, NOT TESTED, AHEAD-OF-EVIDENCE), evidence and an exit condition. The source is
+[`docs/claims.yml`](docs/claims.yml).
+
+```sh
+python3 tools/claims.py --check     # every README claim has a row, quotes still match, evidence files exist
+python3 tools/check_counts.py       # README and page counts match contracts/rules and the parser registry
+```
+
+- **Shows:** the register is complete for the README's claim anchors and has not drifted from the wording.
+- **Does not show:** that a PASS row is true. Read the row's evidence and run its `cmd`; that is the check.
+  Rows marked FAIL, INSUFFICIENT or AHEAD-OF-EVIDENCE are the project saying where it falls short.
+
+## 4. Rerun the evaluation scorecard
+
+[`eval/SCORECARD.md`](eval/SCORECARD.md) is generated from the gate's own JSON artifacts, never typed in.
+To regenerate it from scratch and compare with the committed card:
+
+```sh
+make scorecard-run     # = python3 tools/generate_scorecard.py --run --check, then --lint-docs
+```
+
+It takes several minutes and writes under `eval/*/out/`; do not run it at the same time as `make test`.
+`--check` fails if anything in your fresh render differs from the committed file.
+
+- **Shows:** the committed numbers are what the harness produces at this commit.
+- **Does not show:** detection quality on real traffic. The harness runs builder-authored synthetic
+  storylines (the "digital twin"); the card's own "How to read this card" section lists each metric's blind spot.
+
+## 5. Rerun the causal-link gate
+
+FENGARDE calls a link between two alerts "causal" only under ADR-012
+([`docs/adr/012-causal-evidence-keys.md`](docs/adr/012-causal-evidence-keys.md)): a source-assigned key
+(Sysmon process tree, Suricata/Zeek flow), observed scope, forward order. The gate grades the real
+pipeline on the keyed storylines and must be able to say no:
+
+```sh
+python3 eval/twin/test_causal_gate_wiring.py
+```
+
+It checks that the graded links are the pipeline's own output, that the controls (key shuffle, key forge,
+mirror, swap, shift by one hour) hold on the real storylines, and that each control goes red on a planted
+mutant. The current numbers and their limits are in claim rows `causal-key-linked` and `why-evidence`
+in [CLAIMS.md](CLAIMS.md).
+
+- **Shows:** on the synthetic keyed storylines, the links the pipeline calls causal are the ones the
+  scenario author keyed, and order manipulations are caught.
+- **Does not show:** the same on a real Sysmon, Suricata or Zeek capture. No real capture has been graded yet.
+
+## 6. Check an evidence package with the offline verifier
+
+```sh
+fengarde-demo --evidence-out pkg.json
+fengarde-verify pkg.json
+fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
+```
+
+[`tools/verify_evidence.py`](tools/verify_evidence.py) recomputes every block hash, every link, the chain
+head and the package id, with no stack and no network, and names the block that fails. Try it: change one
+character inside any block of `pkg.json` and run it again; it fails and names that block. The test that
+does exactly this is [`tools/test_verify_evidence.py`](tools/test_verify_evidence.py). A package from a
+running stack comes from `GET /incidents/{id}/evidence`.
+
+- **Shows:** the file is internally consistent, so a change to it after export is caught.
+- **Does not show:** that the stored alerts and events are the ones originally ingested. See limitations.
+
+## Limitations
+
+Read these before you quote a result.
+
+- **Synthetic data.** The one-minute path, the twin storylines, the scorecard and the causal-link gate
+  all run on data written by the project. No number on this page comes from real production traffic;
+  [SSOT.md](SSOT.md) says which fixtures are real captures and which are derived.
+- **Laptop-scale capacity.** Every throughput number was measured on one contended laptop (Intel
+  i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica, 100
+  events/s sustained with three. Nothing is extrapolated to other hardware; see
+  [`docs/sizing.md`](docs/sizing.md) and [`benchmark/loadtest.md`](benchmark/loadtest.md).
+- **Evidence is rebuilt, not sealed.** The evidence package is built from the store on each request and
+  verified in the same call. It is not signed, not persisted and not anchored outside the store. A
+  verifier PASS therefore means "consistent with itself", not "unchanged since ingest"; whoever can
+  change the store can produce a new package that also passes. A signature or external anchor is roadmap
+  item S1, not built. Claim row `evidence-tamper-evident` stays NOT TESTED until it is.
+- **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
+  model. Real triage needs a local Ollama (`OLLAMA_URL`).
+- **The project page is a recording** of a lab run and has not been regenerated since; its rule and
+  parser counts are older than the repository's (claim row `page-rule-count`, FAIL).
+- **Signatures are about artifacts, not correctness** (section 1).
+
+## Report what you found
+
+A result that contradicts a claim, or confirms one, is worth an issue:
+[open one here](https://github.com/supermhel/fengarde/issues/new/choose) and name the claim row and the
+exact commands you ran. Say whether only you have run it; the project marks such results as
+author-verified until someone else reruns them. A security problem goes to [SECURITY.md](SECURITY.md),
+never a public issue.

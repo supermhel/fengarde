@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap R5: REPRODUCE.md, docs + one lint test)
+
+- `REPRODUCE.md`: how an outsider checks the project without trusting it: release signatures and SLSA provenance
+  (commands from SECURITY.md; v0.12.0 not re-verified for this page, last recorded check v0.11.3), the one-minute path
+  and its stage test, the claim register check, the scorecard rerun, the causal-link gate, and the R3 offline evidence
+  verifier, each with what a pass shows and does not show. Limitations: synthetic data, laptop-scale capacity, evidence
+  rebuilt from the store and not sealed, stub AI, the project page is a stale recording. Snapshot dated 2026-12-02.
+- `tools/test_reproduce_doc.py` (run_all_tests.sh tier fast): relative links and anchors resolve, every script, make
+  target, console script and claim row it names exists, the snapshot is dated, the three required limits are present.
+- README "What is real" links REPRODUCE.md.
+
 ### Added (2026-12-02, roadmap R3: offline evidence verifier, tools/CI/packaging only, no services/ change)
 
 - `tools/verify_evidence.py` (`fengarde-verify FILE` after `pip install -e .`): checks an exported evidence package JSON
