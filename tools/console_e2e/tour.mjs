@@ -5,9 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BASE, REPO, creds, launch, sleep } from "./lib.mjs";
 
-// Absolute: ffmpeg's concat list resolves relative paths against the list's own folder, so a relative
-// outDir (`node tour.mjs out`) was looked up as out/out/frames.
-const out = path.resolve(process.argv[2] || "out");
+const out = process.argv[2];
 const C = creds();
 const TRAFFIC = path.join(REPO, "tools", "console_tour_traffic.py");
 const ATTACKER = "203.0.113.99";
@@ -142,9 +140,10 @@ frames.forEach((f, i) => {
   const name = `f${String(i).padStart(5, "0")}.jpg`;
   fs.writeFileSync(`${dir}/${name}`, Buffer.from(f.data, "base64"));
   const next = frames[i + 1]?.t ?? f.t + 1;
-  lines.push(`file '${dir}/${name}'`, `duration ${Math.max(0.02, next - f.t).toFixed(3)}`);
+  // relative to frames.txt: ffmpeg's concat demuxer resolves entries against the list file's folder
+  lines.push(`file 'frames/${name}'`, `duration ${Math.max(0.02, next - f.t).toFixed(3)}`);
 });
-lines.push(`file '${dir}/f${String(frames.length - 1).padStart(5, "0")}.jpg'`);
+lines.push(`file 'frames/f${String(frames.length - 1).padStart(5, "0")}.jpg'`);
 fs.writeFileSync(`${out}/frames.txt`, lines.join("\n"));
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", `${out}/frames.txt`,
   "-vf", "fps=25,scale=1280:720,format=yuv420p", "-c:v", "libx264", "-crf", "29", "-preset", "slow", "-movflags", "+faststart", "-an", `${out}/tour.mp4`]);

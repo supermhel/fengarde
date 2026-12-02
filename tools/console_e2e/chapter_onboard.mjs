@@ -1,12 +1,9 @@
-import path from "node:path";
 // Chapter: connect a device. Pick the device type, read the config, tell the page which sender to wait for, then a
 // real syslog line arrives over UDP 5514 and the page confirms the first event.      node chapter_onboard.mjs <outDir>
 import { spawn } from "node:child_process";
 import { record } from "./tourlib.mjs";
 
-// Absolute: ffmpeg's concat list resolves relative paths against the list's own folder, so a relative
-// outDir (`node tour.mjs out`) was looked up as out/out/frames.
-const out = path.resolve(process.argv[2] || "out");
+const out = process.argv[2];
 const SENDER = "198.51.100.214";
 await record("chapter-onboard", out, async ({ page, sleep, clickOn, nav, signIn }) => {
   await signIn("admin", { look: 300, fast: true });
