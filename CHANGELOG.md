@@ -13,6 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. REPRODUCE.md, TESTING.md and the verifier CLI (R3-R6) are marked "coming" on `/reproduce` until they exist.
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light/dark and phone width.
 
+### Fixed (2026-12-01, docs truth pass, docs only)
+
+- Stale status text corrected against the code and GitHub: `SSOT.md` (baseline note, branch rows for PRs #213, #214, #217, #218 and #131 now say merged, ADR count 12, the never-committed WS-8 build-plan row), `README.md` and `docs/deployment.md` (latest tag v0.12.0), `docs/upgrade.md` (0.12.0 dated 2026-11-19 as in this file), the edge-time proposal (superseded by ADR-011), ADR-012 (PRs #152/#153 merged 2026-11-19), `benchmark/README.md` (rule count at snapshot), the periodicity spec (`window.py` path). Not changed on purpose: `docs/index.html` counts and the `SSOT.md` split (both decided separately).
+
+### Changed (2026-12-01, roadmap S10: NIS2 incident draft timeline wording)
+
+- `services/ws3-indexer/nis2_template.py`: the incident draft's "Causal timeline" / "Kausaler Ablauf" is now
+  "Timeline of the incident" / "Zeitlicher Ablauf". Each line names its ADR-012 kind: entity edges read
+  `entity-linked` (tactic-derived kinds such as `caused_by` are marked as MITRE labels), ADR-012 links read
+  `key-linked` or `causal` by the same rules as the console's evidence panel (new `evidence_kind.py`; owner-ratified:
+  agent_session never causal, a tie keeps causal eligibility only on process_tree), and a member alert with no edge or
+  link gets its own line (the one-minute path listed 1 of 2 alerts before). A short gloss is printed only for kinds
+  the draft uses.
+- New `test_nis2_timeline_kinds.py`: 200 drafts (every basis x trust x order, DE and EN) say "causal" iff a link is
+  causal by ADR-012; 9 mutations of the template and the kind rules are caught. Claim row `nis2-draft-causal-heading`
+  is now PASS. `fixtures-ai-ot.json` regenerated (its incident reports changed). The demo's lab scenario is a
+  recording and keeps the old heading in its pre-recorded reports until it is re-recorded on a live stack.
+
 ### Added (2026-12-01, ADR-012 order controls and hop rule on causal links, roadmap B3)
 
 - `eval/twin/link_order_controls.py`: the ADR-012 s.3 order controls `mirror`, `swap` and `shift_1h` on the causal links, run in the asserted AND the observed pass (alert times rewritten before the real ws8, keys untouched), pooled in `report.causal_links_pooled`, blocking in the `scenario_matrix` self-check, ratcheted (`causal/(observed/)order/...`, `controls/{mirror,swap,shift_1h}_ok`) and on `eval/SCORECARD.md`. Test `eval/twin/test_link_order_controls.py` (a ws8 ignoring time breaks mirror and swap, a frozen ws8 clock breaks shift_1h); the real-storyline mutants are in `eval/twin/test_causal_gate_wiring.py` (f).

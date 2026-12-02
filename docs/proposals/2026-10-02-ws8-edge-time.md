@@ -1,6 +1,6 @@
 # Proposal: giving WS-8 an honest notion of event time on its edges
 
-**Status:** proposal only. **Needs an owner decision** before anything in `services/` or `contracts/` changes; nothing in this document is ratified, and ADR-009 / ADR-010 stay authoritative.
+**Status (2026-12-01): superseded by ADR-011** (Accepted 2026-11-13), which records that options A and B of this proposal are already shipped and which options stay open. The text below is the original 2026-10-02 proposal, kept as written: it was "proposal only" and "needs an owner decision" at that date, and ADR-009 / ADR-010 stayed authoritative until ADR-011.
 **Date:** 2026-10-02 · **Nothing in `services/` or `contracts/` changes in the step that wrote this.** The evaluation harness gained `eval/twin/causal_order.py` and `eval/adversarial/order_controls.py` (read-only consumers of the existing `incident.graph` payload).
 **Touches if adopted:** option A, docs and a contract test only. Option B, one new pure read-side module beside `campaigns.py`. Options C and D are listed for the owner and are not designed here.
 

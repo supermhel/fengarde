@@ -28,24 +28,15 @@ from __future__ import annotations
 
 import copy
 
+# One copy of WS-8's provenance rule for ws3 (also used by the NIS2 timeline, roadmap S10).
+from evidence_kind import provenance_event_id  # noqa: F401  (re-exported: test_graph_links uses it)
+
 # Same map as services/ws8-correlation/correlator.py::_KEY_BASIS (ws3 cannot
 # import ws8). "logon" has no basis: logon keys never produce a link.
 BASIS_NS = {"process_tree": "proc", "network_flow": "flow", "agent_session": "agent"}
 _FROM_ROLES = {"proc": ("self",), "flow": ("self", "member"), "agent": ("self", "member")}
 _TO_ROLES = {"proc": ("parent",), "flow": ("self", "member"), "agent": ("self", "member")}
 _TRUST = ("observed", "asserted", "declared")
-
-
-def provenance_event_id(alert: dict) -> str | None:
-    """WS-8's ``_provenance_event_id``: first ``event_ids`` element, else the
-    alert id. Mirrored, not imported (ws3 ships without ws8)."""
-    ev = alert.get("event_ids")
-    if isinstance(ev, (list, tuple)) and ev and isinstance(ev[0], (str, int)) and str(ev[0]):
-        return str(ev[0])
-    if isinstance(ev, str) and ev:
-        return ev
-    aid = alert.get("alert_id")
-    return str(aid) if aid else None
 
 
 def _alert_keys(alert: dict, ns: str):
