@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap S13: proposal only, owner decides)
+
+- `docs/proposals/2026-12-reconstructed-process-links.md`: proposed ADR-012 amendment for a separately labelled
+  `reconstructed` process-link tier (host + PID + start time, tracked over 4688/4689 and ETW process start/end) for
+  sources without a producer process GUID; never causal, graded against Sysmon `ProcessGuid` on the same hosts. No code changed.
+
 ### Added (2026-12-02, roadmap R6: governance, docs + one consistency test)
 
 - `GOVERNANCE.md`: roles; contributor ladder (first contribution via `good first issue`, regular contributor, reviewer)
