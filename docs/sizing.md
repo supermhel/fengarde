@@ -92,12 +92,20 @@ not apply.
 `force_merge` + `read_only` (warm state) shrink storage and stop writes to
 aged indices; deletion is a hard delete of the whole index at the stated age.
 Indices not matched by any pattern keep no ISM policy — retention does not
-apply to them and they grow without bound. That includes indices WS-3 writes
-in production: `incident-graphs*` (incident graphs; `router.py`), `entities*`
-(entity records), and `assets*` (an index template exists for `assets` in
-`infra/provision.sh`, but no ISM policy file matches it). Also experiment/dev
-indices. Give these their own policy or delete them yourself; do not count
-them as bounded when sizing disk.
+apply to them and they grow without bound. Two WS-3 indices are in that state
+on purpose, and `tools/test_ism_coverage.py` (in the gate) fails if WS-3 starts
+writing any other index without a policy:
+
+| Index | Why it has no policy | What bounds it |
+|---|---|---|
+| `incident-graphs*` (incident graphs, `router.py`) | Flat index, one canonical document per incident id, updated in place. ISM can only delete a whole index by `min_index_age`, so a 365d policy would delete every live graph one year after the index was created. | Nothing yet: unbounded until the routing is bucketed by `first_seen` like `incidents-*` (roadmap S7b). |
+| `entities*` (entity records, WS-9 output) | Same: one canonical document per entity id, merged in place. | Nothing yet (S7b). |
+
+Do not count these two as bounded when sizing disk; delete them yourself if
+you need the space. `assets*` is not on this list: WS-3 never writes an
+`assets` index (WS-6 keeps the inventory in SQLite), so the `assets` index
+template in `infra/provision.sh` is currently unused. Experiment and
+development indices also keep no policy.
 
 ## Storage estimate (events/sec to bytes — measured anchor only)
 
