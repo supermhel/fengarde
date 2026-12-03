@@ -17,19 +17,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On startup, every stored checkpoint is re-checked: canonical body, tenant, signature, order, and root against the stored leaves. A mismatch refuses to start. A crash-torn tail is cut back.
 - The store signs `"store": "local"` and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
 - Not yet:
-  - no production signer (Ed25519 needs a crypto dependency the owner has not approved yet);
+  - no production signer (Ed25519 needs a crypto dependency the owner has not approved yet). `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses it unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time;
   - no `main.py`, Dockerfile, compose or helm entry;
   - no bus topic in or out (WP-2b waits for the owner to accept ADR-013's derived points).
 
   Nothing in the pipeline uses it. The claim row `evidence-tamper-evident` stays NOT TESTED.
-- `services/ws10-sealer/test_sealer_core.py` (run_all_tests.sh; ws10 added to the CI mypy loop) uses a test-only HMAC signer defined in the test file. It covers:
+- `services/ws10-sealer/test_sealer_core.py` (run_all_tests.sh; ws10 added to the CI mypy loop). It covers:
+  - the test-signer guard: refused by default, refused for a truthy non-bool flag, refused when hidden in the per-tenant map or swapped in after startup, and no checkpoint written;
   - append, checkpoint and reopen;
   - the checkpoint policy;
   - crash repair;
   - ten tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, a local-to-object-lock relabel, reordering, another tenant's directory or checkpoint, truncation, garbage and non-canonical lines);
   - the documented local-store limit (a host-admin rollback still opens cleanly);
   - proofs from a reopened log against the stored checkpoints.
-- Hand mutation check: 16 mutants, 15 killed (two of them only after two tests were added). The one survivor (dropping the reset of the pending-leaf timer) is equivalent to the original, because the next append resets that timer anyway.
+- Hand mutation check: 20 mutants, 19 killed (two of them only after two tests were added; all 4 guard mutants were killed). The one survivor (dropping the reset of the pending-leaf timer) is equivalent to the original, because the next append resets that timer anyway.
 
 ### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
 

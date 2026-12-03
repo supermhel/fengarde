@@ -18,6 +18,7 @@ from typing import Protocol
 
 from shared import sealing
 
+import insecure_test_signer
 import log_store
 
 CHECKPOINT_EVERY_MS = 60_000
@@ -44,13 +45,32 @@ class KeyMap:
         return self.per_tenant.get(tenant_id, self.default)
 
 
+class TestSignerRefused(RuntimeError):
+    """The sealer was given a test-only signer without the explicit test flag."""
+
+
+def _is_test_signer(signer: object) -> bool:
+    return isinstance(signer, insecure_test_signer.InsecureTestSigner) or bool(getattr(signer, "test_only", False))
+
+
 class Sealer:
-    """The deployment's sealer: one `TenantLog` per tenant under `root`."""
+    """The deployment's sealer: one `TenantLog` per tenant under `root`.
+
+    Startup guard: a signer marked test-only (`InsecureTestSigner`, or any
+    signer with `test_only = True`) is refused unless `allow_test_signer=True`
+    is passed. Only tests pass it, so nothing outside tests can write a
+    checkpoint "signed" by something that is not a signature."""
 
     def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
-                 every_leaves: int = CHECKPOINT_EVERY_LEAVES):
+                 every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False):
         if every_ms <= 0 or every_leaves <= 0:
             raise ValueError("checkpoint intervals must be positive")
+        test_signers = [s for s in [keys.default, *keys.per_tenant.values()] if _is_test_signer(s)]
+        if test_signers and allow_test_signer is not True:
+            raise TestSignerRefused(
+                f"refusing to seal with a test-only signer ({insecure_test_signer.LABEL}); "
+                "pass allow_test_signer=True in tests only")
+        self.allow_test_signer = allow_test_signer is True
         self.root = Path(root)
         self.keys = keys
         self.every_ms = every_ms
@@ -101,7 +121,9 @@ class Sealer:
         # A checkpoint never goes back in time, even if the host clock does.
         time_ms = max(now_ms, last["time_ms"]) if last else now_ms
         signer = self.keys.signer_for(tenant_id)
-        body = sealing.checkpoint_body(tenant_id=tenant_id, kind=kind, store=self.store_kind,
+        if _is_test_signer(signer) and not self.allow_test_signer:   # `keys` can be swapped after __init__
+            raise TestSignerRefused(f"refusing to sign with a test-only signer ({insecure_test_signer.LABEL})")
+        body =sealing.checkpoint_body(tenant_id=tenant_id, kind=kind, store=self.store_kind,
                                        tree_size=log.size, root_hash=log.log.root().hex(),
                                        time_ms=time_ms, key_id=signer.key_id)
         rec = log.write_checkpoint(body, signer.sign(body))

@@ -1,19 +1,20 @@
 """WS-10 sealer core tests (ADR-013 WP-2a).
 
-Signing here uses a TEST-ONLY HMAC signer defined in this file, so the tests
-exercise the store and the policy without a crypto dependency. It is not a
-production signer and nothing outside this file can import it.
+Signing here uses `insecure_test_signer.InsecureTestSigner`: TEST ONLY, NOT A
+SIGNATURE (an HMAC). It lets the store and the policy be tested without a
+crypto dependency. Every Sealer below passes `allow_test_signer=True`; the
+startup guard that refuses it otherwise is tested in section 0.
 
-Covers: append + checkpoint + reopen; the 60 s / 10,000-leaf policy; restart
-recovery (partial leaf, partial checkpoint line); tamper refusal at startup
-(leaf byte, root, signature, key, tenant, order, canonical form, truncation);
-the documented local-store limit; the key map; proofs from a reopened log
-verifying against the stored checkpoint; the owner's warning text.
+Covers: the test-signer guard; append + checkpoint + reopen; the 60 s /
+10,000-leaf policy; restart recovery (partial leaf, partial checkpoint line);
+tamper refusal at startup (leaf byte, root, signature, key, tenant, order,
+canonical form, truncation); the documented local-store limit; the key map;
+proofs from a reopened log verifying against the stored checkpoint; the
+owner's warning text.
 """
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import sys
 import tempfile
@@ -25,6 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from shared import sealing  # noqa: E402
 
+import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
 
@@ -48,27 +50,11 @@ def raises(exc, fn, *a, **kw) -> str | None:
     return None
 
 
-class HmacTestSigner:
-    """TEST ONLY: HMAC-SHA256 stands in for Ed25519 so the store can be tested
-    without a crypto dependency. The key id is derived like a real one, from a
-    32-byte "public" value (here sha256 of the secret)."""
-
-    def __init__(self, secret: bytes):
-        self.secret = secret
-        self.key_id = sealing.key_id(hashlib.sha256(secret).digest())
-
-    def sign(self, body: bytes) -> bytes:
-        return hmac.new(self.secret, body, hashlib.sha256).digest()
+HmacTestSigner = its.InsecureTestSigner
 
 
-def make_keys(*signers: HmacTestSigner, per_tenant=None) -> sl.KeyMap:
-    by_id = {s.key_id: s for s in signers}
-
-    def verify(key_id: str, body: bytes, sig: bytes) -> bool:
-        s = by_id.get(key_id)
-        return s is not None and hmac.compare_digest(s.sign(body), sig)
-
-    return sl.KeyMap(signers[0], verify, per_tenant)
+def make_keys(*signers: its.InsecureTestSigner, per_tenant=None) -> sl.KeyMap:
+    return sl.KeyMap(signers[0], its.verifier(*signers), per_tenant)
 
 
 K1 = HmacTestSigner(b"deployment-key")
@@ -82,11 +68,44 @@ def leaves(n: int, start: int = 0) -> list[bytes]:
 
 
 def fresh(root: Path, **kw) -> sl.Sealer:
-    return sl.Sealer(root, make_keys(K1, K2), **kw)
+    return sl.Sealer(root, make_keys(K1, K2), allow_test_signer=True, **kw)
+
+
+class StubRealSigner:
+    """Stands in for a production signer (no test_only marker) to show the
+    guard targets test signers only. It never signs in these tests."""
+
+    key_id = "0" * 16
+
+    def sign(self, body: bytes) -> bytes:
+        raise AssertionError("not used")
 
 
 with tempfile.TemporaryDirectory() as td:
     root = Path(td)
+
+    # --- 0. the test-signer guard ---------------------------------------------
+    check(its.LABEL == "test only, not a signature" and K1.label == its.LABEL and K1.test_only,
+          "the test signer is labelled 'test only, not a signature'")
+    msg = raises(sl.TestSignerRefused, sl.Sealer, root / "guard", make_keys(K1))
+    check(msg is not None and "test only, not a signature" in msg, f"a Sealer refuses the test signer by default ({msg})")
+    for bad_flag in (1, "yes", "true"):
+        check(raises(sl.TestSignerRefused, sl.Sealer, root / "guard", make_keys(K1), allow_test_signer=bad_flag)
+              is not None, f"only allow_test_signer=True (the bool) opens the guard, not {bad_flag!r}")
+    real = StubRealSigner()
+    check(raises(sl.TestSignerRefused, sl.Sealer, root / "guard",
+                 sl.KeyMap(real, its.verifier(), {"tb": K2})) is not None,
+          "a test signer hidden in the per-tenant map is refused too")
+    ok = sl.Sealer(root / "guard", sl.KeyMap(real, its.verifier()))
+    check(ok.allow_test_signer is False, "a non-test signer starts without the flag")
+    ok.keys = make_keys(K1)                        # swapped in after the startup check
+    ok.append("t1", [b"x"], T0)
+    msg = raises(sl.TestSignerRefused, ok.checkpoint, "t1", T0)
+    check(msg is not None, f"a test signer swapped in later is refused at signing time ({msg})")
+    check(not (log_store.tenant_dir(root / "guard", "t1") / "checkpoints.jsonl").exists(),
+          "no checkpoint file was written by the refused signer")
+    check(its.InsecureTestSigner(b"a").key_id != its.InsecureTestSigner(b"b").key_id, "distinct test keys, distinct ids")
+    check(raises(ValueError, its.InsecureTestSigner, b"") is not None, "an empty test secret is rejected")
 
     # --- 1. append, checkpoint, reopen ---------------------------------------
     s = fresh(root)

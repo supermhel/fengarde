@@ -10,15 +10,30 @@ and `fengarde-verify` are unchanged. The claim row `evidence-tamper-evident` sta
 |---|---|
 | `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes) and `checkpoints.jsonl` (signed checkpoints). On open it re-checks every checkpoint: canonical body, tenant, signature, order, and root against the stored leaves. A mismatch raises `LogIntegrityError` and the sealer must not start. A crash-torn tail (a partial leaf or a partial checkpoint line, never covered or acknowledged) is cut back. |
 | `sealer.py` | `Sealer`: per-tenant logs, the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
-| `test_sealer_core.py` | The tests, with a test-only HMAC signer defined in the test file. |
+| `insecure_test_signer.py` | `InsecureTestSigner`: **test only, not a signature**. It is an HMAC-SHA256 that stands in so the store can be tested without a crypto dependency. Anyone holding its secret can forge it, and nobody else can check it. |
+| `test_sealer_core.py` | The tests. |
 
 Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/shared/sealing.py` (WP-1).
 
 ## The signing key
 
-`Signer` is an interface (`key_id`, `sign(body)`). The production Ed25519 signer needs a crypto dependency,
-which waits for the owner's decision. Until then no production signer exists, and nothing can seal in
-production.
+`Signer` is an interface (`key_id`, `sign(body)`). The production Ed25519 signer needs a crypto dependency
+(PyCA `cryptography`, hash-pinned), which waits for the owner's decision. Until then no production signer
+exists, and nothing can seal in production.
+
+**Startup guard.** `Sealer` refuses a test-only signer (`InsecureTestSigner`, or any signer with
+`test_only = True`) unless it is constructed with `allow_test_signer=True`, the bool. Only tests pass that. The
+check runs at construction, over the default key and every per-tenant key, and again at signing time, in
+case `keys` is swapped later. So nothing outside tests can write a checkpoint "signed" with something that is
+not a signature.
+
+**Where the crypto dependency lands:**
+- ws10 needs Ed25519 **sign** and **verify**: sign to cut checkpoints, verify to re-check stored checkpoints at
+  startup.
+- `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). The proposal is an optional extra
+  (`pip install fengarde[sealed]`), so v1 verification keeps its single PyYAML dependency. A v2 signature that
+  cannot be checked because the extra is missing is reported as not verified, never as a pass.
+- ws3 needs nothing: it carries signatures and never checks them.
 
 ## Storage guarantee
 
