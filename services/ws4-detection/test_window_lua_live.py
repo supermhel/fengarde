@@ -180,7 +180,12 @@ def pipeline_parity(client, ns: str) -> list[str]:
         state = {}
         pre = f"{ns}:pl:{variant}:"
         for k in client.scan_iter(pre + "*"):
-            state[k[len(pre):]] = (client.zrange(k, 0, -1, withscores=True), client.ttl(k))
+            # S11: keyed evidence windows add a hash (`:kh:`) next to their zset (`:k:`)
+            kind = client.type(k)
+            kind = kind.decode() if isinstance(kind, bytes) else kind
+            body = (sorted(client.hgetall(k).items()) if kind == "hash"
+                    else client.zrange(k, 0, -1, withscores=True))
+            state[k[len(pre):]] = (kind, body, client.ttl(k))
         out[variant] = (matched, sink.alerts, state)
     fails = []
     (m1, a1, s1), (m2, a2, s2) = out["seq"], out["pipe"]
@@ -195,8 +200,8 @@ def pipeline_parity(client, ns: str) -> list[str]:
         fails.append(f"pipeline parity: window keys differ ({len(s1)} vs {len(s2)})")
     else:
         for k in s1:
-            (z1, t1), (z2, t2) = s1[k], s2[k]
-            if z1 != z2 or abs(t1 - t2) > 2:
+            (k1, z1, t1), (k2, z2, t2) = s1[k], s2[k]
+            if k1 != k2 or z1 != z2 or abs(t1 - t2) > 2:
                 fails.append(f"pipeline parity: window {k} differs")
                 break
     print(f"  pipeline parity: {len(events)} events x2, {len(a1)} alert messages, {len(s1)} window keys")
