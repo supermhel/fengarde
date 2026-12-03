@@ -103,7 +103,9 @@ export interface ApiKeyMeta { key_id: string; tenant_id: string; scope?: string;
 export interface AuditEntry { ts: string; event: string; actor: string; tenant_id?: string | null; detail?: Record<string, unknown> }
 export interface UserRow { username: string; role: string; tenant_id: string; created_at?: string; last_login_at?: number | null; /* epoch seconds */ mfa_active: boolean; disabled: boolean }
 export interface WebhookRow { id: string; scheme: string; host: string; tenant_id?: string; min_score?: number; secret_env: string; enabled: boolean }
-export interface Session { username: string; role: string; tenant_id: string; csrf_token?: string }
+// mfa_setup_required (S3b): an admin without active TOTP while WS-3 enforces admin MFA; every route but
+// /auth/me, logout and the MFA enrolment pair answers 403 until the code is verified.
+export interface Session { username: string; role: string; tenant_id: string; csrf_token?: string; mfa_setup_required?: boolean }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; reason: string };
 

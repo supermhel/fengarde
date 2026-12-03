@@ -30,7 +30,11 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
 [tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
-env file, then enable TOTP for that account on the Account page.
+env file. The console opens the Account page and nothing else: the hardened profile requires TOTP for
+every admin (`FENGARDE_REQUIRE_ADMIN_MFA=true`), so WS-3 answers every other request from that
+session with 403 `mfa_setup_required` until you have added the secret to an authenticator app and
+verified a code. The same session then works normally; later logins need the code. Enrol right
+after the install: until then the admin account is protected by its password alone.
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
 key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
@@ -55,7 +59,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies use the plugin's default cookie password (LIMIT below). |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
-| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
+| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
@@ -94,8 +98,9 @@ in it.
 
 ## Known limits (the check prints them as LIMIT)
 
-- **MFA is not forced.** TOTP is per-user opt-in; enable it for every admin right after the first
-  login. Enforcing it needs a ws3 change (follow-up).
+- **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in. An
+  admin's first enrolment is protected by the password alone (the enrolment routes ask for it again),
+  so enrol right after the install and after creating each admin.
 - **OpenSearch HTTP is plaintext inside the compose network.** It uses basic auth and is not
   published; TLS terminates at Caddy. Anyone who can join the compose network can see that
   traffic.

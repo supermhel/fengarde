@@ -136,7 +136,10 @@ with actual per-user identity and roles:
   disarm or re-provision an account's MFA, since re-provisioning
   unconditionally resets `totp_active` to 0. Rate-limited per username in a
   namespace separate from login lockout, and every attempt (success or
-  failure) is written to the audit log below.
+  failure) is written to the audit log below. `FENGARDE_REQUIRE_ADMIN_MFA=true`
+  (set by the hardened profile) makes it mandatory for admins: an admin
+  without active TOTP gets a session that can only enrol, and every other
+  request, the nginx auth gates included, answers 403 until a code is verified.
 - **Admin audit log** (`services/ws3-indexer/audit.py`, always on when RBAC is
   enabled) — append-only JSONL, capacity-capped (oldest entries tail-trimmed,
   never rewritten in place), fail-open (a write failure is swallowed and

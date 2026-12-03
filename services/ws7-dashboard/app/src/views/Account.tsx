@@ -28,11 +28,14 @@ export function Account() {
     setBusy(false);
     if (!r.ok) return setErr(r.status === 429 ? t.tooMany : r.reason);
     setDone(true); setPassword(""); setSecret(null);
+    // S3b: an enrolment-only admin session becomes a full one now; reload so /auth/me and the data refetch.
+    if (session?.mfa_setup_required) { location.hash = "#/overview"; location.reload(); }
   }
 
   return (
     <>
       <h1 className="view-title">{t.account}</h1>
+      {session.mfa_setup_required && <p className="err" role="alert">{t.mfaRequired}</p>}
       <div className="grid g2" style={{ alignItems: "start" }}>
         <section className="panel">
           <h2>{t.signedInAs}</h2>

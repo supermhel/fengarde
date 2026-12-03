@@ -94,7 +94,7 @@ paths:
       responses:
         "200": { description: caller is admin or holds the API key }
         "401": { description: no valid session or API key }
-        "403": { description: valid session, role is not admin }
+        "403": { description: "valid session, role is not admin; or an admin session still enrolling TOTP while FENGARDE_REQUIRE_ADMIN_MFA is on (error: mfa_setup_required)" }
   /api/v1/dashboard/alerts:
     get:
       summary: "Console alert feed in OpenSearch response shape (WP-6.2; nginx /api/alerts proxies here). Newest 50 rule alerts (rule_title present) with time >= gte. Session callers are pinned to their own tenant; admin and the API key see all tenants (tenant_id may narrow). Invalid gte means 0."
@@ -322,6 +322,10 @@ components:
         username: { type: string }
         role: { type: string, enum: [read_only, analyst, admin] }
         tenant_id: { type: string }
+        csrf_token: { type: string }
+        mfa_setup_required:
+          type: boolean
+          description: "S3b: true for an admin without active TOTP while FENGARDE_REQUIRE_ADMIN_MFA is on. That session reaches only /auth/me, /auth/logout and /auth/mfa/{enable,verify} (own account); every other route answers 403 {error: mfa_setup_required} until the TOTP is verified."
     Triage:
       type: object
       properties:

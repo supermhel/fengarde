@@ -15,6 +15,15 @@ Endpoints:
   POST /inventory/assets                 -> admin-only, RBAC mode only
                                             (admin_api.py, inventory_write.py)
 
+S3b (c), FENGARDE_REQUIRE_ADMIN_MFA=true (the hardened profile sets it): an
+admin whose TOTP is not active can still log in, but that session reaches only
+GET /auth/me, POST /auth/logout and POST /auth/mfa/{enable,verify} for itself.
+Everything else, including the nginx auth_request gates /auth/check and
+/auth/check-admin, answers 403 {"error": "mfa_setup_required"} until the
+admin's TOTP is verified. The check runs on every request, so the same session
+works normally as soon as enrolment completes. Login and /auth/me report
+`mfa_setup_required` so the console can open the enrolment page.
+
 Every state-changing (POST) request made with an active session must echo the
 session's csrf_token (from /auth/login or /auth/me) back as an `X-CSRF-Token`
 header, or it's rejected 403 -- see `_check_csrf`'s docstring. A no-op when
@@ -131,6 +140,28 @@ _MAX_NOTE_CHARS = 2000
 _STATUSES = {"new", "triaged", "closed", "false_positive", "true_positive"}
 _CAS_MAX_RETRIES = 5  # optimistic-concurrency retry bound (see route_post_triage)
 _SESSION_COOKIE = "fengarde_session"
+
+
+def _admin_mfa_required() -> bool:
+    """S3b (c): FENGARDE_REQUIRE_ADMIN_MFA=true forces TOTP on every admin account."""
+    return os.getenv("FENGARDE_REQUIRE_ADMIN_MFA", "").strip().lower() in ("1", "true", "yes")
+
+
+def mfa_setup_pending(deps, session) -> bool:
+    """S3b (c): True for an admin session whose TOTP is not active while
+    FENGARDE_REQUIRE_ADMIN_MFA is on. A user-store error counts as pending
+    (fail closed)."""
+    if session is None or session is True or not _admin_mfa_required() or session.role != "admin":
+        return False
+    try:
+        return not deps.users_db.is_totp_enabled(session.username)
+    except Exception:  # noqa: BLE001 - fail closed on a broken user store
+        return True
+
+
+_MFA_SETUP_BODY = {"error": "mfa_setup_required",
+                   "detail": "this admin account must enable two-factor authentication (POST /auth/mfa/enable, "
+                             "then /auth/mfa/verify) before anything else"}
 _FAMILIES = {"bank", "dc", "common"}
 _DEFAULT_LIST_LIMIT = 50
 _MAX_LIST_LIMIT = 200
@@ -314,7 +345,8 @@ def route_auth_me(self):
     # lost, session cookie still valid) can recover it without a
     # fresh login.
     return self._send(200, {"username": session.username, "role": session.role,
-                             "tenant_id": session.tenant_id, "csrf_token": session.csrf_token})
+                             "tenant_id": session.tenant_id, "csrf_token": session.csrf_token,
+                             "mfa_setup_required": mfa_setup_pending(self.deps, session)})
 
 
 def route_auth_check(self):
@@ -743,6 +775,9 @@ def route_auth_login(self):
 
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"])
     csrf_token = self.deps.sessions.resolve(token).csrf_token
+    # S3b (c): an admin without active TOTP gets an enrolment-only session (see the module docstring).
+    mfa_setup_required = (_admin_mfa_required() and row["role"] == "admin"
+                          and not self.deps.users_db.is_totp_enabled(row["username"]))
     cookie = SimpleCookie()
     cookie[_SESSION_COOKIE] = token
     cookie[_SESSION_COOKIE]["httponly"] = True
@@ -755,9 +790,11 @@ def route_auth_login(self):
     set_cookie = cookie[_SESSION_COOKIE].OutputString()
     self._audit("login_success", actor=row["username"],
                 tenant_id=row["tenant_id"],
-                detail={"username": row["username"], "role": row["role"]})
+                detail={"username": row["username"], "role": row["role"],
+                        **({"mfa_setup_required": True} if mfa_setup_required else {})})
     return self._send(200, {"username": row["username"], "role": row["role"],
-                             "tenant_id": row["tenant_id"], "csrf_token": csrf_token},
+                             "tenant_id": row["tenant_id"], "csrf_token": csrf_token,
+                             "mfa_setup_required": mfa_setup_required},
                        extra_headers={"Set-Cookie": set_cookie})
 
 
@@ -781,8 +818,12 @@ def mfa_target(self, session, body):
     """The username an MFA action applies to: the acting user by default, OR
     another user when an admin supplies `username` in the body."""
     target = body.get("username")
-    if target is None:
+    if target is None or target == session.username:
         return session.username
+    if mfa_setup_pending(self.deps, session):
+        # An admin still enrolling may set up only their own TOTP.
+        self._send(403, _MFA_SETUP_BODY)
+        return None
     if session.role != "admin":
         self._send(404, {"error": "no such path"})
         return None
@@ -1119,6 +1160,20 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return session
 
+    def _check_mfa_setup(self) -> bool:
+        """Pre-dispatch gate for every route except /auth/me, /auth/login,
+        /auth/logout and /auth/mfa/{enable,verify}: an enrolment-only admin
+        session gets 403 mfa_setup_required. True means go on."""
+        if not self.deps.rbac_enabled or not _admin_mfa_required():
+            return True
+        session = self._current_session()
+        if not mfa_setup_pending(self.deps, session):
+            return True
+        # Not audited per request: the console polls, so that would flood the trail. The
+        # login_success entry already carries mfa_setup_required.
+        self._send(403, _MFA_SETUP_BODY)
+        return False
+
     def _require_role(self, minimum_role: str):
         """Return the active session if it satisfies `minimum_role`, or send an
         error response and return None. When RBAC is off this ALWAYS returns a
@@ -1273,6 +1328,8 @@ class Handler(BaseHTTPRequestHandler):
             path = self._normalized_path()
             if self.deps.rbac_enabled and path == "/auth/me":
                 return route_auth_me(self)
+            if not self._check_mfa_setup():
+                return
             if not self._check_auth():
                 return
             self._route_get(path)
@@ -1344,6 +1401,8 @@ class Handler(BaseHTTPRequestHandler):
                 return route_mfa_enable(self)
             if self.deps.rbac_enabled and path == "/auth/mfa/verify":
                 return route_mfa_verify(self)
+            if not self._check_mfa_setup():
+                return
             # Admin manual device add: session-RBAC only (inventory_write.py docstring).
             if self.deps.rbac_enabled and path == "/inventory/assets":
                 return inventory_write.route_post_inventory_asset(self)
@@ -1393,6 +1452,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.deps.rbac_enabled:
                 return self._send(404, {"error": "no such path"})
             if not self._check_csrf():
+                return
+            if not self._check_mfa_setup():
                 return
             if not self._check_auth():
                 return

@@ -1014,19 +1014,22 @@ claims:
       cmd: python tools/test_check_open_surfaces.py
     - path: services/ws3-indexer/test_opensearch_auth.py
       cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: services/ws3-indexer/test_admin_mfa_required.py
+      cmd: python services/ws3-indexer/test_admin_mfa_required.py
     - path: docs/hardened-profile.md
   note: >-
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
     merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (8, including the first console admin and the HTTP ingest token) refuses to render when missing, that
-    each published port has a recorded reason, that opening any one surface on the rendered config (9 mutations)
+    each published port has a recorded reason, that opening any one surface on the rendered config (10 mutations)
     produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened profile, that the demo feeder
     is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
-    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
-    authenticates every call. Disclosed as LIMIT by the check itself: MFA is per-user opt-in, OpenSearch HTTP is
-    plaintext inside the compose network, transport TLS uses the image's demo certificates, the Dashboards cookie
-    password is the plugin default. Whether the stack boots
+    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, that provisioning
+    authenticates every call, and that ws3 requires TOTP for admins (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement
+    itself is tested in services/ws3-indexer/test_admin_mfa_required.py). Disclosed as LIMIT by the check itself:
+    OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo certificates, the
+    Dashboards cookie password is the plugin default. Whether the stack boots
     with these settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
