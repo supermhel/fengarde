@@ -49,7 +49,7 @@ if str(TWIN) not in sys.path:
 import flow_kit  # noqa: E402
 from flow_kit import FlowBook, Sensor  # noqa: E402
 from scenario import ChainStepSpec, NegativeTwin, ScenarioDef  # noqa: E402
-from scenario_kit import epoch_ms  # noqa: E402
+from scenario_kit import epoch_ms, logon_id  # noqa: E402
 
 START_MS = epoch_ms(2025, 7, 15, 2, 0)       # Tue 2025-07-15 02:00 UTC
 _MIN = 60_000
@@ -143,8 +143,10 @@ def _make(seed: int, *, n_names: int | None = None):
     for i in range(6):                                                   # 25 s apart: six hosts inside 300 s
         ts = START_MS + 44 * _MIN + i * 25_000
         book.raw("lateral_logons", "windows_eventlog",
-                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"fs{i + 1:02d}", "IpAddress": ws,
-                  "WorkstationName": "ws-" + ws.rsplit(".", 1)[1], "TimeCreated": ts}, ts, ws)
+                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"fs{i + 1:02d}",
+                  "TargetLogonId": logon_id(f"fs{i + 1:02d}", victim, ts), "IpAddress": ws,
+                  "WorkstationName": "ws-" + ws.rsplit(".", 1)[1], "TimeCreated": ts},
+                 ts, ws, shipper=ws)
 
     rdp_src, rdp_dst = (ws, 51234), (fs, 3389)
     book.eve_alert("rdp_lateral_alert", IDS, START_MS + 50 * _MIN, f_rdp, rdp_src, rdp_dst,

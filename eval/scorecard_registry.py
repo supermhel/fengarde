@@ -1163,7 +1163,8 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "keyed_linkable counts only keys ws8 can link (proc, flow, agent); a logon key is keyed but never "
             "linkable (no logon basis). Source = siem.source_type of the alert's trigger event. Only sources whose records carry a producer id "
-            "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid). The unkeyed Sysmon "
+            "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid, Windows 4624 / 4672 / "
+            "4648 LogonId; the last is keyed but never linkable). The unkeyed Sysmon "
             "alerts come from twin records built without a ProcessGuid; real Sysmon always carries it. "
             'Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset).'),
     ),
@@ -1178,7 +1179,8 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "Family = the contracts/rules file prefix. A family mixes sources: win holds Sysmon-triggered rules "
             "(keyed) and Security / PowerShell / System-triggered rules (unkeyed in this corpus), common holds flow "
-            "rules (keyed) and syslog / ASA / DNS rules (no producer id)."),
+            "rules (keyed), Windows 4624 / 4672 logon rules (keyed by logon, not linkable) and syslog / ASA / DNS "
+            "rules (no producer id)."),
     ),
     MetricSpec(
         key="causal_unkeyed_reasons",
@@ -1190,10 +1192,10 @@ METRICS: tuple[MetricSpec, ...] = (
         control_key="keyed_coverage_split",
         blind_spot=(
             "Reason read off ws4's own key extraction on the trigger event. source_emits_no_key is CORPUS-relative: "
-            "no record of that source in this corpus had a key (18 are twin Windows 4624 / 4672 records authored "
-            "without the logon field the parser maps to a logon key; 4104, 1102, 7045, 4728 / 4732 / 4726, 5136 are "
-            "record types the parser maps no key for). no_producer_key_on_record: the source keys other records, not "
-            "this one. pid_only: a PID without a producer GUID, not causal-grade per ADR-012. scope_missing: a key "
+            "no record of that source in this corpus had a key (Active Directory 4625, syslog, ASA, DNS, ...). "
+            "no_producer_key_on_record: the source keys other records, not this one (Windows 4104, 1102, 7045, "
+            "4728 / 4732 / 4726, 5136 are record types the parser maps no key for; twin Sysmon EID 3 records built "
+            "without ProcessGuid). pid_only: a PID without a producer GUID, not causal-grade per ADR-012. scope_missing: a key "
             "value without its scope (the mcp_agent parser stamps no key scope: the ADR-012 agent_session scope is "
             "not implemented). Record type = source:EventID from the raw record. The twin has no Security 4688 or "
             "4662 trigger."),

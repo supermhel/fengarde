@@ -46,7 +46,7 @@ if str(TWIN) not in sys.path:
 import flow_kit  # noqa: E402
 from flow_kit import FlowBook, Sensor  # noqa: E402
 from scenario import ChainStepSpec, NegativeTwin, ScenarioDef  # noqa: E402
-from scenario_kit import epoch_ms  # noqa: E402
+from scenario_kit import epoch_ms, logon_id  # noqa: E402
 
 START_MS = epoch_ms(2025, 7, 18, 1, 0)       # Fri 2025-07-18 01:00 UTC
 _MIN = 60_000
@@ -129,8 +129,10 @@ def _make(seed: int, *, n_hosts: int | None = None):
     for i in range(6):                                             # 25 s apart: six hosts inside 300 s
         ts = START_MS + 14 * _MIN + i * 25_000
         book.raw("lateral_logons", "windows_eventlog",
-                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"bld{i + 1:02d}", "IpAddress": rn,
-                  "WorkstationName": "rn-" + rn.rsplit(".", 1)[1], "TimeCreated": ts}, ts, rn)
+                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"bld{i + 1:02d}",
+                  "TargetLogonId": logon_id(f"bld{i + 1:02d}", victim, ts), "IpAddress": rn,
+                  "WorkstationName": "rn-" + rn.rsplit(".", 1)[1], "TimeCreated": ts},
+                 ts, rn, shipper=rn)
 
     book.eve_alert("rev_shell_open", EDGE, START_MS + 30 * _MIN, f_rev, s_rev, d_rev,
                    signature="ET MALWARE Reverse Shell Initial Connection (bash -i)", sid=2300101, category=cat,

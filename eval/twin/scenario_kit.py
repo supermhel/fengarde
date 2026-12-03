@@ -29,6 +29,18 @@ def iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def logon_id(*parts: object) -> str:
+    """A Windows LogonId (``0x`` + 8 hex digits, never zero) derived from ``parts`` (host, user, time, ...).
+
+    Real 4624 records carry the new session in ``TargetLogonId`` and 4672 / 4648 the acting session in
+    ``SubjectLogonId``; the twin authors them so its Windows records are keyed exactly as real ones are
+    (ADR-012 ``logon`` key, scope = ``Computer``). Same parts -> same id, so a 4672 can name the session of
+    the 4624 that opened it."""
+    import hashlib  # noqa: PLC0415 - stdlib, kept local to the one helper that needs it
+    h = hashlib.sha256("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:8]
+    return "0x" + (h if h.strip("0") else "1")
+
+
 def meta(seed: int, tag: str, idx: int, ts: int, ip: str | None = None, *, tenant: str = "acme") -> dict:
     """Envelope v1 ``meta`` with a deterministic, per-storyline-unique ingest id."""
     out = {

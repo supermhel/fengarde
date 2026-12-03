@@ -54,7 +54,7 @@ if str(TWIN) not in sys.path:
 import flow_kit  # noqa: E402
 from flow_kit import FlowBook, Sensor  # noqa: E402
 from scenario import ChainStepSpec, NegativeTwin, ScenarioDef  # noqa: E402
-from scenario_kit import epoch_ms  # noqa: E402
+from scenario_kit import epoch_ms, logon_id  # noqa: E402
 
 START_MS = epoch_ms(2025, 7, 17, 3, 0)       # Thu 2025-07-17 03:00 UTC
 _MIN = 60_000
@@ -137,8 +137,10 @@ def _make(seed: int, *, n_hosts: int | None = None):
     for i in range(6):                                             # 25 s apart: six hosts inside 300 s
         ts = START_MS + 12 * _MIN + i * 25_000
         book.raw("lateral_logons", "windows_eventlog",
-                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"hmi{i + 1:02d}", "IpAddress": ew,
-                  "WorkstationName": "ew-" + ew.rsplit(".", 1)[1], "TimeCreated": ts}, ts, ew)
+                 {"EventID": 4624, "TargetUserName": victim, "Computer": f"hmi{i + 1:02d}",
+                  "TargetLogonId": logon_id(f"hmi{i + 1:02d}", victim, ts), "IpAddress": ew,
+                  "WorkstationName": "ew-" + ew.rsplit(".", 1)[1], "TimeCreated": ts},
+                 ts, ew, shipper=ew)
 
     t_recon = START_MS + 20 * _MIN
     for i in range(5):                                             # one read every 20 s (context: no shipped rule)
