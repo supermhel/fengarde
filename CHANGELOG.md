@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - ten tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, a local-to-object-lock relabel, reordering, another tenant's directory or checkpoint, truncation, garbage and non-canonical lines);
   - the documented local-store limit (a host-admin rollback still opens cleanly);
   - proofs from a reopened log against the stored checkpoints.
-- Hand mutation check: 16 of 18 mutants killed after two added tests. The remaining survivor is equivalent to the original.
+- Hand mutation check: 16 mutants, 15 killed (two of them only after two tests were added). The one survivor (dropping the reset of the pending-leaf timer) is equivalent to the original, because the next append resets that timer anyway.
 
 ### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
 
