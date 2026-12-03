@@ -13,11 +13,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `services/ws4-detection/causal_alert.py`: the `agent` key's scope is `siem.key_scope.runtime` (ADR-012: "tenant + agent runtime"), never the host. Agent keys stay `declared`. Contract A gains the additive `siem.key_scope.runtime`.
 - Test `tools/test_agent_session_keys.py` (gate): raw MCP records through the real WS-2 -> WS-4 -> WS-8 code put one `declared` agent key on each alert and form an `agent_session` link that `evidence_kind.link_verdict` and `causal_path_label` grade `key-linked`, declared by the agent, never `causal` (also with the link forced to `observed`/`forward`); controls: another agent runtime with the same session id, a second session, or no agent id give no link. Removing the parser stamp fails 12 checks. Parser and ws4 unit tests added.
 - `fixtures-ai-ot.json` regenerated: its three MCP alarms now share one agent key and each incident carries one `agent_session` link (key-linked, declared by the agent); `docs/console-demo.md` says so.
+- Keyed coverage on the twin (seed 7) moves from 126 to 143 of 297 attack alerts (0.4242 -> 0.4815): source `mcp_agent` and family `agent` 17/17, 0 `scope_missing`; the pooled causal gate is unchanged (agent links are never graded). `eval/SCORECARD.md` regenerated, the 7 improved ratchet atoms recorded with `eval/twin/ratchet.py refresh --reason`, B4 texts in README, `docs/claims.yml` / `CLAIMS.md`, ADR-012 and SSOT.md updated, and the wiring test's producer-id source set admits `mcp_agent`.
+
+### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
+
+- `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
+- `incident-graphs*` and `entities*` stay exempt on purpose: they are flat indices with one canonical document per id, updated in place, and ISM can only delete a whole index by age, so a 365-day policy would delete live graphs and entities a year after the index was created. They need date-bucketing by `first_seen` first (roadmap S7b).
+
+### Fixed (2026-12-02, docs/sizing.md retention note)
+
+- `docs/sizing.md` listed `assets*` as an index WS-3 writes without a policy. WS-3 never writes `assets` (WS-6 keeps the inventory in SQLite; the `assets` template is unused). The section now lists only the two real unbounded indices, with the reason, and names the new test. The 2026-11-06 SSOT row carries the same correction.
+
+### Added (2026-12-02, roadmap S3: hardened default profile for non-demo installs, includes console need C1)
+
+- `infra/docker-compose.hardened.yml` + `make up-hardened`: base compose + the Caddy TLS override + this override.
+  OpenSearch security plugin on (`infra/opensearch/hardened-entrypoint.sh` writes users `admin`, `kibanaserver`,
+  `fengarde_indexer` with operator passwords before first boot; the image's demo users are not created; HTTP plaintext
+  inside the compose network only, port not published), Dashboards login on, console login on (RBAC store in the ws3
+  volume), `FENGARDE_PROFILE=prod` on all gated services, Caddy always on, Redis unpublished, syslog UDP on loopback
+  (`FENGARDE_SYSLOG_BIND` to open it), API key pepper required, Grafana start-up guard refuses empty/`admin`/short
+  passwords. Every required secret of the core stack (8, including the first console admin and the HTTP ingest token)
+  is `${VAR:?}`: compose refuses to render without it; Grafana (opt-in profile) is checked by its start-up guard
+  instead. Console session cookie `Secure`; the demo feeder never runs and ws1's mock seed is off (`WS1_SEED_MOCK=0`); OpenSearch healthcheck passes its password to
+  curl on stdin. Needs Docker Compose 2.24+.
+- `tools/check_open_surfaces.py` (+ `make check-surfaces`): renders the compose stack (docker compose config, or a
+  built-in renderer) and lists every SECURITY.md surface as OPEN / CLOSED / ACCEPTED / LIMIT / INFO; `--strict` exits 1
+  on OPEN and gates `make up-hardened` (with the observability profile). One line per published port with its reason
+  (an unknown service's port is OPEN). Demo profile: 12 OPEN; hardened: 0 OPEN, 4 LIMIT (MFA opt-in, internal
+  OpenSearch HTTP plaintext, demo transport certificates, default Dashboards cookie password).
+- `tools/hardened_env.py`: writes `infra/hardened.env` (git-ignored, mode 600, never overwritten) from `secrets`.
+- WS-3 `OpenSearchStore` sends HTTP basic auth when `OPENSEARCH_USERNAME` is set (none when unset: demo requests
+  unchanged); `infra/provision.sh` authenticates every call through a curl config file.
+- Tests (run_all_tests.sh tier fast): `tools/test_check_open_surfaces.py` (incl. 9 single-surface mutations and
+  `--strict` exit codes), `services/ws3-indexer/test_opensearch_auth.py`.
+- Docs: `docs/hardened-profile.md` (surface-by-surface design note, limits, manual live check), SECURITY.md demo vs.
+  hardened note, secure-defaults pointer, README "Security" section and make targets, `make up` prints a DEMO banner.
+  Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
+  twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
+
+### Added (2026-12-02, release verification in CI)
+
+- `.github/workflows/verify-release.yml`: after every Release run started by a tag push, and on demand for any tag,
+  runs SECURITY.md's cosign commands against the published release (tarball bundle, SLSA provenance, every service
+  image) and checks each image digest against the provenance subjects; fails on any mismatch. The image list comes
+  from the verified tarball's `services/*/Dockerfile`, not a typed list. A PR that edits the workflow runs it against
+  the latest release. REPRODUCE.md now cites this workflow instead of the 2026-10-22 manual check of v0.11.3.
+- Every check is pinned to this repository and the exact tag: the tarball and image identity is the literal
+  `release.yml@refs/tags/<tag>` (`--certificate-identity`), and the SLSA provenance, whose certificate names the
+  shared generator, must also carry this repository and tag as the calling workflow
+  (`--certificate-github-workflow-repository/-ref`) and in its `configSource`. Negative controls (another repository
+  or another tag) must be rejected. SECURITY.md and REPRODUCE.md show the same pinned commands; the earlier
+  documented regex accepted any version tag, and the provenance command accepted a file made by any repository using
+  the same generator (review of PR #247).
 
 ### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
 
 - `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.
 
+### Added (2026-12-02, ADR-012 keyed coverage by source and rule family, roadmap B4)
+
+- `eval/twin/keyed_coverage.py`: keyed coverage per trigger source, rule family and rule, with one reason per unkeyed attack alert read off ws4's own key extraction (`source_emits_no_key`, `no_producer_key_on_record`, `pid_only`, `scope_missing`, `weak_value`, `key_not_on_alert`). Pooled in `report.causal_links_pooled`, checked to add up in the `scenario_matrix` self-check, ratcheted (`causal/coverage/...`) and on `eval/SCORECARD.md` next to precision. Test `eval/twin/test_keyed_coverage.py`; claim row `causal-keyed-coverage`. `report._chain_ingest_ids` is the one ingest-id scheme the alerts and the split share.
+- **Measured (seed 7, SYNTHETIC builder-authored telemetry):** 126 of 297 attack alerts (0.424) carry keys, every one triggered by a Sysmon (61 of 69), Suricata (34 of 34) or Zeek (31 of 31) record; by rule family `common` 76/166, `win` 50/77, every other family 0 (agent 0/17, ot 0/13, dc 0/11, bank 0/8, n8n 0/2, cloud, email, m365 0/1). Unkeyed 171, reason read off ws4's own key extraction: 146 `source_emits_no_key`, which is CORPUS-relative (no record of that source in this corpus had a key): 18 of them are twin data, Windows 4624 (17) and 4672 (1) records authored without TargetLogonId / SubjectLogonId, which the Windows parser maps to a logon key when present; for the other Windows triggers (4104, 1102, 7045, 4728 / 4732 / 4726, 5136) the parser maps no key for that record type; the rest come from sources with no producer id (Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...). 17 `scope_missing`: the mcp_agent parser stamps no key scope (the ADR-012 agent_session scope is not implemented), so no agent key reaches an alert. 4 `pid_only` and 4 `no_producer_key_on_record`: twin Sysmon records built without ProcessGuid (real Sysmon carries it). 0 `key_not_on_alert`. The twin has no Security 4688 or 4662 trigger. `keyed_linkable` beside `keyed` (owner decision 2026-12-02: only keys ws8 can link, proc / flow / agent; a logon key is keyed, never linkable): 126 of 297, equal to keyed, because no twin alert carries a logon key; on real Windows Security data the two differ (the B7 lab's keyed 4624 / 4648 carry logon keys only).
+- Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset).
 
 ### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
 

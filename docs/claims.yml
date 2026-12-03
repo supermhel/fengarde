@@ -165,7 +165,7 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
 
 - id: why-evidence
-  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
+  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 143 of 297 attack alerts (~48%; 17 of them an agent key the agent declares, never causal)."
   source: README.md
   readme: "Evidence, not just alerts."
   quote: "Incidents carry a typed graph and a"
@@ -176,7 +176,7 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 143/297 = 0.481 (126/297 before S12 stamped the agent_session scope; the 17 MCP alerts carry a declared agent key, never causal), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
@@ -321,12 +321,13 @@ claims:
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
-    84.9 s from `compose up` to the first alert in alerts-*, and one run of about 10
-    minutes, in which Compose started ws3-indexer 8 minutes after OpenSearch was up
-    (cause not found). The critical path is OpenSearch (healthy at 66-76 s); the alert
+    84.9 s from `compose up` to the first alert in alerts-*. A third run of about 10
+    minutes was a fault in the timing script (it left Compose's output pipe unread, so
+    Compose blocked until the script exited), not a stack stall; see section 1 of that
+    record. The critical path is OpenSearch (healthy at 66-76 s); the alert
     lands 0-4 s after every service is healthy, so the Makefile banner's "~30-60 s of
     every service being healthy" holds. The README's "within about a minute" of
-    `make demo` does not: over a minute in every run, about 10 minutes once. Measured
+    `make demo` does not: over a minute in every valid run. Measured
     on OpenSearch, which the console reads; the console was not timed.
     Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
     images cached): build 231 s, then 141 s from `compose up` to the first alert;
@@ -446,7 +447,7 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 126/297 (~42%). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real capture graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 143/297 (~48%; 17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real capture graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified row."
 
 - id: cap-ws9
@@ -920,8 +921,9 @@ claims:
   claim: >-
     Key-linked causal links only on Sysmon process trees (ProcessGuid) and
     Suricata/Zeek flows within one sensor, with ws1 directly reachable
-    (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297
-    attack alerts (~42%).
+    (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 143 of 297
+    attack alerts (~48%; 17 of them an agent key the agent declares, never
+    causal).
   source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
@@ -933,7 +935,7 @@ claims:
   note: >-
     On main (PR #213): pooled gate passes at scope 'asserted', seed 7, 61 of 61
     gradable links (40 process_tree, 21 network_flow), key_shuffle collapses
-    (19 of 20 seeds); coverage 126/297 = 0.424. ADR-012 section 3 caps an
+    (19 of 20 seeds); coverage 126/297 = 0.424 (143/297 = 0.481 since S12). ADR-012 section 3 caps an
     asserted-scope pass at "key-linked (scope asserted by the log record)".
     The observed-scope measurement that licenses "causal" with
     FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
@@ -950,9 +952,47 @@ claims:
     sender, so WS1_DIRECT=1 makes keys observed while binding them to one shared
     address; UDP 5514 and TCP 5515 never set siem.sender, so syslog keys stay
     asserted and a forged UDP source produced no key. Not measured on a Linux
-    Docker host.
+    Docker host. Keyed coverage per source and rule family: row
+    causal-keyed-coverage (B4).
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for this exact wording."
 
+
+- id: causal-keyed-coverage
+  claim: >-
+    Keyed coverage is published per source and per rule family: 143 of 297
+    attack alerts (~48%) carry ADR-012 keys, triggered by Sysmon (61 of 69),
+    Suricata (34 of 34), Zeek (31 of 31) or MCP agent (17 of 17; an agent key
+    the agent declares, never causal) records; every unkeyed alert carries a
+    reason read off ws4's own key extraction.
+  source: "eval/SCORECARD.md (B4 rows: keyed coverage by source / by rule family / unkeyed reasons)"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/twin/keyed_coverage.py
+    - path: eval/twin/test_keyed_coverage.py
+      cmd: python eval/twin/test_keyed_coverage.py
+    - path: eval/twin/test_causal_gate_wiring.py
+      cmd: python eval/twin/test_causal_gate_wiring.py
+    - path: eval/SCORECARD.md
+  note: >-
+    A measurement on SYNTHETIC builder-authored telemetry, not a quality claim.
+    Unkeyed (154): 146 source_emits_no_key, corpus-relative (no record of that
+    source in this corpus had a key): 18 are twin data (Windows 4624 x17 and
+    4672 x1 authored without the logon field the parser maps to a logon key),
+    the other Windows triggers (4104, 1102, 7045, 4728/4732/4726, 5136) are
+    record types the parser maps no key for, the rest are sources with no
+    producer id (Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA,
+    Modbus, vSphere, ...); 4 pid_only and 4 no_producer_key_on_record (twin
+    Sysmon records built without ProcessGuid); 0 scope_missing since S12 (the
+    mcp_agent parser stamps the agent runtime as the agent_session scope; 17
+    before).
+    Ratcheted (causal/coverage/...). Real lab slice (B7, local, one machine,
+    not in the repo): Sysmon 1/5/11 always keyed, Security 4688 never (PID
+    only), real 4624/4648 keyed (logon); only 2 of 12 alerts carried a key,
+    all lab keys scope trust asserted. keyed_linkable (owner decision 2026-12-02:
+    proc/flow/agent keys only, a logon key is never linkable) is 143 of 297,
+    equal to keyed on the twin (no twin alert carries a logon key).
+  exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
   source: "not claimed publicly (guard row)"
@@ -999,3 +1039,55 @@ claims:
     reports now carry the new heading and no "Causal timeline" / "Kausaler Ablauf" remains in the fixture or the built
     demo (tools/console_e2e/demo.mjs 59/59).
   exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green and the demo recording keeps the current heading."
+
+- id: hardened-profile-config
+  claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
+  source: README.md
+  quote: "The hardened profile has no open surface in the configuration check"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: infra/docker-compose.hardened.yml
+    - path: tools/check_open_surfaces.py
+      cmd: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: services/ws3-indexer/test_opensearch_auth.py
+      cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: docs/hardened-profile.md
+  note: >-
+    Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
+    merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
+    asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
+    secret (8, including the first console admin and the HTTP ingest token) refuses to render when missing, that
+    each published port has a recorded reason, that opening any one surface on the rendered config (9 mutations)
+    produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened profile, that the demo feeder
+    is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
+    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
+    authenticates every call. Disclosed as LIMIT by the check itself: MFA is per-user opt-in, OpenSearch HTTP is
+    plaintext inside the compose network, transport TLS uses the image's demo certificates, the Dashboards cookie
+    password is the plugin default. Whether the stack boots
+    with these settings is the separate row hardened-profile-live.
+  exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
+
+- id: hardened-profile-live
+  claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
+  source: "not claimed publicly (guard row; README says the profile was booted by hand and the live boot is not part of CI)"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/hardened-profile.md
+  note: >-
+    Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
+    docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
+    the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
+    console, OpenSearch and Redis not reachable from the host; console over https://siem.internal only with Caddy's
+    root; anonymous API and triage calls 401, admin login 200 with a Secure cookie, surviving a ws3 restart;
+    Dashboards login enforced; Grafana guard refuses empty/admin/short passwords. Re-run on PR #238 head 658f21c4:
+    compose up refuses (exit 1, no container) without FENGARDE_ADMIN_PASSWORD and without FENGARDE_INGEST_TOKEN;
+    strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
+    healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
+    first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
+    CI.
+  exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

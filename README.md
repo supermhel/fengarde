@@ -70,7 +70,8 @@ so any piece can be scaled or replaced without rewriting the others.
   Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor,
   and only when ws1 is directly reachable (`FENGARDE_WS1_DIRECT=1`). Measured on
   synthetic, builder-authored data (61 of 61 links; a shuffled-key control
-  collapses it); keyed coverage is 126 of 297 attack alerts (~42%); no real
+  collapses it); keyed coverage is 143 of 297 attack alerts (~48%; 17 of them an
+  agent key the agent declares, never causal); no real
   capture yet. Everything else is entity- or time-linked,
   not causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is
@@ -178,8 +179,10 @@ Other targets:
 
 ```sh
 make test     # full zero-infra contract test suite, no Docker needed
-make up       # start the stack detached
+make up       # start the DEMO stack detached: no login, OpenSearch security off
 make down     # stop the stack, remove volumes
+make up-hardened  # non-demo install: TLS edge, console login, OpenSearch security, prod gate
+make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
 make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
 make ha-down  # stop the HA profile, remove its volumes
 ```
@@ -298,7 +301,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Rule grammar and prefilter | ✅ Works | Boolean logic, comparisons, allowlist suppression (CIDR and exact), time of day; fails closed on malformed input; rules bucketed by `class_uid` |
 | Anti-dormancy and rule-boundary guardrails | ✅ Works | CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced (`python eval/attack/fire_check.py`, re-run 2026-11-26: 21 stateful and 26 stateless rules held; all 55 MITRE-tagged rules fire on their own producer fixture; 8 tagged rules and 2 of the 3 untagged rules are not negatively verified, and the script says so): engine-versus-declaration agreement, not a claim that thresholds are well chosen |
 | **Cross-alert correlation** (WS-8) | ✅ Works | Promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic `incident_id`; bounded memory |
-| **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 126 of 297 attack alerts, ~42%, carry a causal key); all other edges are entity- or time-linked |
+| **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 143 of 297 attack alerts, ~48%, carry an ADR-012 key, 17 of them an agent key the agent declares, which never makes a link causal); all other edges are entity- or time-linked |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
 | HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
@@ -492,13 +495,17 @@ if you'd like to be listed.
 ## Security
 
 FENGARDE services are designed for a **localhost / Docker-Compose network only**
-and are **not** hardened for internet exposure. Authentication is **opt-in**
-(`FENGARDE_API_KEY`, dashboard basic-auth, Redis `AUTH` — all off by default).
-A real identity/RBAC layer (`FENGARDE_RBAC_DB`) exists, also opt-in and off
-by default (single-process session store, not yet HA — see `SSOT.md` §2). The
-detection engine executes rule files — only run rules you trust. Need to
-reach the dashboard from outside the host? See
-**[docs/deployment.md](docs/deployment.md)** for a reverse-proxy TLS example.
+and are **not** hardened for internet exposure. `make up` and the zero-infra
+paths are the **demo profile**: authentication off (`FENGARDE_API_KEY`, RBAC,
+Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything
+that is not a demo, use the **hardened profile** (`make up-hardened`,
+**[docs/hardened-profile.md](docs/hardened-profile.md)**): TLS at a Caddy edge,
+console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
+The hardened profile has no open surface in the configuration check
+(`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice (results in
+the doc), and the live boot is not part of CI. The
+RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
+detection engine executes rule files — only run rules you trust.
 See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to
 report a vulnerability.
 
