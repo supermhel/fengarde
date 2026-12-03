@@ -12,13 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WS-3 `FENGARDE_REQUIRE_ADMIN_MFA` (off by default; the hardened override sets it). An admin without active TOTP
   still logs in but gets an enrolment-only session: `/auth/me`, logout and own `/auth/mfa/{enable,verify}`. Every
   other route answers 403 `mfa_setup_required`, including the nginx `auth_request` gates `/auth/check` and
-  `/auth/check-admin`. The check runs per request, so the same session works once the code is verified. A user-store
-  error fails closed. Login and `/auth/me` return `mfa_setup_required`. Other roles and the machine key are
-  unchanged.
-- Console: such a session sees only the Account page, with a notice (EN/DE), and reloads into the console after
-  verify.
-- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced (OPEN with RBAC on and no
-  enforcement). New mutation (10 in total).
+  `/auth/check-admin`. The second factor counts per session (`Session.mfa`, signed in the Redis backend): only a
+  login with a code, or the session that verified the enrolment, is a full admin session, and verify ends the
+  account's other sessions, so a password-only session opened before enrolment is never upgraded. A user-store
+  error fails closed. Login and `/auth/me` return `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other
+  roles and the machine key are unchanged (Known limits says the key has no second factor).
+- `/auth/mfa/enable` while TOTP is active: 409 unless the body has a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user, audited as `mfa_reset`); both end the target's other sessions.
+  Wrong codes at enable and verify lock out per account (429), in a namespace a correct password does not clear.
+- Console: such a session sees only the Account page, with a notice (EN/DE), stops polling the data routes, and
+  reloads into the console after verify. With TOTP active the Account page offers "Replace authenticator", which
+  asks for a current code.
+- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced, and is OPEN with RBAC on and
+  no enforcement (so `--strict` now fails for such setups). New mutation (10 in total).
 - Tests: `services/ws3-indexer/test_admin_mfa_required.py` (run_all_tests.sh). Docs: `docs/hardened-profile.md` (Start,
   design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
   rows `hardened-profile-config` and `hardened-profile-live` cite it.
