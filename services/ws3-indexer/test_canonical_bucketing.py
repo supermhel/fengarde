@@ -1,0 +1,228 @@
+"""S7b: entities and incident graphs are day-bucketed by first-seen time, and one id
+stays ONE document wherever it already lives.
+
+Zero-infra (MemoryStore, memory bus).  Run: python test_canonical_bucketing.py
+"""
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import canonical  # noqa: E402
+import main as ws3  # noqa: E402
+from canonical import canonical_base, preferred_index  # noqa: E402
+from router import route  # noqa: E402
+from storage.memory import MemoryStore  # noqa: E402
+
+from shared.bus import Bus  # noqa: E402
+
+NOW = datetime.now(tz=timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+
+
+def ms(days_ago: int) -> int:
+    return int((NOW - timedelta(days=days_ago)).timestamp() * 1000)
+
+
+def day(days_ago: int) -> str:
+    return (NOW - timedelta(days=days_ago)).strftime("%Y.%m.%d")
+
+
+# recent on purpose: a record in a bucket near retention is moved (test_rehome)
+DAY1, DAY2 = ms(10), ms(7)
+D1, D2 = day(10), day(7)
+FAILS: list[str] = []
+
+
+def check(cond, msg):
+    if not cond:
+        FAILS.append(msg)
+
+
+def entity(first, last=None, tenant="default", eid="e1", **extra):
+    return {"entity_id": eid, "entity_type": "actor", "tenant_id": tenant, "entity_value": "admin",
+            "first_seen_ms": first, "last_seen_ms": last or first, "attributes": {}, **extra}
+
+
+def graph(*ts, tenant="default", iid="i1", **extra):
+    return {"version": 2, "incident_id": iid, "tenant_id": tenant, "nodes": [],
+            "edges": [{"ts_ms": t} for t in ts], **extra}
+
+
+def where(store, doc_id):
+    return sorted(i for i, docs in store._indices.items() if doc_id in docs)
+
+
+def test_router_buckets():
+    check(route(entity(DAY1))[0] == f"entities-{D1}", f"entity bucket {route(entity(DAY1))}")
+    check(route(entity(DAY1, tenant="acme"))[0] == f"entities-acme-{D1}", "tenant entity bucket")
+    check(route(graph(DAY2, DAY1))[0] == f"incident-graphs-{D1}", "graph bucket is the OLDEST edge")
+    g = graph(DAY2)
+    g["edges"][0]["first_ts_ms"] = DAY1
+    check(route(g)[0] == f"incident-graphs-{D1}", "first_ts_ms counts when older than ts_ms")
+    check(route(graph(DAY1, tenant="acme"))[0] == f"incident-graphs-acme-{D1}", "tenant graph bucket")
+    today = route({"entity_id": "x", "entity_type": "ip"})[0]
+    check(canonical_base(today) == "entities" and today != "entities", f"no time -> today's bucket, got {today}")
+    for bad in (None, 0, -5, "soon", True, float("nan"), float("inf"), 2 ** 47, 12):
+        got = route(entity(bad) if bad is not None else {"entity_id": "x", "entity_type": "ip"})[0]
+        check(got == today, f"implausible first_seen_ms {bad!r} must fall back to today, got {got}")
+    check(route(graph())[0].startswith("incident-graphs-"), "a graph without edges still gets a bucket")
+    odd = {"incident_id": "i", "nodes": [], "edges": ["junk", {"ts_ms": None}, {"ts_ms": DAY1}]}
+    check(route(odd)[0] == f"incident-graphs-{D1}", "malformed edges are skipped")
+    check(canonical_base("entities") == "entities" and canonical_base("entities-acme") == "entities-acme"
+          and canonical_base(f"entities-acme-{D1}") == "entities-acme"
+          and canonical_base(f"incident-graphs-{D1}") == "incident-graphs", "canonical_base")
+    for other in ("alerts-2025.06.15", "incidents-2025.06.15", "events-dc-2025.06.15", "reports-2025.06.15"):
+        check(canonical_base(other) is None, f"{other} is not a canonical record index")
+    check(preferred_index(["entities", f"entities-{D1}", f"entities-{D2}"]) == f"entities-{D2}",
+          "newest bucket wins over older buckets and the flat index")
+
+
+def test_one_document_per_id():
+    for make, doc_id, family in ((entity, "e1", "entities"), (graph, "i1", "incident-graphs")):
+        store = MemoryStore()
+        ws3.index_doc(store, make(DAY1))
+        ws3.index_doc(store, make(DAY2, marker="later"))  # producer restarted: later first-seen
+        check(where(store, doc_id) == [f"{family}-{D1}"], f"{family}: stays in its first bucket, {where(store, doc_id)}")
+        check(store._indices[f"{family}-{D1}"][doc_id].get("marker") == "later", f"{family}: newest content stored")
+        # a fresh process (empty cache) finds it by lookup, not from memory
+        canonical._LOCATORS.clear()
+        ws3.index_doc(store, make(DAY2 + 86_400_000))
+        check(where(store, doc_id) == [f"{family}-{D1}"], f"{family}: found again after restart, {where(store, doc_id)}")
+        # the bucket is deleted by retention: the next update recreates the record
+        del store._indices[f"{family}-{D1}"]
+        canonical._LOCATORS.clear()
+        ws3.index_doc(store, make(DAY1))
+        check(where(store, doc_id) == [f"{family}-{D1}"], f"{family}: recreated after retention")
+
+
+def test_legacy_flat_and_tenants():
+    store = MemoryStore()
+    store.index("entities", "e1", entity(DAY1))  # written before S7b
+    ws3.index_doc(store, entity(DAY2, marker="new"))
+    check(where(store, "e1") == ["entities"], f"a record in the flat index is updated there, {where(store, 'e1')}")
+    check(store.find_entity("e1")[1].get("marker") == "new", "and reads see the update")
+    store = MemoryStore()
+    ws3.index_doc(store, entity(DAY1, tenant="acme"))
+    ws3.index_doc(store, entity(DAY2, tenant="globex"))  # same id on purpose: must not follow it across tenants
+    check(where(store, "e1") == [f"entities-acme-{D1}", f"entities-globex-{D2}"],
+          f"an id is never followed into another tenant's indices, {where(store, 'e1')}")
+    store = MemoryStore()
+    ws3.index_doc(store, entity(DAY1, tenant="acme"))
+    ws3.index_doc(store, entity(DAY2))
+    check(where(store, "e1") == [f"entities-{D2}", f"entities-acme-{D1}"], "default is not acme")
+
+
+class BulkStore(MemoryStore):
+    """MemoryStore with the bulk write the daemon's batch path needs."""
+
+    def bulk_write(self, items):
+        for _op, index, doc_id, doc, _version in items:
+            self.index(index, doc_id, doc)
+        return [{"status": 200} for _ in items]
+
+
+def test_batch_and_run_paths():
+    store = BulkStore()
+    h = ws3.BatchIndexHandler(store)
+    results = h.handle_batch([entity(DAY1), entity(DAY2, marker="b"), graph(DAY1), graph(DAY2)])
+    check(results == [None] * 4, f"batch results {results}")
+    check(where(store, "e1") == [f"entities-{D1}"] and where(store, "i1") == [f"incident-graphs-{D1}"],
+          f"two versions of a new id in one batch make one document: {where(store, 'e1')} {where(store, 'i1')}")
+    check(store._indices[f"entities-{D1}"]["e1"].get("marker") == "b", "the last version wins")
+
+    class Flaky(BulkStore):
+        def find_entity(self, entity_id):
+            raise OSError("search backend away")
+
+    store = Flaky()
+    h = ws3.BatchIndexHandler(store)
+    results = h.handle_batch([entity(DAY1), graph(DAY1)])
+    check(isinstance(results[0], OSError) and results[1] is None,
+          f"a failed lookup fails only its own message (it is redelivered): {results}")
+    check(where(store, "e1") == [], "and nothing is written for it")
+
+    bus = Bus()
+    store = MemoryStore()
+    bus.produce("entity.updates", key="e1", payload=entity(DAY1))
+    bus.produce("entity.updates", key="e1", payload=entity(DAY2))
+    ws3.run(bus, store)
+    check(where(store, "e1") == [f"entities-{D1}"], f"run() path: {where(store, 'e1')}")
+
+
+def test_rehome():
+    limit = canonical.REHOME_AFTER_DAYS
+    for make, doc_id, family in ((entity, "e1", "entities"), (graph, "i1", "incident-graphs")):
+        old, young = f"{family}-{day(limit + 1)}", f"{family}-{day(limit)}"
+        store = MemoryStore()
+        store.index(young, doc_id, make(ms(limit)))
+        ws3.index_doc(store, make(ms(limit), marker="u"))
+        check(where(store, doc_id) == [young], f"{family}: not yet near retention, stays, {where(store, doc_id)}")
+        canonical._LOCATORS.clear()
+        store = MemoryStore()
+        store.index(old, doc_id, make(ms(limit + 1)))
+        ws3.index_doc(store, make(ms(limit + 1), marker="moved"))
+        now_bucket = f"{family}-{day(0)}"
+        check(where(store, doc_id) == sorted([old, now_bucket]),
+              f"{family}: a record updated near retention is written into today's bucket, {where(store, doc_id)}")
+        find = store.find_entity if family == "entities" else store.find_incident_graph
+        got = find(doc_id)
+        check(got[0] == now_bucket and got[1].get("marker") == "moved", f"{family}: reads follow the new copy, {got}")
+        ws3.index_doc(store, make(ms(limit + 1), marker="again"))
+        check(store._indices[now_bucket][doc_id].get("marker") == "again", f"{family}: later updates stay there")
+        del store._indices[old]  # retention
+        check(find(doc_id)[0] == now_bucket, f"{family}: the live record survives the delete")
+    store = MemoryStore()  # the flat index has no policy, nothing to escape from
+    store.index("entities", "e1", entity(ms(900)))
+    ws3.index_doc(store, entity(ms(900), marker="u"))
+    check(where(store, "e1") == ["entities"], f"flat index is not rehomed, {where(store, 'e1')}")
+    check(not canonical._expiring("entities-2020.13.99", NOW.date()), "an impossible date is left alone")
+
+
+def test_cache():
+    clock = [0.0]
+    loc = canonical.CanonicalLocator(cap=2, ttl_s=10, now_fn=lambda: clock[0])
+
+    class Blind(MemoryStore):  # nothing searchable yet (refresh delay)
+        def find_entity(self, entity_id):
+            return None
+
+    s = Blind()
+    check(loc.place(s, f"entities-{D1}", "a") == f"entities-{D1}", "first placement")
+    check(loc.place(s, f"entities-{D2}", "a") == f"entities-{D1}", "cached while not yet searchable")
+    loc.place(s, f"entities-{D1}", "b")
+    loc.place(s, f"entities-{D1}", "c")
+    check(len(loc._cache) == 2, f"cache is bounded, {len(loc._cache)}")
+    # two replicas raced and each wrote its own bucket: after the TTL both follow the copy reads prefer
+    real = MemoryStore()
+    one = canonical.CanonicalLocator(ttl_s=10, now_fn=lambda: clock[0])
+    check(one.place(real, f"entities-{D1}", "r") == f"entities-{D1}", "replica one")
+    real.index(f"entities-{D1}", "r", entity(DAY1, eid="r"))
+    real.index(f"entities-{D2}", "r", entity(DAY2, eid="r"))
+    check(one.place(real, f"entities-{D1}", "r") == f"entities-{D1}", "still cached")
+    clock[0] = 11.0
+    check(one.place(real, f"entities-{D1}", "r") == f"entities-{D2}", "converges after the TTL")
+    check(real.find_entity("r")[0] == f"entities-{D2}", "which is the copy reads return")
+    check(canonical.place(real, "alerts-2025.06.15", "r") == "alerts-2025.06.15", "other families untouched")
+
+
+def run() -> int:
+    for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
+              test_batch_and_run_paths, test_rehome, test_cache):
+        t()
+    if FAILS:
+        print(f"[FAIL] canonical bucketing: {len(FAILS)} problem(s)")
+        for f in FAILS:
+            print("  -", f)
+        return 1
+    print("[OK] canonical bucketing: day buckets from first-seen, one document per id (restart, legacy flat index, "
+          "tenants, batch, run), lookup failure retries, move out of an expiring bucket, bounded expiring cache")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

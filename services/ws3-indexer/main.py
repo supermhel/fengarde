@@ -18,6 +18,7 @@ sys.path.insert(0, str(SERVICES))
 
 from router import route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from canonical import place  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
@@ -34,10 +35,9 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # trimming them (see _ALL_BUS_TOPICS below) -- no consumer, no
           # storage, no read route. entity.updates/incident.graph are
           # "current state" documents (each republish carries the full
-          # latest snapshot, not a delta), so route() indexes them under a
-          # flat, non-date-suffixed index keyed by entity_id/incident_id --
-          # a plain last-write-wins overwrite is correct, same as `incidents`
-          # itself already re-emitting in place as it grows.
+          # latest snapshot, not a delta): one document per id, overwritten
+          # in place (last write wins), day-bucketed by first-seen when first
+          # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
 
 
@@ -112,6 +112,11 @@ class BatchIndexHandler:
                 index, doc_id = route(payload)
             except ValueError:
                 continue  # unroutable -> drop (success)
+            try:
+                index = place(self.store, index, doc_id)
+            except Exception as exc:  # noqa: BLE001 - lookup failed: leave this message unacked
+                results[i] = exc
+                continue
             if not self.create_only and "alert_id" in payload:
                 if alerts_bulk:
                     g = alerts.setdefault((index, doc_id), [[], None])
@@ -380,6 +385,7 @@ def index_doc(store, doc: dict, *, create_only: bool = False, strict: bool = Fal
     (the triage API) has since set.
     """
     index, doc_id = route(doc)
+    index = place(store, index, doc_id)
     if create_only:
         return store.index_if_absent(index, doc_id, doc)
     if "alert_id" in doc:
@@ -423,6 +429,7 @@ def run(bus, store) -> dict:
             except ValueError:
                 stats["unroutable"] += 1
                 continue
+            routed_index = place(store, routed_index, doc_id)
             payload = msg.payload
             # Gap-hunt finding (2026-08-23): the batch bulk_index path used
             # to bypass _index_alert_preserving_triage entirely, sending

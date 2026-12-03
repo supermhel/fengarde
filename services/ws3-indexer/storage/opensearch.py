@@ -43,6 +43,8 @@ import urllib.error
 import urllib.parse
 from typing import TypedDict
 
+from canonical import preferred_index
+
 from .adapter import StorageAdapter
 
 try:
@@ -632,12 +634,11 @@ class OpenSearchStore(StorageAdapter):
 
     def _search_by_id_wildcard(self, index_pattern: str, doc_id: str,
                                 log_label: str) -> tuple[str, dict] | None:
-        """Shared shape for the flat, non-date-suffixed indices added in
-        Phase 5 (2026-09-04) -- entities/incident-graphs/entities-{tenant}/
-        incident-graphs-{tenant}. No sort needed (unlike _search_alert):
-        each is a single canonical doc per id, never re-emitted across a
-        rolling day-index, so at most one real hit exists."""
-        body = {"size": 1, "query": {"term": {"_id": doc_id}}}
+        """Shared lookup for the one-document-per-id records: entities and
+        incident graphs, in day buckets (S7b) or the older flat indices. An id
+        normally exists once; should it exist twice, ``preferred_index`` picks
+        the same copy writes go to."""
+        body = {"size": 20, "query": {"term": {"_id": doc_id}}}
         try:
             result = self._request("POST", f"/{index_pattern}/_search", body)
         except urllib.error.HTTPError as exc:
@@ -647,12 +648,12 @@ class OpenSearchStore(StorageAdapter):
                         doc_id, exc.code, exc.reason)
             raise
         hits = result.get("hits", {}).get("hits", [])
-        if not hits:
+        found = {h["_index"]: h["_source"] for h in hits
+                 if isinstance(h.get("_index"), str) and isinstance(h.get("_source"), dict) and h["_source"]}
+        if not found:
             return None
-        index, source = hits[0].get("_index"), hits[0].get("_source")
-        if not isinstance(index, str) or not isinstance(source, dict) or not source:
-            return None
-        return index, source
+        index = preferred_index(list(found))
+        return index, found[index]
 
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,

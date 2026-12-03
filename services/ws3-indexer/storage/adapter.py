@@ -81,8 +81,9 @@ class StorageAdapter(abc.ABC):
 
     @abc.abstractmethod
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
-        """Locate an entity doc across the (flat, non-date-suffixed)
-        ``entities``/``entities-{tenant}`` indices (Phase 5, 2026-09-04).
+        """Locate an entity doc across the ``entities*`` indices: day buckets
+        (S7b) and the older flat ``entities``/``entities-{tenant}`` ones
+        (Phase 5, 2026-09-04); ``canonical.preferred_index`` decides between copies.
         Cross-index for the same reason :meth:`find_alert` is: a
         `GET /entities/{id}` caller only has the id, not which tenant it
         belongs to -- the route tenant-gates the result AFTER fetching,
@@ -91,9 +92,8 @@ class StorageAdapter(abc.ABC):
 
     @abc.abstractmethod
     def find_incident_graph(self, incident_id: str) -> tuple[str, dict] | None:
-        """Locate an incident.graph doc across the (flat, non-date-suffixed)
-        ``incident-graphs``/``incident-graphs-{tenant}`` indices (Phase 5,
-        2026-09-04). Same cross-index-then-tenant-gate shape as
+        """Locate an incident.graph doc across the ``incident-graphs*`` indices:
+        day buckets (S7b) and the older flat ones (Phase 5, 2026-09-04). Same cross-index-then-tenant-gate shape as
         :meth:`find_entity` above.
         """
 
