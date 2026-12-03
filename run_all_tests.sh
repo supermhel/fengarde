@@ -176,6 +176,9 @@ echo
 echo "== ws3 (P1.3): OpenSearch index transient-retry / permanent-surface =="; LAST_HEADER="== ws3 (P1.3): OpenSearch index transient-retry / permanent-surface =="
 $PY services/ws3-indexer/test_opensearch_retry.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws3 (S3): OpenSearch basic auth when OPENSEARCH_USERNAME is set, none when unset =="; LAST_HEADER="== ws3 (S3): OpenSearch basic auth =="
+$PY services/ws3-indexer/test_opensearch_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="; LAST_HEADER="== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="
 $PY services/ws3-indexer/test_bulk_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -581,6 +584,9 @@ $PY tools/test_verify_evidence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"
 echo
 echo "== R5: REPRODUCE.md stays runnable (links, anchors, scripts, make targets, claim rows) =="; LAST_HEADER="== R5: REPRODUCE.md =="
 $PY tools/test_reproduce_doc.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== S3 hardened profile: open-surface check (demo 12 OPEN, hardened 0, missing secrets refuse to render) =="; LAST_HEADER="== S3 hardened profile =="
+$PY tools/test_check_open_surfaces.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

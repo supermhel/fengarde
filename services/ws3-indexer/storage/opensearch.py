@@ -33,6 +33,7 @@ P1-4 (2026-07-21 audit): two perf fixes, one deliberately NOT attempted here:
 """
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
@@ -123,6 +124,14 @@ class _Node(TypedDict):
     base: str
 
 
+def _basic_auth_headers(username: str, password: str) -> dict[str, str]:
+    """{"Authorization": "Basic ..."} for a set username, {} otherwise."""
+    if not username:
+        return {}
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
 class OpenSearchStore(StorageAdapter):
     def __init__(self, url: str | None = None, timeout: float = 10.0) -> None:
         url_str: str = url or os.getenv("OPENSEARCH_URL") or "http://localhost:9200"
@@ -150,6 +159,12 @@ class OpenSearchStore(StorageAdapter):
             })
         self._node_idx = 0
         self.timeout = timeout
+        # S3 hardened profile: with the OpenSearch security plugin on, every request carries HTTP
+        # basic auth for OPENSEARCH_USERNAME / OPENSEARCH_PASSWORD (WS-3's own fengarde_indexer
+        # user in infra/docker-compose.hardened.yml). Unset (the demo profile) = no header,
+        # exactly the pre-S3 requests.
+        self._auth_headers: dict[str, str] = _basic_auth_headers(
+            os.getenv("OPENSEARCH_USERNAME", ""), os.getenv("OPENSEARCH_PASSWORD", ""))
         # FIX (2026-08-19, found live under real multi-topic-thread load via
         # tools/fengarde_bench_live.py): this used to be a single shared
         # ``self._conn: http.client.HTTPConnection | None``. ws3-indexer's
@@ -239,7 +254,7 @@ class OpenSearchStore(StorageAdapter):
         failures (5xx, refused connection on the fresh attempt) still raise,
         same as before, for `index()`'s own retry loop to handle."""
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", **self._auth_headers}
         # FIX H6: try each node in the list (single-node list = one attempt
         # round, byte-for-byte prior behavior). A connection-level failure
         # rotates to the next node so the writer keeps working when a node
@@ -293,7 +308,7 @@ class OpenSearchStore(StorageAdapter):
             lines.append(json.dumps(action))
             lines.append(json.dumps(document))
         body = ("\n".join(lines) + "\n").encode("utf-8")
-        headers = {"Content-Type": "application/x-ndjson"}
+        headers = {"Content-Type": "application/x-ndjson", **self._auth_headers}
         for attempt in (0, 1):
             conn = self._connection()
             try:
@@ -364,7 +379,7 @@ class OpenSearchStore(StorageAdapter):
             lines.append(json.dumps({op: meta}))
             lines.append(json.dumps(document))
         body = ("\n".join(lines) + "\n").encode("utf-8")
-        headers = {"Content-Type": "application/x-ndjson"}
+        headers = {"Content-Type": "application/x-ndjson", **self._auth_headers}
         payload = b""
         max_attempts = len(self._nodes) * 2
         for attempt in range(max_attempts):

@@ -12,8 +12,20 @@
 set -eu
 OS="${OPENSEARCH_URL:-http://opensearch:9200}"
 
+# S3 hardened profile: with the OpenSearch security plugin on, every call carries the admin
+# credential. It goes through a curl config file (mode 600, removed on exit) so the password is
+# not on any command line. Unset (the demo profile) = no auth, exactly as before.
+AUTH=""
+if [ -n "${OPENSEARCH_USERNAME:-}" ]; then
+  CFG="$(mktemp)"
+  trap 'rm -f "$CFG"' EXIT
+  chmod 600 "$CFG"
+  printf 'user = "%s:%s"\n' "$OPENSEARCH_USERNAME" "${OPENSEARCH_PASSWORD:-}" > "$CFG"
+  AUTH="-K $CFG"
+fi
+
 echo "Waiting for OpenSearch at $OS ..."
-until curl -sf "$OS/_cluster/health" >/dev/null; do sleep 2; done
+until curl $AUTH -sf "$OS/_cluster/health" >/dev/null; do sleep 2; done
 
 echo "Installing ISM retention policies ..."
 # Real ISM (Index State Management) policies in OpenSearch's own schema
@@ -25,16 +37,16 @@ echo "Installing ISM retention policies ..."
 # the stored _seq_no/_primary_term (ISM's required update handshake). The
 # seq/primary parse uses sed because the provision container is curl-only.
 for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d; do
-  if curl -sf -X PUT "$OS/_plugins/_ism/policies/$pol" \
+  if curl $AUTH -sf -X PUT "$OS/_plugins/_ism/policies/$pol" \
        -H 'Content-Type: application/json' \
        --data-binary "@/mappings/ism-$pol.json" >/dev/null 2>&1; then
     echo " - policy $pol installed"
   else
-    meta=$(curl -sf "$OS/_plugins/_ism/policies/$pol" || true)
+    meta=$(curl $AUTH -sf "$OS/_plugins/_ism/policies/$pol" || true)
     seq=$(printf '%s' "$meta" | sed -n 's/.*"_seq_no":\([0-9][0-9]*\).*/\1/p')
     prim=$(printf '%s' "$meta" | sed -n 's/.*"_primary_term":\([0-9][0-9]*\).*/\1/p')
     if [ -n "$seq" ] && [ -n "$prim" ] && \
-       curl -sf -X PUT "$OS/_plugins/_ism/policies/$pol?if_seq_no=$seq&if_primary_term=$prim" \
+       curl $AUTH -sf -X PUT "$OS/_plugins/_ism/policies/$pol?if_seq_no=$seq&if_primary_term=$prim" \
          -H 'Content-Type: application/json' \
          --data-binary "@/mappings/ism-$pol.json" >/dev/null 2>&1; then
       echo " - policy $pol updated (already existed)"
@@ -56,7 +68,7 @@ echo "Installing index templates ..."
 # "acknowledged":true so a 200-with-error-body can't slip through as success.
 for tmpl in events-common events-bank events-dc assets alerts reports incidents; do
   echo " - template $tmpl"
-  body=$(curl -fsS -X PUT "$OS/_index_template/$tmpl" \
+  body=$(curl $AUTH -fsS -X PUT "$OS/_index_template/$tmpl" \
     -H 'Content-Type: application/json' \
     --data-binary "@/mappings/$tmpl.json") || {
       echo "   FAILED: template $tmpl rejected by OpenSearch at $OS (curl exit $?)" >&2
