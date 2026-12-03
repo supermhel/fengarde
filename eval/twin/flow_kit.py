@@ -98,9 +98,11 @@ class FlowBook:
         self._idx += 1
         self.payloads.append((self._steps[step], {"source_type": source_type, "raw": raw, "meta": m}))
 
-    def raw(self, step: str, source_type: str, raw, ts: int, ip: str) -> None:
-        """A non-keyed record (an ASA line, an AD event, an sshd line) belonging to ``step``."""
-        self._emit(step, source_type, raw, ts, ip)
+    def raw(self, step: str, source_type: str, raw, ts: int, ip: str, shipper: str | None = None) -> None:
+        """A record that carries no flow key (an ASA line, an AD event, an sshd line) belonging to ``step``. A record
+        that carries a host-scoped key of its own (a Windows 4624 with its LogonId) passes ``shipper`` (its sending
+        address, ``meta.shipper_ip``) so the key is ``observed`` at observed scope like every other graded key."""
+        self._emit(step, source_type, raw, ts, ip, shipper)
 
     def _key(self, step: str, sensor: Sensor, key, ts: int, trigger: bool) -> None:
         """Record the key a raw record carries. ``trigger`` is the BUILDER's declaration that this record is an

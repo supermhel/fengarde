@@ -38,7 +38,7 @@ if str(TWIN) not in sys.path:
     sys.path.insert(0, str(TWIN))
 
 from scenario import ChainStepSpec, NegativeTwin, ScenarioDef  # noqa: E402
-from scenario_kit import BASE_MS, iso, meta  # noqa: E402
+from scenario_kit import BASE_MS, iso, logon_id, meta  # noqa: E402
 
 STEPS: tuple[ChainStepSpec, ...] = (
     ChainStepSpec("cred_spray", "active_directory", True,
@@ -113,7 +113,8 @@ def _build(seed: int, *, n_spray: int | None = None):
 
     t = BASE_MS + 260_000
     add("admin_privilege_use", "windows_eventlog",
-        {"EventID": 4672, "SubjectUserName": account, "Computer": wks, "IpAddress": ip,
+        {"EventID": 4672, "SubjectUserName": account, "Computer": wks, "SubjectLogonId": logon_id(wks, account, t),
+         "IpAddress": ip,
          "TimeCreated": t}, t, ip)
     notes["admin_privilege_use"] = f"{account} receives special privileges on {wks} at night"
 
@@ -121,6 +122,7 @@ def _build(seed: int, *, n_spray: int | None = None):
     for i in range(n_hosts):                                 # 25 s apart -> inside 300 s
         add("lateral_spread", "windows_eventlog",
             {"EventID": 4624, "TargetUserName": account, "Computer": f"srv{i + 1:02d}",
+             "TargetLogonId": logon_id(f"srv{i + 1:02d}", account, t + i * 25_000),
              "IpAddress": ip, "WorkstationName": wks, "TimeCreated": t + i * 25_000}, t + i * 25_000, ip)
     notes["lateral_spread"] = f"{account} logs on to {n_hosts} servers from {ip}"
 
@@ -193,6 +195,7 @@ def _build_decoys(seed: int) -> list:
         ts = t + i * 30_000
         out.append((spec, {"source_type": "windows_eventlog",
                            "raw": {"EventID": 4624, "TargetUserName": "patch.admin", "Computer": f"app{i + 1:02d}",
+                                   "TargetLogonId": logon_id(f"app{i + 1:02d}", "patch.admin", ts),
                                    "IpAddress": "10.70.0.5", "WorkstationName": "jump-01", "TimeCreated": ts},
                            "meta": meta(seed, "rwd", i, ts, "10.70.0.5")}))
     return out
