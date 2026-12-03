@@ -1103,5 +1103,7 @@ claims:
     the system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch
     and Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final
     compose restart failed on a name clash with another project's container, the tool exited 1, and the message
-    was improved. Manual, not CI.
+    was improved. Review-fix run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20
+    security-auditlog documents holds a password or a password hash; the preflight found the real
+    siem-prometheus clash. Manual, not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

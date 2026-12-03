@@ -278,6 +278,26 @@ and the tool are the ones in this branch; the failed-restart message was improve
   green (checked by the pass-2 script, whose remaining checks ran once pass 3 had restarted the
   stack). `down` (no `-v`) left no container.
 
+### Review fixes for #262 (2026-12-03)
+
+A new compose project on fresh volumes, with the tool at commit 8f1297e6:
+
+- **Boot**: `up -d` exited 0 after 157 s; the certificate job exited 0; OpenSearch healthy;
+  provisioning ran.
+- **Rotation**: the default set without Grafana (skipped with its message): three OpenSearch
+  passwords changed and checked, 4 values replaced, containers recreated, exit 0 after 168 s;
+  OpenSearch healthy again afterwards.
+- **Audit log**: `security-auditlog-*` held 20 documents (17 `INDEX_EVENT`, 2 `FAILED_LOGIN`,
+  1 `COMPLIANCE_INTERNAL_CONFIG_WRITE`). Only the compliance document mentions `internalusers`.
+  None of the 20 holds an old or a new OpenSearch password in plain text, and none holds a
+  password hash.
+- **Preflight against real Docker** (`clashes()`, nothing started): in a new project with Grafana
+  running it reports `siem-prometheus (compose project 'infra')`, the clash that stopped rotation
+  2 above. In project `infra`, or without Grafana, it reports nothing.
+- `down` (no `-v`) left no container.
+
+The rollback paths (R1-R3 and STATE UNCERTAIN) are tested with the fake stack only.
+
 Not covered: the env file's mode on Windows (it showed 644; S3b item f), certificate renewal
 against a real clock (the 30-day window was tested by forcing it on throwaway volumes), and a
 multi-node cluster.
