@@ -217,10 +217,22 @@ def _stamp_sender(event: dict, raw_payload: dict) -> None:
     stamps ``meta``, a sender cannot choose ``shipper_ip`` (the TCP peer), while
     ``source`` is a self-label kept for display (never an authorization
     decision). A key is written only when ws1 supplied a usable string, so an
-    absent ``siem.sender`` means "no sender known", never an empty identity."""
-    meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
+    absent ``siem.sender`` means "no sender known", never an empty identity.
+
+    ADR-012 amendment S2: ``meta.sender_auth = {method, id}`` (written by the
+    ws1 HTTP listener ONLY when the request presented a per-sender credential)
+    becomes ``siem.sender.auth``. Copied only when both parts are usable strings
+    and never truncated (a cut id could make two senders equal: dropped
+    instead). WS-4 decides which methods count; this stage only carries it."""
     siem = event.get("siem")
-    if not isinstance(meta, dict) or not isinstance(siem, dict):
+    if not isinstance(siem, dict):
+        return  # no siem block at all: nothing to stamp and nothing a parser could have planted there
+    # Review L1 (PR #245): ws1's meta is the ONLY source of siem.sender. A parser (a plugin one included) that put a
+    # sender block on the event must not survive: otherwise a parser-made siem.sender.auth on syslog input would
+    # reach ws4 and read "observed". Drop it first, then rebuild from meta.
+    siem.pop("sender", None)
+    meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
+    if not isinstance(meta, dict):
         return
     sender: dict = {}
     for src_key, dst_key in (("shipper_ip", "ip"), ("source", "source")):
@@ -229,6 +241,13 @@ def _stamp_sender(event: dict, raw_payload: dict) -> None:
             v = strip_ansi_and_control(v).strip()[:_SENDER_MAX_LEN]
             if v:
                 sender[dst_key] = v
+    auth = meta.get("sender_auth")
+    if isinstance(auth, dict):
+        method, sid = auth.get("method"), auth.get("id")
+        if isinstance(method, str) and isinstance(sid, str):
+            method, sid = strip_ansi_and_control(method).strip(), strip_ansi_and_control(sid).strip()
+            if method and sid and len(method) <= _SENDER_MAX_LEN and len(sid) <= _SENDER_MAX_LEN:
+                sender["auth"] = {"method": method, "id": sid}
     if sender:
         siem["sender"] = sender
 

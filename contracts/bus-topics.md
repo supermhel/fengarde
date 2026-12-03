@@ -79,8 +79,10 @@ partition-key change.
 
 ## Causal-key fields on `normalized.events` (ADR-012 WP 2, additive)
 
-Optional Contract A fields, all absent on old events: `siem.sender` (`{ip, source}`,
-copied by WS-2 from ws1 `meta.shipper_ip` / `meta.source`), `siem.key_scope`
+Optional Contract A fields, all absent on old events: `siem.sender` (`{ip, source, auth}`,
+copied by WS-2 from ws1 `meta.shipper_ip` / `meta.source` / `meta.sender_auth`; `auth = {method, id}`
+is written by the ws1 HTTP listener only for a request that presented a per-sender ingest token,
+ADR-012 amendment S2, and is the only thing that makes a causal key `observed`), `siem.key_scope`
 (`{host, sensor, runtime, boot}`; `runtime` is the agent id an MCP record reports, S12: a self-reported name, so ws4 scopes the agent key by `[runtime, siem.sender ip or source]`), `actor.process.uid`, `actor.process.parent_process`
 (`uid`/`pid`/`name`), `actor.session.uid` and `connection_info.uid`. Values are
 canonicalised by `services/shared/causal_keys.py`. Tolerant readers; no topic or

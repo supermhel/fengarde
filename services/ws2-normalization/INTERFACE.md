@@ -56,9 +56,13 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   `actor.process.uid` / `parent_process`, `actor.session.uid`, `connection_info.uid`.
   **`siem.sender` stamping rule:** WS-2 copies `meta.shipper_ip` -> `siem.sender.ip`
   and `meta.source` -> `siem.sender.source` from ws1's `meta` ONLY (sanitised,
-  capped at 128, omitted when absent or not a string). Sender fields in the record
-  body are ignored; `source` is a self-label for display, never an authorization
-  decision.
+  capped at 128, omitted when absent or not a string), and `meta.sender_auth`
+  -> `siem.sender.auth = {method, id}` (ADR-012 amendment S2: written by the ws1
+  HTTP listener only for a per-sender token; copied only when both parts are
+  strings of at most 128 characters, never truncated). Any `siem.sender` a parser
+  put on the event is DROPPED first, so meta is the only source. Sender fields in
+  the record body are ignored; `source` is a self-label for display, never an
+  authorization decision.
   **Key stamping (ADR-012 WP 3, parsers only populate fields, no links):** `sysmon` sets
   `actor.process.uid` (ProcessGuid; EID 10: SourceProcessGUID) and `actor.process.parent_process.{uid,pid,name}`;
   `windows_eventlog` (4624 TargetLogonId, 4672/4648 SubjectLogonId) and `active_directory` (4624 TargetLogonId) set

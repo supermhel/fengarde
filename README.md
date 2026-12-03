@@ -68,7 +68,8 @@ so any piece can be scaled or replaced without rewriting the others.
   Merkle hash-chain evidence package that the API verifies before serving it.
   Links are *causal* only where an id the source itself assigned backs them:
   Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor,
-  and only when ws1 is directly reachable (`FENGARDE_WS1_DIRECT=1`). Measured on
+  and only when the sender is identified by its own ingest token, never by its
+  address (ADR-012 amendment S2, proposed; client certificates next). Measured on
   synthetic, builder-authored data (61 of 61 links; a shuffled-key control
   collapses it); keyed coverage is 143 of 297 attack alerts (~48%; 17 of them an
   agent key the agent declares, never causal); no real
