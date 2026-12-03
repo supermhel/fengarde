@@ -70,11 +70,12 @@ def _plausible_ms(value) -> int | None:
 
 
 def _graph_first_ms(doc: dict) -> int | None:
-    """Oldest plausible edge time of an incident.graph payload (it carries no
-    first_seen of its own)."""
+    """Oldest plausible edge ``ts_ms`` of an incident.graph payload (it carries no
+    first_seen of its own). Only ``ts_ms``: ADR-011 keeps the evidence-interval
+    fields opaque to WS-3."""
     edges = doc.get("edges")
-    times = [_plausible_ms(e.get(k)) for e in (edges if isinstance(edges, list) else [])
-             if isinstance(e, dict) for k in ("first_ts_ms", "ts_ms")]
+    times = [_plausible_ms(e.get("ts_ms")) for e in (edges if isinstance(edges, list) else [])
+             if isinstance(e, dict)]
     return min((t for t in times if t is not None), default=None)
 
 

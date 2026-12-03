@@ -61,9 +61,6 @@ def test_router_buckets():
     check(route(entity(DAY1))[0] == f"entities-{D1}", f"entity bucket {route(entity(DAY1))}")
     check(route(entity(DAY1, tenant="acme"))[0] == f"entities-acme-{D1}", "tenant entity bucket")
     check(route(graph(DAY2, DAY1))[0] == f"incident-graphs-{D1}", "graph bucket is the OLDEST edge")
-    g = graph(DAY2)
-    g["edges"][0]["first_ts_ms"] = DAY1
-    check(route(g)[0] == f"incident-graphs-{D1}", "first_ts_ms counts when older than ts_ms")
     check(route(graph(DAY1, tenant="acme"))[0] == f"incident-graphs-acme-{D1}", "tenant graph bucket")
     today = route({"entity_id": "x", "entity_type": "ip"})[0]
     check(canonical_base(today) == "entities" and today != "entities", f"no time -> today's bucket, got {today}")
