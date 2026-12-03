@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
+
+- Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in
+  `tools/hardened_env.py`, 48 characters, required with `:?`) instead of the plugin's published default key. The new
+  `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
+  refuses to start without it.
+- `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
+  hardened profile on data volumes it did not create, such as volumes from a demo run (`make up` shares the compose
+  project). Redis, OpenSearch, WS-3, WS-6 and Grafana wait for it. Fresh volumes get a marker in the guard's own
+  volume. `FENGARDE_ADOPT_VOLUMES=hardened` adopts volumes from an earlier hardened run.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED; new row `volumes-from-demo`.
+  The hardened profile now has 3 LIMIT lines. Tests: 5 new mutations (14 in total), and the guard script runs on temp
+  directories.
+- Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
+  2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
+
 ### Added (2026-12-02, roadmap S3: hardened default profile for non-demo installs, includes console need C1)
 
 - `infra/docker-compose.hardened.yml` + `make up-hardened`: base compose + the Caddy TLS override + this override.
