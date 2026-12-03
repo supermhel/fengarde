@@ -797,6 +797,8 @@ jobs:
           python-version: "3.12"
       - name: Install deps
         run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: The live check can fail (fake stack, each regression named)
+        run: python tools/test_hardened_live_check.py
       - name: OpenSearch needs vm.max_map_count >= 262144
         run: sudo sysctl -w vm.max_map_count=262144
       - name: Generate the run's secrets (owner-only file, never printed)
