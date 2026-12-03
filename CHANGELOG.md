@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-03, owner-only hardened.env on Windows, roadmap S3b item f)
+
+- `tools/hardened_env.py`: on Windows (where mode bits are ignored) the new `infra/hardened.env` is restricted before any secret is written: `icacls /inheritance:r /grant:r *<SID>:F` for the current user's SID (from `whoami /user`), then the access list is read back and accepted only if exactly one entry with full control and no inherited entry remains. Otherwise the empty file is deleted and the tool exits 1. POSIX keeps mode 600. No secret is on any command line.
+- `tools/test_check_open_surfaces.py`: `test_env_file_acl` pins the icacls command and refuses a second entry, an inherited entry, read-only access, a failed `whoami` and a failed `icacls`, and checks that nothing is kept when restriction fails; on Windows `test_hardened_env` checks the real access list. Mutations caught: skipping the read-back, ignoring its result, dropping `/inheritance:r`.
+- `docs/hardened-profile.md` Known limits: the Windows line now describes the automatic restriction and what it does not cover (it is set at creation only, not re-checked).
+
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
 - `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
