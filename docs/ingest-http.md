@@ -28,7 +28,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   `413`. A malformed line never aborts the batch: it is counted in `skipped`
   with its error in `errors` (first 20).
 * Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
-  same token-bucket machinery as the syslog listener, keyed by client IP) →
+  same token-bucket machinery as the syslog listener, keyed by device label or
+  client IP; under a per-sender token by sender and label) →
   `429` when any record was shed.
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
@@ -100,7 +101,10 @@ Add an `X-Fengarde-Idempotency-Key` header to make redelivery idempotent:
 resending the same batch with the same key produces the same `ingest_id`s
 (downstream dedup by member just works). Without the key, every record gets a
 fresh uuid4 — identical records are NOT collapsed (see the FIX-21 note in
-`syslog_udp_server.py`). Redelivery must preserve line order.
+`syslog_udp_server.py`). Redelivery must preserve line order. A request with a
+per-sender token also hashes that sender into the id, so another sender who
+knows your key and the exact record cannot produce your `ingest_id` (and a
+sender's ids change if it switches between the shared token and its own token).
 
 **Retrying a 429 or 503 without the key duplicates events.** Those responses can come back after part of the batch was
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
@@ -128,7 +132,8 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   address becomes `meta.shipper_ip`, the rate-limit/partition key (when unlabelled) and the spool key; the proxy hop is kept
   as `meta.shipper_proxy_ip`. A request from an untrusted peer can never spoof its address. The TLS profile sets this to Caddy's single fixed address (172.31.250.2), never to a whole private range: any other container on the compose network is then an ordinary client whose header is ignored. The forwarded IP is normalised (IPv6 case/compression, v4-mapped) before it becomes a key.
 - **Per-source cap.** `INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE` (default 0 = off) limits one source's share of the tenant
-  ceiling (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). The older nested per-IP bucket ran at the same rate as the tenant bucket and
+  ceiling (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). Under a per-sender token the bucket is keyed by (sender, label), so a sender
+  that claims another sender's label drains only its own bucket; with the shared token the label alone is the key. The older nested per-IP bucket ran at the same rate as the tenant bucket and
   could never bind first, which is why a separate lower cap exists.
 
 ## Response codes (precedence)

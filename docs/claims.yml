@@ -982,6 +982,10 @@ claims:
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
     turn the test red. Not measured on a live stack. Client-certificate
     identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
+    by the sender, not the peer address (L3), and the idempotent ingest_id
+    and the per-source rate bucket are per sender (L4); both are in the
+    cited tests and mutation-checked.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert

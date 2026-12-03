@@ -13,6 +13,10 @@
   8. review M2b: the REAL ws1 daemon (subprocess) EXITS with status 2 when a sender token file is configured and the
      listener is refused (swapped line, missing file), and logs no token; with a valid file it stays up and /health
      answers 200 (positive control)
+  9. review L4: with an X-Fengarde-Idempotency-Key the authenticated sender is part of ingest_id (a second sender
+     with the same key and record gets a different id; the same sender redelivering gets the same id; shared-token
+     ids are unchanged), and under a per-sender token the per-source rate bucket is keyed by (sender, label), so one
+     sender cannot drain another's bucket by claiming its label (shared-token labels still share, control)
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -303,6 +307,55 @@ def main() -> int:
                            f"{out[-600:]}")
         check("per-sender tokens loaded" in out and TOK_A not in out,
               "M2b positive control: 'loaded' is logged (after validation and start), without the token")
+
+    # 9. review L4: ingest_id and the per-source bucket are per authenticated sender
+    def post_idem(port, token, key, source=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        h = {"Authorization": f"Bearer {token}", "X-Fengarde-Idempotency-Key": key}
+        if source:
+            h["X-Fengarde-Source"] = source
+        try:
+            conn.request("POST", URL, body=REC.encode(), headers=h)
+            r = conn.getresponse()
+            r.read()
+            return r.status
+        finally:
+            conn.close()
+
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        for tok in (TOK_A, TOK_A, TOK_B, SHARED + "-padding-0123456789"):
+            post_idem(c.port, tok, "batch-0001", source="host-a")
+        ids = [x.get("ingest_id") for x in metas(bus)]
+        check(len(ids) == 4 and ids[0] == ids[1], f"L4 positive control: the same sender redelivering gets the same "
+                                                  f"ingest_id, got {ids}")
+        check(len(ids) == 4 and ids[2] != ids[0], "L4: another sender with the same key, record and label cannot "
+                                                  "produce the first sender's ingest_id")
+        legacy = mod._deterministic_ingest_id("batch-0001", "0", mod._canonical_json(json.loads(REC)),
+                                              "windows_eventlog")
+        check(len(ids) == 4 and ids[3] == legacy and ids[3] not in ids[:3],
+              "L4: the shared-token id keeps the old formula and differs from every sender-bound id")
+    finally:
+        c.stop()
+
+    c = HttpJsonCollector(Bus(), ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0,
+                          max_events_per_sec_per_source=1)
+
+    def limited(sender, source="dev-1"):
+        rec = [json.loads(REC)]
+        return c.handle_batch("windows_eventlog", "ndjson", rec, [], idempotency_key=None, peer_ip="172.21.0.1",
+                              source_id=source, sender_id=sender)["rate_limited"]
+
+    check(limited("host-a") == 0, "L4: host-a's first record under label dev-1 passes")
+    check(limited("host-a") == 1, "L4 positive control: host-a's bucket for dev-1 is now empty")
+    check(limited("host-b") == 0, "L4: host-b claiming the same label dev-1 still has its own bucket")
+    check(limited(None) == 0 and limited(None) == 1,
+          "L4 control: without a sender token the label alone keys the bucket (shared-token holders share it)")
+    check(limited("host-a", source=None) == 0, "L4: host-a without a label has its own per-sender bucket")
 
     if FAILS:
         print(f"[FAIL] ws1 per-sender tokens: {len(FAILS)} problem(s)")

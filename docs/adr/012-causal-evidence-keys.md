@@ -603,9 +603,16 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
 - *Mapping.* One `<sender_id> <token>` per line. The id uses the device-label character class (`[A-Za-z0-9._:@-]`,
   at most 31 characters; tokens are at least 32, so the two columns cannot be confused). The token, not the address or the label, names the sender: the label stays a display
   label.
-- *Scope.* The key scope is unchanged (the host or sensor from the record). The token's identity is added to the
+- *Scope.* The key scope is the host or sensor from the record. The token's identity is added to the
   hash, so a key is scoped to (token sender, host). A sender can therefore only forge within its own identity, which
-  is the "compromised host" limit already in Risks.
+  is the "compromised host" limit already in Risks. A flow record with no host (every Zeek record) is scoped by
+  (sensor, qualifier); under a token the qualifier is the token sender, not the peer address, so an authenticated
+  sensor whose address changes (gateway, DHCP, dual-homed) keeps its flow links (S2 follow-up L3, 2026-12-03).
+  Unauthenticated flows keep the old fallback (peer address, then the self-label).
+- *Ingest ids and rate buckets (S2 follow-up L4, 2026-12-03).* Under a token, the idempotent `ingest_id`
+  (`X-Fengarde-Idempotency-Key`) also hashes the sender, so another sender who knows the key and the exact record
+  cannot produce the same id, and the per-source rate bucket is keyed by (sender, label), so one sender cannot
+  drain another's bucket by claiming its label. Shared-token and unauthenticated requests are unchanged.
 - *Refused at start.* Any of these refuses the HTTP listener, and because a sender token file is configured, ws1
   then exits with status 2 instead of staying up (its `/health` reflects bus reachability only, so a silently
   missing listener would read healthy): a token that is not 32-512 printable ASCII characters, a

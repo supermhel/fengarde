@@ -52,10 +52,12 @@
     gets `meta.sender_auth = {method: "token", id: <sender_id>}`, the only
     input that makes a causal key `observed` (ADR-012 amendment S2). The
     shared token and the peer address never set it. Body cap → 413,
-    per-source rate limit (reuses the syslog tenant/source token buckets) → 429,
+    per-source rate limit (reuses the syslog tenant/source token buckets; keyed by
+    (sender, label) under a per-sender token) → 429,
     malformed records counted in `skipped` (never abort the batch), bus down →
     spool (202) or 503 without a spool. Idempotent redelivery via the
-    `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`). Full
+    `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
+    hashes the sender under a per-sender token). Full
     contract detail and response precedence: `docs/ingest-http.md`.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
