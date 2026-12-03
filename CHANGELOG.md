@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (2026-12-03, owner-only hardened.env on Windows, roadmap S3b item f)
+### Changed (2026-12-03, owner-only hardened.env from creation, roadmap S3b item f)
 
-- `tools/hardened_env.py`: on Windows (where mode bits are ignored) the new `infra/hardened.env` is restricted before any secret is written: `icacls /inheritance:r /grant:r *<SID>:F` for the current user's SID (from `whoami /user`), then the access list is read back and accepted only if exactly one entry with full control and no inherited entry remains. Otherwise the empty file is deleted and the tool exits 1. POSIX keeps mode 600. No secret is on any command line.
-- `tools/test_check_open_surfaces.py`: `test_env_file_acl` pins the icacls command and refuses a second entry, an inherited entry, read-only access, a failed `whoami` and a failed `icacls`, and checks that nothing is kept when restriction fails; on Windows `test_hardened_env` checks the real access list. Mutations caught: skipping the read-back, ignoring its result, dropping `/inheritance:r`.
-- `docs/hardened-profile.md` Known limits: the Windows line now describes the automatic restriction and what it does not cover (it is set at creation only, not re-checked).
+- `tools/hardened_env.py`: `infra/hardened.env` is now owner-only from the moment it exists and the secrets are written through the handle that was checked. POSIX: `O_CREAT|O_EXCL` with mode 600, owner and mode checked on the descriptor before writing. Windows (mode bits are ignored there): `CreateFileW(CREATE_NEW)` with a protected DACL granting only the current user's SID, share mode 0, and the owner and DACL read back from the handle before writing; no subprocess, so no console code page to decode. Afterwards the path must still name the written file (same device and inode), so a file swapped in by someone with write access to the folder is reported and left alone, and our copy is wiped. An existing file is refused, and any failure deletes the file and exits 1 instead of a traceback.
+- `tools/test_hardened_env.py` (gate tier fast): the access-list rules, the check before the first write (mutant M7), a swapped file, a refused access list, an API decode error and a write error, against a fake Win32 API; on Windows also the real API (folder name with non-ASCII characters, no second handle and no rename while writing). 11 mutations caught. New CI job `env-file-acl-windows` runs it on `windows-latest`.
+- `docs/hardened-profile.md` Known limits: the line describes the creation-time restriction and what it does not cover.
 
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
