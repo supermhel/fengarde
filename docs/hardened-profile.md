@@ -15,7 +15,7 @@ zero-infra tools and their tests are untouched.
 ## Start
 
 ```sh
-python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, mode 600, git-ignored
+python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, owner-only, git-ignored
 make up-hardened                                            # check (strict), then compose up
 ```
 
@@ -115,8 +115,11 @@ in it.
 - **Dashboards cookie password not set.** `opensearch_security.cookie.password` keeps the plugin's
   default, so Dashboards session cookies are signed with a known key. Setting it needs a mounted
   `opensearch_dashboards.yml` (follow-up).
-- **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
-  the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
+- **`infra/hardened.env` is owner-only, set at creation only.** POSIX: mode 600. Windows ignores mode
+  bits, so `tools/hardened_env.py` drops the inherited entries with `icacls /inheritance:r`, grants the
+  current user (by SID) full control, reads the list back and keeps the file only if exactly that one
+  entry remains; otherwise it deletes the empty file and exits 1 before any secret is written. It does
+  not re-check later: an administrator, a backup tool or a copy to another folder can still widen access.
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.

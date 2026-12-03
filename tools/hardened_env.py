@@ -2,7 +2,8 @@
 
     python tools/hardened_env.py --write infra/hardened.env
 
-Every value comes from `secrets` (the OS random source). The file is created with mode 600 and
+Every value comes from `secrets` (the OS random source). The file is created owner-only (mode 600
+on POSIX; on Windows an access list with only the current user, set with icacls and read back) and
 never overwritten: delete it yourself to start over, and remember that a fresh file does not
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
 (docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
@@ -19,7 +20,9 @@ import argparse
 import os
 import secrets
 import string
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 ALPHABET = string.ascii_letters + string.digits + "-_"
@@ -66,6 +69,45 @@ def render() -> str:
     return "\n".join(lines)
 
 
+Run = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+def _icacls_entries(listing: str, path: Path) -> list[str]:
+    """The access entries of `icacls <path>`: the first line starts with the path, the entries
+    follow indented, and a blank line ends them (the summary line after it is localised)."""
+    entries = []
+    for i, line in enumerate(listing.splitlines()):
+        if not line.strip():
+            break
+        if i == 0:
+            line = line[len(str(path)):] if line.startswith(str(path)) else line.split(" ", 1)[-1]
+        entries.append(line.strip())
+    return [e for e in entries if e]
+
+
+def restrict(path: Path, windows: bool | None = None, run: Run = subprocess.run) -> str | None:
+    """Make `path` readable and writable by its owner only. Returns None, or what went wrong.
+
+    POSIX: mode 600. Windows ignores mode bits, so (roadmap S3b item f): drop the inherited entries
+    and grant the current user, by SID, full control and nothing else, then read the list back and
+    accept it only if exactly that one entry remains. No secret is on any command line."""
+    if not (os.name == "nt" if windows is None else windows):
+        os.chmod(path, 0o600)
+        return None
+    who = run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True)
+    sid = who.stdout.strip().rsplit(",", 1)[-1].strip('"') if who.returncode == 0 else ""
+    if not sid.startswith("S-1-"):
+        return "could not read the current user's SID (whoami /user)"
+    r = run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return f"icacls could not restrict it ({(r.stderr or r.stdout).strip()[:200]})"
+    r = run(["icacls", str(path)], capture_output=True, text=True)
+    entries = _icacls_entries(r.stdout, path) if r.returncode == 0 else []
+    if len(entries) != 1 or "(I)" in entries[0] or "(F)" not in entries[0]:
+        return f"its access list is not owner-only after icacls: {len(entries)} entr(y/ies)"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hardened_env", description=__doc__.split("\n\n")[0])
     ap.add_argument("--write", type=Path, required=True, metavar="FILE", help="file to create (refuses to overwrite)")
@@ -76,10 +118,18 @@ def main(argv: list[str] | None = None) -> int:
     except FileExistsError:
         print(f"hardened_env: {path} exists; not overwriting it (delete it first to regenerate)", file=sys.stderr)
         return 1
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+    os.close(fd)
+    # Restrict the empty file first, so the secrets are never in a file others can read.
+    problem = restrict(path)
+    if problem:
+        path.unlink()
+        print(f"hardened_env: {path} not written: {problem}. Nothing kept.", file=sys.stderr)
+        return 1
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(render())
     # Only the path: nothing derived from the generated values (or the table that holds them) is printed.
-    print(f"hardened_env: wrote {path} (mode 600); the variable names are in the file's comments")
+    print(f"hardened_env: wrote {path} (owner-only: {'icacls' if os.name == 'nt' else 'mode 600'}); "
+          "the variable names are in the file's comments")
     return 0
 
 
