@@ -24,6 +24,7 @@ from collectors.netflow_collector import NetflowCollector  # noqa: E402
 from collectors.syslog_udp_server import udp_rcvbuf_errors  # noqa: E402  # gap-hunt #71: needed at module scope by _syslog_metrics (was import-only-inside-main)
 from collectors.http_json_collector import (  # noqa: E402  # WP-1.1: HTTP/JSON ingest
     HttpJsonCollector,
+    load_sender_tokens,
     DEFAULT_HOST as INGEST_DEFAULT_HOST,
     DEFAULT_PORT as INGEST_DEFAULT_PORT,
     DEFAULT_MAX_BODY_BYTES as INGEST_DEFAULT_MAX_BODY_BYTES,
@@ -320,9 +321,18 @@ def main() -> None:
                 logger=log)
             log.info("http ingest zero-loss spool enabled",
                      path=ingest_spool_path)
+        # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
+        # authenticated AS that sender (meta.sender_auth). With this file set, a listener that does not start (bad
+        # or missing file, bind failure) makes ws1 EXIT with status 2 (see the except branch below). Errors never
+        # quote a token or an id (review M1).
+        sender_tokens = None
+        sender_tokens_path = os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE")
+        if sender_tokens_path:
+            sender_tokens = load_sender_tokens(sender_tokens_path, os.getenv("FENGARDE_INGEST_TOKEN"))
         http = HttpJsonCollector(
             bus,
             ingest_token=os.getenv("FENGARDE_INGEST_TOKEN"),
+            sender_tokens=sender_tokens,
             dev_loopback=bool(os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")),
             host=os.getenv("INGEST_HTTP_HOST", INGEST_DEFAULT_HOST),
             port=_int_env("INGEST_HTTP_PORT", INGEST_DEFAULT_PORT, log,
@@ -339,8 +349,19 @@ def main() -> None:
             trusted_proxies=os.getenv("INGEST_HTTP_TRUSTED_PROXIES", ""),
             logger=log)
         http.start()
+        if sender_tokens:
+            log.info("http ingest per-sender tokens loaded", senders=len(sender_tokens))
     except (ValueError, OSError) as exc:
         log.error("HTTP/JSON ingest not started", error=str(exc))
+        if os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"):
+            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest. Staying up would leave
+            # /health green with that path gone (the runner's /health reflects bus reachability only; a liveness
+            # handler error is logged, not surfaced), so fail the process instead: the orchestrator sees the exit.
+            log.error("exiting: FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start",
+                      exit_code=2)
+            if udp is not None:
+                udp.stop()
+            raise SystemExit(2) from None
 
     # WP-1.2: TCP syslog listener (RFC 6587 framing: newline or
     # octet-counting via SYSLOG_TCP_FRAMING). Shares the UDP path's dispatch,
