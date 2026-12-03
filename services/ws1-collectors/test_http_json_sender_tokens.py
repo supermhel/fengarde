@@ -14,9 +14,10 @@
      listener is refused (swapped line, missing file), and logs no token; with a valid file it stays up and /health
      answers 200 (positive control)
   9. review L4: with an X-Fengarde-Idempotency-Key the authenticated sender is part of ingest_id (a second sender
-     with the same key and record gets a different id; the same sender redelivering gets the same id; shared-token
-     ids are unchanged), and under a per-sender token the per-source rate bucket is keyed by (sender, label), so one
-     sender cannot drain another's bucket by claiming its label (shared-token labels still share, control)
+     with the same key and record gets a different id; the same sender redelivering gets the same id; two identical
+     records in one batch get two ids; shared-token ids are unchanged), and under a per-sender token the per-source
+     rate bucket is keyed by (sender, label), so one sender cannot drain another's bucket by claiming its label
+     (shared-token labels still share, control)
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -338,6 +339,23 @@ def main() -> int:
                                               "windows_eventlog")
         check(len(ids) == 4 and ids[3] == legacy and ids[3] not in ids[:3],
               "L4: the shared-token id keeps the old formula and differs from every sender-bound id")
+        # Review SF2 (PR #272): two byte-identical records in ONE batch under a sender token + key must stay two
+        # events (the line ordinal is in the sender digest), and redelivering that batch gives the same two ids.
+        def post_twins(port):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                conn.request("POST", URL, body=f"{REC}\n{REC}\n".encode(),
+                             headers={"Authorization": f"Bearer {TOK_A}", "X-Fengarde-Idempotency-Key": "batch-twins"})
+                r = conn.getresponse()
+                r.read()
+                return r.status
+            finally:
+                conn.close()
+
+        check(post_twins(c.port) == 200 and post_twins(c.port) == 200, "SF2: the two-record batch is accepted twice")
+        tw = [x.get("ingest_id") for x in metas(bus)][len(ids):]  # metas() re-reads the stream: only the new four
+        check(len(tw) == 4 and tw[0] != tw[1], f"SF2: two identical records in one batch get two ingest_ids, got {tw}")
+        check(len(tw) == 4 and tw[2:] == tw[:2], f"SF2 positive control: redelivering the batch repeats both ids, got {tw}")
     finally:
         c.stop()
 

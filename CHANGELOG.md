@@ -12,12 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ws4: a flow record with no host (every Zeek record) from a token-authenticated sender is scoped by
   (sensor, sender) instead of (sensor, peer ip), so a sensor whose address changes (gateway, DHCP, dual-homed) keeps
   its flow links. Unauthenticated flows keep the old fallback (peer ip, then self-label). Review L3 of PR #245.
+  Upgrade note: such a flow's key changes with this release, so an incident that spans the upgrade does not
+  key-link on that flow.
 - ws1 HTTP ingest: under a per-sender token the idempotent `ingest_id` also hashes the sender, so another sender
   with the same `X-Fengarde-Idempotency-Key` and record cannot produce it, and the per-source rate bucket is keyed by
   (sender, label), so one sender cannot drain another's bucket by claiming its label. Shared-token and
-  unauthenticated ids and buckets are unchanged. Review L4 of PR #245.
+  unauthenticated ids and buckets are unchanged. Review L4 of PR #245. Upgrade note: for a request with both a
+  per-sender token and an idempotency key the `ingest_id` changes, so a batch partly accepted (429/503) before the
+  upgrade and resent after it is indexed twice for its accepted part; drain or finish in-flight retries before
+  upgrading.
 - Tests: `services/ws4-detection/test_causal_keys_alert.py` (L3), `services/ws1-collectors/test_http_json_sender_tokens.py`
-  section 9 (L4); six mutants restoring the old behaviour turn them red. ADR-012 amendment S2 text updated (Proposed).
+  section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
+  red. ADR-012 amendment S2 text updated (Proposed).
 
 ### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)
 

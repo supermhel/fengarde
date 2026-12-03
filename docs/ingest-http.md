@@ -105,6 +105,11 @@ fresh uuid4 — identical records are NOT collapsed (see the FIX-21 note in
 per-sender token also hashes that sender into the id, so another sender who
 knows your key and the exact record cannot produce your `ingest_id` (and a
 sender's ids change if it switches between the shared token and its own token).
+**Upgrade note (2026-12-03):** for a request with both a per-sender token and
+`X-Fengarde-Idempotency-Key`, the `ingest_id` changes with this release. A batch
+that was partly accepted (429/503) before the upgrade and resent after it is
+indexed twice for its accepted part, so let shippers drain or finish in-flight
+retries before upgrading ws1.
 
 **Retrying a 429 or 503 without the key duplicates events.** Those responses can come back after part of the batch was
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
