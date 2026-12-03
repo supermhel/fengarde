@@ -1028,7 +1028,9 @@ claims:
     is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
     fengarde_indexer (none of the image's demo users) and reads passwords from the environment, that provisioning
     authenticates every call, and that ws3 requires TOTP for admins (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement
-    itself is tested in services/ws3-indexer/test_admin_mfa_required.py). Disclosed as LIMIT by the check itself:
+    itself is tested in services/ws3-indexer/test_admin_mfa_required.py: per session, so a password-only session is
+    never upgraded and verify ends the account's other sessions; an active TOTP is re-provisioned only with a
+    current code or an explicit admin reset; wrong enrolment codes lock out). Disclosed as LIMIT by the check itself:
     OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo certificates, the
     Dashboards cookie password is the plugin default. Whether the stack boots
     with these settings is the separate row hardened-profile-live.

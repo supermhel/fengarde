@@ -133,10 +133,15 @@ paths:
               required: [password]
               properties:
                 password: { type: string }
+                username: { type: string, description: "admin only: provision another user's TOTP" }
+                totp_code: { type: string, description: "S3b: a current code, required to replace one's own ACTIVE TOTP" }
+                reset: { type: boolean, description: "S3b: true to reset another user's ACTIVE TOTP (admin, lost device)" }
       responses:
         "200":
-          description: returns an otpauth:// URI carrying the new secret; TOTP remains inactive until verified
+          description: returns an otpauth:// URI carrying the new secret; TOTP remains inactive until verified, and the target's other sessions end
         "401": { description: wrong/missing password, or this user's MFA re-auth is rate-limited out }
+        "409": { description: "S3b: TOTP is active and neither a valid current totp_code (own account) nor reset: true (another user) was sent" }
+        "429": { description: "S3b: too many wrong codes for this account" }
   /api/v1/auth/mfa/verify:
     post:
       summary: "Activate a previously-provisioned TOTP by presenting a valid code (E3). Also requires the acting user's own current password in the body (re-auth gate), rate-limited like enable."
@@ -160,6 +165,7 @@ paths:
                 properties:
                   mfa_active: { type: boolean }
         "401": { description: wrong/missing password or code, or rate-limited }
+        "429": { description: "S3b: too many wrong codes for this account" }
   /api/v1/audit:
     get:
       summary: "Recent audit-log entries (E1, 2026-08-06). Admin-only when RBAC is enabled; visible to the shared API-key caller when RBAC is off. Append-only, capacity-capped."
@@ -325,7 +331,10 @@ components:
         csrf_token: { type: string }
         mfa_setup_required:
           type: boolean
-          description: "S3b: true for an admin without active TOTP while FENGARDE_REQUIRE_ADMIN_MFA is on. That session reaches only /auth/me, /auth/logout and /auth/mfa/{enable,verify} (own account); every other route answers 403 {error: mfa_setup_required} until the TOTP is verified."
+          description: "S3b: true for an admin session that presented no second factor (a login without a code; the account's TOTP being active elsewhere does not count) while FENGARDE_REQUIRE_ADMIN_MFA is on. That session reaches only /auth/me, /auth/logout and /auth/mfa/{enable,verify} (own account); every other route answers 403 {error: mfa_setup_required} until this session verifies a TOTP code."
+        mfa_active:
+          type: boolean
+          description: "/auth/me only: the account's TOTP is active"
     Triage:
       type: object
       properties:

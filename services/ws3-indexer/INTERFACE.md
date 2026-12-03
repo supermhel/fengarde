@@ -86,7 +86,13 @@
   that session reaches only `/auth/me`, `/auth/logout` and these two routes
   (own account); everything else, `/auth/check` and `/auth/check-admin`
   included, answers 403 `{"error": "mfa_setup_required"}` until the code is
-  verified. Login and `/auth/me` return `mfa_setup_required`. Other roles and
+  verified. The second factor is per session: only a login with a code, or
+  the session that verified the enrolment, becomes a full admin session;
+  verify ends the account's other sessions. While TOTP is active, `enable`
+  answers 409 unless the body carries a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user); wrong codes at enable
+  and verify lock out per account (429). Login and `/auth/me` return
+  `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other roles and
   the machine key are not affected.
 - `GET /audit` (E1, 2026-08-06, admin-only) — recent entries from the
   append-only, capacity-capped, fail-open audit log

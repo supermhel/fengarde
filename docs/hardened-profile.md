@@ -33,8 +33,17 @@ Then trust Caddy's local root once and open the console at `https://siem.interna
 env file. The console opens the Account page and nothing else: the hardened profile requires TOTP for
 every admin (`FENGARDE_REQUIRE_ADMIN_MFA=true`), so WS-3 answers every other request from that
 session with 403 `mfa_setup_required` until you have added the secret to an authenticator app and
-verified a code. The same session then works normally; later logins need the code. Enrol right
-after the install: until then the admin account is protected by its password alone.
+verified a code. The session that verified the code then works normally, and WS-3 ends every
+other session of that account; later logins need the code. The second factor counts per session:
+a session that logged in with the password alone stays enrolment-only, even after the account has
+enrolled from another session. Enrol right after the install: until then the admin account is
+protected by its password alone, and whoever knows it can enrol first (see Known limits).
+
+While TOTP is active, a new secret is refused (409) unless you replace your own authenticator with
+a current code from it (Account page, "Replace authenticator"), or a full admin resets another
+user's TOTP with `"reset": true` for a lost device. Either way the target's other sessions end,
+and the reset is audited as `mfa_reset`. Wrong enrolment codes are locked out per account (5 in 5
+minutes).
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
 key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
@@ -98,9 +107,14 @@ in it.
 
 ## Known limits (the check prints them as LIMIT)
 
-- **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in. An
-  admin's first enrolment is protected by the password alone (the enrolment routes ask for it again),
-  so enrol right after the install and after creating each admin.
+- **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
+- **The first enrolment trusts the password.** Until an admin has enrolled, or after a full admin
+  resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
+  the second factor, and the other party's sessions end. Enrol right after the install and after
+  creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
+- **The machine key has no second factor.** `FENGARDE_API_KEY` (in `infra/hardened.env`) passes
+  `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
+  env file holds a credential that MFA does not cover.
 - **OpenSearch HTTP is plaintext inside the compose network.** It uses basic auth and is not
   published; TLS terminates at Caddy. Anyone who can join the compose network can see that
   traffic.
