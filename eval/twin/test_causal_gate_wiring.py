@@ -101,9 +101,14 @@ def test_storyline() -> None:
     _check("(b) the gate-seed sweep row IS the graded key_shuffle (one control, not two)",
            (row["matched"], row["n_predicted"]) == (g["key_shuffle"]["matched"], g["key_shuffle"]["n_predicted"]))
     u = _graded(UNKEYED)
-    _check("(b) a storyline with no oracle causal_links is no_keys: no baseline, coverage still reported",
+    # A link-less storyline may still carry keys ws8 cannot link (its Windows 4624 logon keys since the twin logon
+    # fix): no_keys means "nothing to grade", so the check is on LINKABLE keys, not on every key.
+    import keyed_coverage as kcov  # noqa: PLC0415
+    u_win = kcov.pool({UNKEYED: u["keyed_coverage"]})
+    _check("(b) a storyline with no oracle causal_links is no_keys: no baseline, coverage still reported, and none of "
+           "its keyed alerts carries a key ws8 can link",
            u["status"] == "no_keys" and "baseline" not in u and u["coverage"]["n"] > 0
-           and u["coverage"]["k"] == 0, str(u["coverage"]))
+           and u_win["total"]["keyed_linkable"] == 0, f"{u['coverage']} {u_win['total']}")
     _check("(b) a link-less storyline is excluded from the pool, its alerts stay in the coverage denominator",
            report.causal_links_pooled({UNKEYED: u})["coverage_all_storylines"]["attack_alerts"] == u["coverage"]["n"])
 
@@ -319,8 +324,15 @@ def test_observed(section: dict) -> None:
            and all(v["no_auth"]["ok"] and v["no_sender"]["ok"] and v["gateway_shared_ip"]["ok"]
                    for v in nc["scenarios"].values()), str(nc["ok"]))
     flow = nc["scenarios"]["flow_zeek_ot_pivot"]
-    _check("(e) a sensor storyline without siem.sender fails CLOSED (no flow key at all), it is not upgraded",
-           flow["no_sender"]["n_keys"] == 0 and flow["no_sender"]["n_links"] == 0)
+    # Its only keys left are the host-scoped logon keys of its Windows 4624 alerts (one per alert, asserted, never
+    # linked); a flow key surviving without a sender would make n_keys exceed that count.
+    import keyed_coverage as kcov  # noqa: PLC0415
+    fwin = kcov.pool({"flow_zeek_ot_pivot": section["scenarios"]["flow_zeek_ot_pivot"]["keyed_coverage"]})
+    n_logon = fwin["by_source"].get("windows_eventlog", {}).get("keyed", 0)
+    _check("(e) a sensor storyline without siem.sender fails CLOSED (no flow key at all, only its asserted logon "
+           "keys), it is not upgraded",
+           flow["no_sender"]["n_keys"] == n_logon and set(flow["no_sender"]["keys"]) <= {"asserted"}
+           and flow["no_sender"]["n_links"] == 0, f"{flow['no_sender']['keys']} vs {n_logon} logon")
     _check("(e) S2: behind one gateway with a per-sender token per host every key and link is observed and a forger "
            "with its own token joins NO genuine event, on every keyed storyline",
            all(v["gateway_authenticated"]["ok"] for v in nc["scenarios"].values()))
@@ -425,8 +437,11 @@ def test_keyed_coverage(section: dict) -> None:
     _check("(g) the split is identical at observed scope (the sender changes the hash, not whether a key exists)",
            ka["by_source"] == ko["by_source"] and ka["unkeyed"] == ko["unkeyed"])
     _check("(g) keys come only from sources whose records carry an ADR-012 producer id",
-           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json"} and ka["sources_with_keys"],
-           str(ka["sources_with_keys"]))
+           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json", "windows_eventlog"}
+           and ka["sources_with_keys"], str(ka["sources_with_keys"]))
+    _check("(g) windows_eventlog keys are logon keys only: keyed, never linkable (ws8 has no logon basis)",
+           ka["by_source"].get("windows_eventlog", {}).get("keyed", 0) > 0
+           and ka["by_source"]["windows_eventlog"].get("keyed_linkable", 0) == 0, str(ka["by_source"].get("windows_eventlog")))
     _check("(g) no unkeyed alert is a ws4 defect (key_not_on_alert == 0)", ka["unkeyed"]["key_not_on_alert"] == 0,
            str(ka["unkeyed"]))
     import scenario_matrix as sm  # noqa: PLC0415
