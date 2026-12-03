@@ -12,11 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
   handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
   takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
-  reason while a required listener (syslog UDP; HTTP/JSON and syslog TCP when constructed) is not running. Other
-  services are unchanged (no check passed). Follow-up from review M2b of PR #245.
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when constructed. Other services are unchanged (no check passed). Follow-up from review
+  M2b of PR #245.
 - Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
-  and a no-check control that still reads 200, a broken check answers 503, and the real daemon with a failed UDP bind
-  answering 503 while a bound one answers 200).
+  and a no-check control that still reads 200, a broken check answers 503, the real daemon with a failed UDP or TCP
+  bind answering 503 while a bound one answers 200, a real UDP server whose receive thread crashes turning `/health`
+  503, a dead worker thread reading down); eight mutants restoring the old gaps turn it red.
 
 ### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)
 

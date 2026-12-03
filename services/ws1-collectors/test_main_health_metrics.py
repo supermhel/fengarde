@@ -262,13 +262,13 @@ class TestListenerHealthCheck(unittest.TestCase):
             srv.server_close()
 
 
-def _run_real_daemon(udp_host, timeout=60.0):
+def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1"):
     """Real ws1 main.py (subprocess, memory bus, loopback): return the /health status and body once it answers."""
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
     port = _free_port()
     env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1", "PORT": str(port),
-           "SYSLOG_UDP_HOST": udp_host, "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
+           "SYSLOG_UDP_HOST": udp_host, "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": tcp_host,
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
               "FENGARDE_INGEST_SENDER_TOKENS_FILE"):
@@ -313,6 +313,105 @@ class TestRealDaemonHealth(unittest.TestCase):
     def test_udp_bound_is_200(self):
         status, body, out = _run_real_daemon("127.0.0.1")
         self.assertEqual(status, 200, f"positive control: bound listeners -> 200, got {status} {body}: {out[-800:]}")
+
+    def test_tcp_bind_failure_is_503(self):
+        # Review SF1 of PR #271: SyslogTCPServer binds in __init__, so a failed bind used to leave tcp=None, which
+        # read as "not configured" (200). UDP binds fine here; only TCP fails.
+        status, body, out = _run_real_daemon("127.0.0.1", tcp_host="203.0.113.1")
+        self.assertIn("syslog TCP listener not started", out)
+        self.assertEqual(status, 503, f"TCP bind failed -> /health must be 503, got {status} {body}: {out[-800:]}")
+        self.assertEqual(body.get("error"), "syslog TCP ingest daemon is not running")
+
+
+class _RaisingSock:
+    """Wraps the real UDP socket; recvfrom raises a non-OSError, which ends the recv thread (review SF1 of #271)."""
+
+    def __init__(self, real):
+        self._real = real
+
+    def recvfrom(self, _n):
+        raise RuntimeError("recv thread crash (test)")
+
+    def close(self):
+        self._real.close()
+
+
+class TestUdpRecvThreadDeath(unittest.TestCase):
+    """Review SF1 of PR #271: the UDP recv thread dying on a non-OSError used to leave is_running() True (flag only),
+    so /health stayed 200. Real SyslogUDPServer, in process."""
+
+    def _serve(self, udp):
+        bus = Bus()
+        shutdown = threading.Event()
+        port = _free_port()
+        t = threading.Thread(
+            target=runner.serve, args=(ws1.build_health_handlers(udp),),
+            kwargs=dict(health_port=port, shutdown=shutdown, service_name="ws1-test", idle_sleep_s=0.05,
+                        install_signal_handlers=False, bus_factory=lambda: bus,
+                        health_check=ws1.listener_health_check(udp)),
+            daemon=True)
+        t.start()
+        return port, shutdown, t
+
+    def test_recv_thread_death_is_503(self):
+        from collectors.syslog_udp_server import SyslogUDPServer  # noqa: PLC0415
+        udp = SyslogUDPServer(Bus(), host="127.0.0.1", port=0)
+        udp._sock = _RaisingSock(udp._sock)
+        udp.start()
+        try:
+            deadline = time.monotonic() + 5
+            while udp._recv_thread is not None and udp._recv_thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(udp._running.is_set(), "precondition: the running flag is still set")
+            self.assertFalse(udp.is_running(), "a dead recv thread must make is_running() False")
+            port, shutdown, t = self._serve(udp)
+            try:
+                status, ok = _poll_status(f"http://127.0.0.1:{port}/health", 503)
+                self.assertTrue(ok, f"dead recv thread -> /health 503, got {status}")
+                self.assertIn("syslog UDP ingest daemon is not running", _http_status(
+                    f"http://127.0.0.1:{port}/health")[1])
+            finally:
+                shutdown.set()
+                t.join(timeout=5)
+        finally:
+            udp.stop()
+
+    def test_live_server_is_200(self):
+        from collectors.syslog_udp_server import SyslogUDPServer  # noqa: PLC0415
+        udp = SyslogUDPServer(Bus(), host="127.0.0.1", port=0)
+        udp.start()
+        try:
+            self.assertTrue(udp.is_running(), "positive control: a live server is running")
+            port, shutdown, t = self._serve(udp)
+            try:
+                status, ok = _poll_status(f"http://127.0.0.1:{port}/health", 200)
+                self.assertTrue(ok, f"positive control: live UDP -> 200, got {status}")
+            finally:
+                shutdown.set()
+                t.join(timeout=5)
+        finally:
+            udp.stop()
+        self.assertFalse(udp.is_running(), "after stop() the server is not running")
+
+    def test_worker_death_reads_down(self):
+        from collectors.syslog_udp_server import SyslogUDPServer  # noqa: PLC0415
+        udp = SyslogUDPServer(Bus(), host="127.0.0.1", port=0, workers=2)
+        udp.start()
+        try:
+            self.assertTrue(udp.is_running(), "precondition: live")
+            udp._queue.put(None)  # one worker leaves its loop while the server is still running
+            deadline = time.monotonic() + 5
+            while all(t.is_alive() for t in udp._worker_threads) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(udp._running.is_set() and udp._recv_thread.is_alive(), "precondition: flag + recv alive")
+            self.assertFalse(udp.is_running(), "a dead worker thread must make is_running() False")
+        finally:
+            udp.stop()
+
+    def test_failed_listener_reads_down(self):
+        self.assertEqual(ws1.listener_health_check(_FakeUDP(True), tcp=ws1.FailedListener())(),
+                         "syslog TCP ingest daemon is not running")
+        self.assertEqual(ws1.FailedListener().metrics(), {})
 
 
 class TestSyslogMetricsFlattened(unittest.TestCase):
