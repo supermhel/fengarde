@@ -176,7 +176,7 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424. The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424, split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
@@ -321,12 +321,13 @@ claims:
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
-    84.9 s from `compose up` to the first alert in alerts-*, and one run of about 10
-    minutes, in which Compose started ws3-indexer 8 minutes after OpenSearch was up
-    (cause not found). The critical path is OpenSearch (healthy at 66-76 s); the alert
+    84.9 s from `compose up` to the first alert in alerts-*. A third run of about 10
+    minutes was a fault in the timing script (it left Compose's output pipe unread, so
+    Compose blocked until the script exited), not a stack stall; see section 1 of that
+    record. The critical path is OpenSearch (healthy at 66-76 s); the alert
     lands 0-4 s after every service is healthy, so the Makefile banner's "~30-60 s of
     every service being healthy" holds. The README's "within about a minute" of
-    `make demo` does not: over a minute in every run, about 10 minutes once. Measured
+    `make demo` does not: over a minute in every valid run. Measured
     on OpenSearch, which the console reads; the console was not timed.
     Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
     images cached): build 231 s, then 141 s from `compose up` to the first alert;
@@ -958,9 +959,45 @@ claims:
     sender, so WS1_DIRECT=1 makes keys observed while binding them to one shared
     address; UDP 5514 and TCP 5515 never set siem.sender, so syslog keys stay
     asserted and a forged UDP source produced no key. Not measured on a Linux
-    Docker host.
+    Docker host. Keyed coverage per source and rule family: row
+    causal-keyed-coverage (B4).
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for this exact wording."
 
+
+- id: causal-keyed-coverage
+  claim: >-
+    Keyed coverage is published per source and per rule family: 126 of 297
+    attack alerts (~42%) carry ADR-012 causal keys, all of them triggered by
+    Sysmon (61 of 69), Suricata (34 of 34) or Zeek (31 of 31) records; every
+    unkeyed alert carries a reason read off ws4's own key extraction.
+  source: "eval/SCORECARD.md (B4 rows: keyed coverage by source / by rule family / unkeyed reasons)"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/twin/keyed_coverage.py
+    - path: eval/twin/test_keyed_coverage.py
+      cmd: python eval/twin/test_keyed_coverage.py
+    - path: eval/twin/test_causal_gate_wiring.py
+      cmd: python eval/twin/test_causal_gate_wiring.py
+    - path: eval/SCORECARD.md
+  note: >-
+    A measurement on SYNTHETIC builder-authored telemetry, not a quality claim.
+    Unkeyed (171): 146 source_emits_no_key, corpus-relative (no record of that
+    source in this corpus had a key): 18 are twin data (Windows 4624 x17 and
+    4672 x1 authored without the logon field the parser maps to a logon key),
+    the other Windows triggers (4104, 1102, 7045, 4728/4732/4726, 5136) are
+    record types the parser maps no key for, the rest are sources with no
+    producer id (Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA,
+    Modbus, vSphere, ...); 17 scope_missing (the mcp_agent parser stamps no key
+    scope: ADR-012 agent_session scope not implemented); 4 pid_only and 4
+    no_producer_key_on_record (twin Sysmon records built without ProcessGuid).
+    Ratcheted (causal/coverage/...). Real lab slice (B7, local, one machine,
+    not in the repo): Sysmon 1/5/11 always keyed, Security 4688 never (PID
+    only), real 4624/4648 keyed (logon); only 2 of 12 alerts carried a key,
+    all lab keys scope trust asserted. keyed_linkable (owner decision 2026-12-02:
+    proc/flow/agent keys only, a logon key is never linkable) is 126 of 297,
+    equal to keyed on the twin (no twin alert carries a logon key).
+  exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
   source: "not claimed publicly (guard row)"
