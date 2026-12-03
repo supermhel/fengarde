@@ -262,6 +262,44 @@ def test_release_guard(tmp: Path):
         C._missing_entries, C._outside_changes = entries, outside
 
 
+def test_release_needs_a_fragment(tmp: Path):
+    """G3: a faultless fold of the legacy text alone is no release; at least one fragment has to be consumed."""
+    r = make(tmp, **{"1__added": "- a\n"})
+    git(r, "init", "-q", "-b", "main")
+    base = commit(r, "base")
+    new = LOG.replace("## [Unreleased]\n\n", "## [Unreleased]\n\n## [0.2.0] - 2026-02-02\n\n").replace(
+        "compare/v0.1.0...HEAD\n",
+        "compare/v0.2.0...HEAD\n[0.2.0]: https://example.invalid/r/compare/v0.1.0...v0.2.0\n")
+    assert C.release_problem(LOG, new, {"0.2.0"}, []) == "", "only the missing fragment may block this one"
+    (r / "CHANGELOG.md").write_bytes(new.encode())
+    code, out = run(r, "--guard", "--base", base, "--head", commit(r, "legacy only"), "--pr", str(NEW_PR))
+    assert code == 1 and "release PR:" not in out, out
+
+
+def test_release_keeps_older_links(tmp: Path):
+    """S7: only the [Unreleased] and new-version compare links may change; an older one may not."""
+    older = "[0.1.0]: https://example.invalid/r/compare/v0.0.9...v0.1.0\n"
+    r = make(tmp, **{"1__added": "- a\n"})
+    (r / "CHANGELOG.md").write_bytes((LOG + older).encode())
+    git(r, "init", "-q", "-b", "main")
+    base = commit(r, "base")
+
+    def release(name: str, change) -> tuple[int, str]:
+        git(r, "checkout", "-q", "-B", name, base)
+        assert run(r, "--build", "0.2.0", "--date", "2026-02-02")[0] == 0
+        text = (r / "CHANGELOG.md").read_bytes().decode()
+        assert older in text
+        (r / "CHANGELOG.md").write_bytes(change(text).encode())
+        return run(r, "--guard", "--base", base, "--head", commit(r, name), "--pr", str(NEW_PR))
+
+    code, out = release("untouched", lambda text: text)
+    assert code == 0 and "release PR:" in out, out
+    for name, change in (("link-rewritten", lambda text: text.replace("v0.0.9...v0.1.0", "v0.0.1...v0.1.0")),
+                         ("link-removed", lambda text: text.replace(older, ""))):
+        code, out = release(name, change)
+        assert code == 1 and "text after the new section changed" in out, (name, out)
+
+
 def test_release_of_this_repository(tmp: Path):
     """The guard accepts what --build makes of the real CHANGELOG.md."""
     r = make(tmp)
@@ -335,6 +373,8 @@ def main() -> int:
         test_build(tmp / "build")
         test_guard(tmp / "guard")
         test_release_guard(tmp / "release")
+        test_release_needs_a_fragment(tmp / "nofragment")
+        test_release_keeps_older_links(tmp / "links")
         test_release_of_this_repository(tmp / "repo")
         test_wiring()
     print("[OK] changelog: fragment check, release fold, CI guard (release exception, transition, fail-closed) and wiring")
