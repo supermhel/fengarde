@@ -86,6 +86,27 @@ class Envelope(unittest.TestCase):
         self.assertIn("| 300 | 300 | 300 | 300 | 20 | 40% | yes |", md)
         self.assertIn("| 800 |", md)
 
+    def test_max_held_rate_stops_at_first_failure(self):
+        ok = {"os_events_docs_per_s": None, "raw_lag_end": 0, "norm_lag_end": 0}
+        steps = [{**ok, "offered_eps": r, "os_events_docs_per_s": float(r)} for r in (100, 200)]
+        steps.append({**ok, "offered_eps": 400, "os_events_docs_per_s": 100.0})
+        steps.append({**ok, "offered_eps": 800, "os_events_docs_per_s": 800.0})  # held again after a failure
+        self.assertEqual(ce.max_held_before_failure(steps), 200)
+        self.assertIsNone(ce.max_held_before_failure([]))
+
+    def test_committed_raw_runs_reproduce_their_envelope_json(self):
+        raw = Path(__file__).resolve().parents[1] / "benchmark" / "raw"
+        runs = sorted(raw.glob("ci-envelope-*-run*.envelope.json"))
+        self.assertGreaterEqual(len(runs), 2)
+        for env in runs:
+            stem = str(env)[: -len(".envelope.json")]
+            committed = json.loads(env.read_text(encoding="utf-8"))
+            specs = json.loads(Path(f"{stem}.runner-specs.json").read_text(encoding="utf-8"))
+            summary = json.loads(Path(f"{stem}.json").read_text(encoding="utf-8"))
+            _, again = ce.build_report(specs, summary, ce.load_samples(Path(f"{stem}.samples.jsonl")),
+                                       committed["config"])
+            self.assertEqual(again, committed, env.name)
+
     def test_specs_reads_this_machine(self):
         s = ce.collect_specs()
         self.assertIsInstance(s["vcpu"], int)

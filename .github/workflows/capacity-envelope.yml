@@ -74,8 +74,14 @@ jobs:
       - name: Validate inputs
         run: |
           set -euo pipefail
+          [ -n "${IN_RATES// /}" ] || { echo "[FAIL] rates is empty"; exit 1; }
           for v in $IN_RATES "$IN_STEP_S" "$IN_SOAK_RATE" "$IN_SOAK_MIN" "$IN_WS2" "$IN_WS4"; do
             [[ "$v" =~ ^[0-9]+$ ]] || { echo "[FAIL] input '$v' is not a whole number"; exit 1; }
+          done
+          # a ramp rate, the step length and the replica counts must be at least 1
+          # (soak_rate 0 skips the soak, as in the harness)
+          for v in $IN_RATES "$IN_STEP_S" "$IN_WS2" "$IN_WS4"; do
+            [ "$v" -ge 1 ] || { echo "[FAIL] ramp rates, step_s and replica counts must be >= 1 (got '$v')"; exit 1; }
           done
 
       # Read from the runner itself before anything of ours runs on it.

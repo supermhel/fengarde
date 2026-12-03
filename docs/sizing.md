@@ -43,10 +43,11 @@ with `tools/fengarde_loadtest_live.py` on your host.
 
 ### CI runner envelope (not server hardware)
 
-On a standard GitHub-hosted runner (4 vCPU, ~15 GiB, otherwise idle; loadtest
-section 8), WS-2 x2 + WS-4 x3 held every ramp step through 1,200 events/s and fell
-behind at 1,600 (WS-4 first), and a 12-minute soak at 500 events/s held with the
-WS-8 correlation backlog flat, on two runner CPU types. These are CI runner numbers,
+On standard GitHub-hosted runners (4 vCPU, ~15 GiB; loadtest section 8), WS-2 x2 +
+WS-4 x3: run 1 (AMD EPYC 7763) held its whole 100-800 events/s ramp; run 2 (Xeon
+6975P-C) held through 1,200 events/s and fell behind at 1,600 (WS-4 first, the
+runner's CPU full). A 12-minute soak at 500 events/s held on both, with the WS-8
+correlation backlog flat. These are CI runner numbers,
 not a server envelope; re-run them on your own host with the workflow
 `.github/workflows/capacity-envelope.yml` or the commands in loadtest section 2.
 

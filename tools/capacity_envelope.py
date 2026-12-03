@@ -136,8 +136,12 @@ def _slope_per_min(points: list[tuple[float, float]]) -> float | None:
 
 def ws8_soak_verdict(samples: list[dict], soak: dict | None) -> dict:
     """Backlog trend of WS-8 (alerts / cg-correlate) over the soak phase."""
-    pts = [(s["t"], ws8_backlog(s)) for s in samples if s.get("phase") == "soak" and "error" not in s]
-    pts = [(t, float(v)) for t, v in pts if v is not None]
+    pts: list[tuple[float, float]] = []
+    for s in samples:
+        if s.get("phase") == "soak" and "error" not in s:
+            b = ws8_backlog(s)
+            if b is not None:
+                pts.append((float(s["t"]), float(b)))
     if len(pts) < 6 or not soak:
         return {"verdict": "NO DATA", "samples": len(pts)}
     second_half = pts[len(pts) // 2:]
@@ -169,8 +173,20 @@ def ws8_soak_verdict(samples: list[dict], soak: dict | None) -> dict:
 
 def step_held(step: dict) -> bool:
     off, got = step.get("offered_eps"), step.get("os_events_docs_per_s")
+    if not off or got is None:
+        return False
     lag = (step.get("raw_lag_end") or 0) + (step.get("norm_lag_end") or 0)
-    return bool(off) and got is not None and got >= HELD_FRACTION * off and lag < off
+    return bool(got >= HELD_FRACTION * off and lag < off)
+
+
+def max_held_before_failure(steps: list[dict]) -> int | None:
+    """Highest offered rate held before the first step that was not held (ramp order)."""
+    best = None
+    for s in steps:
+        if not step_held(s):
+            break
+        best = s["offered_eps"]
+    return best
 
 
 def _fmt(v, nd=0):
@@ -230,13 +246,13 @@ def build_report(specs: dict, summary: dict, samples: list[dict], config: str) -
             f"{SLOPE_LIMIT_PER_MIN:.0f}); WS-8 read {_fmt(ws8.get('ws8_alert_msgs_per_s'), 1)} alert messages/s.",
         ]
     verdict = {"label": label, "specs": specs, "config": config, "held_rates": held,
-               "max_held_rate": max(held) if held else None, "ws8_soak": ws8,
+               "max_held_rate": max_held_before_failure(steps), "ws8_soak": ws8,
                "date_utc": summary.get("date_utc")}
     return "\n".join(lines) + "\n", verdict
 
 
 def load_samples(path: Path) -> list[dict]:
-    out = []
+    out: list[dict] = []
     if not path.exists():
         return out
     for line in path.read_text(encoding="utf-8").splitlines():

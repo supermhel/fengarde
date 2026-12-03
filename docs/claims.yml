@@ -891,9 +891,10 @@ claims:
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
     CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
-    two GitHub-hosted 4-vCPU runners (AMD EPYC 7763, Xeon 6975P-C) the stack held
-    every ramp step through 1,200 events/s (WS-4 x3 fell behind at 1,600) and a
-    12-minute 500 events/s soak with the WS-8 backlog flat. Labelled "CI runner
+    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
+    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
+    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
+    WS-8 backlog flat. Labelled "CI runner
     envelope, not server hardware": it does not settle this row, which needs an idle
     host measurement with the README table and prose in agreement.
   exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
