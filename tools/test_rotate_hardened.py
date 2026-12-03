@@ -409,6 +409,83 @@ def test_rereview_exceptions() -> None:
           f"second Ctrl-C: both services named as unchecked: {uncertain}")
 
 
+def test_rereview3_e6_e7() -> None:
+    """Third review of #262. E6: a second Ctrl-C while the failure line prints still ends in UNCERTAIN,
+    and the final report cannot be cut short. E7: replacing the env file after every change was checked
+    fails or is interrupted: the state is named (services on the NEW values), .rotating kept, exit 3."""
+    import signal
+
+    # E6
+    tmp = tempfile.mkdtemp()
+    env, path, stack, rot, lines = setup(Path(tmp))
+    stack.gf_check_500 = 1
+    seen: dict[str, object] = {}
+
+    def out(line: str) -> None:
+        if line.startswith("rotate_hardened: Grafana") and "interrupt" not in seen:
+            seen["interrupt"] = True
+            raise KeyboardInterrupt
+        if "STATE UNCERTAIN" in line:
+            seen["sigint"] = signal.getsignal(signal.SIGINT)
+        lines.append(line)
+    rot.out = out
+    before_handler = signal.getsignal(signal.SIGINT)
+    rc = rot.execute(None, dry_run=False, restart=True)
+    uncertain = " ".join(ln for ln in lines if "STATE UNCERTAIN" in ln)
+    check(rc == 3 and rot.staged.exists(), f"E6: Ctrl-C during the failure line: exit 3, .rotating kept (rc {rc})")
+    check("Grafana admin" in uncertain and "OpenSearch users" in uncertain, f"E6: both services named: {lines}")
+    check(seen.get("sigint") == signal.SIG_IGN, "E6: Ctrl-C is ignored while the final report prints")
+    check(signal.getsignal(signal.SIGINT) == before_handler, "E6: the Ctrl-C handler is restored afterwards")
+
+    # E7
+    real_replace = os.replace
+
+    def run_e7(label: str, replace, only: list[str] | None = None) -> tuple:
+        tmp = tempfile.mkdtemp()
+        env, path, stack, rot, lines = setup(Path(tmp))
+        before = path.read_text(encoding="utf-8")
+        os.replace = replace  # type: ignore[assignment]
+        try:
+            rc = rot.execute(only, dry_run=False, restart=True)
+        finally:
+            os.replace = real_replace  # type: ignore[assignment]
+        staged = rh.read_env(rot.staged.read_text(encoding="utf-8")) if rot.staged.exists() else {}
+        check(not stack.restarts, f"{label}: no restart")
+        check(not any("rolled back" in ln or "UNCERTAIN" in ln for ln in lines), f"{label}: no rollback claimed")
+        no_leak(stack, lines, list(env.values()) + list(staged.values()), label)
+        return rc, env, path, stack, rot, lines, staged, before
+
+    def denied(src, dst):
+        raise PermissionError(13, "file in use")
+
+    def interrupted(src, dst):
+        raise KeyboardInterrupt
+
+    for label, fn in (("E7 replace denied", denied), ("E7 Ctrl-C at the replace", interrupted)):
+        rc, env, path, stack, rot, lines, staged, before = run_e7(label, fn)
+        check(rc == 3 and rot.staged.exists(), f"{label}: exit 3, .rotating kept (rc {rc})")
+        check(path.read_text(encoding="utf-8") == before, f"{label}: env file unchanged")
+        check(stack.os["admin"] == staged.get("OPENSEARCH_ADMIN_PASSWORD") and stack.gf == staged.get(rh.GRAFANA),
+              f"{label}: the kept .rotating file holds the values the services use")
+        check(any("STATE: the services use the NEW values" in ln and "move it over" in ln for ln in lines),
+              f"{label}: the state and the fix are named: {lines[-1:]}")
+
+    def replaced_then_interrupted(src, dst):
+        real_replace(src, dst)
+        raise KeyboardInterrupt
+    rc, env, path, stack, rot, lines, staged, before = run_e7("E7 Ctrl-C right after the replace",
+                                                             replaced_then_interrupted)
+    now = rh.read_env(path.read_text(encoding="utf-8"))
+    check(rc == 4 and not rot.staged.exists() and stack.os["admin"] == now["OPENSEARCH_ADMIN_PASSWORD"],
+          f"E7 after the replace: exit 4, env file and services agree (rc {rc})")
+    check(any("not recreated" in ln for ln in lines), f"E7 after the replace: says the restart did not run: {lines}")
+
+    rc, env, path, stack, rot, lines, staged, before = run_e7("E7 env-only keys, replace denied", denied,
+                                                             ["FENGARDE_INGEST_TOKEN"])
+    check(rc == 1 and not rot.staged.exists() and path.read_text(encoding="utf-8") == before,
+          f"E7 env-only: nothing changed anywhere, .rotating removed, exit 1 (rc {rc})")
+
+
 def test_rotating_file_ignored() -> None:
     """N1: the .rotating file holds live secrets, so git must ignore it."""
     import shutil
@@ -449,7 +526,7 @@ def test_admin_script() -> None:
 if __name__ == "__main__":
     for fn in (test_default_rotation, test_dry_run, test_grafana_not_running, test_grafana_failure_rolls_back,
                test_opensearch_failure, test_only_and_refusals, test_preconditions, test_review_r1_login_503,
-               test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions,
+               test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_admin_script):
         fn()
     if FAILS:

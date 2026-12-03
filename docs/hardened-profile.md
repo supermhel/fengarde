@@ -123,12 +123,22 @@ undo does not skip the others. Each undo first logs in with the old value, sends
 again only if that fails, and then checks that the old value logs in. When every undo is checked,
 the tool removes `infra/hardened.env.rotating` and says "rolled back" (exit 1). When an undo cannot
 be checked (the service stopped answering, an undo raised an error, or a second Ctrl-C stopped
-the undos), it does not claim a rollback: it prints `STATE UNCERTAIN` with the services to check
-and keeps `infra/hardened.env.rotating`, possibly the only copy of a live value (exit 3). Find out
-which value each named service accepts, make the env file hold it, then delete the `.rotating`
-file; a later run refuses to start while that file exists and says the same. Only a process that
-is killed outright (no chance to undo) leaves the state unchecked without that message. These
-cases are tested with a fake stack, not live.
+the undos, including one pressed while the failure line prints), it does not claim a rollback: it
+prints `STATE UNCERTAIN` with the services to check and keeps `infra/hardened.env.rotating`,
+possibly the only copy of a live value (exit 3). Find out which value each named service accepts,
+make the env file hold it, then delete the `.rotating` file; a later run refuses to start while
+that file exists and says the same. Ctrl-C is ignored while that final report prints, so it is not
+cut short.
+
+Once every change is checked, the env file follows the services instead. If replacing it fails
+(a file lock on Windows, say) or is interrupted, the tool prints `STATE: the services use the NEW
+values`, keeps `infra/hardened.env.rotating`, which holds those values, and exits 3: move it over the
+env file and run the printed `up -d`. Interrupted just after the replace, the env file and the
+services agree and the tool says the containers were not recreated (exit 4). With only
+environment keys (nothing changed in a service), a failed replace changes nothing (exit 1).
+
+Only a process that is killed outright (no chance to undo or report) leaves the state unchecked
+without one of these messages. These cases are tested with a fake stack, not live.
 
 The undo converges on the env file, not on whatever the service held before: OpenSearch users
 are set back to the env file's values, so a password that had drifted from the file (changed by

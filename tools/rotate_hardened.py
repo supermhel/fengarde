@@ -37,10 +37,14 @@ that it cannot tell:
      one undo does not skip the others. When every undo is checked, the .rotating file is removed
      and the tool says "rolled back" (exit 1). When an undo cannot be checked (or a second Ctrl-C
      stops them), the tool keeps the .rotating file and prints STATE UNCERTAIN, naming the services
-     to check (exit 3). The undo sets OpenSearch users to the env file's values, so a password that
+     to check (exit 3); a Ctrl-C while the failure line prints counts as stopping them, and Ctrl-C
+     is ignored while the final report prints. The undo sets OpenSearch users to the env file's values, so a password that
      had drifted from the file before the run (changed by hand) ends on the file's value; Grafana's
      undo needs the old value to log in, so drift there is reported as uncertain;
-  4. the .rotating file replaces the env file;
+  4. the .rotating file replaces the env file. If that fails or is interrupted, the services already
+     use the new values: the tool says so (STATE), keeps the .rotating file and exits 3 (move it over
+     the env file); interrupted just after the replace, exit 4; with environment-only keys nothing
+     was changed anywhere, so exit 1;
   5. `docker compose ... up -d <the services that were running>` recreates the containers whose
      environment changed and starts nothing new (skip with --no-restart; services then keep the
      old values until you run it yourself).
@@ -53,24 +57,41 @@ process. If the process is killed during step 3 (no chance to undo), the service
 value: find which logs in before you move <env-file>.rotating over the env file or delete it.
 Exit codes: 0 rotated; 1 a step failed and was rolled back and checked; 2 nothing done (bad
 arguments, stack not running, a container name clash, a leftover .rotating file); 3 a step failed
-and the rollback could not be checked (state uncertain, .rotating kept); 4 rotated (services and
-env file agree) but the restart failed.
+and the rollback could not be checked (state uncertain, .rotating kept), or every change was made
+but the env file could not be replaced (STATE, .rotating kept); 4 rotated (services and env file
+agree) but the restart failed or did not run.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hardened_env  # noqa: E402
+
+
+@contextlib.contextmanager
+def _no_interrupt() -> Iterator[None]:
+    """Ignore Ctrl-C while a final state report prints, so a repeated Ctrl-C cannot cut it short."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old)
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.tls.yml", "docker-compose.hardened.yml")
@@ -342,6 +363,8 @@ class Rotation:
         # Each undo is registered BEFORE its request goes out: a change can be applied even when its
         # answer is lost or its check fails, and the undo is safe either way (it checks first).
         undo: list[tuple[str, Callable[[], None]]] = []
+        cmd = ["up", "-d", *sorted(running)]
+        stage = "change"
         try:
             os_new = {k: new[k] for k in keys if k in OS_USERS}
             if os_new:
@@ -355,38 +378,45 @@ class Rotation:
                 undo.append(("Grafana admin", lambda: self._grafana_restore(base, env[GRAFANA], new[GRAFANA])))
                 self._grafana_set(base, env[GRAFANA], new[GRAFANA])
                 self.out("Grafana: admin password changed and checked")
+            # Every change is checked: from here on the env file follows the services, not the reverse.
+            stage = "replace"
+            os.replace(self.staged, self.env_file)
         except BaseException as exc:  # noqa: BLE001 - Ctrl-C or any error: undo before anything escapes
-            self.out(f"rotate_hardened: {exc}" if isinstance(exc, StepFailed)
-                     else f"rotate_hardened: interrupted ({type(exc).__name__}{f': {exc}' if str(exc) else ''}); "
-                          "undoing what was changed")
-            unsure = []
+            if stage == "replace":
+                with _no_interrupt():
+                    return self._replace_failed(exc, cmd, applied=bool(undo))
             steps = list(reversed(undo))
-            for i, (name, step) in enumerate(steps):
-                try:
-                    step()
-                except StepFailed as again:
-                    unsure.append(f"{name} ({again})")
-                except Exception as again:  # noqa: BLE001 - one failed undo must not skip the others
-                    unsure.append(f"{name} ({type(again).__name__}: {again})")
-                except BaseException:  # noqa: BLE001 - a second Ctrl-C: stop undoing, claim nothing
-                    unsure += [f"{n} (interrupted before its undo was checked)" for n, _ in steps[i:]]
-                    break
-            if unsure:
-                self.out(f"rotate_hardened: STATE UNCERTAIN: could not check that these are back on their old "
-                         f"values: {'; '.join(unsure)}. {self.env_file} holds the old values and {self.staged} "
-                         "the new ones; the .rotating file is kept. For each service named, find out which value "
-                         "logs in and make the env file hold that one, then delete the .rotating file.")
-                return 3
-            self.staged.unlink()
-            self.out("rotate_hardened: rolled back and checked: every service changed so far logs in with its old "
-                     "value again, and the env file is unchanged.")
-            return 1
+            unsure: list[str] = []
+            done = 0
+            try:
+                self.out(f"rotate_hardened: {exc}" if isinstance(exc, StepFailed)
+                         else f"rotate_hardened: interrupted ({type(exc).__name__}{f': {exc}' if str(exc) else ''}); "
+                              "undoing what was changed")
+                for name, step in steps:
+                    try:
+                        step()
+                    except StepFailed as again:
+                        unsure.append(f"{name} ({again})")
+                    except Exception as again:  # noqa: BLE001 - one failed undo must not skip the others
+                        unsure.append(f"{name} ({type(again).__name__}: {again})")
+                    done += 1
+            except BaseException:  # noqa: BLE001 - Ctrl-C again (message or undo): stop undoing, claim nothing
+                unsure += [f"{n} (interrupted before its undo was checked)" for n, _ in steps[done:]]
+            with _no_interrupt():  # the report below is the only record of the state: print it whole
+                if unsure:
+                    self.out(f"rotate_hardened: STATE UNCERTAIN: could not check that these are back on their old "
+                             f"values: {'; '.join(unsure)}. {self.env_file} holds the old values and {self.staged} "
+                             "the new ones; the .rotating file is kept. For each service named, find out which "
+                             "value logs in and make the env file hold that one, then delete the .rotating file.")
+                    return 3
+                self.staged.unlink()
+                self.out("rotate_hardened: rolled back and checked: every service changed so far logs in with its "
+                         "old value again, and the env file is unchanged.")
+                return 1
 
-        os.replace(self.staged, self.env_file)
         self.out(f"{self.env_file}: {len(keys)} value(s) replaced")
         # Only the services that were running: naming them recreates those whose environment changed
         # (and their one-shot dependencies) without starting anything that was off.
-        cmd = ["up", "-d", *sorted(running)]
         if not restart:
             self.out("not restarted (--no-restart): run "
                      f"`{' '.join(self.compose + ['--env-file', str(self.env_file)] + cmd)}` to apply")
@@ -401,6 +431,24 @@ class Rotation:
             return 4
         self.out("containers recreated with the new values")
         return 0
+
+    def _replace_failed(self, exc: BaseException, cmd: list[str], applied: bool) -> int:
+        """Every change was applied and checked, then replacing the env file failed or was interrupted."""
+        why = f"{type(exc).__name__}{f': {exc}' if str(exc) else ''}"
+        run = " ".join(self.compose + ["--env-file", str(self.env_file)] + cmd)
+        if self.staged.exists() and not applied:  # environment-only keys: nothing was changed anywhere
+            self.staged.unlink()
+            self.out(f"rotate_hardened: replacing {self.env_file} failed ({why}); no service was changed and the "
+                     "env file is unchanged.")
+            return 1
+        if self.staged.exists():
+            self.out(f"rotate_hardened: STATE: the services use the NEW values (every change was checked), but "
+                     f"{self.env_file} still holds the old ones: replacing it failed ({why}). {self.staged} holds the "
+                     f"values the services use and is kept: move it over {self.env_file}, then run: {run}")
+            return 3
+        self.out(f"rotate_hardened: interrupted ({why}) right after {self.env_file} was replaced: the services and "
+                 f"the env file agree on the new values, but the containers were not recreated. Run: {run}")
+        return 4
 
 
 def main(argv: list[str] | None = None) -> int:
