@@ -123,9 +123,11 @@ def key_hash(tenant: Any, ns: str, sender: Any, scope: Any, raw_value: Any) -> O
 
     ``raw_value`` is canonicalised per ``ns``; returns None when the value is
     dropped or ``ns`` is unknown (fail closed: no key, never a guessed key).
-    ``sender`` is ``siem.sender.ip`` only when the operator declared ws1
-    directly reachable, else "" (None is treated as ""). ``scope`` is the host /
-    sensor / agent-runtime the value is unique in.
+    ``sender`` is the authenticated sender identity chosen by ws4
+    (``causal_alert.sender_binding``: canonical JSON ``[method, id]`` of a
+    credential ws1 verified, ADR-012 amendment S2), else "" (None is treated as
+    ""); a peer ip is never a sender. ``scope`` is the host / sensor /
+    agent-runtime the value is unique in.
     """
     canon = CANONICALISERS.get(ns)
     if canon is None:
