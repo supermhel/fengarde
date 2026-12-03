@@ -1,7 +1,9 @@
 # ADR 013: Sealing evidence at ingest (proving stored data is unchanged since arrival)
 
-**Status:** Proposed (2026-12-02). Roadmap S1. Design only: this document changes no file in `services/`,
-`contracts/` or `eval/`. Every option below needs the owner's decision and its own work package and PR.
+**Status:** Accepted (2026-12-03), with the owner's answers to the six open questions (see "Owner answers").
+Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
+sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
+below is its own PR with a deep review and the owner's per-PR merge OK.
 **Builds on:** the evidence package of WP-3-B (`services/ws3-indexer/evidence_package.py`), the offline
 verifier of roadmap R3 (`tools/verify_evidence.py`, `fengarde-verify`) and the `missing_events` field of
 roadmap S11 (its PR is open at the time of writing; where this ADR says "S11" it means that change).
@@ -42,6 +44,7 @@ qualifies "verified" accordingly.
 | Anyone who reaches Redis | Publish to any bus topic (raw, normalized, alerts, incidents) | `infra/docker-compose.yml`: `REDIS_PASSWORD` is opt-in, unset by default = no auth (Track S3) |
 | Anyone who reaches OpenSearch | Read, change and delete any index: the default compose runs it with `DISABLE_SECURITY_PLUGIN=true` | `infra/docker-compose.yml` |
 | A compromised or modified ws3 | Index anything, build any package | by construction |
+| A compromised ws10-sealer (after this ADR) | Sign any checkpoint with the deployment key; it holds no OpenSearch credentials | Decision 1 |
 | The operator / host admin | Everything above, plus the code and any key on the host | by construction |
 
 Retention (`contracts/opensearch-mappings/ism-*.json`): `events-common-*` and `events-dc-*` delete after 90 d,
@@ -103,6 +106,9 @@ hold.
   60 s.
 - Does not add: protection against a TSA that colludes, or against a backdated rewrite before the first
   timestamp.
+- Legal weight (owner answer 5): only a timestamp from an **eIDAS-qualified** trust service provider carries the
+  presumption of accuracy in EU law; a free or non-qualified TSA gives a technical time bound, not that legal
+  weight. The docs must say so where the opt-in is configured.
 
 ### C. Sigstore / Rekor anchoring
 
@@ -114,6 +120,8 @@ check that a root was published and when.
   given deployment publishes roots and how often), dependence on a public service's availability and rate
   limits **[UNVERIFIED]**, and verifier code for Rekor entries. Many operators of a self-hosted SIEM will not
   accept outbound publication; it must be optional and off by default.
+- Privacy (owner answer 5): the docs must state plainly that enabling Rekor **publicly reveals that the
+  deployment exists and when it is active** (entry times and frequency), even though no content is published.
 - Note: the project already signs its release artifacts with Sigstore (`SECURITY.md`), so the tooling is
   familiar, but release signing and evidence anchoring are different trust questions.
 
@@ -138,25 +146,47 @@ compliance mode).
   compose runs with the security plugin off.
 - **A blockchain.** Option C gives the public-witness property without operating or paying for one.
 
-## Decision (proposed)
+## Decision (accepted 2026-12-03)
 
-**A + D as the base, B as an opt-in, C as an opt-in.**
+**A + D as the base, B and C built as opt-ins, both off by default.**
 
-1. **Sealer.** A small library in `services/shared/` (pure functions: leaf hashing, Merkle append, proofs) used
-   by ws1 (raw leaves) and ws3 (document leaves), plus a checkpoint writer. Keeping the tree in one process
-   per tenant avoids distributed ordering problems: proposal is that ws3 owns the log (it already sees every
-   document it stores), and ws1 only records raw-leaf hashes onto `raw.events` for ws3 to append.
-   **[Owner decision: ws3 duty vs. a separate ws10-sealer service.]**
+1. **A separate `ws10-sealer` service holds the only signing key** (owner answer 1). It keeps one append-only
+   Merkle log per tenant and is its only writer (one replica; HA is a later question, not a reason to share
+   the key). The key never sits next to the OpenSearch write credentials: ws10 has no OpenSearch access, and
+   ws3 (which writes OpenSearch) never holds the key.
+   - **Raw leaves:** ws10 reads ws1's raw records straight from `raw.events` (its own consumer group
+     `cg-seal`), not via ws3. ws1 stamps `meta.raw_sha256` at receipt; ws10 recomputes it from `raw` and seals
+     only a record whose hash matches (a mismatch is counted, not sealed).
+   - **Document leaves:** ws3 publishes the hash of each event and alert it indexes, on the new topic
+     `seal.leaves` (document hash only, never content). The leaf covers the document **as first recorded**;
+     fields added later by triage (status, notes) are outside the leaf and are listed in the package as
+     unsealed fields. WP-3 fixes that list.
+   - **Back to ws3:** ws10 publishes each signed checkpoint on `seal.checkpoints` and, per checkpoint, the leaf
+     indexes it assigned on `seal.receipts`. ws3 indexes both, so the package builder can find a document's
+     leaf without asking ws10. Inclusion and consistency proofs are computed from the log's tiles (hashes
+     only, no secret), which ws10 writes to the checkpoint store and ws3 reads read-only. Bus coupling stays
+     the only service-to-service path (ADR-004); the tile store is a read-only data dependency like
+     OpenSearch. Topic entries: `contracts/bus-topics.md`, "Evidence sealing (ADR-013, planned)".
+   - The hashing, Merkle and proof code is a pure library in `services/shared/` (WP-1), shared by ws10, ws3,
+     ws1 and the offline verifier, so all of them compute leaves the same way.
 2. **Checkpoints** signed with Ed25519, every 60 s or 10,000 leaves, written to an object-lock bucket (D) when
-   configured, else to a local append-only directory with a loud "not write-once" warning in the package.
+   configured. Without an object store (owner answer 3) they go to a **local append-only checkpoint
+   directory**, and every package built on such checkpoints carries, and `fengarde-verify` prints, exactly
+   this warning: **"local, not write-once: detects changes made through OpenSearch, not by the host admin"**.
 3. **Package v2** (`fengarde.evidence-package.v2`): per block `{leaf_index, inclusion_proof}`, the checkpoint
    and its signature, optional TSA token (B) and Rekor entry (C), and a **manifest block** that hashes the
    envelope fields (`tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, `missing_events`,
    `schema`) into the chain, closing today's NOT COVERED list.
 4. **Sealed packages at incident close.** When an incident is closed (or on demand), the built package is
-   written to the object-lock store with the incident's retention (365 d), so evidence survives the 90 d event
-   deletion as content, not just as hashes.
-5. **Opt-ins.** `FENGARDE_SEAL_TSA_URL` (B) and `FENGARDE_SEAL_REKOR=1` (C), both off by default.
+   written to the object-lock store in **governance mode for 365 d** (owner answer 4), so evidence survives the
+   90 d event deletion as content, not just as hashes. The legal-review note under "Retention interplay"
+   stands.
+5. **Opt-ins** (owner answer 5), both built, both off by default: `FENGARDE_SEAL_TSA_URL` (B, RFC 3161) and
+   `FENGARDE_SEAL_REKOR=1` (C). Their docs carry the eIDAS-qualified-TSA note (B) and the "Rekor publicly
+   reveals that the deployment exists and when it is active" note (C).
+6. **Backfill** (owner answer 6) is an opt-in command, never automatic. Its checkpoints have
+   `kind: "backfill"`, and the verifier labels every block sealed that way
+   **"state at backfill time, not arrival"**.
 
 ### What the verifier checks (v2)
 
@@ -167,6 +197,8 @@ compliance mode).
 | Each event/alert block equals what was recorded at arrival | no | inclusion proof of its document leaf against a signed checkpoint |
 | Raw record unchanged since ws1 | no | raw-leaf inclusion proof, when the package carries the raw fragment |
 | Checkpoint signature | no | Ed25519 against a pinned key id; unknown or revoked key = FAIL |
+| Checkpoint storage | no | stated: object-lock store, or the "local, not write-once" warning (decision 2) |
+| Backfilled blocks | no | labelled "state at backfill time, not arrival" (decision 6) |
 | Log only appended to | no | consistency proof between the package's checkpoint and a later one, when supplied |
 | Time from outside | no | RFC 3161 token (B) or Rekor entry (C), when present; absent = stated, not failed |
 | Missing events | listed (S11) | listed, plus for each: "leaf present (existed, content deleted by retention)" vs. "no leaf (never recorded)" |
@@ -176,8 +208,10 @@ v1 with the current NOT COVERED text.
 
 ### Key management
 
-- One Ed25519 signing key per deployment, `key_id` = first 16 hex of the public key's sha256. Per-tenant keys
-  are an option for MSPs whose tenants want their own trust root **[owner decision]**.
+- One Ed25519 signing key per deployment (owner answer 2), `key_id` = first 16 hex of the public key's sha256.
+  The `key_id` plumbing is built per tenant from the start (each checkpoint names its key id; ws10 resolves a
+  tenant's key through a tenant -> key id map that has one entry for now; the verifier's trust list is keyed
+  by key id), so per-tenant keys for MSPs can come later without a format change.
 - Storage, best to worst: cloud KMS / HSM sign API (key never on the host); a file readable only by the sealer
   user, outside the OpenSearch volume and backups of it; never in the repo or an env file that ships with the
   compose.
@@ -195,8 +229,9 @@ v1 with the current NOT COVERED text.
   hash at this time" and say "content deleted by retention" instead of "missing".
 - Sealed packages at incident close (decision 4) keep content for 365 d in write-once storage. They carry
   personal data: their retention must follow the operator's legal basis, and compliance-mode lock means they
-  cannot be erased early. Proposal: governance mode by default (an admin with a separate permission can
-  delete), compliance mode as an explicit operator choice. **[Owner decision; legal review recommended.]**
+  cannot be erased early. Decided (owner answer 4): governance mode, 365 d (an admin with a separate
+  permission can delete, e.g. for an erasure duty); compliance mode only as an explicit operator choice.
+  **Legal review is still recommended** before an operator relies on it.
 - Hashes of low-entropy fields (a username alone) can be brute-forced; leaves hash whole documents with the
   tenant and ids, never single fields.
 
@@ -204,8 +239,9 @@ v1 with the current NOT COVERED text.
 
 - Data stored before the cutover has no leaves. Packages mark those blocks `sealed: false`; the verifier
   reports "N blocks unsealed (recorded before sealing was enabled)" and does not fail on them.
-- An optional one-time backfill appends leaves for existing documents with a checkpoint labelled
-  `backfill`. It proves the state at backfill time, not at arrival, and the verifier must say so.
+- An opt-in backfill command (owner answer 6; never run automatically) appends leaves for existing documents
+  under checkpoints with `kind: "backfill"`. It proves the state at backfill time, not at arrival, and the
+  verifier labels those blocks exactly "state at backfill time, not arrival".
 - `fengarde.evidence-package.v1` stays readable; v2 is additive (new block type `manifest`, new optional
   per-block fields), and ws7's evidence view shows the sealed/unsealed split.
 
@@ -213,13 +249,30 @@ v1 with the current NOT COVERED text.
 
 | Item | Estimate |
 |---|---|
-| Hashing on the hot path | one sha256 per document at ws3, one per raw record at ws1; microseconds each **[estimate]** |
+| Hashing on the hot path | one sha256 per document at ws3, one per raw record at ws1 (recomputed once at ws10); microseconds each **[estimate]** |
+| Extra bus traffic | `seal.leaves`: about 150 bytes per document; `seal.receipts`: about 100 bytes per leaf, batched per checkpoint **[estimate]** |
 | Log storage | 32 bytes per leaf plus tree nodes; about 32 MB/day at 1 M documents/day **[estimate]** |
 | Checkpoints | about 1,440/day/tenant at 60 s, a few hundred bytes each |
 | TSA (B) | about 1,440 requests/day/tenant; free TSAs carry no availability promise **[UNVERIFIED pricing]** |
 | Rekor (C) | same count; public service limits **[UNVERIFIED]** |
 | Object-lock storage (D) | checkpoints: negligible; sealed packages: package size x closed incidents |
-| Work packages | WP-1 shared library + tests (S); WP-2 ws3 log + checkpoints + package v2 (L); WP-3 verifier v2 + manifest (M); WP-4 ws1 raw leaves (M); WP-5 sealed packages at close + object-lock adapter (M); WP-6 B and C opt-ins (S each); WP-7 ws7 view (S); WP-8 migration/backfill (S) |
+
+### Work packages (order revised 2026-12-03 for the separate ws10-sealer)
+
+Each WP is its own PR, a deep review follows each, and each merges only with the owner's per-PR OK. Nothing
+changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
+
+| WP | Scope | Size | Needs |
+|---|---|---|---|
+| WP-1 | `services/shared/` hashing and Merkle library: canonical encoding, raw and document leaf hashes, RFC 9162 tree hash, inclusion and consistency proofs (generate and verify), checkpoint body encoding, `key_id`. Pure stdlib, no I/O, no key | S | - |
+| WP-2 | `ws10-sealer` service: per-tenant log, tiles and checkpoints in the local append-only directory (with the decision 2 warning), Ed25519 signing, tenant -> key id map, `seal.checkpoints` and `seal.receipts`; compose and helm entries; the topic contract rows move from planned to produced | L | WP-1 |
+| WP-3 | ws3: publish `seal.leaves` at index time, define the unsealed (later-mutable) field list, index `seal.checkpoints` and `seal.receipts` | M | WP-1, WP-2 |
+| WP-4 | Package v2 (manifest block, per-block proofs from the read-only tiles) and `fengarde-verify` v2 (`--trusted-key`, the storage warning, unsealed blocks reported). Moves the claim row only for sealed blocks with a valid signature | L | WP-3 |
+| WP-5 | Raw leaves: ws1 stamps `meta.raw_sha256`, ws10 consumes `raw.events` (`cg-seal`), ws2 carries the hash onto the event | M | WP-2 |
+| WP-6 | Sealed packages at incident close and the object-lock adapter (governance mode, 365 d) | M | WP-4 |
+| WP-7 | Opt-ins: RFC 3161 TSA (B) and Rekor (C), off by default, with the eIDAS and the Rekor-visibility notes | S each | WP-2, WP-4 |
+| WP-8 | ws7 evidence view: sealed/unsealed split, storage warning, backfill label | S | WP-4 |
+| WP-9 | Opt-in backfill command with `kind: "backfill"` checkpoints | S | WP-2, WP-4 |
 
 ## Consequences
 
@@ -229,31 +282,38 @@ v1 with the current NOT COVERED text.
   a change made inside the checkpoint interval are not detected; an operator holding the key and the
   checkpoint store can rewrite history up to the first external anchor (B or C); without D, checkpoints on a
   local disk are only as safe as that disk.
-- New moving parts: a signing key to protect and rotate, an object store to run, an outbound dependency if B
-  or C are enabled.
+- New moving parts: a tenth service (`ws10-sealer`), a signing key to protect and rotate, a checkpoint and
+  tile store that ws3 mounts read-only, an object store to run, an outbound dependency if B or C are enabled.
+- Without an object store, the guarantee is only what the warning says: changes made through OpenSearch are
+  detected, changes by the host admin are not.
 - The "verified" wording in the README and claim row `evidence-tamper-evident` move to PASS only for packages
   that carry a valid checkpoint signature against a pinned key, and only for the sealed blocks.
 
-## Open questions for the owner
+## Owner answers (2026-12-03)
 
-1. Sealer placement: duty of ws3, or a separate service?
-2. One deployment key, or per-tenant keys?
-3. Default storage for checkpoints when no object store exists: local append-only directory with a warning,
-   or refuse to enable sealing?
-4. Governance or compliance mode for sealed packages, and their retention?
-5. Are B (TSA) and/or C (Rekor) wanted at all, and which TSA?
-6. Is a backfill wanted, given that it only proves the state at backfill time?
+| # | Question (2026-12-02) | Answer |
+|---|---|---|
+| 1 | Sealer placement: duty of ws3, or a separate service? | A separate `ws10-sealer` holds the only signing key and reads ws1's raw-record hashes straight from `raw.events`, not via ws3; ws3 publishes document hashes for the sealer, so the key never sits next to the OpenSearch write credentials |
+| 2 | One deployment key, or per-tenant keys? | One Ed25519 key per deployment; `key_id` plumbing ready for per-tenant keys later |
+| 3 | Checkpoint storage without an object store? | A local append-only checkpoint directory; the package warning says exactly "local, not write-once: detects changes made through OpenSearch, not by the host admin" |
+| 4 | Governance or compliance mode, and retention? | Governance mode, 365 d; the legal-review note stays |
+| 5 | B (TSA) and/or C (Rekor)? | Both built as opt-ins, off by default; the docs say an eIDAS-qualified TSA is needed for legal weight, and that Rekor publicly reveals that a deployment exists and when it is active |
+| 6 | Backfill? | An opt-in command whose checkpoints are labelled "state at backfill time, not arrival" |
 
 ## Owner sign-off checklist
 
-- [ ] 1. Threat model and the four "what sealed means" properties accepted.
-- [ ] 2. Base design A + D approved; B and C as opt-ins (or dropped).
-- [ ] 3. Package v2 shape (per-block proofs, manifest block covering the envelope) approved.
-- [ ] 4. Key management (algorithm, storage, rotation, revocation, out-of-band distribution) approved.
-- [ ] 5. Retention and erasure policy for leaves and sealed packages decided.
-- [ ] 6. Migration rule (unsealed blocks reported, optional labelled backfill) approved.
-- [ ] 7. Work package order approved.
+- [x] 1. Threat model and the four "what sealed means" properties accepted.
+- [x] 2. Base design A + D approved; B and C as opt-ins (answer 5).
+- [x] 3. Package v2 shape (per-block proofs, manifest block covering the envelope) approved.
+- [x] 4. Key management (algorithm, storage, rotation, revocation, out-of-band distribution) approved, with one
+  deployment key and per-tenant `key_id` plumbing (answer 2).
+- [x] 5. Retention and erasure policy for leaves and sealed packages decided (answer 4).
+- [x] 6. Migration rule (unsealed blocks reported, opt-in labelled backfill) approved (answer 6).
+- [x] 7. Work package order: revised for the separate ws10-sealer (answer 1) as listed under "Work packages";
+  WP-1 first. Each WP is its own PR with a deep review and the owner's per-PR merge OK.
 
 ## Status
 
-Proposed 2026-12-02. Design only. No code, contract, schema or eval file is changed by this document.
+Accepted 2026-12-03 (proposed 2026-12-02). No code, schema or eval file is changed by this document; the
+planned sealing topics are added to `contracts/bus-topics.md` and marked as not produced yet. Implementation
+starts with WP-1.
