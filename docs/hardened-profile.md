@@ -45,6 +45,39 @@ You need Docker Compose 2.24 or newer: the override uses `!reset` and `!override
 (`devkit-feeder`, which injects a synthetic brute-force burst) is moved to a profile nobody
 enables, so it never runs in a hardened install.
 
+### Per-sender ingest tokens
+
+The shared `FENGARDE_INGEST_TOKEN` lets a shipper in, but it does not say which shipper. A
+per-sender token does (ADR-012 amendment S2, [ingest-http.md](ingest-http.md#per-sender-tokens-adr-012-amendment-s2)):
+events sent with it carry `siem.sender.auth.id`, which lets causal keys reach scope trust
+`observed`.
+
+```sh
+python tools/hardened_env.py --add-sender fw-01      # issues a token, stored in infra/hardened.env
+make up-hardened                                     # re-renders the tokens file, restarts ws1
+python tools/hardened_env.py --revoke-sender fw-01   # then make up-hardened again
+```
+
+The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
+prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for
+`https://ingest.internal`.
+
+- **The env file stays owner-only.** `--add-sender` and `--revoke-sender` write the whole file anew
+  next to the old one, with the same owner-only creation and checks as `--write`, and then replace
+  it in one rename. A duplicate id is refused, revoking an id that is not there changes nothing,
+  and every other line is kept.
+- **Only one container receives the tokens.** Compose passes `FENGARDE_INGEST_SENDER_TOKENS` to the
+  one-shot `ingest-sender-tokens` service and to no other. It writes ws1's tokens file into the
+  named volume `ingest-sender-tokens`, owned by ws1's user (uid 10001) with mode 0400. ws1 mounts
+  that volume read-only and gets only the file's path. A host file would not work on Linux: an
+  owner-only file belongs to your user, and ws1 runs as uid 10001.
+- **Changes take effect on `make up-hardened`.** When the list changed, compose re-runs the
+  renderer and restarts ws1 (`depends_on` with `restart: true`); ws1 does not reload the file
+  itself. A revoked token keeps working until that restart.
+- With no senders, the renderer writes an empty file and ingest accepts the shared token only.
+  `tools/test_sender_tokens_hardened.py` checks the wiring (no token value anywhere in the rendered
+  config outside the renderer, also through `docker compose config`) and the add and revoke rules.
+
 ### Volumes from another profile
 
 `make up` (demo) and `make up-hardened` use the same compose project, so they share the named
@@ -192,13 +225,14 @@ in it.
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (PR #245, ADR-012 amendment S2)
-  adds per-sender tokens for "observed" evidence keys, read from
-  `FENGARDE_INGEST_SENDER_TOKENS_FILE` (one `<sender_id> <token>` per line; the shared
-  `FENGARDE_INGEST_TOKEN` stays required). This profile does not generate or mount that file yet,
-  so a hardened install has no per-sender tokens (no key is `observed`) until you add them
-  yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
-  mounts it.
+- **Per-sender tokens are not rotated by `make rotate-hardened` yet.** Rotating one sender today means
+  `--revoke-sender` and `--add-sender`, and that sender is refused from the restart until its shipper
+  has the new token. Path to yes: a `--rotate-sender <id>` that adds a second token for the same id
+  (ws1 accepts up to 4 per sender), and `make rotate-hardened` drops the old one once the shipper has
+  switched, with the same rollback rules as the other secrets.
+- **The renderer's stopped container keeps the tokens in its environment**, like every secret in
+  this profile ("Anyone with Docker access on the host reads every secret"): `docker inspect
+  siem-ingest-sender-tokens` shows them. ws1 and every other container do not have them.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.

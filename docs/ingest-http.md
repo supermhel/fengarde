@@ -88,6 +88,9 @@ plc-gw-07  a81e...64 hex chars...
   file may carry a UTF-8 byte-order mark.
 - Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate
   identity (mTLS, syslog over TLS, a cert verified by a trusted proxy).
+- **Hardened profile:** `python tools/hardened_env.py --add-sender <id>` issues the token and
+  `make up-hardened` installs it; the file is rendered for ws1 by a one-shot service
+  ([hardened-profile.md](hardened-profile.md), "Per-sender ingest tokens").
 
 TLS is **not** terminated here. Put the endpoint behind the reverse proxy
 described in `docs/deployment.md` (Caddy) for transport encryption; the

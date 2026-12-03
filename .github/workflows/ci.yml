@@ -635,6 +635,8 @@ jobs:
           python-version: "3.12"
       - name: Owner-only env file, real Win32 path
         run: python tools/test_hardened_env.py
+      - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
+        run: python tools/test_sender_tokens_hardened.py
 
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
