@@ -183,6 +183,10 @@ full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_
   included? [TESTING.md](TESTING.md) says which template fits.
 - **Tests pass.** `make test` (i.e. `./run_all_tests.sh`) must be green. New behavior
   needs a contract test or sample that exercises it.
+- **Changelog: add a fragment, do not edit `CHANGELOG.md`.** Put your entry in a new file
+  `changelog.d/<pr-or-branch>.<type>.md` (`added`, `changed`, `fixed`, `security`, `docs`);
+  the format is in [changelog.d/README.md](changelog.d/README.md). CI fails a PR that edits
+  `CHANGELOG.md`, except a release PR made with `python tools/changelog.py --build <version>`.
 - **One logical change per PR.** A new parser is one PR; don't bundle unrelated
   refactors.
 - **Match the existing style.** Keep parsers isolated (one module per source), derive
