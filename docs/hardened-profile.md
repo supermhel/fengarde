@@ -53,6 +53,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
 | 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
+| 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies use the plugin's default cookie password (LIMIT below). |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
 | 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
@@ -68,7 +69,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | 8 | Ingest spool in cleartext | off | off; the check flags it if you enable it |
 | 9 | Webhooks | none configured | unchanged (operator configuration) |
 | 10 | API key pepper | empty | required (`FENGARDE_API_KEY_PEPPER`) |
-| 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it |
+| 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it. Inside the compose network, OpenSearch speaks HTTPS with FENGARDE's own CA (row above); the rest of the internal traffic is plaintext (Known limits). |
 | 11 | `/metrics` endpoints | open by design | unchanged: open by design, compose network only (ACCEPTED) |
 | 12 | Modbus change ticket | unvalidated | unchanged (no ticketing system to check against) |
 
@@ -92,23 +93,55 @@ It reads configuration, not a running stack. It tells you what a fresh install o
 exposes, not what is listening right now; a port you published by hand outside these files is not
 in it.
 
+## Rotating secrets: `make rotate-hardened`
+
+```sh
+make rotate-hardened ROTATE_ARGS=--dry-run                      # list what would change
+make rotate-hardened                                            # rotate the default set
+make rotate-hardened ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN" # one secret (update your shippers too)
+```
+
+`tools/rotate_hardened.py` works on the running stack. The three OpenSearch users (`admin`,
+`kibanaserver`, `fengarde_indexer`) are changed through the security REST API with the
+super-admin client certificate, because `admin` and `kibanaserver` are reserved users that the
+API refuses to change otherwise (live: the `admin` user got 403 "Resource 'kibanaserver' is
+reserved"). Grafana's admin is changed through Grafana's API when Grafana runs, and skipped
+otherwise. Each new password is checked by logging in with it. Only then does the env file get
+the new values, and `docker compose up -d` recreates the services that were running. A failure
+before that point undoes the steps already done and leaves the env file as it was. If the final
+`docker compose up -d` fails, the services and the env file already agree on the new values, but
+compose creates every container before it starts any, so services may be left stopped: the tool
+says so and prints the command to run once the error is fixed (seen live, below). By default it also rotates
+`REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
+`FENGARDE_API_KEY` and `FENGARDE_INGEST_TOKEN` only with `--only`, because callers outside the
+stack hold them. It refuses `FENGARDE_API_KEY_PEPPER` and `FENGARDE_ADMIN_PASSWORD`. No value is
+printed or put on a command line. Pass `-p NAME` if the stack runs under its own compose project
+name.
+
 ## Known limits (the check prints them as LIMIT)
 
 - **MFA is not forced.** TOTP is per-user opt-in; enable it for every admin right after the first
   login. Enforcing it needs a ws3 change (follow-up).
-- **OpenSearch HTTP is plaintext inside the compose network.** It uses basic auth and is not
-  published; TLS terminates at Caddy. Anyone who can join the compose network can see that
-  traffic.
-- **Transport TLS uses the image's demo certificates.** That is fine for the single node here.
-  Replace them before running a cluster; `infra/docker-compose.ha.yml` is not covered by this
-  profile.
-- **Passwords are applied on first boot only.** OpenSearch copies its users into the security
-  index on the first start of an empty `os-data` volume. Grafana keeps its admin password in
-  `grafana-data`, and the RBAC store keeps the first admin. A new `infra/hardened.env` does not
-  change passwords on existing volumes. To rotate, use the OpenSearch security REST API (or
-  `securityadmin.sh`), Grafana's admin UI and the console's user management, then update the env
-  file. Or start from fresh volumes (`make down-hardened`, then `docker volume rm` the volumes;
-  this deletes data).
+- **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
+  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-3 to WS-6 do not. None of them is
+  published; anyone who can join the compose network can read that traffic. Follow-up: TLS for
+  the bus and the internal HTTP hops.
+- **Anyone with Docker access on the host reads every secret.** The secrets are container
+  environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
+  a file in a Docker volume (`opensearch-tls-ca`). Docker access is root-equivalent on the host
+  anyway; keep it to the operators who already read `infra/hardened.env`. Leaf certificates are
+  re-issued only when the stack starts within 30 days of their expiry (825 days); a stack that
+  runs for more than two years without a restart will need one. To replace the CA itself, stop
+  the stack and remove the three `opensearch-tls*`/`opensearch-ca` volumes; the next start makes
+  a new CA.
+- **Only one OpenSearch node is covered.** `infra/docker-compose.ha.yml` (three nodes) is not part
+  of this profile and keeps its own configuration.
+- **A new env file does not change stored passwords; `make rotate-hardened` does.** OpenSearch
+  copies its users into the security index on the first start of an empty `os-data` volume, and
+  Grafana keeps its admin password in `grafana-data`, so editing `infra/hardened.env` alone
+  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" below). It does not
+  rotate the API key pepper, the console users (change those in the console) or the TLS CA, and
+  the services see 401 from OpenSearch for the minute the restart takes.
 - **Moving from the demo to the hardened profile on the same volumes** keeps the demo's
   unsecured OpenSearch data and Grafana's `admin` password. Start the hardened profile on fresh
   volumes.
@@ -129,12 +162,12 @@ in it.
   so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
   once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
+- **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.
 
-## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
+## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs on 2026-12-02, each on a fresh set of volumes, and more on 2026-12-03. None is part of CI.
 
 ### First run
 
@@ -188,6 +221,45 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
 
+### S3b items d and e: own TLS certificates and rotation (2026-12-03)
+
+One compose project on a fresh set of volumes, used for three passes in a row. The compose files
+and the tool are the ones in this branch; the failed-restart message was improved after pass 2.
+
+- **Boot (pass 1)**: `up -d` exited 0 after 284 s; `opensearch-certs` and provisioning exited 0;
+  OpenSearch, ws3 and the console healthy.
+- **TLS**: plain HTTP to OpenSearch inside its container got no answer (curl exit 52); no demo
+  certificate file in `config/` and no sign of the demo installer in the log. The security
+  plugin's certificate list showed `CN=opensearch,OU=FENGARDE` issued by
+  `CN=FENGARDE OpenSearch CA` for both HTTP and transport. From the ws3 container, a TLS 1.3
+  connection to `opensearch:9200` verified with the FENGARDE CA and failed with the system store
+  (`CERTIFICATE_VERIFY_FAILED`); ws3 logged no TLS errors. Dashboards reported green over its
+  verified connection and logged no TLS errors.
+- **Rotation 1 (Grafana not running)**: dry run listed the plan; the real run skipped Grafana with
+  its message, changed and checked the three OpenSearch passwords, replaced 5 values in the env
+  file and recreated the containers; exit 0 after 181 s. Each OpenSearch user then got 200 with
+  the new password and 401 with the old one; Redis refused the old password; Dashboards green.
+  `down` (no `-v`) left no container.
+- **Pass 2**: Grafana started with its env password (200); WS-3's own `OpenSearchStore` (https,
+  `fengarde_indexer`, the CA file) indexed a document and read it back.
+- **Rotation 2 (Grafana running)**: the three OpenSearch passwords and the Grafana admin password
+  changed and checked, 6 values replaced in the env file. The final `docker compose up -d`
+  failed: an unrelated stopped container from another compose project held the
+  `siem-prometheus` name. Compose had already recreated the other containers but not started
+  them, so the stack was down. The tool exited 1; its message then only said "run it again",
+  which is why it now says services may be stopped, prints compose's error and the command.
+- **Pass 3 (restart by hand)**: `up -d` exited 0 (Grafana started with `--no-deps`, Prometheus
+  left out). Each OpenSearch user and Grafana `admin`: new password 200, old 401; the Grafana
+  start-up guard passed with the new value; WS-3's `OpenSearchStore` indexed and read back a
+  document as `fengarde_indexer`; Redis refused the old password and accepted the new one; the
+  certificate job found its files current and issued nothing; ws3 logged no 401. Dashboards
+  green (checked by the pass-2 script, whose remaining checks ran once pass 3 had restarted the
+  stack). `down` (no `-v`) left no container.
+
+Not covered: the env file's mode on Windows (it showed 644; S3b item f), certificate renewal
+against a real clock (the 30-day window was tested by forcing it on throwaway volumes), and a
+multi-node cluster.
+
 ## Live check (manual, not reproduced in CI)
 
 Only one stack at a time: the hardened profile uses the same container names and ports as the
@@ -199,9 +271,11 @@ make up-hardened
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env ps   # all healthy, provision exited 0
 set -a; . infra/hardened.env; set +a
-docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/            # 401
-docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' -u "readall:readall" http://localhost:9200/   # 401
-printf 'user = "admin:%s"\n' "$OPENSEARCH_ADMIN_PASSWORD" | docker exec -i siem-store curl -s -K - http://localhost:9200/_cat/indices   # FENGARDE indices
+CA=/usr/share/opensearch/config/fengarde-tls/ca.pem
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/                    # 000: HTTPS only
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' --cacert $CA https://localhost:9200/     # 401
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' --cacert $CA -u "readall:readall" https://localhost:9200/   # 401
+printf 'user = "admin:%s"\n' "$OPENSEARCH_ADMIN_PASSWORD" | docker exec -i siem-store curl -s --cacert $CA -K - https://localhost:9200/_cat/indices   # FENGARDE indices
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/        # 000: the console is not published
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9200/        # 000: OpenSearch is not published
 curl --cacert fengarde-root.crt --resolve siem.internal:443:127.0.0.1 -s -o /dev/null \

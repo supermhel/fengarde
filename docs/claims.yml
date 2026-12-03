@@ -1015,19 +1015,26 @@ claims:
       cmd: python tools/test_check_open_surfaces.py
     - path: services/ws3-indexer/test_opensearch_auth.py
       cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: services/ws3-indexer/test_opensearch_tls.py
+      cmd: python services/ws3-indexer/test_opensearch_tls.py
+    - path: tools/test_rotate_hardened.py
+      cmd: python tools/test_rotate_hardened.py
     - path: docs/hardened-profile.md
   note: >-
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
     merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (8, including the first console admin and the HTTP ingest token) refuses to render when missing, that
-    each published port has a recorded reason, that opening any one surface on the rendered config (9 mutations)
+    each published port has a recorded reason, that opening any one surface on the rendered config (16 mutations)
     produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened profile, that the demo feeder
     is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
     fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
-    authenticates every call. Disclosed as LIMIT by the check itself: MFA is per-user opt-in, OpenSearch HTTP is
-    plaintext inside the compose network, transport TLS uses the image's demo certificates, the Dashboards cookie
-    password is the plugin default. Whether the stack boots
+    authenticates every call. S3b d: OpenSearch HTTP and transport TLS use FENGARDE's own CA (demo installer off),
+    WS-3, provisioning and Dashboards verify certificate and host name (test_opensearch_tls.py runs a real TLS server:
+    right CA passes, another CA, a wrong host name, the system store and a missing CA file are refused), and the TLS
+    keys are mounted only where needed. S3b e: tools/rotate_hardened.py is tested against a fake stack (services
+    first, rollback on failure, no value on a command line). Disclosed as LIMIT by the check itself: MFA is per-user
+    opt-in, the Dashboards cookie password is the plugin default. Whether the stack boots
     with these settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
@@ -1049,6 +1056,10 @@ claims:
     strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
     healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
     first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
-    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
-    CI.
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". S3b d+e run
+    on 2026-12-03 (fresh volumes): OpenSearch HTTP and transport on FENGARDE-issued certificates, plain HTTP and
+    the system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch
+    and Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final
+    compose restart failed on a name clash with another project's container, the tool exited 1, and the message
+    was improved. Manual, not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
