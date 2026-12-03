@@ -1,0 +1,34 @@
+<!--
+  Windows Sandbox configuration template for the FENGARDE lab capture.
+  start-capture.cmd (New-SandboxCapture.ps1) fills in the two absolute host folders and writes
+  fengarde-capture.generated.wsb next to it; do not open this template directly.
+  Isolation: no network, no clipboard, no audio/video/printer/GPU. Exactly two folders are mapped:
+  a read-only staging folder (the lab scripts and configs from this repo plus the two vendor tool
+  folders you placed under tools\) and ONE empty per-run output folder (read-write).
+  Nothing else from the host is visible; the sandbox is discarded when it closes.
+-->
+<Configuration>
+  <vGPU>Disable</vGPU>
+  <Networking>Disable</Networking>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <ProtectedClient>Enable</ProtectedClient>
+  <MemoryInMB>4096</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>__STAGING__</HostFolder>
+      <SandboxFolder>C:\fb-in</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__OUTPUT__</HostFolder>
+      <SandboxFolder>C:\fb-out</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\fb-in\sandbox-capture.ps1</Command>
+  </LogonCommand>
+</Configuration>
