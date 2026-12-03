@@ -21,10 +21,6 @@
 name: Capacity Envelope (manual, S4)
 
 on:
-  # TEMPORARY first-run trigger: a new workflow_dispatch workflow cannot be
-  # dispatched before it exists on main. Removed again before merge.
-  push:
-    branches: [wp/s4-ci-capacity]
   workflow_dispatch:
     inputs:
       rates:
@@ -59,12 +55,12 @@ jobs:
       LT_OS_PORT: "19200"
       OUT_DIR: capacity-envelope
       # workflow_dispatch inputs reach the shell only through env, never inline
-      IN_RATES: ${{ inputs.rates || '100 200 400 600 800 1000 1200 1600 2000' }}
-      IN_STEP_S: ${{ inputs.step_s || '60' }}
-      IN_SOAK_RATE: ${{ inputs.soak_rate || '500' }}
-      IN_SOAK_MIN: ${{ inputs.soak_min || '12' }}
-      IN_WS2: ${{ inputs.ws2_replicas || '2' }}
-      IN_WS4: ${{ inputs.ws4_replicas || '3' }}
+      IN_RATES: ${{ inputs.rates }}
+      IN_STEP_S: ${{ inputs.step_s }}
+      IN_SOAK_RATE: ${{ inputs.soak_rate }}
+      IN_SOAK_MIN: ${{ inputs.soak_min }}
+      IN_WS2: ${{ inputs.ws2_replicas }}
+      IN_WS4: ${{ inputs.ws4_replicas }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
