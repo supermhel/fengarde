@@ -79,7 +79,7 @@
     </div>
     <div class="chips">
       <a class="claim" data-claim="try-one-minute" href="../claims/#try-one-minute"><span class="badge s-pass">PASS</span><span class="ct"><code>pip install -e .</code> (in a venv) then <code>fengarde-demo</code>: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker.</span><span class="cid">try-one-minute</span></a>
-      <a class="claim" data-claim="hero" href="../claims/#hero"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct">Open-source security pipeline for IT, AI and OT: raw logs to a verified incident and a draft NIS2 notification.</span><span class="cid">hero</span></a>
+      <a class="claim" data-claim="hero" href="../claims/#hero"><span class="badge s-pass">PASS</span><span class="ct">Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</span><span class="cid">hero</span></a>
       <a class="claim" data-claim="cap-evidence-package" href="../claims/#cap-evidence-package"><span class="badge s-pass">PASS</span><span class="ct">Evidence package: Merkle hash chain over an incident&#x27;s alerts, events and graph; the route verifies before serving (409 on failure).</span><span class="cid">cap-evidence-package</span></a>
       <a class="claim" data-claim="evidence-tamper-evident" href="../claims/#evidence-tamper-evident"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store).</span><span class="cid">evidence-tamper-evident</span></a>
       <a class="claim" data-claim="cap-anti-dormancy" href="../claims/#cap-anti-dormancy"><span class="badge s-pass">PASS</span><span class="ct">CI proves every rule is satisfiable by a real parser&#x27;s output and that declared thresholds are enforced.</span><span class="cid">cap-anti-dormancy</span></a>
@@ -96,7 +96,7 @@
       <div class="chips">
         <a class="claim" data-claim="causal-key-linked" href="../claims/#causal-key-linked"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct">Key-linked causal links only on Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, with ws1 directly reachable (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297 attack alerts (~42%).</span><span class="cid">causal-key-linked</span></a>
         <a class="claim" data-claim="causal-real-capture" href="../claims/#causal-real-capture"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture.</span><span class="cid">causal-real-capture</span></a>
-        <a class="claim" data-claim="intro-pipeline" href="../claims/#intro-pipeline"><span class="badge s-ahead">AHEAD-OF-EVIDENCE</span><span class="ct">Logs are ... grouped into incidents with a causal graph and a hash-chained evidence package.</span><span class="cid">intro-pipeline</span></a>
+        <a class="claim" data-claim="intro-pipeline" href="../claims/#intro-pipeline"><span class="badge s-pass">PASS</span><span class="ct">Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package.</span><span class="cid">intro-pipeline</span></a>
       </div>
     </div>
   </section>

@@ -1,12 +1,12 @@
 // Checks the GitHub Pages site (docs/: landing, three audience pages, /claims, /reproduce, /demo, /rules) from a
 // local static server, including the embedded demo console (docs/console/) and both replays.
-//   python -m http.server 8099 --directory docs      (in another shell)
+//   python -m http.server 8737 --directory docs      (in another shell)
 //   node pages.mjs [shotDir]
 // What CI checks without a browser lives in tools/build_site.py --check (strings complete in both languages,
 // counts from the repo, no third-party loads, repo links exist). This script checks what only a browser can see.
 import { launch, sleep } from "./lib.mjs";
 
-const URL = (process.env.FENGARDE_PAGES_URL || "http://127.0.0.1:8099/").replace(/\/?$/, "/");
+const URL = (process.env.FENGARDE_PAGES_URL || "http://127.0.0.1:8737/").replace(/\/?$/, "/");
 const shotDir = process.argv[2] || "";
 const PAGES = ["", "evaluators/", "mittelstand/", "mssp/", "claims/", "reproduce/", "demo/", "rules/"];
 const H1_DE = { "": "Nachweis-Pipeline", "evaluators/": "In einer Minute", "mittelstand/": "IT und OT", "mssp/": "Ein Stack", "claims/": "Jede Aussage", "reproduce/": "Selbst nachprüfen", "demo/": "Zusehen", "rules/": "Regeln, alle aufgelistet" };

@@ -72,9 +72,10 @@ export async function record(name, outDir, run, opts = {}) {
     const file = `f${String(i).padStart(5, "0")}.jpg`;
     fs.writeFileSync(`${dir}/${file}`, Buffer.from(f.data, "base64"));
     const next = frames[i + 1]?.t ?? f.t + 1;
-    lines.push(`file '${dir}/${file}'`, `duration ${Math.max(0.02, next - f.t).toFixed(3)}`);
+    // relative to the list file: ffmpeg's concat demuxer resolves entries against the list's folder
+    lines.push(`file '${name}-frames/${file}'`, `duration ${Math.max(0.02, next - f.t).toFixed(3)}`);
   });
-  lines.push(`file '${dir}/f${String(frames.length - 1).padStart(5, "0")}.jpg'`);
+  lines.push(`file '${name}-frames/f${String(frames.length - 1).padStart(5, "0")}.jpg'`);
   fs.writeFileSync(`${outDir}/${name}-frames.txt`, lines.join("\n"));
   const mp4 = `${outDir}/${name}.mp4`;
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", `${outDir}/${name}-frames.txt`,

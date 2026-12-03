@@ -13,6 +13,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`, 13 cases) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. `/reproduce` links REPRODUCE.md and runs `fengarde-verify` as a step; TESTING.md stays marked "coming" until it exists.
 - The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
+- Fresh-clone fixes from `docs/fresh-clone-2026-12-02.md`: the live-stack steps (`/mittelstand`, `/reproduce`) drop the separate `make preflight` (`make demo` runs it), say that `make demo` stays in the foreground (second terminal, or `make up` detached), state the measured 534 s from clone to first alert instead of a promise, and link the README's Windows-without-`make` recipes; that list gains the `make demo` recipe. Syslog text matches claim row `notdone-syslog` (plaintext TCP 5515 ships, TLS planned). `tools/console_e2e/README.md` lists the RBAC and test-account setup `check.mjs` needs. The page checks' default static-server port moved from 8099 to 8737, because `services/shared/test_runner.py` binds health ports counting up from 8099. `docs/console` rebuilt (includes #242's Sources text).
+
+### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
+
+- `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
+- `incident-graphs*` and `entities*` stay exempt on purpose: they are flat indices with one canonical document per id, updated in place, and ISM can only delete a whole index by age, so a 365-day policy would delete live graphs and entities a year after the index was created. They need date-bucketing by `first_seen` first (roadmap S7b).
+
+### Fixed (2026-12-02, docs/sizing.md retention note)
+
+- `docs/sizing.md` listed `assets*` as an index WS-3 writes without a policy. WS-3 never writes `assets` (WS-6 keeps the inventory in SQLite; the `assets` template is unused). The section now lists only the two real unbounded indices, with the reason, and names the new test. The 2026-11-06 SSOT row carries the same correction.
+
+### Added (2026-12-02, roadmap S3: hardened default profile for non-demo installs, includes console need C1)
+
+- `infra/docker-compose.hardened.yml` + `make up-hardened`: base compose + the Caddy TLS override + this override.
+  OpenSearch security plugin on (`infra/opensearch/hardened-entrypoint.sh` writes users `admin`, `kibanaserver`,
+  `fengarde_indexer` with operator passwords before first boot; the image's demo users are not created; HTTP plaintext
+  inside the compose network only, port not published), Dashboards login on, console login on (RBAC store in the ws3
+  volume), `FENGARDE_PROFILE=prod` on all gated services, Caddy always on, Redis unpublished, syslog UDP on loopback
+  (`FENGARDE_SYSLOG_BIND` to open it), API key pepper required, Grafana start-up guard refuses empty/`admin`/short
+  passwords. Every required secret of the core stack (8, including the first console admin and the HTTP ingest token)
+  is `${VAR:?}`: compose refuses to render without it; Grafana (opt-in profile) is checked by its start-up guard
+  instead. Console session cookie `Secure`; the demo feeder never runs and ws1's mock seed is off (`WS1_SEED_MOCK=0`); OpenSearch healthcheck passes its password to
+  curl on stdin. Needs Docker Compose 2.24+.
+- `tools/check_open_surfaces.py` (+ `make check-surfaces`): renders the compose stack (docker compose config, or a
+  built-in renderer) and lists every SECURITY.md surface as OPEN / CLOSED / ACCEPTED / LIMIT / INFO; `--strict` exits 1
+  on OPEN and gates `make up-hardened` (with the observability profile). One line per published port with its reason
+  (an unknown service's port is OPEN). Demo profile: 12 OPEN; hardened: 0 OPEN, 4 LIMIT (MFA opt-in, internal
+  OpenSearch HTTP plaintext, demo transport certificates, default Dashboards cookie password).
+- `tools/hardened_env.py`: writes `infra/hardened.env` (git-ignored, mode 600, never overwritten) from `secrets`.
+- WS-3 `OpenSearchStore` sends HTTP basic auth when `OPENSEARCH_USERNAME` is set (none when unset: demo requests
+  unchanged); `infra/provision.sh` authenticates every call through a curl config file.
+- Tests (run_all_tests.sh tier fast): `tools/test_check_open_surfaces.py` (incl. 9 single-surface mutations and
+  `--strict` exit codes), `services/ws3-indexer/test_opensearch_auth.py`.
+- Docs: `docs/hardened-profile.md` (surface-by-surface design note, limits, manual live check), SECURITY.md demo vs.
+  hardened note, secure-defaults pointer, README "Security" section and make targets, `make up` prints a DEMO banner.
+  Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
+  twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
+
+### Added (2026-12-02, release verification in CI)
+
+- `.github/workflows/verify-release.yml`: after every Release run started by a tag push, and on demand for any tag,
+  runs SECURITY.md's cosign commands against the published release (tarball bundle, SLSA provenance, every service
+  image) and checks each image digest against the provenance subjects; fails on any mismatch. The image list comes
+  from the verified tarball's `services/*/Dockerfile`, not a typed list. A PR that edits the workflow runs it against
+  the latest release. REPRODUCE.md now cites this workflow instead of the 2026-10-22 manual check of v0.11.3.
+- Every check is pinned to this repository and the exact tag: the tarball and image identity is the literal
+  `release.yml@refs/tags/<tag>` (`--certificate-identity`), and the SLSA provenance, whose certificate names the
+  shared generator, must also carry this repository and tag as the calling workflow
+  (`--certificate-github-workflow-repository/-ref`) and in its `configSource`. Negative controls (another repository
+  or another tag) must be rejected. SECURITY.md and REPRODUCE.md show the same pinned commands; the earlier
+  documented regex accepted any version tag, and the provenance command accepted a file made by any repository using
+  the same generator (review of PR #247).
+
+### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
+
+- `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.
+
+### Added (2026-12-02, ADR-012 keyed coverage by source and rule family, roadmap B4)
+
+- `eval/twin/keyed_coverage.py`: keyed coverage per trigger source, rule family and rule, with one reason per unkeyed attack alert read off ws4's own key extraction (`source_emits_no_key`, `no_producer_key_on_record`, `pid_only`, `scope_missing`, `weak_value`, `key_not_on_alert`). Pooled in `report.causal_links_pooled`, checked to add up in the `scenario_matrix` self-check, ratcheted (`causal/coverage/...`) and on `eval/SCORECARD.md` next to precision. Test `eval/twin/test_keyed_coverage.py`; claim row `causal-keyed-coverage`. `report._chain_ingest_ids` is the one ingest-id scheme the alerts and the split share.
+- **Measured (seed 7, SYNTHETIC builder-authored telemetry):** 126 of 297 attack alerts (0.424) carry keys, every one triggered by a Sysmon (61 of 69), Suricata (34 of 34) or Zeek (31 of 31) record; by rule family `common` 76/166, `win` 50/77, every other family 0 (agent 0/17, ot 0/13, dc 0/11, bank 0/8, n8n 0/2, cloud, email, m365 0/1). Unkeyed 171, reason read off ws4's own key extraction: 146 `source_emits_no_key`, which is CORPUS-relative (no record of that source in this corpus had a key): 18 of them are twin data, Windows 4624 (17) and 4672 (1) records authored without TargetLogonId / SubjectLogonId, which the Windows parser maps to a logon key when present; for the other Windows triggers (4104, 1102, 7045, 4728 / 4732 / 4726, 5136) the parser maps no key for that record type; the rest come from sources with no producer id (Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...). 17 `scope_missing`: the mcp_agent parser stamps no key scope (the ADR-012 agent_session scope is not implemented), so no agent key reaches an alert. 4 `pid_only` and 4 `no_producer_key_on_record`: twin Sysmon records built without ProcessGuid (real Sysmon carries it). 0 `key_not_on_alert`. The twin has no Security 4688 or 4662 trigger. `keyed_linkable` beside `keyed` (owner decision 2026-12-02: only keys ws8 can link, proc / flow / agent; a logon key is keyed, never linkable): 126 of 297, equal to keyed, because no twin alert carries a logon key; on real Windows Security data the two differ (the B7 lab's keyed 4624 / 4648 carry logon keys only).
+- Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset).
+
+### Added (2026-12-02, roadmap S13: proposal, accepted with amendments by the owner)
+
+- `docs/proposals/2026-12-reconstructed-process-links.md`: ADR-012 amendment (accepted with amendments 2026-12-02) for a separately labelled
+  `reconstructed` process-link tier (host + PID + start time, tracked over 4688/4689 and ETW process start/end) for
+  sources without a producer process GUID; never causal, graded against Sysmon `ProcessGuid` on the same hosts; links a child to its nearest alerted ancestor. No code changed.
+
+### Changed (2026-12-02, roadmap S5: benchmark refreshed at 58 rules, docs + synced nightly rows)
+
+- `benchmark/README.md`: dated current snapshot on the 58-rule build, read from the existing lanes: nightly 2026-12-01 (Nightly Eval run 46738677661 on `cdddafd`, `rules loaded : 58`, Q13 subset: 3,346 records, macro-F1 0.875, `priv_grant` TP=3, `after_hours_admin` TP=4, `bruteforce_sourceless` TP=2, FP=FN=0, parser coverage 43.2%) and the full corpus 2026-12-02 (workflow_dispatch run 46898645052 on `362e4c2`: splunk 1,034 files / 263,261 records + EVTX 278 / 2,082, 0 mismatches, 0 dead letters, FP=FN=0 on all 6 graded rules, true positives identical to the 46-rule runs; blind recall 15 of 331 fetched techniques with a hit, up from 6). Still 6 of 58 rules graded on real data; 13 ungraded rules fire unlabelled; `password_spray` fixture-only. The 46-rule tables stay as earlier, not-comparable snapshots; parser count corrected to 21.
+- `eval/trend.jsonl`, `eval/twin/report.json`, `benchmark/results.json`, `eval/trend_viewer.html`: synced from Nightly Eval run 46738677661's `detection-accuracy-trend` artifact (the documented no-auto-commit convention).
+- Claim row `eval-detection`: note cites the dated numbers.
+
+### Fixed (2026-12-02, README claim wording, roadmap D1, docs only)
+
+- `README.md`: the hero line no longer says "verified incident" (it says "an incident with a hash-chained evidence package"); the intro says "a typed graph" instead of "a causal graph" (ADR-012: "causal" only for key-linked links); the syslog row now says plaintext TCP syslog (RFC 6587, port 5515) ships and TLS (RFC 5425) is planned, and the ports table lists 5515/tcp.
+- `docs/claims.yml` / `CLAIMS.md`: `hero`, `intro-pipeline` and `notdone-syslog` move to PASS with the new wording; `why-evidence`, `cap-causal-graph` and `causal-key-linked` stay INSUFFICIENT with exit conditions updated for B3 (#221): what remains is a real capture graded through the gate (RD1/RD2). `perf-zero-infra` stays INSUFFICIENT: a re-measure on a contended host was discarded and is pending on an idle one.
+- Not changed: `docs/index.html` and the console Sources text still say "verified incident" / UDP only.
 
 ### Fixed (2026-12-02, lab scrubber: profile-path user names with spaces, roadmap S8)
 
@@ -179,7 +259,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (2026-12-01, B6 dataset desk check, docs only)
 
-- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`. Process-creation GUID presence is UNVERIFIED for both.
+- `docs/ungraded-data-licences.md` gains a desk check of ATLASv2 and OpTC for ADR-012 process keys: licence, label granularity, process-key availability, run / don't-run verdict. Primary pages only, nothing downloaded. ATLASv2: arXiv paper text is CC BY 4.0 but no dataset licence is stated, DON'T RUN yet. OpTC: CC BY per the page, conditional RUN pending the owner reading `OpTC-data-release.md`; **superseded 2026-12-02, see the Changed entry above: DON'T RUN for causal grading (RD2 dropped).** Process-creation GUID presence is UNVERIFIED for ATLASv2.
 
 ### Added (2026-11-26, ADR-012 pooled causal-link gate wired into the harness, W3b, eval only; stacked on PR #205)
 

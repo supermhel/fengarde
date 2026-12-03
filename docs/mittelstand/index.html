@@ -74,14 +74,14 @@
         <div><p data-i18n="mi_p3_p">Self-hosted. AI triage runs on a local Ollama model, or a labelled stub answers; nothing leaves unless you configure it. The verdict quality of the two models measured so far does not clear the project&#x27;s own bar, and the register says so.</p>
           <div class="chips">
             <a class="claim" data-claim="why-ai-local" href="../claims/#why-ai-local"><span class="badge s-pass">PASS</span><span class="ct">AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine.</span><span class="cid">why-ai-local</span></a>
-            <a class="claim" data-claim="cap-ai-triage" href="../claims/#cap-ai-triage"><span class="badge s-fail">FAIL</span><span class="ct">AI triage (local Ollama): wired and local-only; verdict quality poor in the two models measured.</span><span class="cid">cap-ai-triage</span></a>
+            <a class="claim" data-claim="cap-ai-triage" href="../claims/#cap-ai-triage"><span class="badge s-fail">FAIL</span><span class="ct">AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured.</span><span class="cid">cap-ai-triage</span></a>
           </div></div>
       </div>
       <div class="row">
         <h3 class="cond" data-i18n="mi_p4_t">Connect a device</h3>
-        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. The UDP listener is unauthenticated: trusted network or VPN only.</p>
+        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. Plaintext TCP on 5515 (RFC 6587 framing) also ships; TLS syslog (RFC 5425) and RFC 5424 are planned. Both listeners are unauthenticated: trusted network or VPN only.</p>
           <div class="chips">
-            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a>
+            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a><a class="claim" data-claim="notdone-syslog" href="../claims/#notdone-syslog"><span class="badge s-pass">PASS</span><span class="ct">Plaintext TCP syslog (RFC 6587, port 5515) ships; TLS syslog (RFC 5425) and RFC 5424 are planned; UDP is RFC 3164 only.</span><span class="cid">notdone-syslog</span></a>
           </div></div>
       </div>
     </div>
@@ -109,13 +109,13 @@
     <div class="split">
       <div>
         <h2 class="big cond" data-i18n="mi_run_h">Run the live stack</h2>
-        <p class="lede" style="margin-top:18px" data-i18n="mi_run_p">Docker Desktop with enough memory for OpenSearch. make preflight checks ports and limits first; make demo sends a real SSH brute force and the alarm appears in the console.</p>
-        <div class="chips" style="margin-top:18px"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div>
+        <p class="lede" style="margin-top:18px" data-i18n="mi_run_p">Docker Desktop with enough memory for OpenSearch. make demo runs the preflight check (ports, memory, limits), builds the images and starts the stack in the foreground, streaming its logs: keep that terminal open and use a second one, or run make up for a detached stack. A real SSH brute force then raises the alarm in the console. Measured once from a fresh clone on a Windows laptop (Intel i5-8365U, base images already cached): 534 s from git clone to the first alert, of which 137 s preflight, 231 s build and 141 s from compose up to the alert.</p>
+        <p class="tiny" style="margin-top:14px" data-i18n-html="mi_run_win_html">No <code>make</code> on Windows (Git Bash, PowerShell): run the recipes from the README section <a href="https://github.com/supermhel/fengarde/blob/main/README.md#quickstart">Windows without make</a>, below the Quickstart. For <code>make demo</code> that is <code>sh infra/preflight.sh &amp;&amp; docker compose -f infra/docker-compose.yml up</code>.</p>
+        <div class="chips" style="margin-top:18px"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-fail">FAIL</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div>
       </div>
 <pre class="cmd"><span class="p">$</span> git clone https://github.com/supermhel/fengarde.git
 <span class="p">$</span> cd fengarde
-<span class="p">$</span> make preflight
-<span class="p">$</span> make demo
+<span class="p">$</span> make demo        <span class="c"># preflight, build, start; stays in the foreground</span>
 <span class="c"># console on http://localhost:8080</span></pre>
     </div>
     <div class="cta" style="margin-top:34px">

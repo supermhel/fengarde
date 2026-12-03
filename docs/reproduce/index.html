@@ -80,9 +80,9 @@
 <span class="p">$</span> python tools/build_site.py --check</pre>
       </li>
       <li class="step" id="live">
-        <div><h3 class="cond"><span data-i18n="rp_s5_t">The live stack</span></h3><p data-i18n="rp_s5_p">Docker, Redis Streams and OpenSearch. A real SSH brute force reaches the console.</p>
-          <div class="chips"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div></div>
-<pre class="cmd"><span class="p">$</span> make preflight &amp;&amp; make demo</pre>
+        <div><h3 class="cond"><span data-i18n="rp_s5_t">The live stack</span></h3><p data-i18n="rp_s5_p">Docker, Redis Streams and OpenSearch. A real SSH brute force reaches the console. make demo runs the preflight check itself and stays in the foreground. From a fresh clone it took 534 s to the first alert on one Windows laptop with the base images cached.</p>
+          <div class="chips"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-fail">FAIL</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div></div>
+<pre class="cmd"><span class="p">$</span> make demo</pre>
       </li>
     </ol>
   </section>

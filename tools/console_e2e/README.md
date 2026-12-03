@@ -33,6 +33,16 @@ FENGARDE_TEST_ANALYST_USER=...    FENGARDE_TEST_ANALYST_PASSWORD=...
 FENGARDE_TEST_READONLY_USER=...   FENGARDE_TEST_READONLY_PASSWORD=...
 ```
 
+`make demo` starts with RBAC off, so on a fresh clone set this up first (the steps that worked in
+[`docs/fresh-clone-2026-12-02.md`](../../docs/fresh-clone-2026-12-02.md), snag 3):
+
+1. Add `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` and `FENGARDE_ADMIN_PASSWORD=<a strong password>` to
+   `infra/.env` (gitignored).
+2. `docker compose -f infra/docker-compose.yml up -d ws3-indexer`: WS-3 restarts and creates the first admin,
+   user name `admin`.
+3. Sign in as `admin` and create one `analyst` and one `read_only` user (Settings view).
+4. Write the six keys above to `infra/.env.local-test`.
+
 Passwords are read in-process and never printed. Environment overrides: `FENGARDE_URL` (default
 `http://127.0.0.1:8080`), `FENGARDE_ENV_FILE`, `CHROME_PATH`, `FENGARDE_E2E_OUT`, `FENGARDE_DEMO_URL`,
 `FENGARDE_PAGES_URL`.

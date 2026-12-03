@@ -5,7 +5,7 @@
 <p align="center"><a href="https://www.bestpractices.dev/projects/14443"><img src="https://www.bestpractices.dev/projects/14443/badge" alt="OpenSSF Best Practices"></a></p>
 
 <p align="center"><b>Logs in. Evidence out.</b><br>
-Open-source security pipeline for IT, AI and OT: raw logs to a verified incident and a draft NIS2 notification.</p>
+Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</p>
 
 <p align="center">
 <a href="https://supermhel.github.io/fengarde/"><b>Project page and live demo</b></a> ·
@@ -40,7 +40,7 @@ wired), and AI triage that never leaves your network.
 
 Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/)),
 run through correlation rules over a sliding window, grouped into incidents with
-a causal graph and a hash-chained evidence package, and indexed in OpenSearch.
+a typed graph and a hash-chained evidence package, and indexed in OpenSearch.
 Every service is independent and talks to the rest only through a message bus,
 so any piece can be scaled or replaced without rewriting the others.
 
@@ -56,7 +56,7 @@ so any piece can be scaled or replaced without rewriting the others.
   network, not a second toolchain.
 - **AI triage that never leaves your network.** Local Ollama when `OLLAMA_URL` is set; otherwise a
   labelled deterministic stub. Alert data is never piped through a third-party LLM
-  API, and the console names which engine actually ran. Verdict quality is poor in the two models measured (`qwen2.5:3b` 1 of 54 labelled alerts correct, `qwen2.5:7b` 7 of 54, mostly `suspicious` answers); see
+  API, and the console names which engine actually ran. Verdict quality is poor in the three models measured (`qwen2.5:3b` 1 of 54 labelled alerts correct, `qwen2.5:7b` 7 of 54, mostly `suspicious` answers; `llama3.1:8b` 7 and 9 of 54 in two runs (production / `--direct`), calling most real attacks benign); see
   [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md).
   **AI triage is a seam, not a feature** until a model clears the stated bar (defined in
   `eval/llm_triage/README.md`, § The bar): on the committed 54-case evaluation it must beat
@@ -178,8 +178,10 @@ Other targets:
 
 ```sh
 make test     # full zero-infra contract test suite, no Docker needed
-make up       # start the stack detached
+make up       # start the DEMO stack detached: no login, OpenSearch security off
 make down     # stop the stack, remove volumes
+make up-hardened  # non-demo install: TLS edge, console login, OpenSearch security, prod gate
+make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
 make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
 make ha-down  # stop the HA profile, remove its volumes
 ```
@@ -196,7 +198,9 @@ to check it: `wsl -d docker-desktop sysctl vm.max_map_count`).
 ```sh
 # make preflight
 sh infra/preflight.sh
-# make up   (runs preflight first)
+# make demo (runs preflight first; stays in the foreground, streaming logs)
+sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up
+# make up   (runs preflight first; detached)
 sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up -d
 # make down
 docker compose -f infra/docker-compose.yml down -v
@@ -228,6 +232,7 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 | 8000 | `ws6-inventory` | Inventory API (IP/MAC history) |
 | 8080 | `ws7-dashboard` | FENGARDE alert console |
 | 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
+| 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/syslog-tcp.md](docs/syslog-tcp.md) |
 | 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
 | 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
 | 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
@@ -309,7 +314,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | **Console (React)** (console rebuild) | ✅ Works | Eleven views, DE/EN, light/dark, phone widths, MFA sign-in. `check.mjs` (90 checks across three roles) and `mfa.mjs` pass against the live stack |
 | **Static console demo** (console rebuild) | ✅ Works | `npm run build:demo`: the real console on a recording of a lab run (`docs/console/`), with an attack replay; labelled as recorded data |
 | Triage workflow | ✅ Works | Status and note per alert; concurrent writes protected (lock plus OpenSearch optimistic concurrency) |
-| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the two models measured | `OLLAMA_URL` enables it (no default; unset means the stub), `OLLAMA_MODEL` picks the model (default `qwen2.5`); unset or unreachable degrades to a deterministic offline stub with no network calls; per-rule `llm_gate: false` opt-out; bounded concurrency. Measured so far (54 labelled alerts, 2026-10-28, no stub fallback in the model runs): with the shipped prompt `qwen2.5:3b` was right on 1 of 54 and `qwen2.5:7b` on 7 of 54 (13%), both mostly answering `suspicious`, against 24% for the offline stub and 81.5% for always answering malicious. A rewritten prompt that forces benign/malicious reached 29-33% (3B) and 48% (7B) on 21 held-out alerts, still below always-malicious (86%) with most real attacks called benign; the 3B and 7B intervals overlap at that size, and some labels cannot be decided from one event ([`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md)) |
+| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured | `OLLAMA_URL` enables it (no default; unset means the stub), `OLLAMA_MODEL` picks the model (default `qwen2.5`); unset or unreachable degrades to a deterministic offline stub with no network calls; per-rule `llm_gate: false` opt-out; bounded concurrency. Measured so far (54 labelled alerts, 2026-10-28, no stub fallback in the model runs): with the shipped prompt `qwen2.5:3b` was right on 1 of 54 and `qwen2.5:7b` on 7 of 54 (13%), both mostly answering `suspicious`, against 24% for the offline stub and 81.5% for always answering malicious. `llama3.1:8b` (2026-12-02, same prompt, stub share 0) was right on 7 and 9 of 54 in two runs (production / `--direct`): it called 35 and 38 of the 44 real attacks benign and none malicious. A rewritten prompt that forces benign/malicious reached 29-33% (3B) and 48% (7B) on 21 held-out alerts, still below always-malicious (86%) with most real attacks called benign; the 3B and 7B intervals overlap at that size, and some labels cannot be decided from one event ([`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md)) |
 | Alert and incident reports | ✅ Works | Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft (3 stages, 2 languages); entity-specific facts are explicit `[ANALYST MUST PROVIDE]` placeholders, never fabricated; incident-level draft built from the verified evidence package |
 | Evidence package | ✅ Works | Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure, never a silent unverified 200) |
 | OT business context and exposure scoring | ✅ Works, opt-in | `contracts/ot-points/*.yml` adds plant, line, owner and criticality to OT alerts and real points to their score |
@@ -339,7 +344,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Capability | Status | Notes |
 |---|---|---|
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](CONTRIBUTING.md) |
-| RFC 5424, TCP/TLS syslog | 🚧 Planned | UDP RFC 3164 only; the Sources view says so |
+| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/syslog-tcp.md](docs/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | Needed vocabulary sits behind a Siemens support login |
 | Prometheus health panel with data | ⚠️ Not proven | The unreachable state is tested; the populated state is not |
 
@@ -491,13 +496,17 @@ if you'd like to be listed.
 ## Security
 
 FENGARDE services are designed for a **localhost / Docker-Compose network only**
-and are **not** hardened for internet exposure. Authentication is **opt-in**
-(`FENGARDE_API_KEY`, dashboard basic-auth, Redis `AUTH` — all off by default).
-A real identity/RBAC layer (`FENGARDE_RBAC_DB`) exists, also opt-in and off
-by default (single-process session store, not yet HA — see `SSOT.md` §2). The
-detection engine executes rule files — only run rules you trust. Need to
-reach the dashboard from outside the host? See
-**[docs/deployment.md](docs/deployment.md)** for a reverse-proxy TLS example.
+and are **not** hardened for internet exposure. `make up` and the zero-infra
+paths are the **demo profile**: authentication off (`FENGARDE_API_KEY`, RBAC,
+Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything
+that is not a demo, use the **hardened profile** (`make up-hardened`,
+**[docs/hardened-profile.md](docs/hardened-profile.md)**): TLS at a Caddy edge,
+console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
+The hardened profile has no open surface in the configuration check
+(`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice (results in
+the doc), and the live boot is not part of CI. The
+RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
+detection engine executes rule files — only run rules you trust.
 See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to
 report a vulnerability.
 

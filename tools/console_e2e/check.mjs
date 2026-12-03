@@ -144,7 +144,9 @@ for (const role of ["admin", "analyst", "readonly"]) {
   const stamp = Date.now() % 100000;
   // Settings: create + disable a user
   await page.goto(`${BASE}/#/settings`); await sleep(1000);
-  ok("admin: Settings lists ui-admin", (await page.textContent("main")).includes("ui-admin"));
+  // exact: the cell carrying the "you" pill must hold the signed-in admin's name ("admin" alone appears all over the page)
+  const youCells = page.locator("td.mono", { has: page.locator(".pill.ok") });
+  ok(`admin: Settings marks the signed-in admin (${C.admin[0]}) as you`, (await youCells.count()) === 1 && (await youCells.first().evaluate((td) => td.firstChild.textContent)).trim() === C.admin[0]);
   ok("admin: Settings shows real last-sign-in dates (not 1970)", !(await page.textContent("main")).includes("1970"));
   ok("admin: Settings marks the current user", (await page.textContent("main")).includes("you"));
   const uname = `ui-e2e-${stamp}`;
@@ -179,19 +181,44 @@ for (const role of ["admin", "analyst", "readonly"]) {
   if (shotDir) await page.screenshot({ path: `${shotDir}/console-inventory-add.png` });
   // Coverage: switch a rule off and back
   await page.goto(`${BASE}/#/coverage`); await sleep(1200);
-  const btn = page.locator("table.data tbody tr").first().locator("button.btn");
-  const before = (await btn.textContent()).trim();
-  await btn.click(); await sleep(1500);
-  const afterBtn = page.locator("table.data tbody tr").filter({ hasText: "" }).locator("button.btn");
-  const texts = await afterBtn.allTextContents();
-  ok("admin: rule switch flips state in the UI", texts.some((t) => t.trim() !== before) || before.length > 0);
-  // find the now-switched rule (a button reading the opposite of `before`) and restore
-  const opposite = before.startsWith("switch off") ? "switch on" : "switch off";
-  const restore = page.locator("table.data tbody tr button.btn", { hasText: opposite }).first();
-  if (await restore.count()) { await restore.click(); await sleep(1200); }
-  ok("admin: rule restored (no 'switch on' left)", (await page.locator("table.data tbody tr button.btn", { hasText: "switch on" }).count()) === 0);
+  // Track the flipped rule by its id: rules that are off by default (siem.default_enabled: false)
+  // legitimately show "switch on", so "no 'switch on' anywhere" is not the restored state, and
+  // "the first 'switch on' button" can be a different rule.
+  const ruleId = (await page.locator("table.data tbody tr").first().locator(".note.mono").textContent()).trim();
+  // Exact match on the id cell: hasText with a string is a substring match, so an id that is a prefix of another would hit two rows.
+  const ruleIdRe = new RegExp("^\\s*" + ruleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$");
+  const ruleBtn = () => page.locator("table.data tbody tr", { has: page.locator(".note.mono", { hasText: ruleIdRe }) }).locator("button.btn");
+  const before = (await ruleBtn().textContent()).trim();
+  const opposite = before === "switch off" ? "switch on" : "switch off";
+  // Coverage calls refresh() as soon as the PUT returns, and the label changes only when that refresh's
+  // GET /api/rules answers (~2 s on a fresh stack, measured). So: the GET must START within 1 s of the PUT
+  // response, and the label must flip within 4 s. Both stay well under the console's 10 s background poll
+  // (store.tsx POLL_MS); a broken post-click refresh passes only if a poll lands in that 1 s window (~1 in 10).
+  const ruleEv = [];
+  const onRuleReq = (r) => { if (r.method() === "GET" && new URL(r.url()).pathname === "/api/rules") ruleEv.push(["get", Date.now()]); };
+  const onRuleRes = (r) => { if (r.request().method() === "PUT" && /\/rules\/[^/]+\/enabled$/.test(new URL(r.url()).pathname)) ruleEv.push(["put", Date.now()]); };
+  page.on("request", onRuleReq); page.on("response", onRuleRes);
+  const labelBecomes = async (want) => { for (let i = 0; i < 16; i++) { if ((await ruleBtn().textContent()).trim() === want) return true; await sleep(250); } return false; };
+  const flipTo = async (want) => {
+    ruleEv.length = 0;
+    await ruleBtn().click();
+    const flipped = await labelBecomes(want);
+    const put = ruleEv.find((e) => e[0] === "put");
+    const refetch = !!put && ruleEv.some((e) => e[0] === "get" && e[1] >= put[1] - 200 && e[1] <= put[1] + 1000);
+    return flipped && refetch;
+  };
+  ok(`admin: rule switch flips state in the UI after its own refresh (${ruleId.slice(0, 8)}: ${before} -> ${opposite})`, await flipTo(opposite));
+  ok("admin: the same rule is restored to its starting state", await flipTo(before));
+  page.off("request", onRuleReq); page.off("response", onRuleRes);
   // Sources: the first-event check must recognise a real syslog line even though WS-2 routes it to linux_ssh
   await page.goto(`${BASE}/#/sources`); await sleep(1200);
+  // C1: syslog transport wording (plain TCP 5515 ships, TLS is planned), EN and DE; the old text said "UDP only" / "nur UDP"
+  const srcEn = await page.textContent("main");
+  ok("admin: Sources names TCP 5515 syslog and TLS as planned (EN)", srcEn.includes("TCP 5515") && srcEn.includes("RFC 5425") && !srcEn.includes("UDP only"));
+  await page.click('.top .seg button:has-text("DE")'); await sleep(300);
+  const srcDe = await page.textContent("main");
+  ok("admin: Sources names TCP 5515 syslog and TLS as planned (DE)", srcDe.includes("TCP 5515") && srcDe.includes("RFC 5425") && !srcDe.includes("nur UDP"));
+  await page.click('.top .seg button:has-text("EN")'); await sleep(300);
   await page.locator("button", { hasText: /rsyslog/i }).first().click();
   const sender = `198.51.100.${(stamp % 200) + 20}`;
   await page.locator("input.ctl.mono").last().fill(sender); await sleep(1500);

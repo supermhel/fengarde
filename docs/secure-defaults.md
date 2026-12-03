@@ -150,6 +150,11 @@ Prometheus on `127.0.0.1:9090`, Grafana on `127.0.0.1:3000` (admin password defa
 unless `GF_SECURITY_ADMIN_PASSWORD` is set; the prod gate does not check it) and GoatCounter on
 `127.0.0.1:8081`; all loopback, none covered by the gate.
 
+The **hardened profile** ([hardened-profile.md](hardened-profile.md), `make up-hardened`) sets
+`FENGARDE_PROFILE=prod` on every gated service and closes what the gate does not cover: TLS at
+the Caddy edge, OpenSearch and Dashboards security on, Redis and OpenSearch unpublished, syslog
+UDP on loopback, and a Grafana start-up guard against `admin`/`admin`.
+
 Ordering note (why the triage thread is safe): `serve()` calls
 `prod_or_die("ws3-indexer-triage")` inside a daemon thread, where `sys.exit` would only end the
 thread, not the process. That is safe only because ws3 `main()` runs `require_auth_or_die`
