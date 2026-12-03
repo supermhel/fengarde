@@ -1,0 +1,113 @@
+"""WS-10 sealer core (ADR-013 WP-2a): per-tenant logs, the checkpoint policy,
+and signing through a key map. No bus wiring: which topics feed it and what it
+publishes is WP-2b, after the owner accepts ADR-013's derived points.
+
+- One signing key per deployment (owner answer 2). The tenant -> key map has a
+  single default entry today; a per-tenant entry later needs no format change,
+  because every checkpoint names its `key_id`.
+- A checkpoint is cut every `CHECKPOINT_EVERY_MS` (60 s) or every
+  `CHECKPOINT_EVERY_LEAVES` (10,000) new leaves, whichever comes first, and
+  only when a tenant has new leaves (ADR-013 decision 2).
+- The clock is passed in (`now_ms`), never read here, so policy and tests are
+  deterministic.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Protocol
+
+from shared import sealing
+
+import log_store
+
+CHECKPOINT_EVERY_MS = 60_000
+CHECKPOINT_EVERY_LEAVES = 10_000
+
+
+class Signer(Protocol):
+    """Holds one private key. `key_id` is `shared.sealing.key_id(public key)`."""
+
+    key_id: str
+
+    def sign(self, body: bytes) -> bytes: ...
+
+
+class KeyMap:
+    """tenant -> signer, and key_id -> verify. One deployment key today."""
+
+    def __init__(self, default: Signer, verify: log_store.VerifyFn, per_tenant: dict[str, Signer] | None = None):
+        self.default = default
+        self.per_tenant = dict(per_tenant or {})
+        self.verify = verify
+
+    def signer_for(self, tenant_id: str) -> Signer:
+        return self.per_tenant.get(tenant_id, self.default)
+
+
+class Sealer:
+    """The deployment's sealer: one `TenantLog` per tenant under `root`."""
+
+    def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
+                 every_leaves: int = CHECKPOINT_EVERY_LEAVES):
+        if every_ms <= 0 or every_leaves <= 0:
+            raise ValueError("checkpoint intervals must be positive")
+        self.root = Path(root)
+        self.keys = keys
+        self.every_ms = every_ms
+        self.every_leaves = every_leaves
+        self.store_kind = log_store.STORE_KIND
+        self.warning = log_store.WARNING
+        self._logs: dict[str, log_store.TenantLog] = {}
+        # tenant -> time of the first leaf not yet covered by a checkpoint
+        self._pending_since: dict[str, int] = {}
+
+    def tenant(self, tenant_id: str) -> log_store.TenantLog:
+        log = self._logs.get(tenant_id)
+        if log is None:
+            log = log_store.TenantLog(self.root, tenant_id, self.keys.verify)
+            self._logs[tenant_id] = log
+        return log
+
+    def append(self, tenant_id: str, leaf_inputs: list[bytes], now_ms: int) -> list[int]:
+        """Append leaves by their inputs (from `shared.sealing.raw_leaf_input`
+        or `doc_leaf_input`); returns their leaf indexes."""
+        log = self.tenant(tenant_id)
+        indexes = log.append([sealing.leaf_hash(x) for x in leaf_inputs])
+        if indexes and self.pending(tenant_id) == len(indexes):
+            self._pending_since[tenant_id] = now_ms
+        return indexes
+
+    def pending(self, tenant_id: str) -> int:
+        """Leaves not yet covered by a checkpoint."""
+        log = self.tenant(tenant_id)
+        last = log.last_checkpoint
+        return log.size - (last["tree_size"] if last else 0)
+
+    def due(self, tenant_id: str, now_ms: int) -> bool:
+        n = self.pending(tenant_id)
+        if n == 0:
+            return False
+        if n >= self.every_leaves:
+            return True
+        # Leaves recovered from disk after a restart have no in-memory start
+        # time: they count as due at once, so they are covered promptly.
+        since = self._pending_since.get(tenant_id)
+        return since is None or now_ms - since >= self.every_ms
+
+    def checkpoint(self, tenant_id: str, now_ms: int, kind: str = "regular") -> dict:
+        """Sign and persist a checkpoint over every leaf appended so far."""
+        log = self.tenant(tenant_id)
+        last = log.last_checkpoint
+        # A checkpoint never goes back in time, even if the host clock does.
+        time_ms = max(now_ms, last["time_ms"]) if last else now_ms
+        signer = self.keys.signer_for(tenant_id)
+        body = sealing.checkpoint_body(tenant_id=tenant_id, kind=kind, store=self.store_kind,
+                                       tree_size=log.size, root_hash=log.log.root().hex(),
+                                       time_ms=time_ms, key_id=signer.key_id)
+        rec = log.write_checkpoint(body, signer.sign(body))
+        self._pending_since.pop(tenant_id, None)
+        return rec
+
+    def tick(self, now_ms: int) -> list[dict]:
+        """Cut every checkpoint that is due; returns the new checkpoints."""
+        return [self.checkpoint(t, now_ms) for t in sorted(self._logs) if self.due(t, now_ms)]

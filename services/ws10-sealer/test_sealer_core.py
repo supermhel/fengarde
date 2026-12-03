@@ -1,0 +1,285 @@
+"""WS-10 sealer core tests (ADR-013 WP-2a).
+
+Signing here uses a TEST-ONLY HMAC signer defined in this file, so the tests
+exercise the store and the policy without a crypto dependency. It is not a
+production signer and nothing outside this file can import it.
+
+Covers: append + checkpoint + reopen; the 60 s / 10,000-leaf policy; restart
+recovery (partial leaf, partial checkpoint line); tamper refusal at startup
+(leaf byte, root, signature, key, tenant, order, canonical form, truncation);
+the documented local-store limit; the key map; proofs from a reopened log
+verifying against the stored checkpoint; the owner's warning text.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+from shared import sealing  # noqa: E402
+
+import log_store  # noqa: E402
+import sealer as sl  # noqa: E402
+
+FAILS: list[str] = []
+
+
+def check(cond, msg):
+    if not cond:
+        FAILS.append(msg)
+        print(f"  [FAIL] {msg}")
+
+
+def raises(exc, fn, *a, **kw) -> str | None:
+    try:
+        fn(*a, **kw)
+    except exc as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001 -- the wrong exception type is a failure
+        print(f"  (raised {type(e).__name__}: {e})")
+        return None
+    return None
+
+
+class HmacTestSigner:
+    """TEST ONLY: HMAC-SHA256 stands in for Ed25519 so the store can be tested
+    without a crypto dependency. The key id is derived like a real one, from a
+    32-byte "public" value (here sha256 of the secret)."""
+
+    def __init__(self, secret: bytes):
+        self.secret = secret
+        self.key_id = sealing.key_id(hashlib.sha256(secret).digest())
+
+    def sign(self, body: bytes) -> bytes:
+        return hmac.new(self.secret, body, hashlib.sha256).digest()
+
+
+def make_keys(*signers: HmacTestSigner, per_tenant=None) -> sl.KeyMap:
+    by_id = {s.key_id: s for s in signers}
+
+    def verify(key_id: str, body: bytes, sig: bytes) -> bool:
+        s = by_id.get(key_id)
+        return s is not None and hmac.compare_digest(s.sign(body), sig)
+
+    return sl.KeyMap(signers[0], verify, per_tenant)
+
+
+K1 = HmacTestSigner(b"deployment-key")
+K2 = HmacTestSigner(b"tenant-b-key")
+T0 = 1_750_000_000_000
+
+
+def leaves(n: int, start: int = 0) -> list[bytes]:
+    return [sealing.doc_leaf_input("t1", "event", f"e{i}", hashlib.sha256(b"%d" % i).hexdigest())
+            for i in range(start, start + n)]
+
+
+def fresh(root: Path, **kw) -> sl.Sealer:
+    return sl.Sealer(root, make_keys(K1, K2), **kw)
+
+
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+
+    # --- 1. append, checkpoint, reopen ---------------------------------------
+    s = fresh(root)
+    check(s.append("t1", leaves(5), T0) == [0, 1, 2, 3, 4], "append returns leaf indexes in order")
+    check(s.pending("t1") == 5 and not s.due("t1", T0 + 59_999), "5 leaves are not due before 60 s")
+    check(s.due("t1", T0 + 60_000), "due at 60 s")
+    cp = s.checkpoint("t1", T0 + 60_000)
+    check(cp["tree_size"] == 5 and cp["store"] == "local" and cp["kind"] == "regular", "checkpoint fields")
+    check(cp["key_id"] == K1.key_id, "the deployment key signs")
+    check(cp["root_hash"] == sealing.MerkleLog.from_leaf_hashes(
+        [sealing.leaf_hash(x) for x in leaves(5)]).root().hex(), "checkpoint root = RFC 9162 root of the leaves")
+    check(s.pending("t1") == 0 and not s.due("t1", T0 + 10**9), "nothing pending after a checkpoint")
+    s.append("t1", leaves(3, 5), T0 + 61_000)
+    s.checkpoint("t1", T0 + 121_000)
+
+    r = fresh(root)
+    t1 = r.tenant("t1")
+    check(t1.size == 8 and len(t1.checkpoints) == 2, "reopen restores 8 leaves and 2 checkpoints")
+    check(t1.log.root().hex() == t1.checkpoints[-1]["root_hash"], "reopened root matches the last checkpoint")
+    first, last = t1.checkpoints
+    proof = t1.log.consistency_proof(first["tree_size"], last["tree_size"])
+    check(sealing.verify_consistency(first["tree_size"], last["tree_size"], bytes.fromhex(first["root_hash"]),
+                                     bytes.fromhex(last["root_hash"]), proof), "consistency between stored checkpoints")
+    inc = t1.log.inclusion_proof(6, last["tree_size"])
+    check(sealing.verify_inclusion(6, 8, sealing.leaf_hash(leaves(8)[6]), inc, bytes.fromhex(last["root_hash"])),
+          "inclusion of leaf 6 against the stored checkpoint")
+    check(json.loads(first["_body"]) == {k: v for k, v in first.items() if not k.startswith("_")},
+          "stored body is exactly the signed fields")
+    check(r.store_kind == "local" and r.warning == sealing.LOCAL_STORE_WARNING
+          == "local, not write-once: detects changes made through OpenSearch, not by the host admin",
+          "local store carries the owner's exact warning")
+
+    # --- 2. policy ------------------------------------------------------------
+    p = fresh(root / "policy", every_leaves=10)
+    check(sl.CHECKPOINT_EVERY_MS == 60_000 and sl.CHECKPOINT_EVERY_LEAVES == 10_000, "ADR-013 default intervals")
+    p.append("t1", leaves(9), T0)
+    check(not p.due("t1", T0 + 1), "9 of 10 leaves: not due")
+    p.append("t1", leaves(1, 9), T0 + 2)
+    check(p.due("t1", T0 + 2), "10 leaves: due at once")
+    check([c["tree_size"] for c in p.tick(T0 + 2)] == [10], "tick cuts the due checkpoint")
+    check(p.tick(T0 + 10**7) == [], "tick with nothing pending cuts nothing")
+    p.append("t1", leaves(1, 10), T0 + 5_000)
+    p.append("t1", leaves(1, 11), T0 + 50_000)
+    check(not p.due("t1", T0 + 64_999), "the 60 s clock starts at the first uncovered leaf")
+    check(p.due("t1", T0 + 65_000), "due 60 s after the first uncovered leaf")
+    check(raises(ValueError, sl.Sealer, root, make_keys(K1), every_ms=0) is not None, "zero interval rejected")
+
+    # a restart with uncovered leaves: due at once
+    p2 = fresh(root / "policy", every_leaves=10)
+    check(p2.pending("t1") == 2 and p2.due("t1", 1), "leaves recovered after a restart are due at once, whatever the clock")
+    # checkpoint time never goes backwards, even if the clock does
+    back = p2.checkpoint("t1", T0 - 10**6)
+    check(back["time_ms"] == T0 + 2, "a checkpoint keeps the previous time when the clock went back")
+
+    # --- 3. key map -------------------------------------------------------------
+    km = fresh(root / "keys")
+    km.keys = make_keys(K1, K2, per_tenant={"tb": K2})
+    km.append("ta", leaves(1), T0)
+    km.append("tb", leaves(1), T0)
+    check(km.checkpoint("ta", T0)["key_id"] == K1.key_id, "default key for tenants without an entry")
+    check(km.checkpoint("tb", T0)["key_id"] == K2.key_id, "per-tenant key when the map has one")
+    check((root / "keys" / log_store.tenant_dir(Path("."), "ta").name).is_dir(), "one directory per tenant")
+    odd = fresh(root / "odd")
+    odd.append("../../etc", leaves(1), T0)
+    check(log_store.tenant_dir(root / "odd", "../../etc").parent == root / "odd", "tenant id cannot escape the root")
+    check((log_store.tenant_dir(root / "odd", "../../etc") / "tenant").read_text() == "../../etc", "tenant id stored")
+    check(raises(ValueError, log_store.tenant_dir, root, "") is not None, "empty tenant rejected")
+
+    # --- 4. crash recovery -------------------------------------------------------
+    c = fresh(root / "crash")
+    c.append("t1", leaves(4), T0)
+    c.checkpoint("t1", T0)
+    d = log_store.tenant_dir(root / "crash", "t1")
+    with open(d / "leaves.bin", "ab") as fb:
+        fb.write(b"\x01" * 10)                      # a partial hash: crash mid-append
+    with open(d / "checkpoints.jsonl", "a", encoding="utf-8") as ft:
+        ft.write('{"body":"{\\"kind')             # a partial checkpoint line: crash mid-write
+    c2 = fresh(root / "crash")
+    t = c2.tenant("t1")
+    check(t.size == 4 and len(t.checkpoints) == 1, "partial leaf and partial checkpoint line are dropped")
+    check(t.repaired_bytes > 10, f"repair is reported ({t.repaired_bytes} bytes)")
+    check((d / "leaves.bin").stat().st_size == 4 * 32, "leaves file cut back to whole leaves")
+    c2.append("t1", leaves(2, 4), T0 + 1)
+    c2.checkpoint("t1", T0 + 2)
+    check(fresh(root / "crash").tenant("t1").size == 6, "the log keeps working after a repair")
+
+    # --- 5. tampering is refused at startup ---------------------------------------
+    def tampered(name: str, mutate) -> str | None:
+        base = root / f"tamper-{name}"
+        w = fresh(base)
+        w.append("t1", leaves(6), T0)
+        w.checkpoint("t1", T0)
+        w.append("t1", leaves(2, 6), T0 + 1)
+        w.checkpoint("t1", T0 + 1)
+        mutate(log_store.tenant_dir(base, "t1"))
+        return raises(log_store.LogIntegrityError, fresh(base).tenant, "t1")
+
+    def flip_leaf(d: Path):
+        b = bytearray((d / "leaves.bin").read_bytes())
+        b[3 * 32] ^= 1
+        (d / "leaves.bin").write_bytes(bytes(b))
+
+    def edit_cp(fn):
+        def go(d: Path):
+            lines = (d / "checkpoints.jsonl").read_text().splitlines()
+            lines = fn(lines)
+            (d / "checkpoints.jsonl").write_text("".join(x + "\n" for x in lines))
+        return go
+
+    def set_body_field(i, field, value, resign=None):
+        def f(lines):
+            rec = json.loads(lines[i])
+            body = json.loads(rec["body"])
+            body[field] = value
+            text = sealing.canonical_json(body).decode()
+            rec["body"] = text
+            if resign:
+                rec["sig"] = resign.sign(text.encode()).hex()
+            lines[i] = json.dumps(rec)
+            return lines
+        return f
+
+    msg = tampered("leaf", flip_leaf)
+    check(msg is not None and "do not match checkpoint" in msg, f"a changed leaf is refused ({msg})")
+    msg = tampered("root", edit_cp(set_body_field(0, "root_hash", "00" * 32)))
+    check(msg is not None and "signature" in msg, f"a changed root without re-signing is refused ({msg})")
+    msg = tampered("root-resigned-other-key",
+                   edit_cp(set_body_field(0, "root_hash", "00" * 32, resign=HmacTestSigner(b"attacker"))))
+    check(msg is not None and "signature" in msg, f"a root re-signed with an unknown key is refused ({msg})")
+    msg = tampered("root-resigned", edit_cp(set_body_field(0, "root_hash", "00" * 32, resign=K1)))
+    check(msg is not None and "do not match" in msg,
+          f"even re-signed with the real key, a root that does not match the leaves is refused ({msg})")
+    msg = tampered("store", edit_cp(set_body_field(0, "store", "object-lock")))
+    check(msg is not None and "signature" in msg, f"relabelling local as object-lock is refused ({msg})")
+    msg = tampered("order", edit_cp(lambda ls: [ls[1], ls[0]]))
+    check(msg is not None and "backwards" in msg, f"reordered checkpoints are refused ({msg})")
+    msg = tampered("tenant", lambda d: (d / "tenant").write_text("t2"))
+    check(msg is not None and "belongs to tenant" in msg, f"a directory of another tenant is refused ({msg})")
+    msg = tampered("truncated", lambda d: (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:5 * 32]))
+    check(msg is not None and "covers 8" in msg, f"leaves cut below the last checkpoint are refused ({msg})")
+    msg = tampered("garbage", edit_cp(lambda ls: ls + ["not json"]))
+    check(msg is not None and "unreadable" in msg, f"an unreadable checkpoint line is refused ({msg})")
+
+    def noncanonical(lines):
+        rec = json.loads(lines[0])
+        rec["body"] = json.dumps(json.loads(rec["body"]), indent=1)
+        lines[0] = json.dumps(rec)
+        return lines
+    msg = tampered("noncanonical", edit_cp(noncanonical))
+    check(msg is not None and "canonical" in msg, f"a non-canonical body is refused ({msg})")
+
+    # a valid, correctly signed checkpoint of ANOTHER tenant over identical leaves
+    swap = root / "swap"
+    sw = fresh(swap)
+    for tn in ("ta", "tb"):
+        sw.append(tn, leaves(3), T0)
+        sw.checkpoint(tn, T0)
+    da, db = log_store.tenant_dir(swap, "ta"), log_store.tenant_dir(swap, "tb")
+    (db / "checkpoints.jsonl").write_bytes((da / "checkpoints.jsonl").read_bytes())
+    msg = raises(log_store.LogIntegrityError, fresh(swap).tenant, "tb")
+    check(msg is not None and "names tenant" in msg, f"another tenant's checkpoint is refused ({msg})")
+
+    # The documented limit of a local store: dropping the newest checkpoint and
+    # the leaves after the previous one is NOT detectable locally. Exactly what
+    # the owner's warning says; the object-lock store (WP-6) and the TSA/Rekor
+    # opt-ins (WP-7) are what close it.
+    base = root / "limit"
+    w = fresh(base)
+    w.append("t1", leaves(6), T0)
+    w.checkpoint("t1", T0)
+    w.append("t1", leaves(2, 6), T0 + 1)
+    w.checkpoint("t1", T0 + 1)
+    d = log_store.tenant_dir(base, "t1")
+    (d / "checkpoints.jsonl").write_text((d / "checkpoints.jsonl").read_text().splitlines()[0] + "\n")
+    (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:6 * 32])
+    check(fresh(base).tenant("t1").size == 6, "local-store limit: a rollback by the host admin opens cleanly")
+
+    # write-side guards
+    g = fresh(root / "guards")
+    g.append("t1", leaves(1), T0)
+    check(raises(ValueError, g.tenant("t1").append, [b"x" * 31]) is not None, "leaf hash must be 32 bytes")
+    other = sealing.checkpoint_body(tenant_id="t2", kind="regular", store="local", tree_size=1,
+                                    root_hash="00" * 32, time_ms=T0, key_id=K1.key_id)
+    check(raises(ValueError, g.tenant("t1").write_checkpoint, other, b"") is not None,
+          "a checkpoint for another tenant is refused")
+    ahead = sealing.checkpoint_body(tenant_id="t1", kind="regular", store="local", tree_size=5,
+                                    root_hash="00" * 32, time_ms=T0, key_id=K1.key_id)
+    check(raises(ValueError, g.tenant("t1").write_checkpoint, ahead, b"") is not None,
+          "a checkpoint over leaves the log lacks is refused")
+    check(g.append("t1", [], T0) == [], "an empty append is a no-op")
+
+if FAILS:
+    print(f"[FAIL] ws10 sealer core: {len(FAILS)} check(s) failed")
+    sys.exit(1)
+print("[OK] ws10 sealer core: append/checkpoint/reopen, 60 s and 10,000-leaf policy, crash repair, "
+      "tampered logs refused at startup, documented local-store limit, key map, proofs against stored checkpoints")

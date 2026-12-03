@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S1 / ADR-013 WP-2a: ws10-sealer core, no bus wiring, not deployed)
+
+- `services/ws10-sealer/` (`log_store.py`, `sealer.py`, `INTERFACE.md`): the core of the sealer service that ADR-013 decision 1 makes the only holder of the signing key.
+  - Each tenant gets its own log in a local append-only directory.
+  - Checkpoints are cut every 60 s or every 10,000 new leaves, and only when there are new leaves.
+  - Signing goes through a key map: one deployment key today, with a per-tenant `key_id` possible later.
+  - The clock is passed in, never read.
+- On startup, every stored checkpoint is re-checked: canonical body, tenant, signature, order, and root against the stored leaves. A mismatch refuses to start. A crash-torn tail is cut back.
+- The store signs `"store": "local"` and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
+- Not yet:
+  - no production signer (Ed25519 needs a crypto dependency the owner has not approved yet);
+  - no `main.py`, Dockerfile, compose or helm entry;
+  - no bus topic in or out (WP-2b waits for the owner to accept ADR-013's derived points).
+
+  Nothing in the pipeline uses it. The claim row `evidence-tamper-evident` stays NOT TESTED.
+- `services/ws10-sealer/test_sealer_core.py` (run_all_tests.sh; ws10 added to the CI mypy loop) uses a test-only HMAC signer defined in the test file. It covers:
+  - append, checkpoint and reopen;
+  - the checkpoint policy;
+  - crash repair;
+  - ten tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, a local-to-object-lock relabel, reordering, another tenant's directory or checkpoint, truncation, garbage and non-canonical lines);
+  - the documented local-store limit (a host-admin rollback still opens cleanly);
+  - proofs from a reopened log against the stored checkpoints.
+- Hand mutation check: 16 of 18 mutants killed after two added tests. The remaining survivor is equivalent to the original.
+
 ### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
 
 - `services/shared/sealing.py`: the pure, standard-library primitives ADR-013 (evidence sealing at ingest, accepted 2026-12-03) builds on. It covers raw and document leaf encodings (scheme-tagged canonical JSON arrays, so a raw leaf never equals a document leaf and field boundaries are unambiguous). It also has an append-only `MerkleLog` with RFC 9162 tree hashing, inclusion and consistency proofs (generation and verification), the exact bytes of a checkpoint body (tenant, kind, store, size, root, time, key id), `key_id`, and the owner's exact wording for the local-store warning and the backfill label.
