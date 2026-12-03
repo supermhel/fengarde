@@ -168,7 +168,7 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
 
 - id: why-evidence
-  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (ws1 directly reachable), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
+  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by its own ingest token, ADR-012 S2), synthetic data, keyed coverage 126 of 297 attack alerts (~42%)."
   source: README.md
   readme: "Evidence, not just alerts."
   quote: "Incidents carry a typed graph and a"
@@ -179,7 +179,7 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (FENGARDE_WS1_DIRECT=1), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424, split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 126/297 = 0.424, split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
@@ -925,9 +925,9 @@ claims:
 - id: causal-key-linked
   claim: >-
     Key-linked causal links only on Sysmon process trees (ProcessGuid) and
-    Suricata/Zeek flows within one sensor, with ws1 directly reachable
-    (FENGARDE_WS1_DIRECT=1), synthetic data only; keyed coverage 126 of 297
-    attack alerts (~42%).
+    Suricata/Zeek flows within one sensor, with the sender identified by its
+    own ingest token (ADR-012 S2), synthetic data only; keyed coverage 126 of
+    297 attack alerts (~42%).
   source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
@@ -941,9 +941,13 @@ claims:
     gradable links (40 process_tree, 21 network_flow), key_shuffle collapses
     (19 of 20 seeds); coverage 126/297 = 0.424. ADR-012 section 3 caps an
     asserted-scope pass at "key-linked (scope asserted by the log record)".
-    The observed-scope measurement that licenses "causal" with
-    FENGARDE_WS1_DIRECT=1 is on main (PR #214; same 61/61, key_forge at event
-    level). B3 is merged (PR #221, 2026-12-01): the ADR-012 s.3 controls mirror,
+    The observed-scope measurement that licenses "causal" was taken with
+    FENGARDE_WS1_DIRECT=1 (PR #214; same 61/61, key_forge at event level).
+    S2 (2026-12-02, proposed) retires that flag: B8 measured every Docker
+    Desktop sender arriving as the gateway address, so observed now needs a
+    per-sender ingest token; the twin's observed pass injects one per shipper
+    and re-measures the same gate (see row sender-identity-by-credential).
+    B3 is merged (PR #221, 2026-12-01): the ADR-012 s.3 controls mirror,
     swap and shift_1h run in both passes (baseline direction 61/61; mirror takes
     direction to 0/61, swap to 42/57, shift_1h leaves links unchanged), and the
     multi-hop rule is a tested labelling function (ws8 emits single-hop links
@@ -959,6 +963,41 @@ claims:
     Docker host. Keyed coverage per source and rule family: row
     causal-keyed-coverage (B4).
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for this exact wording."
+
+- id: sender-identity-by-credential
+  claim: >-
+    A causal key reads "observed" only when ws1 verified a per-sender
+    credential (today: a per-sender HTTP ingest token); a peer address
+    (Docker gateway, NAT, spoofed UDP source) or the shared ingest token never
+    yields observed, whatever FENGARDE_WS1_DIRECT says.
+  source: "ADR-012 amendment S2 (proposed 2026-12-02)"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_sender_trust_s2.py
+      cmd: python tools/test_sender_trust_s2.py
+    - path: services/ws1-collectors/test_http_json_sender_tokens.py
+      cmd: python services/ws1-collectors/test_http_json_sender_tokens.py
+    - path: services/ws4-detection/test_causal_keys_alert.py
+      cmd: python services/ws4-detection/test_causal_keys_alert.py
+  note: >-
+    Zero-infra, real ws1 listeners -> real WS-2 -> real ws4 key builder:
+    behind one shared gateway address, two per-sender tokens give two
+    distinct observed identities, the shared token and a spoofed UDP source
+    stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
+    turn the test red. Not measured on a live stack. Client-certificate
+    identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+  exit: "Leaves PASS if any of the cited tests fails."
+
+- id: sender-identity-client-cert
+  claim: "A TLS client certificate (mTLS on ws1, syslog over TLS, or verified by a trusted reverse proxy) identifies a sender for observed trust."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: "ADR-012 amendment S2 names the methods; no ws1 listener verifies a client certificate yet and ws4 rejects the methods (fail closed). Next PR after S2."
+  exit: "A listener verifies the certificate, ws4 accepts the method, and a test shows two certs behind one gateway give two identities."
 
 
 - id: causal-keyed-coverage
