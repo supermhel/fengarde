@@ -1,0 +1,153 @@
+# Manual capacity envelope on a GitHub-hosted runner (roadmap S4).
+#
+# Builds the live stack (Redis streams + OpenSearch + WS-2/3/4/5/8/9) on the
+# runner with the isolated load-test overlay (infra/docker-compose.loadtest.yml),
+# then runs the existing harness tools/fengarde_loadtest_live.py: a rate ramp
+# (the envelope) followed by a soak at the S4 target rate (WS-8 keeps up at 500
+# events/s). tools/capacity_envelope.py records the runner's own specs (vCPU,
+# RAM, CPU model, OS, load, Docker's view) BEFORE the stack starts and turns the
+# run into the envelope table plus a WS-8 verdict.
+#
+# The numbers are labelled "CI runner envelope (GitHub-hosted runner, <specs>),
+# not server hardware": a shared, virtualised runner is not a server, so this
+# lane never settles a server-sizing claim (docs/claims.yml perf-live stays open).
+#
+# workflow_dispatch only: never on a schedule, never part of the PR gate.
+# Results ride the per-run capacity-envelope artifact and the job summary; they
+# land in git only when someone commits them (benchmark/loadtest.md section 8).
+#
+# Actions are SHA-pinned to 40-char commit SHAs, matching every workflow in this
+# repo (tools/verify_action_pins.py).
+name: Capacity Envelope (manual, S4)
+
+on:
+  workflow_dispatch:
+    inputs:
+      rates:
+        description: "Ramp rates in events/s, space separated (one step each, no drain between)"
+        default: "100 200 300 400 500 600 800"
+      step_s:
+        description: "Seconds per ramp step"
+        default: "60"
+      soak_rate:
+        description: "Soak rate in events/s (S4 target: 500)"
+        default: "500"
+      soak_min:
+        description: "Soak minutes"
+        default: "12"
+      ws2_replicas:
+        description: "WS-2 normalization replicas"
+        default: "2"
+      ws4_replicas:
+        description: "WS-4 detection replicas"
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  capacity-envelope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      COMPOSE_PROJECT_NAME: fgloadtest
+      LT_REDIS_PORT: "16379"
+      LT_OS_PORT: "19200"
+      OUT_DIR: capacity-envelope
+      # workflow_dispatch inputs reach the shell only through env, never inline
+      IN_RATES: ${{ inputs.rates }}
+      IN_STEP_S: ${{ inputs.step_s }}
+      IN_SOAK_RATE: ${{ inputs.soak_rate }}
+      IN_SOAK_MIN: ${{ inputs.soak_min }}
+      IN_WS2: ${{ inputs.ws2_replicas }}
+      IN_WS4: ${{ inputs.ws4_replicas }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false  # no step pushes or calls the API
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install harness deps (hash-pinned, same set as the CI gate)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          for v in $IN_RATES "$IN_STEP_S" "$IN_SOAK_RATE" "$IN_SOAK_MIN" "$IN_WS2" "$IN_WS4"; do
+            [[ "$v" =~ ^[0-9]+$ ]] || { echo "[FAIL] input '$v' is not a whole number"; exit 1; }
+          done
+
+      # Read from the runner itself before anything of ours runs on it.
+      - name: Record runner specs
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          python tools/capacity_envelope.py specs --out "$OUT_DIR/runner-specs.json"
+          cat "$OUT_DIR/runner-specs.json"
+          nproc; free -h; df -h "$PWD"; docker version --format '{{.Server.Version}}'; docker compose version
+
+      - name: OpenSearch kernel setting
+        run: sudo sysctl -w vm.max_map_count=262144
+
+      - name: Build and start the stack
+        run: |
+          set -euo pipefail
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml up -d --build \
+            --scale ws2-normalization="$IN_WS2" --scale ws4-detection="$IN_WS4" \
+            redis opensearch provision ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver
+
+      - name: Wait for every service to report healthy
+        run: |
+          set -euo pipefail
+          want="ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver"
+          for i in $(seq 1 60); do
+            not_ready=""
+            for svc in $want; do
+              states="$(docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml ps --format '{{.Health}}' "$svc")"
+              if [ -z "$states" ] || echo "$states" | grep -qv '^healthy$'; then not_ready="$not_ready $svc"; fi
+            done
+            if [ -z "$not_ready" ] && curl -sf "http://127.0.0.1:$LT_OS_PORT/_cluster/health" >/dev/null; then
+              echo "all healthy after $((i * 10)) s"; exit 0
+            fi
+            echo "waiting ($((i * 10)) s):$not_ready"
+            sleep 10
+          done
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml ps
+          exit 1
+
+      - name: Ramp + soak (tools/fengarde_loadtest_live.py)
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086  # IN_RATES is a validated list of integers
+          python tools/fengarde_loadtest_live.py --redis-port "$LT_REDIS_PORT" --os-port "$LT_OS_PORT" \
+            --project "$COMPOSE_PROJECT_NAME" --rates $IN_RATES --step-s "$IN_STEP_S" \
+            --soak-rate "$IN_SOAK_RATE" --soak-min "$IN_SOAK_MIN" --drain-timeout-s 900 \
+            --out "$OUT_DIR/live"
+
+      - name: Envelope table and WS-8 verdict
+        run: |
+          set -euo pipefail
+          python tools/capacity_envelope.py report --specs "$OUT_DIR/runner-specs.json" --run "$OUT_DIR/live" \
+            --config "WS-2 x$IN_WS2, WS-4 x$IN_WS4, ws3/ws5 (stub LLM)/ws8/ws9 x1, OpenSearch 512 MB heap, ramp $IN_RATES events/s at $IN_STEP_S s per step, soak $IN_SOAK_RATE events/s for $IN_SOAK_MIN min" \
+            --md "$OUT_DIR/envelope.md" --json "$OUT_DIR/envelope.json"
+          cat "$OUT_DIR/envelope.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stack state and logs
+        if: always()
+        run: |
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml ps > "$OUT_DIR/compose-ps.txt" 2>&1 || true
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml logs --no-color --tail 300 > "$OUT_DIR/compose-logs.txt" 2>&1 || true
+
+      - name: Upload capacity envelope results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: capacity-envelope
+          path: capacity-envelope/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml down -v
