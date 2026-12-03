@@ -29,7 +29,7 @@ on:
     inputs:
       rates:
         description: "Ramp rates in events/s, space separated (one step each, no drain between)"
-        default: "100 200 300 400 500 600 800"
+        default: "100 200 400 600 800 1000 1200 1600 2000"
       step_s:
         description: "Seconds per ramp step"
         default: "60"
@@ -59,7 +59,7 @@ jobs:
       LT_OS_PORT: "19200"
       OUT_DIR: capacity-envelope
       # workflow_dispatch inputs reach the shell only through env, never inline
-      IN_RATES: ${{ inputs.rates || '100 200 300 400 500 600 800' }}
+      IN_RATES: ${{ inputs.rates || '100 200 400 600 800 1000 1200 1600 2000' }}
       IN_STEP_S: ${{ inputs.step_s || '60' }}
       IN_SOAK_RATE: ${{ inputs.soak_rate || '500' }}
       IN_SOAK_MIN: ${{ inputs.soak_min || '12' }}
