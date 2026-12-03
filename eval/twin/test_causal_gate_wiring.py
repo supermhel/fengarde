@@ -421,6 +421,29 @@ def test_order_controls(section: dict) -> None:
            r["baseline"]["recall"]["value"] == 1.0 and r["shift_verdict"]["ok"] is False, str(r["shift_verdict"]))
 
 
+def test_keyed_coverage(section: dict) -> None:
+    """B4: the keyed-coverage split on the real storylines adds up and is scope-independent."""
+    import keyed_coverage as kcov  # noqa: PLC0415
+    pa, po = section["pooled"], section["observed"]["pooled"]
+    ka, ko = pa["keyed_coverage"], po["keyed_coverage"]
+    cov = pa["coverage_all_storylines"]
+    _check("(g) the coverage split adds up to the pooled coverage (by source, family, rule, unkeyed reasons)",
+           pa["keyed_coverage_consistent"] and kcov.check_consistent(ka, cov["keyed_attack_alerts"],
+                                                                     cov["attack_alerts"]) is None, str(ka["total"]))
+    _check("(g) the split is identical at observed scope (the sender changes the hash, not whether a key exists)",
+           ka["by_source"] == ko["by_source"] and ka["unkeyed"] == ko["unkeyed"])
+    _check("(g) keys come only from sources whose records carry an ADR-012 producer id",
+           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json"} and ka["sources_with_keys"],
+           str(ka["sources_with_keys"]))
+    _check("(g) no unkeyed alert is a ws4 defect (key_not_on_alert == 0)", ka["unkeyed"]["key_not_on_alert"] == 0,
+           str(ka["unkeyed"]))
+    import scenario_matrix as sm  # noqa: PLC0415
+    bad = copy.deepcopy(section)
+    bad["pooled"]["keyed_coverage_consistent"] = False
+    _check("(g) NEGATIVE: a split that does not add up blocks the lane",
+           _quiet(sm._selfcheck, {"causal_links": bad, "scenarios": {}}) is False)
+
+
 def main() -> int:
     test_pipeline_equivalence()
     test_storyline()
@@ -428,6 +451,7 @@ def main() -> int:
     test_negatives(section)
     test_observed(section)
     test_order_controls(section)
+    test_keyed_coverage(section)
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")
