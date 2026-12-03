@@ -134,12 +134,12 @@ in it.
   so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
   once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
+- **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.
 
-## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
+## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs on 2026-12-02, each on a fresh set of volumes, and more on 2026-12-03. None is part of CI.
 
 ### First run
 
@@ -192,6 +192,20 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
+
+### S3b item c (admin TOTP), 2026-12-03 (branch head daf3e638)
+
+Volumes from an earlier hardened run, whose `admin` had no TOTP. Requests went through Caddy and
+nginx to WS-3, which logged `FENGARDE_REQUIRE_ADMIN_MFA=true`.
+
+- Login as `admin`: 200, `mfa_setup_required: true`; `/api/auth/me` 200 with the same flag.
+- With that session: `/api/alerts`, `/api/incidents`, `/api/audit`, `GET` and `POST
+  /api/triage/users` answered 403 `mfa_setup_required`. `/api/ops/ws1`, which nginx gates with
+  `auth_request /auth/check-admin`, answered 403 as well.
+- `mfa/enable` 200 and `mfa/verify` 200 (`mfa_active: true`). The same session then got
+  `mfa_setup_required: false` and 200 on `/api/alerts`, `/api/ops/ws1` and `/api/audit`.
+- Next login without a code: 401. With the next code: 200, `mfa_setup_required: false`.
+- Not covered: the console's enrolment screen in a browser (the flow above is the HTTP API it calls).
 
 ## Live check (manual, not reproduced in CI)
 

@@ -1051,6 +1051,8 @@ claims:
     strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
     healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
     first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
-    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
-    CI.
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Run of
+    2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an enrolment-only session (403
+    mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops route), enable and verify
+    turned the same session into a full one, and the next login needed the code. Manual, not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
