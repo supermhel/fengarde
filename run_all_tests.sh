@@ -70,6 +70,9 @@ echo
 echo "== WP-2.2 labelling lane: export->label->scrub->publish refusal + eval/real per-rule precision =="; LAST_HEADER="== WP-2.2 labelling lane =="
 $PY tools/test_alert_labeller.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
+$PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== S7 ISM coverage: every index WS-3 writes has a retention policy or a reasoned exemption =="; LAST_HEADER="== S7 ISM coverage =="
 $PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -554,6 +557,12 @@ $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAIL
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
+$PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="; LAST_HEADER="== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="
+$PY tools/test_sender_trust_s2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 $PY services/ws1-collectors/test_http_spool_drain.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
