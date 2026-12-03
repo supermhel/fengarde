@@ -50,6 +50,13 @@ LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
          "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
 GRAFANA_GUARD = "refusing to start Grafana"
+# S3b (a): the mounted Dashboards configuration and the line in it that reads the cookie password.
+DASHBOARDS_CONF = "/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml"
+COOKIE_LINE = 'opensearch_security.cookie.password: "${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}"'
+COOKIE_MIN = 32  # the security plugin refuses a shorter cookie password
+# S3b (b): named volumes that hold data, and the one-shot guard that must approve them first.
+VOLUME_GUARD = "hardened-volume-guard"
+DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data")
 # Why each known service may publish a port, and which surface row decides whether it is safe.
 # A published port of a service not listed here is OPEN: nobody recorded a reason for it.
 PORT_REASONS = {
@@ -182,6 +189,16 @@ def _env_map(value: object) -> dict[str, str]:
     return out
 
 
+def _deps_map(value: object) -> dict[str, dict]:
+    """depends_on as {service: {condition: ...}}: compose accepts a list or a map."""
+    if isinstance(value, dict):
+        return {str(k): dict(v) if isinstance(v, dict) else {"condition": "service_started"}
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return {str(k): {"condition": "service_started"} for k in value}
+    return {}
+
+
 def _untag(node: object) -> object:
     if isinstance(node, _Tag):
         return None if node.kind == "reset" else _untag(node.value)
@@ -199,6 +216,10 @@ def _merge(base: object, over: object, key: str = "") -> object:
         merged = _env_map(base)
         merged.update(_env_map(_untag(over)))
         return merged
+    if key == "depends_on":
+        deps = _deps_map(base)
+        deps.update(_deps_map(_untag(over)))
+        return deps
     if isinstance(base, dict) and isinstance(over, dict):
         out = dict(base)
         for k, v in over.items():
@@ -309,6 +330,37 @@ def _env(cfg: dict, service: str) -> dict[str, str]:
     return _env_map((cfg["services"].get(service) or {}).get("environment"))
 
 
+def _mounts(svc: dict) -> list[dict]:
+    """volumes as [{type, source, target}]; bind sources resolved against infra/ like compose does."""
+    out = []
+    for spec in svc.get("volumes") or []:
+        if isinstance(spec, dict):
+            out.append({"type": spec.get("type", "volume"), "source": str(spec.get("source", "")),
+                        "target": str(spec.get("target", ""))})
+            continue
+        parts = str(spec).split(":")
+        if len(parts) < 2:
+            continue
+        source, target = parts[0], parts[1]
+        if source.startswith((".", "/", "~")):
+            out.append({"type": "bind", "source": str((INFRA / source).resolve()), "target": target})
+        else:
+            out.append({"type": "volume", "source": source, "target": target})
+    return out
+
+
+def _volume_name(source: str) -> str:
+    """docker compose config prefixes named volumes with the project name (infra_os-data)."""
+    for name in DATA_VOLUMES:
+        if source == name or source.endswith("_" + name):
+            return name
+    return source
+
+
+def _deps(svc: dict) -> dict[str, str]:
+    return {k: v.get("condition", "service_started") for k, v in _deps_map(svc.get("depends_on")).items()}
+
+
 def _entrypoint_text(svc: dict) -> str:
     ep = svc.get("entrypoint")
     return " ".join(ep) if isinstance(ep, list) else str(ep or "")
@@ -392,8 +444,22 @@ def evaluate(cfg: dict) -> list[Finding]:
                 + (f" on {', '.join(pub)}" if pub else ""))
         else:
             add("CLOSED", "dashboards-security", "1", "OpenSearch Dashboards security plugin on (login page)")
-            add("LIMIT", "dashboards-cookie-password", "1",
-                "Dashboards session cookies use the plugin's default cookie password (opensearch_security.cookie.password not set)")
+            conf = next((m for m in _mounts(dash) if m["target"] == DASHBOARDS_CONF and m["type"] == "bind"), None)
+            try:
+                conf_text = Path(conf["source"]).read_text(encoding="utf-8") if conf else ""
+            except OSError:
+                conf_text = ""
+            cookie = dash_env.get("FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "")
+            if COOKIE_LINE not in conf_text:
+                add("OPEN", "dashboards-cookie-password", "1",
+                    "Dashboards session cookies are signed with the plugin's default cookie password (a published key): "
+                    "mount a configuration that sets opensearch_security.cookie.password")
+            elif len(cookie) < COOKIE_MIN:
+                add("OPEN", "dashboards-cookie-password", "1",
+                    f"FENGARDE_DASHBOARDS_COOKIE_PASSWORD is shorter than {COOKIE_MIN} characters: Dashboards refuses it")
+            else:
+                add("CLOSED", "dashboards-cookie-password", "1",
+                    "session-cookie password set from OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD (mounted opensearch_dashboards.yml)")
 
     # 4. console login, triage API, prod gate
     ws3 = _env(cfg, "ws3-indexer")
@@ -473,6 +539,32 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("OPEN", "grafana-default-credential", "1", "Grafana admin/admin")
         else:
             add("CLOSED", "grafana-default-credential", "1", "Grafana admin password set by the operator")
+
+    # 7b. volumes from another profile (S3b): the demo uses the same compose project and volumes
+    hardened = os_env.get("DISABLE_SECURITY_PLUGIN", "").lower() != "true"
+    guard = svcs.get(VOLUME_GUARD)
+    users = sorted(n for n, s in svcs.items() if n != VOLUME_GUARD
+                   and any(m["type"] == "volume" and _volume_name(m["source"]) in DATA_VOLUMES for m in _mounts(s)))
+    if guard:
+        watched = {_volume_name(m["source"]) for m in _mounts(guard) if m["type"] == "volume"}
+        unwatched = [v for v in DATA_VOLUMES if v not in watched]
+        early = [n for n in users if _deps(svcs[n]).get(VOLUME_GUARD) != "service_completed_successfully"]
+        if "hardened-volume-guard.sh" not in _entrypoint_text(guard) or unwatched or early:
+            add("OPEN", "volumes-from-demo", "1", "volume guard incomplete: "
+                + "; ".join(filter(None, ["not running hardened-volume-guard.sh"
+                                          if "hardened-volume-guard.sh" not in _entrypoint_text(guard) else "",
+                                          ("does not check " + ", ".join(unwatched)) if unwatched else "",
+                                          ("starts before it: " + ", ".join(early)) if early else ""])))
+        else:
+            add("CLOSED", "volumes-from-demo", "1",
+                "a one-shot guard refuses to start on data volumes the hardened profile did not create ("
+                + ", ".join(users) + " wait for it)")
+    elif hardened:
+        add("OPEN", "volumes-from-demo", "1",
+            "no volume guard: a hardened start on volumes a demo run filled keeps its data and Grafana's admin password")
+    else:
+        add("INFO", "volumes-from-demo", "1",
+            "demo profile: its volumes are the hardened profile's too; 'make down' deletes them (-v)")
 
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")
