@@ -867,6 +867,21 @@ def _fire_alerts(detector, event: dict) -> tuple[dict, list[dict]]:
     return event, alerts
 
 
+def _chain_ingest_ids(parsed: list["scenario.ChainEvent"]) -> list[str]:
+    """The ``siem.ingest_id`` each parsed chain event gets (one per event, same order). Window dedup is keyed on
+    ingest_id, so a BURST step (many events, one label) needs a distinct id per event. The FIRST event of a step
+    keeps the historical ``twin:<step>`` id, so every single-event chain's alert ids -- and the frozen baseline --
+    are unchanged. ONE definition: ``_build_chain_alerts`` stamps these and the keyed-coverage split maps an alert's
+    ``trigger_event_id`` back to its raw record through them."""
+    out: list[str] = []
+    per_step_n: dict = {}
+    for ev in parsed:
+        n = per_step_n.get(ev.step, 0)
+        per_step_n[ev.step] = n + 1
+        out.append(f"twin:{ev.step}" if n == 0 else f"twin:{ev.step}:{n}")
+    return out
+
+
 def _build_chain_alerts(parsed: list["scenario.ChainEvent"]) -> list[dict]:
     """Re-run the chain's REAL parsed OCSF events through a fresh real Detector
     and build the FULL production alert shape (ws4-detection/main.py::make_alert)
@@ -887,17 +902,9 @@ def _build_chain_alerts(parsed: list["scenario.ChainEvent"]) -> list[dict]:
     """
     detector = _WS4_MOD.Detector(plugin_rule_dirs=[], opt_in_rules=['e7a14b6d-3c52-4d90-8f1b-5a9c0d2e6b47'])
     out: list[dict] = []
-    per_step_n: dict = {}
-    for ev in parsed:
+    for ev, ingest in zip(parsed, _chain_ingest_ids(parsed)):
         event = copy.deepcopy(ev.event or {})
         siem = event.setdefault("siem", {})
-        # Window dedup is keyed on ingest_id, so a BURST step (many events,
-        # one label) needs a distinct id per event. The FIRST event of a step
-        # keeps the historical ``twin:<step>`` id, so every single-event
-        # chain's alert ids -- and the frozen baseline -- are unchanged.
-        n = per_step_n.get(ev.step, 0)
-        per_step_n[ev.step] = n + 1
-        ingest = f"twin:{ev.step}" if n == 0 else f"twin:{ev.step}:{n}"
         siem.update({"tenant": _CHAIN_TENANT, "ingest_id": ingest})
         siem["twin_step"] = ev.step
         event, alerts = _fire_alerts(detector, event)
@@ -1693,6 +1700,22 @@ def _event_level_forge(items_all: list, forged_sender: str = "twin-forger", limi
     return {"ok": ok, "forged_sender": forged_sender, "forged": forged, "replay": replay}
 
 
+def _keyed_coverage(parsed: list, items: list, scope: str) -> dict:
+    """B4: the per-alert keyed-coverage rows (family, rule, source, record type, reason when unkeyed) and the
+    per-source event census of ONE storyline, read off the REAL ws4 key extraction (``causal_alert._candidates``,
+    ``build_causal_keys``) under the same ``FENGARDE_WS1_DIRECT`` setting as the pass (``keyed_coverage.py``)."""
+    import importlib  # noqa: PLC0415
+    import keyed_coverage  # noqa: PLC0415
+    from shared import causal_keys as ck  # noqa: PLC0415
+    ca = importlib.import_module("causal_alert")
+    raw_by_ingest = {i: e.raw_payload for e, i in zip(parsed, _chain_ingest_ids(parsed))}
+    with _ws1_direct(scope == "observed"):
+        census = keyed_coverage.event_census([e.event for e in parsed], _WS4_MOD.build_causal_keys)
+        rows = keyed_coverage.storyline_rows(items, raw_by_ingest, keyed_coverage.rule_index(),
+                                             ca._candidates, ck.key_hash)
+    return {"rows": rows, "census": census}
+
+
 def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, *,
                        seed: int = CAUSAL_SHUFFLE_SEED, sweep: tuple = CAUSAL_SHUFFLE_SWEEP,
                        scope: str = "asserted") -> dict:
@@ -1726,7 +1749,8 @@ def grade_causal_links(name: str, result: "scenario.ChainResult", oracle: dict, 
     items = [i for i in all_items if i["step"] in attack_steps] if attack_steps else all_items
     truth = list(oracle.get("causal_links") or [])
     cov = causal_links.grade_storyline(name, [], [], items)["coverage"]
-    base: dict = {"storyline": name, "scope": scope, "n_attack_alerts": len(items), "coverage": cov}
+    base: dict = {"storyline": name, "scope": scope, "n_attack_alerts": len(items), "coverage": cov,
+                  "keyed_coverage": _keyed_coverage(parsed, items, scope)}
     alerts = [i["alert"] for i in all_items]
     census = _trust_census(alerts, key_controls.run_correlation(alerts))
     if not truth:
@@ -1908,6 +1932,10 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         for t, n in v["trust_census"].get("agent_keys", {}).items():
             agent_t[t] = agent_t.get(t, 0) + n
     controls: dict = {"key_drop_ok": drop_ok, "key_collide_ok": collide_ok, "key_collide_applied": len(collide)}
+    # B4: keyed coverage split by source / rule family / rule with the reason for every unkeyed alert, over ALL
+    # storylines (no_keys ones included), next to the gate and never inside it.
+    import keyed_coverage  # noqa: PLC0415
+    kc_pool = keyed_coverage.pool({n: v["keyed_coverage"] for n, v in per_story.items() if "keyed_coverage" in v})
     # B3: the ADR-012 s.3 ORDER controls, pooled (link_order_controls.pooled); beside the gate, never inside it.
     import link_order_controls  # noqa: PLC0415
     order = link_order_controls.pooled({n: v["order_controls"] for n, v in graded.items() if "order_controls" in v})
@@ -1927,6 +1955,8 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         "no_keys_storylines": no_keys,
         "coverage_all_storylines": {"keyed_attack_alerts": n_keyed, "attack_alerts": n_alerts,
                                     "value": _r(n_keyed, n_alerts)},
+        "keyed_coverage": kc_pool,
+        "keyed_coverage_consistent": keyed_coverage.check_consistent(kc_pool, n_keyed, n_alerts) is None,
         "trust": {"keys": dict(sorted(key_t.items())), "links": dict(sorted(link_t.items())),
                   "agent_keys_declared": dict(sorted(agent_t.items())),
                   "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},

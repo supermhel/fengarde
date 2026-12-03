@@ -449,6 +449,9 @@ def _selfcheck(result: dict) -> bool:
             if not pooled["controls"].get(ctl):
                 print(f"[FAIL] causal_links control {name} did not hold on a real storyline")
                 ok = False
+        if "keyed_coverage" in pooled and not pooled.get("keyed_coverage_consistent"):
+            print("[FAIL] causal_links keyed coverage split does not add up to the pooled coverage")
+            ok = False
         if "observed" in result["causal_links"]:
             obs = result["causal_links"]["observed"]
             op = obs["pooled"]
@@ -623,6 +626,13 @@ def main(argv: list | None = None) -> int:
           f"{ {c: (d['k'], d['n']) for c, d in oc['direction_accuracy'].items()} } conflict {oc['conflict']} "
           f"mirror_ok={oc['mirror_ok']} swap_ok={oc['swap_ok']} (applied {oc['swap_applied']}, directed "
           f"{oc['swap_directed']}) shift_1h_ok={oc['shift_1h_ok']}")
+
+    kcp = cl_pooled["keyed_coverage"]
+    keyed_src = {k: "%d/%d" % (v["keyed"], v["alerts"]) for k, v in kcp["by_source"].items() if v["keyed"]}
+    reasons = {k: v for k, v in kcp["unkeyed"].items() if v}
+    print(f"  KEYED COVERAGE (B4, attack alerts of all storylines): total {kcp['total']['keyed']}/"
+          f"{kcp['total']['alerts']} keyed sources {keyed_src} unkeyed reasons {reasons} "
+          f"consistent={cl_pooled['keyed_coverage_consistent']}")
 
     ob = result["causal_links"]["observed"]
     ob_p = ob["pooled"]["gate"]["pooled"]
