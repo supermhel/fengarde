@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/auth/mfa/enable` while TOTP is active: 409 unless the body has a current `totp_code` (own account) or
   `"reset": true` (an admin resetting another user, audited as `mfa_reset`); both end the target's other sessions.
   Wrong codes at enable and verify lock out per account (429), in a namespace a correct password does not clear.
+  A user-store error while enable checks the TOTP state answers 503 and changes nothing. In the Redis backend,
+  marking a session as second-factor is one compare-and-set, so a session deleted meanwhile stays deleted. Run live
+  on fresh volumes (docs/hardened-profile.md): per-session gate, replace, reset and the Account page.
 - Console: such a session sees only the Account page, with a notice (EN/DE), stops polling the data routes, and
   reloads into the console after verify. With TOTP active the Account page offers "Replace authenticator", which
   asks for a current code.
