@@ -74,6 +74,7 @@ class Win32(Protocol):
     def current_sid(self) -> str: ...
     def create_new(self, path: Path, sddl: str) -> tuple[int, int]: ...
     def sddl_of(self, handle: int | None, path: Path | None = None) -> str: ...
+    def alias(self, sid: str) -> str: ...
 
 
 class WinApi:
@@ -176,14 +177,30 @@ class WinApi:
         if rc != 0:  # both return the Windows error code itself
             raise OSError(rc, f"reading the security descriptor failed (Windows error {rc})")
         try:
-            text = wt.LPWSTR()
-            if not self.adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(psd, 1, info, ct.byref(text), None):
-                raise self._fail("ConvertSecurityDescriptorToStringSecurityDescriptorW")
-            out = str(text.value)
-            self.k32.LocalFree(text)
-            return out
+            return self._text(psd, info)
         finally:
             self.k32.LocalFree(psd)
+
+    def _text(self, psd: object, info: int) -> str:
+        text = self.wt.LPWSTR()
+        if not self.adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(psd, 1, info, self.ct.byref(text), None):
+            raise self._fail("ConvertSecurityDescriptorToStringSecurityDescriptorW")
+        out = str(text.value)
+        self.k32.LocalFree(text)
+        return out
+
+    def alias(self, sid: str) -> str:
+        """How SDDL text names `sid`. Windows writes well-known accounts as two-letter aliases (the
+        built-in local Administrator as LA, as on GitHub's Windows runners), so the read-back is
+        compared with the name Windows itself gives the current SID."""
+        psd = self.ct.c_void_p()
+        if not self.adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(f"O:{sid}", 1, self.ct.byref(psd), None):
+            raise self._fail("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+        try:
+            text = self._text(psd, 0x1)  # OWNER_SECURITY_INFORMATION
+        finally:
+            self.k32.LocalFree(psd)
+        return text[2:] if text.startswith("O:") and len(text) > 2 else sid
 
 
 def owner_only_sddl(sid: str) -> str:
@@ -191,18 +208,19 @@ def owner_only_sddl(sid: str) -> str:
     return f"O:{sid}D:P(A;;FA;;;{sid})"
 
 
-def sddl_problem(sddl: str, sid: str) -> str | None:
-    """None if `sddl` is owner-only for `sid`, else what is wrong. The owner may also be BA (the
-    Administrators group owns what an elevated process creates; its members can take ownership of
-    any file anyway)."""
+def sddl_problem(sddl: str, sid: str, alias: str | None = None) -> str | None:
+    """None if `sddl` is owner-only for `sid` (written as `sid` or as its SDDL alias), else what is
+    wrong. The owner may also be BA (the Administrators group owns what an elevated process creates;
+    its members can take ownership of any file anyway)."""
+    names = {sid, alias or sid}
     owner = re.search(r"O:([^:]*?)(?=[GDS]:|$)", sddl)
     dacl = re.search(r"D:([A-Z]*)((?:\([^)]*\))*)", sddl)
-    if not owner or owner.group(1) not in (sid, "BA"):
+    if not owner or owner.group(1) not in names | {"BA"}:
         return f"owner is {owner.group(1) if owner else 'unknown'}, not the current user"
     if not dacl or "P" not in dacl.group(1):
         return "its access list inherits from the folder"
     aces = re.findall(r"\(([^)]*)\)", dacl.group(2))
-    if aces not in ([f"A;;FA;;;{sid}"], [f"A;;0x1f01ff;;;{sid}"]):
+    if len(aces) != 1 or aces[0] not in {f"A;;{right};;;{n}" for right in ("FA", "0x1f01ff") for n in names}:
         return f"its access list has {len(aces)} entr(y/ies), not just the current user's full access"
     return None
 
@@ -232,7 +250,7 @@ def write_owner_only(path: Path, text: str, windows: bool | None = None, api: Wi
     try:
         if nt:
             assert api is not None and handle is not None
-            problem = sddl_problem(api.sddl_of(handle), sid)
+            problem = sddl_problem(api.sddl_of(handle), sid, api.alias(sid))
         else:
             os.fchmod(fd, 0o600)  # type: ignore[attr-defined, unused-ignore]
             st = os.fstat(fd)

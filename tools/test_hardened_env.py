@@ -42,8 +42,8 @@ def check(cond: object, msg: str) -> None:
 class FakeWinApi:
     """Stands in for WinApi: creates a plain file and reports the security descriptor it is told to."""
 
-    def __init__(self, sddl: str = OWNER_ONLY, fail_on: str = "") -> None:
-        self.sddl, self.fail_on = sddl, fail_on
+    def __init__(self, sddl: str = OWNER_ONLY, fail_on: str = "", alias: str = SID) -> None:
+        self.sddl, self.fail_on, self.alias_name = sddl, fail_on, alias
         self.calls: list[str] = []
         self.created_with = ""
 
@@ -62,6 +62,9 @@ class FakeWinApi:
         if self.fail_on == "sddl":
             raise UnicodeDecodeError("cp1252", b"\x81", 0, 1, "undefined")
         return self.sddl
+
+    def alias(self, sid: str) -> str:
+        return self.alias_name
 
 
 class WriteSpy:
@@ -104,6 +107,11 @@ def test_sddl_problem() -> None:
     }
     for label, s in bad.items():
         check(he.sddl_problem(s, SID) is not None, f"refused: {label}")
+    # Windows writes well-known accounts as aliases: the built-in local Administrator (GitHub's
+    # Windows runners) reads back as LA, for owner and entry alike.
+    check(he.sddl_problem("O:LAD:P(A;;FA;;;LA)", SID, "LA") is None, "the current user's SDDL alias is accepted")
+    check(he.sddl_problem("O:LAD:P(A;;FA;;;LA)", SID) is not None, "an alias is not accepted for another SID")
+    check(he.sddl_problem("O:LAD:P(A;;FA;;;LA)(A;;FA;;;BU)", SID, "LA") is not None, "alias: a second entry refused")
     check(he.owner_only_sddl(SID) == OWNER_ONLY, "created with owner = current user, protected DACL, one entry")
 
 
@@ -219,11 +227,14 @@ def test_real_windows() -> None:
                 state["renamed"] = False
 
         with WriteSpy(before=other_handle) as spy:
-            check(he.main(["--write", str(path)]) == 0, "Windows: written (folder name with non-ASCII characters)")
+            if he.main(["--write", str(path)]) != 0:
+                check(False, "Windows: written (folder name with non-ASCII characters)")
+                return
         check(spy.state.get("opened") is False, "no other handle can open the file while it is written")
         check(spy.state.get("renamed") is False, "the file cannot be renamed while it is written")
         sddl = api.sddl_of(None, path)
-        check(he.sddl_problem(sddl, sid) is None, f"the real access list is owner-only: {he.sddl_problem(sddl, sid)}")
+        problem = he.sddl_problem(sddl, sid, api.alias(sid))
+        check(problem is None, f"the real access list is owner-only: {problem}")
         check(path.stat().st_size > 1000, "the secrets were written")
         check(he.main(["--write", str(path)]) == 1, "a second run refuses the existing file")
 
