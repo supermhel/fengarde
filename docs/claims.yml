@@ -986,6 +986,10 @@ claims:
     Sysmon records built without ProcessGuid); 0 scope_missing since S12 (the
     mcp_agent parser stamps the agent runtime as the agent_session scope; 17
     before).
+    Causal-eligible (a non-declared proc/flow key, the part that can back a
+    causal link) is 126 of 297, published on the scorecard beside keyed; the
+    17 agent keys are scoped by [agent runtime, sender ip or source] (S12), so
+    two machines with one agent name and session string do not share a key.
     Ratcheted (causal/coverage/...). Real lab slice (B7, local, one machine,
     not in the repo): Sysmon 1/5/11 always keyed, Security 4688 never (PID
     only), real 4624/4648 keyed (logon); only 2 of 12 alerts carried a key,

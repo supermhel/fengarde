@@ -2,7 +2,8 @@
 (roadmap B4).
 
 The pooled causal-link gate grades the links that DO exist; ``coverage`` says how much of the attack is keyed at all
-(126 of 297 attack alerts on the twin when this module was written). This module splits that one number so the
+(126 of 297 attack alerts on the twin when this module was written; 143 since S12 put a declared agent key
+on the 17 MCP alerts). This module splits that one number so the
 claim can name where keys come from and why the rest has none:
 
     by_source   ``siem.source_type`` of the alert's TRIGGER event (sysmon, windows_eventlog, suricata, ...)
@@ -15,9 +16,9 @@ claim can name where keys come from and why the rest has none:
                                  ADR-012 s.1 says a PID without a start time is not causal-grade (Security 4688,
                                  or a synthetic Sysmon record the twin builds without ProcessGuid)
       scope_missing              a key value is present but its scope (``siem.key_scope`` host / sensor qualifier)
-                                 is not, so ws4 emits no key (on the twin: the mcp_agent parser stamps no key scope,
-                                 the ADR-012 agent_session scope is not implemented). Checked before weak_value: a
-                                 value with no scope is scope_missing whatever its shape
+                                 is not, so ws4 emits no key (an MCP record with no agent id, or an agent key with
+                                 no sender to qualify the runtime: the ADR-012 agent_session scope, S12). Checked
+                                 before weak_value: a value with no scope is scope_missing whatever its shape
       weak_value                 value and scope are present but the shared canonicaliser drops the value
                                  (``0``, ``0x0``, ``-``, a non-GUID process id, ...)
       no_producer_key_on_record  the record carries no producer key at all, while OTHER records of the same source
@@ -34,6 +35,10 @@ claim can name where keys come from and why the rest has none:
     keyed_linkable  next to ``keyed`` (owner decision 2026-12-02): an alert counts only if it carries a key in a
                  LINK-CAPABLE namespace (``proc``, ``flow``, ``agent``). A ``logon`` key counts as keyed but never as
                  linkable: ws8 has no logon basis (no boot epoch, ADR-012 s.1), so it can never form a link.
+
+    causal_eligible  (S12 review SF3, total only) an alert counts only if it carries a linkable key that is NOT
+                 ``declared``, i.e. one that could back a causal link (``proc`` / ``flow``). An ``agent`` key is
+                 keyed and linkable but declared by the agent, so it never makes a link causal.
 
     record_type  ``<source_type>:<EventID>`` from the RAW record when it carries one (Windows / Sysmon), else the
                  source type: the "which trigger record" column of the unkeyed table.
@@ -118,6 +123,8 @@ def storyline_rows(items: list, raw_by_ingest: dict, rules: dict, candidates_fn:
         rows.append({"step": it.get("step"), "family": fam, "rule": stem, "source": src,
                      "record_type": record_type(src, raw_by_ingest.get(ingest)), "keyed": keyed,
                      "keyed_linkable": any(k.get("ns") in LINKABLE_NS for k in keys),
+                     "causal_eligible": any(k.get("ns") in LINKABLE_NS and k.get("scope_trust") != "declared"
+                                            for k in keys),
                      "pre_reason": None if keyed else classify_unkeyed(event, candidates_fn, hash_fn)})
     return rows
 
@@ -175,9 +182,12 @@ def pool(per_story: dict) -> dict:
         slot["reasons"][reason] = slot["reasons"].get(reason, 0) + 1
     k = sum(r["keyed"] for r in rows)
     kl = sum(r.get("keyed_linkable", False) for r in rows)
+    ce = sum(r.get("causal_eligible", False) for r in rows)
+    total = _rate(k, len(rows), kl)
+    total.update({"causal_eligible": ce, "causal_eligible_value": round(ce / len(rows), 4) if rows else None})
     return {
         "basis": "harness-measured (SYNTHETIC, builder-authored telemetry); attack alerts of every storyline",
-        "total": _rate(k, len(rows), kl),
+        "total": total,
         "by_source": group("source"),
         "by_family": group("family"),
         "by_rule": group("rule"),

@@ -67,7 +67,7 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   record's `Computer`; no host, no key; `boot` stays absent). 4688 sets no process uid.
   `mcp_agent` (ADR-012 `agent_session`, S12) keeps the session id in `unmapped.mcp.session_id` and stamps
   `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` only when the session id passes
-  `canon_agent_session` and an agent id string (at most 128 chars) is present; no `host`. No agent id, no key. Fixtures are template-derived,
+  `canon_agent_session` and an agent id string (at most 128 chars) is present; no `host`. No agent id, no key. The agent id is the agent's self-reported name, not an instance id: ws4 qualifies it with `siem.sender` (ip, else source) before hashing. Fixtures are template-derived,
   not real captures.
 - Topic `raw.events.deadletter` — unparseable/invalid inputs with errors. Payload is
   the ORIGINAL `raw.events` payload verbatim (`source_type`/`raw`/`meta` at top

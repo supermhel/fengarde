@@ -123,6 +123,9 @@
       "received_ms": 1751500120000,
       "score": 100,
       "sector": "common",
+      "sender": {
+       "ip": "10.20.0.50"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0002"
@@ -205,6 +208,9 @@
       "received_ms": 1751500180000,
       "score": 70,
       "sector": "common",
+      "sender": {
+       "ip": "10.20.0.50"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0003"
@@ -2862,6 +2868,9 @@
       "received_ms": 1751339460000,
       "score": 70,
       "sector": "common",
+      "sender": {
+       "ip": "10.80.9.85"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0415"
@@ -2942,6 +2951,9 @@
       "received_ms": 1751339564884,
       "score": 45,
       "sector": "common",
+      "sender": {
+       "ip": "10.80.9.85"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0465"
@@ -3022,6 +3034,9 @@
       "received_ms": 1751339640000,
       "score": 70,
       "sector": "common",
+      "sender": {
+       "ip": "10.80.9.85"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0476"
@@ -3103,6 +3118,9 @@
       "received_ms": 1751339700000,
       "score": 85,
       "sector": "common",
+      "sender": {
+       "ip": "10.80.9.85"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0477"
@@ -3253,6 +3271,9 @@
       "received_ms": 1751339579000,
       "score": 45,
       "sector": "common",
+      "sender": {
+       "ip": "10.81.0.7"
+      },
       "source_type": "mcp_agent",
       "tenant": "llm-eval",
       "trace_id": "trace-llmeval:0528"

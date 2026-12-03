@@ -12,6 +12,7 @@
     "causal/controls/mirror_ok": true,
     "causal/controls/shift_1h_ok": true,
     "causal/controls/swap_ok": true,
+    "causal/coverage/causal_eligible_value": 0.4242,
     "causal/coverage/family/agent/alerts": 17,
     "causal/coverage/family/agent/keyed": 17,
     "causal/coverage/family/agent/keyed_linkable": 17,
@@ -11667,7 +11668,7 @@
   },
   "basis": "harness-measured",
   "fingerprint": {
-    "system_fingerprint": "57e8f5109be2d74ba085548ba1dd34433cb1f5185ce78ff0cb6f458f7569d520"
+    "system_fingerprint": "60e73d0306431167f28daa02be7cfec22862f0581056ec527d3766f548865b43"
   },
   "retired": [
     "scn/flow_suricata_c2_exfil/mut/loss/drop_c2_exfil_ack",

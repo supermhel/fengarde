@@ -51,6 +51,22 @@ def _flow_scope(siem: dict, sensor: Any, host: Any) -> Optional[str]:
     return None
 
 
+def _agent_scope(siem: dict, sensor: Any, runtime: Any) -> Optional[str]:
+    """ADR-012 agent_session scope (S12): (runtime, qualifier). ``runtime`` is the agent id the mcp_agent
+    parser stamps; it is the agent's SELF-REPORTED name (a product name like "claude-code"), not an
+    instance, so two machines running the same agent would share it. The qualifier is siem.sender.ip, else
+    siem.sender.source, exactly as for a flow: it keeps two senders' sessions apart (uniqueness, not trust;
+    the key stays ``declared``). No qualifier: no agent key (fail closed). Only the mcp_agent parser's
+    scope counts (``sensor == "mcp_agent"``)."""
+    if sensor != "mcp_agent" or not isinstance(runtime, str) or not runtime.strip():
+        return None
+    sender = _d(siem.get("sender"))
+    for q in (sender.get("ip"), sender.get("source")):
+        if isinstance(q, str) and q.strip():
+            return json.dumps([runtime.strip(), q.strip()], separators=(",", ":"))
+    return None
+
+
 def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
     """(ns, role, raw_value, scope) in a fixed order, so output is deterministic."""
     siem = _d(event.get("siem"))
@@ -63,8 +79,9 @@ def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
         ("proc", "parent", _d(proc.get("parent_process")).get("uid"), host),
         ("logon", "self", _d(actor.get("session")).get("uid"), host),
         ("flow", "self", _d(event.get("connection_info")).get("uid"), _flow_scope(siem, sensor, host)),
-        # ADR-012 agent_session: scope = the agent runtime WS-2's mcp_agent parser stamps (never a host).
-        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"), scope.get("runtime")),
+        # ADR-012 agent_session: scope = (agent runtime WS-2's mcp_agent parser stamps, sender), never a host.
+        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"),
+         _agent_scope(siem, sensor, scope.get("runtime"))),
     ]
     return out
 

@@ -81,7 +81,7 @@ partition-key change.
 
 Optional Contract A fields, all absent on old events: `siem.sender` (`{ip, source}`,
 copied by WS-2 from ws1 `meta.shipper_ip` / `meta.source`), `siem.key_scope`
-(`{host, sensor, runtime, boot}`; `runtime` is the agent runtime of an MCP session, S12), `actor.process.uid`, `actor.process.parent_process`
+(`{host, sensor, runtime, boot}`; `runtime` is the agent id an MCP record reports, S12: a self-reported name, so ws4 scopes the agent key by `[runtime, siem.sender ip or source]`), `actor.process.uid`, `actor.process.parent_process`
 (`uid`/`pid`/`name`), `actor.session.uid` and `connection_info.uid`. Values are
 canonicalised by `services/shared/causal_keys.py`. Tolerant readers; no topic or
 partition-key change.
