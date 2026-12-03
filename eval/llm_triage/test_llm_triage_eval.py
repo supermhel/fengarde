@@ -12,6 +12,8 @@ Proves the HARNESS, not the model:
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -306,6 +308,43 @@ class CommittedResults(unittest.TestCase):
             out = Path(d) / "r.json"
             self.assertEqual(run_eval.main(["--out", str(out), "--ollama-blocked", "test"]), 0)
             self.assertEqual(json.loads(out.read_text())["runs"][0]["label"], "stub")
+
+    def test_result_records_git_head_dirty_flag_and_argv(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "r.json"
+            args = ["--out", str(out), "--ollama-blocked", "test"]
+            self.assertEqual(run_eval.main(args), 0)
+            prov = json.loads(out.read_text())["provenance"]
+        self.assertEqual(prov["argv"], ["eval/llm_triage/run_eval.py", *args])
+        head = subprocess.run(["git", "-C", str(run_eval.ROOT), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(prov["git_head"], head or None)
+        self.assertIn(prov["git_dirty"], (True, False) if head else (None,))
+
+    def test_git_state_dirty_flag_and_no_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / "repo"
+            repo.mkdir()
+            g = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                                           "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+            g("init", "-q")
+            (repo / "f.txt").write_text("a\n")
+            g("add", "f.txt")
+            g("commit", "-q", "-m", "init")
+            clean = run_eval.git_state(repo)
+            self.assertRegex(clean["git_head"], r"^[0-9a-f]{40}$")
+            self.assertIs(clean["git_dirty"], False)
+            (repo / "new.txt").write_text("untracked\n")
+            self.assertIs(run_eval.git_state(repo)["git_dirty"], False, "untracked files do not count")
+            (repo / "f.txt").write_text("b\n")
+            self.assertIs(run_eval.git_state(repo)["git_dirty"], True)
+            plain = Path(d) / "plain"
+            plain.mkdir()
+            os.environ["GIT_CEILING_DIRECTORIES"] = d
+            try:
+                self.assertEqual(run_eval.git_state(plain), {"git_head": None, "git_dirty": None})
+            finally:
+                os.environ.pop("GIT_CEILING_DIRECTORIES")
 
 
 if __name__ == "__main__":
