@@ -624,6 +624,20 @@ jobs:
 
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
+  # Roadmap S3b item f: on Windows, tools/hardened_env.py creates infra/hardened.env through the Win32
+  # API with an access list that grants only the current user. The Linux gate runs that logic against a
+  # fake API; this job runs the real one (no Docker, stdlib only).
+  env-file-acl-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Owner-only env file, real Win32 path
+        run: python tools/test_hardened_env.py
+
   console:
     runs-on: ubuntu-latest
     defaults:

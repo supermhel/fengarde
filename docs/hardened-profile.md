@@ -115,11 +115,17 @@ in it.
 - **Dashboards cookie password not set.** `opensearch_security.cookie.password` keeps the plugin's
   default, so Dashboards session cookies are signed with a known key. Setting it needs a mounted
   `opensearch_dashboards.yml` (follow-up).
-- **`infra/hardened.env` is owner-only, set at creation only.** POSIX: mode 600. Windows ignores mode
-  bits, so `tools/hardened_env.py` drops the inherited entries with `icacls /inheritance:r`, grants the
-  current user (by SID) full control, reads the list back and keeps the file only if exactly that one
-  entry remains; otherwise it deletes the empty file and exits 1 before any secret is written. It does
-  not re-check later: an administrator, a backup tool or a copy to another folder can still widen access.
+- **`infra/hardened.env` is owner-only from creation, and only then.** `tools/hardened_env.py`
+  creates the file (never an existing one) already restricted: POSIX mode 600; on Windows, where mode
+  bits are ignored, a protected access list with one entry, the current user's SID with full access,
+  set by `CreateFileW` at creation, so the file never inherits the folder's entries. Owner and access
+  list are checked on the open handle before any secret is written, the secrets go through that same
+  handle, and on Windows no other handle can open, rename or delete the file meanwhile (share mode 0).
+  Afterwards the path must still name that file; any failure deletes it and exits 1. Tested with a
+  fake Win32 API on Linux and the real one on Windows (CI job `env-file-acl-windows`). Not covered:
+  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access),
+  and an elevated (administrator) run makes the Administrators group the owner, which is accepted
+  because its members can take ownership of any file anyway.
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.

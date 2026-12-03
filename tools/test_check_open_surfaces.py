@@ -238,54 +238,8 @@ def test_hardened_env() -> None:
         check(set(hardened_env.SECRETS) <= set(env), "env file must carry every secret")
         f = by_surface(cos.evaluate(cos.render("hardened", {}, observability=True, renderer="yaml", env_file=path)))
         check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
-        if os.name == "nt":  # the real icacls: exactly one entry, the current user's, not inherited
-            r = subprocess.run(["icacls", str(path)], capture_output=True, text=True)
-            entries = hardened_env._icacls_entries(r.stdout, path)
-            check(len(entries) == 1 and "(F)" in entries[0] and "(I)" not in entries[0],
-                  f"Windows: the env file must be owner-only, got {len(entries)} entr(y/ies)")
-
-
-def test_env_file_acl() -> None:
-    """S3b item f: on Windows the env file is restricted with icacls (mode bits are ignored there)."""
-    sid = "S-1-5-21-1000-2000-3000-1001"
-
-    class Fake:
-        def __init__(self, listing: str, whoami_rc: int = 0, icacls_rc: int = 0) -> None:
-            self.listing, self.whoami_rc, self.icacls_rc = listing, whoami_rc, icacls_rc
-            self.calls: list[list[str]] = []
-
-        def __call__(self, args: list[str], **_kw: object) -> subprocess.CompletedProcess:
-            self.calls.append(list(args))
-            if args[0] == "whoami":
-                return subprocess.CompletedProcess(args, self.whoami_rc, f'"host-user","{sid}"\n', "")
-            if len(args) == 2:
-                return subprocess.CompletedProcess(args, 0, self.listing, "")
-            return subprocess.CompletedProcess(args, self.icacls_rc, "", "denied" if self.icacls_rc else "")
-
-    path = Path("C:/x/hardened.env")
-    owner = f"{path} HOST\\user:(F)\n\nSuccessfully processed 1 files; Failed processing 0 files\n"
-    fake = Fake(owner)
-    check(hardened_env.restrict(path, windows=True, run=fake) is None, "an owner-only list is accepted")
-    check(len(fake.calls) == 3 and fake.calls[1] == ["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"],
-          f"icacls drops inheritance and grants only the current user's SID: {fake.calls[1:2]}")
-    check(len(fake.calls) == 3 and fake.calls[2] == ["icacls", str(path)], "the access list is read back")
-    for label, bad in (
-        ("a second entry", f"{path} HOST\\user:(F)\n    BUILTIN\\Users:(RX)\n\nok\n"),
-        ("an inherited entry", f"{path} HOST\\user:(I)(F)\n\nok\n"),
-        ("less than full control", f"{path} HOST\\user:(R)\n\nok\n"),
-    ):
-        check(hardened_env.restrict(path, windows=True, run=Fake(bad)) is not None, f"refused: {label}")
-    check(hardened_env.restrict(path, windows=True, run=Fake(owner, whoami_rc=1)) is not None, "no SID: refused")
-    check(hardened_env.restrict(path, windows=True, run=Fake(owner, icacls_rc=5)) is not None, "icacls fails: refused")
-    with tempfile.TemporaryDirectory() as tmp:
-        target = Path(tmp) / "hardened.env"
-        real = hardened_env.restrict
-        hardened_env.restrict = lambda p, *a, **k: "simulated failure"  # type: ignore[assignment]
-        try:
-            rc = hardened_env.main(["--write", str(target)])
-        finally:
-            hardened_env.restrict = real  # type: ignore[assignment]
-        check(rc == 1 and not target.exists(), "when the file cannot be restricted, nothing is kept (exit 1)")
+        # Owner-only on both platforms (the Windows access list, the races and the failure paths):
+        # tools/test_hardened_env.py, which also runs on windows-latest in CI.
 
 
 def test_mutations() -> None:
@@ -350,7 +304,7 @@ def test_wiring() -> None:
 if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
-               test_provision_auth, test_hardened_env, test_env_file_acl, test_wiring):
+               test_provision_auth, test_hardened_env, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

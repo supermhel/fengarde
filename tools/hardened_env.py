@@ -2,9 +2,10 @@
 
     python tools/hardened_env.py --write infra/hardened.env
 
-Every value comes from `secrets` (the OS random source). The file is created owner-only (mode 600
-on POSIX; on Windows an access list with only the current user, set with icacls and read back) and
-never overwritten: delete it yourself to start over, and remember that a fresh file does not
+Every value comes from `secrets` (the OS random source). The file is owner-only from the moment
+it exists (POSIX: created with mode 600; Windows: created with a protected access list that grants
+only the current user), checked on the open handle before anything is written, written through
+that same handle, and never overwritten: delete it yourself to start over, and remember that a fresh file does not
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
 (docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
 except the path.
@@ -18,12 +19,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import secrets
 import string
-import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 ALPHABET = string.ascii_letters + string.digits + "-_"
 
@@ -69,43 +70,205 @@ def render() -> str:
     return "\n".join(lines)
 
 
-Run = Callable[..., "subprocess.CompletedProcess[str]"]
+class Win32(Protocol):
+    def current_sid(self) -> str: ...
+    def create_new(self, path: Path, sddl: str) -> tuple[int, int]: ...
+    def sddl_of(self, handle: int | None, path: Path | None = None) -> str: ...
 
 
-def _icacls_entries(listing: str, path: Path) -> list[str]:
-    """The access entries of `icacls <path>`: the first line starts with the path, the entries
-    follow indented, and a blank line ends them (the summary line after it is localised)."""
-    entries = []
-    for i, line in enumerate(listing.splitlines()):
-        if not line.strip():
-            break
-        if i == 0:
-            line = line[len(str(path)):] if line.startswith(str(path)) else line.split(" ", 1)[-1]
-        entries.append(line.strip())
-    return [e for e in entries if e]
+class WinApi:
+    """The few Win32 calls an owner-only file needs (ctypes, Windows only).
+
+    The file is created with CreateFileW(CREATE_NEW) and a protected DACL that grants only the
+    current user, so it is never readable by anyone else, not even for a moment, and an existing
+    file (pre-planted or not) is refused. The share mode is 0, so no other handle can be opened on
+    it, and it cannot be renamed or deleted, while it is being written. The DACL is read back from
+    the same handle. No subprocess, so no console code page to decode."""
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self.ct, self.wt = ctypes, wintypes
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        self.adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+        self.k32.CreateFileW.restype = wintypes.HANDLE
+        self.k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        self.k32.GetCurrentProcess.restype = wintypes.HANDLE
+        self.k32.LocalFree.argtypes = [ctypes.c_void_p]
+        self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        self.adv.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+        self.adv.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+        self.adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+        self.adv.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                             ctypes.POINTER(ctypes.c_void_p)]
+        self.adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+            ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p]
+
+    def _fail(self, what: str) -> OSError:
+        err = self.ct.get_last_error()  # type: ignore[attr-defined]
+        return OSError(err, f"{what} failed (Windows error {err})")
+
+    def current_sid(self) -> str:
+        ct, wt = self.ct, self.wt
+        token = wt.HANDLE()
+        if not self.adv.OpenProcessToken(self.k32.GetCurrentProcess(), 0x0008, ct.byref(token)):  # TOKEN_QUERY
+            raise self._fail("OpenProcessToken")
+        try:
+            size = wt.DWORD()
+            self.adv.GetTokenInformation(token, 1, None, 0, ct.byref(size))  # TokenUser: ask for the size
+            buf = ct.create_string_buffer(size.value)
+            if not self.adv.GetTokenInformation(token, 1, buf, size, ct.byref(size)):
+                raise self._fail("GetTokenInformation")
+            psid = ct.c_void_p.from_buffer(buf).value  # TOKEN_USER starts with the SID pointer
+            text = wt.LPWSTR()
+            if not self.adv.ConvertSidToStringSidW(psid, ct.byref(text)):
+                raise self._fail("ConvertSidToStringSidW")
+            sid = str(text.value)
+            self.k32.LocalFree(text)
+            return sid
+        finally:
+            self.k32.CloseHandle(token)
+
+    def create_new(self, path: Path, sddl: str) -> tuple[int, int]:
+        """A new file with exactly this security descriptor; returns (C runtime fd, Win32 handle)."""
+        import msvcrt
+
+        ct = self.ct
+        psd = ct.c_void_p()
+        if not self.adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ct.byref(psd), None):
+            raise self._fail("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+
+        class SecurityAttributes(ct.Structure):  # type: ignore[name-defined]
+            _fields_ = [("nLength", self.wt.DWORD), ("lpSecurityDescriptor", ct.c_void_p),
+                        ("bInheritHandle", self.wt.BOOL)]
+
+        sa = SecurityAttributes(ct.sizeof(SecurityAttributes), psd, False)
+        try:
+            # GENERIC_WRITE | READ_CONTROL, share mode 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL
+            h = self.k32.CreateFileW(str(path), 0x40000000 | 0x00020000, 0, ct.byref(sa), 1, 0x80, None)
+        finally:
+            self.k32.LocalFree(psd)
+        if h is None or h == self.wt.HANDLE(-1).value:
+            err = ct.get_last_error()  # type: ignore[attr-defined]
+            if err in (80, 183):  # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+                raise FileExistsError(str(path))
+            raise OSError(err, f"CreateFileW failed (Windows error {err})")
+        return msvcrt.open_osfhandle(h, os.O_WRONLY), h  # type: ignore[attr-defined]
+
+    def sddl_of(self, handle: int | None, path: Path | None = None) -> str:
+        """Owner and DACL of the open file, read from its handle (or, for tests, of `path`)."""
+        ct, wt = self.ct, self.wt
+        psd = ct.c_void_p()
+        info = 0x1 | 0x4  # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        if path is not None:
+            fn = self.adv.GetNamedSecurityInfoW
+            fn.argtypes = [wt.LPCWSTR, ct.c_int, wt.DWORD, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+                           ct.POINTER(ct.c_void_p)]
+            rc = fn(str(path), 1, info, None, None, None, None, ct.byref(psd))
+        else:
+            rc = self.adv.GetSecurityInfo(handle, 1, info, None, None, None, None, ct.byref(psd))  # SE_FILE_OBJECT
+        if rc != 0:  # both return the Windows error code itself
+            raise OSError(rc, f"reading the security descriptor failed (Windows error {rc})")
+        try:
+            text = wt.LPWSTR()
+            if not self.adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(psd, 1, info, ct.byref(text), None):
+                raise self._fail("ConvertSecurityDescriptorToStringSecurityDescriptorW")
+            out = str(text.value)
+            self.k32.LocalFree(text)
+            return out
+        finally:
+            self.k32.LocalFree(psd)
 
 
-def restrict(path: Path, windows: bool | None = None, run: Run = subprocess.run) -> str | None:
-    """Make `path` readable and writable by its owner only. Returns None, or what went wrong.
+def owner_only_sddl(sid: str) -> str:
+    """Owner: the current user; DACL: protected (P, nothing inherited), one entry, full access."""
+    return f"O:{sid}D:P(A;;FA;;;{sid})"
 
-    POSIX: mode 600. Windows ignores mode bits, so (roadmap S3b item f): drop the inherited entries
-    and grant the current user, by SID, full control and nothing else, then read the list back and
-    accept it only if exactly that one entry remains. No secret is on any command line."""
-    if not (os.name == "nt" if windows is None else windows):
-        os.chmod(path, 0o600)
-        return None
-    who = run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True)
-    sid = who.stdout.strip().rsplit(",", 1)[-1].strip('"') if who.returncode == 0 else ""
-    if not sid.startswith("S-1-"):
-        return "could not read the current user's SID (whoami /user)"
-    r = run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"], capture_output=True, text=True)
-    if r.returncode != 0:
-        return f"icacls could not restrict it ({(r.stderr or r.stdout).strip()[:200]})"
-    r = run(["icacls", str(path)], capture_output=True, text=True)
-    entries = _icacls_entries(r.stdout, path) if r.returncode == 0 else []
-    if len(entries) != 1 or "(I)" in entries[0] or "(F)" not in entries[0]:
-        return f"its access list is not owner-only after icacls: {len(entries)} entr(y/ies)"
+
+def sddl_problem(sddl: str, sid: str) -> str | None:
+    """None if `sddl` is owner-only for `sid`, else what is wrong. The owner may also be BA (the
+    Administrators group owns what an elevated process creates; its members can take ownership of
+    any file anyway)."""
+    owner = re.search(r"O:([^:]*?)(?=[GDS]:|$)", sddl)
+    dacl = re.search(r"D:([A-Z]*)((?:\([^)]*\))*)", sddl)
+    if not owner or owner.group(1) not in (sid, "BA"):
+        return f"owner is {owner.group(1) if owner else 'unknown'}, not the current user"
+    if not dacl or "P" not in dacl.group(1):
+        return "its access list inherits from the folder"
+    aces = re.findall(r"\(([^)]*)\)", dacl.group(2))
+    if aces not in ([f"A;;FA;;;{sid}"], [f"A;;0x1f01ff;;;{sid}"]):
+        return f"its access list has {len(aces)} entr(y/ies), not just the current user's full access"
     return None
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def write_owner_only(path: Path, text: str, windows: bool | None = None, api: Win32 | None = None) -> str | None:
+    """Create `path` (refusing an existing one) readable and writable by the current user only from
+    the moment it exists, then write `text` through the same handle. Returns None, or what went
+    wrong; on any failure nothing secret is left behind at `path`. Raises FileExistsError.
+
+    POSIX: O_CREAT|O_EXCL with mode 600 (fchmod in case of an odd umask), then owner and mode are
+    checked on the open descriptor before anything is written. Windows: see WinApi. Both: after
+    writing, `path` must still name the file that was written (same device and inode), so a file
+    swapped in by someone with write access to the folder is caught."""
+    nt = os.name == "nt" if windows is None else windows
+    handle = None
+    if nt:
+        api = api or WinApi()
+        sid = api.current_sid()
+        fd, handle = api.create_new(path, owner_only_sddl(sid))
+    else:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if nt:
+            assert api is not None and handle is not None
+            problem = sddl_problem(api.sddl_of(handle), sid)
+        else:
+            os.fchmod(fd, 0o600)  # type: ignore[attr-defined, unused-ignore]
+            st = os.fstat(fd)
+            uid = os.getuid()  # type: ignore[attr-defined, unused-ignore]
+            problem = (None if st.st_mode & 0o077 == 0 and st.st_uid == uid
+                       else f"mode {oct(st.st_mode & 0o777)} or owner {st.st_uid} is not owner-only")
+        if problem is None:
+            _write_all(fd, text.encode("utf-8"))
+            os.fsync(fd)
+            mine, there = os.fstat(fd), os.stat(path, follow_symlinks=False)
+            if (mine.st_dev, mine.st_ino) != (there.st_dev, there.st_ino):
+                os.ftruncate(fd, 0)  # the secrets were written to a file no longer at `path`: wipe them
+                os.close(fd)
+                return f"{path} was replaced by another file while it was written; that file was left alone"
+            os.close(fd)
+            return None
+    except BaseException:
+        _discard(fd, path)
+        raise
+    _discard(fd, path)
+    return problem
+
+
+def _discard(fd: int, path: Path) -> None:
+    """Close `fd` and remove `path` only if it is still the file `fd` refers to."""
+    try:
+        mine = os.fstat(fd)
+        try:
+            there = os.stat(path, follow_symlinks=False)
+        except OSError:
+            there = None
+        os.ftruncate(fd, 0)
+    finally:
+        os.close(fd)
+    if there is not None and (mine.st_dev, mine.st_ino) == (there.st_dev, there.st_ino):
+        path.unlink()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -114,21 +277,18 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     path: Path = args.write
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        problem = write_owner_only(path, render())
     except FileExistsError:
         print(f"hardened_env: {path} exists; not overwriting it (delete it first to regenerate)", file=sys.stderr)
         return 1
-    os.close(fd)
-    # Restrict the empty file first, so the secrets are never in a file others can read.
-    problem = restrict(path)
+    except Exception as exc:  # noqa: BLE001 - any failure: nothing kept, exit 1, never a traceback
+        problem = f"{type(exc).__name__}: {exc}"
     if problem:
-        path.unlink()
         print(f"hardened_env: {path} not written: {problem}. Nothing kept.", file=sys.stderr)
         return 1
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(render())
     # Only the path: nothing derived from the generated values (or the table that holds them) is printed.
-    print(f"hardened_env: wrote {path} (owner-only: {'icacls' if os.name == 'nt' else 'mode 600'}); "
+    print(f"hardened_env: wrote {path} (owner-only from creation: "
+          f"{'protected DACL, current user only' if os.name == 'nt' else 'mode 600'}); "
           "the variable names are in the file's comments")
     return 0
 
