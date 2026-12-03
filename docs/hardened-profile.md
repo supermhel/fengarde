@@ -157,12 +157,13 @@ in it.
   so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
   once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
+- **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.
 
-## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
+## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs on 2026-12-02 and one on 2026-12-03, each starting on a fresh set of volumes. None is part
+of CI.
 
 ### First run
 
@@ -215,6 +216,31 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
+
+### S3b items a and b, 2026-12-03 (branch head 755ef8a8)
+
+- **Fresh volumes** (new compose project): `up -d` exit 0 after 141 s, image build included. The
+  guard exited 0 ("fresh volumes; marked them as hardened") and the marker reads `hardened`. Every
+  service was healthy or had exited 0. The guard's read-only mounts did not change volume
+  ownership: `os-data` belongs to `opensearch:opensearch`, and the ws3 data directory to
+  `10001:10001` with `rbac.sqlite` in it.
+- **Restart on the same volumes** (`down`, then `up -d`): the guard exited 0 ("volumes were created
+  by the hardened profile"), twice.
+- **Volumes holding data without a marker.** These were the volumes of the 2026-12-02 re-run, a
+  hardened run made before the guard existed. `up -d` exit 1: `service "hardened-volume-guard"
+  didn't complete successfully: exit 1`. The guard named `os-data/nodes`, `redis-data/dump.rdb`,
+  `redis-data/appendonlydir`, `ws3-indexer-data/audit.jsonl` and more. None of Redis, OpenSearch,
+  WS-3, WS-6 or Grafana started: their containers stayed `created`. A demo set of volumes (`make
+  up`) was listed read-only and holds the same files. The refusal itself was not run on a demo set.
+- **Dashboards cookie key.** The mounted file carries the `${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}`
+  line, and the container has a 48-character value. Login as `admin`: 200, with a
+  `security_authentication` cookie. The account API answered 200 with that cookie and 401 without
+  it. Unsealing that cookie inside the container (`@hapi/iron`, the library Dashboards seals it
+  with) succeeded with the env key and was refused with the plugin's default key (`Bad hmac
+  value`).
+- **Missing variable.** The Dashboards image with the mounted file and no
+  `FENGARDE_DASHBOARDS_COOKIE_PASSWORD` exits 1: `Unknown environment variable referenced in config
+  : FENGARDE_DASHBOARDS_COOKIE_PASSWORD`.
 
 ## Live check (manual, not reproduced in CI)
 

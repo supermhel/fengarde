@@ -1049,6 +1049,8 @@ claims:
     strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
     healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
     first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
-    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
-    CI.
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Run of
+    2026-12-03 on the S3b volume guard and Dashboards cookie key: fresh volumes marked and booted healthy, a restart
+    passed the guard, volumes holding data without a marker were refused before any data service started, and
+    the Dashboards session cookie unsealed with the env key and not with the plugin default. Manual, not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
