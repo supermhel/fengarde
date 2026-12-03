@@ -123,9 +123,7 @@ in it.
   handle, and on Windows no other handle can open, rename or delete the file meanwhile (share mode 0).
   Afterwards the path must still name that file; any failure deletes it and exits 1. Tested with a
   fake Win32 API on Linux and the real one on Windows (CI job `env-file-acl-windows`). Not covered:
-  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access),
-  and an elevated (administrator) run makes the Administrators group the owner, which is accepted
-  because its members can take ownership of any file anyway.
+  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access).
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.

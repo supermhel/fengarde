@@ -153,10 +153,10 @@ class WinApi:
         try:
             # GENERIC_WRITE | READ_CONTROL, share mode 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL
             h = self.k32.CreateFileW(str(path), 0x40000000 | 0x00020000, 0, ct.byref(sa), 1, 0x80, None)
+            err = ct.get_last_error()  # type: ignore[attr-defined]  # before LocalFree can overwrite it
         finally:
             self.k32.LocalFree(psd)
         if h is None or h == self.wt.HANDLE(-1).value:
-            err = ct.get_last_error()  # type: ignore[attr-defined]
             if err in (80, 183):  # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
                 raise FileExistsError(str(path))
             raise OSError(err, f"CreateFileW failed (Windows error {err})")
@@ -210,12 +210,12 @@ def owner_only_sddl(sid: str) -> str:
 
 def sddl_problem(sddl: str, sid: str, alias: str | None = None) -> str | None:
     """None if `sddl` is owner-only for `sid` (written as `sid` or as its SDDL alias), else what is
-    wrong. The owner may also be BA (the Administrators group owns what an elevated process creates;
-    its members can take ownership of any file anyway)."""
+    wrong. The descriptor names the owner explicitly, so an elevated run owns the file too; the
+    Administrators group (BA) as owner is refused like any other owner."""
     names = {sid, alias or sid}
     owner = re.search(r"O:([^:]*?)(?=[GDS]:|$)", sddl)
     dacl = re.search(r"D:([A-Z]*)((?:\([^)]*\))*)", sddl)
-    if not owner or owner.group(1) not in names | {"BA"}:
+    if not owner or owner.group(1) not in names:
         return f"owner is {owner.group(1) if owner else 'unknown'}, not the current user"
     if not dacl or "P" not in dacl.group(1):
         return "its access list inherits from the folder"

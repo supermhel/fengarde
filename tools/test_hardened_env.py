@@ -92,7 +92,7 @@ class WriteSpy:
 
 
 def test_sddl_problem() -> None:
-    ok = [OWNER_ONLY, f"O:{SID}D:PAI(A;;FA;;;{SID})", f"O:BAD:P(A;;FA;;;{SID})", f"O:{SID}D:P(A;;0x1f01ff;;;{SID})",
+    ok = [OWNER_ONLY, f"O:{SID}D:PAI(A;;FA;;;{SID})", f"O:{SID}D:P(A;;0x1f01ff;;;{SID})",
           f"O:{SID}G:S-1-5-21-1D:P(A;;FA;;;{SID})"]
     for s in ok:
         check(he.sddl_problem(s, SID) is None, f"owner-only accepted: {s}")
@@ -103,6 +103,7 @@ def test_sddl_problem() -> None:
         "another user's entry": f"O:{SID}D:P(A;;FA;;;S-1-5-21-9)",
         "read-only": f"O:{SID}D:P(A;;FR;;;{SID})",
         "another owner": f"O:S-1-5-21-9D:P(A;;FA;;;{SID})",
+        "the Administrators group as owner": f"O:BAD:P(A;;FA;;;{SID})",
         "no DACL": f"O:{SID}",
     }
     for label, s in bad.items():
@@ -176,6 +177,33 @@ def test_swapped_file_is_caught() -> None:
         check(he.main(["--write", str(Path(tmp) / "other.env")]) == 0, "a normal run still works")
 
 
+def test_discard_spares_a_swapped_file() -> None:
+    """W8: on a refusal only our own file is removed; a file swapped in at `path` meanwhile stays."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path, moved = Path(tmp) / "hardened.env", Path(tmp) / "moved-away"
+
+        class SwapThenRefuse(FakeWinApi):
+            def sddl_of(self, handle: int | None, path_: Path | None = None) -> str:
+                try:
+                    os.replace(path, moved)
+                except PermissionError:  # Windows: an open file cannot be renamed
+                    self.blocked = True
+                    return super().sddl_of(handle, path_)
+                path.write_text("theirs", encoding="utf-8")
+                return super().sddl_of(handle, path_)
+
+        api = SwapThenRefuse(f"O:S-1-5-21-9D:P(A;;FA;;;{SID})")
+        api.blocked = False
+        problem = he.write_owner_only(path, "SECRET=x\n", windows=True, api=api)
+        check(problem is not None, f"another owner is refused ({problem})")
+        if api.blocked:
+            check(not path.exists(), "Windows: rename blocked, our refused file removed")
+            return
+        check(path.exists() and path.read_text(encoding="utf-8") == "theirs",
+              "the file swapped in at the path is not deleted")
+        check(moved.exists() and moved.stat().st_size == 0, "our refused file, now elsewhere, holds nothing")
+
+
 def test_failures_keep_nothing() -> None:
     """SF2: any error (a decode error, an OS error while writing) exits 1, keeps nothing, no traceback."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -241,7 +269,8 @@ def test_real_windows() -> None:
 
 if __name__ == "__main__":
     for fn in (test_sddl_problem, test_written_through_the_checked_handle, test_refused_access_list_keeps_nothing,
-               test_swapped_file_is_caught, test_failures_keep_nothing, test_real_windows):
+               test_swapped_file_is_caught, test_discard_spares_a_swapped_file, test_failures_keep_nothing,
+               test_real_windows):
         fn()
     if FAILS:
         print("[FAIL] hardened_env:", *FAILS, sep="\n  - ")
