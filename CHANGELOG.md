@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-03, re-review of #262: `make rotate-hardened` on any error)
+
+- `tools/rotate_hardened.py`: Ctrl-C and unexpected errors (an `OSError` from docker, a `ValueError` in a check) after a change now run the undos like a failed check does, instead of escaping with the services on the new values. An error inside one undo is reported for that service and the other undos still run; a second Ctrl-C stops the undos and reports every unchecked service as `STATE UNCERTAIN` (exit 3, `.rotating` kept). The leftover-file message no longer suggests deleting `.rotating` before finding which value logs in. A failed restart after a complete rotation now exits 4, so exit 1 means only "rolled back and checked".
+- `tools/test_rotate_hardened.py`: cases for an `OSError` and Ctrl-C after the PATCH, a `ValueError` in the Grafana check, an error inside the Grafana undo (OpenSearch still undone), a second Ctrl-C, exit 4, and `git check-ignore` for `infra/hardened.env.rotating`. Six mutations caught.
+- `docs/hardened-profile.md`: the rollback paragraph names the uncertain cases, and the undo is documented to converge on the env file's values (a hand-changed OpenSearch password ends on the file's value; a drifted Grafana password is reported as uncertain).
+
 ### Added (2026-12-03, roadmap S3b items d and e: OpenSearch TLS on FENGARDE's own certificates, `make rotate-hardened`)
 
 - Hardened profile: a one-shot `opensearch-certs` job (`infra/opensearch/hardened-certs.sh`, the OpenSearch image's JDK keytool) creates a FENGARDE CA, a node certificate (`CN=opensearch`) and an admin client certificate on first boot, and re-issues the leaves on a later start when they are missing, the CA changed, or they expire within 30 days. OpenSearch HTTP and transport TLS use them (`infra/opensearch/opensearch.hardened.yml`, demo installer off); HTTP is no longer plain. The CA key stays in a volume only the job mounts; clients get only `ca.pem`. Dashboards, provisioning and WS-3 verify the chain and host name (`OPENSEARCH_CA_FILE` in `services/ws3-indexer/storage/opensearch.py`, `cacert` in `infra/provision.sh`).
