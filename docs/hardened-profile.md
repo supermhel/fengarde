@@ -43,7 +43,14 @@ While TOTP is active, a new secret is refused (409) unless you replace your own 
 a current code from it (Account page, "Replace authenticator"), or a full admin resets another
 user's TOTP with `"reset": true` for a lost device. Either way the target's other sessions end,
 and the reset is audited as `mfa_reset`. Wrong enrolment codes are locked out per account (5 in 5
-minutes).
+minutes). If the user store fails while a new secret is requested, WS-3 answers 503 and changes
+nothing, rather than reading the error as "no TOTP". "Full admin" (a session that presented a code)
+applies only while `FENGARDE_REQUIRE_ADMIN_MFA` is on, as in this profile. Without it (the demo
+stack), any admin session, password-only included, can reset another admin's TOTP.
+
+A code for a new secret must come from the step after the one you used to request it. A code is
+accepted once, so verifying in the same 30-second step answers 401 and counts as a wrong code.
+Wait for the next code (seen live, below).
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
 key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
@@ -112,6 +119,13 @@ in it.
   resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
   the second factor, and the other party's sessions end. Enrol right after the install and after
   creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
+- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
+  can copy a full admin's session row under another token. Redis is password-protected and not
+  published; this predates S3b. Binding the token into the signature is a follow-up.
+- **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
+  enable or verify count per account in a separate namespace. Someone holding the password
+  therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
+  million codes per step.
 - **The machine key has no second factor.** `FENGARDE_API_KEY` (in `infra/hardened.env`) passes
   `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
   env file holds a credential that MFA does not cover.
@@ -220,6 +234,29 @@ nginx to WS-3, which logged `FENGARDE_REQUIRE_ADMIN_MFA=true`.
   `mfa_setup_required: false` and 200 on `/api/alerts`, `/api/ops/ws1` and `/api/audit`.
 - Next login without a code: 401. With the next code: 200, `mfa_setup_required: false`.
 - Not covered: the console's enrolment screen in a browser (the flow above is the HTTP API it calls).
+
+### S3b item c review fixes, 2026-12-03 (branch head c11766fc)
+
+New compose project, fresh volumes; `up -d --build` exited 0 after 234 s. Every request went through
+Caddy and nginx to WS-3.
+
+- **Per-session gate**: two password-only sessions; the first one's `enable` ended the second one
+  (401). A session opened between enable and verify was enrolment-only and was ended by `verify`.
+  The verifying session became a full admin (alerts and audit 200). A login without a code then
+  got 401. A login with a code got a full session.
+- **Replace**: `enable` without a code 409, with a wrong code 409, with a current code 200 (other
+  sessions ended; this one enrolment-only until verified). Verify in the same 30 s step 401 (the
+  code's step was used), in the next step 200.
+- **Reset**: an admin `bob` enrolled. Another admin's `enable` for bob without `reset` 409, with
+  `"reset": true` 200. Bob's session ended; his next password login was enrolment-only. The audit
+  trail holds `mfa_reset`.
+- **Console**: the Account page (page text in a browser, English and German) shows "Two-factor
+  authentication is active." with Password, "Current 6-digit code" and "Replace authenticator";
+  no console errors.
+- **Redis**: the bus Redis runs the Lua compare-and-set that `mark_mfa` now uses; a missing key is
+  not created and the TTL is kept.
+- The 503 on a user-store error and the `mark_mfa` race are tested in
+  `services/ws3-indexer/test_admin_mfa_required.py`, not live (this run used the code before them).
 
 ## Live check (manual, not reproduced in CI)
 

@@ -142,6 +142,7 @@ paths:
         "401": { description: wrong/missing password, or this user's MFA re-auth is rate-limited out }
         "409": { description: "S3b: TOTP is active and neither a valid current totp_code (own account) nor reset: true (another user) was sent" }
         "429": { description: "S3b: too many wrong codes for this account" }
+        "503": { description: "S3b: the user store failed while checking whether TOTP is active; nothing changed (fail closed)" }
   /api/v1/auth/mfa/verify:
     post:
       summary: "Activate a previously-provisioned TOTP by presenting a valid code (E3). Also requires the acting user's own current password in the body (re-auth gate), rate-limited like enable."

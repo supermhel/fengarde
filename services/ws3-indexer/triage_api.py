@@ -164,10 +164,16 @@ def mfa_setup_pending(deps, session) -> bool:
 
 
 def _totp_active(deps, username: str) -> bool:
+    """For display only (/auth/me): a store error shows as not active. Gates use _totp_state."""
+    return _totp_state(deps, username) is True
+
+
+def _totp_state(deps, username: str) -> bool | None:
+    """True/False from the user store, None when the store fails (the caller must fail closed)."""
     try:
         return bool(deps.users_db.is_totp_enabled(username))
-    except Exception:  # noqa: BLE001 - reported as not active; callers that gate on it fail closed
-        return False
+    except Exception:  # noqa: BLE001 - reported to the caller as unknown
+        return None
 
 
 _MFA_SETUP_BODY = {"error": "mfa_setup_required",
@@ -900,7 +906,14 @@ def route_mfa_enable(self):
     if target is None:
         return
     reset = False
-    if _totp_active(self.deps, target):
+    state = _totp_state(self.deps, target)
+    if state is None:
+        # Re-review of #258 (SF-A): a store error must not read as "no TOTP", or provisioning below
+        # would switch an active TOTP off and end the account's sessions. Fail closed.
+        self._audit("mfa_enable_refused", actor=session.username, tenant_id=session.tenant_id,
+                    detail={"target": target, "reason": "user_store_error"})
+        return self._send(503, {"error": "user store unavailable; try again"})
+    if state:
         if target == session.username:
             if _mfa_code_locked(self, session, target):
                 return

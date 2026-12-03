@@ -208,6 +208,37 @@ def test_fail_closed_on_store_error() -> None:
         os.environ.pop(ENV, None)
 
 
+def test_enable_fails_closed_on_store_error() -> None:
+    """Re-review of #258 (SF-A): one failed is_totp_enabled at enable must not read as "no TOTP"."""
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        _s, data, cookie = _login(port, "root", "pw-root-1")
+        csrf = data.get("csrf_token")
+        secret = _enrol(port, cookie, csrf, "pw-root-1")
+        _s, _d, other = _login(port, "root", "pw-root-1", mfa.generate_code(secret, at=time.time() + 30))
+        check(_req(port, "GET", "/users", cookie=other)[0] == 200, "setup: a second full admin session")
+        real = users.is_totp_enabled
+        calls = {"n": 0}
+
+        def flaky(name: str) -> bool:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("user store hiccup")
+            return real(name)
+
+        users.is_totp_enabled = flaky  # type: ignore[method-assign]
+        status = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1"}, cookie=cookie, csrf=csrf)[0]
+        users.is_totp_enabled = real  # type: ignore[method-assign]
+        check(calls["n"] >= 1, "setup: the store was asked")
+        check(status == 503, f"enable on a store error: 503 (fail closed), got {status}")
+        check(users.is_totp_enabled("root"), "the active TOTP stays active")
+        check(_req(port, "GET", "/users", cookie=other)[0] == 200, "the account's other sessions are not ended")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
 def _enrol(port, cookie, csrf, password, username=None, at=None):
     """enable + verify; returns the secret."""
     body = {"password": password, **({"username": username} if username else {})}
@@ -367,6 +398,24 @@ class _FakeRedis:
     def execute(self):
         return []
 
+    def eval(self, script, numkeys, key, old_sig, new_sig):
+        """Only mark_mfa's compare-and-set (sessions._MARK_MFA_LUA), run as one step like Redis does."""
+        assert script == sessions_mod._MARK_MFA_LUA and numkeys == 1
+        row = self.h.get(key)
+        if row is None or row.get("sig") != old_sig:
+            return 0
+        row.update({"mfa": "1", "sig": new_sig})
+        return 1
+
+
+class _DeletedMidway(_FakeRedis):
+    """A logout or invalidate_user lands between mark_mfa's read and its write."""
+
+    def hgetall(self, key):
+        data = super().hgetall(key)
+        self.h.pop(key, None)
+        return data
+
 
 def test_redis_store_flag() -> None:
     saved = os.environ.get("FENGARDE_SESSION_SECRET")
@@ -379,6 +428,11 @@ def test_redis_store_flag() -> None:
         c = st.create("alice", "analyst", "acme")
         check(st.resolve(a).mfa is False and st.resolve(b).mfa is True, "redis: create stores the flag")
         check(st.mark_mfa(a) and st.resolve(a).mfa is True, "redis: mark_mfa sets it and re-signs the row")
+        race = object.__new__(sessions_mod.RedisSessionStore)
+        race.ttl_s, race.r = 3600, _DeletedMidway()
+        gone = race.create("root", "admin", "default")
+        check(not race.mark_mfa(gone) and not race.r.h,
+              "redis: a row deleted while mark_mfa runs is not brought back (N1)")
         key = sessions_mod._REDIS_KEY_PREFIX + c
         st.r.h[key]["mfa"] = "1"
         check(st.resolve(c) is None, "redis: a flag written without the key does not resolve")
@@ -402,7 +456,8 @@ def test_redis_store_flag() -> None:
 
 def main() -> None:
     for fn in (test_off_by_default, test_enforced_admin_enrolment_only, test_enforced_leaves_others_alone,
-               test_fail_closed_on_store_error, test_password_session_not_upgraded, test_reprovision_while_active,
+               test_fail_closed_on_store_error, test_enable_fails_closed_on_store_error,
+               test_password_session_not_upgraded, test_reprovision_while_active,
                test_enrolment_code_lockout, test_redis_store_flag):
         fn()
     if FAILS:

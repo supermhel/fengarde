@@ -1066,7 +1066,9 @@ claims:
     authenticates every call, and that ws3 requires TOTP for admins (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement
     itself is tested in services/ws3-indexer/test_admin_mfa_required.py: per session, so a password-only session is
     never upgraded and verify ends the account's other sessions; an active TOTP is re-provisioned only with a
-    current code or an explicit admin reset; wrong enrolment codes lock out). Disclosed as LIMIT by the check itself:
+    current code or an explicit admin reset; a user-store error there answers 503 and changes nothing; mark_mfa is
+    a Redis compare-and-set that never brings back a deleted session; wrong enrolment codes lock out). Disclosed
+    as LIMIT by the check itself:
     OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo certificates, the
     Dashboards cookie password is the plugin default. Whether the stack boots
     with these settings is the separate row hardened-profile-live.
@@ -1093,5 +1095,9 @@ claims:
     ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Run of
     2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an enrolment-only session (403
     mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops route), enable and verify
-    turned the same session into a full one, and the next login needed the code. Manual, not CI.
+    turned the same session into a full one, and the next login needed the code. Run on the review fixes (head
+    c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session never became
+    full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without reset,
+    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. Manual,
+    not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

@@ -52,6 +52,11 @@ from typing import Optional
 DEFAULT_SESSION_TTL_S = 8 * 3600  # 8-hour session, a work-day
 
 _REDIS_KEY_PREFIX = "fengarde:session:"
+# mark_mfa's compare-and-set: KEYS[1] the row, ARGV[1] the signature read, ARGV[2] the new one.
+_MARK_MFA_LUA = (
+    "if redis.call('HGET', KEYS[1], 'sig') ~= ARGV[1] then return 0 end "
+    "redis.call('HSET', KEYS[1], 'mfa', '1', 'sig', ARGV[2]) return 1"
+)
 
 
 # -- FIX 5: server-side HMAC signing of the Redis-held session hash --------
@@ -289,10 +294,10 @@ class RedisSessionStore:
         if not sig or not hmac.compare_digest(str(sig), _sign(data)) or time.time() > float(data["expires_at"]):
             return False
         data["mfa"] = "1"
-        mapping = dict(data)
-        mapping["sig"] = _sign(data)
-        self.r.hset(key, mapping=mapping)  # type: ignore[arg-type]  # see create()
-        return True
+        # Compare-and-set in one Redis step (re-review of #258, N1): write only while the row still
+        # carries the signature read above. A row deleted in between (logout, invalidate_user) is
+        # not brought back, and HSET keeps the key's TTL.
+        return bool(self.r.eval(_MARK_MFA_LUA, 1, key, str(sig), _sign(data)))
 
     def invalidate_user(self, username: str, keep: str = "") -> int:
         """End every session of `username` except the token `keep` (a scan, like count())."""
