@@ -132,7 +132,7 @@ def _make(seed: int, *, n_hosts: int | None = None):
                  {"EventID": 4624, "TargetUserName": victim, "Computer": f"bld{i + 1:02d}",
                   "TargetLogonId": logon_id(f"bld{i + 1:02d}", victim, ts), "IpAddress": rn,
                   "WorkstationName": "rn-" + rn.rsplit(".", 1)[1], "TimeCreated": ts},
-                 ts, rn, shipper=rn)
+                 ts, f"10.60.5.{11 + i}", shipper=f"10.60.5.{11 + i}")  # logged and shipped by bldNN itself
 
     book.eve_alert("rev_shell_open", EDGE, START_MS + 30 * _MIN, f_rev, s_rev, d_rev,
                    signature="ET MALWARE Reverse Shell Initial Connection (bash -i)", sid=2300101, category=cat,

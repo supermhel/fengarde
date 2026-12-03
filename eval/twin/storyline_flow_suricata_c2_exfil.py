@@ -146,7 +146,7 @@ def _make(seed: int, *, n_names: int | None = None):
                  {"EventID": 4624, "TargetUserName": victim, "Computer": f"fs{i + 1:02d}",
                   "TargetLogonId": logon_id(f"fs{i + 1:02d}", victim, ts), "IpAddress": ws,
                   "WorkstationName": "ws-" + ws.rsplit(".", 1)[1], "TimeCreated": ts},
-                 ts, ws, shipper=ws)
+                 ts, f"10.30.9.{11 + i}", shipper=f"10.30.9.{11 + i}")  # logged and shipped by fsNN itself
 
     rdp_src, rdp_dst = (ws, 51234), (fs, 3389)
     book.eve_alert("rdp_lateral_alert", IDS, START_MS + 50 * _MIN, f_rdp, rdp_src, rdp_dst,

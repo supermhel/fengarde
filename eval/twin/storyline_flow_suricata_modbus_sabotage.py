@@ -140,7 +140,7 @@ def _make(seed: int, *, n_hosts: int | None = None):
                  {"EventID": 4624, "TargetUserName": victim, "Computer": f"hmi{i + 1:02d}",
                   "TargetLogonId": logon_id(f"hmi{i + 1:02d}", victim, ts), "IpAddress": ew,
                   "WorkstationName": "ew-" + ew.rsplit(".", 1)[1], "TimeCreated": ts},
-                 ts, ew, shipper=ew)
+                 ts, f"10.50.4.{11 + i}", shipper=f"10.50.4.{11 + i}")  # logged and shipped by hmiNN itself
 
     t_recon = START_MS + 20 * _MIN
     for i in range(5):                                             # one read every 20 s (context: no shipped rule)

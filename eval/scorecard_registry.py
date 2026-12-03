@@ -103,6 +103,7 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_controls_hold": "causal/controls/",
     # B4: keyed coverage, overall and split (eval/twin/keyed_coverage.py).
     "causal_coverage_all_storylines": "causal/coverage/value",
+    "causal_linkable_coverage_all_storylines": "causal/coverage/linkable_value",
     "causal_coverage_by_source": "causal/coverage/source/",
     "causal_coverage_by_family": "causal/coverage/family/",
     "causal_unkeyed_reasons": "causal/coverage/unkeyed/",
@@ -480,8 +481,9 @@ CONTROLS: dict[str, ControlRef] = {
         "regresses their ratchet atoms, and a split that does not add up to the pooled coverage is rejected"),
     "scope_negatives": ControlRef(
         "eval/twin/test_causal_gate_wiring.py",
-        "(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
-        "scope never upgrades to observed without FENGARDE_WS1_DIRECT AND a sender, nor behind a shared proxy ip"),
+        "(e) NEGATIVE: with FENGARDE_WS1_DIRECT=1, no authenticated sender",
+        "scope never upgrades to observed without an authenticated per-sender identity (ADR-012 S2), whatever "
+        "FENGARDE_WS1_DIRECT says, and never on a shared gateway ip"),
     "order_controls": ControlRef(
         "eval/twin/test_link_order_controls.py",
         "(e) MUTANT ws8 ignoring time: the mirror verdict goes red (process_tree directions survive the mirror)",
@@ -639,6 +641,8 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return f"{s['collapsed']}/{s['of']}"
     if field == "coverage":
         return pooled["coverage_all_storylines"]["value"]
+    if field == "linkable_coverage":
+        return pooled["keyed_coverage"]["total"]["linkable_value"]
     if field in ("cov_source", "cov_family"):
         kc = pooled["keyed_coverage"]["by_" + field.split("_")[1]]
         return {k: f"{v['keyed']}/{v['alerts']} (linkable {v.get('keyed_linkable', v['keyed'])})"
@@ -1142,7 +1146,7 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         key="causal_coverage_all_storylines",
-        label="causal coverage, attack alerts carrying a key (all storylines)",
+        label="causal coverage, attack alerts carrying any key, linkable or not (all storylines)",
         direction="info",
         source="scenario_matrix",
         scope="global",
@@ -1151,6 +1155,20 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "Keyed attack alerts over ALL attack alerts of ALL storylines, no_keys storylines (syslog, ASA, DNS, "
             "CloudTrail, OPC UA, ...) included at 0: the honesty number a high link score cannot hide."),
+    ),
+    MetricSpec(
+        key="causal_linkable_coverage_all_storylines",
+        label="causal linkable coverage, attack alerts carrying a key ws8 can link (proc / flow / agent; all storylines)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "linkable_coverage"),
+        control_key="keyed_coverage_split",
+        blind_spot=(
+            "The coverage the causal-link claims rest on: an alert counts only if it carries a proc, flow or agent "
+            "key. The 'any key' row above also counts logon keys (Windows 4624 / 4672 / 4648), which are keyed but "
+            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Same "
+            "denominator: every attack alert of every storyline, no_keys storylines included at 0."),
     ),
     MetricSpec(
         key="causal_coverage_by_source",
@@ -1296,7 +1314,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "verdict", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Same causal_links.gate, seed 7 and thresholds as the asserted row. scope_trust is verified on the keys and the emitted links (see the trust row), not read off the env.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Same causal_links.gate, seed 7 and thresholds as the asserted row. scope_trust is verified on the keys and the emitted links (see the trust row), not read off the env.'),
     ),
     MetricSpec(
         key="causal_observed_gradable",
@@ -1307,7 +1325,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "gradable", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Same truth links as the asserted pass; the sender in the hash must not cost a link.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Same truth links as the asserted pass; the sender in the hash must not cost a link.'),
     ),
     MetricSpec(
         key="causal_observed_by_basis",
@@ -1318,7 +1336,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "by_basis", observed=True),
         control_key="causal_gate",
         blind_spot=(
-            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. ADR-012 s.3 allows 'causal' per basis only with >= 15 gradable links in that basis."),
+            "OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. ADR-012 s.3 allows 'causal' per basis only with >= 15 gradable links in that basis."),
     ),
     MetricSpec(
         key="causal_observed_precision",
@@ -1329,7 +1347,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "precision", observed=True),
         control_key="causal_precision",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_recall",
@@ -1340,7 +1358,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "recall", observed=True),
         control_key="causal_recall",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_direction_accuracy",
@@ -1351,7 +1369,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "direction_accuracy", observed=True),
         control_key="causal_direction",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Direction accuracy pools ALL matched links: the 40 process_tree links carry a key-carried direction (parent -> child), the 21 network_flow links only the time order of the chain ws8 builds over a flow group, so the per-basis order-control row shows which part an order control can test.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_precision",
@@ -1362,7 +1380,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "shuffle_precision", observed=True),
         control_key="key_shuffle",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. Must fall to <= 0.25 x baseline; the seed sweep is informational only.'),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. Must fall to <= 0.25 x baseline; the seed sweep is informational only.'),
     ),
     MetricSpec(
         key="causal_observed_key_shuffle_recall",
@@ -1373,7 +1391,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "shuffle_recall", observed=True),
         control_key="key_shuffle",
         blind_spot=(
-            'OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. '),
+            'OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. '),
     ),
     MetricSpec(
         key="causal_observed_trust",
@@ -1395,7 +1413,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "forge", observed=True),
         control_key="key_forge",
         blind_spot=(
-            "OBSERVED scope (ADR-012 W3c): ws4 run with FENGARDE_WS1_DIRECT=1 on records that carry siem.sender.ip, so the sender is in the key hash. In this harness that means the pipeline was CONFIGURED with ws1 directly reachable, on synthetic builder-authored telemetry with one stable shipper ip per host; it does not show that any real deployment is. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair (shared-hash level), PLUS an event-level forgery through the real ws4 key builder with a same-sender replay as the positive control: zero links to genuine events. A ws4 that labels keys observed but leaves the sender out of the hash is caught by the event-level run (mutation-tested). A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
+            "OBSERVED scope (ADR-012 W3c, S2 rule): the harness injects a per-sender token marker (siem.sender.auth) for every twin shipper, so that identity is in the key hash; a peer ip never is. No ws1 listener is involved: the marker is injected by the harness, one identity per host, on synthetic builder-authored telemetry; it does not show that any real deployment issues tokens. A second sender replays a genuine event's scope and value (ws4's own key extraction supplies the raw material) and the delimiter-collision pair (shared-hash level), PLUS an event-level forgery through the real ws4 key builder with a same-sender replay as the positive control: zero links to genuine events. A ws4 that labels keys observed but leaves the sender out of the hash is caught by the event-level run (mutation-tested). A forger who reaches ws1 through the SAME shipper ip as the genuine host is not covered (see the proxy negative)."),
     ),
     MetricSpec(
         key="causal_observed_negatives",
@@ -1406,7 +1424,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "negatives", observed=True),
         control_key="scope_negatives",
         blind_spot=(
-            'Flag unset, flag set but no siem.sender, and a one-shipper-ip proxy with the flag unset must NEVER read observed. The proxy with the flag set WRONGLY (operator error) is recorded in the artifact, NOT graded: ws4 then labels keys observed although one proxy ip vouches for no host, and a forger behind the same proxy ip joins genuine events.'),
+            'All with the retired FENGARDE_WS1_DIRECT=1 SET (ADR-012 S2): no authenticated sender, no siem.sender, and one shared gateway ip with the shared token must NEVER read observed (a forger behind that gateway joins genuine events, at asserted only); the same gateway with one per-sender token per host must read observed, and a forger with its own token must join no genuine event.'),
     ),    MetricSpec(
         key="causal_order_controls",
         label="causal order controls mirror / swap / shift_1h (pooled, direction k/n and conflict links)",
@@ -1754,10 +1772,10 @@ LIMITS: tuple[LimitSpec, ...] = (
         "the storyline builder mints the Sysmon GUIDs and flow ids AND derives the truth links from "
         "them, and no real Sysmon, Zeek or Suricata capture exists in the repository. They show the "
         "linker follows keys; they do not show real logs carry usable keys. At the default configuration "
-        "(FENGARDE_WS1_DIRECT unset) sender scope is asserted by the record, which ADR-012 s.3 caps at "
-        "'key-linked'. The OBSERVED rows rerun the same data with the pipeline CONFIGURED ws1-direct and one "
-        "stable shipper ip per host: that is a configuration of the harness, not evidence that any real "
-        "deployment is directly reachable, and key_forge is run only there.",
+        "(no per-sender ingest token) sender scope is asserted by the record, which ADR-012 s.3 caps at "
+        "'key-linked'. The OBSERVED rows rerun the same data with a per-sender token marker injected by the "
+        "harness for every shipper (ADR-012 S2, no ws1 listener involved): a configuration of the harness, not "
+        "evidence that any real deployment issues tokens, and key_forge is run only there.",
         static=True),
 )
 

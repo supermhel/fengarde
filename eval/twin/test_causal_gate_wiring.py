@@ -249,8 +249,7 @@ def test_observed(section: dict) -> None:
         """The F1 mutant: ws4 keeps labelling keys ``observed`` but leaves the sender out of the hash."""
         e = copy.deepcopy(event)
         (e.get("siem") or {}).pop("sender", None)
-        with report._ws1_direct(True):
-            keys = orig(e)
+        keys = orig(e)
         for k in keys:
             if k.get("scope_trust") == "asserted":
                 k["scope_trust"] = "observed"
@@ -288,16 +287,14 @@ def test_observed(section: dict) -> None:
     _check("(e) the real ws4 is restored after the mutation (no leak into later checks)",
            report._WS4_MOD.build_causal_keys is orig)
 
-    # F4: the specs the proxy demo replays carry the trust ws4 gives them under the CURRENT flag
+    # F4 (S2): forge specs carry the trust ws4 gives the CURRENT sender identity
     parsed = [e for e in result.events if e.parsed]
-    with report._ws1_direct(False):
-        unset_specs = report._forge_specs(report._build_chain_alerts(parsed))
     with report._ws1_direct(True):
-        set_specs = report._forge_specs(report._build_chain_alerts(parsed))
-    _check("(e) forge specs are labelled asserted with the flag unset and observed with it set (never observed while "
-           "the flag is unset)",
+        unset_specs = report._forge_specs(report._build_chain_alerts(report._with_sender_auth(parsed, False)))
+    set_specs = report._forge_specs(report._build_chain_alerts(report._with_sender_auth(parsed, True)))
+    _check("(e) S2: forge specs are asserted without an authenticated sender (even with FENGARDE_WS1_DIRECT=1) and "
+           "observed with a per-sender token identity",
            unset_specs and "observed" not in {sp["trust"] for v in unset_specs.values() for sp in v}
-           and "asserted" in {sp["trust"] for v in unset_specs.values() for sp in v}
            and "observed" in {sp["trust"] for v in set_specs.values() for sp in v})
 
     # F3: declared agent keys / agent_session links never decide scope_verified
@@ -321,14 +318,11 @@ def test_observed(section: dict) -> None:
            report.causal_links_pooled(with_agent, scope="observed")["trust"]["scope_verified"] is False)
 
     nc = obs["negative_controls"]
-    _check("(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
+    _check("(e) NEGATIVE: with FENGARDE_WS1_DIRECT=1, no authenticated sender, no siem.sender or one shared gateway ip "
+           "nothing reads observed",
            nc["ok"] and set(nc["scenarios"]) == set(op["graded_storylines"])
-           and all(v["flag_unset"]["ok"] and v["no_sender"]["ok"] and v["proxy_flag_unset"]["ok"]
+           and all(v["no_auth"]["ok"] and v["no_sender"]["ok"] and v["gateway_shared_ip"]["ok"]
                    for v in nc["scenarios"].values()), str(nc["ok"]))
-    sample = nc["scenarios"][KEYED]
-    _check("(e) ... the flag-unset and proxy runs still LINK (at asserted trust), the no-sender Sysmon run too",
-           sample["flag_unset"]["n_links"] > 0 and sample["proxy_flag_unset"]["n_links"] > 0
-           and sample["no_sender"]["n_links"] > 0 and set(sample["no_sender"]["links"]) == {"asserted"})
     flow = nc["scenarios"]["flow_zeek_ot_pivot"]
     # Its only keys left are the host-scoped logon keys of its Windows 4624 alerts (one per alert, asserted, never
     # linked); a flow key surviving without a sender would make n_keys exceed that count.
@@ -339,11 +333,9 @@ def test_observed(section: dict) -> None:
            "keys), it is not upgraded",
            flow["no_sender"]["n_keys"] == n_logon and set(flow["no_sender"]["keys"]) <= {"asserted"}
            and flow["no_sender"]["n_links"] == 0, f"{flow['no_sender']['keys']} vs {n_logon} logon")
-    fp, fs = sample["proxy_flag_set"], sample["proxy_flag_unset"]
-    _check("(e) LIMIT, recorded not graded: behind a proxy with the flag set WRONGLY, a forger on the same proxy ip "
-           "joins genuine events at observed; with the flag unset the same replay is labelled asserted",
-           fp["forge_via_proxy"]["forged_vs_genuine_links"] > 0 and set(fp["forge_via_proxy"]["trust"]) == {"observed"}
-           and set(fs["forge_via_proxy"]["trust"]) <= {"asserted"} and fp["ok"] is None)
+    _check("(e) S2: behind one gateway with a per-sender token per host every key and link is observed and a forger "
+           "with its own token joins NO genuine event, on every keyed storyline",
+           all(v["gateway_authenticated"]["ok"] for v in nc["scenarios"].values()))
 
     # the lane self-check blocks a mislabelled or failing observed section
     import scenario_matrix as sm  # noqa: PLC0415

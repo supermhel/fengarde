@@ -34,8 +34,8 @@ def logon_id(*parts: object) -> str:
 
     Real 4624 records carry the new session in ``TargetLogonId`` and 4672 / 4648 the acting session in
     ``SubjectLogonId``; the twin authors them so its Windows records are keyed exactly as real ones are
-    (ADR-012 ``logon`` key, scope = ``Computer``). Same parts -> same id, so a 4672 can name the session of
-    the 4624 that opened it."""
+    (ADR-012 ``logon`` key, scope = ``Computer``). Same parts -> same id, so a 4672 could name the session of
+    the 4624 that opened it; no twin storyline does so today (every twin logon id is distinct)."""
     import hashlib  # noqa: PLC0415 - stdlib, kept local to the one helper that needs it
     h = hashlib.sha256("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:8]
     return "0x" + (h if h.strip("0") else "1")

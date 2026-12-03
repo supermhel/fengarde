@@ -143,7 +143,7 @@ def _make(seed: int, *, n_ports: int | None = None):
                  {"EventID": 4624, "TargetUserName": victim, "Computer": f"eng{i + 1:02d}",
                   "TargetLogonId": logon_id(f"eng{i + 1:02d}", victim, ts), "IpAddress": jump,
                   "WorkstationName": "jump-" + jump.rsplit(".", 1)[1], "TimeCreated": ts},
-                 ts, jump, shipper=jump)
+                 ts, f"10.20.8.{11 + i}", shipper=f"10.20.8.{11 + i}")  # logged and shipped by engNN itself
 
     b_src, b_dst = (jump, 51300), ("192.0.2.54", 53)
     parent_b = "cdn-telemetry.example"
