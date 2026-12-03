@@ -30,6 +30,7 @@ import json
 import math
 import os
 import platform
+import subprocess
 import sys
 import time
 import urllib.request
@@ -170,6 +171,23 @@ def hardware() -> dict:
             "gpu": "not probed (assume none unless the operator says otherwise)"}
 
 
+def git_state(root: Path = ROOT) -> dict:
+    """HEAD and a dirty flag for the checkout that ran the eval; both None outside a git checkout.
+
+    Dirty means a tracked file differs from HEAD (staged or not). Untracked files are ignored, so
+    an earlier result file or scratch output does not mark the code as changed.
+    """
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                              timeout=30, check=True).stdout
+    try:
+        head = git("rev-parse", "HEAD").strip()
+        dirty = bool(git("status", "--porcelain", "--untracked-files=no").strip())
+    except (OSError, subprocess.SubprocessError):
+        return {"git_head": None, "git_dirty": None}
+    return {"git_head": head, "git_dirty": dirty}
+
+
 def _ollama_json(url: str, path: str, timeout: float = 5.0):
     with urllib.request.urlopen(url.rstrip("/") + path, timeout=timeout) as r:  # noqa: S310 (operator-given local URL)
         return json.loads(r.read().decode())
@@ -222,9 +240,9 @@ def run_backend(label: str, *, ollama_url: str | None, model: str | None, direct
     return out
 
 
-def build_result(runs: list[dict], cases_doc: dict, blocked: str | None) -> dict:
+def build_result(runs: list[dict], cases_doc: dict, blocked: str | None, provenance: dict | None = None) -> dict:
     return {"schema_version": 1, "date": datetime.date.today().isoformat(),
-            "hardware": hardware(), "labelled_set_sha256": cases_sha(),
+            "provenance": provenance, "hardware": hardware(), "labelled_set_sha256": cases_sha(),
             "labelled_set_counts": cases_doc["counts"], "ollama_blocked": blocked, "runs": runs}
 
 
@@ -238,7 +256,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ollama-blocked", default=None,
                     help="record this text as the reason the real-model run did not happen (e.g. a probe done by hand)")
     ap.add_argument("--out", default=None, help="result JSON path (default results/<date>.json)")
-    a = ap.parse_args(argv)
+    args = list(sys.argv[1:] if argv is None else argv)
+    a = ap.parse_args(args)
+    # taken before any case runs: the code state that produced the numbers, and the exact command
+    provenance = {**git_state(), "argv": ["eval/llm_triage/run_eval.py", *args]}
 
     doc = load_cases()
     runs = [run_backend("stub", ollama_url=None, model=None, direct=False, timeout_s=None, cases_doc=doc)]
@@ -262,7 +283,7 @@ def main(argv=None) -> int:
             blocked = f"Ollama at {a.ollama_url} unreachable: {type(exc).__name__}: {exc}"
     else:
         blocked = a.ollama_blocked or "no --ollama-url given; Ollama was not probed by this run"
-    result = build_result(runs, doc, blocked)
+    result = build_result(runs, doc, blocked, provenance)
     out = Path(a.out) if a.out else RESULTS / f"{result['date']}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
