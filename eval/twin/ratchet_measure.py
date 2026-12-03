@@ -108,6 +108,25 @@ def _causal_atoms(root: str, pooled: dict, scenarios: dict) -> dict[str, Any]:
     return out
 
 
+def _coverage_atoms(kc: dict) -> dict[str, Any]:
+    """B4: keyed coverage per source and per rule family, and the unkeyed reasons (asserted pass only: the split is
+    identical at observed scope, which the wiring test asserts)."""
+    if not kc:
+        return {}
+    out: dict[str, Any] = {"causal/coverage/value": (kc.get("total") or {}).get("value")}
+    if "linkable_value" in (kc.get("total") or {}):  # owner decision 2026-12-02: keyed_linkable beside keyed
+        out["causal/coverage/linkable_value"] = kc["total"]["linkable_value"]
+    for group in ("source", "family"):
+        for name, v in sorted((kc.get(f"by_{group}") or {}).items()):
+            out[f"causal/coverage/{group}/{name}/keyed"] = v.get("keyed")
+            if "keyed_linkable" in v:
+                out[f"causal/coverage/{group}/{name}/keyed_linkable"] = v["keyed_linkable"]
+            out[f"causal/coverage/{group}/{name}/alerts"] = v.get("alerts")
+    for reason, n in sorted((kc.get("unkeyed") or {}).items()):
+        out[f"causal/coverage/unkeyed/{reason}"] = n
+    return out
+
+
 def atoms_from_causal_links(section: dict) -> dict[str, Any]:
     """ADR-012 W3b/W3c: the pooled key-evidence gate (``scenario_matrix.latest.json["causal_links"]``) at scope
     trust ``asserted`` (``causal/...``) and, when the section carries it, ``observed`` (``causal/observed/...``).
@@ -116,6 +135,7 @@ def atoms_from_causal_links(section: dict) -> dict[str, Any]:
     True only for ``pass``, so ``insufficient_n`` and ``fail`` both read as False and a drop from a pass is a
     ranked regression). Directions live in ``ratchet.DIRECTION_RULES`` (``causal/...``)."""
     out = _causal_atoms("causal", section.get("pooled") or {}, section.get("scenarios") or {})
+    out.update(_coverage_atoms((section.get("pooled") or {}).get("keyed_coverage") or {}))
     obs = section.get("observed")
     if obs:
         out.update(_causal_atoms("causal/observed", obs.get("pooled") or {}, obs.get("scenarios") or {}))
