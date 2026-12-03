@@ -11,7 +11,7 @@ built, not from a fresh `git clone`; a fresh-clone run of the project page's com
 | Step | Result | Claim row |
 |---|---|---|
 | 0 `make preflight` (`sh infra/preflight.sh`) | PASS ("PRE-FLIGHT PASSED") | |
-| 1 `make demo`: time from `compose up` to the first alert | **78.4 s and 84.9 s** on fresh volumes with built images; **one run of about 10 min** (dependency stall, cause not found) | try-make-demo |
+| 1 `make demo`: time from `compose up` to the first alert | **78.4 s and 84.9 s** on fresh volumes with built images; a third run of about 10 min was a fault in the timing script, not the stack (section 1, "Run 1") | try-make-demo |
 | 2 `make chaos` on a fresh cluster | **PASS, exit 0, lost=0, duplicated=0** (40 scenarios, 7 services SIGKILLed) | cap-chaos |
 | 3 `check.mjs` / `mfa.mjs` on the live console | **93/93** and **7/7** after fixing one wrong check (it was the test, not the product) | cap-console |
 | 4 Prometheus (observability profile) behind the Operations health panel | **PASS**: `prom.mjs` 3/3, 7 of 7 targets up, live per-target event rates | notdone-prometheus |
@@ -48,7 +48,7 @@ Poller: starts `docker compose -p <project> up -d`, then once a second reads `do
 
 | Run | Project (all volumes new) | `up -d` returned | all 9 ws* healthy | first alert in `alerts-*` |
 |---|---|---|---|---|
-| 1, 13:47:29Z | `fengarde-l1` | did not return within 600 s | n/a | after ws3 started at 13:57:30Z, i.e. **about 10 min** |
+| 1, 13:47:29Z | `fengarde-l1` | did not return within 600 s | n/a | after ws3 started at 13:57:30Z (invalid: the timer blocked Compose, see below) |
 | 2, 13:59:44Z | `fengarde-l1a` | 70.4 s | 74.6 s | **78.4 s** |
 | 3, 14:02:22Z | `fengarde-l1b` | 78.5 s | 84.8 s | **84.9 s** |
 
@@ -56,13 +56,20 @@ Runs 2 and 3: the critical path is OpenSearch. Redis is healthy at ~14-30 s and 
 OpenSearch logs `started` at ~61 s and turns healthy at 66-76 s; ws3-indexer and `provision` wait for that; the alert
 is indexed 0-4 s after ws3 is healthy.
 
-Run 1 is unexplained. OpenSearch logged `started` at 13:48:35Z and the `dashboards` container (which waits for the
-same `opensearch: service_healthy` condition) started at about 13:49, but `ws3-indexer` and `provision`, waiting on
-that same condition, were only started by Compose at 13:57:30Z. Docker's event buffer no longer held the health
-events, so the cause (Compose, Docker Desktop or the host) is not established.
+Run 1 is a measurement fault, not a FENGARDE or Compose stall (cause found in a follow-up the same day).
+OpenSearch logged `started` at 13:48:35Z and the `dashboards` container (which waits for the same
+`opensearch: service_healthy` condition) started at about 13:49, but `ws3-indexer` and `provision` were only started
+by Compose at 13:57:30.63Z. The first version of the timing script started `docker compose up -d` with its output on
+a pipe (`subprocess.Popen(..., stdout=PIPE)`) and read that pipe only after Compose exited. Once Compose's progress
+lines filled the pipe buffer, Compose blocked on the write and stopped starting containers. The script hit its
+600 s limit and exited at 13:57:30Z (its log file's timestamp), which closed the pipe, and Compose started
+`ws3-indexer` and `provision` 0.6 s later. Runs 2 and 3 used a fixed script that reads Compose's output
+continuously, and neither stalled; neither did the fresh-clone run (`docs/fresh-clone-2026-12-02.md`, ws3 started
+the second OpenSearch turned healthy). Evidence: the script's code and these timestamps. Not reproduced on purpose.
+A user typing `make demo` in a terminal cannot hit this, because the terminal reads Compose's output.
 
 What this says about the README line "a real brute-force alert appears in the console within about a minute": two runs
-took 1 min 18 s and 1 min 25 s from `up` with images already built, and one run took about 10 minutes. The Makefile
+took 1 min 18 s and 1 min 25 s from `up` with images already built (run 1 does not count, see above). The Makefile
 banner's narrower statement (alert within ~30-60 s **of every service being healthy**) held in runs 2 and 3 (0-4 s).
 The alert was read from OpenSearch, which the console's Alarms view reads through `/api/alerts`; the console itself
 was not timed.
@@ -195,7 +202,7 @@ baseline). Privacy scan of the fixture: only documentation-range (203.0.113.0/24
 
 ## Not done or not proven here
 
-* The cause of run 1's 8-minute dependency stall.
+* A deliberate reproduction of run 1's pipe block (the cause is read from the script and the timestamps).
 * A cold build without a layer cache.
 * B8 on a Linux Docker host or with a sender on another machine.
 * CPU and memory in the health panel (no `process_*` metrics are exported).
