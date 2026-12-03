@@ -37,7 +37,7 @@ if str(TWIN) not in sys.path:
     sys.path.insert(0, str(TWIN))
 
 from scenario import ChainStepSpec, NegativeTwin, ScenarioDef  # noqa: E402
-from scenario_kit import epoch_ms, meta  # noqa: E402
+from scenario_kit import epoch_ms, logon_id, meta  # noqa: E402
 
 #: Tue 2025-07-01 10:30:00 UTC -- INSIDE 08:00-18:00 Mon-Fri on purpose.
 START_MS = epoch_ms(2025, 7, 1, 10, 30)
@@ -102,7 +102,8 @@ def _build(seed: int, *, n_reads: int | None = None):
 
     t = START_MS
     add("elevated_in_hours", "windows_eventlog",
-        {"EventID": 4672, "SubjectUserName": insider, "Computer": wks, "IpAddress": wks_ip,
+        {"EventID": 4672, "SubjectUserName": insider, "Computer": wks, "SubjectLogonId": logon_id(wks, insider, t),
+         "IpAddress": wks_ip,
          "TimeCreated": t}, t, wks_ip)
     notes["elevated_in_hours"] = f"{insider} privileged logon on {wks} at 10:30 on a Tuesday"
 

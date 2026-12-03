@@ -723,6 +723,7 @@ $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_
 echo
 echo "== twin: ADR-012 keyed coverage by source / rule family with the reason per unkeyed alert (B4; a ws4 that drops process keys moves it and regresses the ratchet) =="; LAST_HEADER="== twin: ADR-012 keyed coverage split =="
 $PY eval/twin/test_keyed_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY eval/twin/test_key_shuffle_rng_shift.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="; LAST_HEADER="== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="
 $PY eval/twin/test_causal_gate_wiring.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
