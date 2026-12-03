@@ -115,17 +115,27 @@ from `docker compose config`, so new services are covered), and when `--no-resta
 while the OpenSearch admin password rotates (OpenSearch's healthcheck reads that password from the
 container environment, which only the restart renews).
 
-A failure before the env file is replaced is undone. The undo of each change is registered before
-its request is sent, because a change can be applied even when its answer is lost or its login
-check fails. Each undo first logs in with the old value, sends the old value again only if that
-fails, and then checks that the old value logs in. When every undo is checked, the tool removes
-`infra/hardened.env.rotating` and says "rolled back" (exit 1). When an undo cannot be checked (the
-service stopped answering, say), it does not claim a rollback: it prints `STATE UNCERTAIN` with the
-service to check and keeps `infra/hardened.env.rotating`, the only copy of the new values (exit 3).
-Find out which value that service accepts, make the env file hold it, then delete the `.rotating`
-file. These cases are tested with a fake stack, not live.
+A failure before the env file is replaced is undone, or reported as uncertain; never silently
+left. The undo of each change is registered before its request is sent, because a change can be
+applied even when its answer is lost or its login check fails. A failed check, Ctrl-C and an
+unexpected error (docker missing, a malformed answer) all run the undos, and an error inside one
+undo does not skip the others. Each undo first logs in with the old value, sends the old value
+again only if that fails, and then checks that the old value logs in. When every undo is checked,
+the tool removes `infra/hardened.env.rotating` and says "rolled back" (exit 1). When an undo cannot
+be checked (the service stopped answering, an undo raised an error, or a second Ctrl-C stopped
+the undos), it does not claim a rollback: it prints `STATE UNCERTAIN` with the services to check
+and keeps `infra/hardened.env.rotating`, possibly the only copy of a live value (exit 3). Find out
+which value each named service accepts, make the env file hold it, then delete the `.rotating`
+file; a later run refuses to start while that file exists and says the same. Only a process that
+is killed outright (no chance to undo) leaves the state unchecked without that message. These
+cases are tested with a fake stack, not live.
 
-If the final `docker compose up -d` fails, the services and the env file already agree on the new
+The undo converges on the env file, not on whatever the service held before: OpenSearch users
+are set back to the env file's values, so a password that had drifted from the file (changed by
+hand before the run) ends on the file's value after a rollback. Grafana's undo has to log in, so
+a Grafana password that had drifted is reported as uncertain instead.
+
+If the final `docker compose up -d` fails (exit 4), the services and the env file already agree on the new
 values, but compose creates every container before it starts any, so services may be left
 stopped: the tool says so and prints the command to run once the error is fixed (seen live,
 below). By default it also rotates
@@ -296,7 +306,8 @@ A new compose project on fresh volumes, with the tool at commit 8f1297e6:
   2 above. In project `infra`, or without Grafana, it reports nothing.
 - `down` (no `-v`) left no container.
 
-The rollback paths (R1-R3 and STATE UNCERTAIN) are tested with the fake stack only.
+The rollback paths (R1-R3, Ctrl-C and unexpected errors, an error inside an undo, STATE UNCERTAIN) are
+tested with the fake stack only.
 
 Not covered: the env file's mode on Windows (it showed 644; S3b item f), certificate renewal
 against a real clock (the 30-day window was tested by forcing it on throwaway volumes), and a

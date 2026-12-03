@@ -32,10 +32,14 @@ that it cannot tell:
   3. OpenSearch, then Grafana, are changed through their APIs and each new password is checked by
      logging in with it. Each change's undo is registered before its request is sent, so a failed
      check or a lost answer is undone too: the undo logs in with the old value, sends the old value
-     again only if that login fails, and then checks that the old value logs in. When every undo is
-     checked, the .rotating file is removed and the tool says "rolled back" (exit 1). When an undo
-     cannot be checked, the tool keeps the .rotating file and prints STATE UNCERTAIN, naming the
-     service to check (exit 3);
+     again only if that login fails, and then checks that the old value logs in. Any failure here
+     runs the undos, a failed check as much as Ctrl-C or an unexpected error, and an error inside
+     one undo does not skip the others. When every undo is checked, the .rotating file is removed
+     and the tool says "rolled back" (exit 1). When an undo cannot be checked (or a second Ctrl-C
+     stops them), the tool keeps the .rotating file and prints STATE UNCERTAIN, naming the services
+     to check (exit 3). The undo sets OpenSearch users to the env file's values, so a password that
+     had drifted from the file before the run (changed by hand) ends on the file's value; Grafana's
+     undo needs the old value to log in, so drift there is reported as uncertain;
   4. the .rotating file replaces the env file;
   5. `docker compose ... up -d <the services that were running>` recreates the containers whose
      environment changed and starts nothing new (skip with --no-restart; services then keep the
@@ -45,12 +49,12 @@ Dashboards get 401 for the minute the restart takes; events wait on the bus (at-
 
 No value is printed, and none is put on a command line: credentials reach curl inside the
 OpenSearch container through its standard input, and Grafana through an HTTP request from this
-process. If the tool is interrupted during step 3, the services may hold either value: check
-which logs in before you move <env-file>.rotating over the env file or delete it. Exit codes:
-0 rotated; 1 a step failed and was rolled back and checked, or the restart failed after a complete
-rotation (the message says which); 2 nothing done (bad arguments, stack not running, a container
-name clash, a leftover .rotating file); 3 a step failed and the rollback could not be checked
-(state uncertain, .rotating kept).
+process. If the process is killed during step 3 (no chance to undo), the services may hold either
+value: find which logs in before you move <env-file>.rotating over the env file or delete it.
+Exit codes: 0 rotated; 1 a step failed and was rolled back and checked; 2 nothing done (bad
+arguments, stack not running, a container name clash, a leftover .rotating file); 3 a step failed
+and the rollback could not be checked (state uncertain, .rotating kept); 4 rotated (services and
+env file agree) but the restart failed.
 """
 from __future__ import annotations
 
@@ -298,9 +302,11 @@ class Rotation:
 
     def execute(self, only: list[str] | None, dry_run: bool, restart: bool) -> int:
         if self.staged.exists():
-            self.out(f"rotate_hardened: {self.staged} exists from an interrupted rotation. It holds the values "
-                     "that may already be active: compare it with the env file, then move it over the env file "
-                     "or delete it. Nothing done.")
+            self.out(f"rotate_hardened: {self.staged} exists from an interrupted rotation. It holds new values "
+                     "that OpenSearch or Grafana may already use, and it may be their only copy: do not delete it "
+                     "yet. For each service the last run named (or every one it rotates), find out which value "
+                     f"logs in, the one in {self.env_file} or the one in the .rotating file, and make the env "
+                     "file hold the value that logs in. Only then delete the .rotating file. Nothing done.")
             return 2
         text = self.env_file.read_text(encoding="utf-8")
         env = read_env(text)
@@ -349,14 +355,22 @@ class Rotation:
                 undo.append(("Grafana admin", lambda: self._grafana_restore(base, env[GRAFANA], new[GRAFANA])))
                 self._grafana_set(base, env[GRAFANA], new[GRAFANA])
                 self.out("Grafana: admin password changed and checked")
-        except StepFailed as exc:
-            self.out(f"rotate_hardened: {exc}")
+        except BaseException as exc:  # noqa: BLE001 - Ctrl-C or any error: undo before anything escapes
+            self.out(f"rotate_hardened: {exc}" if isinstance(exc, StepFailed)
+                     else f"rotate_hardened: interrupted ({type(exc).__name__}{f': {exc}' if str(exc) else ''}); "
+                          "undoing what was changed")
             unsure = []
-            for name, step in reversed(undo):
+            steps = list(reversed(undo))
+            for i, (name, step) in enumerate(steps):
                 try:
                     step()
                 except StepFailed as again:
                     unsure.append(f"{name} ({again})")
+                except Exception as again:  # noqa: BLE001 - one failed undo must not skip the others
+                    unsure.append(f"{name} ({type(again).__name__}: {again})")
+                except BaseException:  # noqa: BLE001 - a second Ctrl-C: stop undoing, claim nothing
+                    unsure += [f"{n} (interrupted before its undo was checked)" for n, _ in steps[i:]]
+                    break
             if unsure:
                 self.out(f"rotate_hardened: STATE UNCERTAIN: could not check that these are back on their old "
                          f"values: {'; '.join(unsure)}. {self.env_file} holds the old values and {self.staged} "
@@ -384,7 +398,7 @@ class Rotation:
             self.out("rotate_hardened: the values are rotated (services and env file agree), but "
                      "`docker compose up -d` failed and services may be stopped. Fix the error above, then run: "
                      + " ".join(self.compose + ["--env-file", str(self.env_file)] + cmd))
-            return 1
+            return 4
         self.out("containers recreated with the new values")
         return 0
 

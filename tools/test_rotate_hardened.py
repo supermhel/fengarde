@@ -82,6 +82,9 @@ class FakeStack:
         self.lost_patch = 0     # R2: the PATCH is applied, its answer is lost (docker exec fails)
         self.gf_check_500 = 0   # R3: the Grafana PUT is applied, the check GET answers 500
         self.gf_gone_after_put = False  # Grafana unreachable once a PUT went through
+        # Re-review of #262: exceptions (not answers) raised by the transport, one per call.
+        self.raise_after_patch: list[BaseException] = []  # docker exec after the PATCH was applied
+        self.gf_raise_after_put: list[BaseException] = []  # Grafana HTTP calls once a PUT went through
         self.containers = {"siem-bus": "fgtest", "siem-store": "fgtest"}  # name -> compose project
 
     def run(self, args: list[str], stdin: str | None) -> tuple[int, str]:
@@ -110,6 +113,8 @@ class FakeStack:
                 self.patches += 1
                 for op in json.loads(cfg["data"]):
                     self.os[op["path"].split("/")[1]] = op["value"]
+                if self.raise_after_patch:
+                    raise self.raise_after_patch.pop(0)
                 if self.lost_patch:
                     self.lost_patch -= 1
                     return 1, ""
@@ -127,6 +132,8 @@ class FakeStack:
     def http(self, method: str, url: str, user: str, password: str, body: dict | None) -> int:
         if self.gf_gone_after_put and self.gf_puts:
             return 0
+        if self.gf_raise_after_put and self.gf_puts:
+            raise self.gf_raise_after_put.pop(0)
         if user != "admin" or password != self.gf:
             return 401
         if method == "PUT" and url.endswith("/api/user/password"):
@@ -274,6 +281,9 @@ def test_preconditions() -> None:
         rot.staged.write_text("leftover", encoding="utf-8")
         check(rot.execute(None, dry_run=False, restart=True) == 2, "a leftover .rotating file: exit 2")
         check(rot.staged.read_text(encoding="utf-8") == "leftover" and stack.patches == 0, "leftover left alone")
+        check(any("do not delete it yet" in ln and "logs in" in ln for ln in lines) and
+              not any("or delete it" in ln for ln in lines),
+              f"the leftover message never advises deleting the only copy before finding what logs in: {lines}")
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = setup(Path(tmp))
         check(rot.execute(["OPENSEARCH_INDEXER_PASSWORD"], dry_run=False, restart=False) == 0
@@ -289,7 +299,7 @@ def test_preconditions() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = setup(Path(tmp))
         stack.fail_up = True
-        check(rot.execute(None, dry_run=False, restart=True) == 1, "a failed restart exits 1")
+        check(rot.execute(None, dry_run=False, restart=True) == 4, "a failed restart exits 4 (not 1, the rollback)")
         check(any("services may be stopped" in ln and " up -d " in ln for ln in lines),
               f"a failed restart says services may be stopped and gives the command: {lines[-1:]}")
         new = rh.read_env(path.read_text(encoding="utf-8"))
@@ -366,6 +376,51 @@ def test_review_r3_grafana_check() -> None:
     check(any("Grafana admin" in ln for ln in lines if "UNCERTAIN" in ln), "R3: the uncertain service is named")
 
 
+def test_rereview_exceptions() -> None:
+    """Re-review of #262: Ctrl-C or an unexpected error after a change runs the undos too, and an
+    error inside one undo does not skip the others."""
+    for label, exc in (("OSError after the PATCH", OSError("docker gone")),
+                       ("Ctrl-C after the PATCH", KeyboardInterrupt())):
+        def arrange(s: FakeStack, exc: BaseException = exc) -> None:
+            s.raise_after_patch = [exc]
+        env, stack, rot, lines, staged = _undo_case(label, 1, arrange)
+        check(stack.patches == 2, f"{label}: the change is undone, saw {stack.patches} PATCHes")
+        check(any(type(exc).__name__ in ln for ln in lines), f"{label}: the interruption is named: {lines}")
+
+    def arrange_gf(s: FakeStack) -> None:
+        s.gf_raise_after_put = [ValueError("bad JSON")]
+    _undo_case("ValueError in the Grafana check", 1, arrange_gf)
+
+    def arrange_undo_error(s: FakeStack) -> None:  # the check and the Grafana undo both raise
+        s.gf_raise_after_put = [OSError("reset"), OSError("reset")]
+    env, stack, rot, lines, staged = _undo_case("an error inside the Grafana undo", 3, arrange_undo_error,
+                                                old_values_back=False)
+    for k, user in rh.OS_USERS.items():
+        check(stack.os[user] == env[k], f"undo error: the OpenSearch undo still ran for {user}")
+    check(stack.gf == staged.get(rh.GRAFANA), "undo error: the kept .rotating file holds Grafana's live value")
+    check(any("Grafana admin (OSError" in ln for ln in lines if "UNCERTAIN" in ln), f"undo error named: {lines}")
+
+    def arrange_second_ctrl_c(s: FakeStack) -> None:  # Ctrl-C again while undoing: stop, claim nothing
+        s.gf_raise_after_put = [ValueError("bad JSON"), KeyboardInterrupt()]
+    env, stack, rot, lines, staged = _undo_case("a second Ctrl-C during the undos", 3, arrange_second_ctrl_c,
+                                                old_values_back=False)
+    uncertain = " ".join(ln for ln in lines if "UNCERTAIN" in ln)
+    check("Grafana admin" in uncertain and "OpenSearch users" in uncertain,
+          f"second Ctrl-C: both services named as unchecked: {uncertain}")
+
+
+def test_rotating_file_ignored() -> None:
+    """N1: the .rotating file holds live secrets, so git must ignore it."""
+    import shutil
+    import subprocess
+    if not shutil.which("git") or not (ROOT / ".git").exists():
+        print("  (skip: no git checkout)")
+        return
+    r = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "infra/hardened.env.rotating"],
+                       capture_output=True, text=True)
+    check(r.returncode == 0, "infra/hardened.env.rotating must be git-ignored")
+
+
 def test_container_name_clash() -> None:
     """SF3: a fixed container name that `up -d` would recreate, owned by another project, stops the tool."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -394,8 +449,8 @@ def test_admin_script() -> None:
 if __name__ == "__main__":
     for fn in (test_default_rotation, test_dry_run, test_grafana_not_running, test_grafana_failure_rolls_back,
                test_opensearch_failure, test_only_and_refusals, test_preconditions, test_review_r1_login_503,
-               test_review_r2_lost_answer, test_review_r3_grafana_check, test_container_name_clash,
-               test_admin_script):
+               test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions,
+               test_rotating_file_ignored, test_container_name_clash, test_admin_script):
         fn()
     if FAILS:
         print("[FAIL] rotate_hardened:", *FAILS, sep="\n  - ")
