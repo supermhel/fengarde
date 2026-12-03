@@ -46,7 +46,12 @@
     `{source_type, raw: <the record>, meta: {received_at, ingest_id, format,
     trace_id, tenant_id}}` — `raw` is the wire record (the parser's own key
     convention), `meta.format` is `ndjson`/`json-array`. Bearer token
-    (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Body cap → 413,
+    (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Optional per-sender
+    tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
+    per line; one id on several lines = rotation): a request presenting one
+    gets `meta.sender_auth = {method: "token", id: <sender_id>}`, the only
+    input that makes a causal key `observed` (ADR-012 amendment S2). The
+    shared token and the peer address never set it. Body cap → 413,
     per-source rate limit (reuses the syslog tenant/source token buckets) → 429,
     malformed records counted in `skipped` (never abort the batch), bus down →
     spool (202) or 503 without a spool. Idempotent redelivery via the

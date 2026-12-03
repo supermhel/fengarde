@@ -13,9 +13,9 @@ What is real and what is generated (docs/console-demo.md says the same, in prose
   * EVERYTHING AFTER THE INPUT is the production code, run exactly as tools/build_ai_ot_fixtures.py runs it
     (WS-2 -> WS-4 -> WS-5 stub -> WS-8 -> WS-9 -> WS-3, answers fetched from the real WS-3 HTTP handler). The links
     and the hashed keys the panel shows come from WS-8's incident.graph and WS-3's graph route.
-  * Scope trust is the SHIPPED DEFAULT: ``FENGARDE_WS1_DIRECT`` is unset for the run, so every key and link is
-    ``asserted`` and the console must say "key-linked, not causal". This script does not configure an ``observed``
-    run; that is an operator declaration no demo can make honestly.
+  * Scope trust is the SHIPPED DEFAULT: no record carries a per-sender credential (``siem.sender.auth``,
+    ADR-012 S2), so every key and link is ``asserted`` and the console must say "key-linked, not causal". This
+    script does not configure an ``observed`` run; that needs real per-sender credentials no demo can honestly show.
   * Per-alert reports and NIS2 drafts are not built (``alert_reports=False``); the incident report and evidence
     package are. Inventory, users, audit and service health come from the recorded lab scenario, unchanged.
 """
