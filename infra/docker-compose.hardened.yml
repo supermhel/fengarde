@@ -30,26 +30,48 @@ services:
     environment:
       REDIS_PASSWORD: "${REDIS_PASSWORD:?hardened profile: set REDIS_PASSWORD (16+ characters; tools/hardened_env.py)}"
 
+  # S3b d: FENGARDE's own TLS material for OpenSearch, made before OpenSearch starts (keytool from
+  # the OpenSearch image, which has no openssl). First run: a new CA and node + admin certificates;
+  # later runs keep the CA and re-issue the leaf certificates within 30 days of expiry. Each key
+  # lives in the only volume that needs it: the CA key here, the node and admin keys in
+  # opensearch-tls (OpenSearch only), the public ca.pem in opensearch-ca for every client.
+  opensearch-certs:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: siem-opensearch-certs
+    user: "0:0"
+    entrypoint: ["/bin/bash", "/fengarde/hardened-certs.sh"]
+    volumes:
+      - ./opensearch/hardened-certs.sh:/fengarde/hardened-certs.sh:ro
+      - opensearch-tls-ca:/ca
+      - opensearch-tls:/tls
+      - opensearch-ca:/pub
+    restart: "no"
+
   opensearch:
     # Security plugin ON. hardened-entrypoint.sh writes the internal users before first boot:
     # admin, kibanaserver (Dashboards) and fengarde_indexer (WS-3, its own indices only), each with
     # an operator password. The image's demo users with published passwords (readall, logstash,
-    # kibanaro, snapshotrestore, anomalyadmin) are not created. HTTP stays plaintext INSIDE the
-    # compose network and the port is not published; TLS is Caddy's job at the edge. The transport
-    # layer uses the image's demo certificates (single node; see docs/hardened-profile.md).
+    # kibanaro, snapshotrestore, anomalyadmin) are not created. HTTP and transport use TLS with
+    # FENGARDE's own certificates (opensearch.hardened.yml); the demo installer, whose keys are
+    # public, is off. The port is still not published: every client is on the compose network.
     entrypoint: ["/bin/bash", "/fengarde/hardened-entrypoint.sh"]
+    depends_on:
+      opensearch-certs: { condition: service_completed_successfully }
     environment:
       DISABLE_SECURITY_PLUGIN: "false"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_INITIAL_ADMIN_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD (tools/hardened_env.py)}"
       FENGARDE_OS_DASHBOARDS_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD (tools/hardened_env.py)}"
       FENGARDE_OS_INDEXER_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD (tools/hardened_env.py)}"
-      plugins.security.ssl.http.enabled: "false"
     volumes:
       - ./opensearch/hardened-entrypoint.sh:/fengarde/hardened-entrypoint.sh:ro
+      - ./opensearch/opensearch.hardened.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - opensearch-tls:/usr/share/opensearch/config/fengarde-tls:ro
     ports: !reset []
     healthcheck:
-      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell builtin).
-      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf -K - http://localhost:9200/_cluster/health || exit 1"]
+      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell
+      # builtin). HTTPS, verified against FENGARDE's CA.
+      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf --cacert /usr/share/opensearch/config/fengarde-tls/ca.pem -K - https://localhost:9200/_cluster/health || exit 1"]
       # First boot initialises the security index (about 2.5 minutes on a laptop, live run
       # 2026-12-02); the demo's 10 x 10 s budget marked it unhealthy before it finished.
       start_period: 300s
@@ -59,13 +81,23 @@ services:
     # Dashboards' own security plugin ON: login page, operator accounts only. Still loopback.
     environment:
       DISABLE_SECURITY_DASHBOARDS_PLUGIN: "false"
+      # HTTPS to OpenSearch; certificate and host name verified against FENGARDE's CA.
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+      OPENSEARCH_SSL_VERIFICATIONMODE: full
+      OPENSEARCH_SSL_CERTIFICATEAUTHORITIES: /fengarde/opensearch-ca/ca.pem
       OPENSEARCH_USERNAME: kibanaserver
       OPENSEARCH_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD}"
+    volumes:
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   provision:
     environment:
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_CA_FILE: /fengarde/opensearch-ca/ca.pem
       OPENSEARCH_USERNAME: admin
       OPENSEARCH_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD}"
+    volumes:
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   ws1-collectors:
     # The TLS file publishes nothing for ws1; HTTP ingest goes through Caddy (ingest.internal,
@@ -98,8 +130,12 @@ services:
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
       # The console is only served over TLS here, so the session cookie must never travel in clear.
       FENGARDE_COOKIE_SECURE: "true"
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_CA_FILE: /fengarde/opensearch-ca/ca.pem
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
+    volumes:
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   ws4-detection:
     environment: *prod-env
@@ -142,3 +178,10 @@ services:
         if [ $${#GF_SECURITY_ADMIN_PASSWORD} -lt 12 ]; then
         echo "FENGARDE hardened: GF_SECURITY_ADMIN_PASSWORD is shorter than 12 characters" >&2; exit 1; fi;
         exec /run.sh
+
+volumes:
+  # S3b d: OpenSearch TLS material (infra/opensearch/hardened-certs.sh). They survive `down`
+  # (without -v) like the data volumes; deleting them makes a new CA on the next start.
+  opensearch-tls-ca:
+  opensearch-tls:
+  opensearch-ca:

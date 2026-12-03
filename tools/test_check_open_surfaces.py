@@ -12,6 +12,9 @@ as a cross-check when the docker CLI is present, starting no container):
 - operator binds are reported, not hidden (FENGARDE_SYSLOG_BIND, FENGARDE_TLS_BIND);
 - the OpenSearch first-boot script replaces the demo users and never puts a password on a
   command line; provisioning authenticates every curl call;
+- S3b d: OpenSearch HTTP and transport use FENGARDE's own certificates (hardened-certs.sh,
+  opensearch.hardened.yml), every client verifies them against the CA, and the private keys stay
+  in the two services that need them;
 - tools/hardened_env.py creates mode-600 files, never overwrites, and meets OpenSearch's rules.
 
 The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
@@ -99,8 +102,10 @@ def test_hardened() -> None:
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
-    for s in ("console-mfa", "opensearch-transport-certs", "opensearch-http-plaintext"):
-        check(f[s].status == "LIMIT", f"hardened must disclose {s} as LIMIT")
+    check(f["console-mfa"].status == "LIMIT", "hardened must disclose console-mfa as LIMIT")
+    for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
+        check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
+    check("opensearch-http-plaintext" not in f, "the plaintext-HTTP LIMIT is gone (S3b d)")
 
     svcs = cfg["services"]
     check("caddy" in svcs, "caddy must run in hardened without --profile tls")
@@ -120,8 +125,26 @@ def test_hardened() -> None:
     check(os_env.get("DISABLE_SECURITY_PLUGIN") == "false", "OpenSearch security plugin must be on")
     check(os_env.get("OPENSEARCH_INITIAL_ADMIN_PASSWORD") == env["OPENSEARCH_ADMIN_PASSWORD"], "admin password wiring")
     hc = " ".join(svcs["opensearch"]["healthcheck"]["test"])
-    check("curl -sf -K -" in hc and '"$OPENSEARCH_INITIAL_ADMIN_PASSWORD"' in hc and "admin:%s" in hc,
+    check("-K -" in hc and '"$OPENSEARCH_INITIAL_ADMIN_PASSWORD"' in hc and "admin:%s" in hc,
           "OpenSearch healthcheck must authenticate as admin")
+    check("https://localhost:9200" in hc and "--cacert /usr/share/opensearch/config/fengarde-tls/ca.pem" in hc,
+          "OpenSearch healthcheck must use HTTPS verified against FENGARDE's CA")
+    check(os_env.get("DISABLE_INSTALL_DEMO_CONFIG") == "true", "the demo TLS installer must be off")
+    check("plugins.security.ssl.http.enabled" not in os_env, "HTTP TLS is set in opensearch.hardened.yml, not env")
+    certs = svcs.get("opensearch-certs") or {}
+    check(certs.get("user") == "0:0" and certs.get("restart") == "no", "opensearch-certs: one-shot, root")
+    check(svcs["opensearch"]["depends_on"]["opensearch-certs"]["condition"] == "service_completed_successfully",
+          "OpenSearch must wait for its certificates")
+    for name in ("ws3-indexer", "provision"):
+        e = svcs[name]["environment"]
+        check(e.get("OPENSEARCH_URL") == "https://opensearch:9200", f"{name} must reach OpenSearch over https")
+        check(e.get("OPENSEARCH_CA_FILE") == "/fengarde/opensearch-ca/ca.pem", f"{name} must verify with the CA")
+    de = svcs["dashboards"]["environment"]
+    check(de.get("OPENSEARCH_HOSTS") == '["https://opensearch:9200"]' and de.get("OPENSEARCH_SSL_VERIFICATIONMODE")
+          == "full" and de.get("OPENSEARCH_SSL_CERTIFICATEAUTHORITIES") == "/fengarde/opensearch-ca/ca.pem",
+          "Dashboards must use https with full verification against the CA")
+    for name in ("opensearch-tls-ca", "opensearch-tls", "opensearch-ca"):
+        check(name in (cfg.get("volumes") or {}), f"volume {name} must be declared")
     check(" -u " not in hc, "the healthcheck password must not be on curl's command line")
     ws3 = svcs["ws3-indexer"]["environment"]
     check(ws3.get("OPENSEARCH_USERNAME") == "fengarde_indexer", "WS-3 must use its own OpenSearch user, not admin")
@@ -212,6 +235,41 @@ def test_provision_auth() -> None:
     calls = [ln for ln in code if re.search(r"\bcurl\s+-", ln) or re.search(r"\bcurl\s+\$AUTH", ln)]
     check(calls and all("curl $AUTH" in ln for ln in calls), f"every curl call must carry $AUTH: {calls}")
     check(any("user = " in ln for ln in code), "credential must go through a curl config file")
+    check(any("cacert = " in ln for ln in code), "the CA must go through the same curl config file (S3b d)")
+    check(not any(re.search(r"\s-k\b|--insecure", ln) for ln in code), "provisioning must never skip verification")
+
+
+def test_opensearch_tls() -> None:
+    """S3b d: the certificate script and the OpenSearch config agree, and no key password is on a command line."""
+    import yaml
+
+    script = (ROOT / "infra" / "opensearch" / "hardened-certs.sh").read_text(encoding="utf-8")
+    conf = yaml.safe_load(cos.OS_CONF.read_text(encoding="utf-8"))
+    code = [ln for ln in script.splitlines() if not ln.lstrip().startswith("#")]
+    check("umask 077" in script, "certificate script must create files private by default")
+    check(not any(re.search(r"-(store|key)pass\s", ln) for ln in code),
+          "keystore passwords must go through -storepass:file, never on a command line")
+    check(not any("tls.pass" in ln and re.search(r"\b(echo|printf)\b", ln) and "cat" not in ln for ln in code)
+          and not any(re.search(r"\bcat\b.*\.pass", ln) for ln in code), "the script must not print a password")
+    for dn_var, key in (("NODE_DN", "plugins.security.nodes_dn"), ("ADMIN_DN", "plugins.security.authcz.admin_dn")):
+        m = re.search(dn_var + r'="([^"]+)"', script)
+        check(m and conf.get(key) == [m.group(1)], f"{key} must match {dn_var} in hardened-certs.sh")
+    check("san=dns:opensearch" in script and "dns:localhost" in script,
+          "node certificate must name opensearch (clients) and localhost (healthcheck)")
+    check(conf.get("plugins.security.ssl.http.enabled") is True, "HTTP TLS on")
+    for layer in ("http", "transport"):
+        check(conf.get(f"plugins.security.ssl.{layer}.keystore_filepath") == "fengarde-tls/node.p12",
+              f"{layer} keystore must be FENGARDE's node certificate")
+        check(conf.get(f"plugins.security.ssl.{layer}.keystore_password") == "${FENGARDE_OS_TLS_PASSWORD}",
+              f"{layer} keystore password must come from the environment, not the file")
+    entry = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    check("export FENGARDE_OS_TLS_PASSWORD" in entry and "refusing to start OpenSearch" in entry,
+          "the entrypoint must export the keystore password and refuse to start without the TLS files")
+    bash = shutil.which("bash")
+    if bash:
+        r = subprocess.run([bash, "-n", str(ROOT / "infra" / "opensearch" / "hardened-certs.sh")],
+                           capture_output=True, text=True)
+        check(r.returncode == 0, f"hardened-certs.sh syntax: {r.stderr}")
 
 
 def test_hardened_env() -> None:
@@ -263,6 +321,19 @@ def test_mutations() -> None:
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
             "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
+        # S3b d: OpenSearch TLS
+        "OpenSearch HTTP plaintext": (lambda c: env_of(c, "opensearch").__setitem__(
+            "plugins.security.ssl.http.enabled", "false"), "opensearch-http-tls"),
+        "demo TLS installer back": (lambda c: env_of(c, "opensearch").__setitem__(
+            "DISABLE_INSTALL_DEMO_CONFIG", "false"), "opensearch-transport-certs"),
+        "certificate service gone": (lambda c: c["services"].pop("opensearch-certs"), "opensearch-transport-certs"),
+        "WS-3 without the CA": (lambda c: env_of(c, "ws3-indexer").pop("OPENSEARCH_CA_FILE"), "opensearch-http-tls"),
+        "provision over http": (lambda c: env_of(c, "provision").__setitem__(
+            "OPENSEARCH_URL", "http://opensearch:9200"), "opensearch-http-tls"),
+        "Dashboards skips verification": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_SSL_VERIFICATIONMODE", "none"), "opensearch-http-tls"),
+        "node key mounted in WS-3": (lambda c: c["services"]["ws3-indexer"]["volumes"].append(
+            "opensearch-tls:/tmp/tls:ro"), "opensearch-tls-keys"),
     }
     for label, (mutate, surface) in cases.items():
         cfg = copy.deepcopy(base)
@@ -300,10 +371,11 @@ def test_wiring() -> None:
 if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
-               test_provision_auth, test_hardened_env, test_wiring):
+               test_provision_auth, test_opensearch_tls, test_hardened_env, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
         sys.exit(1)
     print("[OK] hardened profile: demo lists 12 OPEN surfaces, hardened 0 OPEN with every change in place; "
-          "missing secrets refuse to render; OpenSearch demo users replaced; provisioning authenticated")
+          "missing secrets refuse to render; OpenSearch demo users replaced; provisioning authenticated; "
+          "OpenSearch TLS with FENGARDE's own CA, verified by every client (16 mutations)")
