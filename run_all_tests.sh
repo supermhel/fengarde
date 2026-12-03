@@ -73,6 +73,9 @@ echo
 echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
 $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S7 ISM coverage: every index WS-3 writes has a retention policy or a reasoned exemption =="; LAST_HEADER="== S7 ISM coverage =="
+$PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== WP-3.1 TLS profile: plaintext publishes removed, caddy 443/local-CA only =="; LAST_HEADER="== WP-3.1 TLS profile =="
 $PY tools/test_tls_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
