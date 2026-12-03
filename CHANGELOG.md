@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On startup, every stored checkpoint is re-checked: canonical body, tenant, signature, order, and root against the stored leaves. A mismatch refuses to start. A crash-torn tail is cut back.
 - The store signs `"store": "local"` and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
 - Not yet:
-  - no production signer (Ed25519 needs a crypto dependency the owner has not approved yet). `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses it unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time;
+  - the production signer is `ed25519_signer.Ed25519Signer` (PyCA `cryptography` 51.0.0 with `cffi` and `pycparser`, hash-pinned in `services/ws10-sealer/requirements.txt` and the gate's CI lock; `sbom.json` regenerated), approved by the owner. It passes RFC 8032 test vector 1, and a Sealer runs on it without the test flag. `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses it unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time;
   - no `main.py`, Dockerfile, compose or helm entry;
   - no bus topic in or out (WP-2b waits for the owner to accept ADR-013's derived points).
 
