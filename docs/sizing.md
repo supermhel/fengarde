@@ -118,10 +118,12 @@ Limits: if you shorten the delete age below 330 days, lower
 `canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
 and only come back with their next update. Until the old index is gone,
 OpenSearch Dashboards can show both copies of a moved record. One bucket per day
-and tenant adds shards; count them on a small cluster. The policy patterns
-(`entities-*.*.*`, `incident-graphs-*.*.*`) have not been verified against a
-running OpenSearch; check with `GET _plugins/_ism/explain/entities-*` after
-provisioning.
+and tenant adds shards; count them on a small cluster. The live OpenSearch CI
+lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
+(`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
+flat indices, and that entity lookups work across buckets. The 365-day delete
+itself is not exercised; on your cluster, check
+`GET _plugins/_ism/explain/entities-*` after provisioning.
 
 ### Migrating the older flat indices
 
