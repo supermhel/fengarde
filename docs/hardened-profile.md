@@ -129,12 +129,15 @@ in it.
   so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
   once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
-  only.
+- **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
+  (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with
+  `tools/hardened_live_check.py` (see "Live check"). It does not cover what the hand runs below
+  also checked: the Dashboards login itself (CI checks only that anonymous access gets 401), the
+  Grafana guard, the RBAC store surviving a ws3 restart, and Docker Desktop on Windows.
 
 ## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs, each on a fresh set of volumes, both by hand, before CI job `hardened-boot` existed.
 
 ### First run
 
@@ -188,7 +191,25 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
 
-## Live check (manual, not reproduced in CI)
+## Live check
+
+`tools/hardened_live_check.py` checks a running hardened stack from outside: every service healthy
+and no demo feeder; compose refuses to render without `FENGARDE_ADMIN_PASSWORD` or
+`FENGARDE_INGEST_TOKEN`; OpenSearch 401 for anonymous and the demo credentials, 200 for the three
+FENGARDE users, WS-3 configured as `fengarde_indexer`; console, OpenSearch, Redis, HTTP ingest and
+syslog TCP not reachable from the host, Dashboards and the inventory API 401 anonymous; the console
+over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wrong password, admin
+login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
+`https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
+indexed in `events-*`. Secrets go to curl on stdin, never on a command line. Exit 0 all passed, 1 a
+check failed, 2 the stack is not up. CI job `hardened-boot` runs it on fresh volumes on every PR;
+`tools/test_hardened_live_check.py` (gate) proves each check can fail.
+
+```sh
+python tools/hardened_live_check.py --env-file infra/hardened.env
+```
+
+The same by hand, a few of the checks:
 
 Only one stack at a time: the hardened profile uses the same container names and ports as the
 demo stack.
