@@ -24,6 +24,16 @@ refuses to start without it unless an explicit loopback-only dev switch
 (``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
 (docs/deployment.md, Caddy section), not this listener's.
 
+Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says
+"some holder of the token", never WHICH sender, and the TCP peer (``shipper_ip``)
+is a routing fact (behind a published Docker port or a NAT every sender shares
+the gateway address). Neither is an identity. An operator who wants senders
+identified registers one token per sender in ``sender_tokens`` (``main.py``
+reads ``FENGARDE_INGEST_SENDER_TOKENS_FILE``: one ``<sender_id> <token>`` per
+line). A request that presents such a token gets
+``meta.sender_auth = {"method": "token", "id": <sender_id>}``; that marker,
+written only here, is the only thing WS-4 accepts for scope trust ``observed``.
+
 Idempotent redelivery: when the client sends an ``X-Fengarde-Idempotency-Key``
 header, ``ingest_id`` is derived (SHA-256 of key + line ordinal + canonical
 record JSON + source_type) so redelivering the SAME batch with the SAME key
@@ -145,6 +155,86 @@ def _is_loopback(ip: str) -> bool:
         return False
 
 
+#: ADR-012 S2: the authentication method this listener stamps into ``meta.sender_auth`` for a per-sender token.
+SENDER_AUTH_TOKEN = "token"
+#: Swap detection (review M1, PR #245): a token is at least 32 printable ASCII characters and a sender id at most 31,
+#: so a line written in the wrong order ("<token> <sender_id>") is refused instead of turning the guessable id into
+#: the bearer token and stamping the real token into every event.
+MIN_SENDER_TOKEN_LEN = 32
+MAX_SENDER_TOKEN_LEN = 512
+MAX_SENDER_ID_LEN = MIN_SENDER_TOKEN_LEN - 1
+_SENDER_TOKEN_RE = re.compile(r"^[\x21-\x7e]{%d,%d}$" % (MIN_SENDER_TOKEN_LEN, MAX_SENDER_TOKEN_LEN))
+_SENDER_ID_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,%d}$" % MAX_SENDER_ID_LEN)
+#: Rotation: a sender id may hold this many tokens at once (old + new during a rollover, plus headroom). Bounds the
+#: constant-time comparison loop.
+MAX_TOKENS_PER_SENDER = 4
+#: Every error below names a line or a position, NEVER a field value: a misordered line would otherwise put a token
+#: into ws1's log (review M1).
+_ID_RULE = f"a sender id must be 1-{MAX_SENDER_ID_LEN} characters of [A-Za-z0-9._:@-]"
+_TOKEN_RULE = (f"a token must be {MIN_SENDER_TOKEN_LEN}-{MAX_SENDER_TOKEN_LEN} printable ASCII characters "
+               "without spaces (e.g. openssl rand -hex 32)")
+
+
+def _check_pair(where: str, sid, tok) -> None:
+    if not isinstance(sid, str) or not _SENDER_ID_RE.match(sid):
+        raise ValueError(f"{where}: {_ID_RULE} (is the line written as '<sender_id> <token>'?)")
+    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.match(tok):
+        raise ValueError(f"{where}: {_TOKEN_RULE}")
+
+
+def parse_sender_tokens(text: str) -> dict:
+    """``FENGARDE_INGEST_SENDER_TOKENS_FILE`` contents -> ``{sender_id: (token, ...)}``.
+
+    One ``<sender_id> <token>`` per line; blank lines and ``#`` comments are ignored. The SAME sender id may appear on
+    several lines: that is token rotation (issue the new token, let the shipper switch, delete the old line, restart
+    ws1); every listed token authenticates as that one sender. Each line is checked here so an error can name its
+    line number; no error ever quotes a field value."""
+    out: dict = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            raise ValueError(f"sender token file line {n}: expected '<sender_id> <token>'")
+        sid, tok = parts
+        _check_pair(f"sender token file line {n}", sid, tok)
+        out.setdefault(sid, []).append(tok)
+    return {sid: tuple(toks) for sid, toks in out.items()}
+
+
+def validate_sender_tokens(sender_tokens, shared_token: Optional[str]) -> dict:
+    """Check a ``{sender_id: token | [token, ...]}`` map; returns ``{sender_id: (token, ...)}`` or raises ValueError.
+    A token registered to two senders (or twice), or equal to the shared token, would identify nobody, so it is
+    refused; so is a sender with no token or more than ``MAX_TOKENS_PER_SENDER``. Errors name the sender's POSITION
+    in the map, never an id or a token."""
+    out: dict = {}
+    seen: set = set()
+    for i, (sid, toks) in enumerate(dict(sender_tokens or {}).items(), 1):
+        where = f"sender #{i}"
+        toks = (toks,) if isinstance(toks, str) else tuple(toks or ())
+        if not toks or len(toks) > MAX_TOKENS_PER_SENDER:
+            raise ValueError(f"{where}: needs 1..{MAX_TOKENS_PER_SENDER} tokens, got {len(toks)}")
+        for j, tok in enumerate(toks, 1):
+            _check_pair(f"{where} token #{j}", sid, tok)
+            if tok in seen:
+                raise ValueError(f"{where} token #{j}: a token is registered twice (it must name exactly one sender)")
+            if shared_token and tok == shared_token:
+                raise ValueError(f"{where} token #{j}: equals the shared FENGARDE_INGEST_TOKEN (it would identify "
+                                 "nobody)")
+            seen.add(tok)
+        out[sid] = toks
+    return out
+
+
+def load_sender_tokens(path: str, shared_token: Optional[str] = None) -> dict:
+    """Read and fully validate ``FENGARDE_INGEST_SENDER_TOKENS_FILE`` (review M2). ``utf-8-sig`` so a file written
+    with a byte-order mark (Windows PowerShell 5.1 ``-Encoding utf8``) parses. Raises OSError / ValueError; the
+    caller logs success only after this returns."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return validate_sender_tokens(parse_sender_tokens(fh.read()), shared_token)
+
+
 def parse_trusted_proxies(spec) -> tuple:
     """Comma-separated CIDRs/IPs -> tuple of ip_network. A bad entry raises ValueError (fail loud at startup)."""
     if not spec:
@@ -203,8 +293,10 @@ class HttpJsonCollector:
                  bus_down_hold_s: float = DEFAULT_BUS_DOWN_HOLD_S,
                  extra_source_types=(),
                  trusted_proxies=(),
+                 sender_tokens=None,
                  logger=None):
-        if not ingest_token and not (dev_loopback and _is_loopback(host)):
+        sender_tokens = validate_sender_tokens(sender_tokens, ingest_token)
+        if not ingest_token and not sender_tokens and not (dev_loopback and _is_loopback(host)):
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
             # same posture as a failed UDP bind).
@@ -216,6 +308,8 @@ class HttpJsonCollector:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus
         self.token = ingest_token or None
+        # ADR-012 S2: {sender_id: (token, ...)}; a request presenting one of these is authenticated AS that sender.
+        self.sender_tokens = sender_tokens
         # Parser plugins register source types ws1 cannot see (separate image); the operator lists them here
         # (INGEST_HTTP_EXTRA_SOURCE_TYPES) so the edge does not 400 a type ws2 would parse.
         self.source_types = REGISTERED_SOURCE_TYPES | frozenset(
@@ -413,13 +507,17 @@ class HttpJsonCollector:
                      idempotency_key: Optional[str], peer_ip: str,
                      source_id: Optional[str] = None,
                      shipper_id: Optional[str] = None,
-                     proxy_ip: Optional[str] = None) -> dict:
+                     proxy_ip: Optional[str] = None,
+                     sender_id: Optional[str] = None) -> dict:
         """Process one validated batch; returns THIS request's counts.
 
         Never raises on a malformed record -- a JSON parse error (collected
         in ``errors``) or a non-dict record is counted in ``skipped`` and the
         batch continues (WP-1.1: "a malformed line is counted and skipped,
         never aborts the batch").
+
+        ``sender_id`` is set ONLY by the auth check when the request presented a per-sender token (ADR-012 S2); it
+        becomes ``meta.sender_auth``. Callers must never derive it from a header, the body or the peer address.
         """
         tenant_id = os.getenv("TENANT_ID", "default")
         # The device label when the sender gave one, else the TCP peer (behind a published Docker port or a relay every
@@ -453,6 +551,7 @@ class HttpJsonCollector:
                     **({"shipper_proxy_ip": proxy_ip} if proxy_ip else {}),
                     **({"source": source_id} if source_id else {}),
                     **({"shipper": shipper_id} if shipper_id else {}),
+                    **({"sender_auth": {"method": SENDER_AUTH_TOKEN, "id": sender_id}} if sender_id else {}),
                 }),
             }
             if (self._spool is not None
@@ -637,9 +736,18 @@ class _IngestHandler(BaseHTTPRequestHandler):
         # --- auth (load-bearing: the negative control in test_http_json_ingest
         # --- proves the 401 surface dies when this check is removed) --------
         token = self._bearer_token()
-        if c.token is not None:
-            if not token or not hmac.compare_digest(token.encode("utf-8", "replace"),
-                                                    c.token.encode("utf-8", "replace")):
+        sender_id: Optional[str] = None
+        if c.token is not None or c.sender_tokens:
+            presented = (token or "").encode("utf-8", "replace")
+            shared_ok = bool(token) and c.token is not None and hmac.compare_digest(
+                presented, c.token.encode("utf-8", "replace"))
+            # ADR-012 S2: compare against EVERY registered sender token (no early exit), so the time taken does not
+            # say which sender a near-miss token belongs to.
+            for sid, toks in c.sender_tokens.items():
+                for tok in toks:
+                    if hmac.compare_digest(presented, tok.encode("utf-8", "replace")) and token:
+                        sender_id = sid
+            if not shared_ok and sender_id is None:
                 c.bump("requests_rejected")
                 self._send_json(401, {"error": "unauthorized"})
                 return
@@ -708,7 +816,8 @@ class _IngestHandler(BaseHTTPRequestHandler):
         counts = c.handle_batch(source_type, format_name, records,
                                 parse_errors, idempotency_key=idem_key,
                                 peer_ip=client_ip, source_id=source_id,
-                                shipper_id=shipper_id, proxy_ip=proxy_ip)
+                                shipper_id=shipper_id, proxy_ip=proxy_ip,
+                                sender_id=sender_id)
         payload = {
             "source_type": source_type,
             "format": format_name,

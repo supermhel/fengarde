@@ -155,12 +155,13 @@ in it.
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (open PR #245, not merged)
+- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (PR #245, ADR-012 amendment S2)
   adds per-sender tokens for "observed" evidence keys, read from
   `FENGARDE_INGEST_SENDER_TOKENS_FILE` (one `<sender_id> <token>` per line; the shared
   `FENGARDE_INGEST_TOKEN` stays required). This profile does not generate or mount that file yet,
-  so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
-  once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
+  so a hardened install has no per-sender tokens (no key is `observed`) until you add them
+  yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
+  mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.
