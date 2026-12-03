@@ -19,9 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged (no check passed). Follow-up from review M2b of PR #245.
 - Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
   and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
-  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction answering 503 while a bound one answers
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
   200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
-  `/health` 503, a dead worker thread reading down); thirteen mutants restoring the old gaps (including `main()`
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
   wiring only some listeners, and a reason that quotes the exception) turn it red.
 
 ### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)

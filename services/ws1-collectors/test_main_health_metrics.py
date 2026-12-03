@@ -349,6 +349,17 @@ class TestRealDaemonHealth(unittest.TestCase):
                                       f"{out[-800:]}")
         self.assertEqual(body.get("error"), "HTTP/JSON ingest daemon is not running")
 
+    def test_http_dev_loopback_construction_failure_is_503(self):
+        # Same as above, requested by FENGARDE_INGEST_DEV_LOOPBACK instead of a token (no token set).
+        import tempfile  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as d:
+            status, body, out = _run_real_daemon("127.0.0.1", extra_env={
+                "FENGARDE_INGEST_DEV_LOOPBACK": "1", "INGEST_HTTP_SPOOL_PATH": d})
+        self.assertIn("HTTP/JSON ingest not started", out)
+        self.assertEqual(status, 503, f"dev-loopback HTTP construction failed -> /health must be 503, got {status} "
+                                      f"{body}: {out[-800:]}")
+        self.assertEqual(body.get("error"), "HTTP/JSON ingest daemon is not running")
+
     def test_http_not_requested_is_not_configured(self):
         # Control for N3: no token and no dev loopback is the deliberate refusal; it stays "not configured" (200).
         status, body, out = _run_real_daemon("127.0.0.1")
