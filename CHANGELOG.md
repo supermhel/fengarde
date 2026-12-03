@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-03, third review of #262: rotation state always reported)
+
+- `tools/rotate_hardened.py` E6: a second Ctrl-C pressed while the failure line printed escaped without undo or report; that line now prints inside the protected undo loop (the unchecked services are reported as `STATE UNCERTAIN`, exit 3), and Ctrl-C is ignored while the final report prints. E7: replacing the env file after every change was checked could fail (a Windows file lock) or be interrupted and escape as a traceback; it now prints `STATE: the services use the NEW values`, keeps `.rotating` (which holds them) and exits 3; interrupted just after the replace it says the containers were not recreated (exit 4); with environment-only keys a failed replace changes nothing (exit 1).
+- `tools/test_rotate_hardened.py`: one test per case (Ctrl-C during the failure line, a denied and an interrupted replace, Ctrl-C right after it, environment-only keys); six mutations caught. `docs/hardened-profile.md` and the claim row now say exactly this.
+
 ### Fixed (2026-12-03, re-review of #262: `make rotate-hardened` on any error)
 
 - `tools/rotate_hardened.py`: Ctrl-C and unexpected errors (an `OSError` from docker, a `ValueError` in a check) after a change now run the undos like a failed check does, instead of escaping with the services on the new values. An error inside one undo is reported for that service and the other undos still run; a second Ctrl-C stops the undos and reports every unchecked service as `STATE UNCERTAIN` (exit 3, `.rotating` kept). The leftover-file message no longer suggests deleting `.rotating` before finding which value logs in. A failed restart after a complete rotation now exits 4, so exit 1 means only "rolled back and checked".
