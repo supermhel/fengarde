@@ -10,14 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (2026-12-03, CI boots the hardened profile, roadmap S3b item g)
 
 - `tools/hardened_live_check.py`: checks a running hardened stack from outside, with no secret on a command line
-  (curl reads credentials on stdin). It checks services healthy and no demo feeder; compose refusing to render without
+  (curl reads credentials on stdin or a mode-600 file, quoted so a `"` or `\` in a password still logs in; a control
+  character is refused). It checks services healthy and no demo feeder; compose refusing to render without
   `FENGARDE_ADMIN_PASSWORD` or `FENGARDE_INGEST_TOKEN`; OpenSearch 401 for anonymous and the demo credentials, 200 for
   the three FENGARDE users, WS-3 as `fengarde_indexer`; host ports closed, Dashboards and inventory 401; the console
   over Caddy TLS (trusted only with Caddy's root, 401 anonymous and for a wrong password, admin login with a Secure,
   HttpOnly, SameSite=Strict cookie); HTTP ingest 401/401/200 and the ingested event indexed in `events-*`. Exit 0, 1
   (a check failed) or 2 (stack not up).
 - CI job `hardened-boot` (ubuntu-latest, every PR): generates the run's secrets with `tools/hardened_env.py`, runs the
-  strict open-surface check, boots the profile on fresh volumes and runs the live check. `tools/test_hardened_live_check.py`
+  strict open-surface check, boots the profile on fresh volumes and runs the live check. Every generated value is
+  masked in the log before the failure step can dump service logs; checkout keeps no credentials. `tools/test_hardened_live_check.py`
   (gate, and the job's first step) drives it against a fake stack: a healthy stack passes, each of 15 regressions fails
   with its check named, a stack that is not up exits 2, and the ingest probe is a record the real `windows_eventlog`
   parser accepts (an EventID that parser does not map is dead-lettered by WS-2 after a 200 from WS-1).
