@@ -792,6 +792,8 @@ jobs:
       COMPOSE_FILE: infra/docker-compose.yml:infra/docker-compose.tls.yml:infra/docker-compose.hardened.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
@@ -803,6 +805,12 @@ jobs:
         run: sudo sysctl -w vm.max_map_count=262144
       - name: Generate the run's secrets (owner-only file, never printed)
         run: python tools/hardened_env.py --write infra/hardened.env
+      - name: Mask every generated value in the log (the failure step dumps service logs)
+        run: |
+          while IFS='=' read -r key value; do
+            case "$key" in ''|'#'*) continue ;; esac
+            [ -n "$value" ] && echo "::add-mask::$value"
+          done < infra/hardened.env
       - name: Open-surface check, strict (as make up-hardened runs it)
         run: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
       - name: Boot the hardened profile on fresh volumes

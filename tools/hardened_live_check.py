@@ -88,7 +88,7 @@ class Check:
         return self.run([*self.compose, "--env-file", str(env_file or self.env_file), *args],
                               input=stdin, capture_output=True, text=True, timeout=180)
 
-    # ---- curl helpers: credentials only on stdin (-K -) or in a mode-600 file
+    # ---- curl helpers: credentials only on stdin (-K -) or in a mode-600 file, quoted by curl_quote
     def os_code(self, path: str, user: str | None, password: str | None, scheme: str) -> str:
         cfg = f'url = "{scheme}://localhost:9200{path}"\nsilent\noutput = "/dev/null"\nwrite-out = "%{{http_code}}"\n'
         if scheme == "https":
@@ -96,7 +96,7 @@ class Check:
             # tested in services/ws3-indexer/test_opensearch_tls.py.
             cfg += "insecure\n"
         if user is not None:
-            cfg += f'user = "{user}:{password}"\n'
+            cfg += f"user = {curl_quote(f'{user}:{password}')}\n"
         r = self.dc("exec", "-T", "opensearch", "curl", "-K", "-", stdin=cfg)
         return r.stdout.strip()[-3:] or "000"
 
@@ -106,7 +106,7 @@ class Check:
         fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             for h in headers or []:
-                fh.write(f'header = "{h}"\n')
+                fh.write(f"header = {curl_quote(h)}\n")
         args = ["curl", "-s", "--max-time", "30", "-o", os.devnull, "-w", "%{http_code}", "-K", str(cfg),
                 "--resolve", f"{host}:443:127.0.0.1", "-X", method]
         if sys.platform == "win32":
@@ -221,12 +221,23 @@ class Check:
 
     def events(self, scheme: str) -> int:
         cfg = (f'url = "{scheme}://localhost:9200/events-*/_count"\nsilent\n'
-               f'user = "admin:{self.env["OPENSEARCH_ADMIN_PASSWORD"]}"\n' + ("insecure\n" if scheme == "https" else ""))
+               f"user = {curl_quote('admin:' + self.env['OPENSEARCH_ADMIN_PASSWORD'])}\n"
+               + ("insecure\n" if scheme == "https" else ""))
         r = self.dc("exec", "-T", "opensearch", "curl", "-K", "-", stdin=cfg)
         try:
             return int(json.loads(r.stdout).get("count", 0))
         except (ValueError, AttributeError):
             return 0
+
+
+def curl_quote(value: str) -> str:
+    """`value` as a curl config string: double-quoted, with backslash and double quote escaped (curl's
+    config syntax), so a password containing either still means itself. A control character is refused:
+    a newline would end the line and start a new curl option."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("a credential in the env file contains a control character, which a curl config line "
+                         "cannot carry; regenerate it with tools/hardened_env.py")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -237,11 +248,15 @@ def main(argv: list[str] | None = None) -> int:
     c = Check(args.env_file, args.project_name)
     if not c.services():
         return 2
-    c.required_secrets()
-    scheme = c.opensearch()
-    c.host_ports()
-    c.console()
-    c.ingest(scheme)
+    try:
+        c.required_secrets()
+        scheme = c.opensearch()
+        c.host_ports()
+        c.console()
+        c.ingest(scheme)
+    except ValueError as exc:
+        print(f"[FAIL] hardened_live_check: {exc}")
+        return 1
     if c.fails:
         print(f"[FAIL] hardened_live_check: {len(c.fails)} check(s) failed")
         return 1

@@ -30,10 +30,20 @@ def check(cond: object, msg: str) -> None:
 
 
 def curl_cfg(text: str) -> dict[str, str]:
+    """Parse a curl config as curl does for these lines: `key = "quoted"` with \\ and \" escapes."""
     cfg = {}
     for line in text.splitlines():
         k, _, v = line.partition(" = ")
-        cfg[k.strip()] = v.strip().strip('"') if v else "1"
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] == '"':
+            out, i, body = [], 0, v[1:-1]
+            while i < len(body):
+                if body[i] == "\\" and i + 1 < len(body):
+                    i += 1
+                out.append(body[i])
+                i += 1
+            v = "".join(out)
+        cfg[k.strip()] = v if v else "1"
     return cfg
 
 
@@ -128,7 +138,7 @@ class FakeStack:
             if host_path.startswith("ingest.internal/v1/ingest"):
                 if "Authorization" not in kcfg:
                     return done(self.ingest_no_token)
-                if self.env["FENGARDE_INGEST_TOKEN"] in kcfg:
+                if curl_cfg(kcfg).get("header") == "Authorization: Bearer " + self.env["FENGARDE_INGEST_TOKEN"]:
                     if self.indexed:
                         self.events += 1
                     return done("200")
@@ -136,10 +146,12 @@ class FakeStack:
         return done(rc=1)
 
 
-def run_case(label: str, arrange=None) -> tuple[int, list[str], FakeStack]:
+def run_case(label: str, arrange=None, edit_env=None) -> tuple[int, list[str], FakeStack]:
     tmp = Path(tempfile.mkdtemp())
     path = tmp / "hardened.env"
     hardened_env.main(["--write", str(path)])
+    if edit_env:
+        path.write_text(edit_env(path.read_text(encoding="utf-8")), encoding="utf-8")
     env = hlc.read_env(path)
     stack = FakeStack(env)
     if arrange:
@@ -192,6 +204,29 @@ def test_each_regression_fails() -> None:
         check(any(named in f for f in fails), f"{label}: the failing check must be named ('{named}'): {fails}")
 
 
+def test_quoting() -> None:
+    """N4: a password with a double quote or a backslash still logs in; a control character is refused."""
+    check(hlc.curl_quote('a"b\\c') == '"a\\"b\\\\c"', "curl_quote escapes backslash and double quote")
+    check(curl_cfg("user = " + hlc.curl_quote('admin:p"w\\x')).get("user") == 'admin:p"w\\x', "round trip")
+    for bad in ("a\nuser = x", "a\rb", "a\x7fb"):
+        try:
+            hlc.curl_quote(bad)
+            check(False, f"control character refused: {bad!r}")
+        except ValueError as exc:
+            check("control character" in str(exc) and bad not in str(exc), "the refusal does not quote the value")
+
+    def odd(text: str) -> str:
+        out = []
+        for line in text.splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k in ("OPENSEARCH_ADMIN_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_INGEST_TOKEN"):
+                v = v[:8] + '"q\\b' + v[8:]
+            out.append(k + sep + v)
+        return "\n".join(out) + "\n"
+    rc, fails, _ = run_case("passwords with quote and backslash", edit_env=odd)
+    check(rc == 0 and not fails, f"passwords with \" and \\ still authenticate: {fails}")
+
+
 def test_stack_down() -> None:
     def down(s: FakeStack) -> None:
         s.run = lambda args, input=None, **k: subprocess.CompletedProcess(args, 0, "", "")  # type: ignore[method-assign]
@@ -212,7 +247,8 @@ def test_probe_event_is_parsed() -> None:
 
 
 if __name__ == "__main__":
-    for fn in (test_healthy_stack_passes, test_each_regression_fails, test_stack_down, test_probe_event_is_parsed):
+    for fn in (test_healthy_stack_passes, test_each_regression_fails, test_stack_down, test_probe_event_is_parsed,
+               test_quoting):
         fn()
     if FAILS:
         print("[FAIL] hardened_live_check:", *FAILS, sep="\n  - ")
