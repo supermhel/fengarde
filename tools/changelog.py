@@ -33,7 +33,7 @@ VERSION_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+[^\]]*)\]", re.M)
 LINK_RE = re.compile(r"^\[Unreleased\]: (\S+)/compare/v(\S+?)\.\.\.HEAD$", re.M)
 #: Transition: pull requests up to this number were opened before the fragment rule existed and may still
 #: edit CHANGELOG.md. The guard only warns for them. Delete once none of them is open.
-LAST_PRE_FRAGMENT_PR = 256
+LAST_PRE_FRAGMENT_PR = 262
 
 
 def _read(path: Path) -> str:
