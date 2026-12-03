@@ -48,6 +48,11 @@ if [ "$mark" = "demo" ]; then
   echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
+if [ -f "$MARK" ]; then
+  # Neither profile writes anything else: an empty or unknown marker is not taken as "no marker".
+  echo "$TAG: refusing to start: unknown profile marker in hardened-profile-state (neither 'hardened' nor 'demo'); see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  exit 1
+fi
 
 found=""
 look() {

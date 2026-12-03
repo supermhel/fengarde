@@ -78,6 +78,13 @@ the guard looks for. `hardened-profile-state` is declared in the base file too, 
 
 To start the hardened profile after a demo, delete the demo's volumes first (`make down`; this
 deletes the demo data) or use another compose project (`docker compose -p fengarde-prod ...`).
+The container names are fixed (`siem-*`), so two projects cannot run at the same time, and a
+stopped container of one project blocks the other's `up` until it is removed.
+
+The ordering holds for `up` and `make up-hardened`. Operator actions that skip dependencies also
+skip the guard and the demo mark: `docker compose up --no-deps`, `docker compose run --no-deps`,
+and `docker start` of an existing container. A marker that is neither `hardened` nor `demo`
+(an empty file, say) is refused like the demo's, even with `FENGARDE_ADOPT_VOLUMES=hardened`.
 
 Volumes from a hardened run made before this guard existed have data and no marker. Adopt them
 with one start, the variable on the command line only:

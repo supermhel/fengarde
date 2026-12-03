@@ -417,7 +417,10 @@ def _demo_mark_ok(svc: dict | None) -> bool:
 
 
 def _deps(svc: dict) -> dict[str, str]:
-    return {k: v.get("condition", "service_started") for k, v in _deps_map(svc.get("depends_on")).items()}
+    """{dependency: condition}, leaving out `required: false` ones: compose starts the service
+    without them, so they order nothing."""
+    return {k: v.get("condition", "service_started") for k, v in _deps_map(svc.get("depends_on")).items()
+            if v.get("required", True) not in (False, "false")}
 
 
 def _entrypoint_text(svc: dict) -> str:

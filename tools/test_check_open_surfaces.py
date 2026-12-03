@@ -334,6 +334,8 @@ def test_mutations() -> None:
             c, "hardened-profile-state:/state", "hardened-profile-state:/state:ro"), "volumes-from-demo"),
         "goatcounter starts before the guard": (lambda c: c["services"]["goatcounter"].pop("depends_on"),
                                                 "volumes-from-demo"),
+        "OpenSearch's guard wait optional": (lambda c: c["services"]["opensearch"]["depends_on"][
+            cos.VOLUME_GUARD].__setitem__("required", False), "volumes-from-demo"),
         "demo mark runs in hardened": (lambda c: c["services"][cos.DEMO_MARK].__setitem__(
             "entrypoint", cos.DEMO_MARK_ENTRYPOINT), "volumes-from-demo"),
         "adopt flag left in the env file": (lambda c: env_of(c, cos.VOLUME_GUARD).__setitem__(
@@ -353,6 +355,8 @@ def test_mutations() -> None:
     demo_cases = {
         "demo without its mark": lambda c: c["services"].pop(cos.DEMO_MARK),
         "demo redis starts before the mark": lambda c: c["services"]["redis"].pop("depends_on"),
+        "demo redis's mark wait optional": lambda c: c["services"]["redis"]["depends_on"][
+            cos.DEMO_MARK].__setitem__("required", False),
         "demo mark writes nothing": lambda c: c["services"][cos.DEMO_MARK].__setitem__("entrypoint", ["true"]),
     }
     for label, mutate in demo_cases.items():
@@ -475,6 +479,14 @@ def test_volume_guard() -> None:
         chk, state = layout(Path(t), demo)
         (state / marker).write_text("other\n", encoding="utf-8")
         check(run(chk, state).returncode == 1, "a marker other than 'hardened' does not approve")
+        check(run(chk, state, adopt="hardened").returncode == 1, "an unknown marker is not adopted")
+    for content in ("", "other\n"):
+        with tempfile.TemporaryDirectory() as t:
+            chk, state = layout(Path(t), {})
+            (state / marker).write_text(content, encoding="utf-8")
+            r = run(chk, state, adopt="hardened")
+            check(r.returncode == 1 and "unknown profile marker" in r.stderr,
+                  f"a marker that is neither 'hardened' nor 'demo' ({content!r}) is refused, even with adoption")
     # hardened -> demo -> hardened: the demo start runs the base file's own mark command first.
     mark_cmd = yaml_cfg("demo", {})["services"][cos.DEMO_MARK]["entrypoint"]
     for data in ({}, demo):
