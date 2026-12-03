@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
   new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
   service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
-  Tests: 16 new mutations (25 in total), and the guard script runs on temp directories, including the demo-mark
-  sequence.
+  Tests: 18 new mutations (27 in total; an optional `required: false` wait on the guard or the mark counts as none), and the guard script runs on temp directories, including the demo-mark
+  sequence and an empty or unknown marker (refused, even with adoption).
 - Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
   2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
 
