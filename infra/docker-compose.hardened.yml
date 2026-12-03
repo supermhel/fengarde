@@ -1,0 +1,144 @@
+# FENGARDE hardened profile (roadmap S3): the default for any install that is not a demo.
+#
+#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, file mode 600
+#   python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+#     -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
+#   (`make up-hardened` runs the check and then this command.)
+#
+# The base file alone (`make up`, `docker compose up`) is the DEMO profile: no login, OpenSearch
+# security off, Grafana admin/admin. This override closes those surfaces; docs/hardened-profile.md
+# lists every SECURITY.md surface and what happens to it here. Every required secret uses
+# `${VAR:?...}`, so compose refuses to render the stack when one is missing: fail closed, never a
+# silent demo fallback.
+#
+# Load order matters: this file comes AFTER docker-compose.tls.yml, whose Caddy edge it reuses
+# (siem.internal -> console, ingest.internal -> HTTP ingest, `tls internal`).
+
+x-prod-env: &prod-env
+  FENGARDE_PROFILE: prod
+
+services:
+  # Caddy is the only listener on the network: 127.0.0.1:443 by default, FENGARDE_TLS_BIND for a
+  # LAN address. The TLS file puts it in the opt-in `tls` profile; here it is always on.
+  caddy:
+    profiles: !reset []
+
+  redis:
+    # The bus needs no host port: every client is on the compose network.
+    ports: !reset []
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?hardened profile: set REDIS_PASSWORD (16+ characters; tools/hardened_env.py)}"
+
+  opensearch:
+    # Security plugin ON. hardened-entrypoint.sh writes the internal users before first boot:
+    # admin, kibanaserver (Dashboards) and fengarde_indexer (WS-3, its own indices only), each with
+    # an operator password. The image's demo users with published passwords (readall, logstash,
+    # kibanaro, snapshotrestore, anomalyadmin) are not created. HTTP stays plaintext INSIDE the
+    # compose network and the port is not published; TLS is Caddy's job at the edge. The transport
+    # layer uses the image's demo certificates (single node; see docs/hardened-profile.md).
+    entrypoint: ["/bin/bash", "/fengarde/hardened-entrypoint.sh"]
+    environment:
+      DISABLE_SECURITY_PLUGIN: "false"
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD (tools/hardened_env.py)}"
+      FENGARDE_OS_DASHBOARDS_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD (tools/hardened_env.py)}"
+      FENGARDE_OS_INDEXER_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD (tools/hardened_env.py)}"
+      plugins.security.ssl.http.enabled: "false"
+    volumes:
+      - ./opensearch/hardened-entrypoint.sh:/fengarde/hardened-entrypoint.sh:ro
+    ports: !reset []
+    healthcheck:
+      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell builtin).
+      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf -K - http://localhost:9200/_cluster/health || exit 1"]
+      # First boot initialises the security index (about 2.5 minutes on a laptop, live run
+      # 2026-12-02); the demo's 10 x 10 s budget marked it unhealthy before it finished.
+      start_period: 300s
+      retries: 30
+
+  dashboards:
+    # Dashboards' own security plugin ON: login page, operator accounts only. Still loopback.
+    environment:
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "false"
+      OPENSEARCH_USERNAME: kibanaserver
+      OPENSEARCH_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD}"
+
+  provision:
+    environment:
+      OPENSEARCH_USERNAME: admin
+      OPENSEARCH_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD}"
+
+  ws1-collectors:
+    # The TLS file publishes nothing for ws1; HTTP ingest goes through Caddy (ingest.internal,
+    # bearer token). Syslog UDP is unauthenticated (SECURITY.md section 5), so it comes back on
+    # loopback only; set FENGARDE_SYSLOG_BIND to a management-segment address to receive from devices.
+    ports: !override ["${FENGARDE_SYSLOG_BIND:-127.0.0.1}:5514:5514/udp"]
+    environment:
+      FENGARDE_PROFILE: prod
+      # Without a token ws1 keeps running but refuses HTTP ingest, which would leave
+      # https://ingest.internal silently dead: require it instead.
+      FENGARDE_INGEST_TOKEN: "${FENGARDE_INGEST_TOKEN:?hardened profile: set FENGARDE_INGEST_TOKEN (tools/hardened_env.py)}"
+      # ws1 seeds bundled mock events and assets on every start unless this is 0 (live re-run
+      # 2026-12-02 showed "seeded raw_events 9"): a real install must not get fake events.
+      WS1_SEED_MOCK: "0"
+
+  ws2-normalization:
+    environment: *prod-env
+
+  ws3-indexer:
+    # prod gate: API key, RBAC store, first admin, Redis password (docs/secure-defaults.md). The
+    # RBAC store lives in the persistent ws3-indexer-data volume, so the console always asks for a
+    # login and the triage API answers only to a session or the machine key.
+    environment:
+      FENGARDE_PROFILE: prod
+      FENGARDE_RBAC_DB: ${FENGARDE_RBAC_DB:-/app/ws3-indexer/data/rbac.sqlite}
+      # First console admin, used only while the RBAC store is empty. Required here so a missing
+      # value stops compose instead of the ws3 prod gate at runtime. (FENGARDE_FIRST_BOOT_FILE, the
+      # gate's other option, needs a secrets mount: add it in your own override.)
+      FENGARDE_ADMIN_PASSWORD: "${FENGARDE_ADMIN_PASSWORD:?hardened profile: set FENGARDE_ADMIN_PASSWORD (12+ characters)}"
+      FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
+      # The console is only served over TLS here, so the session cookie must never travel in clear.
+      FENGARDE_COOKIE_SECURE: "true"
+      OPENSEARCH_USERNAME: fengarde_indexer
+      OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
+
+  ws4-detection:
+    environment: *prod-env
+
+  ws5-ai:
+    environment: *prod-env
+
+  ws6-inventory:
+    environment:
+      FENGARDE_PROFILE: prod
+      FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY}"
+      # SECURITY.md section 10: without a pepper a leaked keys table can be brute-forced offline.
+      FENGARDE_API_KEY_PEPPER: "${FENGARDE_API_KEY_PEPPER:?hardened profile: set FENGARDE_API_KEY_PEPPER (tools/hardened_env.py)}"
+
+  # The demo feeder injects a synthetic SSH brute-force burst. It must never run in a real install:
+  # a profile nobody enables keeps it out (live run 2026-12-02 showed it running otherwise).
+  devkit-feeder:
+    profiles: ["demo-feed-never"]
+
+  ws8-correlation:
+    environment: *prod-env
+
+  ws9-resolver:
+    environment: *prod-env
+
+  # Opt-in observability profile. Grafana keeps its admin password in its own database after the
+  # first start, so the guard below runs before /run.sh and refuses an empty, `admin` or short
+  # password instead of falling back to the demo's admin/admin.
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        case "$$GF_SECURITY_ADMIN_PASSWORD" in ""|admin)
+        echo "FENGARDE hardened: refusing to start Grafana with an empty or admin password; set GF_SECURITY_ADMIN_PASSWORD (12+ characters)" >&2; exit 1;; esac;
+        if [ $${#GF_SECURITY_ADMIN_PASSWORD} -lt 12 ]; then
+        echo "FENGARDE hardened: GF_SECURITY_ADMIN_PASSWORD is shorter than 12 characters" >&2; exit 1; fi;
+        exec /run.sh
