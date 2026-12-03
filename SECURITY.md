@@ -49,6 +49,16 @@ auth → M4 multi-tenancy + RBAC + webhooks + plugins) — each section's own
 label is the accurate version marker; don't infer an overall repo version from
 this file's title. Understand these boundaries before running it:
 
+> **Demo vs. hardened profile (S3, 2026-12-02).** The sections below describe the
+> **demo profile** (`make up`, the base `infra/docker-compose.yml`), which keeps
+> these surfaces open for a zero-friction trial on synthetic data. For anything
+> else use the **hardened profile** (`make up-hardened`): Caddy TLS edge, console
+> login, OpenSearch and Dashboards security on, prod start-up gate, Redis and
+> OpenSearch unpublished, syslog UDP on loopback, Grafana refusing `admin`/`admin`.
+> [docs/hardened-profile.md](docs/hardened-profile.md) maps every section below to
+> what that profile changes, and `python tools/check_open_surfaces.py` lists the
+> open surfaces of either profile before you start it.
+
 ### 1. Localhost / Compose-network only — not internet-exposed
 
 All v0.1 services are intended to run on `localhost` or inside the Docker Compose
@@ -142,9 +152,10 @@ with actual per-user identity and roles:
   **off by default** so `docker compose up` stays zero-prerequisite.
 - **Redis `AUTH`** — opt-in via `REDIS_PASSWORD`; unset = no password,
   matching prior behavior.
-- **OpenSearch's security plugin stays disabled** (see §1) — TLS/cert
-  management for it is out of scope; the mitigation remains the network
-  boundary (`127.0.0.1`-bound ports, never publish beyond localhost).
+- **OpenSearch's security plugin stays disabled in the demo profile** (see §1);
+  the mitigation there is the network boundary (`127.0.0.1`-bound ports, never
+  publish beyond localhost). The hardened profile turns it on with operator
+  passwords and its own WS-3 user (docs/hardened-profile.md).
 
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
 `docs/deployment.md` for a reverse-proxy example), protection for
