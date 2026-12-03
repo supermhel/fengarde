@@ -47,6 +47,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The committed sample package and the demo's generated fixtures are regenerated; the sample is complete
   (36 blocks, the 20 ASA events included).
 
+### Added (2026-12-02, roadmap S3: hardened default profile for non-demo installs, includes console need C1)
+
+- `infra/docker-compose.hardened.yml` + `make up-hardened`: base compose + the Caddy TLS override + this override.
+  OpenSearch security plugin on (`infra/opensearch/hardened-entrypoint.sh` writes users `admin`, `kibanaserver`,
+  `fengarde_indexer` with operator passwords before first boot; the image's demo users are not created; HTTP plaintext
+  inside the compose network only, port not published), Dashboards login on, console login on (RBAC store in the ws3
+  volume), `FENGARDE_PROFILE=prod` on all gated services, Caddy always on, Redis unpublished, syslog UDP on loopback
+  (`FENGARDE_SYSLOG_BIND` to open it), API key pepper required, Grafana start-up guard refuses empty/`admin`/short
+  passwords. Every required secret of the core stack (8, including the first console admin and the HTTP ingest token)
+  is `${VAR:?}`: compose refuses to render without it; Grafana (opt-in profile) is checked by its start-up guard
+  instead. Console session cookie `Secure`; the demo feeder never runs and ws1's mock seed is off (`WS1_SEED_MOCK=0`); OpenSearch healthcheck passes its password to
+  curl on stdin. Needs Docker Compose 2.24+.
+- `tools/check_open_surfaces.py` (+ `make check-surfaces`): renders the compose stack (docker compose config, or a
+  built-in renderer) and lists every SECURITY.md surface as OPEN / CLOSED / ACCEPTED / LIMIT / INFO; `--strict` exits 1
+  on OPEN and gates `make up-hardened` (with the observability profile). One line per published port with its reason
+  (an unknown service's port is OPEN). Demo profile: 12 OPEN; hardened: 0 OPEN, 4 LIMIT (MFA opt-in, internal
+  OpenSearch HTTP plaintext, demo transport certificates, default Dashboards cookie password).
+- `tools/hardened_env.py`: writes `infra/hardened.env` (git-ignored, mode 600, never overwritten) from `secrets`.
+- WS-3 `OpenSearchStore` sends HTTP basic auth when `OPENSEARCH_USERNAME` is set (none when unset: demo requests
+  unchanged); `infra/provision.sh` authenticates every call through a curl config file.
+- Tests (run_all_tests.sh tier fast): `tools/test_check_open_surfaces.py` (incl. 9 single-surface mutations and
+  `--strict` exit codes), `services/ws3-indexer/test_opensearch_auth.py`.
+- Docs: `docs/hardened-profile.md` (surface-by-surface design note, limits, manual live check), SECURITY.md demo vs.
+  hardened note, secure-defaults pointer, README "Security" section and make targets, `make up` prints a DEMO banner.
+  Claim rows `hardened-profile-config` (PASS, configuration) and `hardened-profile-live` (PASS, manual: booted by hand
+  twice on 2026-12-02, the re-run on the review fixes; results in the doc; not in CI).
+
 ### Added (2026-12-02, release verification in CI)
 
 - `.github/workflows/verify-release.yml`: after every Release run started by a tag push, and on demand for any tag,
