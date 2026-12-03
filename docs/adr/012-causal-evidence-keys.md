@@ -217,6 +217,11 @@ product ONLY for a link that satisfies all three conditions:
    | `asserted` | the scope comes only from the record body; the sender is unauthenticated or shared (proxy, relay, flat token, no `siem.sender`) | the default today |
    | `declared` | the id is set by the monitored software itself (agent session) | `agent_session` |
 
+   *2026-12-02, Proposed (S2, owner decides):* the `observed` row above is replaced by "Amendment S2" below: the
+   identity comes from a credential ws1 verified (per-sender ingest token now, client certificates next), never from
+   `siem.sender.ip`, and `FENGARDE_WS1_DIRECT` is retired. B8 measured why: behind Docker Desktop's gateway every
+   sender has the same address.
+
    Effect of binding the sender: an attacker holding the shared token, sending
    from their own address with `Computer: victim-host`, hashes to a different
    key than the victim's genuine events, so no link is forced. A host that
@@ -538,6 +543,108 @@ CI lane (not local).
 - **J. Carry every contributing event's keys on a stateful alert.** Rejected for
   now: unbounded; revisit if recall is the binding constraint.
 
+## Amendment S2 (2026-12-02): sender identity by credential, never by address
+
+**Status: Proposed, owner decides.** The owner set the direction on 2026-12-02 ("identity by credential":
+`observed` must be reachable on real deployments, including behind NAT and Docker Desktop's gateway, and never
+granted on an address). The PR that adds this section (roadmap S2) also implements step 1 below; merging that PR is
+the decision for step 1. Until then, the section 1 "Scope trust" table above stays in force on `main`. Principle the
+owner set the same day: claim exactly, build boldly. Label each capability at the level it is proven, and build the
+path to the stronger label.
+
+**Why the section 1 rule fails.** Section 1 made `siem.sender.ip` the identity "when ws1 is reached directly". Nothing
+checks that topology at run time, and the only measured deployment breaks it. B8
+(`docs/live-verification-2026-12-02.md` section 5) measured this on Docker Desktop with published ports: every
+outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENGARDE_WS1_DIRECT=1` would make keys
+`observed` while one shared address vouches for every host. A UDP source address can be forged: B8 saw a forged
+`10.66.6.6` accepted as the peer inside the Docker network. A peer address is a routing fact, not an identity.
+
+**Rule.**
+
+1. A causal key is `observed` only when its trigger event carries `siem.sender.auth = {method, id}`. The `method`
+   must be one ws4 accepts (`causal_alert.AUTHENTICATED_METHODS`) and `id` must be non-empty. The sender part of the
+   key hash is the canonical JSON `["<method>", "<id>"]`, so `("a", "b:c")` and `("a:b", "c")` cannot collide.
+   `siem.sender.ip` is never hashed as the sender and never decides trust.
+2. Only ws1 writes the marker, in `meta.sender_auth`, at the moment its channel verified a credential that names
+   ONE sender. WS-2 copies it from `meta` only, never from the record body, as it already does for `shipper_ip`. An
+   id that is too long is dropped, never cut.
+3. These are never an identity, so they always give `asserted`, whatever `FENGARDE_WS1_DIRECT` says:
+   - any peer address: direct, gateway, NAT, proxy, or an `X-Forwarded-For` hop, even one from a trusted proxy;
+   - UDP and plain TCP syslog: no credential exists on these channels;
+   - HTTP with the shared `FENGARDE_INGEST_TOKEN`: every holder presents the same token, so it says "a sender", not
+     which one;
+   - `X-Fengarde-Source` / `meta.source`: a self-label;
+   - anything in the record body.
+
+   A gateway- or NAT-stamped address is never an identity. The rule does not try to detect gateways, which would
+   need topology knowledge ws1 does not have. It never uses an address at all, so a gateway address cannot become one.
+4. **`FENGARDE_WS1_DIRECT` is retired.** It no longer upgrades trust and no longer changes the hash. ws4 logs a
+   warning at start if it is still set. Bundled default: no compose file on `main` sets it, and B8 found that ws4's
+   compose does not pass it through, so the shipped behaviour (`asserted` everywhere) does not change. Proposed
+   bundled default for credentials: none issued. The shipped stack stays `asserted` until an operator gives a sender
+   its own credential, and that applies to Docker Desktop too.
+
+   **Follow-up (S3 hardened profile, PR #238):** that profile provisions only the shared `FENGARDE_INGEST_TOKEN`. After
+   S2 a hardened install therefore gets no `observed` keys until it also provisions `FENGARDE_INGEST_SENDER_TOKENS_FILE`
+   (one token per shipper, mounted read-only into ws1). This is correct behaviour, not a regression, but the profile
+   should provision the file, or at least document the step, so `observed` can actually be reached there. Owned by
+   the S3 work package; not changed here.
+
+**Credentials and what each proves.**
+
+| method | channel fact ws1 verifies | sender id | state |
+|---|---|---|---|
+| `token` | the HTTP ingest request presented a per-sender bearer token listed in `FENGARDE_INGEST_SENDER_TOKENS_FILE` | the sender id that token is registered to | **built (S2 PR)**, tested end to end behind a shared gateway address |
+| `mtls` | the ws1 listener itself verified a TLS client certificate against an operator CA | certificate subject plus SHA-256 fingerprint | **not built**: ws1 terminates no TLS today (TLS is the reverse proxy's job). Next PR. ws4 does not accept the method until then (fail closed) |
+| `syslog_tls` | RFC 5425 syslog over TLS with a verified client certificate | as `mtls` | **not built**, same |
+| `proxy_mtls` | the S3 Caddy edge verified a client certificate and forwards its identity in a header | as `mtls` | **not built**. Accepted only from a peer in `INGEST_HTTP_TRUSTED_PROXIES`, only when the proxy strips any client-supplied copy of the header, and never derived from `X-Forwarded-For` |
+
+**Token design (built).**
+- *Mapping.* One `<sender_id> <token>` per line. The id uses the device-label character class (`[A-Za-z0-9._:@-]`,
+  at most 31 characters; tokens are at least 32, so the two columns cannot be confused). The token, not the address or the label, names the sender: the label stays a display
+  label.
+- *Scope.* The key scope is unchanged (the host or sensor from the record). The token's identity is added to the
+  hash, so a key is scoped to (token sender, host). A sender can therefore only forge within its own identity, which
+  is the "compromised host" limit already in Risks.
+- *Refused at start.* Any of these refuses the HTTP listener, and because a sender token file is configured, ws1
+  then exits with status 2 instead of staying up (its `/health` reflects bus reachability only, so a silently
+  missing listener would read healthy): a token that is not 32-512 printable ASCII characters, a
+  sender id longer than 31 characters (so a line written as `<token> <id>` cannot pass), a token listed for
+  two senders or twice, a token equal to the shared token, a malformed line.
+- *Comparison.* Every presented token is compared in constant time against every registered token, with no early
+  exit.
+- *Issuance.* The operator generates one random token per shipper (for example `openssl rand -hex 32`), adds the
+  line, restarts ws1 and configures the shipper. The token travels as `Authorization: Bearer`, so it must only ever
+  cross TLS: the reverse proxy in front of ws1.
+- *Rotation.* Up to four lines may share one sender id. Add the new token, switch the shipper, delete the old line,
+  restart ws1. Both tokens name the same id, so the sender's keys stay equal across the rollover. After the old line
+  is removed, the old token gets a 401.
+- *Revocation.* Delete the line and restart.
+- *Not built.* Hot reload without a restart, and a ws1-side token store.
+
+**What changes for measured claims.** W3c (2026-11-30) measured the observed pass under `FENGARDE_WS1_DIRECT=1`
+with the IP in the hash. After S2, the twin's observed pass gives each twin shipper its own per-sender token
+identity, one per shipper IP, which is the same partition the IP gave. The scope negatives now run with the retired
+flag set:
+- no authenticated sender: must stay `asserted`;
+- no `siem.sender`: must stay `asserted`;
+- one shared gateway address with the shared token: must stay `asserted`. This was a recorded "operator error" row
+  before; it is now a pass criterion;
+- the same gateway with one token per host: must read `observed`, and a forger with its own token must join no
+  genuine event.
+
+`observed` in the twin means "the harness injected a per-sender token marker for every shipper" (no ws1 listener is
+involved; the HTTP path itself is proven by `tools/test_sender_trust_s2.py`). It is not evidence that any real
+deployment issues tokens.
+
+**Residual risks.** A leaked per-sender token lets its holder speak as that sender: keys bind to the credential, not
+the machine. Rotation limits the window. Anyone with write access to the bus can write `meta.sender_auth`, but bus
+access is outside this rule: a producer that can write `raw.events` can set any `meta` field, exactly as it can
+set `meta.shipper_ip` today. Error messages and logs name a line number, never a token or an id.
+
+**Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
+address.
+
 ## Open questions
 
 1. Should `links` also appear on the `incidents` payload? Proposed no (that
@@ -594,6 +701,8 @@ links are never causal: they cap at `key-linked` and are always labelled "declar
 may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal eligibility only on the directed basis
 `process_tree`; on a symmetric basis a tie is `key-linked` (the vocabulary line). ws8 `causal_path_label` and the console
 (`evidence.ts`, #220/#222) implement both.
+**Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
+retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
 No code, contract, schema or eval file is changed by this document.
 
 **Review status.** An independent Opus review of 2026-11-06 found six issues;
@@ -629,3 +738,7 @@ not run on the real storylines (ws4 hashes the raw key material away).
 **Order controls and hop rule measured 2026-12-01 (B3, branch `wp/b3-order-hop-controls`).** `eval/twin/link_order_controls.py` runs the section 3 `mirror`, `swap` and `shift_1h` controls on the causal links in BOTH passes (asserted and observed). They rewrite the alert `time` that ws4 hands to ws8, leave the keys untouched and re-run the real ws8; raw events are not rewritten, so ws4's windows are not re-run (a raw rewrite would measure ws4, not the linker). The checks were written before the storylines were measured. Same 9 keyed storylines, seed 7, SYNTHETIC builder-authored telemetry, identical numbers in both passes: **baseline** direction 61/61, 0 `conflict` links; **mirror** precision and recall unchanged at 61/61, direction 0/61, 40 `conflict` links (every `process_tree` link; no tie, so no link is immovable); **swap** (the two steps of one truth link per storyline exchange start times: a `process_tree` link on 5 storylines, a `network_flow` link on the 4 flow-only ones) direction 42/57, `conflict` 0 -> 11; **shift_1h** links and grades identical, direction 61/61. Per basis: `process_tree` 40/40, mirror 0/40, swap 29/40; `network_flow` 21/21, mirror 0/21, swap 13/17. `swap` also requires the swapped pair itself to be emitted and flipped (it is, on all 9). A mutant per control turns it red: a ws8 whose `_link_order` ignores time fails `mirror` and `swap` on the fixture and on the real storylines, but only through the 5 storylines with `process_tree` truth links (40 links): **on the 4 flow-only storylines `mirror` and `swap` pass by construction, and a time-blind ws8 still passes there**, because a flow link always runs earlier -> later. `shift_1h` is a positive control and its only demonstrated failure is a harness mutant (the processing clock frozen at the unshifted run's latest event), not a product mutant. Two findings, recorded, not tuned away: (1) under `swap` precision and recall fall to 57/61, because a `network_flow` group of 3 or more members is linked as a time-ordered neighbour chain, so on that basis the clock decides WHICH pairs are linked, not only their order; keys and order are separate evidence for `process_tree` and for 2-member flows only. (2) The 21 `network_flow` links count in direction accuracy, but their "direction" is that chain order, so `mirror` flips them by construction; only the 40 `process_tree` links test a direction the key itself carries. **Hop condition.** ws8 emits single-hop `links[]` only and composed no paths, so condition 3 had no code. `correlator.causal_path_label` (pure, read-only, not on the emit path, no consumer yet) now labels a path of member events over one incident graph: `causal` only if every hop is an emitted key link (directed for `process_tree`), every hop `forward` in path direction (a `concurrent` tie only on the directed `process_tree`; on `network_flow` and `agent_session` a tie is `key-linked`), every hop `observed` and none on `agent_session` (an agent hop is `key-linked`, labelled declared), and at most 8 hops (both rules as amended by the owner on 2026-12-01, see Status); otherwise `key-linked` or `entity-linked`. Of parallel links on one pair the strongest carries the hop. `services/ws8-correlation/test_causal_hops.py` runs the real Correlator: a path A -proc-> B ~ C ~ D -flow- E whose middle hops are only entity edges (a shared device with a tactic-derived `caused_by` kind, a shared ip) and tactic labels yields exactly the links A->B and D-E, and no path through B ~ C or C ~ D is `causal`; a 9-hop keyed chain is capped at `key-linked`, its first 8 hops are `causal`. Mutation proofs: weakening `_path_hops_keyed` to "any hop", a `_causal_link_candidates` that also links members sharing only the entity track, removing the cap, accepting ties on every basis and accepting `declared` / `agent_session` hops as causal each turn the test red. ADR-012 condition 3 is implemented as a tested labelling function (`causal_path_label`); ws8 emits single-hop links only and no product surface composes or labels multi-hop paths yet. With both in place the section 3 controls all exist and pass on this data; the wording the outcome table allows is still the owner's decision, and everything above is synthetic, builder-authored telemetry.
 
 **Keyed coverage split measured 2026-12-02 (B4, branch `wp/b4-keyed-coverage`).** Section 3 asks for `causal_coverage` as the headline honesty number; `eval/twin/keyed_coverage.py` now publishes it per trigger source, per rule family and per rule, next to precision on the scorecard. 126 of 297 attack alerts (0.424) carry keys, every one triggered by a Sysmon (61 of 69), Suricata (34 of 34) or Zeek (31 of 31) record; by rule family `common` 76/166, `win` 50/77, every other family 0 (agent 0/17, ot 0/13, dc 0/11, bank 0/8, n8n 0/2, cloud, email, m365 0/1). Unkeyed 171, reason read off ws4's own key extraction: 146 `source_emits_no_key`, which is CORPUS-relative (no record of that source in this corpus had a key): 18 of them are twin data, Windows 4624 (17) and 4672 (1) records authored without TargetLogonId / SubjectLogonId, which the Windows parser maps to a logon key when present; for the other Windows triggers (4104, 1102, 7045, 4728 / 4732 / 4726, 5136) the parser maps no key for that record type; the rest come from sources with no producer id (Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...). 17 `scope_missing`: the mcp_agent parser stamps no key scope (the ADR-012 agent_session scope is not implemented), so no agent key reaches an alert. 4 `pid_only` and 4 `no_producer_key_on_record`: twin Sysmon records built without ProcessGuid (real Sysmon carries it). 0 `key_not_on_alert`. The twin has no Security 4688 or 4662 trigger. `keyed_linkable` beside `keyed` (owner decision 2026-12-02: only keys ws8 can link, proc / flow / agent; a logon key is keyed, never linkable): 126 of 297, equal to keyed, because no twin alert carries a logon key; on real Windows Security data the two differ (the B7 lab's keyed 4624 / 4648 carry logon keys only). So keys exist where a producer assigns an id ADR-012 accepts AND the corpus record carries it: the twin's Windows triggers carry none (logon fields not authored, or a record type the parser maps no key for), and the mcp_agent parser stamps no key scope. Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset). This is a measurement of the synthetic corpus, not a coverage target, and nothing was tuned.
+
+**Twin logon fix measured 2026-12-03 (B4 follow-up, branch `wp/twin-logon-ids`).** The twin's Windows 4624 / 4672 records were the data gap above; they now carry `TargetLogonId` / `SubjectLogonId` (`scenario_kit.logon_id`, a deterministic id per host, user and time), and `eval/twin/test_keyed_coverage.py` (f) checks every twin 4624 / 4672 / 4648 record for it, runs one storyline through the real parser and ws4, and strips the ids again as a mutant. 144 of 297 attack alerts (0.4848) carry keys, 126 of them (0.4242) a key ws8 can link (`keyed_linkable`: proc / flow / agent); the 18 more are the twin's Windows 4624 (17) and 4672 (1) records, which now carry the TargetLogonId / SubjectLogonId real Windows records carry, so the parser maps a logon key that ws4 puts on the alert but ws8 cannot link (no logon basis). By source: `windows_eventlog` 18/51 (linkable 0), Sysmon 61/69, Suricata 34/34, Zeek 31/31, every other source 0; by rule family `common` 94/166 (linkable 76), `win` 50/77. Unkeyed 153: 95 `source_emits_no_key` (sources with no producer id: Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...), 37 `no_producer_key_on_record` (33 Windows record types the parser maps no key for, 4104 / 1102 / 7045 / 4728 / 4732 / 4726 / 5136, which moved here from `source_emits_no_key` because the source now keys other records; and the 4 twin Sysmon EID 3 records without ProcessGuid), 17 `scope_missing` (mcp_agent), 4 `pid_only`, 0 `key_not_on_alert`. In the four flow storylines each lateral 4624 is now logged and shipped by the host it happened on (its own `meta.ip` / `meta.shipper_ip`, one per target host, no longer the source workstation's), so at observed scope its logon key carries that host's per-sender token identity and is `observed` like every other graded key (scope check holds at both scopes). No twin storyline has a real 4624 / 4672 session pair: all 47 twin 4624 / 4672 records at seed 7 carry distinct logon ids and neither 4672 shares a host with a 4624 of its storyline, so no two logon keys are ever co-held. Causal links, precision, recall, direction accuracy and the order controls are unchanged. One control number moved, by RNG noise: the `key_shuffle` negative control's gate-seed precision went 0.125 -> 0.1333 (recall 0.0984). The new logon key groups draw from the seeded shuffle before the process groups (`logon` sorts before `proc`); with logon held out of the draw it is 0.125 again and only `pdf_exploit_lateral` moves (1/8 -> 1/5), reproduced by `eval/twin/test_key_shuffle_rng_shift.py`. It still collapses at <= 0.25 x baseline and 19 of 20 sweep seeds collapse as before. The sweep worsts (precision 0.2745 -> 0.26, recall 0.2295 -> 0.2131) moved only because the worst seed changed, not because the control got stronger. The linkable number is the one this ADR's causal claims rest on, and it did not move: a logon key names a session on one host between reboots, and ws8 has no logon basis (section 1).
+
+**Before any logon basis (follow-up, not started).** Two gaps a `logon_session` basis must close first, both found in the #268 review: (1) `shared.causal_keys.canon_logon_id` keeps the well-known service-session ids `0x3e7` (SYSTEM), `0x3e4` (NETWORK SERVICE) and `0x3e5` (LOCAL SERVICE), which every boot of every host reuses, so two unrelated events on one host can share such a key; a basis must drop them. (2) The logon key's scope is the host (`Computer`) with no boot qualifier, so a LogonId reused after a reboot collides; this is the boot-epoch source this ADR already requires before `logon_session` is claimable. Today neither gap reaches a link: ws8 links no logon key.
