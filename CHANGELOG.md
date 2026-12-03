@@ -14,12 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
   refuses to start without it.
 - `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
-  hardened profile on data volumes it did not create, such as volumes from a demo run (`make up` shares the compose
-  project). Redis, OpenSearch, WS-3, WS-6 and Grafana wait for it. Fresh volumes get a marker in the guard's own
-  volume. `FENGARDE_ADOPT_VOLUMES=hardened` adopts volumes from an earlier hardened run.
-- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED; new row `volumes-from-demo`.
-  The hardened profile now has 3 LIMIT lines. Tests: 5 new mutations (14 in total), and the guard script runs on temp
-  directories.
+  hardened profile on data volumes it did not create (`make up` shares the compose project). Every service that mounts
+  a named volume waits for it. Fresh volumes get the marker `hardened` in `hardened-profile-state`; the base file's new
+  one-shot `demo-profile-mark` writes `demo` there on every demo start, so hardened -> demo -> hardened is refused.
+  The state volume is declared in the base file, so `make down` deletes it with the data.
+  `FENGARDE_ADOPT_VOLUMES=hardened` (one start, command line only) adopts volumes from a hardened run made before the
+  guard; it never adopts demo-marked volumes. Live, the refusal was run on pre-guard hardened volumes and on volumes
+  a demo start marked; demo data files were refused on temp directories.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
+  new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
+  service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
+  Tests: 16 new mutations (25 in total), and the guard script runs on temp directories, including the demo-mark
+  sequence.
 - Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
   2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
 
