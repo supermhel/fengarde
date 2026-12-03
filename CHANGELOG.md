@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
+
+- `services/shared/sealing.py`: the pure, standard-library primitives ADR-013 (evidence sealing at ingest, accepted 2026-12-03) builds on. It covers raw and document leaf encodings (scheme-tagged canonical JSON arrays, so a raw leaf never equals a document leaf and field boundaries are unambiguous). It also has an append-only `MerkleLog` with RFC 9162 tree hashing, inclusion and consistency proofs (generation and verification), the exact bytes of a checkpoint body (tenant, kind, store, size, root, time, key id), `key_id`, and the owner's exact wording for the local-store warning and the backfill label.
+- Not wired into any service yet. Nothing signs, stores or publishes a checkpoint, and no evidence package changes. The claim row `evidence-tamper-evident` stays NOT TESTED until ADR-013 WP-4.
+- `services/shared/test_sealing.py` (run_all_tests.sh, and the shared coverage tier) checks:
+  - the Certificate Transparency reference roots for the standard eight test leaves;
+  - parity with a naive implementation of the RFC's recursive definitions up to 70 leaves;
+  - all 820 inclusion and 820 consistency proofs up to 40 leaves verify, and 20,566 tampered variants are rejected;
+  - input validation, and that the module uses the standard library only.
+- A hand mutation check (11 mutants: hash prefixes, split point, proof orientation, size checks, the signed `store` field) was killed in full.
+
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
 - `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
