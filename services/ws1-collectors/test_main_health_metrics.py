@@ -336,6 +336,25 @@ class TestRealDaemonHealth(unittest.TestCase):
         self.assertEqual(status, 503, f"HTTP bind failed -> /health must be 503, got {status} {body}: {out[-800:]}")
         self.assertEqual(body.get("error"), "HTTP/JSON ingest daemon is not running")
 
+    def test_http_construction_failure_is_503(self):
+        # Review N3 of PR #271: a REQUESTED HTTP listener (token set) whose construction fails -- here the spool path
+        # is a directory, refused by BoundedSpool on every OS -- used to leave http=None ("not configured", 200).
+        import tempfile  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as d:
+            status, body, out = _run_real_daemon("127.0.0.1", extra_env={
+                "FENGARDE_INGEST_TOKEN": "health-test-ingest-token-0123456789abcdef",
+                "INGEST_HTTP_SPOOL_PATH": d})
+        self.assertIn("HTTP/JSON ingest not started", out)
+        self.assertEqual(status, 503, f"HTTP construction failed -> /health must be 503, got {status} {body}: "
+                                      f"{out[-800:]}")
+        self.assertEqual(body.get("error"), "HTTP/JSON ingest daemon is not running")
+
+    def test_http_not_requested_is_not_configured(self):
+        # Control for N3: no token and no dev loopback is the deliberate refusal; it stays "not configured" (200).
+        status, body, out = _run_real_daemon("127.0.0.1")
+        self.assertIn("HTTP/JSON ingest not started", out)
+        self.assertEqual(status, 200, f"no token -> HTTP not configured, /health 200, got {status} {body}")
+
 
 class _RaisingSock:
     """Wraps the real UDP socket; recvfrom raises a non-OSError, which ends the recv thread (review SF1 of #271)."""

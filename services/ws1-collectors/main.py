@@ -342,9 +342,11 @@ def main() -> None:
     # FENGARDE_INGEST_TOKEN the listener refuses to start, unless the explicit
     # loopback-only dev switch (FENGARDE_INGEST_DEV_LOOPBACK) is set. A refused
     # start (missing token, unreadable spool path, bind failure) is logged and
-    # the daemon stays up for /health, exactly like the failed-UDP-bind
-    # posture above; the health worker treats http=None as "not required".
-    http = None
+    # the daemon stays up. Only the deliberate refusal (no token, no dev
+    # loopback) leaves http=None ("not configured"); a requested listener that
+    # fails to construct becomes a FailedListener, so /health answers 503
+    # (review N3 of PR #271); a failed start() keeps its own stopped object.
+    http: "HttpJsonCollector | FailedListener | None" = None
     try:
         ingest_spool = None
         ingest_spool_path = os.getenv("INGEST_HTTP_SPOOL_PATH")
@@ -390,13 +392,14 @@ def main() -> None:
         log.error("HTTP/JSON ingest not started", error=str(exc))
         if os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"):
             # Review M2b (PR #245): the operator asked for authenticated per-sender ingest, so fail the process
-            # (the orchestrator sees the exit). A refused constructor leaves http=None, which listener_health_check
-            # treats as "not configured", so /health alone would not catch this case.
+            # (the orchestrator sees the exit) instead of relying on /health.
             log.error("exiting: FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start",
                       exit_code=2)
             if udp is not None:
                 udp.stop()
             raise SystemExit(2) from None
+        if http is None and (os.getenv("FENGARDE_INGEST_TOKEN") or os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")):
+            http = FailedListener()  # requested but not constructed (spool path, proxies, loopback rule, ...)
 
     # WP-1.2: TCP syslog listener (RFC 6587 framing: newline or
     # octet-counting via SYSLOG_TCP_FRAMING). Shares the UDP path's dispatch,

@@ -79,8 +79,10 @@
 - `/health` (on `PORT`) answers 503 `degraded` while the bus is unreachable, and also while a required ingest listener
   is down, with a fixed reason in `error`: syslog UDP always (failed bind, or its receive or a worker thread died),
   syslog TCP always (a failed bind or construction is kept as a failed listener, not as "not configured"), HTTP/JSON
-  when it was constructed (failed bind or stopped). An HTTP listener refused at construction on purpose (no ingest
-  token) is logged at start and counts as not configured.
+  when requested (`FENGARDE_INGEST_TOKEN` or `FENGARDE_INGEST_DEV_LOOPBACK` set: a failed construction, for example
+  an unusable `INGEST_HTTP_SPOOL_PATH`, a failed bind, or a stopped listener). With neither set, the HTTP listener is
+  refused on purpose, logged at start, and counts as not configured. With `FENGARDE_INGEST_SENDER_TOKENS_FILE` set, a
+  listener that does not start makes ws1 exit with status 2 instead.
 
 ## Mocks provided
 - `mocks/sample_syslog.txt`, `mocks/sample_snmp.json`, `mocks/sample_netflow.json`
