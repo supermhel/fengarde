@@ -4,13 +4,22 @@ Pure and stateless. Hashing is done by ``shared.causal_keys.key_hash`` (the one
 shared implementation); this module only picks the raw values and their scope
 and decides the trust level.
 
-Trust (ADR-012 "Scope trust"):
+Trust (ADR-012 "Scope trust", as amended by S2 on 2026-12-02):
 
-* The sender ``siem.sender.ip`` goes into the hash, and ``scope_trust`` is
-  ``observed``, ONLY when the operator declared ws1 directly reachable
-  (``FENGARDE_WS1_DIRECT=1``, default off: behind a proxy/NAT the shipper IP is
-  the proxy's, which would vouch for nothing) AND the event carries a sender ip.
-  Otherwise the sender is the empty string and the trust is ``asserted``.
+* ``scope_trust`` is ``observed`` ONLY when the trigger event carries
+  ``siem.sender.auth = {method, id}`` with ``method`` in
+  ``AUTHENTICATED_METHODS`` and a non-empty ``id``: ws1 writes that marker only
+  when the channel itself verified a credential naming ONE sender (today: a
+  per-sender HTTP ingest token). The sender part of the hash is then the
+  canonical JSON ``[method, id]``. Otherwise the sender is the empty string and
+  the trust is ``asserted``.
+* A peer address (``siem.sender.ip``) is NEVER an identity: on Docker Desktop
+  every outside sender reaches ws1 as the gateway address (B8,
+  docs/live-verification-2026-12-02.md section 5), and a UDP source can be
+  forged. It is neither hashed as the sender nor a reason for ``observed``.
+* ``FENGARDE_WS1_DIRECT`` is retired: it no longer upgrades trust and no longer
+  puts anything into the hash (``ws1_direct_is_set`` exists only so ws4 can warn
+  an operator who still sets it).
 * ``agent`` keys are self-declared by the monitored software: always
   ``declared``.
 
@@ -28,9 +37,29 @@ from shared.causal_keys import key_hash
 MAX_KEYS = 6
 _TRUE = ("1", "true", "yes", "on")
 
+#: ADR-012 S2: channel-authentication methods whose ``siem.sender.auth`` marker makes a key ``observed``. Only
+#: methods some ws1 listener really verifies belong here: ``token`` (per-sender HTTP ingest token). ``mtls`` and
+#: ``syslog_tls`` are named in the amendment but no ws1 listener terminates TLS, so they are NOT accepted (fail
+#: closed) until one does and has its own test.
+AUTHENTICATED_METHODS = frozenset({"token"})
 
-def ws1_direct() -> bool:
+
+def ws1_direct_is_set() -> bool:
+    """True when the retired ``FENGARDE_WS1_DIRECT`` is still set (ws4 logs a warning; it changes no key)."""
     return os.environ.get("FENGARDE_WS1_DIRECT", "").strip().lower() in _TRUE
+
+
+def sender_binding(event: dict) -> tuple[str, bool]:
+    """``(sender, bound)`` for the key hash: ``bound`` only for an authenticated-channel identity (see module doc).
+
+    The sender string is canonical JSON ``[method, id]`` so ``("a", "b:c")`` and ``("a:b", "c")`` cannot collide.
+    A peer ip, a self-label, the shared token or any flag never binds."""
+    auth = _d(_d(_d(event.get("siem")).get("sender")).get("auth"))
+    method, sid = auth.get("method"), auth.get("id")
+    if (isinstance(method, str) and method in AUTHENTICATED_METHODS
+            and isinstance(sid, str) and sid.strip()):
+        return json.dumps([method, sid.strip()], separators=(",", ":")), True
+    return "", False
 
 
 def _d(x: Any) -> dict:
@@ -71,9 +100,7 @@ def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
 def build_causal_keys(event: dict) -> list[dict]:
     siem = _d(event.get("siem"))
     tenant = siem.get("tenant") or "default"
-    sender_ip = _d(siem.get("sender")).get("ip")
-    bound = ws1_direct() and isinstance(sender_ip, str) and bool(sender_ip.strip())
-    sender = sender_ip.strip() if bound and isinstance(sender_ip, str) else ""
+    sender, bound = sender_binding(event)
     keys: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
     for ns, role, raw, scope in _candidates(event):
