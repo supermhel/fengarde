@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S3b item c: TOTP required for admins in the hardened profile)
+
+- WS-3 `FENGARDE_REQUIRE_ADMIN_MFA` (off by default; the hardened override sets it). An admin without active TOTP
+  still logs in but gets an enrolment-only session: `/auth/me`, logout and own `/auth/mfa/{enable,verify}`. Every
+  other route answers 403 `mfa_setup_required`, including the nginx `auth_request` gates `/auth/check` and
+  `/auth/check-admin`. The check runs per request, so the same session works once the code is verified. A user-store
+  error fails closed. Login and `/auth/me` return `mfa_setup_required`. Other roles and the machine key are
+  unchanged.
+- Console: such a session sees only the Account page, with a notice (EN/DE), and reloads into the console after
+  verify.
+- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced (OPEN with RBAC on and no
+  enforcement). New mutation (10 in total).
+- Tests: `services/ws3-indexer/test_admin_mfa_required.py` (run_all_tests.sh). Docs: `docs/hardened-profile.md` (Start,
+  design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
+  rows `hardened-profile-config` and `hardened-profile-live` cite it.
+
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
 - `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
