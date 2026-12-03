@@ -103,6 +103,7 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_controls_hold": "causal/controls/",
     # B4: keyed coverage, overall and split (eval/twin/keyed_coverage.py).
     "causal_coverage_all_storylines": "causal/coverage/value",
+    "causal_linkable_coverage_all_storylines": "causal/coverage/linkable_value",
     "causal_coverage_by_source": "causal/coverage/source/",
     "causal_coverage_by_family": "causal/coverage/family/",
     "causal_unkeyed_reasons": "causal/coverage/unkeyed/",
@@ -640,6 +641,8 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return f"{s['collapsed']}/{s['of']}"
     if field == "coverage":
         return pooled["coverage_all_storylines"]["value"]
+    if field == "linkable_coverage":
+        return pooled["keyed_coverage"]["total"]["linkable_value"]
     if field in ("cov_source", "cov_family"):
         kc = pooled["keyed_coverage"]["by_" + field.split("_")[1]]
         return {k: f"{v['keyed']}/{v['alerts']} (linkable {v.get('keyed_linkable', v['keyed'])})"
@@ -1143,7 +1146,7 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         key="causal_coverage_all_storylines",
-        label="causal coverage, attack alerts carrying a key (all storylines)",
+        label="causal coverage, attack alerts carrying any key, linkable or not (all storylines)",
         direction="info",
         source="scenario_matrix",
         scope="global",
@@ -1156,6 +1159,20 @@ METRICS: tuple[MetricSpec, ...] = (
             "agent key never makes a link causal. The honesty number a high link score cannot hide."),
     ),
     MetricSpec(
+        key="causal_linkable_coverage_all_storylines",
+        label="causal linkable coverage, attack alerts carrying a key ws8 can link (proc / flow / agent; all storylines)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _cl(d, "linkable_coverage"),
+        control_key="keyed_coverage_split",
+        blind_spot=(
+            "The coverage the causal-link claims rest on: an alert counts only if it carries a proc, flow or agent "
+            "key. The 'any key' row above also counts logon keys (Windows 4624 / 4672 / 4648), which are keyed but "
+            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Same "
+            "denominator: every attack alert of every storyline, no_keys storylines included at 0."),
+    ),
+    MetricSpec(
         key="causal_coverage_by_source",
         label="causal keyed coverage by source (keyed / attack alerts, and keyed_linkable: a proc/flow/agent key)",
         direction="info",
@@ -1166,7 +1183,8 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "keyed_linkable counts only keys ws8 can link (proc, flow, agent); a logon key is keyed but never "
             "linkable (no logon basis). Source = siem.source_type of the alert's trigger event. Only sources whose records carry a producer id "
-            "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid). The unkeyed Sysmon "
+            "ADR-012 accepts can be keyed (Sysmon ProcessGuid, Suricata flow_id, Zeek uid, Windows 4624 / 4672 / "
+            "4648 LogonId; the last is keyed but never linkable). The unkeyed Sysmon "
             "alerts come from twin records built without a ProcessGuid; real Sysmon always carries it. "
             'Real lab slice (B7, measured locally on one machine, not in the repo): Sysmon 1 / 5 / 11 records always carry ProcessGuid, Security 4688 never (PID only), and the real Security 4624 / 4648 records were keyed (logon); only 2 of 12 alerts carried a key, and every lab key was scope trust asserted (no shipper_ip, FENGARDE_WS1_DIRECT unset).'),
     ),
@@ -1181,7 +1199,8 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "Family = the contracts/rules file prefix. A family mixes sources: win holds Sysmon-triggered rules "
             "(keyed) and Security / PowerShell / System-triggered rules (unkeyed in this corpus), common holds flow "
-            "rules (keyed) and syslog / ASA / DNS rules (no producer id)."),
+            "rules (keyed), Windows 4624 / 4672 logon rules (keyed by logon, not linkable) and syslog / ASA / DNS "
+            "rules (no producer id)."),
     ),
     MetricSpec(
         key="causal_unkeyed_reasons",
@@ -1193,10 +1212,10 @@ METRICS: tuple[MetricSpec, ...] = (
         control_key="keyed_coverage_split",
         blind_spot=(
             "Reason read off ws4's own key extraction on the trigger event. source_emits_no_key is CORPUS-relative: "
-            "no record of that source in this corpus had a key (18 are twin Windows 4624 / 4672 records authored "
-            "without the logon field the parser maps to a logon key; 4104, 1102, 7045, 4728 / 4732 / 4726, 5136 are "
-            "record types the parser maps no key for). no_producer_key_on_record: the source keys other records, not "
-            "this one. pid_only: a PID without a producer GUID, not causal-grade per ADR-012. scope_missing: a key "
+            "no record of that source in this corpus had a key (Active Directory 4625, syslog, ASA, DNS, ...). "
+            "no_producer_key_on_record: the source keys other records, not this one (Windows 4104, 1102, 7045, "
+            "4728 / 4732 / 4726, 5136 are record types the parser maps no key for; twin Sysmon EID 3 records built "
+            "without ProcessGuid). pid_only: a PID without a producer GUID, not causal-grade per ADR-012. scope_missing: a key "
             "value without its scope (an MCP record with no agent id: the mcp_agent parser stamps the ADR-012 "
             "agent_session scope, the agent runtime, only from an agent id). Record type = source:EventID from the raw record. The twin has no Security 4688 or "
             "4662 trigger."),

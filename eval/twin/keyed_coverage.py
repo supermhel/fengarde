@@ -23,9 +23,10 @@ claim can name where keys come from and why the rest has none:
       no_producer_key_on_record  the record carries no producer key at all, while OTHER records of the same source
                                  in the same corpus do (e.g. a Sysmon record type without a GUID field)
       source_emits_no_key        CORPUS-relative: no record of this source in THIS corpus carried a key. That covers
-                                 sources with no producer id (syslog, ASA, DNS, CloudTrail, OPC UA, ...) AND twin
-                                 records authored without a field the parser would key (twin Windows 4624 / 4672 lack
-                                 TargetLogonId / SubjectLogonId, which the parser maps to a logon key when present).
+                                 sources with no producer id (syslog, ASA, DNS, CloudTrail, OPC UA, ...) AND records
+                                 authored without a field the parser would key (until 2026-12-03 the twin's Windows
+                                 4624 / 4672 lacked TargetLogonId / SubjectLogonId; with them, the other Windows
+                                 record types moved to no_producer_key_on_record).
                                  A parser regression that dropped e.g. ProcessGuid from every record of a source would
                                  also land here; the per-source keyed ratchet atom still goes red on it
       key_not_on_alert           ws4's candidates hash to a key, yet the alert carries none: a defect in the alert
