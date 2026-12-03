@@ -131,24 +131,43 @@ def run_once(bus) -> dict:
 #   * bus unreachable -> the worker's consume() raises -> /health reports 503;
 #   * UDP daemon down -> the handler raises on every heartbeat -> the message
 #     is never acked, piling it into the PEL and counting "failed" on /metrics.
+#     A handler exception never reached /health, so serve() also gets
+#     listener_health_check(): /health answers 503 with the reason while a
+#     required listener is down (review M2b of PR #245, follow-up).
 # WS-1 is a producer (it has no bus-consumer contract), so this is a private
 # self-check topic fed by _start_syslog_liveness_producer() below.
 _HEALTH_TOPIC = "ws1.liveness"
 _HEALTH_GROUP = "ws1-health"
 
 
+def listener_health_check(udp, http=None, tcp=None):
+    """Zero-arg check for ``serve(health_check=...)``: the reason a required ingest listener is down, else None.
+
+    UDP is always required; HTTP and TCP only when they were constructed (None = not configured or refused at
+    construction, which is logged at start)."""
+
+    def check():
+        if udp is None or not udp.is_running():
+            return "syslog UDP ingest daemon is not running"
+        if http is not None and not http.is_running():
+            return "HTTP/JSON ingest daemon is not running"
+        if tcp is not None and not tcp.is_running():
+            return "syslog TCP ingest daemon is not running"
+        return None
+
+    return check
+
+
 def build_health_handlers(udp, http=None, tcp=None):
     """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
+    check = listener_health_check(udp, http, tcp)
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
         # daemons -- WS-1's actual reason to exist -- are still running.
-        if udp is None or not udp.is_running():
-            raise RuntimeError("syslog UDP ingest daemon is not running")
-        if http is not None and not http.is_running():
-            raise RuntimeError("HTTP/JSON ingest daemon is not running")
-        if tcp is not None and not tcp.is_running():
-            raise RuntimeError("syslog TCP ingest daemon is not running")
+        problem = check()
+        if problem:
+            raise RuntimeError(problem)
 
     return {_HEALTH_TOPIC: (_HEALTH_GROUP, handler)}
 
@@ -299,7 +318,7 @@ def main() -> None:
                               so_rcvbuf=udp_so_rcvbuf)
         udp.start()
     except OSError as exc:
-        # e.g. port in use, or 514 without elevation. Stay up for /health anyway.
+        # e.g. port in use, or 514 without elevation. Stay up so /health can answer 503 with the reason.
         log.error("syslog UDP bind failed", host=syslog_host, port=syslog_port,
                   error=str(exc))
 
@@ -354,9 +373,9 @@ def main() -> None:
     except (ValueError, OSError) as exc:
         log.error("HTTP/JSON ingest not started", error=str(exc))
         if os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"):
-            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest. Staying up would leave
-            # /health green with that path gone (the runner's /health reflects bus reachability only; a liveness
-            # handler error is logged, not surfaced), so fail the process instead: the orchestrator sees the exit.
+            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest, so fail the process
+            # (the orchestrator sees the exit). A refused constructor leaves http=None, which listener_health_check
+            # treats as "not configured", so /health alone would not catch this case.
             log.error("exiting: FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start",
                       exit_code=2)
             if udp is not None:
@@ -418,7 +437,8 @@ def main() -> None:
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
               metrics_provider=lambda: _syslog_metrics(udp, http, tcp),
-              bus_factory=lambda: bus)
+              bus_factory=lambda: bus,
+              health_check=listener_health_check(udp, http, tcp))
     finally:
         if udp is not None:
             udp.stop()

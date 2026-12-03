@@ -607,8 +607,8 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
   hash, so a key is scoped to (token sender, host). A sender can therefore only forge within its own identity, which
   is the "compromised host" limit already in Risks.
 - *Refused at start.* Any of these refuses the HTTP listener, and because a sender token file is configured, ws1
-  then exits with status 2 instead of staying up (its `/health` reflects bus reachability only, so a silently
-  missing listener would read healthy): a token that is not 32-512 printable ASCII characters, a
+  then exits with status 2 instead of staying up (a listener refused at construction counts as "not configured"
+  to ws1's `/health`, so a silently missing listener would read healthy): a token that is not 32-512 printable ASCII characters, a
   sender id longer than 31 characters (so a line written as `<token> <id>` cannot pass), a token listed for
   two senders or twice, a token equal to the shared token, a malformed line.
 - *Comparison.* Every presented token is compared in constant time against every registered token, with no early

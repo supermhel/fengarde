@@ -76,6 +76,10 @@
   keeps the seed on and logs a warning.
 - Other tuning env vars: `SYSLOG_UDP_WORKERS`, `SYSLOG_UDP_QUEUE_MAXSIZE`,
   `SYSLOG_UDP_SO_RCVBUF`, `PORT` (health server).
+- `/health` (on `PORT`) answers 503 `degraded` while the bus is unreachable, and also while a required ingest listener
+  is down, with the reason in `error`: syslog UDP always, HTTP/JSON and syslog TCP when they were constructed (a failed
+  bind or a listener that stopped). A listener refused at construction (for example no ingest token) is logged at start
+  and counts as not configured.
 
 ## Mocks provided
 - `mocks/sample_syslog.txt`, `mocks/sample_snmp.json`, `mocks/sample_netflow.json`
