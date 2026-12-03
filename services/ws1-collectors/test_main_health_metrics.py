@@ -247,7 +247,8 @@ class TestListenerHealthCheck(unittest.TestCase):
 
     def test_broken_check_is_503(self):
         def boom():
-            raise ValueError("x")
+            # Review R3 of PR #271: an exception message can carry an address; it must not reach /health.
+            raise ValueError("redis 10.9.8.7:6379 refused")
         handler = runner._make_health_handler("svc", runner.HealthState(), None, None, boom)
         from http.server import ThreadingHTTPServer
         srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -257,12 +258,14 @@ class TestListenerHealthCheck(unittest.TestCase):
             status, body = _http_status(f"http://127.0.0.1:{srv.server_address[1]}/health")
             self.assertEqual(status, 503, body)
             self.assertIn("health check failed: ValueError", body)
+            self.assertNotIn("10.9.8.7", body, "the exception message (an address) must stay out of /health")
+            self.assertNotIn("6379", body)
         finally:
             srv.shutdown()
             srv.server_close()
 
 
-def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1"):
+def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=None):
     """Real ws1 main.py (subprocess, memory bus, loopback): return the /health status and body once it answers."""
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
@@ -273,6 +276,7 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1"):
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
               "FENGARDE_INGEST_SENDER_TOKENS_FILE"):
         env.pop(k, None)
+    env.update(extra_env or {})
     proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace")
@@ -321,6 +325,16 @@ class TestRealDaemonHealth(unittest.TestCase):
         self.assertIn("syslog TCP listener not started", out)
         self.assertEqual(status, 503, f"TCP bind failed -> /health must be 503, got {status} {body}: {out[-800:]}")
         self.assertEqual(body.get("error"), "syslog TCP ingest daemon is not running")
+
+    def test_http_bind_failure_is_503(self):
+        # Review M2 of PR #271: with a token the HTTP listener is constructed and binds in start(); a failed bind must
+        # reach /health, so main() must wire http into the check (dropping that argument fails this test).
+        status, body, out = _run_real_daemon("127.0.0.1", extra_env={
+            "FENGARDE_INGEST_TOKEN": "health-test-ingest-token-0123456789abcdef",
+            "INGEST_HTTP_HOST": "203.0.113.1"})
+        self.assertIn("HTTP/JSON ingest not started", out)
+        self.assertEqual(status, 503, f"HTTP bind failed -> /health must be 503, got {status} {body}: {out[-800:]}")
+        self.assertEqual(body.get("error"), "HTTP/JSON ingest daemon is not running")
 
 
 class _RaisingSock:
