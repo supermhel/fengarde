@@ -37,6 +37,7 @@ SECRETS = {
     "OPENSEARCH_ADMIN_PASSWORD": (32, True, "OpenSearch superuser `admin` (provisioning, operators)"),
     "OPENSEARCH_DASHBOARDS_PASSWORD": (32, True, "OpenSearch Dashboards server user `kibanaserver`"),
     "OPENSEARCH_INDEXER_PASSWORD": (32, True, "WS-3's own OpenSearch user `fengarde_indexer`"),
+    "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD": (48, False, "key that signs OpenSearch Dashboards session cookies (plugin: 32+)"),
     "GF_SECURITY_ADMIN_PASSWORD": (24, True, "Grafana admin (observability profile)"),
     "FENGARDE_INGEST_TOKEN": (40, False, "bearer token for HTTP ingest via https://ingest.internal"),
 }
@@ -65,6 +66,9 @@ def render() -> str:
         "# FENGARDE_TLS_BIND=192.0.2.10",
         "# Optional: receive unauthenticated syslog UDP on a management-segment address (SECURITY.md section 5)",
         "# FENGARDE_SYSLOG_BIND=192.0.2.10",
+        "# Only for volumes from a hardened run made before the volume guard existed; never for demo volumes",
+        "# (docs/hardened-profile.md, 'Volumes from another profile')",
+        "# FENGARDE_ADOPT_VOLUMES=hardened",
         "",
     ]
     return "\n".join(lines)
