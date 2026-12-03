@@ -53,24 +53,45 @@ Grafana's `admin`/`admin` (Grafana stores it in `grafana.db` on its first start 
 file afterwards), and the demo inventory and audit trail.
 
 A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
-before every service that keeps data in a named volume (Redis, OpenSearch, WS-3 and its init
-container, WS-6, Grafana); they wait for it to exit 0. It mounts `os-data`, `redis-data`,
-`ws3-indexer-data`, `inventory-data` and `grafana-data` read-only and looks for the files each
-service writes on its first start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or
-`rbac.sqlite`, `inventory.db`, `grafana.db`). Its own volume, `hardened-profile-state`, holds a
-marker:
+first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
+OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter) or
+through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the whole dependency
+chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data` and `grafana-data`
+read-only and looks for the files each service writes on its first start (`nodes`, `dump.rdb` or
+`appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`). A shared volume,
+`hardened-profile-state`, holds one marker file:
 
-- marker present: the volumes were approved before, the stack starts;
-- no marker and none of those files: fresh volumes, the guard writes the marker, the stack starts;
-- no marker but data found: the guard exits 1, names the files, and nothing that holds data starts
-  (`docker compose ps -a` shows the guard's exit code; `docker logs siem-hardened-volume-guard`
-  shows the files).
+- marker `hardened`: the volumes were approved before, the stack starts;
+- marker `demo`: the demo started on these volumes (below); the guard exits 1;
+- no marker and none of those files: fresh volumes, the guard writes `hardened`, the stack starts;
+- no marker but data found: the guard exits 1 and names the files.
 
-To start the hardened profile after a demo, delete the demo's volumes first (`make down` runs
-`down -v`; this deletes the demo data) or use another compose project
-(`docker compose -p fengarde-prod ...`). Volumes from a hardened run made before this guard existed
-have no marker either: set `FENGARDE_ADOPT_VOLUMES=hardened` once (in `infra/hardened.env` or the
-environment) to have the guard mark them, then remove it. Never set it for demo volumes.
+On a refusal no service that mounts a named volume starts (`docker compose ps -a` shows the
+guard's exit code; `docker logs siem-hardened-volume-guard` says why).
+
+The demo marks the volumes itself. The base compose file has a one-shot `demo-profile-mark` that
+writes `demo` into `hardened-profile-state` on every demo start, before any demo service that
+holds data starts; the hardened override turns it into a no-op. So `make up` on volumes the
+hardened profile created makes the next `make up-hardened` refuse, even if the demo wrote nothing
+the guard looks for. `hardened-profile-state` is declared in the base file too, so `make down`
+(`down -v`) deletes it with the data.
+
+To start the hardened profile after a demo, delete the demo's volumes first (`make down`; this
+deletes the demo data) or use another compose project (`docker compose -p fengarde-prod ...`).
+
+Volumes from a hardened run made before this guard existed have data and no marker. Adopt them
+with one start, the variable on the command line only:
+
+```sh
+FENGARDE_ADOPT_VOLUMES=hardened docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
+```
+
+Never set it for demo volumes, and never put it in `infra/hardened.env`: the surface check reports
+`volumes-from-demo` OPEN while it is set, so `make up-hardened` stops. It does not adopt volumes
+marked `demo`. If you are sure such volumes hold only hardened data, delete the marker yourself
+(`docker run --rm -v infra_hardened-profile-state:/state busybox:1.36 rm /state/fengarde-profile`)
+and adopt them as above.
 
 ## Design note: every SECURITY.md surface, and what the hardened profile does to it
 
@@ -137,12 +158,19 @@ in it.
   `securityadmin.sh`), Grafana's admin UI and the console's user management, then update the env
   file. Or start from fresh volumes (`make down-hardened`, then `docker volume rm` the volumes;
   this deletes data).
-- **The reverse direction is not guarded.** `make up` (demo) on volumes the hardened profile
+- **The demo does not refuse hardened volumes.** `make up` (demo) on volumes the hardened profile
   created starts OpenSearch with its security plugin off on the hardened data, so that data is
-  readable without a login on `127.0.0.1:9200`. The demo profile has no guard, so the demo path
-  stays unchanged. Use a separate compose project for demos on a host with a hardened install.
-- **The volume guard checks for known data files only.** It recognises the first-start files listed
-  in "Volumes from another profile". A volume holding only other files passes as fresh.
+  readable without a login on `127.0.0.1:9200` while the demo runs. The demo only marks the
+  volumes, so the next hardened start refuses them. Use a separate compose project for demos on a
+  host with a hardened install.
+- **Without a marker, the volume guard checks for known data files only.** It recognises the
+  first-start files listed in "Volumes from another profile", in those five volumes. A volume
+  holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
+  passes as fresh. Any demo start writes the `demo` marker, so this matters only when
+  `hardened-profile-state` was deleted separately.
+- **Anyone with Docker access on the host reads every secret.** The profile passes secrets as
+  environment variables (`docker inspect`, `docker compose config` print them), and the volumes
+  hold the data unencrypted.
 - **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
   the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
@@ -162,7 +190,7 @@ in it.
 
 ## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs on 2026-12-02 and one on 2026-12-03, each starting on a fresh set of volumes. None is part
+Two runs on 2026-12-02 and two on 2026-12-03, each starting on a fresh set of volumes. None is part
 of CI.
 
 ### First run
@@ -241,6 +269,24 @@ Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws
 - **Missing variable.** The Dashboards image with the mounted file and no
   `FENGARDE_DASHBOARDS_COOKIE_PASSWORD` exits 1: `Unknown environment variable referenced in config
   : FENGARDE_DASHBOARDS_COOKIE_PASSWORD`.
+
+### Review fix for #256: hardened, then demo, then hardened (2026-12-03)
+
+One new compose project on fresh volumes, with the demo marker and the guard as in this commit.
+`docker compose -f infra/docker-compose.yml config --volumes` lists `hardened-profile-state`, so
+`make down` (`down -v` on that file) deletes it; `down -v` itself was not run.
+
+- **Hardened on fresh volumes**: `up -d` exit 0 after 318 s (image build included); the guard
+  exited 0 ("fresh volumes; marked them as hardened"); `demo-profile-mark` ran as the no-op and
+  exited 0; the marker read `hardened`. `down` exit 0.
+- **Demo (`make up`) on the same volumes**: `up -d` exit 0 after 106 s; `demo-profile-mark` exited
+  0 before Redis started (finished 1.8 s earlier); the marker read `demo`. `down` exit 0.
+- **Hardened again**: `up -d` exit 1 after 9 s, `service "hardened-volume-guard" didn't complete
+  successfully: exit 1`; the guard said the demo profile had started on these volumes. Redis,
+  OpenSearch, the ws3 init and the ws1 spool init stayed `created`; no container of the project
+  was running.
+- **The same with `FENGARDE_ADOPT_VOLUMES=hardened`**: exit 1 again, nothing running; the marker
+  still read `demo`. `down` (no `-v`) left no container.
 
 ## Live check (manual, not reproduced in CI)
 
