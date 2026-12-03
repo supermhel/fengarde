@@ -40,6 +40,8 @@ paste the relevant passing test output here
 ## Checklist
 
 - [ ] One logical change (no unrelated refactors bundled in).
+- [ ] Changelog entry added as a new file `changelog.d/<pr-or-branch>.<type>.md`; `CHANGELOG.md`
+      itself is not edited (release PRs excepted, see `changelog.d/README.md`).
 - [ ] I did not hand-set `type_uid` (it's derived via `base_event()`).
 - [ ] Output still validates against Contract A (OCSF).
 - [ ] No real secrets, credentials, or real PII/IPs committed (samples are redacted).
