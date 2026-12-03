@@ -155,6 +155,32 @@ def detector_parity(client, ns: str) -> list[str]:
     return fails
 
 
+def _snapshot(client, pre: str) -> dict:
+    """{key minus `pre`: (type, body, ttl)} for every key under `pre`, read in two
+    pipelined round trips. One call per key made the read of ~4,800 keys slow
+    enough that TTLs drifted past the 2 s tolerance depending on where a key fell
+    in the scan, which failed the comparison on keys that were in fact equal.
+    S11 keyed evidence windows add a hash (`:kh:`) next to their zset (`:k:`)."""
+    keys = list(client.scan_iter(pre + "*"))
+    pipe = client.pipeline(transaction=False)
+    for k in keys:
+        pipe.type(k)
+    kinds = [t.decode() if isinstance(t, bytes) else t for t in pipe.execute()]
+    pipe = client.pipeline(transaction=False)
+    for k, kind in zip(keys, kinds):
+        if kind == "hash":
+            pipe.hgetall(k)
+        else:
+            pipe.zrange(k, 0, -1, withscores=True)
+        pipe.ttl(k)
+    res = pipe.execute()
+    state = {}
+    for i, (k, kind) in enumerate(zip(keys, kinds)):
+        body, ttl = res[2 * i], res[2 * i + 1]
+        state[k[len(pre):]] = (kind, sorted(body.items()) if kind == "hash" else body, ttl)
+    return state
+
+
 def pipeline_parity(client, ns: str) -> list[str]:
     """Detector with all of an event's window ops in ONE pipelined Redis call vs
     the sequential loop, same stream, separate namespaces: identical per-event
@@ -177,16 +203,7 @@ def pipeline_parity(client, ns: str) -> list[str]:
             matched.append(tuple(r.id for r in m))
         for ev in events:
             ws4.detect_one(sink, det, dict(ev))
-        state = {}
-        pre = f"{ns}:pl:{variant}:"
-        for k in client.scan_iter(pre + "*"):
-            # S11: keyed evidence windows add a hash (`:kh:`) next to their zset (`:k:`)
-            kind = client.type(k)
-            kind = kind.decode() if isinstance(kind, bytes) else kind
-            body = (sorted(client.hgetall(k).items()) if kind == "hash"
-                    else client.zrange(k, 0, -1, withscores=True))
-            state[k[len(pre):]] = (kind, body, client.ttl(k))
-        out[variant] = (matched, sink.alerts, state)
+        out[variant] = (matched, sink.alerts, _snapshot(client, f"{ns}:pl:{variant}:"))
     fails = []
     (m1, a1, s1), (m2, a2, s2) = out["seq"], out["pipe"]
     if not any(m1):
@@ -201,8 +218,10 @@ def pipeline_parity(client, ns: str) -> list[str]:
     else:
         for k in s1:
             (k1, z1, t1), (k2, z2, t2) = s1[k], s2[k]
-            if k1 != k2 or z1 != z2 or abs(t1 - t2) > 2:
-                fails.append(f"pipeline parity: window {k} differs")
+            what = ("type" if k1 != k2 else "body" if z1 != z2 else "ttl" if abs(t1 - t2) > 2 else None)
+            if what:
+                fails.append(f"pipeline parity: window {k} differs in {what}: "
+                             f"seq={(k1, z1, t1)!r:.200} pipe={(k2, z2, t2)!r:.200}")
                 break
     print(f"  pipeline parity: {len(events)} events x2, {len(a1)} alert messages, {len(s1)} window keys")
     return fails
