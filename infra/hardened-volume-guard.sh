@@ -11,11 +11,14 @@
 # inventory and audit trail. The hardened settings would then run on top of that data.
 #
 # How: the data volumes are mounted read-only under $GUARD_CHECK_DIR (default /check); the guard
-# looks for the files each service writes on its first start. The hardened profile's own state
-# volume ($GUARD_STATE_DIR, default /state) holds the marker this guard writes when it approves a
-# fresh set of volumes. Outcomes:
+# looks for the files each service writes on its first start. The shared state volume
+# ($GUARD_STATE_DIR, default /state) holds one marker file: this guard writes "hardened" when it
+# approves a fresh set of volumes, and every demo start writes "demo" before any demo service
+# that holds data starts (service demo-profile-mark in infra/docker-compose.yml). Outcomes:
 #
-#   marker present                  -> volumes belong to the hardened profile, start (exit 0)
+#   marker "hardened"               -> volumes belong to the hardened profile, start (exit 0)
+#   marker "demo"                   -> the demo started on these volumes: refuse (exit 1), even
+#                                      with FENGARDE_ADOPT_VOLUMES, and say how to recover
 #   no marker, no data files        -> fresh volumes: write the marker, start (exit 0)
 #   no marker, data files found     -> refuse (exit 1) and name the files
 #   no marker, data files found, FENGARDE_ADOPT_VOLUMES=hardened
@@ -32,9 +35,18 @@ STATE="${GUARD_STATE_DIR:-/state}"
 MARK="$STATE/fengarde-profile"
 TAG="FENGARDE hardened volume guard"
 
-if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "hardened" ]; then
+mark=""
+if [ -f "$MARK" ]; then
+  mark="$(cat "$MARK")"
+fi
+if [ "$mark" = "hardened" ]; then
   echo "$TAG: volumes were created by the hardened profile; starting"
   exit 0
+fi
+if [ "$mark" = "demo" ]; then
+  echo "$TAG: refusing to start: the demo profile ('make up') started on these volumes, so they may hold demo data written with OpenSearch security off and Grafana's admin/admin" >&2
+  echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  exit 1
 fi
 
 found=""

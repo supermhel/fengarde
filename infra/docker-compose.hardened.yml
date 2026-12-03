@@ -18,7 +18,8 @@
 x-prod-env: &prod-env
   FENGARDE_PROFILE: prod
 
-# Services that keep data in a named volume wait for the volume guard (below) to approve.
+# Every service that mounts a named volume waits for the volume guard (below) to approve,
+# directly or through a dependency (tools/check_open_surfaces.py checks the whole chain).
 x-after-volume-guard: &after-volume-guard
   hardened-volume-guard: { condition: service_completed_successfully }
 
@@ -42,6 +43,10 @@ services:
       - inventory-data:/check/inventory-data:ro
       - grafana-data:/check/grafana-data:ro
     restart: "no"
+
+  # The base file's demo marker must not run here: it would mark these volumes as demo volumes.
+  demo-profile-mark:
+    entrypoint: ["true"]
 
   # Caddy is the only listener on the network: 127.0.0.1:443 by default, FENGARDE_TLS_BIND for a
   # LAN address. The TLS file puts it in the opt-in `tls` profile; here it is always on.
@@ -115,6 +120,12 @@ services:
   ws2-normalization:
     environment: *prod-env
 
+  ws1-spool-init:
+    depends_on: *after-volume-guard
+
+  goatcounter:
+    depends_on: *after-volume-guard
+
   ws3-indexer-init:
     # chowns ws3-indexer-data; waits for the guard like every other user of a data volume.
     depends_on: *after-volume-guard
@@ -182,5 +193,6 @@ services:
         exec /run.sh
 
 volumes:
-  # The volume guard's marker (one file, "hardened"): this set of volumes belongs to the hardened profile.
+  # The volume guard's marker (one file: "hardened", or "demo" once the demo started on these
+  # volumes). Also declared in the base file, so `make down` deletes it with the data.
   hardened-profile-state:
