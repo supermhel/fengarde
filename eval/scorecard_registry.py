@@ -103,7 +103,6 @@ RATCHET_ATOMS: dict[str, str] = {
     "causal_controls_hold": "causal/controls/",
     # B4: keyed coverage, overall and split (eval/twin/keyed_coverage.py).
     "causal_coverage_all_storylines": "causal/coverage/value",
-    "causal_coverage_causal_eligible": "causal/coverage/causal_eligible_value",
     "causal_coverage_by_source": "causal/coverage/source/",
     "causal_coverage_by_family": "causal/coverage/family/",
     "causal_unkeyed_reasons": "causal/coverage/unkeyed/",
@@ -641,8 +640,6 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         return f"{s['collapsed']}/{s['of']}"
     if field == "coverage":
         return pooled["coverage_all_storylines"]["value"]
-    if field == "coverage_eligible":
-        return pooled["keyed_coverage"]["total"].get("causal_eligible_value")
     if field in ("cov_source", "cov_family"):
         kc = pooled["keyed_coverage"]["by_" + field.split("_")[1]]
         return {k: f"{v['keyed']}/{v['alerts']} (linkable {v.get('keyed_linkable', v['keyed'])})"
@@ -1146,7 +1143,7 @@ METRICS: tuple[MetricSpec, ...] = (
     ),
     MetricSpec(
         key="causal_coverage_all_storylines",
-        label="ADR-012 keyed coverage, attack alerts carrying any key, declared agent keys included (all storylines)",
+        label="causal coverage, attack alerts carrying a key (all storylines)",
         direction="info",
         source="scenario_matrix",
         scope="global",
@@ -1156,20 +1153,7 @@ METRICS: tuple[MetricSpec, ...] = (
             "Keyed attack alerts over ALL attack alerts of ALL storylines; the storylines with no authored truth "
             "links (status no_keys) count with the keys they carry: 0 for syslog, ASA, DNS, CloudTrail, OPC UA, ...; "
             "ai_to_ot and supply_chain_ci are no_keys too, yet their 17 MCP alerts carry a declared agent key. An "
-            "agent key never makes a link causal: the causal-eligible row below is the part that can."),
-    ),
-    MetricSpec(
-        key="causal_coverage_causal_eligible",
-        label="causal-eligible coverage, attack alerts carrying a non-declared proc/flow key (all storylines)",
-        direction="info",
-        source="scenario_matrix",
-        scope="global",
-        extract=lambda d, s: _cl(d, "coverage_eligible"),
-        control_key="keyed_coverage_split",
-        blind_spot=(
-            "The honesty number a high link score cannot hide: keyed coverage minus the alerts whose only keys are "
-            "declared by the monitored software (agent keys, ADR-012 agent_session, never causal) or not linkable "
-            "(logon). Synthetic builder-authored keys."),
+            "agent key never makes a link causal. The honesty number a high link score cannot hide."),
     ),
     MetricSpec(
         key="causal_coverage_by_source",

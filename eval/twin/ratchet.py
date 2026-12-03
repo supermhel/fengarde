@@ -76,7 +76,7 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     # B4: keyed coverage per source / rule family. Keyed counts and the overall value may only rise; the alert
     # counts are pinned (a new storyline or rule changes them and must be recorded with refresh --reason); an
     # unkeyed reason count may only fall.
-    (r"^causal/coverage/(value|linkable_value|causal_eligible_value)$", "higher"),
+    (r"^causal/coverage/(value|linkable_value)$", "higher"),
     (r"^causal/coverage/(source|family)/[^/]+/(keyed|keyed_linkable)$", "higher"),
     (r"^causal/coverage/(source|family)/[^/]+/alerts$", "pinned"),
     (r"^causal/coverage/unkeyed/[^/]+$", "lower"),

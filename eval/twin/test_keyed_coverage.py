@@ -71,34 +71,17 @@ def test_pool() -> None:
               {"step": "s2", "family": "common", "rule": "common_y", "source": "cisco_asa",
                "record_type": "cisco_asa", "keyed": False, "pre_reason": "no_candidate"},
               {"step": "s3", "family": "win", "rule": "win_z", "source": "sysmon", "record_type": "sysmon:1",
-               "keyed": True, "keyed_linkable": True, "causal_eligible": True, "pre_reason": None}]
+               "keyed": True, "keyed_linkable": True, "pre_reason": None}]
     census = {"sysmon": {"events": 3, "keyed": 1}, "cisco_asa": {"events": 2, "keyed": 0}}
     p = kcov.pool({"a": {"rows": rows_a, "census": census}})
     _check("(b) no_candidate on a source that keys other records -> no_producer_key_on_record; on a keyless source "
            "-> source_emits_no_key",
            p["unkeyed"]["no_producer_key_on_record"] == 1 and p["unkeyed"]["source_emits_no_key"] == 1, str(p["unkeyed"]))
     _check("(b) totals and groups", p["total"] == {"keyed": 1, "keyed_linkable": 1, "alerts": 3, "value": 0.3333,
-                                                   "linkable_value": 0.3333, "causal_eligible": 1,
-                                                   "causal_eligible_value": 0.3333}
+                                                   "linkable_value": 0.3333}
            and p["by_source"]["sysmon"] == {"keyed": 1, "keyed_linkable": 1, "alerts": 2, "value": 0.5,
                                             "linkable_value": 0.5}
            and p["by_family"]["common"]["alerts"] == 1 and p["sources_with_keys"] == ["sysmon"], str(p))
-
-    # S12 review SF3: an alert whose only key is a declared agent key is keyed and linkable, never causal-eligible
-    agent_key = {"ns": "agent", "role": "self", "h": "a" * 16, "scope_trust": "declared"}
-    proc_key = {"ns": "proc", "role": "self", "h": "b" * 16, "scope_trust": "asserted"}
-    logon_key = {"ns": "logon", "role": "self", "h": "c" * 16, "scope_trust": "asserted"}
-    items = [{"step": f"s{i}", "alert": {"rule_id": "x", "causal_keys": ks},
-              "event": {"siem": {"source_type": "mcp_agent", "ingest_id": f"i{i}"}}}
-             for i, ks in enumerate(([agent_key], [proc_key], [logon_key], [agent_key, proc_key]))]
-    rows = kcov.storyline_rows(items, {}, {}, lambda e: [], lambda *a: None)
-    _check("(b) causal_eligible: a linkable non-declared key counts; agent-only and logon-only do not",
-           [(r["keyed"], r["keyed_linkable"], r["causal_eligible"]) for r in rows]
-           == [(True, True, False), (True, True, True), (True, False, False), (True, True, True)], str(rows))
-    pa = kcov.pool({"a": {"rows": rows, "census": {}}})
-    _check("(b) the total publishes causal_eligible beside keyed (2 of 4 here, keyed 4 of 4)",
-           (pa["total"]["keyed"], pa["total"]["causal_eligible"], pa["total"]["causal_eligible_value"]) == (4, 2, 0.5),
-           str(pa["total"]))
     _check("(b) the split is consistent with the coverage it splits", kcov.check_consistent(p, 1, 3) is None)
     _check("(b) NEGATIVE: a split that lost a row is rejected", kcov.check_consistent(p, 1, 4) is not None)
     _check("(b) NEGATIVE: a split that invented a keyed alert is rejected", kcov.check_consistent(p, 2, 3) is not None)

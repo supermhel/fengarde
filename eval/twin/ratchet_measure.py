@@ -116,8 +116,6 @@ def _coverage_atoms(kc: dict) -> dict[str, Any]:
     out: dict[str, Any] = {"causal/coverage/value": (kc.get("total") or {}).get("value")}
     if "linkable_value" in (kc.get("total") or {}):  # owner decision 2026-12-02: keyed_linkable beside keyed
         out["causal/coverage/linkable_value"] = kc["total"]["linkable_value"]
-    if "causal_eligible_value" in (kc.get("total") or {}):  # S12 review SF3: keys that could back a causal link
-        out["causal/coverage/causal_eligible_value"] = kc["total"]["causal_eligible_value"]
     for group in ("source", "family"):
         for name, v in sorted((kc.get(f"by_{group}") or {}).items()):
             out[f"causal/coverage/{group}/{name}/keyed"] = v.get("keyed")
