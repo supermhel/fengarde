@@ -25,6 +25,7 @@ $stateFile   = "$lab\lab-state.json"       # what the machine had before the FIR
 $auditBackup = "$lab\auditpol-backup.csv"  # full audit policy before the FIRST run; restored by -Undo
 $guidLogon   = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # Logon
 $guidProcess = '{0CCE922B-69AE-11D9-BED3-505054503030}'   # Process Creation
+$guidProcEnd = '{0CCE922C-69AE-11D9-BED3-505054503030}'   # Process Termination (4689)
 $polKey      = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
 $cmdLineName = 'ProcessCreationIncludeCmdLine_Enabled'
 
@@ -47,9 +48,10 @@ if ($Undo) {
     Run 'audit policy restore' { auditpol /restore /file:$auditBackup }
     $restoreOk = ($LASTEXITCODE -eq 0)
   } else {
-    Write-Warning "No audit backup at $auditBackup; setting Logon and Process Creation to No Auditing instead."
+    Write-Warning "No audit backup at $auditBackup; setting Logon, Process Creation and Process Termination to No Auditing instead."
     Run 'logon audit off'   { auditpol /set /subcategory:$guidLogon /success:disable /failure:disable }
     Run 'process audit off' { auditpol /set /subcategory:$guidProcess /success:disable /failure:disable }
+    Run 'process end audit off' { auditpol /set /subcategory:$guidProcEnd /success:disable /failure:disable }
   }
   if ($state -and $null -ne $state.cmdLinePrev) {
     Set-ItemProperty $polKey -Name $cmdLineName -Value ([int]$state.cmdLinePrev) -Type DWord
@@ -64,7 +66,7 @@ if ($Undo) {
   } else {
     Write-Warning "Audit policy restore failed; keeping $auditBackup and $stateFile so you can retry -Undo or run: auditpol /restore /file:$auditBackup"
   }
-  "Undone. Output files in $lab are left in place. Verify with: auditpol /get /subcategory:$guidLogon,$guidProcess"
+  "Undone. Output files in $lab are left in place. Verify with: auditpol /get /subcategory:$guidLogon,$guidProcess,$guidProcEnd"
   return
 }
 
@@ -76,7 +78,7 @@ if (-not (Test-Path $stateFile)) {
   @{ sysmonPresent = $sysmonPresent; cmdLinePrev = $prev } | ConvertTo-Json | Set-Content -Encoding UTF8 $stateFile
   Run 'audit policy backup' { auditpol /backup /file:$auditBackup }
 }
-auditpol /get /subcategory:$guidLogon,$guidProcess | Tee-Object "$lab\auditpol-before.txt"
+auditpol /get /subcategory:$guidLogon,$guidProcess,$guidProcEnd | Tee-Object "$lab\auditpol-before.txt"
 
 # 2. Changes (reverted by -Undo).
 if (-not (Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue)) {
@@ -86,6 +88,7 @@ if (-not (Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue)) {
 }
 Run 'logon audit on'   { auditpol /set /subcategory:$guidLogon /success:enable /failure:enable }
 Run 'process audit on' { auditpol /set /subcategory:$guidProcess /success:enable }
+Run 'process end audit on' { auditpol /set /subcategory:$guidProcEnd /success:enable }
 if (-not (Test-Path $polKey)) { New-Item -Path $polKey | Out-Null }   # never -Force: it would wipe existing values under the key
 Set-ItemProperty $polKey -Name $cmdLineName -Value 1 -Type DWord
 $pw = 'Lb-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '!A1'   # 14 chars: net user asks an interactive J/N question above 14
@@ -101,7 +104,7 @@ if (-not $p) { Write-Warning 'Fluent Bit did not start; nothing will be captured
 Start-Sleep 10
 if ($p.HasExited) { Write-Warning "Fluent Bit exited early (exit $($p.ExitCode)); see $lab\fluentbit.stderr.txt"; return }
 
-# 4. Generate events: 4625 x2, 4624, 4688 + Sysmon 1, Sysmon 3, Sysmon 11.
+# 4. Generate events: 4625 x2, 4624, 4688 + Sysmon 1, 4689 + Sysmon 5, Sysmon 3, Sysmon 11.
 #    The throwaway fblabuser password appears in the captured 4688 / Sysmon 1 command lines: scrub it before sharing a capture.
 net use \\localhost\IPC$ /user:fblabuser wrong-password-1 2>&1 | Out-Null
 net use \\localhost\IPC$ /user:fblabuser wrong-password-2 2>&1 | Out-Null
@@ -110,7 +113,7 @@ net use \\localhost\IPC$ /delete 2>&1 | Out-Null
 cmd.exe /c "whoami /groups & hostname" | Out-Null
 powershell.exe -NoProfile -Command "try { Invoke-WebRequest http://example.com -UseBasicParsing | Out-Null } catch {}" | Out-Null
 Set-Content "$lab\fb-lab-marker.txt" 'marker'
-auditpol /get /subcategory:$guidLogon,$guidProcess | Tee-Object "$lab\auditpol-during.txt"
+auditpol /get /subcategory:$guidLogon,$guidProcess,$guidProcEnd | Tee-Object "$lab\auditpol-during.txt"
 Start-Sleep $Seconds   # let Fluent Bit pick the events up (Interval_Sec 1)
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } else { Write-Warning "Fluent Bit exited early (exit $($p.ExitCode)); see $lab\fluentbit.stderr.txt" }
 "Done. Records: $out ; Fluent Bit log: $lab\fluentbit.stderr.txt"
