@@ -38,7 +38,7 @@
        "vendor_name": "n8n GmbH"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -115,7 +115,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -197,7 +197,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -268,7 +268,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -338,7 +338,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -410,7 +410,7 @@
        "vendor_name": "Cisco"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -474,7 +474,7 @@
        "vendor_name": "OpenBSD"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -541,7 +541,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -605,7 +605,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -671,7 +671,7 @@
        "vendor_name": "Simon Kelley"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -737,7 +737,7 @@
        "vendor_name": "Cisco"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -804,7 +804,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -867,7 +867,7 @@
        "vendor_name": "Amazon Web Services"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -936,7 +936,7 @@
        "vendor_name": "CNCF"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1010,7 +1010,7 @@
        "vendor_name": "VMware"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 5,
      "siem": {
@@ -1077,7 +1077,7 @@
        "vendor_name": "VMware"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 5,
      "siem": {
@@ -1140,7 +1140,7 @@
        "vendor_name": "Amazon Web Services"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1209,7 +1209,7 @@
        "vendor_name": "Amazon Web Services"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1289,7 +1289,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 5,
      "siem": {
@@ -1360,7 +1360,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1431,7 +1431,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1494,7 +1494,7 @@
        "vendor_name": "fengarde"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -1567,7 +1567,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1640,7 +1640,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -1717,7 +1717,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -1787,7 +1787,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -1861,7 +1861,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -1931,7 +1931,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -2014,7 +2014,7 @@
        "vendor_name": "Microsoft Sysinternals"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2089,7 +2089,7 @@
        "vendor_name": "Microsoft Sysinternals"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2156,7 +2156,7 @@
        "vendor_name": "various"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -2228,7 +2228,7 @@
        "vendor_name": "various"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2293,7 +2293,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2379,7 +2379,7 @@
        "vendor_name": "various"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2450,7 +2450,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -2514,7 +2514,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -2581,7 +2581,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2645,7 +2645,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 3,
      "siem": {
@@ -2717,7 +2717,7 @@
        "vendor_name": "VMware"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 5,
      "siem": {
@@ -2784,7 +2784,7 @@
        "vendor_name": "Microsoft"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2854,7 +2854,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -2934,7 +2934,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3014,7 +3014,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3095,7 +3095,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3168,7 +3168,7 @@
        "vendor_name": "CNCF"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3245,7 +3245,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3325,7 +3325,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3406,7 +3406,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3487,7 +3487,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3568,7 +3568,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3649,7 +3649,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3730,7 +3730,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 1,
      "siem": {
@@ -3803,7 +3803,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {
@@ -3874,7 +3874,7 @@
        "vendor_name": "generic"
       },
       "schema_version": "1.0",
-      "version": "1.1.0"
+      "version": "1.10.0"
      },
      "severity_id": 4,
      "siem": {

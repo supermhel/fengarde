@@ -38,6 +38,11 @@ from validate_contract import load, validate_event, SCHEMA_PATH  # noqa: E402
 
 _SCHEMA = load(SCHEMA_PATH)
 
+# The OCSF release every event names in ``metadata.version``. FENGARDE emits it with the profile deviations
+# declared in contracts/ocsf-profile.json and contracts/ocsf-classes.md; tools/test_ocsf_profile.py keeps the
+# three in step.
+OCSF_VERSION = "1.10.0"
+
 
 def make_type_uid(class_uid: int, activity_id: int) -> int:
     """Always derive type_uid; never hand-set it."""

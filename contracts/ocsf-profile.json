@@ -1,0 +1,123 @@
+{
+  "_comment": "Contract A profile: what FENGARDE emits, against the OCSF release named in ocsf_version. Read by tools/test_ocsf_profile.py (the contract test); contracts/ocsf-classes.md shows the same table. upstream_* values were read from https://github.com/ocsf/ocsf-schema at tag 1.10 (events/*.json, categories.json, dictionary.json) on 2026-12-03. A class or activity whose FENGARDE meaning differs from the upstream meaning at the same id is a DEVIATION; the test recomputes every deviation from the captions, so none can be declared away by hand.",
+  "ocsf_version": "1.10.0",
+  "ocsf_release": "https://github.com/ocsf/ocsf-schema/releases/tag/1.10 (2026-11-20)",
+  "profile": "FENGARDE",
+  "base_event": {
+    "status_id": {
+      "upstream_requirement": "recommended",
+      "fengarde": "not emitted; the outcome is the `status` string (Success / Failure / Unknown) only"
+    }
+  },
+  "classes": {
+    "1001": {
+      "fengarde_name": "File System Activity",
+      "upstream_name": "File System Activity",
+      "upstream_equivalent_uid": 1001,
+      "upstream_activities": {"1": "Create", "2": "Read", "3": "Update", "4": "Delete", "5": "Rename", "6": "Set Attributes", "7": "Set Security", "8": "Get Attributes", "9": "Get Security", "10": "Encrypt", "11": "Decrypt", "12": "Mount", "13": "Unmount", "14": "Open"},
+      "activities": {
+        "1": {"fengarde": "Create", "emitted_by": "sysmon EID 11"}
+      }
+    },
+    "1002": {
+      "fengarde_name": "Kernel / Process",
+      "upstream_name": "Kernel Extension Activity",
+      "upstream_equivalent_uid": 1007,
+      "upstream_equivalent_note": "process events are Process Activity (1007) upstream: 1 Launch, 2 Terminate, 3 Open, 4 Inject, 5 Set User ID",
+      "upstream_activities": {"1": "Load", "2": "Unload"},
+      "activities": {
+        "1": {"fengarde": "Launch", "emitted_by": "sysmon EID 1, windows_eventlog 4688, generic_syslog (every line)"},
+        "2": {"fengarde": "Privilege Use", "emitted_by": "windows_eventlog 4672"},
+        "3": {"fengarde": "Service Install / Terminate", "emitted_by": "windows_eventlog 4697 / 7045 (service install), sysmon EID 5 (process terminated); two meanings share type_uid 100203"},
+        "4": {"fengarde": "Log Cleared", "emitted_by": "windows_eventlog 1102 / 104"},
+        "5": {"fengarde": "Process Access", "emitted_by": "sysmon EID 10"},
+        "6": {"fengarde": "Script", "emitted_by": "windows_eventlog 4104 / 4103 / 800"}
+      }
+    },
+    "3002": {
+      "fengarde_name": "Authentication",
+      "upstream_name": "Authentication",
+      "upstream_equivalent_uid": 3002,
+      "upstream_activities": {"1": "Logon", "2": "Logoff", "3": "Authentication Ticket", "4": "Service Ticket Request", "5": "Service Ticket Renew", "6": "Preauth", "7": "Account Switch"},
+      "activities": {
+        "1": {"fengarde": "Logon", "emitted_by": "active_directory, cef, cloudtrail, linux_ssh, m365_audit, n8n_audit, opcua_audit, windows_eventlog (4624 / 4648)"},
+        "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
+        "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
+        "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"}
+      }
+    },
+    "3003": {
+      "fengarde_name": "Account Change",
+      "upstream_name": "Authorize Session",
+      "upstream_equivalent_uid": 3001,
+      "upstream_equivalent_note": "Account Change is 3001 upstream, deprecated since OCSF 1.9.0 in favour of User Management (3007)",
+      "upstream_activities": {"1": "Assign Privileges", "2": "Assign Groups", "3": "Assign Roles"},
+      "activities": {
+        "1": {"fengarde": "Create", "emitted_by": "windows_eventlog 4720"},
+        "2": {"fengarde": "Enable", "emitted_by": "windows_eventlog 4722"},
+        "4": {"fengarde": "Delete", "emitted_by": "windows_eventlog 4726"},
+        "5": {"fengarde": "Privilege Grant", "emitted_by": "windows_eventlog 4728 / 4732"},
+        "6": {"fengarde": "Directory Object Modified", "emitted_by": "windows_eventlog 5136"}
+      }
+    },
+    "4001": {
+      "fengarde_name": "Network Activity",
+      "upstream_name": "Network Activity",
+      "upstream_equivalent_uid": 4001,
+      "upstream_activities": {"1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
+      "activities": {
+        "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network)"},
+        "2": {"fengarde": "Close", "emitted_by": "suricata_eve flow, zeek_json conn.log"},
+        "6": {"fengarde": "Deny / Traffic", "emitted_by": "cisco_asa and cef deny (Deny), modbus_anomaly every frame (Traffic)"},
+        "7": {"fengarde": "Accept", "emitted_by": "cisco_asa, cef, sysmon EID 3"},
+        "99": {"fengarde": "Other", "emitted_by": "suricata_eve alert / modbus / dnp3, zeek_json notice / modbus"}
+      }
+    },
+    "4002": {
+      "fengarde_name": "DNS Activity",
+      "upstream_name": "HTTP Activity",
+      "upstream_equivalent_uid": 4003,
+      "upstream_equivalent_note": "DNS Activity is 4003 upstream: 1 Query, 2 Response, 6 Traffic",
+      "upstream_activities": {"1": "Connect", "2": "Delete"},
+      "activities": {
+        "1": {"fengarde": "Query", "emitted_by": "dns_query, suricata_eve dns request, zeek_json dns.log"},
+        "2": {"fengarde": "Response", "emitted_by": "suricata_eve dns response"}
+      }
+    },
+    "4009": {
+      "fengarde_name": "Email Activity",
+      "upstream_name": "Email Activity",
+      "upstream_equivalent_uid": 4009,
+      "upstream_activities": {"1": "Send", "2": "Receive", "3": "Scan", "4": "Trace", "5": "MTA Relay"},
+      "activities": {
+        "1": {"fengarde": "Send", "emitted_by": "mail_gateway outbound"},
+        "2": {"fengarde": "Receive", "emitted_by": "mail_gateway inbound"}
+      }
+    },
+    "6003": {
+      "fengarde_name": "API Activity",
+      "upstream_name": "API Activity",
+      "upstream_equivalent_uid": 6003,
+      "upstream_activities": {"1": "Create", "2": "Read", "3": "Update", "4": "Delete", "5": "List"},
+      "activities": {
+        "1": {"fengarde": "Create", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit, vmware_vsphere"},
+        "2": {"fengarde": "Read", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"},
+        "3": {"fengarde": "Update", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit, vmware_vsphere"},
+        "4": {"fengarde": "Delete", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"}
+      }
+    },
+    "6005": {
+      "fengarde_name": "Datastore Activity",
+      "upstream_name": "Datastore Activity",
+      "upstream_equivalent_uid": 6005,
+      "upstream_activities": {"1": "Read", "2": "Update", "3": "Connect", "4": "Query", "5": "Write", "6": "Create", "7": "Delete", "8": "List", "9": "Encrypt", "10": "Decrypt"},
+      "activities": {
+        "1": {"fengarde": "Query", "emitted_by": "db_audit select / query and the default"},
+        "2": {"fengarde": "Write", "emitted_by": "db_audit insert / write"},
+        "3": {"fengarde": "Update", "emitted_by": "db_audit update"},
+        "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete"},
+        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / alter"}
+      }
+    }
+  }
+}

@@ -38,7 +38,8 @@ German/English report generator, opt-in RBAC/MFA/audit-log/multi-tenancy for
 MSP-style deployments, an opt-in HA profile (live-kill-tested, not just
 wired), and AI triage that never leaves your network.
 
-Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/)),
+Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/) 1.10.0 with the FENGARDE
+profile deviations listed in [`contracts/ocsf-classes.md`](contracts/ocsf-classes.md#fengarde-profile-deviations)),
 run through correlation rules over a sliding window, grouped into incidents with
 a typed graph and a hash-chained evidence package, and indexed in OpenSearch.
 Every service is independent and talks to the rest only through a message bus,
@@ -47,8 +48,9 @@ so any piece can be scaled or replaced without rewriting the others.
 ## Why FENGARDE
 
 - **OCSF-native, not retrofitted.** Every source normalizes to the same open
-  schema from day one, so one rule covers every source that emits the event: an
-  SSH login, a Windows login and an Active Directory login are one brute-force
+  schema from day one (OCSF 1.10.0 with the FENGARDE profile deviations listed in
+  [`contracts/ocsf-classes.md`](contracts/ocsf-classes.md#fengarde-profile-deviations)), so one rule covers
+  every source that emits the event: an SSH login, a Windows login and an Active Directory login are one brute-force
   detection, not three. No vendor log-format lock-in.
 - **OT and IT in one pipeline.** OPC UA and Modbus/TCP normalize into the same
   schema as Active Directory, Windows and your firewall, so the plant floor runs
@@ -294,7 +296,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Capability | Status | Notes |
 |---|---|---|
 | Detection pipeline (collect, normalize, detect, index, console) | ✅ Works | End-to-end since v0.1 |
-| **Parsers (21)** | ✅ Works | Cisco ASA, Active Directory, VMware vSphere, Linux SSH, generic syslog, Windows Event Log, DB audit, MCP/AI-agent tool-call audit, OPC UA/OT audit, n8n audit, DNS query log, Kubernetes audit, CEF, AWS CloudTrail, Sysmon, Modbus/TCP anomaly detector, inventory-diff OT device detector, mail gateway, M365 audit, Suricata EVE JSON, Zeek JSON logs (these two read the logs of a sensor you run; FENGARDE captures no packets); all to OCSF |
+| **Parsers (21)** | ✅ Works | Cisco ASA, Active Directory, VMware vSphere, Linux SSH, generic syslog, Windows Event Log, DB audit, MCP/AI-agent tool-call audit, OPC UA/OT audit, n8n audit, DNS query log, Kubernetes audit, CEF, AWS CloudTrail, Sysmon, Modbus/TCP anomaly detector, inventory-diff OT device detector, mail gateway, M365 audit, Suricata EVE JSON, Zeek JSON logs (these two read the logs of a sensor you run; FENGARDE captures no packets); all to OCSF 1.10.0 with the FENGARDE profile deviations listed in `contracts/ocsf-classes.md` |
 | **Live syslog routing** (console rebuild) | ✅ Works | A forwarded sshd, Cisco ASA or CEF line (also behind a syslog header) reaches its own parser, not the generic one; proven by a real UDP burst that raised the brute-force alarm |
 | **Detection rules (58)** | ✅ Works (53 stable; 5 experimental: `common_impossible_travel` (cannot fire on production traffic until a deployment supplies real egress prefixes or a GeoIP resolver), `common_credential_stuffing_sustained`, `ot_opcua_write_unauthorized_node`, `common_large_outbound_flow` and `ot_write_unlisted_source` (the last two ship with an empty allowlist; the latter is off by default). 55 of the 58 rules carry a MITRE tag. Counted from `contracts/rules/*.yml` on 2026-11-26. Two rules (`common_large_outbound_flow`, `ot_write_unlisted_source`) are named in no twin storyline oracle: they are proven by unit tests and fire checks only. The Sysmon process-creation rules and the Suricata/Zeek flow rules rest on hand-written or derived producer fixtures, not on a real sensor capture) | Brute-force, port-scan, lateral movement, password spray, privileged-group grant, after-hours admin, impossible travel, bank DB privilege escalation, mass VM delete, AI-agent rules (credential files, tool-call burst, prompt injection, destructive command, non-allowlisted egress), OT rules (write outside maintenance, new engineering connection, config change, Modbus unauthorized write, new device on segment), n8n, DNS exfiltration, privileged container, cloud root login, mass DB read, rapid account churn, beaconing, Sysmon process-creation command lines (encoded PowerShell, LSASS dump, log clear, shadow-copy delete and others), Suricata/Zeek flow records (high-severity IDS alert, large outbound flow, OT write from an unlisted source). The full list is on the [project page](https://supermhel.github.io/fengarde/) |
 | Rule grammar and prefilter | ✅ Works | Boolean logic, comparisons, allowlist suppression (CIDR and exact), time of day; fails closed on malformed input; rules bucketed by `class_uid` |
