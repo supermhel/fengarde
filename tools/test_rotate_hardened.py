@@ -7,7 +7,12 @@ test needs no Docker. What must hold:
   Redis, in the services first, then in the env file, then recreates the containers;
 - every new password is checked by logging in with it;
 - no value, old or new, is ever on a command line or in the output;
-- a failure rolls back what was already changed and leaves the env file as it was;
+- a failure rolls back what was already changed and leaves the env file as it was; the undo of each
+  change is registered before its request, so a failed check or a lost answer is undone too
+  (review of #262, cases R1-R3); when an undo cannot be checked, the tool says STATE UNCERTAIN,
+  keeps the .rotating file (the only copy of the new values) and exits 3;
+- a fixed container_name that another compose project uses stops the tool before any change;
+- --no-restart is refused while the OpenSearch admin password rotates;
 - refused secrets (pepper, first console admin) and unknown names change nothing;
 - --dry-run, --no-restart, Grafana not running, a leftover .rotating file, OpenSearch down.
 
@@ -70,10 +75,25 @@ class FakeStack:
         self.patches = 0
         self.logins: list[str] = []
         self.restarts: list[list[str]] = []
+        self.gf_puts = 0
         self.fail_os = self.fail_gf = self.fail_up = False
+        # Review cases: counts of calls that go wrong, consumed one per call.
+        self.login_503 = 0      # R1: the login check answers 503
+        self.lost_patch = 0     # R2: the PATCH is applied, its answer is lost (docker exec fails)
+        self.gf_check_500 = 0   # R3: the Grafana PUT is applied, the check GET answers 500
+        self.gf_gone_after_put = False  # Grafana unreachable once a PUT went through
+        self.containers = {"siem-bus": "fgtest", "siem-store": "fgtest"}  # name -> compose project
 
     def run(self, args: list[str], stdin: str | None) -> tuple[int, str]:
         self.argv.append(list(args))
+        if args[:2] == ["docker", "ps"]:
+            return 0, "".join(f"{n}\t{o}\n" for n, o in self.containers.items())
+        if "config" in args:
+            if "--profiles" in args:
+                return 0, "observability\n"
+            check("--no-interpolate" in args, "compose config must not interpolate: its output would hold the secrets")
+            check(args.count("--profile") == 1, "compose config must load every profile")
+            return 0, json.dumps({"name": "fgtest", "services": CONFIG_SERVICES})
         if "ps" in args:
             return 0, "\n".join(json.dumps({"Service": s, "State": "running"}) for s in sorted(self.running))
         if "port" in args:
@@ -90,15 +110,23 @@ class FakeStack:
                 self.patches += 1
                 for op in json.loads(cfg["data"]):
                     self.os[op["path"].split("/")[1]] = op["value"]
+                if self.lost_patch:
+                    self.lost_patch -= 1
+                    return 1, ""
                 return 0, '{"status":"OK","message":"Resource updated."}\n200'
             return 0, "{}\n404"
         if "exec" in args and "sh" in args:  # login as a user
             user, _, pw = _curl_cfg(stdin or "").get("user", "").partition(":")
             self.logins.append(user)
+            if self.login_503:
+                self.login_503 -= 1
+                return 0, "503"
             return 0, "200" if self.os.get(user) == pw else "401"
         return 1, ""
 
     def http(self, method: str, url: str, user: str, password: str, body: dict | None) -> int:
+        if self.gf_gone_after_put and self.gf_puts:
+            return 0
         if user != "admin" or password != self.gf:
             return 401
         if method == "PUT" and url.endswith("/api/user/password"):
@@ -106,9 +134,24 @@ class FakeStack:
                 return 500
             if body and body["oldPassword"] == self.gf and body["newPassword"] == body["confirmNew"]:
                 self.gf = body["newPassword"]
+                self.gf_puts += 1
                 return 200
             return 400
+        if self.gf_check_500:
+            self.gf_check_500 -= 1
+            return 500
         return 200 if method == "GET" and url.endswith("/api/user") else 404
+
+
+# What `docker compose config --format json` gives for the parts the preflight reads.
+CONFIG_SERVICES = {
+    "redis": {"container_name": "siem-bus"},
+    "opensearch": {"container_name": "siem-store"},
+    "ws3-indexer-init": {"container_name": "siem-ws3-indexer-init"},
+    "ws3-indexer": {"depends_on": {"opensearch": {}, "ws3-indexer-init": {}}},
+    "grafana": {"container_name": "siem-grafana"},
+    "prometheus": {"container_name": "siem-prometheus"},
+}
 
 
 def fake_env() -> dict[str, str]:
@@ -233,8 +276,16 @@ def test_preconditions() -> None:
         check(rot.staged.read_text(encoding="utf-8") == "leftover" and stack.patches == 0, "leftover left alone")
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = setup(Path(tmp))
-        check(rot.execute(None, dry_run=False, restart=False) == 0 and not stack.restarts, "--no-restart")
+        check(rot.execute(["OPENSEARCH_INDEXER_PASSWORD"], dry_run=False, restart=False) == 0
+              and not stack.restarts, "--no-restart")
         check(any("up -d" in ln for ln in lines), "--no-restart prints the command to run")
+    with tempfile.TemporaryDirectory() as tmp:  # SF4
+        env, path, stack, rot, lines = setup(Path(tmp))
+        before = path.read_text(encoding="utf-8")
+        check(rot.execute(None, dry_run=False, restart=False) == 2, "--no-restart with the admin password: exit 2")
+        check(path.read_text(encoding="utf-8") == before and stack.patches == 0 and not rot.staged.exists(),
+              "--no-restart with the admin password changes nothing")
+        check(any("healthcheck" in ln for ln in lines), f"the refusal says why: {lines}")
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = setup(Path(tmp))
         stack.fail_up = True
@@ -243,6 +294,93 @@ def test_preconditions() -> None:
               f"a failed restart says services may be stopped and gives the command: {lines[-1:]}")
         new = rh.read_env(path.read_text(encoding="utf-8"))
         check(stack.os["admin"] == new["OPENSEARCH_ADMIN_PASSWORD"], "after a failed restart the file still matches")
+
+
+def _undo_case(label: str, rc: int, arrange, old_values_back: bool = True) -> tuple:
+    """Run a default rotation with the stack arranged to fail; check what every failure must hold."""
+    tmp = tempfile.mkdtemp()
+    env, path, stack, rot, lines = setup(Path(tmp))
+    arrange(stack)
+    before = path.read_text(encoding="utf-8")
+    got = rot.execute(None, dry_run=False, restart=True)
+    check(got == rc, f"{label}: exit {rc} expected, got {got}: {lines}")
+    check(path.read_text(encoding="utf-8") == before, f"{label}: env file unchanged")
+    check(not stack.restarts, f"{label}: no restart")
+    if old_values_back:
+        for k, user in rh.OS_USERS.items():
+            check(stack.os[user] == env[k], f"{label}: OpenSearch user {user} back on the old value")
+        check(stack.gf == env[rh.GRAFANA], f"{label}: Grafana back on the old value")
+    if rc == 1:
+        check(not rot.staged.exists() and any("rolled back and checked" in ln for ln in lines),
+              f"{label}: a checked rollback removes .rotating and says so: {lines}")
+        check(not any("UNCERTAIN" in ln for ln in lines), f"{label}: no uncertainty claimed")
+    else:
+        check(rot.staged.exists() and any("STATE UNCERTAIN" in ln for ln in lines),
+              f"{label}: an unchecked rollback keeps .rotating and says STATE UNCERTAIN: {lines}")
+        check(not any("rolled back" in ln for ln in lines), f"{label}: never claims a rollback it did not check")
+    staged = rh.read_env(rot.staged.read_text(encoding="utf-8")) if rot.staged.exists() else {}
+    no_leak(stack, lines, list(env.values()) + list(staged.values()), label)
+    return env, stack, rot, lines, staged
+
+
+def test_review_r1_login_503() -> None:
+    """R1: the PATCH is applied, the login check answers 503: the change is undone."""
+    def arrange(s: FakeStack) -> None:
+        s.login_503 = 1
+    env, stack, *_ = _undo_case("R1", 1, arrange)
+    check(stack.patches == 2, f"R1: the undo re-sends the old values, saw {stack.patches} PATCHes")
+
+    def arrange_always(s: FakeStack) -> None:
+        s.login_503 = 99
+    env, stack, rot, lines, staged = _undo_case("R1 (OpenSearch keeps answering 503)", 3, arrange_always)
+    check(any("OpenSearch users" in ln for ln in lines if "UNCERTAIN" in ln), "R1: the uncertain service is named")
+
+
+def test_review_r2_lost_answer() -> None:
+    """R2: the PATCH is applied but its answer is lost (docker exec fails): the change is undone."""
+    def arrange(s: FakeStack) -> None:
+        s.lost_patch = 1
+    env, stack, *_ = _undo_case("R2", 1, arrange)
+    check(stack.patches == 2, f"R2: the lost change is undone, saw {stack.patches} PATCHes")
+
+    def arrange_always(s: FakeStack) -> None:
+        s.lost_patch = 99
+    env, stack, rot, lines, staged = _undo_case("R2 (every answer lost)", 3, arrange_always, old_values_back=False)
+    for k, user in rh.OS_USERS.items():
+        check(stack.os[user] in (env[k], staged.get(k)), f"R2: user {user} holds a value one of the two files has")
+
+
+def test_review_r3_grafana_check() -> None:
+    """R3: the Grafana PUT is applied, its check fails: Grafana and OpenSearch are undone."""
+    def arrange(s: FakeStack) -> None:
+        s.gf_check_500 = 1
+    _undo_case("R3", 1, arrange)
+
+    def arrange_gone(s: FakeStack) -> None:
+        s.gf_gone_after_put = True
+    env, stack, rot, lines, staged = _undo_case("R3 (Grafana gone after the PUT)", 3, arrange_gone,
+                                                old_values_back=False)
+    for k, user in rh.OS_USERS.items():
+        check(stack.os[user] == env[k], f"R3: OpenSearch user {user} still rolled back")
+    check(stack.gf == staged.get(rh.GRAFANA), "R3: the kept .rotating file holds Grafana's live value")
+    check(any("Grafana admin" in ln for ln in lines if "UNCERTAIN" in ln), "R3: the uncertain service is named")
+
+
+def test_container_name_clash() -> None:
+    """SF3: a fixed container name that `up -d` would recreate, owned by another project, stops the tool."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = setup(Path(tmp))
+        stack.containers["siem-ws3-indexer-init"] = "infra"  # a dependency of the running ws3-indexer
+        before = path.read_text(encoding="utf-8")
+        check(rot.execute(None, dry_run=False, restart=True) == 2, "a clash: exit 2")
+        check(path.read_text(encoding="utf-8") == before and stack.patches == 0 and not rot.staged.exists()
+              and not stack.restarts, "a clash: nothing done")
+        check(any("siem-ws3-indexer-init" in ln and "'infra'" in ln for ln in lines), f"the clash is named: {lines}")
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = setup(Path(tmp))
+        stack.containers["siem-prometheus"] = "infra"  # not running here and nobody's dependency
+        stack.containers["unrelated"] = ""
+        check(rot.execute(None, dry_run=False, restart=True) == 0, f"a name up -d does not touch is fine: {lines}")
 
 
 def test_admin_script() -> None:
@@ -255,11 +393,15 @@ def test_admin_script() -> None:
 
 if __name__ == "__main__":
     for fn in (test_default_rotation, test_dry_run, test_grafana_not_running, test_grafana_failure_rolls_back,
-               test_opensearch_failure, test_only_and_refusals, test_preconditions, test_admin_script):
+               test_opensearch_failure, test_only_and_refusals, test_preconditions, test_review_r1_login_503,
+               test_review_r2_lost_answer, test_review_r3_grafana_check, test_container_name_clash,
+               test_admin_script):
         fn()
     if FAILS:
         print("[FAIL] rotate_hardened:", *FAILS, sep="\n  - ")
         sys.exit(1)
     print("[OK] rotate_hardened: services first (OpenSearch via the admin certificate, Grafana API), each new "
-          "password checked by login, then the env file and a restart; failures roll back; refused and unknown "
-          "names change nothing; no value on a command line or in the output")
+          "password checked by login, then the env file and a restart; failures roll back with each undo "
+          "registered first and checked (R1-R3), else STATE UNCERTAIN with .rotating kept; name clashes and "
+          "--no-restart with the admin password refused; refused and unknown names change nothing; no value on "
+          "a command line or in the output")

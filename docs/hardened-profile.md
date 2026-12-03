@@ -107,11 +107,28 @@ super-admin client certificate, because `admin` and `kibanaserver` are reserved 
 API refuses to change otherwise (live: the `admin` user got 403 "Resource 'kibanaserver' is
 reserved"). Grafana's admin is changed through Grafana's API when Grafana runs, and skipped
 otherwise. Each new password is checked by logging in with it. Only then does the env file get
-the new values, and `docker compose up -d` recreates the services that were running. A failure
-before that point undoes the steps already done and leaves the env file as it was. If the final
-`docker compose up -d` fails, the services and the env file already agree on the new values, but
-compose creates every container before it starts any, so services may be left stopped: the tool
-says so and prints the command to run once the error is fixed (seen live, below). By default it also rotates
+the new values, and `docker compose up -d` recreates the services that were running.
+
+Before any change it stops, with nothing done (exit 2), when a container that this `up -d` would
+recreate has a fixed `container_name` already used by another compose project (the names come
+from `docker compose config`, so new services are covered), and when `--no-restart` is asked for
+while the OpenSearch admin password rotates (OpenSearch's healthcheck reads that password from the
+container environment, which only the restart renews).
+
+A failure before the env file is replaced is undone. The undo of each change is registered before
+its request is sent, because a change can be applied even when its answer is lost or its login
+check fails. Each undo first logs in with the old value, sends the old value again only if that
+fails, and then checks that the old value logs in. When every undo is checked, the tool removes
+`infra/hardened.env.rotating` and says "rolled back" (exit 1). When an undo cannot be checked (the
+service stopped answering, say), it does not claim a rollback: it prints `STATE UNCERTAIN` with the
+service to check and keeps `infra/hardened.env.rotating`, the only copy of the new values (exit 3).
+Find out which value that service accepts, make the env file hold it, then delete the `.rotating`
+file. These cases are tested with a fake stack, not live.
+
+If the final `docker compose up -d` fails, the services and the env file already agree on the new
+values, but compose creates every container before it starts any, so services may be left
+stopped: the tool says so and prints the command to run once the error is fixed (seen live,
+below). By default it also rotates
 `REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
 `FENGARDE_API_KEY` and `FENGARDE_INGEST_TOKEN` only with `--only`, because callers outside the
 stack hold them. It refuses `FENGARDE_API_KEY_PEPPER` and `FENGARDE_ADMIN_PASSWORD`. No value is
@@ -128,14 +145,19 @@ name.
   the bus and the internal HTTP hops.
 - **Anyone with Docker access on the host reads every secret.** The secrets are container
   environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
-  a file in a Docker volume (`opensearch-tls-ca`). Docker access is root-equivalent on the host
-  anyway; keep it to the operators who already read `infra/hardened.env`. Leaf certificates are
-  re-issued only when the stack starts within 30 days of their expiry (825 days); a stack that
-  runs for more than two years without a restart will need one. To replace the CA itself, stop
-  the stack and remove the three `opensearch-tls*`/`opensearch-ca` volumes; the next start makes
-  a new CA.
+  a file in a Docker volume (`opensearch-tls-ca`), next to `ca.pass`, the password that unlocks
+  it: only the one-shot certificate job mounts that volume, so the pass file adds no protection
+  beyond the volume's. Docker access is root-equivalent on the host anyway; keep it to the
+  operators who already read `infra/hardened.env`. Leaf certificates are re-issued only when the
+  stack starts within 30 days of their expiry (825 days); a stack that runs for more than two
+  years without a restart will need one. The six TLS files are replaced one at a time, not as one
+  atomic step; `set.sha256`, written after the last, marks a complete set, and a start that finds
+  a mix re-issues them all. To replace the CA itself, stop the stack and remove the three
+  `opensearch-tls*`/`opensearch-ca` volumes; the next start makes a new CA.
 - **Only one OpenSearch node is covered.** `infra/docker-compose.ha.yml` (three nodes) is not part
-  of this profile and keeps its own configuration.
+  of this profile and keeps its own configuration. With one node, transport TLS hostname
+  verification is off (`enforce_hostname_verification: false`); nodes are still authenticated by
+  the FENGARDE CA and the pinned `nodes_dn`. A multi-node version would need it on.
 - **A new env file does not change stored passwords; `make rotate-hardened` does.** OpenSearch
   copies its users into the security index on the first start of an empty `os-data` volume, and
   Grafana keeps its admin password in `grafana-data`, so editing `infra/hardened.env` alone

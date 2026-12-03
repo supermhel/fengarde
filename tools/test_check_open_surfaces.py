@@ -15,7 +15,11 @@ as a cross-check when the docker CLI is present, starting no container):
 - S3b d: OpenSearch HTTP and transport use FENGARDE's own certificates (hardened-certs.sh,
   opensearch.hardened.yml), every client verifies them against the CA, and the private keys stay
   in the two services that need them;
-- tools/hardened_env.py creates mode-600 files, never overwrites, and meets OpenSearch's rules.
+- tools/hardened_env.py creates mode-600 files, never overwrites, and meets OpenSearch's rules;
+- the certificate script, run with a stub keytool: the public volume gets ca.pem and nothing else,
+  keytool's errors are shown, and a half-replaced set of TLS files is re-issued (review of #262);
+- no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
+  a silent git merge of two `depends_on:` blocks would pass every other check here).
 
 The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
 
@@ -272,6 +276,117 @@ def test_opensearch_tls() -> None:
         check(r.returncode == 0, f"hardened-certs.sh syntax: {r.stderr}")
 
 
+STUB_KEYTOOL = r"""#!/bin/bash
+op=$1; shift
+ks=; f=; o=
+while [ $# -gt 0 ]; do
+  case "$1" in -keystore) ks=$2; shift ;; -file) f=$2; shift ;; -outfile) o=$2; shift ;; esac
+  shift
+done
+if [ "$op" = "${STUB_FAIL:-none}" ]; then echo "stub keytool: $op refused" >&2; exit 1; fi
+case "$op" in
+  -genkeypair|-importcert|-delete) echo "$op $RANDOM$RANDOM" >> "$ks" ;;
+  -exportcert) echo "PEM $(head -1 "$ks")" > "$f" ;;
+  -certreq) echo csr > "$f" ;;
+  -gencert) echo "crt $RANDOM" > "$o" ;;
+esac
+"""
+
+
+def test_certs_script_run() -> None:
+    """Run hardened-certs.sh with a stub keytool: what lands where, errors shown, interrupted swap repaired."""
+    bash = shutil.which("bash")
+    if sys.platform == "win32" or not bash:
+        print("  (skip) certificate script run: needs a POSIX bash (runs in CI)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        stub = base / "keytool"
+        stub.write_text(STUB_KEYTOOL, encoding="utf-8")
+        stub.chmod(0o755)
+        dirs = {k: base / k for k in ("ca", "tls", "pub")}
+        for d in dirs.values():
+            d.mkdir()
+        env = dict(os.environ, CERTS_KEYTOOL=str(stub), CERTS_CA_DIR=str(dirs["ca"]), CERTS_TLS_DIR=str(dirs["tls"]),
+                   CERTS_PUB_DIR=str(dirs["pub"]), CERTS_OS_UID=str(os.getuid()), CERTS_OS_GID=str(os.getgid()))
+        script = str(ROOT / "infra" / "opensearch" / "hardened-certs.sh")
+
+        def run(**extra: str) -> subprocess.CompletedProcess:
+            dirs["tls"].chmod(0o700)  # the script leaves it 500; as root it could write anyway
+            return subprocess.run([bash, script], env=dict(env, **extra), capture_output=True, text=True)
+
+        def tls() -> dict[str, bytes]:
+            return {f.name: f.read_bytes() for f in dirs["tls"].iterdir()}
+
+        r = run()
+        check(r.returncode == 0, f"certificate script run: {r.stderr}")
+        check(sorted(f.name for f in dirs["pub"].iterdir()) == ["ca.pem"],
+              f"the public volume must hold ca.pem only: {sorted(f.name for f in dirs['pub'].iterdir())}")
+        check(sorted(f.name for f in dirs["ca"].iterdir()) == ["ca.p12", "ca.pass"], "the CA volume: key + pass")
+        check(sorted(tls()) == sorted(["node.p12", "admin.p12", "truststore.p12", "tls.pass", "not_after", "ca.pem",
+                                       "set.sha256"]), f"the TLS volume: {sorted(tls())}")
+        first = tls()
+        r = run()
+        check(r.returncode == 0 and tls() == first, "a second run with a complete set changes nothing")
+        (dirs["tls"] / "tls.pass").chmod(0o600)
+        (dirs["tls"] / "tls.pass").write_text("left over from an interrupted swap", encoding="utf-8")
+        r = run()
+        now = tls()
+        check(r.returncode == 0 and "re-issuing" in r.stdout and now["node.p12"] != first["node.p12"]
+              and now["tls.pass"] != b"left over from an interrupted swap",
+              f"a half-replaced set is re-issued: {r.stdout}")
+        for d in (dirs["tls"], dirs["ca"]):
+            d.chmod(0o700)
+            for f in d.iterdir():
+                f.chmod(0o600)
+                f.unlink()
+        r = run(STUB_FAIL="-gencert")
+        check(r.returncode != 0 and "stub keytool: -gencert refused" in r.stderr,
+              f"a keytool failure stops the script and shows keytool's message: {r.returncode} {r.stderr!r}")
+
+
+def test_compose_unique_keys() -> None:
+    """A repeated key in one mapping: compose refuses the file, PyYAML silently keeps the last one."""
+    import yaml
+
+    class Strict(yaml.SafeLoader):
+        pass
+
+    def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen: set = set()
+        for k, _v in node.value:
+            if k.tag == "tag:yaml.org,2002:merge":  # `<<: *anchor`: its keys may be overridden here
+                continue
+            key = loader.construct_object(k, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"repeated key {key!r}", k.start_mark)
+            seen.add(key)
+        return loader.construct_mapping(node, deep)
+
+    def tagged(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> object:
+        """compose's own tags (!override, !reset): read the value under them."""
+        if isinstance(node, yaml.MappingNode):
+            return mapping(loader, node)
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node)
+        return loader.construct_scalar(node)  # type: ignore[arg-type]
+
+    Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    Strict.add_multi_constructor("!", tagged)
+    files = sorted((ROOT / "infra").glob("docker-compose*.yml"))
+    check(len(files) >= 3, "compose files found")
+    for f in files:
+        try:
+            yaml.load(f.read_text(encoding="utf-8"), Loader=Strict)  # noqa: S506 - SafeLoader subclass
+        except yaml.YAMLError as exc:
+            check(False, f"{f.name}: {exc}")
+    try:
+        yaml.load("a:\n  depends_on: {x: 1}\n  depends_on: {y: 1}\n", Loader=Strict)  # noqa: S506
+        check(False, "the strict loader must refuse a repeated key")
+    except yaml.YAMLError:
+        pass
+
+
 def test_hardened_env() -> None:
     for name, (length, classes, _c) in hardened_env.SECRETS.items():
         v = hardened_env.make_secret(length, classes)
@@ -371,7 +486,8 @@ def test_wiring() -> None:
 if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
-               test_provision_auth, test_opensearch_tls, test_hardened_env, test_wiring):
+               test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
+               test_hardened_env, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

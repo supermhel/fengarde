@@ -1068,8 +1068,14 @@ claims:
     authenticates every call. S3b d: OpenSearch HTTP and transport TLS use FENGARDE's own CA (demo installer off),
     WS-3, provisioning and Dashboards verify certificate and host name (test_opensearch_tls.py runs a real TLS server:
     right CA passes, another CA, a wrong host name, the system store and a missing CA file are refused), and the TLS
-    keys are mounted only where needed. S3b e: tools/rotate_hardened.py is tested against a fake stack (services
-    first, rollback on failure, no value on a command line). Disclosed as LIMIT by the check itself: MFA is per-user
+    keys are mounted only where needed; the certificate script, run with a stub keytool, puts only ca.pem in the
+    public volume, shows keytool's errors and re-issues a half-replaced set; no compose file repeats a key in one
+    mapping. S3b e: tools/rotate_hardened.py is tested against a fake stack: services first; each undo is registered
+    before its change and checked by logging in with the old value, so a failed check or a lost answer is undone
+    (review cases R1-R3); an undo that cannot be checked gives STATE UNCERTAIN, exit 3 and the .rotating file kept,
+    never "rolled back"; a container-name clash with another compose project and --no-restart with the admin
+    password are refused before any change; no value on a command line. The rollback paths are tested with the fake
+    stack only, not live. Disclosed as LIMIT by the check itself: MFA is per-user
     opt-in, the Dashboards cookie password is the plugin default. Whether the stack boots
     with these settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."

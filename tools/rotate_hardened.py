@@ -21,23 +21,36 @@ FENGARDE_API_KEY and FENGARDE_INGEST_TOKEN only with --only, because callers out
 (stored WS-6 key hashes depend on it) and FENGARDE_ADMIN_PASSWORD (used only while the RBAC store
 is empty; change console passwords in the console).
 
-Order, so that a failure never leaves the file and the services disagree:
-  1. the new values go to <env-file>.rotating (mode 600) next to the env file;
-  2. OpenSearch, then Grafana, are changed through their APIs and each new password is checked by
-     logging in with it; if a step fails, the steps already done are undone with the old values,
-     the .rotating file is removed and nothing else changes;
-  3. the .rotating file replaces the env file;
-  4. `docker compose ... up -d <the services that were running>` recreates the containers whose
+Order, so that a failure either leaves the services on their old values, checked, or says plainly
+that it cannot tell:
+  1. preflight: the containers that step 5 recreates (the running services and what they depend
+     on, from `docker compose config`) must not have a fixed container_name that another compose
+     project already uses, or `up -d` would fail half-way with services stopped; nothing done
+     otherwise. --no-restart is refused when the OpenSearch admin password rotates: OpenSearch's
+     healthcheck reads that password from the container environment, which only the restart renews;
+  2. the new values go to <env-file>.rotating (mode 600) next to the env file;
+  3. OpenSearch, then Grafana, are changed through their APIs and each new password is checked by
+     logging in with it. Each change's undo is registered before its request is sent, so a failed
+     check or a lost answer is undone too: the undo logs in with the old value, sends the old value
+     again only if that login fails, and then checks that the old value logs in. When every undo is
+     checked, the .rotating file is removed and the tool says "rolled back" (exit 1). When an undo
+     cannot be checked, the tool keeps the .rotating file and prints STATE UNCERTAIN, naming the
+     service to check (exit 3);
+  4. the .rotating file replaces the env file;
+  5. `docker compose ... up -d <the services that were running>` recreates the containers whose
      environment changed and starts nothing new (skip with --no-restart; services then keep the
      old values until you run it yourself).
-Between steps 2 and 4 the running services still hold the old OpenSearch passwords, so WS-3 and
+Between steps 3 and 5 the running services still hold the old OpenSearch passwords, so WS-3 and
 Dashboards get 401 for the minute the restart takes; events wait on the bus (at-least-once).
 
 No value is printed, and none is put on a command line: credentials reach curl inside the
 OpenSearch container through its standard input, and Grafana through an HTTP request from this
-process. If the tool is interrupted after step 2, <env-file>.rotating holds the values that are
-now active: move it over the env file. Exit codes: 0 rotated, 1 a step failed (rolled back), 2
-nothing done (bad arguments, stack not running, leftover .rotating file).
+process. If the tool is interrupted during step 3, the services may hold either value: check
+which logs in before you move <env-file>.rotating over the env file or delete it. Exit codes:
+0 rotated; 1 a step failed and was rolled back and checked, or the restart failed after a complete
+rotation (the message says which); 2 nothing done (bad arguments, stack not running, a container
+name clash, a leftover .rotating file); 3 a step failed and the rollback could not be checked
+(state uncertain, .rotating kept).
 """
 from __future__ import annotations
 
@@ -191,7 +204,13 @@ class Rotation:
         for k, v in values.items():
             got = self._os_login(OS_USERS[k], v)
             if got != 200:
-                raise StepFailed(f"OpenSearch user {OS_USERS[k]}: login with the new password answered {got}")
+                raise StepFailed(f"OpenSearch user {OS_USERS[k]}: login with the password just set answered {got}")
+
+    def _os_restore(self, old: dict[str, str]) -> None:
+        """Undo of _os_set, safe whether or not the change was applied: checked by logging in."""
+        if all(self._os_login(OS_USERS[k], v) == 200 for k, v in old.items()):
+            return
+        self._os_set(old)
 
     def _grafana_url(self) -> str:
         code, out = self._compose("port", "grafana", "3000")
@@ -210,7 +229,47 @@ class Rotation:
             raise StepFailed(f"Grafana API answered {status or 'nothing'} to the password change")
         got = self.http("GET", f"{base}/api/user", "admin", new, None)
         if got != 200:
-            raise StepFailed(f"Grafana: login with the new password answered {got}")
+            raise StepFailed(f"Grafana: login with the password just set answered {got}")
+
+    def _grafana_restore(self, base: str, old: str, new: str) -> None:
+        """Undo of _grafana_set, safe whether or not the change was applied: checked by logging in."""
+        if self.http("GET", f"{base}/api/user", "admin", old, None) == 200:
+            return
+        self._grafana_set(base, new, old)
+
+    def clashes(self, running: set[str]) -> list[str]:
+        """Fixed container names that `up -d <running>` would create but another project already uses.
+
+        compose creates every container before it starts any, so one such name makes `up -d` fail
+        with the recreated services stopped (live run 2026-12-03). The names come from the compose
+        files (all profiles, values not interpolated), never from a list kept here.
+        """
+        code, out = self._compose("config", "--profiles")
+        if code != 0:
+            raise StepFailed("docker compose config failed")
+        profiles = [a for p in out.split() for a in ("--profile", p)]
+        code, out = self._compose(*profiles, "config", "--no-interpolate", "--format", "json")
+        if code != 0:
+            raise StepFailed("docker compose config failed")
+        cfg = json.loads(out)
+        project, services = cfg.get("name", ""), cfg.get("services") or {}
+        todo, seen = [s for s in running if s in services], set()
+        while todo:
+            s = todo.pop()
+            if s not in seen:
+                seen.add(s)
+                todo += [d for d in (services[s].get("depends_on") or {}) if d in services]
+        names = {services[s].get("container_name") for s in seen} - {None, ""}
+        code, out = self.run(["docker", "ps", "-a", "--format",
+                              '{{.Names}}\t{{.Label "com.docker.compose.project"}}'], None)
+        if code != 0:
+            raise StepFailed("docker ps failed")
+        bad = []
+        for line in out.splitlines():
+            name, _, owner = line.strip().partition("\t")
+            if name in names and owner != project:
+                bad.append(f"{name} (compose project {owner!r})" if owner else f"{name} (not from compose)")
+        return sorted(bad)
 
     # ---- the rotation
     def plan(self, only: list[str] | None, env: dict[str, str], running: set[str]) -> list[str]:
@@ -248,6 +307,14 @@ class Rotation:
         try:
             running = self.running()
             keys = self.plan(only, env, running)
+            if not restart and "OPENSEARCH_ADMIN_PASSWORD" in keys:
+                raise ValueError("--no-restart cannot be used while OPENSEARCH_ADMIN_PASSWORD rotates: OpenSearch's "
+                                 "healthcheck reads it from the container environment, which only the restart "
+                                 "renews (rotate other keys with --only, or drop --no-restart)")
+            bad = self.clashes(running) if keys else []
+            if bad:
+                raise ValueError("container name(s) already used outside this compose project, so the restart "
+                                 f"would fail with services stopped: {', '.join(bad)}. Remove or rename them first")
         except (ValueError, StepFailed) as exc:
             self.out(f"rotate_hardened: {exc}. Nothing done.")
             return 2
@@ -266,29 +333,39 @@ class Rotation:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(replace_values(text, new))
 
-        undo: list[Callable[[], None]] = []
+        # Each undo is registered BEFORE its request goes out: a change can be applied even when its
+        # answer is lost or its check fails, and the undo is safe either way (it checks first).
+        undo: list[tuple[str, Callable[[], None]]] = []
         try:
             os_new = {k: new[k] for k in keys if k in OS_USERS}
             if os_new:
+                os_old = {k: env[k] for k in os_new}
+                undo.append(("OpenSearch users " + ", ".join(OS_USERS[k] for k in os_new),
+                             lambda: self._os_restore(os_old)))
                 self._os_set(os_new)
-                undo.append(lambda: self._os_set({k: env[k] for k in os_new}))
                 self.out(f"OpenSearch: {len(os_new)} password(s) changed and checked")
             if GRAFANA in new:
                 base = self._grafana_url()
+                undo.append(("Grafana admin", lambda: self._grafana_restore(base, env[GRAFANA], new[GRAFANA])))
                 self._grafana_set(base, env[GRAFANA], new[GRAFANA])
-                undo.append(lambda: self._grafana_set(base, new[GRAFANA], env[GRAFANA]))
                 self.out("Grafana: admin password changed and checked")
         except StepFailed as exc:
             self.out(f"rotate_hardened: {exc}")
-            for step in reversed(undo):
+            unsure = []
+            for name, step in reversed(undo):
                 try:
                     step()
                 except StepFailed as again:
-                    self.out(f"rotate_hardened: ROLLBACK FAILED ({again}). {self.staged} holds the new values; "
-                             "keep it until the services and the env file agree again.")
-                    return 1
+                    unsure.append(f"{name} ({again})")
+            if unsure:
+                self.out(f"rotate_hardened: STATE UNCERTAIN: could not check that these are back on their old "
+                         f"values: {'; '.join(unsure)}. {self.env_file} holds the old values and {self.staged} "
+                         "the new ones; the .rotating file is kept. For each service named, find out which value "
+                         "logs in and make the env file hold that one, then delete the .rotating file.")
+                return 3
             self.staged.unlink()
-            self.out("rotate_hardened: rolled back; the env file and the services keep the old values.")
+            self.out("rotate_hardened: rolled back and checked: every service changed so far logs in with its old "
+                     "value again, and the env file is unchanged.")
             return 1
 
         os.replace(self.staged, self.env_file)
