@@ -148,15 +148,26 @@ def _admin_mfa_required() -> bool:
 
 
 def mfa_setup_pending(deps, session) -> bool:
-    """S3b (c): True for an admin session whose TOTP is not active while
-    FENGARDE_REQUIRE_ADMIN_MFA is on. A user-store error counts as pending
-    (fail closed)."""
+    """S3b (c): True for an admin session that may only enrol while FENGARDE_REQUIRE_ADMIN_MFA is
+    on. Per SESSION: a full admin session needs both its own second factor (Session.mfa: a login
+    with a valid TOTP code, or this session verified the enrolment) and the account's TOTP still
+    active. A password-only session stays enrolment-only even after the account enrols elsewhere.
+    A user-store error counts as pending (fail closed)."""
     if session is None or session is True or not _admin_mfa_required() or session.role != "admin":
         return False
+    if not getattr(session, "mfa", False):
+        return True
     try:
         return not deps.users_db.is_totp_enabled(session.username)
     except Exception:  # noqa: BLE001 - fail closed on a broken user store
         return True
+
+
+def _totp_active(deps, username: str) -> bool:
+    try:
+        return bool(deps.users_db.is_totp_enabled(username))
+    except Exception:  # noqa: BLE001 - reported as not active; callers that gate on it fail closed
+        return False
 
 
 _MFA_SETUP_BODY = {"error": "mfa_setup_required",
@@ -346,7 +357,8 @@ def route_auth_me(self):
     # fresh login.
     return self._send(200, {"username": session.username, "role": session.role,
                              "tenant_id": session.tenant_id, "csrf_token": session.csrf_token,
-                             "mfa_setup_required": mfa_setup_pending(self.deps, session)})
+                             "mfa_setup_required": mfa_setup_pending(self.deps, session),
+                             "mfa_active": _totp_active(self.deps, session.username)})
 
 
 def route_auth_check(self):
@@ -765,6 +777,7 @@ def route_auth_login(self):
     self.deps.rate_limiter.record_success(username)
 
     # FENGARDE E3 MFA -- OPT-IN per user. See original in-repo comment.
+    second_factor = False
     if self.deps.users_db.is_totp_enabled(username):
         totp_code = body.get("totp_code")
         if not isinstance(totp_code, str) or not self.deps.users_db.verify_totp(username, totp_code):
@@ -772,12 +785,14 @@ def route_auth_login(self):
             self._audit("login_failure", actor=username,
                         detail={"reason": "bad_totp", "username": username})
             return self._send(401, {"error": "invalid credentials"})
+        second_factor = True
 
-    token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"])
-    csrf_token = self.deps.sessions.resolve(token).csrf_token
-    # S3b (c): an admin without active TOTP gets an enrolment-only session (see the module docstring).
-    mfa_setup_required = (_admin_mfa_required() and row["role"] == "admin"
-                          and not self.deps.users_db.is_totp_enabled(row["username"]))
+    # S3b (c): the session records whether THIS login presented a second factor.
+    token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"], mfa=second_factor)
+    new_session = self.deps.sessions.resolve(token)
+    csrf_token = new_session.csrf_token
+    # An admin without a second factor gets an enrolment-only session (see the module docstring).
+    mfa_setup_required = mfa_setup_pending(self.deps, new_session)
     cookie = SimpleCookie()
     cookie[_SESSION_COOKIE] = token
     cookie[_SESSION_COOKIE]["httponly"] = True
@@ -856,9 +871,25 @@ def mfa_reauth(self, session, body) -> bool:
     return True
 
 
+def _mfa_code_locked(self, session, target: str) -> bool:
+    """S3b (c): wrong TOTP codes at enable/verify count per target in their own namespace
+    (a correct password does not clear it). True means refused (429 sent)."""
+    if self.deps.rate_limiter.is_locked_out(f"mfa-code:{target}"):
+        self._audit("mfa_code_locked", actor=session.username,
+                    tenant_id=session.tenant_id, detail={"target": target})
+        self._send(429, {"error": "too many wrong codes; wait and try again"})
+        return True
+    return False
+
+
 def route_mfa_enable(self):
     """POST /auth/mfa/enable -- opt-in MFA step one: generate a secret, store
-    it (pending), and hand back the otpauth:// URI for a QR code."""
+    it (pending), and hand back the otpauth:// URI for a QR code.
+
+    S3b (c): provisioning deactivates the account's current TOTP until the new code verifies, so
+    while TOTP is ACTIVE it is refused (409) unless the caller replaces their OWN authenticator
+    with a current code (`totp_code`), or a full admin resets ANOTHER user's TOTP explicitly
+    (`"reset": true`, for a lost device). Either way every other session of the target ends."""
     session = self._current_session()
     if session is None:
         return self._send(401, {"error": "not logged in"})
@@ -868,14 +899,43 @@ def route_mfa_enable(self):
     target = mfa_target(self, session, body)
     if target is None:
         return
+    reset = False
+    if _totp_active(self.deps, target):
+        if target == session.username:
+            if _mfa_code_locked(self, session, target):
+                return
+            code = body.get("totp_code")
+            if not isinstance(code, str) or not self.deps.users_db.verify_totp(target, code):
+                self.deps.rate_limiter.record_failure(f"mfa-code:{target}")
+                self._audit("mfa_enable_refused", actor=session.username, tenant_id=session.tenant_id,
+                            detail={"target": target, "reason": "totp_active_bad_code"})
+                return self._send(409, {"error": "two-factor authentication is active; replacing the "
+                                                 "authenticator needs a current code (totp_code)"})
+            self.deps.rate_limiter.record_success(f"mfa-code:{target}")
+        elif body.get("reset") is not True:
+            return self._send(409, {"error": f"two-factor authentication is active for {target}; "
+                                             "send \"reset\": true to reset it (lost device)"})
+        else:
+            reset = True
     try:
         uri = self.deps.users_db.provision_totp(target)
     except Exception:  # noqa: BLE001 - mfa module missing/broken
         return self._send(503, {"error": "MFA provisioning unavailable"})
-    self._audit("mfa_enable", actor=session.username,
-                tenant_id=session.tenant_id, detail={"target": target})
+    keep = self._session_token() if target == session.username else ""
+    revoked = _end_sessions(self, target, keep)
+    self._audit("mfa_reset" if reset else "mfa_enable", actor=session.username,
+                tenant_id=session.tenant_id, detail={"target": target, "sessions_ended": revoked})
     return self._send(200, {"username": target, "otpauth_uri": uri,
                              "status": "pending-secret-verification"})
+
+
+def _end_sessions(self, username: str, keep: str = "") -> int:
+    """End every session of `username` except `keep`. A store without the method, or an error,
+    ends none (-1 in the audit), never fails the request that already changed the TOTP state."""
+    try:
+        return int(self.deps.sessions.invalidate_user(username, keep=keep))
+    except Exception:  # noqa: BLE001 - best effort; enrolment-only gating still applies
+        return -1
 
 
 def route_mfa_verify(self):
@@ -894,15 +954,29 @@ def route_mfa_verify(self):
     code = body.get("totp_code")
     if not isinstance(code, str):
         return self._send(400, {"error": "totp_code (string) is required"})
+    if _mfa_code_locked(self, session, target):
+        return
     # gap-hunt R2-2 (decided 2026-10-20: KEEP): verify_totp also burns the step when confirming ENROLMENT, so the
     # first login inside the same +/-1 step window is rejected. That is deliberate: test_fix_mfa pins that the
     # enrolment code cannot be replayed at /auth/login. Cost: wait for the next 30 s code after enrolling.
     if not self.deps.users_db.verify_totp(target, code):
+        self.deps.rate_limiter.record_failure(f"mfa-code:{target}")
         self._audit("mfa_verify_failure", actor=session.username,
                     tenant_id=session.tenant_id, detail={"target": target})
         return self._send(401, {"error": "invalid totp code"})
+    self.deps.rate_limiter.record_success(f"mfa-code:{target}")
+    # S3b (c): only THIS session presented the code. Mark it, and end every other session of the
+    # account, so no password-only session (an attacker's included) carries on after enrolment.
+    keep = ""
+    if target == session.username:
+        keep = self._session_token()
+        try:
+            self.deps.sessions.mark_mfa(keep)
+        except Exception:  # noqa: BLE001 - not marked: the session stays enrolment-only (fail closed)
+            pass
+    revoked = _end_sessions(self, target, keep)
     self._audit("mfa_verify_success", actor=session.username,
-                tenant_id=session.tenant_id, detail={"target": target})
+                tenant_id=session.tenant_id, detail={"target": target, "sessions_ended": revoked})
     return self._send(200, {"username": target, "mfa_active": True})
 
 

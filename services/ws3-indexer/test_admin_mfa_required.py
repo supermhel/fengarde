@@ -10,6 +10,14 @@ What must hold, against the real HTTP handler (memory store, in-memory user stor
   /auth/check and /auth/check-admin and the PATCH/PUT admin routes;
 - after the admin verifies a TOTP code, the SAME session works (the check runs per request),
   and the next login needs the code (the existing E3 rule);
+- the second factor is per SESSION: a password-only session is never upgraded when the account
+  enrols elsewhere (review of #258, blocker 1). Verify ends every other session of the account,
+  and a password-only session minted after enrolment stays enrolment-only; a login with a code
+  is full;
+- while TOTP is active, re-provisioning is refused: one's own needs a current code, another
+  user's needs an explicit "reset" by a full admin; both end the target's other sessions;
+- wrong enrolment codes are locked out per target (a correct password does not clear that);
+- the Redis session store signs the per-session flag (a forged flag does not resolve);
 - non-admin roles and machine-key callers are not affected;
 - a user-store error while checking counts as "not enrolled" (fail closed).
 
@@ -31,8 +39,11 @@ for _p in (str(HERE), str(HERE.parent), str(HERE.parent / "shared")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import time  # noqa: E402
+
 import triage_api  # noqa: E402
 import mfa  # noqa: E402
+import sessions as sessions_mod  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from shared.users import UserStore  # noqa: E402
 
@@ -183,21 +194,216 @@ def test_fail_closed_on_store_error() -> None:
     srv, port, users = _fresh()
     try:
         _s, data, cookie = _login(port, "root", "pw-root-1")
+        _enrol(port, cookie, data.get("csrf_token"), "pw-root-1")
+        check(_req(port, "GET", "/auth/check-admin", cookie=cookie)[0] == 200, "setup: a full admin session")
 
         def broken(_name: str) -> bool:
             raise RuntimeError("user store down")
 
         users.is_totp_enabled = broken  # type: ignore[method-assign]
         check(_req(port, "GET", "/auth/check-admin", cookie=cookie)[0] == 403,
-              "a user-store error must count as not enrolled")
+              "a user-store error must count as not enrolled, even for a session that presented a code")
     finally:
         srv.shutdown()
         os.environ.pop(ENV, None)
 
 
+def _enrol(port, cookie, csrf, password, username=None, at=None):
+    """enable + verify; returns the secret."""
+    body = {"password": password, **({"username": username} if username else {})}
+    status, enable, _ = _req(port, "POST", "/auth/mfa/enable", body, cookie=cookie, csrf=csrf)
+    check(status == 200, f"enable for {username or 'self'}: {status} {enable}")
+    secret = dict(p.split("=", 1) for p in enable["otpauth_uri"].split("?", 1)[1].split("&"))["secret"]
+    status, out, _ = _req(port, "POST", "/auth/mfa/verify",
+                          {**body, "totp_code": mfa.generate_code(secret, at=at)}, cookie=cookie, csrf=csrf)
+    check(status == 200, f"verify for {username or 'self'}: {status} {out}")
+    return secret
+
+
+def _cookie_for(srv, username: str, role: str = "admin", mfa_flag: bool = False) -> str:
+    """A session minted straight in the handler's store (what a login without a code produces)."""
+    tok = srv.RequestHandlerClass._deps.sessions.create(username, role, "default", mfa=mfa_flag)
+    return f"{triage_api._SESSION_COOKIE}={tok}"
+
+
+def test_password_session_not_upgraded() -> None:
+    """Blocker 1 of the #258 review: an attacker's password-only session opened before enrolment
+    must not become a full admin session when the real admin enrols."""
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        _s, d1, attacker = _login(port, "root", "pw-root-1")
+        _s, d2, admin = _login(port, "root", "pw-root-1")
+        check(d1.get("mfa_setup_required") and d2.get("mfa_setup_required"), "both start enrolment-only")
+        check(_req(port, "GET", "/auth/me", cookie=admin)[1].get("mfa_active") is False, "/auth/me: TOTP not active yet")
+        secret = _enrol(port, admin, d2.get("csrf_token"), "pw-root-1")
+        check(_req(port, "GET", "/users", cookie=admin)[0] == 200, "the session that verified is full")
+        check(_req(port, "GET", "/auth/me", cookie=admin)[1].get("mfa_active") is True, "/auth/me: TOTP active")
+        # the attacker's session: ended, and in no case a full admin
+        check(_req(port, "GET", "/auth/me", cookie=attacker)[0] == 401, "verify ends the account's other sessions")
+        for path in ("/users", "/auth/check-admin"):
+            check(_req(port, "GET", path, cookie=attacker)[0] in (401, 403), f"attacker session must not reach {path}")
+        status = _req(port, "POST", "/users", {"username": "eve", "password": "pw-eve-123456", "role": "admin"},
+                      cookie=attacker, csrf=d1.get("csrf_token"))[0]
+        check(status != 201 and users.get_user("eve") is None, f"attacker must not create an admin, got {status}")
+        # an attacker who logs in between the admin's enable and verify: ended by the verify
+        users.create_user("root3", "pw-root3-1", role="admin", tenant_id="default")
+        _s, d4, admin3 = _login(port, "root3", "pw-root3-1")
+        csrf3 = d4.get("csrf_token")
+        _s, enable, _ = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root3-1"}, cookie=admin3, csrf=csrf3)
+        secret3 = dict(p.split("=", 1) for p in enable["otpauth_uri"].split("?", 1)[1].split("&"))["secret"]
+        _s, _d, late = _login(port, "root3", "pw-root3-1")
+        check(_req(port, "GET", "/auth/me", cookie=late)[0] == 200, "setup: a session opened between enable and verify")
+        check(_req(port, "POST", "/auth/mfa/verify", {"password": "pw-root3-1", "totp_code": mfa.generate_code(secret3)},
+                   cookie=admin3, csrf=csrf3)[0] == 200, "setup: root3 verifies")
+        check(_req(port, "GET", "/auth/me", cookie=late)[0] == 401, "verify ends a session opened after the enable")
+        # per session, independent of the invalidation: a password-only session minted after enrolment
+        pw_only = _cookie_for(srv, "root")
+        blocked = _blocked(port, pw_only, None)
+        check(all(code == 403 for code in blocked.values()),
+              f"a password-only admin session stays enrolment-only while TOTP is active, got {blocked}")
+        check(_req(port, "GET", "/auth/me", cookie=pw_only)[1].get("mfa_setup_required") is True,
+              "/auth/me says so for that session")
+        # a login that presents the code is full
+        status, d3, full = _login(port, "root", "pw-root-1", mfa.generate_code(secret, at=time.time() + 30))
+        check(status == 200 and d3.get("mfa_setup_required") is False, f"login with a code: {status} {d3}")
+        check(_req(port, "GET", "/users", cookie=full)[0] == 200, "a login with a code gives a full admin session")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
+def test_reprovision_while_active() -> None:
+    """Should-fix 3 of the #258 review: re-provisioning switched an active TOTP off."""
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        users.create_user("root2", "pw-root2-1", role="admin", tenant_id="default")
+        _s, d, s1 = _login(port, "root", "pw-root-1")
+        csrf = d.get("csrf_token")
+        secret = _enrol(port, s1, csrf, "pw-root-1")
+        _s, d2, s2 = _login(port, "root2", "pw-root2-1")
+        _enrol(port, s2, d2.get("csrf_token"), "pw-root2-1")
+        check(_req(port, "GET", "/users", cookie=s2)[0] == 200, "setup: root2 full")
+
+        own = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1"}, cookie=s1, csrf=csrf)
+        check(own[0] == 409 and users.is_totp_enabled("root"), f"own re-provision without a code: 409, got {own[:2]}")
+        own = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "totp_code": "000000"}, cookie=s1, csrf=csrf)
+        check(own[0] == 409 and users.is_totp_enabled("root"), f"own re-provision with a wrong code: 409, got {own[0]}")
+
+        other = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "username": "root2"}, cookie=s1, csrf=csrf)
+        check(other[0] == 409 and users.is_totp_enabled("root2"), f"another admin's active TOTP: 409, got {other[:2]}")
+        check(_req(port, "GET", "/users", cookie=s2)[0] == 200, "root2 unaffected by the refused attempt")
+        reset = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "username": "root2", "reset": True},
+                     cookie=s1, csrf=csrf)
+        check(reset[0] == 200 and not users.is_totp_enabled("root2"), f"explicit reset works: {reset[:2]}")
+        check(_req(port, "GET", "/auth/me", cookie=s2)[0] == 401, "a reset ends the target's sessions")
+        entries = srv.RequestHandlerClass._deps.audit.recent(50)
+        check(any(e.get("action") == "mfa_reset" or e.get("event") == "mfa_reset" for e in entries),
+              "the reset is audited as mfa_reset")
+
+        own = _req(port, "POST", "/auth/mfa/enable",
+                   {"password": "pw-root-1", "totp_code": mfa.generate_code(secret, at=time.time() + 30)},
+                   cookie=s1, csrf=csrf)
+        check(own[0] == 200, f"own re-provision with a current code works, got {own[:2]}")
+        check(_req(port, "GET", "/users", cookie=s1)[0] == 403,
+              "until the new code verifies, the session is enrolment-only again")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
+def test_enrolment_code_lockout() -> None:
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        _s, d, s1 = _login(port, "root", "pw-root-1")
+        csrf = d.get("csrf_token")
+        status, enable, _ = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1"}, cookie=s1, csrf=csrf)
+        secret = dict(p.split("=", 1) for p in enable["otpauth_uri"].split("?", 1)[1].split("&"))["secret"]
+        codes = []
+        for _ in range(10):
+            codes.append(_req(port, "POST", "/auth/mfa/verify", {"password": "pw-root-1", "totp_code": "000000"},
+                              cookie=s1, csrf=csrf)[0])
+            if codes[-1] == 429:
+                break
+        check(codes[-1] == 429 and len(codes) <= 6, f"wrong enrolment codes must lock out, got {codes}")
+        right = _req(port, "POST", "/auth/mfa/verify", {"password": "pw-root-1", "totp_code": mfa.generate_code(secret)},
+                     cookie=s1, csrf=csrf)
+        check(right[0] == 429 and not users.is_totp_enabled("root"), f"locked out even with the right code: {right[0]}")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
+class _FakeRedis:
+    """Just the calls RedisSessionStore makes (no fakeredis dependency)."""
+
+    def __init__(self):
+        self.h: dict[str, dict[str, str]] = {}
+
+    def hset(self, key, mapping):
+        self.h.setdefault(key, {}).update({k: str(v) for k, v in mapping.items()})
+
+    def hgetall(self, key):
+        return dict(self.h.get(key, {}))
+
+    def hget(self, key, field):
+        return self.h.get(key, {}).get(field)
+
+    def delete(self, key):
+        self.h.pop(key, None)
+
+    def expire(self, key, ttl):
+        return True
+
+    def scan_iter(self, match="*", count=100):
+        prefix = match.rstrip("*")
+        return [k for k in list(self.h) if k.startswith(prefix)]
+
+    def pipeline(self):
+        return self
+
+    def execute(self):
+        return []
+
+
+def test_redis_store_flag() -> None:
+    saved = os.environ.get("FENGARDE_SESSION_SECRET")
+    os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret"
+    try:
+        st = object.__new__(sessions_mod.RedisSessionStore)
+        st.ttl_s, st.r = 3600, _FakeRedis()
+        a = st.create("root", "admin", "default")
+        b = st.create("root", "admin", "default", mfa=True)
+        c = st.create("alice", "analyst", "acme")
+        check(st.resolve(a).mfa is False and st.resolve(b).mfa is True, "redis: create stores the flag")
+        check(st.mark_mfa(a) and st.resolve(a).mfa is True, "redis: mark_mfa sets it and re-signs the row")
+        key = sessions_mod._REDIS_KEY_PREFIX + c
+        st.r.h[key]["mfa"] = "1"
+        check(st.resolve(c) is None, "redis: a flag written without the key does not resolve")
+        legacy = {k: v for k, v in st.r.h[sessions_mod._REDIS_KEY_PREFIX + b].items() if k not in ("mfa", "sig")}
+        legacy["sig"] = sessions_mod._sign(legacy)
+        st.r.h[sessions_mod._REDIS_KEY_PREFIX + "legacy"] = legacy
+        check(st.resolve("legacy").mfa is False, "redis: a row from before the flag is password-only")
+        n = st.invalidate_user("root", keep=a)
+        check(n == 2 and st.resolve(a) is not None and st.resolve(b) is None and st.resolve("legacy") is None,
+              f"redis: invalidate_user ends the others, keeps one (ended {n})")
+        mem = sessions_mod.SessionStore()
+        x, y = mem.create("root", "admin", "default"), mem.create("root", "admin", "default")
+        check(mem.mark_mfa(x) and mem.resolve(x).mfa and not mem.resolve(y).mfa, "memory: mark_mfa is per token")
+        check(mem.invalidate_user("root", keep=x) == 1 and mem.resolve(y) is None, "memory: invalidate_user")
+    finally:
+        if saved is None:
+            os.environ.pop("FENGARDE_SESSION_SECRET", None)
+        else:
+            os.environ["FENGARDE_SESSION_SECRET"] = saved
+
+
 def main() -> None:
     for fn in (test_off_by_default, test_enforced_admin_enrolment_only, test_enforced_leaves_others_alone,
-               test_fail_closed_on_store_error):
+               test_fail_closed_on_store_error, test_password_session_not_upgraded, test_reprovision_while_active,
+               test_enrolment_code_lockout, test_redis_store_flag):
         fn()
     if FAILS:
         print(f"[FAIL] admin MFA enforcement: {len(FAILS)} problem(s)")
@@ -205,8 +411,10 @@ def main() -> None:
             print("   -", f)
         sys.exit(1)
     print("[OK] S3b admin MFA: off by default; when on, an admin without TOTP gets an enrolment-only session "
-          "(403 mfa_setup_required elsewhere, auth_request gates included), the same session works after "
-          "verify, others and the machine key unaffected, store errors fail closed")
+          "(403 mfa_setup_required elsewhere, auth_request gates included), the session that verified works, "
+          "the second factor is per session (a password-only session is never upgraded; verify ends the "
+          "others), re-provisioning an active TOTP needs a code or an explicit reset, wrong enrolment codes "
+          "lock out, others and the machine key unaffected, store errors fail closed")
 
 
 if __name__ == "__main__":

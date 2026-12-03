@@ -98,6 +98,10 @@ class Session:
     tenant_id: str
     expires_at: float
     csrf_token: str
+    # S3b (c): True only for a session that presented a second factor: a login with a valid TOTP
+    # code, or the session that verified its own enrolment (mark_mfa). Never derived from the
+    # account's state, so a password-only session is not upgraded when the account enrols.
+    mfa: bool = False
 
 
 class SessionStore:
@@ -106,9 +110,9 @@ class SessionStore:
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
 
-    def create(self, username: str, role: str, tenant_id: str) -> str:
+    def create(self, username: str, role: str, tenant_id: str, mfa: bool = False) -> str:
         """Returns the session token (unchanged signature/behavior for
-        existing callers). A second, independent random value --
+        existing callers; `mfa` defaults to False). A second, independent random value --
         `csrf_token`, readable via resolve(token).csrf_token -- is minted
         alongside it; the HTTP layer hands that to the browser in a
         response BODY (never the cookie itself) and requires it echoed
@@ -127,7 +131,7 @@ class SessionStore:
         with self._lock:
             self._sessions[token] = Session(
                 username=username, role=role, tenant_id=tenant_id,
-                expires_at=time.time() + self.ttl_s, csrf_token=csrf_token,
+                expires_at=time.time() + self.ttl_s, csrf_token=csrf_token, mfa=bool(mfa),
             )
         return token
 
@@ -151,13 +155,30 @@ class SessionStore:
         with self._lock:
             self._sessions.pop(token, None)
 
+    def mark_mfa(self, token: str) -> bool:
+        """S3b (c): record that this session presented a second factor. False if it is gone."""
+        with self._lock:
+            session = self._sessions.get(token)
+            if session is None or session.expires_at < time.time():
+                return False
+            session.mfa = True
+            return True
+
+    def invalidate_user(self, username: str, keep: str = "") -> int:
+        """End every session of `username` except the token `keep`; returns how many ended."""
+        with self._lock:
+            gone = [tok for tok, s in self._sessions.items() if s.username == username and tok != keep]
+            for tok in gone:
+                del self._sessions[tok]
+            return len(gone)
+
     def count(self) -> int:
         with self._lock:
             return len(self._sessions)
 
 
 class RedisSessionStore:
-    """Same 4-method API as SessionStore, state in Redis.
+    """Same API as SessionStore, state in Redis.
 
     One hash per token under ``fengarde:session:<token>`` with a native
     ``EXPIRE`` TTL -- no lazy-eviction code needed, Redis ages sessions out
@@ -187,7 +208,7 @@ class RedisSessionStore:
             decode_responses=True, socket_connect_timeout=2)
         self.r.ping()  # fail-loud at construction, not on first request
 
-    def create(self, username: str, role: str, tenant_id: str) -> str:
+    def create(self, username: str, role: str, tenant_id: str, mfa: bool = False) -> str:
         token = secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
         if self.ttl_s <= 0:
@@ -196,6 +217,7 @@ class RedisSessionStore:
         data = {
             "username": username, "role": role, "tenant_id": tenant_id,
             "expires_at": str(time.time() + self.ttl_s), "csrf_token": csrf_token,
+            "mfa": "1" if mfa else "0",
         }
         pipe = self.r.pipeline()
         mapping = dict(data)
@@ -247,11 +269,40 @@ class RedisSessionStore:
             tenant_id=str(data["tenant_id"]),
             expires_at=expires_at,
             csrf_token=str(data["csrf_token"]),
+            # rows written before S3b (c) have no "mfa" field: they count as password-only
+            mfa=data.get("mfa") == "1",
         )
 
     def invalidate(self, token: str) -> None:
         if token:
             self.r.delete(_REDIS_KEY_PREFIX + token)
+
+    def mark_mfa(self, token: str) -> bool:
+        """S3b (c): set the signed `mfa` field of a live, correctly signed row (TTL kept)."""
+        if not token:
+            return False
+        key = _REDIS_KEY_PREFIX + token
+        data = self.r.hgetall(key)
+        if not data:
+            return False
+        sig = data.pop("sig", None)
+        if not sig or not hmac.compare_digest(str(sig), _sign(data)) or time.time() > float(data["expires_at"]):
+            return False
+        data["mfa"] = "1"
+        mapping = dict(data)
+        mapping["sig"] = _sign(data)
+        self.r.hset(key, mapping=mapping)  # type: ignore[arg-type]  # see create()
+        return True
+
+    def invalidate_user(self, username: str, keep: str = "") -> int:
+        """End every session of `username` except the token `keep` (a scan, like count())."""
+        keep_key = _REDIS_KEY_PREFIX + keep if keep else ""
+        n = 0
+        for key in self.r.scan_iter(match=_REDIS_KEY_PREFIX + "*", count=100):
+            if key != keep_key and self.r.hget(key, "username") == username:
+                self.r.delete(key)
+                n += 1
+        return n
 
     def count(self) -> int:
         n = 0
