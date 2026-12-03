@@ -63,7 +63,8 @@ def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
         ("proc", "parent", _d(proc.get("parent_process")).get("uid"), host),
         ("logon", "self", _d(actor.get("session")).get("uid"), host),
         ("flow", "self", _d(event.get("connection_info")).get("uid"), _flow_scope(siem, sensor, host)),
-        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"), host),
+        # ADR-012 agent_session: scope = the agent runtime WS-2's mcp_agent parser stamps (never a host).
+        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"), scope.get("runtime")),
     ]
     return out
 

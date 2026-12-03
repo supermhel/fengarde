@@ -132,9 +132,20 @@ def run():
     check(fh(flow_ev(None)) == [], "same flow_id, no host, no sender -> no flow key")
 
     # agent session: declared
-    ag = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"host": "agent-rt"}})
+    ag = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"sensor": "mcp_agent", "runtime": "agent-rt"}})
     k = alert_for(ag).get("causal_keys") or []
     check(len(k) == 1 and k[0]["ns"] == "agent" and k[0]["scope_trust"] == "declared", f"agent declared: {k!r}")
+    # S12: the agent scope is the runtime, never the host; another runtime with the same session id is another key
+    host_only = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"host": "agent-rt"}})
+    check(not [x for x in alert_for(host_only).get("causal_keys") or [] if x["ns"] == "agent"],
+          "agent session with a host but no runtime -> no agent key")
+    other = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"sensor": "mcp_agent", "runtime": "other-rt"}})
+    ko = alert_for(other).get("causal_keys") or []
+    check(len(ko) == 1 and len(k) == 1 and ko[0]["h"] != k[0]["h"], "same session id, different runtime -> different agent key")
+    sent = op({"unmapped": {"mcp": {"session_id": "sess-1"}}},
+              {"key_scope": {"sensor": "mcp_agent", "runtime": "agent-rt"}, "sender": {"ip": "10.9.9.9"}})
+    ks = alert_for(sent).get("causal_keys") or []
+    check(len(ks) == 1 and ks[0]["scope_trust"] == "declared", f"an agent key stays declared with a sender: {ks!r}")
 
     # size bound: 7 candidates -> 6
     import causal_alert

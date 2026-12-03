@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-02, roadmap S12: ADR-012 agent_session key scope)
+
+- `services/ws2-normalization/parsers/mcp_agent.py`: stamps `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` when the record's MCP session id passes `canon_agent_session` and an agent id string (at most 128 chars) is present. Before this the parser stamped no scope, so WS-4 dropped every agent key and no `agent_session` link could form. No agent id, no key (a bare session id is not unique across agent runtimes); `unmapped.mcp.session_id` is unchanged.
+- `services/ws4-detection/causal_alert.py`: the `agent` key's scope is `siem.key_scope.runtime` (ADR-012: "tenant + agent runtime"), never the host. Agent keys stay `declared`. Contract A gains the additive `siem.key_scope.runtime`.
+- Test `tools/test_agent_session_keys.py` (gate): raw MCP records through the real WS-2 -> WS-4 -> WS-8 code put one `declared` agent key on each alert and form an `agent_session` link that `evidence_kind.link_verdict` and `causal_path_label` grade `key-linked`, declared by the agent, never `causal` (also with the link forced to `observed`/`forward`); controls: another agent runtime with the same session id, a second session, or no agent id give no link. Removing the parser stamp fails 12 checks. Parser and ws4 unit tests added.
+- `fixtures-ai-ot.json` regenerated: its three MCP alarms now share one agent key and each incident carries one `agent_session` link (key-linked, declared by the agent); `docs/console-demo.md` says so.
+
 ### Changed (2026-12-02, OpTC dropped for causal grading, roadmap RD2, docs only)
 
 - `docs/ungraded-data-licences.md` (B6 section), OpTC column and verdict: from "RUN, conditional" to **DON'T RUN for causal grading**. The owner and the planning session read the release note on 2026-12-02 (login) and a 2 GB head sample of the first file was read locally (nothing committed). The release note's eCAR example does not match the data: the records are ETW kernel traces (`MSNT_SystemTrace`), and Process Start carries `ProcessId` and `ParentId` integers plus `UniqueProcessKey` (a kernel object address, child only) but no process GUID and no parent key, so parent links are PID-only and cannot be causal under ADR-012 (condition (a) fails). Labels are per event, per host and a red-team timeline (fine, but moot). Size: `OpTC/24Sep19/Sys652.dat` is 12.3 GB for one host-day; 9.3 TB unpacked, 287.59 GB compressed. Licence: the page says CC BY, the release note says public domain / Distribution A. Detection-only use would need an ETW parser, not planned.

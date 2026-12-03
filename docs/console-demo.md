@@ -49,6 +49,10 @@ domain and reads credential material, then a Modbus/TCP write outside the PLC ad
   incident graph joins on shared entities and is order-blind (`eval/SCORECARD.md`). It is not IT-to-OT correlation
   across different hosts and not a causal graph. The web-proxy step has no parser (dead-lettered), and the Modbus
   read that follows the first write raises no alarm: seven alarms, as in the twin.
+- **One agent-session link per incident (S12, 2026-12-02):** the three alarms raised on the agent's MCP tool calls
+  share one ADR-012 `agent` key (the agent's own session id, scoped to its agent id), so each incident carries one
+  `agent_session` link. The agent writes that id itself, so the console and the incident report show the link as
+  **key-linked, declared by the agent**, never causal.
 - **The project page** (`docs/index.html`) has two replay buttons: "Replay the attack" (key `R`, the recorded lab
   scenario) and "Replay the AI-to-OT chain" (key `A`). The second posts `scenario: "ai-ot"` to the embedded console. While it
   plays, the board tag and the terminal caption read "synthetic input, real pipeline output" instead of "recorded
@@ -60,8 +64,8 @@ domain and reads credential material, then a Modbus/TCP write outside the PLC ad
 ## The third scenario: key-linked process tree (generated, not recorded)
 
 Pick it in the demo bar's scenario list, or open `docs/demo/?scenario=keyed`. It exists so the incident graph's
-**edge and link evidence panel** (ADR-012 work package 9) has key links to show: neither the lab recording nor the
-AI-to-OT chain carries an ADR-012 key.
+**edge and link evidence panel** (ADR-012 work package 9) has process-tree key links to show: the lab recording
+carries no ADR-012 key, and the AI-to-OT chain only a self-declared agent-session key.
 
 - **Input is synthetic and builder-authored**: the evaluation twin's keyed storyline `endpoint_macro_c2`
   (`eval/twin/storyline_endpoint_macro_c2.py`, seed 7). Its Sysmon-shaped records carry process GUIDs that the twin's
