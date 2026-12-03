@@ -239,6 +239,8 @@ def test_preconditions() -> None:
         env, path, stack, rot, lines = setup(Path(tmp))
         stack.fail_up = True
         check(rot.execute(None, dry_run=False, restart=True) == 1, "a failed restart exits 1")
+        check(any("services may be stopped" in ln and " up -d " in ln for ln in lines),
+              f"a failed restart says services may be stopped and gives the command: {lines[-1:]}")
         new = rh.read_env(path.read_text(encoding="utf-8"))
         check(stack.os["admin"] == new["OPENSEARCH_ADMIN_PASSWORD"], "after a failed restart the file still matches")
 

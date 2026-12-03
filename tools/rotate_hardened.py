@@ -90,6 +90,9 @@ class StepFailed(Exception):
 
 def run_process(args: list[str], stdin: str | None) -> tuple[int, str]:
     r = subprocess.run(args, input=stdin, capture_output=True, text=True)
+    if r.returncode != 0 and r.stderr.strip():
+        # docker compose / docker exec errors (names, not values): show the last lines.
+        print("".join(r.stderr.strip().splitlines(keepends=True)[-5:]), file=sys.stderr)
     return r.returncode, r.stdout
 
 
@@ -299,7 +302,11 @@ class Rotation:
             return 0
         code, _ = self._compose(*cmd)
         if code != 0:
-            self.out("rotate_hardened: the values are rotated but `docker compose up -d` failed; run it again")
+            # compose creates every container before starting any: a failure here can leave the
+            # recreated services stopped (live run 2026-12-03, a container-name clash).
+            self.out("rotate_hardened: the values are rotated (services and env file agree), but "
+                     "`docker compose up -d` failed and services may be stopped. Fix the error above, then run: "
+                     + " ".join(self.compose + ["--env-file", str(self.env_file)] + cmd))
             return 1
         self.out("containers recreated with the new values")
         return 0
