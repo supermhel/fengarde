@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
   TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
-  wrong code against the same MFA re-auth bucket and clears it only after a valid code. Tests:
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
   `services/ws3-indexer/test_fix_mfa.py` section 3c.
 
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)

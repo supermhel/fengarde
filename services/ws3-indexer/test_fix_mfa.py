@@ -15,7 +15,8 @@ Covers, against REAL code paths:
       their own namespace.
   3c. wrong TOTP codes count toward the per-user lockout at /auth/login and
       /auth/mfa/verify exactly like wrong passwords; the count is cleared only
-      after the whole check passed (password AND code).
+      after a valid code (never by a right password alone, so not by
+      /auth/mfa/enable); login and MFA count in separate limiter namespaces.
   4. backward compatibility: a user who never enabled TOTP logs in with
      password alone -- byte-for-byte the pre-E3 path.
 
@@ -482,6 +483,76 @@ def test_mfa_verify_success_clears_count():
         srv.shutdown(); srv.server_close()
 
 
+def _secret_of(enable_body):
+    uri_params = enable_body["otpauth_uri"].split("?", 1)[1]
+    return dict(p.split("=", 1) for p in uri_params.split("&"))["secret"]
+
+
+def test_mfa_enable_does_not_clear_count_between_bad_codes():
+    """A successful /auth/mfa/enable (right password) must not reset the MFA
+    failure count: enable rounds interleaved with wrong verify codes still lock
+    out at the 5th failure."""
+    store, users = _fresh()
+    srv, port = _serve(store, users)
+    try:
+        _, login_body, set_cookie = _request(port, "POST", "/auth/login",
+                                              {"username": "alice", "password": "pw-alice-1"})
+        cookie = _cookie_value(set_cookie)
+        csrf = login_body["csrf_token"]
+        rounds = []
+        secret = None
+        for _ in range(_LIMIT):
+            c_en, en_body, _ = _request(port, "POST", "/auth/mfa/enable",
+                                        {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+            if c_en == 200:
+                secret = _secret_of(en_body)
+            c_ver, _, _ = _request(port, "POST", "/auth/mfa/verify",
+                                   {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
+            rounds.append((c_en, c_ver))
+        check(rounds == [(200, 401)] * _LIMIT,
+              f"{_LIMIT} rounds of enable (right password) + verify (wrong code) must give (200, 401) each, "
+              f"got {rounds}")
+        locked_en, _, _ = _request(port, "POST", "/auth/mfa/enable",
+                                   {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        locked_ver, _, _ = _request(port, "POST", "/auth/mfa/verify",
+                                    {"password": "pw-alice-1",
+                                     "totp_code": mfa.generate_code(secret) if secret else "000000"},
+                                    cookie=cookie, csrf=csrf)
+        check(locked_en == 401 and locked_ver == 401,
+              f"after {_LIMIT} wrong codes interleaved with successful enables, MFA re-auth must be locked out: "
+              f"enable {locked_en}, verify with the right code {locked_ver}")
+        check(not users.is_totp_enabled("alice"), "a locked-out verify must not activate MFA")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_login_and_mfa_limiter_namespaces_are_separate():
+    """Failed logins for the username "mfa:alice" must not lock alice's MFA
+    routes, and alice's MFA failures must not lock her login."""
+    store, users = _fresh()
+    srv, port = _serve(store, users)
+    try:
+        _, login_body, set_cookie = _request(port, "POST", "/auth/login",
+                                              {"username": "alice", "password": "pw-alice-1"})
+        cookie = _cookie_value(set_cookie)
+        csrf = login_body["csrf_token"]
+        sprayed = [_login(port, "mfa:alice", "x") for _ in range(_LIMIT * 2)]
+        check(all(c == 401 for c in sprayed), f"logins as 'mfa:alice' must fail, got {sprayed}")
+        c_en, _, _ = _request(port, "POST", "/auth/mfa/enable",
+                              {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        check(c_en == 200, f"failed logins as 'mfa:alice' must not lock alice's /auth/mfa/enable, got {c_en}")
+
+        for _ in range(_LIMIT):
+            _request(port, "POST", "/auth/mfa/enable", {"password": "wrong"}, cookie=cookie, csrf=csrf)
+        c_locked, _, _ = _request(port, "POST", "/auth/mfa/enable",
+                                  {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        check(c_locked == 401, f"control: {_LIMIT} wrong re-auth passwords lock alice's MFA routes, got {c_locked}")
+        c_login = _login(port, "alice", "pw-alice-1")
+        check(c_login == 200, f"alice's MFA lockout must not lock her login, got {c_login}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
 # -- 4. backward compatible when disabled ------------------------------------
 
 def test_login_backward_compatible_totp_never_enabled():
@@ -570,6 +641,8 @@ def main():
     test_login_success_clears_count_only_after_totp()
     test_mfa_verify_wrong_codes_lock_out()
     test_mfa_verify_success_clears_count()
+    test_mfa_enable_does_not_clear_count_between_bad_codes()
+    test_login_and_mfa_limiter_namespaces_are_separate()
     test_login_backward_compatible_totp_never_enabled()
     test_totp_replay_is_rejected()
     test_totp_next_step_code_still_works_after_a_replay_attempt()

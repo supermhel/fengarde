@@ -719,14 +719,15 @@ def route_auth_login(self):
     if not isinstance(username, str) or not isinstance(password, str) or not username:
         raise _BadRequest("username and password (strings) are required")
 
-    if self.deps.rate_limiter.is_locked_out(username):
+    login_key = _login_key(username)
+    if self.deps.rate_limiter.is_locked_out(login_key):
         self._audit("login_failure", actor=username,
                     detail={"reason": "locked_out", "username": username})
         return self._send(401, {"error": "invalid credentials"})
 
     row = self.deps.users_db.verify_login(username, password)
     if row is None:
-        self.deps.rate_limiter.record_failure(username)
+        self.deps.rate_limiter.record_failure(login_key)
         self._audit("login_failure", actor=username,
                     detail={"reason": "bad_credentials", "username": username})
         return self._send(401, {"error": "invalid credentials"})
@@ -735,14 +736,12 @@ def route_auth_login(self):
     if self.deps.users_db.is_totp_enabled(username):
         totp_code = body.get("totp_code")
         if not isinstance(totp_code, str) or not self.deps.users_db.verify_totp(username, totp_code):
-            self.deps.rate_limiter.record_failure(username)
+            self.deps.rate_limiter.record_failure(login_key)
             self._audit("login_failure", actor=username,
                         detail={"reason": "bad_totp", "username": username})
             return self._send(401, {"error": "invalid credentials"})
     # Clear the per-user failure count only once the whole login passed (password AND, when active, TOTP).
-    # Clearing it after the password alone let a caller who knows the password reset the count between TOTP
-    # guesses, so bad codes never reached the lockout.
-    self.deps.rate_limiter.record_success(username)
+    self.deps.rate_limiter.record_success(login_key)
 
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"])
     csrf_token = self.deps.sessions.resolve(token).csrf_token
@@ -795,18 +794,24 @@ def mfa_target(self, session, body):
     return target
 
 
+# Limiter keys: login and MFA re-auth count in separate namespaces, so a failed login for the username
+# "mfa:alice" cannot touch alice's MFA bucket (and the reverse).
+def _login_key(username: str) -> str:
+    return f"login:{username}"
+
+
 def _mfa_key(session) -> str:
     return f"mfa:{session.username}"
 
 
-def mfa_reauth(self, session, body, *, clear_on_success: bool = True) -> bool:
+def mfa_reauth(self, session, body) -> bool:
     """Re-auth gate for MFA-config-changing routes (enable/verify). Requires
     the ACTING session's own current `password` in the body. See original
     in-repo comment (FENGARDE E3, 2026-08-06).
 
-    ``clear_on_success=False``: the caller checks a further factor (the TOTP
-    code at /auth/mfa/verify) and clears the failure count itself only after
-    that passes, so a right password cannot reset the count between bad codes."""
+    A right password never clears the failure count here: only a valid code at
+    /auth/mfa/verify does, so enable/verify rounds with the right password
+    cannot reset the count between bad codes."""
     assert self.deps.rate_limiter is not None
     key = _mfa_key(session)
     if self.deps.rate_limiter.is_locked_out(key):
@@ -822,8 +827,6 @@ def mfa_reauth(self, session, body, *, clear_on_success: bool = True) -> bool:
                     tenant_id=session.tenant_id, detail={"reason": "bad_password"})
         self._send(401, {"error": "reauthentication required"})
         return False
-    if clear_on_success:
-        self.deps.rate_limiter.record_success(key)
     return True
 
 
@@ -857,7 +860,7 @@ def route_mfa_verify(self):
     if session is None:
         return self._send(401, {"error": "not logged in"})
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not mfa_reauth(self, session, body, clear_on_success=False):
+    if not mfa_reauth(self, session, body):
         return
     target = mfa_target(self, session, body)
     if target is None:
