@@ -63,7 +63,7 @@ def fragments(root: Path) -> list[Path]:
     d = root / FRAGMENT_DIR
     if not d.is_dir():
         return []
-    return sorted((p for p in d.iterdir() if p.is_file() and NAME_RE.fullmatch(p.name)), key=lambda p: _natural(p.name))
+    return sorted((p for p in d.iterdir() if p.is_file() and NAME_RE.fullmatch(p.name)), key=lambda p: (_natural(p.name), p.name))
 
 
 def check(root: Path) -> list[str]:
@@ -90,6 +90,15 @@ def check(root: Path) -> list[str]:
     return problems
 
 
+def _split_at_unreleased(text: str) -> tuple[str, str, str]:
+    """CHANGELOG text as (up to and including the [Unreleased] line, its body, from the next '## ' heading on)."""
+    head, found, rest = text.partition(UNRELEASED + "\n")
+    if not found:
+        raise ValueError(f"{CHANGELOG} has no '{UNRELEASED}' line")
+    m = re.search(r"^## ", rest, re.M)
+    return (head + found, rest[:m.start()], rest[m.start():]) if m else (head + found, rest, "")
+
+
 def build(root: Path, version: str, date: str) -> list[Path]:
     """Fold every fragment into CHANGELOG.md under a new version heading and delete them."""
     problems = check(root)
@@ -106,9 +115,7 @@ def build(root: Path, version: str, date: str) -> list[Path]:
     found = fragments(root)
     if not found:
         raise ValueError(f"nothing to release: no fragments in {FRAGMENT_DIR}/")
-    head, rest = text.split(UNRELEASED + "\n", 1)
-    m = re.search(r"^## ", rest, re.M)
-    legacy, older = (rest[:m.start()], rest[m.start():]) if m else (rest, "")
+    head, legacy, older = _split_at_unreleased(text)
     blocks = []
     for kind, title in TYPES.items():
         entries = [_read(p).replace("\r\n", "\n").strip("\n") for p in found if p.name.endswith(f".{kind}.md")]
@@ -116,7 +123,7 @@ def build(root: Path, version: str, date: str) -> list[Path]:
             blocks.append(f"### {title}\n\n" + "\n".join(entries))
     if legacy.strip():  # entries written straight into [Unreleased] before the switch stay in this release
         blocks.append(legacy.strip("\n"))
-    new = f"{head}{UNRELEASED}\n\n## [{version}] - {date}\n\n" + "\n\n".join(blocks) + "\n\n" + older
+    new = f"{head}\n## [{version}] - {date}\n\n" + "\n\n".join(blocks) + "\n\n" + older
     new = LINK_RE.sub(lambda m: (f"[Unreleased]: {m[1]}/compare/v{version}...HEAD\n"
                                  f"[{version}]: {m[1]}/compare/v{m[2]}...v{version}"), new, count=1)
     (root / CHANGELOG).write_bytes(new.replace("\n", newline).encode("utf-8"))
@@ -128,6 +135,50 @@ def build(root: Path, version: str, date: str) -> list[Path]:
 def _git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, check=True, capture_output=True,
                           encoding="utf-8", errors="replace").stdout
+
+
+def _without_links(text: str, version: str) -> str:
+    """Drop the two compare links a release moves or adds. Every other line has to survive a release."""
+    link = re.compile(rf"\[(?:Unreleased|{re.escape(version)})\]: \S+/compare/\S+")
+    return "\n".join(ln for ln in text.split("\n") if not link.fullmatch(ln))
+
+
+def _missing_entries(section: str, entries: list[tuple[str, str]]) -> list[str]:
+    """Names of the entries whose whole text is not in the section. One occurrence counts for one entry."""
+    hay = "\n" + section.rstrip("\n") + "\n"
+    missing = []
+    for name, text in sorted(entries, key=lambda e: (-len(e[1]), e[0])):
+        needle = "\n" + text.replace("\r\n", "\n").strip("\n") + "\n"
+        if needle in hay:
+            hay = hay.replace(needle, "\n\0\n", 1)
+        else:
+            missing.append(name)
+    return sorted(missing)
+
+
+def _outside_changes(intro: tuple[str, str], unreleased: str, older: tuple[str, str]) -> list[str]:
+    """What differs outside the new release section; intro and older are (before, after) pairs."""
+    found = ((f"text above {UNRELEASED} changed", intro[0] != intro[1]),
+             (f"{UNRELEASED} is not empty", bool(unreleased.strip())),
+             ("text after the new section changed", older[0].rstrip("\n") != older[1].rstrip("\n")))
+    return [what for what, differs in found if differs]
+
+
+def release_problem(old: str, new: str, added: set[str], consumed: list[tuple[str, str]]) -> str:
+    """Why this CHANGELOG.md change is not the fold of the consumed fragments ('' if it is)."""
+    m = re.match(r"## \[([^\]]+)\]", _split_at_unreleased(new)[2])
+    if not m or m[1] not in added:
+        return f"the new version heading is not directly under {UNRELEASED}"
+    version = m[1]
+    intro_old, legacy, older_old = _split_at_unreleased(_without_links(old, version))
+    intro_new, unreleased, tail = _split_at_unreleased(_without_links(new, version))
+    body = tail.partition("\n")[2]
+    following = re.search(r"^## ", body, re.M)
+    section, older_new = (body[:following.start()], body[following.start():]) if following else (body, "")
+    entries = consumed + ([(f"the old {UNRELEASED} text", legacy)] if legacy.strip() else [])
+    missing = _missing_entries(section, entries)
+    problems = [f"not copied unchanged under {version}: {', '.join(missing)}"] if missing else []
+    return "; ".join(problems + _outside_changes((intro_old, intro_new), unreleased, (older_old, older_new)))
 
 
 def guard(root: Path, base: str, head: str, pr: int | None) -> tuple[bool, str]:
@@ -144,15 +195,20 @@ def guard(root: Path, base: str, head: str, pr: int | None) -> tuple[bool, str]:
                       f"fragment rule (up to #{LAST_PRE_FRAGMENT_PR}). New PRs add a file in {FRAGMENT_DIR}/.")
     consumed = [p for p, s in changed.items()
                 if s == "D" and p.startswith(FRAGMENT_DIR + "/") and NAME_RE.fullmatch(p[len(FRAGMENT_DIR) + 1:])]
+    problem = ""
     if changed[CHANGELOG] == "M" and consumed:
-        before = set(VERSION_HEADING_RE.findall(_git(root, "show", f"{fork}:{CHANGELOG}")))
-        added = set(VERSION_HEADING_RE.findall(_git(root, "show", f"{head}:{CHANGELOG}"))) - before
+        old, new = (_git(root, "show", f"{ref}:{CHANGELOG}") for ref in (fork, head))
+        added = set(VERSION_HEADING_RE.findall(new)) - set(VERSION_HEADING_RE.findall(old))
         if added:
-            return True, f"release PR: adds {', '.join(sorted(added))} and consumes {len(consumed)} fragment(s)"
-    return False, (f"this PR edits {CHANGELOG}. Add a file {FRAGMENT_DIR}/<pr-or-branch>.<type>.md instead "
+            problem = release_problem(old, new, added, [(p, _git(root, "show", f"{fork}:{p}")) for p in consumed])
+            if not problem:
+                return True, f"release PR: adds {', '.join(sorted(added))} and consumes {len(consumed)} fragment(s)"
+            problem = f"not a clean release PR ({problem}): "
+    return False, (f"{problem}this PR edits {CHANGELOG}. Add a file {FRAGMENT_DIR}/<pr-or-branch>.<type>.md instead "
                    f"(see {FRAGMENT_DIR}/README.md). PRs opened after #257 merges use {FRAGMENT_DIR}/; only numbers "
                    f"up to #{LAST_PRE_FRAGMENT_PR} are exempt. The other exception is a release PR, made with "
-                   f"'python tools/changelog.py --build <version>': it adds a version heading AND deletes fragments.")
+                   f"'python tools/changelog.py --build <version>': it adds a version heading, deletes fragments, copies their "
+                   f"text unchanged under that heading and changes nothing else but the compare links.")
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:

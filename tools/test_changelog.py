@@ -5,7 +5,9 @@ Run: python tools/test_changelog.py
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -74,6 +76,20 @@ def test_check(tmp: Path):
     r = make(tmp / "noreadme")
     (r / "changelog.d" / "README.md").unlink()
     assert "README.md is missing" in run(r, "--check")[1]
+
+
+def test_order_ties(tmp: Path):
+    r = make(tmp / "tie", **{"1__added": "- one\n", "01__added": "- zero one\n"})
+    listing, original = list((r / "changelog.d").iterdir()), Path.iterdir
+    try:  # the filesystem's listing order must not decide between names that sort alike
+        for order in (listing, listing[::-1]):
+            def fake_listing(self, order=order):
+                return iter(order)
+
+            Path.iterdir = fake_listing  # type: ignore[assignment,method-assign]
+            assert [p.name for p in C.fragments(r)] == ["01.added.md", "1.added.md"]
+    finally:
+        Path.iterdir = original  # type: ignore[method-assign]
 
 
 def test_build(tmp: Path):
@@ -166,10 +182,12 @@ def test_guard(tmp: Path):
     (r / "changelog.d" / "1.added.md").unlink()
     assert guard(commit(r, "delete changelog"))[0] == 1
 
-    # a branch that only merged main (where CHANGELOG.md moved) did not edit it itself
+    # main moved CHANGELOG.md after the branch point: the branch did not edit it, merged or not
     git(r, "checkout", "-q", "main")
     (r / "CHANGELOG.md").write_bytes(LOG.replace("intro", "intro, changed on main").encode())
     moved = commit(r, "main moves")
+    code, out = guard(git(r, "rev-parse", "fragment"), against=moved)
+    assert code == 0 and "untouched" in out, "diff from the merge base, not from base: " + out
     git(r, "checkout", "-q", "fragment")
     git(r, "merge", "-q", "--no-edit", "main")
     code, out = guard(git(r, "rev-parse", "HEAD"), against=moved)
@@ -179,15 +197,130 @@ def test_guard(tmp: Path):
         assert run(r, *bad)[0] == 1, f"must fail closed: {bad}"
 
 
+def release_probes(tmp: Path) -> dict[str, tuple[int, str]]:
+    """A release PR as --build makes it, and ways of faking or damaging one. name -> (exit code, output)."""
+    frags = {"280__fixed": "- fix from 280\n  with detail\n", "281__added": "- thing from 281\n",
+             "282__added": "- same words\n", "283__added": "- same words\n"}
+    r = make(tmp, **frags)
+    git(r, "init", "-q", "-b", "main")
+    base = commit(r, "base")
+    results: dict[str, tuple[int, str]] = {}
+
+    def probe(name: str, edit=None, build: bool = True) -> None:
+        branch = name.replace(" ", "-")
+        git(r, "checkout", "-q", "-B", branch, base)
+        if build:
+            assert run(r, "--build", "0.2.0", "--date", "2026-02-02")[0] == 0
+        if edit:
+            old = (r / "CHANGELOG.md").read_bytes().decode()
+            new = edit(old)
+            assert new != old, f"probe {name} changed nothing"
+            (r / "CHANGELOG.md").write_bytes(new.encode())
+        results[name] = run(r, "--guard", "--base", base, "--head", commit(r, name), "--pr", str(NEW_PR))
+
+    def swap(old: str, new: str):
+        return lambda text: text.replace(old, new, 1)
+
+    def fake(text: str) -> str:  # no fold at all: a heading, a rewritten released entry, and below a deletion
+        (r / "changelog.d" / "280.fixed.md").unlink()
+        return text.replace("## [0.1.0]", "## [9.9.9] - 2026-02-02\n\n## [0.1.0]").replace("- first", "- REWRITTEN")
+
+    probe("built")
+    probe("built with an introduction", swap("2026-02-02\n\n", "2026-02-02\n\nA release introduction.\n\n"))
+    probe("not a release", fake, build=False)
+    probe("entry deleted by hand", swap("- fix from 280\n  with detail\n", ""))
+    probe("entry shortened", swap("  with detail\n", ""))
+    probe("one of two equal entries deleted", swap("- same words\n", ""))
+    probe("legacy text dropped", swap("- old style entry", "- something else"))
+    probe("released entry rewritten", swap("- first", "- REWRITTEN"))
+    probe("introduction of the file rewritten", swap("intro\n", "other intro\n"))
+    probe("entry added to Unreleased", swap("## [Unreleased]\n", "## [Unreleased]\n\n- sneaked\n"))
+    probe("heading further down", lambda t: t.replace("## [0.2.0]", "## [not a version]\n\n## [0.2.0]"))
+    probe("second new heading", swap("## [0.1.0]", "## [0.1.5] - 2026-01-15\n\n- invented\n\n## [0.1.0]"))
+    return results
+
+
+GOOD_PROBES = {"built", "built with an introduction"}
+
+
+def test_release_guard(tmp: Path):
+    for name, (code, out) in release_probes(tmp / "real").items():
+        want = 0 if name in GOOD_PROBES else 1
+        assert code == want and (want == 0) == ("[OK] changelog guard: release PR" in out), (name, out)
+    # mutants: each half of the content check is what rejects its probes
+    entries, outside = C._missing_entries, C._outside_changes
+    try:
+        C._missing_entries = lambda *a: []
+        passed = {n for n, (code, _) in release_probes(tmp / "no-entries").items() if code == 0}
+        assert {"entry deleted by hand", "entry shortened", "one of two equal entries deleted"} <= passed, passed
+        C._missing_entries, C._outside_changes = entries, lambda *a: []
+        passed = {n for n, (code, _) in release_probes(tmp / "no-outside").items() if code == 0}
+        assert {"released entry rewritten", "introduction of the file rewritten", "entry added to Unreleased"} <= passed
+        C._missing_entries = lambda *a: []
+        assert release_probes(tmp / "neither")["not a release"][0] == 0, "the old shape-only rule passes the fake"
+    finally:
+        C._missing_entries, C._outside_changes = entries, outside
+
+
+def test_release_of_this_repository(tmp: Path):
+    """The guard accepts what --build makes of the real CHANGELOG.md."""
+    r = make(tmp)
+    (r / "CHANGELOG.md").write_bytes((ROOT / "CHANGELOG.md").read_bytes())
+    for p in C.fragments(ROOT):
+        (r / "changelog.d" / p.name).write_bytes(p.read_bytes())
+    (r / "changelog.d" / "999.added.md").write_bytes(b"- probe entry\n")
+    git(r, "init", "-q", "-b", "main")
+    base = commit(r, "base")
+    assert run(r, "--build", "999.0.0", "--date", "2026-02-02")[0] == 0
+    code, out = run(r, "--guard", "--base", base, "--head", commit(r, "release"), "--pr", str(NEW_PR))
+    assert code == 0 and "release PR" in out, out
+
+
+def wiring_problems(wf: dict) -> list[str]:
+    job, agg = wf["jobs"]["changelog-guard"], wf["jobs"]["contract-tests"]
+    step = next(s for s in job["steps"] if "tools/changelog.py --guard" in s.get("run", ""))
+    verdict = agg["steps"][0]
+    env, run_ = step.get("env", {}), verdict["run"]
+    mapping = re.search(r'if \[ "\$EVENT" = "pull_request" \]; then [^\n]*\bguard_want=(\w+); '
+                        r'else [^\n]*\bguard_want=(\w+); fi', run_)
+    checks = {
+        "the guard runs on pull_request": job.get("if") == "${{ github.event_name == 'pull_request' }}" and "if" not in step,
+        "the PR number comes from the event": env.get("PR_NUMBER") == "${{ github.event.pull_request.number }}"
+                                              and '--pr "$PR_NUMBER"' in step["run"],
+        "the guard needs history": any(s.get("with", {}).get("fetch-depth") == 0 for s in job["steps"]),
+        "the required check waits for the guard": "changelog-guard" in agg["needs"],
+        "the verdict reads the event and the result": verdict["env"].get("EVENT") == "${{ github.event_name }}"
+            and verdict["env"].get("R_CHANGELOG") == "${{ needs.changelog-guard.result }}",
+        "success on a PR, skipped otherwise": mapping is not None and mapping.groups() == ("success", "skipped")
+            and len(re.findall(r"\bguard_want=", run_)) == 2
+            and 'check changelog-guard "$R_CHANGELOG" "$guard_want"' in run_,
+    }
+    return [name for name, ok in checks.items() if not ok]
+
+
 def test_wiring():
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    job = wf["jobs"]["changelog-guard"]
-    runs = " ".join(s.get("run", "") for s in job["steps"])
-    assert "tools/changelog.py --guard" in runs and "--pr" in runs
-    assert any(s.get("with", {}).get("fetch-depth") == 0 for s in job["steps"]), "the guard needs history"
-    agg = wf["jobs"]["contract-tests"]
-    assert "changelog-guard" in agg["needs"], "the required check must wait for the guard"
-    assert "check changelog-guard" in agg["steps"][0]["run"]
+    assert wiring_problems(wf) == [], wiring_problems(wf)
+
+    def mutant(change) -> list[str]:
+        broken = copy.deepcopy(wf)
+        change(broken["jobs"])
+        assert broken != wf, "the mutant changed nothing"
+        return wiring_problems(broken)
+
+    def want_skipped(jobs):
+        step = jobs["contract-tests"]["steps"][0]
+        step["run"] = step["run"].replace("guard_want=success", "guard_want=skipped")
+
+    def push_only(jobs):
+        jobs["changelog-guard"]["if"] = "${{ github.event_name == 'push' }}"
+
+    def no_number(jobs):
+        jobs["changelog-guard"]["steps"][-1]["env"]["PR_NUMBER"] = "${{ github.run_number }}"
+
+    assert mutant(want_skipped) == ["success on a PR, skipped otherwise"]
+    assert mutant(push_only) == ["the guard runs on pull_request"]
+    assert mutant(no_number) == ["the PR number comes from the event"]
     assert "tools/changelog.py --check" in (ROOT / "run_all_tests.sh").read_text(encoding="utf-8")
     for doc in ("CONTRIBUTING.md", ".github/PULL_REQUEST_TEMPLATE.md"):
         assert "changelog.d/" in (ROOT / doc).read_text(encoding="utf-8"), doc
@@ -198,8 +331,11 @@ def main() -> int:
         tmp = Path(d)
         test_repository_is_clean()
         test_check(tmp / "check")
+        test_order_ties(tmp / "order")
         test_build(tmp / "build")
         test_guard(tmp / "guard")
+        test_release_guard(tmp / "release")
+        test_release_of_this_repository(tmp / "repo")
         test_wiring()
     print("[OK] changelog: fragment check, release fold, CI guard (release exception, transition, fail-closed) and wiring")
     return 0

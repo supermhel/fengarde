@@ -43,12 +43,23 @@ forward, and deletes the fragment files. Entries still sitting under
 `## [Unreleased]` from before this directory existed move into the same release. Commit both
 changes in one release PR.
 
+`--build` needs at least one fragment, and the guard needs at least one consumed fragment, so a
+release made only from legacy `[Unreleased]` text isn't supported. On the first release that
+legacy text keeps its own `### ...` headings below the fragment sections, even where a title
+repeats; leave it that way, the guard expects it unchanged.
+
 ## The CI guard, and its one exception
 
 The `changelog-guard` job fails a PR that edits `CHANGELOG.md`. The exception is a **release
-PR**, recognised by its diff: it adds a new `## [x.y.z]` heading **and** deletes at least one
-fragment, which is exactly what `--build` produces. No label is involved. A correction to an
-already released entry goes into the next release PR.
+PR**, recognised by its diff, which is what `--build` produces:
+
+- a new `## [x.y.z]` heading directly under `## [Unreleased]`, and at least one deleted fragment;
+- the text of every deleted fragment, and any legacy `[Unreleased]` text, unchanged under that
+  heading (you may add text there, such as an introduction);
+- nothing else changed, apart from the `[Unreleased]` and new-version compare links.
+
+To reword an entry, change its fragment in an ordinary PR before the release. No label is
+involved. A correction to an already released entry goes into the next release PR.
 
 Transition: PRs numbered up to `LAST_PRE_FRAGMENT_PR` in `tools/changelog.py` (#272) may still edit
 `CHANGELOG.md`; the guard only prints a warning for them. PRs opened after #257 merges use `changelog.d/`.
