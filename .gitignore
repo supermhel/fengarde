@@ -131,3 +131,6 @@ eval/real/latest.json
 eval/real/latest.md
 # eval/real/out/ is also where WP-2.3 tools/alert_fp_report.py --out writes
 # live-traffic FP-tuning reports (raw source IPs, never commit).
+
+# S3 hardened profile secrets (tools/hardened_env.py)
+infra/hardened.env

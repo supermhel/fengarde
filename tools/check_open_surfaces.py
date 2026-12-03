@@ -1,0 +1,525 @@
+"""List the open surfaces of a FENGARDE install before it starts (roadmap S3).
+
+    python tools/check_open_surfaces.py                       # demo profile (the base compose file)
+    python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
+    python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --strict
+
+It renders the compose stack exactly as `docker compose up` would see it (same files, same
+environment) and walks every surface SECURITY.md names. Each line says one of:
+
+  OPEN      reachable without a credential, or a known default credential is in place
+  CLOSED    the surface is shut, or needs a credential the operator chose
+  ACCEPTED  open on purpose and documented (an operator bind choice, or open by design)
+  LIMIT     a known gap that configuration cannot close today; read it before going live
+  INFO      operator configuration outside the compose files; see the SECURITY.md section
+
+Rendering uses `docker compose config --format json` when the docker CLI is present (no
+container is started), else a built-in renderer that models what these files use: list/map
+`environment` merged by key, `!override`, `!reset`, and `${VAR}`, `${VAR:-default}`,
+`${VAR:?error}` interpolation. A missing required secret in the hardened profile is a render
+error (exit 2), the same refusal compose gives.
+
+This reads configuration, not a running stack: it says what a fresh install of these files
+exposes, not what is listening right now.
+
+Exit codes: 0 rendered (and, with --strict, nothing OPEN); 1 --strict and at least one OPEN;
+2 the stack could not be rendered (missing required variable, bad file, docker error).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+INFRA = ROOT / "infra"
+PROFILES = {
+    "demo": ["docker-compose.yml"],
+    "hardened": ["docker-compose.yml", "docker-compose.tls.yml", "docker-compose.hardened.yml"],
+}
+ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
+LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
+GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
+GRAFANA_GUARD = "refusing to start Grafana"
+# Why each known service may publish a port, and which surface row decides whether it is safe.
+# A published port of a service not listed here is OPEN: nobody recorded a reason for it.
+PORT_REASONS = {
+    "caddy": "TLS edge (console login and ingest token behind it; see tls-edge)",
+    "redis": "bus (see redis-auth)",
+    "opensearch": "search store (see opensearch-security)",
+    "dashboards": "OpenSearch Dashboards (see dashboards-security)",
+    "ws1-collectors": "ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth)",
+    "ws6-inventory": "inventory API (see inventory-api-auth)",
+    "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
+    "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
+    "grafana": "Grafana (see grafana-default-credential)",
+    "goatcounter": "visit counter, own login created at first run",
+}
+
+
+class RenderError(Exception):
+    pass
+
+
+@dataclass
+class Finding:
+    status: str
+    surface: str
+    section: str
+    detail: str
+
+
+# ---------------------------------------------------------------- rendering
+
+class _Tag:
+    def __init__(self, kind: str, value: object) -> None:
+        self.kind, self.value = kind, value
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+def _tag_constructor(kind: str):
+    def construct(loader: yaml.SafeLoader, node: yaml.Node) -> _Tag:
+        if isinstance(node, yaml.SequenceNode):
+            return _Tag(kind, loader.construct_sequence(node, deep=True))
+        if isinstance(node, yaml.MappingNode):
+            return _Tag(kind, loader.construct_mapping(node, deep=True))
+        assert isinstance(node, yaml.ScalarNode)
+        return _Tag(kind, loader.construct_scalar(node))
+    return construct
+
+
+_Loader.add_constructor("!override", _tag_constructor("override"))
+_Loader.add_constructor("!reset", _tag_constructor("reset"))
+
+
+def interpolate(text: str, env: dict[str, str]) -> str:
+    """Compose-style interpolation: $$ -> $, ${VAR}, ${VAR:-d}, ${VAR-d}, ${VAR:?e}, ${VAR?e}, nested defaults."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c != "$":
+            out.append(c)
+            i += 1
+            continue
+        if text.startswith("$$", i):
+            out.append("$")
+            i += 2
+            continue
+        if text.startswith("${", i):
+            depth, j = 1, i + 2
+            while j < len(text) and depth:
+                if text.startswith("${", j):
+                    depth, j = depth + 1, j + 2
+                    continue
+                if text[j] == "}":
+                    depth -= 1
+                j += 1
+            if depth:
+                raise RenderError(f"unclosed ${{ in {text!r}")
+            out.append(_expand(text[i + 2:j - 1], env))
+            i = j
+            continue
+        m = re.match(r"\$([A-Za-z_][A-Za-z0-9_]*)", text[i:])
+        if m:
+            out.append(env.get(m.group(1), ""))
+            i += len(m.group(0))
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _expand(body: str, env: dict[str, str]) -> str:
+    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?])(.*))?$", body, flags=re.S)
+    if not m:
+        raise RenderError(f"bad variable expression ${{{body}}}")
+    name, colon, op, rest = m.groups()
+    value = env.get(name)
+    missing = value is None or (colon == ":" and value == "")
+    if op is None:
+        return value or ""
+    if op == "-":
+        return interpolate(rest, env) if missing else value  # type: ignore[return-value]
+    if missing:
+        raise RenderError(f"required variable {name} is missing: {interpolate(rest, env) or 'no message'}")
+    return value  # type: ignore[return-value]
+
+
+def _interp_tree(node: object, env: dict[str, str]) -> object:
+    if isinstance(node, _Tag):
+        return _Tag(node.kind, _interp_tree(node.value, env))
+    if isinstance(node, dict):
+        return {k: _interp_tree(v, env) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_interp_tree(v, env) for v in node]
+    if isinstance(node, str):
+        return interpolate(node, env)
+    return node
+
+
+def _env_map(value: object) -> dict[str, str]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return {str(k): "" if v is None else str(v) for k, v in value.items()}
+    out = {}
+    for item in value if isinstance(value, list) else []:
+        key, _, val = str(item).partition("=")
+        out[key] = val
+    return out
+
+
+def _untag(node: object) -> object:
+    if isinstance(node, _Tag):
+        return None if node.kind == "reset" else _untag(node.value)
+    if isinstance(node, dict):
+        return {k: _untag(v) for k, v in node.items() if not (isinstance(v, _Tag) and v.kind == "reset")}
+    if isinstance(node, list):
+        return [_untag(v) for v in node]
+    return node
+
+
+def _merge(base: object, over: object, key: str = "") -> object:
+    if isinstance(over, _Tag):
+        return None if over.kind == "reset" else _untag(over.value)
+    if key == "environment":
+        merged = _env_map(base)
+        merged.update(_env_map(_untag(over)))
+        return merged
+    if isinstance(base, dict) and isinstance(over, dict):
+        out = dict(base)
+        for k, v in over.items():
+            out[k] = _merge(out.get(k), v, k) if k in out else _untag(v)
+            if out[k] is None and isinstance(v, _Tag) and v.kind == "reset":
+                del out[k]
+        return out
+    if isinstance(base, list) and isinstance(over, list) and key not in ("entrypoint", "command", "test"):
+        items = list(base)
+        for item in over:
+            item = _untag(item)
+            if item not in items:
+                items.append(item)
+        return items
+    return _untag(over)
+
+
+def render_yaml(files: list[Path], env: dict[str, str], profiles: set[str]) -> dict:
+    merged: dict = {}
+    for path in files:
+        try:
+            doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise RenderError(f"{path.name}: {exc}") from exc
+        doc = _interp_tree(doc, env)
+        merged = _merge(merged, doc) if merged else _untag(doc)  # type: ignore[assignment]
+    services = {}
+    for name, svc in (merged.get("services") or {}).items():
+        svc = svc or {}
+        svc_profiles = set(svc.get("profiles") or [])
+        if svc_profiles and not svc_profiles & profiles:
+            continue
+        if "environment" in svc:
+            svc["environment"] = _env_map(svc["environment"])
+        services[name] = svc
+    merged["services"] = services
+    return merged
+
+
+def render_docker(files: list[Path], env: dict[str, str], profiles: set[str],
+                  env_file: Path | None) -> dict:
+    cmd = ["docker", "compose"]
+    for f in files:
+        cmd += ["-f", str(f)]
+    for p in sorted(profiles):
+        cmd += ["--profile", p]
+    if env_file:
+        cmd += ["--env-file", str(env_file)]
+    cmd += ["config", "--format", "json"]
+    try:
+        r = subprocess.run(cmd, cwd=INFRA, capture_output=True, text=True, timeout=120, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RenderError(f"docker compose config failed: {exc}") from exc
+    if r.returncode != 0:
+        raise RenderError(f"docker compose config refused: {r.stderr.strip()[:800]}")
+    return json.loads(r.stdout)
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    out = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
+            val = val[1:-1]
+        out[key.strip()] = val
+    return out
+
+
+def render(profile: str, env: dict[str, str], *, observability: bool = False,
+           renderer: str = "auto", env_file: Path | None = None) -> dict:
+    files = [INFRA / f for f in PROFILES[profile]]
+    profiles = {"observability"} if observability else set()
+    # compose: variables from the process environment win over the --env-file ones
+    full_env = {**(read_env_file(env_file) if env_file else {}), **env}
+    if renderer == "docker" or (renderer == "auto" and shutil.which("docker")):
+        return render_docker(files, {**os.environ, **env}, profiles, env_file)
+    return render_yaml(files, full_env, profiles)
+
+
+# ---------------------------------------------------------------- evaluation
+
+def _ports(svc: dict) -> list[dict]:
+    out = []
+    for spec in svc.get("ports") or []:
+        if isinstance(spec, dict):
+            out.append({"host_ip": spec.get("host_ip"), "published": str(spec.get("published", "")),
+                        "target": str(spec.get("target", "")), "protocol": spec.get("protocol") or "tcp"})
+            continue
+        s, proto = str(spec), "tcp"
+        if "/" in s:
+            s, proto = s.rsplit("/", 1)
+        parts = s.split(":")
+        out.append({"host_ip": parts[0] if len(parts) == 3 else None,
+                    "published": parts[-2] if len(parts) > 1 else "", "target": parts[-1], "protocol": proto})
+    return out
+
+
+def _where(p: dict) -> str:
+    ip = p["host_ip"] or "0.0.0.0"
+    return f"{ip}:{p['published']}/{p['protocol']}"
+
+
+def _env(cfg: dict, service: str) -> dict[str, str]:
+    return _env_map((cfg["services"].get(service) or {}).get("environment"))
+
+
+def _entrypoint_text(svc: dict) -> str:
+    ep = svc.get("entrypoint")
+    return " ".join(ep) if isinstance(ep, list) else str(ep or "")
+
+
+def evaluate(cfg: dict) -> list[Finding]:
+    svcs = cfg["services"]
+    found: list[Finding] = []
+
+    def add(status: str, surface: str, section: str, detail: str) -> None:
+        found.append(Finding(status, surface, section, detail))
+
+    # 1. what is published, and where
+    wide, lan, local = [], [], []
+    for name, svc in sorted(svcs.items()):
+        for p in _ports(svc):
+            entry = f"{name} {_where(p)}"
+            if p["host_ip"] in ALL_IFACES:
+                wide.append(entry)
+            elif p["host_ip"] in LOOPBACK:
+                local.append(entry)
+            else:
+                lan.append(entry)
+    if wide:
+        add("OPEN", "published-on-all-interfaces", "1", "reachable from any network: " + ", ".join(wide))
+    else:
+        detail = "nothing published on all interfaces"
+        if lan:
+            detail += "; on an operator-chosen address: " + ", ".join(lan)
+        add("CLOSED", "published-on-all-interfaces", "1", detail)
+    for name, svc in sorted(svcs.items()):
+        for p in _ports(svc):
+            scope = ("all interfaces" if p["host_ip"] in ALL_IFACES
+                     else "loopback" if p["host_ip"] in LOOPBACK else "operator-chosen address")
+            reason = PORT_REASONS.get(name)
+            if reason is None:
+                add("OPEN", f"port {name} {_where(p)}", "1", f"published on {scope} with no recorded reason")
+            else:
+                add("INFO", f"port {name} {_where(p)}", "1", f"{scope}: {reason}")
+
+    # 2. syslog UDP
+    udp = [(n, p) for n, s in svcs.items() for p in _ports(s) if p["protocol"] == "udp"]
+    if not udp:
+        add("CLOSED", "syslog-udp", "5", "not published")
+    elif any(p["host_ip"] in ALL_IFACES for _n, p in udp):
+        add("OPEN", "syslog-udp", "5", "unauthenticated syslog on all interfaces: "
+            + ", ".join(f"{n} {_where(p)}" for n, p in udp))
+    elif all(p["host_ip"] in LOOPBACK for _n, p in udp):
+        add("CLOSED", "syslog-udp", "5", "loopback only (set FENGARDE_SYSLOG_BIND to receive from devices)")
+    else:
+        add("ACCEPTED", "syslog-udp", "5", "unauthenticated syslog bound by the operator to "
+            + ", ".join(_where(p) for _n, p in udp) + " (trusted segment only)")
+
+    # 3. OpenSearch and its Dashboards
+    os_svc = svcs.get("opensearch") or {}
+    os_env = _env(cfg, "opensearch")
+    os_pub = [_where(p) for p in _ports(os_svc)]
+    if os_env.get("DISABLE_SECURITY_PLUGIN", "").lower() == "true":
+        add("OPEN", "opensearch-security", "1",
+            "security plugin disabled: anyone who reaches :9200 reads and writes every index"
+            + (f" (published {', '.join(os_pub)})" if os_pub else " (compose network only)"))
+    else:
+        if "hardened-entrypoint" in _entrypoint_text(os_svc):
+            add("CLOSED", "opensearch-security", "1",
+                "security plugin on; users admin, kibanaserver, fengarde_indexer with operator passwords; "
+                + (f"published {', '.join(os_pub)}" if os_pub else "not published"))
+        else:
+            add("OPEN", "opensearch-security", "1",
+                "security plugin on but the image's demo users (published passwords) are not replaced")
+        if os_env.get("plugins.security.ssl.http.enabled", "").lower() == "false":
+            add("LIMIT", "opensearch-http-plaintext", "1",
+                "OpenSearch HTTP is plaintext inside the compose network (basic auth, no TLS); TLS is at the Caddy edge")
+        add("LIMIT", "opensearch-transport-certs", "1",
+            "transport TLS uses the image's demo certificates: acceptable for one node, replace for a cluster")
+    dash = svcs.get("dashboards")
+    if dash:
+        dash_env = _env(cfg, "dashboards")
+        pub = [_where(p) for p in _ports(dash)]
+        if dash_env.get("DISABLE_SECURITY_DASHBOARDS_PLUGIN", "").lower() == "true":
+            add("OPEN", "dashboards-security", "1", "OpenSearch Dashboards without login"
+                + (f" on {', '.join(pub)}" if pub else ""))
+        else:
+            add("CLOSED", "dashboards-security", "1", "OpenSearch Dashboards security plugin on (login page)")
+            add("LIMIT", "dashboards-cookie-password", "1",
+                "Dashboards session cookies use the plugin's default cookie password (opensearch_security.cookie.password not set)")
+
+    # 4. console login, triage API, prod gate
+    ws3 = _env(cfg, "ws3-indexer")
+    rbac, key = ws3.get("FENGARDE_RBAC_DB", ""), ws3.get("FENGARDE_API_KEY", "")
+    if rbac:
+        add("CLOSED", "console-login", "2", f"RBAC on (FENGARDE_RBAC_DB={rbac}): the console asks for a login")
+        add("LIMIT", "console-mfa", "2", "TOTP MFA is per-user opt-in; nothing forces an admin to enable it")
+        if ws3.get("FENGARDE_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"):
+            add("CLOSED", "session-cookie-secure", "2", "session cookie carries Secure (HTTPS only)")
+        elif "caddy" in svcs:
+            add("OPEN", "session-cookie-secure", "2",
+                "console behind TLS but the session cookie lacks Secure (set FENGARDE_COOKIE_SECURE=true)")
+        else:
+            add("INFO", "session-cookie-secure", "2", "no TLS edge, so the session cookie cannot be Secure")
+    else:
+        add("OPEN", "console-login", "2", "no RBAC store: the console has no login")
+    if rbac or key:
+        add("CLOSED", "triage-api-auth", "7", "triage API needs a session or the API key"
+            + ("" if key else " (no machine key set)"))
+    else:
+        add("OPEN", "triage-api-auth", "7", "no API key and no RBAC: anyone on the network path can change triage state")
+    unarmed = [s for s in GATED if s in svcs and _env(cfg, s).get("FENGARDE_PROFILE", "") != "prod"]
+    if unarmed:
+        add("OPEN", "prod-gate", "2", "FENGARDE_PROFILE is not prod for " + ", ".join(unarmed)
+            + ": missing secrets fall back to demo behaviour instead of refusing to start")
+    else:
+        add("CLOSED", "prod-gate", "2", "FENGARDE_PROFILE=prod on every gated service (refuses to start without secrets)")
+
+    # 5. bus, inventory, pepper
+    if "redis" in svcs:
+        if _env(cfg, "redis").get("REDIS_PASSWORD"):
+            add("CLOSED", "redis-auth", "2", "Redis requires AUTH")
+        else:
+            add("OPEN", "redis-auth", "2", "Redis without a password: anyone reaching :6379 reads and injects bus topics")
+    if "ws6-inventory" in svcs:
+        ws6 = _env(cfg, "ws6-inventory")
+        if ws6.get("FENGARDE_API_KEY"):
+            add("CLOSED", "inventory-api-auth", "2", "inventory API needs a key")
+        else:
+            add("OPEN", "inventory-api-auth", "2", "inventory API (POST /assets/upsert) without a key")
+        if ws6.get("FENGARDE_API_KEY_PEPPER"):
+            add("CLOSED", "api-key-pepper", "10", "API key pepper set")
+        else:
+            add("OPEN", "api-key-pepper", "10", "no API key pepper: a leaked keys table can be brute-forced offline")
+
+    # 5b. HTTP ingest (WP-1.1): bearer token, or the listener stays off
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        if ws1.get("FENGARDE_INGEST_TOKEN"):
+            add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
+        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
+            add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
+        else:
+            add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
+
+    # 6. TLS at the edge
+    ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]
+    if "caddy" in svcs and not ws7_pub:
+        caddy_pub = ", ".join(_where(p) for p in _ports(svcs["caddy"]))
+        add("CLOSED", "tls-edge", "10", f"console and HTTP ingest only through Caddy TLS ({caddy_pub})")
+    else:
+        add("OPEN", "tls-edge", "10", "console served over plain HTTP"
+            + (f" on {', '.join(ws7_pub)}" if ws7_pub else ""))
+
+    # 7. Grafana (observability profile)
+    graf = svcs.get("grafana")
+    if not graf:
+        add("CLOSED", "grafana-default-credential", "1", "Grafana not in this install (observability profile off)")
+    else:
+        pw = _env(cfg, "grafana").get("GF_SECURITY_ADMIN_PASSWORD", "")
+        guarded = GRAFANA_GUARD in _entrypoint_text(graf)
+        weak = pw in ("", "admin") or len(pw) < 12
+        if guarded:
+            add("CLOSED", "grafana-default-credential", "1", "start-up guard refuses an empty, admin or short password"
+                + ("; with the current value Grafana WILL REFUSE TO START" if weak else ""))
+        elif pw in ("", "admin"):
+            add("OPEN", "grafana-default-credential", "1", "Grafana admin/admin")
+        else:
+            add("CLOSED", "grafana-default-credential", "1", "Grafana admin password set by the operator")
+
+    # 8. accepted and operator-side surfaces
+    add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")
+    if _env(cfg, "ws1-collectors").get("SYSLOG_SPOOL_PATH"):
+        add("LIMIT", "spool-cleartext", "8", "ingest spool enabled: raw events in cleartext on its volume")
+    for section, text in (("3", "detection rules are executed: load only reviewed rule files"),
+                          ("4", "never commit a real .env; keep infra/hardened.env out of git (it is ignored)"),
+                          ("6", "LLM triage is advisory and prompt-injectable; point OLLAMA_URL at a trusted model"),
+                          ("9", "webhooks send alert content to the URLs in contracts/webhooks/*.yml"),
+                          ("12", "Modbus changeTicketId is not checked against a ticketing system")):
+        add("INFO", f"security-md-{section}", section, text)
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="check_open_surfaces", description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--profile", choices=sorted(PROFILES), default="demo")
+    ap.add_argument("--env-file", type=Path, help="env file passed to compose (e.g. infra/hardened.env)")
+    ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
+    ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
+    ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    env_file = args.env_file.resolve() if args.env_file else None
+    if env_file and not env_file.is_file():
+        print(f"check_open_surfaces: env file not found: {env_file}", file=sys.stderr)
+        return 2
+    try:
+        cfg = render(args.profile, dict(os.environ), observability=args.observability,
+                     renderer=args.renderer, env_file=env_file)
+    except RenderError as exc:
+        print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
+        return 2
+    findings = evaluate(cfg)
+    n_open = sum(f.status == "OPEN" for f in findings)
+    if args.json:
+        print(json.dumps({"profile": args.profile, "open": n_open,
+                          "findings": [asdict(f) for f in findings]}, indent=2))
+    else:
+        label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
+        print(f"FENGARDE open surfaces, {label} profile ({' + '.join(PROFILES[args.profile])})")
+        for f in findings:
+            print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")
+        print(f"{n_open} OPEN")
+    return 1 if (args.strict and n_open) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
