@@ -50,5 +50,5 @@ PR**, recognised by its diff: it adds a new `## [x.y.z]` heading **and** deletes
 fragment, which is exactly what `--build` produces. No label is involved. A correction to an
 already released entry goes into the next release PR.
 
-Transition: PRs opened before this rule (numbers up to `LAST_PRE_FRAGMENT_PR` in
-`tools/changelog.py`) may still edit `CHANGELOG.md`; the guard only prints a warning for them.
+Transition: PRs numbered up to `LAST_PRE_FRAGMENT_PR` in `tools/changelog.py` (#272) may still edit
+`CHANGELOG.md`; the guard only prints a warning for them. PRs opened after #257 merges use `changelog.d/`.

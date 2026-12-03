@@ -33,7 +33,7 @@ VERSION_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+[^\]]*)\]", re.M)
 LINK_RE = re.compile(r"^\[Unreleased\]: (\S+)/compare/v(\S+?)\.\.\.HEAD$", re.M)
 #: Transition: pull requests up to this number were opened before the fragment rule existed and may still
 #: edit CHANGELOG.md. The guard only warns for them. Delete once none of them is open.
-LAST_PRE_FRAGMENT_PR = 262
+LAST_PRE_FRAGMENT_PR = 272
 
 
 def _read(path: Path) -> str:
@@ -150,7 +150,8 @@ def guard(root: Path, base: str, head: str, pr: int | None) -> tuple[bool, str]:
         if added:
             return True, f"release PR: adds {', '.join(sorted(added))} and consumes {len(consumed)} fragment(s)"
     return False, (f"this PR edits {CHANGELOG}. Add a file {FRAGMENT_DIR}/<pr-or-branch>.<type>.md instead "
-                   f"(see {FRAGMENT_DIR}/README.md). The only exception is a release PR, made with "
+                   f"(see {FRAGMENT_DIR}/README.md). PRs opened after #257 merges use {FRAGMENT_DIR}/; only numbers "
+                   f"up to #{LAST_PRE_FRAGMENT_PR} are exempt. The other exception is a release PR, made with "
                    f"'python tools/changelog.py --build <version>': it adds a version heading AND deletes fragments.")
 
 

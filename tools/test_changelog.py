@@ -140,6 +140,11 @@ def test_guard(tmp: Path):
     assert code == 1 and "changelog.d/" in out and "--build" in out, out
     code, out = guard(edit, pr=C.LAST_PRE_FRAGMENT_PR)
     assert code == 0 and out.startswith("::warning::"), out
+    # the boundary, in literal numbers: moving the cutoff has to be a deliberate edit of this test too
+    code, out = guard(edit, pr=272)
+    assert code == 0 and out.startswith("::warning::"), out
+    code, out = guard(edit, pr=273)
+    assert code == 1 and "PRs opened after #257 merges use changelog.d/" in out, out
     assert run(r, "--guard", "--base", base, "--head", edit)[0] == 1, "no PR number means no grandfathering"
 
     branch("release", base)
