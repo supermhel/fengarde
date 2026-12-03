@@ -450,7 +450,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.02
-    fingerprint: 4123f990655221f0bbbe4674cf3b45785947cc81afc7157b0d5dcd8e26f8bbcb
+    fingerprint: d71d53b4533fb291bcdfb43c80281136ac1cb8004452e8fa6a41e525cbe8e4ff
     joint_frontier:
       basis: harness-measured
       frontier:
