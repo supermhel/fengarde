@@ -53,6 +53,7 @@ if str(TWIN) not in sys.path:
 from datetime import datetime, timezone  # noqa: E402
 
 from scenario import ChainStepSpec, ScenarioDef  # noqa: E402
+from scenario_kit import logon_id  # noqa: E402
 
 _BASE_MS = 1751500000000  # same fixed deterministic epoch as scenario.py (no wall clock)
 
@@ -144,7 +145,7 @@ def _build_it_intrusion(seed: int):
     for i, host in enumerate(hosts):                          # 25 s apart -> inside 300 s
         add("lateral_movement", "windows_eventlog",
             {"EventID": 4624, "TargetUserName": user, "Computer": host,
-             "IpAddress": foothold_ip, "WorkstationName": foothold_host,
+             "TargetLogonId": logon_id(host, user, t + i * 25_000), "IpAddress": foothold_ip, "WorkstationName": foothold_host,
              "TimeCreated": t + i * 25_000},
             t + i * 25_000, foothold_ip)
     notes["lateral_movement"] = f"{user} logs on to {n_hosts} distinct hosts from {foothold_ip}"
@@ -197,6 +198,7 @@ def _build_it_decoys(seed: int) -> list:
         out.append((steps["decoy_admin_maintenance"], {
             "source_type": "windows_eventlog",
             "raw": {"EventID": 4624, "TargetUserName": "ops-admin", "Computer": f"app{i + 1:02d}",
+                    "TargetLogonId": logon_id(f"app{i + 1:02d}", "ops-admin", ts),
                     "IpAddress": admin_ip, "WorkstationName": "ops-wks-1", "TimeCreated": ts},
             "meta": _meta(seed, "itd", 100 + i, ts, admin_ip)}))
     return out
