@@ -1,0 +1,129 @@
+# Windows Sandbox capture (clean-machine Security, System and Sysmon records)
+
+A one-double-click way to get **real Windows records from a clean machine** for
+FENGARDE's parsers and the ADR-012 causal-key evaluation (roadmap RD1). It runs
+the same Sysmon and Fluent Bit lab setup as [`../run-lab.ps1`](../README.md), but
+inside [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-overview):
+a disposable, isolated Windows that is discarded when it closes. The capture
+installs nothing on your machine and never touches its audit policy, and no
+personal machine's commands, user names or LAN addresses end up in it. (The one
+change to your machine is the one-time Windows Sandbox feature below, which needs
+an administrator and a reboot.)
+
+> **The owner runs this. Claude does not.** This folder was written and checked
+> statically (XML, PowerShell syntax, a lint test); it has not been run yet. The
+> first run is the test: expect to fix something. Unverified until then: that
+> SMB logons over loopback produce 4624, 4625 and 4648 with networking disabled, that
+> the logon command runs elevated, that Sysmon logs loopback connections, and that
+> notepad starts on your Windows build. The script checks for the promised records
+> itself and says so if one is missing (see below).
+
+## What goes in and what comes out
+
+**In (nothing from the host except these):**
+
+- the lab files of this repo: `sandbox-capture.ps1`, `../sysmon-lab.xml`, `../fb-lab.conf`;
+- two vendor tools you download yourself and place under `tools\` (below).
+
+They are copied into `staging\` and mapped into the sandbox **read-only** as
+`C:\fb-in`. The sandbox has **no network, no clipboard, no audio, video, printer or GPU**
+([`fengarde-capture.wsb.template`](fengarde-capture.wsb.template)).
+
+**Out:** one new empty `output\run-<time>\` folder, mapped read-write as `C:\fb-out`.
+It is the only host path the sandbox can write to. After the run it holds
+`records.ndjson` (Fluent Bit output), `sequence-manifest.json` (the scripted steps
+with start and end times and the expected parent/child and connection pairs),
+`environment.json` (Windows build, locale, Sysmon and Fluent Bit versions, config
+hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.txt`,
+`SHA256SUMS.txt` and one marker file:
+
+- `DONE.txt`: every check passed (audit policy and Sysmon install exit codes, a
+  non-empty `records.ndjson`, and at least one record for each of Security 4624,
+  4625, 4648, 4688, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11; the counts are in
+  `environment.json`). The sandbox then shuts down.
+- `INCOMPLETE.txt`: a check failed; it lists what is missing. The sandbox stays
+  open so you can read `C:\fb-lab\capture.log` inside it before closing.
+- `ERROR.txt`: the script stopped (for example Fluent Bit did not start or the
+  logon command is not elevated); the sandbox stays open.
+
+## One-time setup
+
+1. **Enable Windows Sandbox** (Windows 10/11 **Pro, Enterprise or Education**; not Home;
+   virtualization on in the BIOS/UEFI; at least 4 GB RAM free). In an **elevated**
+   PowerShell, once:
+
+   ```powershell
+   Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All
+   ```
+
+   Reboot when asked. (Or: Start, "Turn Windows features on or off", tick **Windows Sandbox**.)
+
+2. **Download two tools** from the vendors and place them here. Compare the SHA256
+   hashes that `start-capture.cmd` prints against the vendor's page; this folder
+   does not download anything for you.
+
+   - Sysinternals **Sysmon**: extract `Sysmon64.exe` to `tools\Sysmon64.exe`.
+   - **Fluent Bit** Windows zip (64-bit, the 4.2.x and 5.1.x lines were used before):
+     extract so that `tools\fluent-bit\bin\fluent-bit.exe` exists.
+
+   `tools\`, `staging\`, `output\` and the generated `.wsb` are git-ignored.
+
+## Run it
+
+Double-click **`start-capture.cmd`**. It stages the inputs (refusing a Sysmon that
+is not Microsoft-signed), writes `fengarde-capture.generated.wsb` with the absolute
+paths of this folder, prints the hashes of the staged tools and starts Windows Sandbox. Only one sandbox can run at a time. The
+capture takes about 3 to 5 minutes (Fluent Bit start, 19 scripted steps, a
+flush wait) and the sandbox then shuts itself down if every check passed
+(`shutdown /a` inside it cancels that). Do not close the window before `DONE.txt`
+appears in the output folder. Closing the sandbox wipes everything that is not in the output folder.
+
+## What the script plays
+
+All inside the sandbox, local and reversible, marker `FBLAB-<phase><nn>` in a
+command line, file name or manifest entry:
+
+| Phase | Steps | Records it should yield |
+|---|---|---|
+| A benign | `whoami`/`hostname`/`ipconfig`, notepad start and stop, a PowerShell date | Security 4688, Sysmon 1 and 5 |
+| B process tree | `cmd.exe` runs a `powershell.exe` script that runs `cmd.exe` (whoami, ping) | Sysmon 1 with `ProcessGuid` and `ParentProcessGuid` across three levels |
+| C network | one PowerShell process listens on `127.0.0.1:49321`, another connects | Sysmon 3 on both ends (loopback) |
+| D files | write a file, copy `whoami.exe` to a work path and run it, delete the file | Sysmon 11 (paths containing `fb-lab` only), Sysmon 1 from an unusual path |
+| E logons | create `fblabuser`, 2 failed then 1 successful network logon, a burst of 6 failures, a success | Security 4720, 4625, 4624, 4648 (4648 and the loopback SMB logons are unverified until the first run) |
+| F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
+
+The ATT&CK ids are labels for the simulated action, not a claim that the sandbox was
+attacked. Sysmon 3 is loopback only because the sandbox has no network by design;
+real cross-host flows need a different capture.
+
+## Before anything is committed
+
+A capture is **not** safe to publish as it is. Even from a sandbox it contains a
+random computer name, the account `WDAGUtilityAccount`, SIDs, and your host's locale
+and time zone. The script replaces the throwaway `fblabuser` password with
+`REDACTED-LAB-PASSWORD` in the copy it writes out (the count is in
+`environment.json`); everything else is still there.
+
+**There is no committed scrubber for this file format yet.** `records.ndjson` is
+Fluent Bit `out_file` text (lines like `winevtlog: [<timestamp>, {...}]`), not JSON
+lines, and `tools/alert_labeller.py` reads strict JSON lines, so it rejects the file.
+The B7 slice was scrubbed with a one-off script that is not in the repo. Until a
+record scrubber exists, nothing from a capture is committed. When one does, the
+owner reviews its output before it goes into a branch, and before the folder is
+shared or moved the first run should be searched for your Windows user name and your
+repo path (`output\` is git-ignored, but check). Keep the raw `output\` folder out of git.
+
+## Limits
+
+- Windows locale and build are the host's; they are recorded in `environment.json`.
+  Command names that Windows localizes (the Administrators group) are resolved
+  from well-known SIDs, not typed in English.
+- Needs a recent Sysmon: the lab config uses schema 4.90 (Sysmon 15 or newer).
+- One machine, one run: no ground truth beyond the manifest's own markers. It is a
+  capture for parser and key-extraction checks, not a detection-quality dataset.
+- If a step fails inside the sandbox it is logged (`exit_code` in the manifest) and the
+  run continues. The two steps that fail on purpose (wrong passwords, E02 and E04)
+  carry `nonzero_exit_expected: true`; any other non-zero `exit_code` is a real
+  failure, so read `capture.log` before using a capture.
+- `SHA256SUMS.txt` covers the other files in the output folder, not the marker file
+  (`DONE.txt`, `INCOMPLETE.txt` or `ERROR.txt`) that is written after it.
