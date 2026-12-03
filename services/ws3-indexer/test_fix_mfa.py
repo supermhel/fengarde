@@ -13,6 +13,9 @@ Covers, against REAL code paths:
       acting user's own current password in the body -- a session cookie
       alone cannot touch MFA config -- and are rate-limited per username in
       their own namespace.
+  3c. wrong TOTP codes count toward the per-user lockout at /auth/login and
+      /auth/mfa/verify exactly like wrong passwords; the count is cleared only
+      after the whole check passed (password AND code).
   4. backward compatibility: a user who never enabled TOTP logs in with
      password alone -- byte-for-byte the pre-E3 path.
 
@@ -334,6 +337,151 @@ def test_mfa_reauth_rate_limited():
         srv.shutdown(); srv.server_close()
 
 
+# -- 3c. TOTP guesses count toward the per-user lockout ----------------------
+# The login route used to clear the per-user failure count right after the
+# password check, BEFORE the TOTP check. Each request with the right password
+# reset the count, so wrong codes never reached the lockout. The count is now
+# cleared only after the whole login passed. Same for /auth/mfa/verify, where a
+# bad code recorded no failure and the right password reset the count.
+
+_LIMIT = 5  # LoginRateLimiter default (rbac.py): 5 failures per 5-minute window
+
+
+def _activate_totp(users, username):
+    """Provision + activate TOTP directly in the store, consuming the PREVIOUS
+    30 s step so the current and next steps stay usable for login."""
+    users.provision_totp(username)
+    secret = users.get_user(username)["totp_secret"]
+    check(users.verify_totp(username, mfa.generate_code(secret, at=time.time() - 30)),
+          f"setup: activating {username}'s TOTP must succeed")
+    return secret
+
+
+def _login(port, username, password, code=None):
+    body = {"username": username, "password": password}
+    if code is not None:
+        body["totp_code"] = code
+    status, _, _ = _request(port, "POST", "/auth/login", body)
+    return status
+
+
+def test_login_wrong_totp_codes_lock_out_like_wrong_passwords():
+    store, users = _fresh()
+    secret = _activate_totp(users, "alice")
+    srv, port = _serve(store, users)
+    try:
+        # Wrong codes with the RIGHT password, well past the limit.
+        codes = [_login(port, "alice", "pw-alice-1", "000000") for _ in range(_LIMIT * 5)]
+        check(all(c == 401 for c in codes), f"every wrong-code login must be 401, got {codes}")
+        # Locked: the right password AND a valid fresh code are refused too.
+        locked = _login(port, "alice", "pw-alice-1", mfa.generate_code(secret))
+        check(locked == 401, f"after {_LIMIT * 5} wrong TOTP codes the account must be locked out, even for the "
+                             f"correct code, got {locked}")
+        check(users.verify_totp("alice", mfa.generate_code(secret)),
+              "control: that code was valid and unused, so only the lockout refused it")
+
+        # Parity: exactly _LIMIT wrong codes lock out exactly like _LIMIT wrong passwords (bob, no TOTP).
+        store2, users2 = _fresh()
+        secret2 = _activate_totp(users2, "alice")
+        srv2, port2 = _serve(store2, users2)
+        try:
+            for _ in range(_LIMIT):
+                _login(port2, "alice", "pw-alice-1", "000000")
+                _login(port2, "bob", "wrong-password")
+            code_alice = _login(port2, "alice", "pw-alice-1", mfa.generate_code(secret2))
+            code_bob = _login(port2, "bob", "pw-bob-1")
+            check(code_alice == 401 and code_bob == 401,
+                  f"{_LIMIT} wrong codes must lock out like {_LIMIT} wrong passwords: alice (codes) {code_alice}, "
+                  f"bob (passwords) {code_bob}")
+        finally:
+            srv2.shutdown(); srv2.server_close()
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_login_success_clears_count_only_after_totp():
+    """Positive control: below the limit, a full login (password + valid code)
+    still succeeds and clears the count, so normal users are not punished for
+    earlier typos."""
+    store, users = _fresh()
+    secret = _activate_totp(users, "alice")
+    srv, port = _serve(store, users)
+    try:
+        for _ in range(_LIMIT - 1):
+            _login(port, "alice", "pw-alice-1", "000000")
+        ok1 = _login(port, "alice", "pw-alice-1", mfa.generate_code(secret))
+        check(ok1 == 200, f"{_LIMIT - 1} wrong codes stay under the limit; the full login must succeed, got {ok1}")
+        for _ in range(_LIMIT - 1):
+            _login(port, "alice", "pw-alice-1", "000000")
+        ok2 = _login(port, "alice", "pw-alice-1", mfa.generate_code(secret, at=time.time() + 30))
+        check(ok2 == 200, f"the earlier full login must have cleared the count ({_LIMIT - 1} + {_LIMIT - 1} wrong "
+                          f"codes would otherwise lock out), got {ok2}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_mfa_verify_wrong_codes_lock_out():
+    store, users = _fresh()
+    srv, port = _serve(store, users)
+    try:
+        _, login_body, set_cookie = _request(port, "POST", "/auth/login",
+                                              {"username": "alice", "password": "pw-alice-1"})
+        cookie = _cookie_value(set_cookie)
+        csrf = login_body["csrf_token"]
+        _, enable_body, _ = _request(port, "POST", "/auth/mfa/enable",
+                                     {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        uri_params = enable_body["otpauth_uri"].split("?", 1)[1]
+        secret = dict(p.split("=", 1) for p in uri_params.split("&"))["secret"]
+
+        codes = []
+        for _ in range(_LIMIT * 5):
+            c, _, _ = _request(port, "POST", "/auth/mfa/verify",
+                               {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
+            codes.append(c)
+        check(all(c == 401 for c in codes), f"every wrong-code mfa/verify must be 401, got {codes}")
+        locked, _, _ = _request(port, "POST", "/auth/mfa/verify",
+                                {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret)},
+                                cookie=cookie, csrf=csrf)
+        check(locked == 401, f"after {_LIMIT * 5} wrong codes mfa/verify must be locked out, even for the right "
+                             f"password and code, got {locked}")
+        check(not users.is_totp_enabled("alice"), "a locked-out mfa/verify must not activate MFA")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_mfa_verify_success_clears_count():
+    """Positive control for mfa/verify: under the limit, a valid code activates
+    MFA and clears the count."""
+    store, users = _fresh()
+    srv, port = _serve(store, users)
+    try:
+        _, login_body, set_cookie = _request(port, "POST", "/auth/login",
+                                              {"username": "alice", "password": "pw-alice-1"})
+        cookie = _cookie_value(set_cookie)
+        csrf = login_body["csrf_token"]
+        _, enable_body, _ = _request(port, "POST", "/auth/mfa/enable",
+                                     {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        uri_params = enable_body["otpauth_uri"].split("?", 1)[1]
+        secret = dict(p.split("=", 1) for p in uri_params.split("&"))["secret"]
+        for _ in range(_LIMIT - 1):
+            _request(port, "POST", "/auth/mfa/verify",
+                     {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
+        ok, body_ok, _ = _request(port, "POST", "/auth/mfa/verify",
+                                  {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret)},
+                                  cookie=cookie, csrf=csrf)
+        check(ok == 200 and body_ok.get("mfa_active") is True,
+              f"{_LIMIT - 1} wrong codes stay under the limit; a valid code must activate, got {ok} {body_ok}")
+        for _ in range(_LIMIT - 1):
+            _request(port, "POST", "/auth/mfa/verify",
+                     {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
+        again, _, _ = _request(port, "POST", "/auth/mfa/enable",
+                               {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        check(again == 200, f"the successful verify must have cleared the mfa count ({_LIMIT - 1} + {_LIMIT - 1} "
+                            f"wrong codes would otherwise lock out), got {again}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
 # -- 4. backward compatible when disabled ------------------------------------
 
 def test_login_backward_compatible_totp_never_enabled():
@@ -418,6 +566,10 @@ def main():
     test_mfa_enable_requires_password_reauth()
     test_mfa_verify_requires_password_reauth()
     test_mfa_reauth_rate_limited()
+    test_login_wrong_totp_codes_lock_out_like_wrong_passwords()
+    test_login_success_clears_count_only_after_totp()
+    test_mfa_verify_wrong_codes_lock_out()
+    test_mfa_verify_success_clears_count()
     test_login_backward_compatible_totp_never_enabled()
     test_totp_replay_is_rejected()
     test_totp_next_step_code_still_works_after_a_replay_attempt()

@@ -730,7 +730,6 @@ def route_auth_login(self):
         self._audit("login_failure", actor=username,
                     detail={"reason": "bad_credentials", "username": username})
         return self._send(401, {"error": "invalid credentials"})
-    self.deps.rate_limiter.record_success(username)
 
     # FENGARDE E3 MFA -- OPT-IN per user. See original in-repo comment.
     if self.deps.users_db.is_totp_enabled(username):
@@ -740,6 +739,10 @@ def route_auth_login(self):
             self._audit("login_failure", actor=username,
                         detail={"reason": "bad_totp", "username": username})
             return self._send(401, {"error": "invalid credentials"})
+    # Clear the per-user failure count only once the whole login passed (password AND, when active, TOTP).
+    # Clearing it after the password alone let a caller who knows the password reset the count between TOTP
+    # guesses, so bad codes never reached the lockout.
+    self.deps.rate_limiter.record_success(username)
 
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"])
     csrf_token = self.deps.sessions.resolve(token).csrf_token
@@ -792,12 +795,20 @@ def mfa_target(self, session, body):
     return target
 
 
-def mfa_reauth(self, session, body) -> bool:
+def _mfa_key(session) -> str:
+    return f"mfa:{session.username}"
+
+
+def mfa_reauth(self, session, body, *, clear_on_success: bool = True) -> bool:
     """Re-auth gate for MFA-config-changing routes (enable/verify). Requires
     the ACTING session's own current `password` in the body. See original
-    in-repo comment (FENGARDE E3, 2026-08-06)."""
+    in-repo comment (FENGARDE E3, 2026-08-06).
+
+    ``clear_on_success=False``: the caller checks a further factor (the TOTP
+    code at /auth/mfa/verify) and clears the failure count itself only after
+    that passes, so a right password cannot reset the count between bad codes."""
     assert self.deps.rate_limiter is not None
-    key = f"mfa:{session.username}"
+    key = _mfa_key(session)
     if self.deps.rate_limiter.is_locked_out(key):
         self._audit("mfa_reauth_failure", actor=session.username,
                     tenant_id=session.tenant_id, detail={"reason": "locked_out"})
@@ -811,7 +822,8 @@ def mfa_reauth(self, session, body) -> bool:
                     tenant_id=session.tenant_id, detail={"reason": "bad_password"})
         self._send(401, {"error": "reauthentication required"})
         return False
-    self.deps.rate_limiter.record_success(key)
+    if clear_on_success:
+        self.deps.rate_limiter.record_success(key)
     return True
 
 
@@ -845,7 +857,7 @@ def route_mfa_verify(self):
     if session is None:
         return self._send(401, {"error": "not logged in"})
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not mfa_reauth(self, session, body):
+    if not mfa_reauth(self, session, body, clear_on_success=False):
         return
     target = mfa_target(self, session, body)
     if target is None:
@@ -857,9 +869,12 @@ def route_mfa_verify(self):
     # first login inside the same +/-1 step window is rejected. That is deliberate: test_fix_mfa pins that the
     # enrolment code cannot be replayed at /auth/login. Cost: wait for the next 30 s code after enrolling.
     if not self.deps.users_db.verify_totp(target, code):
+        # A bad code counts against the same per-user MFA bucket as a bad password.
+        self.deps.rate_limiter.record_failure(_mfa_key(session))
         self._audit("mfa_verify_failure", actor=session.username,
                     tenant_id=session.tenant_id, detail={"target": target})
         return self._send(401, {"error": "invalid totp code"})
+    self.deps.rate_limiter.record_success(_mfa_key(session))
     self._audit("mfa_verify_success", actor=session.username,
                 tenant_id=session.tenant_id, detail={"target": target})
     return self._send(200, {"username": target, "mfa_active": True})

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
 - `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
