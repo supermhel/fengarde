@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)
+
+- A causal key is `observed` only when ws1 verified a per-sender credential: `causal_alert.sender_binding` accepts
+  `siem.sender.auth = {method, id}` with method `token` and hashes `[method, id]` as the sender. A peer address
+  (Docker Desktop gateway, NAT, proxy, spoofed UDP source) and the shared `FENGARDE_INGEST_TOKEN` never give
+  `observed`. `FENGARDE_WS1_DIRECT` is retired: it changes no key; ws4 logs a warning when it is set. No compose
+  file on main set it, so the shipped default (`asserted` everywhere) is unchanged. Evidence: B8,
+  `docs/live-verification-2026-12-02.md` section 5.
+- ws1 HTTP ingest: optional per-sender tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, `<sender_id> <token>` per
+  line, up to 4 tokens per id for rotation, constant-time comparison). Tokens are 32-512 printable ASCII and ids at
+  most 31 characters, so a swapped line fails; errors name the line, never a value. A missing or invalid file, or a
+  listener that does not start, makes ws1 exit with status 2 (it does not stay up looking healthy). Such a request gets `meta.sender_auth`; WS-2 copies it from `meta` only to
+  `siem.sender.auth` (schema + `bus-topics.md` updated, additive).
+- Twin: the observed pass gives each shipper its own token identity instead of `FENGARDE_WS1_DIRECT=1`. Same gate,
+  seed and thresholds; numbers unchanged (61/61 gradable links, `key_shuffle` precision 0.125 / recall 0.0984, verdict pass). The
+  scope negatives now run with the retired flag SET and include a shared gateway ip (must stay asserted; was an
+  ungraded operator-error row) and the same gateway with per-sender tokens (must be observed, forger links 0).
+- Tests: `tools/test_sender_trust_s2.py` (real ws1 -> WS-2 -> ws4, spoofed UDP / gateway HTTP / per-sender tokens,
+  four mutants incl. the pre-S2 rule), `services/ws1-collectors/test_http_json_sender_tokens.py`.
+- Not built: client-certificate identity (mTLS on ws1, syslog over TLS, proxy-verified cert); ws4 rejects those
+  methods until a listener verifies them (next PR). ADR-012 gains section "Amendment S2" (Proposed).
+
 ### Added (2026-12-02, Windows Sandbox capture kit, roadmap RD1, lab files + one static lint test)
 
 - `lab/windows/sandbox/`: `start-capture.cmd` (double-click) stages this repo's lab configs plus the Sysmon and Fluent Bit binaries the owner places under `tools\` (git-ignored, hashes printed, nothing is downloaded), writes a `.wsb` from `fengarde-capture.wsb.template` and starts Windows Sandbox with no network, clipboard, audio, video, printer or GPU, one read-only input mapping and one empty per-run read-write output folder. `sandbox-capture.ps1` (refuses to run outside the sandbox user) installs Sysmon, starts Fluent Bit and plays 19 marked steps: benign processes, a cmd -> powershell -> cmd process tree, a loopback connection between two processes, file writes, local account and logon activity (4720, 4625 x8, 4624, 4648), and a local attack simulation (discovery, encoded PowerShell, add to Administrators, scheduled task, account removal); it exports `records.ndjson`, `sequence-manifest.json` (steps, times, expected parent/child and connection pairs), `environment.json` and `SHA256SUMS.txt`, checks that the promised records exist (`DONE.txt` only when they do, otherwise `INCOMPLETE.txt` and the sandbox stays open), replaces the throwaway password in the output copy, then shuts down so everything else is wiped. The Administrators group name is resolved from its SID so the capture also works on a German Windows. README covers enabling the Windows Sandbox feature once (admin), the one double-click start, and that outputs are scrubbed and owner-reviewed before any commit. Not yet run: the owner runs it.

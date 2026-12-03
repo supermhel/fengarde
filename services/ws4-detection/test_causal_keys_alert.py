@@ -1,4 +1,5 @@
-"""ADR-012 WP 5: make_alert() carries `causal_keys` from the TRIGGER event only.
+"""ADR-012 WP 5: make_alert() carries `causal_keys` from the TRIGGER event only;
+S2 (2026-12-02): `observed` only for an authenticated-channel sender (`siem.sender.auth`), never a peer ip.
 
 Run: python services/ws4-detection/test_causal_keys_alert.py
 """
@@ -70,17 +71,17 @@ def run():
     check("causal_keys" not in a, "keyless event: causal_keys must be absent")
     base_id = a["alert_id"]
 
-    # keyed, flag off
+    # keyed, no authenticated sender
     a = alert_for(keyed())
     ks = a.get("causal_keys") or []
     check(len(ks) == 4, f"expected 4 keys, got {ks!r}")
     check(all(set(k) == {"ns", "role", "h", "scope_trust"} for k in ks), "key shape ns/role/h/scope_trust")
     check({(k["ns"], k["role"]) for k in ks} ==
           {("proc", "self"), ("proc", "parent"), ("logon", "self"), ("flow", "self")}, "ns/role set")
-    check(all(k["scope_trust"] == "asserted" for k in ks), "flag off: asserted")
+    check(all(k["scope_trust"] == "asserted" for k in ks), "no auth: asserted")
     want = ck.key_hash("t1", "proc", "", "WS01", GUID_A)
     check(any(k["ns"] == "proc" and k["role"] == "self" and k["h"] == want for k in ks),
-          "flag off: proc hash excludes sender, scoped to host")
+          "no auth: proc hash excludes sender, scoped to host")
     flow = [k for k in ks if k["ns"] == "flow"]
     check(bool(flow) and flow[0]["h"] == ck.key_hash("t1", "flow", "", '["sensor-1","WS01"]', "98765"),
           "flow scoped to sensor")
@@ -90,25 +91,50 @@ def run():
     check(a["alert_id"] == base_id, "alert_id unchanged by causal keys")
     check(alert_for(keyed())["causal_keys"] == ks, "redelivery: identical causal_keys")
 
-    # flag on
+    # ADR-012 S2: the retired FENGARDE_WS1_DIRECT changes NOTHING (a peer ip is never an identity)
     os.environ["FENGARDE_WS1_DIRECT"] = "1"
     try:
-        a2 = alert_for(keyed())
-        ks2 = a2["causal_keys"]
-        check(all(k["scope_trust"] == "observed" for k in ks2), "flag on: observed")
-        check(ks2[0]["h"] != off_hashes[0], "flag on: sender included in hash")
-        check(any(k["h"] == ck.key_hash("t1", "proc", "10.1.2.3", "WS01", GUID_A) for k in ks2),
-              "flag on: hash matches helper with sender ip")
-        check(a2["alert_id"] == base_id, "flag on: alert_id unchanged")
-        other = keyed()
-        other["siem"]["sender"] = {"ip": "10.9.9.9"}
-        check(alert_for(other)["causal_keys"][0]["h"] != ks2[0]["h"], "different sender -> different key")
-        nos = keyed()
-        del nos["siem"]["sender"]
-        check(all(k["scope_trust"] == "asserted" for k in alert_for(nos)["causal_keys"]),
-              "flag on but no sender: asserted")
+        ks_flag = alert_for(keyed())["causal_keys"]
+        check(all(k["scope_trust"] == "asserted" for k in ks_flag), "S2: WS1_DIRECT=1 + sender ip, no auth: asserted")
+        check([k["h"] for k in ks_flag] == off_hashes, "S2: WS1_DIRECT=1 leaves the hashes exactly as without it")
+        gw = keyed()
+        gw["siem"]["sender"] = {"ip": "172.21.0.1"}   # the Docker Desktop gateway B8 measured for every sender
+        check(all(k["scope_trust"] == "asserted" for k in alert_for(gw)["causal_keys"]),
+              "S2: gateway-stamped sender ip with WS1_DIRECT=1: asserted")
     finally:
         os.environ.pop("FENGARDE_WS1_DIRECT", None)
+
+    def authed(sid, method="token", ip="172.21.0.1"):
+        e = keyed()
+        e["siem"]["sender"] = {"ip": ip, "auth": {"method": method, "id": sid}}
+        return e
+
+    # authenticated channel marker (per-sender token) -> observed, sender identity in the hash
+    a2 = alert_for(authed("host-a"))
+    ks2 = a2["causal_keys"]
+    check(len(ks2) == 4 and all(k["scope_trust"] == "observed" for k in ks2), f"S2: token auth: observed, got {ks2!r}")
+    check(any(k["ns"] == "proc" and k["role"] == "self"
+              and k["h"] == ck.key_hash("t1", "proc", '["token","host-a"]', "WS01", GUID_A) for k in ks2),
+          "S2: hash matches helper with sender = canonical JSON [method, id]")
+    check(set(k["h"] for k in ks2).isdisjoint(off_hashes), "S2: observed hashes differ from the asserted ones")
+    check(a2["alert_id"] == base_id, "S2: alert_id unchanged by trust")
+    b = alert_for(authed("host-b"))["causal_keys"]
+    check(set(k["h"] for k in b).isdisjoint(k["h"] for k in ks2),
+          "S2: two senders behind the SAME gateway ip with different tokens never share a key")
+    check([k["h"] for k in alert_for(authed("host-a", ip="10.9.9.9"))["causal_keys"]] == [k["h"] for k in ks2],
+          "S2: the same authenticated sender from another address keeps its keys (the ip is not the identity)")
+    for label, ev in (("unaccepted method mtls (no ws1 listener verifies it yet)", authed("host-a", method="mtls")),
+                      ("unknown method", authed("host-a", method="shared")),
+                      ("empty id", authed("  ")),
+                      ("non-string id", authed(7)),
+                      ("auth not a dict", (lambda e: (e["siem"]["sender"].__setitem__("auth", "token:host-a"), e)[1])(
+                          keyed()))):
+        got = alert_for(ev)["causal_keys"]
+        check(all(k["scope_trust"] == "asserted" for k in got) and [k["h"] for k in got] == off_hashes,
+              f"S2: {label}: asserted with the unbound hashes, got {got!r}")
+    nos = keyed()
+    del nos["siem"]["sender"]
+    check(all(k["scope_trust"] == "asserted" for k in alert_for(nos)["causal_keys"]), "no sender: asserted")
 
     # no scope -> no key (fail closed)
     ev = keyed()
