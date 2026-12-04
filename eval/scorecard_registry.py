@@ -1169,8 +1169,12 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "The coverage the causal-link claims rest on: an alert counts only if it carries a proc, flow or agent "
             "key. The 'any key' row above also counts logon keys (Windows 4624 / 4672 / 4648), which are keyed but "
-            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Same "
-            "denominator: every attack alert of every storyline, no_keys storylines included at 0."),
+            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Linkable is "
+            "not causal-eligible: since S12, 17 of these alerts (the MCP alerts of ai_to_ot and supply_chain_ci, "
+            "both no_keys storylines) carry only an agent key the agent declares; they count here, but "
+            "causal_links.DECLARED_BASES keeps agent_session links out of grading, so they are never causal. Same "
+            "denominator: every attack alert of every storyline, no_keys storylines included with the keys they "
+            "carry."),
     ),
     MetricSpec(
         key="causal_coverage_by_source",
