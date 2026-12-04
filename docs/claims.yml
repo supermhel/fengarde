@@ -30,8 +30,8 @@
 #
 # Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
 # derives them from contracts/rules/*.yml and the parser registry and compares
-# README.md and docs/index.html against them. The one tolerated mismatch is the
-# row with `count_exception` below.
+# README.md and the project site against them. A known mismatch can be pinned
+# with a `count_exception` (file: site) on a non-PASS row; none is pinned today.
 
 claims:
 
@@ -223,18 +223,20 @@ claims:
 
 # ----------------------------------------------------------------------- Try it
 - id: try-project-page
-  claim: "The project page shows the real console on a recording of a lab run, with 46 of the 58 rules the repo ships today."
+  claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "46 of the 58 rules the repo ships today; the page has not been regenerated since"
+  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
     - path: docs/console-demo.md
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
-  exit: "Page regenerated; the README row then drops the '46 of' wording."
+  note: "build_site.py renders the rule list and every count from contracts/rules and the parser registry; check_counts.py verifies the README number against what the site shows. The page tests (tools/console_e2e/pages.mjs) run locally against a static server, not in CI."
+  exit: "A site count or the rule list drifts from the repo (build_site.py --check or check_counts.py fails)."
 
 - id: try-one-minute
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
@@ -545,7 +547,7 @@ claims:
   runs_in: manual
   evidence:
     - path: docs/console-demo.md
-    - path: docs/demo
+    - path: docs/console
   exit: "The demo build breaks or stops labelling recorded data."
 
 - id: cap-triage
@@ -826,7 +828,7 @@ claims:
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
-    corpus's Security+Sysmon records. The other 52 rules have no oracle label
+    corpus's Security+Sysmon records. The other 52 have no oracle label
     there (13 fire unlabelled), so this is not a whole-ruleset FP claim.
   exit: "A corpus run regresses."
 
@@ -902,28 +904,26 @@ claims:
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
-  claim: "Project page: '46 rules, all listed.', '46 rules, 45 MITRE-tagged', '19 parsers to OCSF' (English and German)."
+  claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
   source: docs/index.html
-  status: FAIL
+  status: PASS
   runs_in: gate
   evidence:
-    - path: docs/index.html
+    - path: docs/site/strings.json
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  count_exception:
-    file: docs/index.html
-    metrics:
-      rules: 46
-      mitre: 45
-      parsers: 19
   note: >-
-    The repo ships 58 rules, 55 MITRE-tagged, and 21 parsers. Owner decision
-    2026-12-01: no stopgap edit to the page; the redesign (roadmap P1)
-    regenerates it. check_counts.py tolerates exactly these values on the page,
-    fails on any other wrong number, and fails once the page shows the true
-    count while this exception is still here. Not count-checked: the page's
-    "7 for OT", "5 for AI agents" and "12 console views" (README says eleven).
-  exit: "Page regenerated with derived counts; delete count_exception and set PASS."
+    Was FAIL with a pinned count_exception (46/45/19 for rules, MITRE tags, parsers)
+    while the October page was hand-written. The redesigned site (roadmap P1)
+    keeps every count as a placeholder in docs/site/strings.json; build_site.py
+    fills it from check_counts.truth() and the console's App.tsx (views), and
+    --check fails on a stale page. check_counts.py strips tags from every site
+    page and scans strings.json, so a hand-typed number anywhere fails. Not
+    count-checked by check_counts.py: the console view count and the OT-rule
+    count, which build_site.py derives the same way.
+  exit: "A site page or strings.json states a count that differs from the repo (check_counts.py fails) or a generated part is stale (build_site.py --check fails) -> FAIL."
 
 - id: causal-key-linked
   claim: >-
@@ -1106,15 +1106,19 @@ claims:
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
     merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
-    secret (8, including the first console admin and the HTTP ingest token) refuses to render when missing, that
-    each published port has a recorded reason, that opening any one surface on the rendered config (9 mutations)
-    produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened profile, that the demo feeder
-    is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
-    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
-    authenticates every call. Disclosed as LIMIT by the check itself: MFA is per-user opt-in, OpenSearch HTTP is
-    plaintext inside the compose network, transport TLS uses the image's demo certificates, the Dashboards cookie
-    password is the plugin default. Whether the stack boots
-    with these settings is the separate row hardened-profile-live.
+    secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
+    to render when missing, that each published port has a recorded reason, that opening any one surface on the
+    rendered config (27 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
+    kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
+    that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
+    from the environment and parses it (S3b), and that every service mounting a named volume waits for the volume
+    guard, directly or through its dependencies, whose entrypoint, script and read-only /check mounts are pinned and
+    whose script refuses demo data on temp directories; every demo start marks the shared state volume first (the
+    base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
+    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b). Disclosed as LIMIT by the check itself: MFA is per-user
+    opt-in, OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo
+    certificates. Whether the stack boots with these settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
@@ -1135,6 +1139,11 @@ claims:
     strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
     healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
     first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
-    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Manual, not
-    CI.
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Run of
+    2026-12-03 on the S3b volume guard and Dashboards cookie key: fresh volumes marked and booted healthy, a restart
+    passed the guard, volumes holding data without a marker were refused before any data service started, and
+    the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
+    2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
+    before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
+    FENGARDE_ADOPT_VOLUMES=hardened. Manual, not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
