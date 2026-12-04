@@ -1,0 +1,25 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:17.695
+Quellen: Gerätetyp wählen und die Syslog-Konfiguration kopieren.
+
+2
+00:00:17.695 --> 00:00:22.800
+Der Seite sagen, auf welchen Absender sie warten soll.
+
+3
+00:00:22.800 --> 00:00:25.723
+Das Gerät schickt seine ersten Zeilen über UDP 5514.
+
+4
+00:00:25.723 --> 00:00:29.329
+Die Seite bestätigt das erste Ereignis und den Parser, der es gelesen hat.
+
+5
+00:00:29.329 --> 00:00:37.525
+Die Ereignisse des neuen Absenders im Log-Explorer.
+
+6
+00:00:37.525 --> 00:00:44.200
+Nicht im Inventar: es ist nach MAC-Adresse geordnet, und Syslog-Zeilen tragen keine.

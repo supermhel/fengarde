@@ -1,0 +1,53 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:09.378
+Anmeldung an der Konsole (RBAC an, lokaler Laborstack).
+
+2
+00:00:09.378 --> 00:00:14.561
+Übersicht: das Alarmbanner ist ruhig.
+
+3
+00:00:14.561 --> 00:00:21.348
+Ein Laborskript schickt einen SSH-Brute-Force und eine DNS-Welle von einer Adresse über UDP-Syslog 5514.
+
+4
+00:00:21.348 --> 00:00:28.679
+Jede Zeile kam bei ihrem eigenen Parser an, die Regeln schlugen an: das Banner zeigt den Alarm.
+
+5
+00:00:28.679 --> 00:00:33.834
+Der Alarm: warum er auslöste und welche Ereignisse dahinterstehen.
+
+6
+00:00:33.834 --> 00:00:36.611
+WS-8 fasst die Alarme dieser Quelladresse zu einem Vorfall zusammen, über zwei MITRE-Taktiken (über Entitäten verknüpft, nicht kausal).
+
+7
+00:00:36.611 --> 00:00:42.878
+Das Beweispaket: eine Hash-Kette über Alarme, Ereignisse und Graph des Vorfalls, bei jeder Ausgabe neu gebaut und geprüft.
+
+8
+00:00:42.878 --> 00:00:53.319
+Der Log-Explorer: die Rohzeilen des Angreifers und ihre OCSF-Form.
+
+9
+00:00:53.319 --> 00:00:57.121
+Abdeckung: die geladenen Regeln und ihre MITRE-Tags.
+
+10
+00:00:57.121 --> 00:01:03.539
+Quellen: ein Gerät anbinden, zum Beispiel rsyslog auf einem Linux-Host.
+
+11
+00:01:03.539 --> 00:01:14.218
+Inventar: ein Admin legt ein Gerät an.
+
+12
+00:01:14.218 --> 00:01:21.152
+Betrieb und Einstellungen.
+
+13
+00:01:21.152 --> 00:01:35.920
+Die Konsole auf Deutsch, dann im dunklen Design.
