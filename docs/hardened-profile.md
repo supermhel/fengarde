@@ -33,7 +33,7 @@ Then trust Caddy's local root once and open the console at `https://siem.interna
 env file, then enable TOTP for that account on the Account page.
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
-key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
+key and pepper, the first console admin, the HTTP ingest token, the three OpenSearch users and the Dashboards cookie password), so
 compose refuses to render the stack when one is missing: there is no silent fallback to the demo
 behaviour. The one exception is Grafana, which is in the opt-in observability profile: a `:?` there
 would stop every hardened start without that profile, so its password is checked by a start-up
@@ -45,6 +45,61 @@ You need Docker Compose 2.24 or newer: the override uses `!reset` and `!override
 (`devkit-feeder`, which injects a synthetic brute-force burst) is moved to a profile nobody
 enables, so it never runs in a hardened install.
 
+### Volumes from another profile
+
+`make up` (demo) and `make up-hardened` use the same compose project, so they share the named
+volumes. Volumes a demo run filled hold its unsecured OpenSearch indices and synthetic events,
+Grafana's `admin`/`admin` (Grafana stores it in `grafana.db` on its first start and ignores the env
+file afterwards), and the demo inventory and audit trail.
+
+A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
+first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
+OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter) or
+through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the whole dependency
+chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data` and `grafana-data`
+read-only and looks for the files each service writes on its first start (`nodes`, `dump.rdb` or
+`appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`). A shared volume,
+`hardened-profile-state`, holds one marker file:
+
+- marker `hardened`: the volumes were approved before, the stack starts;
+- marker `demo`: the demo started on these volumes (below); the guard exits 1;
+- no marker and none of those files: fresh volumes, the guard writes `hardened`, the stack starts;
+- no marker but data found: the guard exits 1 and names the files.
+
+On a refusal no service that mounts a named volume starts (`docker compose ps -a` shows the
+guard's exit code; `docker logs siem-hardened-volume-guard` says why).
+
+The demo marks the volumes itself. The base compose file has a one-shot `demo-profile-mark` that
+writes `demo` into `hardened-profile-state` on every demo start, before any demo service that
+holds data starts; the hardened override turns it into a no-op. So `make up` on volumes the
+hardened profile created makes the next `make up-hardened` refuse, even if the demo wrote nothing
+the guard looks for. `hardened-profile-state` is declared in the base file too, so `make down`
+(`down -v`) deletes it with the data.
+
+To start the hardened profile after a demo, delete the demo's volumes first (`make down`; this
+deletes the demo data) or use another compose project (`docker compose -p fengarde-prod ...`).
+The container names are fixed (`siem-*`), so two projects cannot run at the same time, and a
+stopped container of one project blocks the other's `up` until it is removed.
+
+The ordering holds for `up` and `make up-hardened`. Operator actions that skip dependencies also
+skip the guard and the demo mark: `docker compose up --no-deps`, `docker compose run --no-deps`,
+and `docker start` of an existing container. A marker that is neither `hardened` nor `demo`
+(an empty file, say) is refused like the demo's, even with `FENGARDE_ADOPT_VOLUMES=hardened`.
+
+Volumes from a hardened run made before this guard existed have data and no marker. Adopt them
+with one start, the variable on the command line only:
+
+```sh
+FENGARDE_ADOPT_VOLUMES=hardened docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
+```
+
+Never set it for demo volumes, and never put it in `infra/hardened.env`: the surface check reports
+`volumes-from-demo` OPEN while it is set, so `make up-hardened` stops. It does not adopt volumes
+marked `demo`. If you are sure such volumes hold only hardened data, delete the marker yourself
+(`docker run --rm -v infra_hardened-profile-state:/state busybox:1.36 rm /state/fengarde-profile`)
+and adopt them as above.
+
 ## Design note: every SECURITY.md surface, and what the hardened profile does to it
 
 Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
@@ -53,7 +108,8 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
 | 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
-| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies use the plugin's default cookie password (LIMIT below). |
+| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
+| 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
 | 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
@@ -85,8 +141,8 @@ It renders the merged compose configuration the way `docker compose up` would (w
 `docker compose config` when the CLI is present; nothing is started) and prints one line per
 surface: `OPEN`, `CLOSED`, `ACCEPTED` (open on purpose), `LIMIT` (a gap configuration cannot close)
 or `INFO` (operator configuration). `--strict` exits 1 when anything is OPEN; `make up-hardened`
-runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces and
-the hardened profile none.
+runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces (with
+`--observability`) and the hardened profile none, with three LIMIT lines.
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
@@ -109,12 +165,19 @@ in it.
   `securityadmin.sh`), Grafana's admin UI and the console's user management, then update the env
   file. Or start from fresh volumes (`make down-hardened`, then `docker volume rm` the volumes;
   this deletes data).
-- **Moving from the demo to the hardened profile on the same volumes** keeps the demo's
-  unsecured OpenSearch data and Grafana's `admin` password. Start the hardened profile on fresh
-  volumes.
-- **Dashboards cookie password not set.** `opensearch_security.cookie.password` keeps the plugin's
-  default, so Dashboards session cookies are signed with a known key. Setting it needs a mounted
-  `opensearch_dashboards.yml` (follow-up).
+- **The demo does not refuse hardened volumes.** `make up` (demo) on volumes the hardened profile
+  created starts OpenSearch with its security plugin off on the hardened data, so that data is
+  readable without a login on `127.0.0.1:9200` while the demo runs. The demo only marks the
+  volumes, so the next hardened start refuses them. Use a separate compose project for demos on a
+  host with a hardened install.
+- **Without a marker, the volume guard checks for known data files only.** It recognises the
+  first-start files listed in "Volumes from another profile", in those five volumes. A volume
+  holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
+  passes as fresh. Any demo start writes the `demo` marker, so this matters only when
+  `hardened-profile-state` was deleted separately.
+- **Anyone with Docker access on the host reads every secret.** The profile passes secrets as
+  environment variables (`docker inspect`, `docker compose config` print them), and the volumes
+  hold the data unencrypted.
 - **`infra/hardened.env` is owner-only from creation, and only then.** `tools/hardened_env.py`
   creates the file (never an existing one) already restricted: POSIX mode 600; on Windows, where mode
   bits are ignored, a protected access list with one entry, the current user's SID with full access,
@@ -137,12 +200,13 @@ in it.
   yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
   mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
+- **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
   only.
 
-## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
+## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs on 2026-12-02 and two on 2026-12-03, each starting on a fresh set of volumes. None is part
+of CI.
 
 ### First run
 
@@ -195,6 +259,49 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
+
+### S3b items a and b, 2026-12-03 (branch head 755ef8a8)
+
+- **Fresh volumes** (new compose project): `up -d` exit 0 after 141 s, image build included. The
+  guard exited 0 ("fresh volumes; marked them as hardened") and the marker reads `hardened`. Every
+  service was healthy or had exited 0. The guard's read-only mounts did not change volume
+  ownership: `os-data` belongs to `opensearch:opensearch`, and the ws3 data directory to
+  `10001:10001` with `rbac.sqlite` in it.
+- **Restart on the same volumes** (`down`, then `up -d`): the guard exited 0 ("volumes were created
+  by the hardened profile"), twice.
+- **Volumes holding data without a marker.** These were the volumes of the 2026-12-02 re-run, a
+  hardened run made before the guard existed. `up -d` exit 1: `service "hardened-volume-guard"
+  didn't complete successfully: exit 1`. The guard named `os-data/nodes`, `redis-data/dump.rdb`,
+  `redis-data/appendonlydir`, `ws3-indexer-data/audit.jsonl` and more. None of Redis, OpenSearch,
+  WS-3, WS-6 or Grafana started: their containers stayed `created`. A demo set of volumes (`make
+  up`) was listed read-only and holds the same files. The refusal itself was not run on a demo set.
+- **Dashboards cookie key.** The mounted file carries the `${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}`
+  line, and the container has a 48-character value. Login as `admin`: 200, with a
+  `security_authentication` cookie. The account API answered 200 with that cookie and 401 without
+  it. Unsealing that cookie inside the container (`@hapi/iron`, the library Dashboards seals it
+  with) succeeded with the env key and was refused with the plugin's default key (`Bad hmac
+  value`).
+- **Missing variable.** The Dashboards image with the mounted file and no
+  `FENGARDE_DASHBOARDS_COOKIE_PASSWORD` exits 1: `Unknown environment variable referenced in config
+  : FENGARDE_DASHBOARDS_COOKIE_PASSWORD`.
+
+### Review fix for #256: hardened, then demo, then hardened (2026-12-03)
+
+One new compose project on fresh volumes, with the demo marker and the guard as in this commit.
+`docker compose -f infra/docker-compose.yml config --volumes` lists `hardened-profile-state`, so
+`make down` (`down -v` on that file) deletes it; `down -v` itself was not run.
+
+- **Hardened on fresh volumes**: `up -d` exit 0 after 318 s (image build included); the guard
+  exited 0 ("fresh volumes; marked them as hardened"); `demo-profile-mark` ran as the no-op and
+  exited 0; the marker read `hardened`. `down` exit 0.
+- **Demo (`make up`) on the same volumes**: `up -d` exit 0 after 106 s; `demo-profile-mark` exited
+  0 before Redis started (finished 1.8 s earlier); the marker read `demo`. `down` exit 0.
+- **Hardened again**: `up -d` exit 1 after 9 s, `service "hardened-volume-guard" didn't complete
+  successfully: exit 1`; the guard said the demo profile had started on these volumes. Redis,
+  OpenSearch, the ws3 init and the ws1 spool init stayed `created`; no container of the project
+  was running.
+- **The same with `FENGARDE_ADOPT_VOLUMES=hardened`**: exit 1 again, nothing running; the marker
+  still read `demo`. `down` (no `-v`) left no container.
 
 ## Live check (manual, not reproduced in CI)
 
