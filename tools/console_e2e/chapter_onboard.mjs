@@ -6,8 +6,9 @@ import { record } from "./tourlib.mjs";
 const out = process.argv[2];
 const SENDER = "198.51.100.214";
 await record("fengarde-chapter-onboard", out, async ({ page, sleep, clickOn, nav, signIn, cue }) => {
-  cue("Sources: pick the device type and copy its syslog configuration.", "Quellen: Gerätetyp wählen und die Syslog-Konfiguration kopieren.");
+  cue("An admin signs in.", "Ein Admin meldet sich an.");
   await signIn("admin", { look: 300, fast: true });
+  cue("Sources: pick the device type and copy its syslog configuration.", "Quellen: Gerätetyp wählen und die Syslog-Konfiguration kopieren.");
   await nav("sources", 3000);                                                            // how it flows, and the honest inventory note
   await clickOn(page.locator("button", { hasText: /rsyslog/i }).first(), 3600);          // the config for a Linux host
   await clickOn(page.locator("button.btn.primary", { hasText: /copy/i }).first(), 1800);

@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { BASE, REPO, creds, launch, sleep } from "./lib.mjs";
-import { record } from "./tourlib.mjs";
+import { record, showVerified } from "./tourlib.mjs";
 
 const out = process.argv[2];
 if (!out) { console.error("usage: node tour.mjs <outDir>"); process.exit(2); }
@@ -53,7 +53,7 @@ await record("fengarde-console-tour", out, async ({ page, sleep: wait, glide, cl
   // ---- the attack: real UDP traffic into WS-1 while we watch the pipeline ----
   await nav("operations", 1500);
   cue("A lab script sends an SSH brute force and a DNS burst from one address over UDP syslog 5514.",
-      "Ein Laborskript schickt einen SSH-Brute-Force und eine DNS-Welle von einer Adresse über UDP-Syslog 5514.");
+      "Ein Laborskript schickt einen SSH-Brute-Force und einen DNS-Schwall von einer Adresse über UDP-Syslog 5514.");
   proc = spawn("python", [TRAFFIC, "127.0.0.1", "5514", ATTACKER], { stdio: "ignore" });
   const t0 = Date.now();
   while (Date.now() - t0 < 70000) {
@@ -72,10 +72,11 @@ await record("fengarde-console-tour", out, async ({ page, sleep: wait, glide, cl
   await nav("incidents", 1800);
   cue("WS-8 grouped the alarms from this source address into one incident, across two MITRE tactics (entity-linked, not causal).",
       "WS-8 fasst die Alarme dieser Quelladresse zu einem Vorfall zusammen, über zwei MITRE-Taktiken (über Entitäten verknüpft, nicht kausal).");
-  await clickOn(page.locator("table.data tbody tr.clk").first(), 2000);
+  await clickOn(page.locator("table.data tbody tr.clk").first(), 6500);   // long enough to read the entity-linked caption
   cue("The evidence package: a hash chain over the incident's alerts, events and graph, rebuilt and checked when it is served.",
       "Das Beweispaket: eine Hash-Kette über Alarme, Ereignisse und Graph des Vorfalls, bei jeder Ausgabe neu gebaut und geprüft.");
-  await clickOn(page.locator("button.btn", { hasText: /build/i }).first(), 3200);
+  await clickOn(page.locator("button.btn", { hasText: /build/i }).first(), 600);
+  await showVerified(page, wait);
 
   await nav("events", 1500);
   cue("The log explorer: the attacker's raw lines and their OCSF form.", "Der Log-Explorer: die Rohzeilen des Angreifers und ihre OCSF-Form.");

@@ -18,7 +18,7 @@ The admin adds a device to the inventory.
 
 5
 00:01:08.570 --> 00:01:14.247
-A rule switched off; WS-4 honours the switch from its next event on.
+A rule switched off; WS-4 picks up the switch within seconds, no restart.
 
 6
 00:01:14.247 --> 00:01:18.697

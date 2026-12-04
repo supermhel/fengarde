@@ -49,7 +49,7 @@ await record("fengarde-chapter-access", out, async ({ page, sleep, clickOn, type
   await typeInto(`${d} input[name=type]`, "firewall", 45);
   await clickOn(page.locator(`${d} button.btn.primary`), 2600);
 
-  cue("A rule switched off; WS-4 honours the switch from its next event on.", "Eine Regel ausgeschaltet; WS-4 beachtet den Schalter ab dem nächsten Ereignis.");
+  cue("A rule switched off; WS-4 picks up the switch within seconds, no restart.", "Eine Regel ausgeschaltet; WS-4 übernimmt den Schalter binnen Sekunden, ohne Neustart.");
   await nav("coverage", 2000);
   const sw = page.locator("table.data tbody tr").first().locator("button.btn");
   await clickOn(sw, 2200);                                  // switch off: detection honours it within seconds

@@ -18,7 +18,7 @@ Der Admin legt ein Gerät im Inventar an.
 
 5
 00:01:08.570 --> 00:01:14.247
-Eine Regel ausgeschaltet; WS-4 beachtet den Schalter ab dem nächsten Ereignis.
+Eine Regel ausgeschaltet; WS-4 übernimmt den Schalter binnen Sekunden, ohne Neustart.
 
 6
 00:01:14.247 --> 00:01:18.697

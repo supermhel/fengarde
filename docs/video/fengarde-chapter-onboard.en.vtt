@@ -1,25 +1,29 @@
 WEBVTT
 
 1
-00:00:00.000 --> 00:00:17.695
-Sources: pick the device type and copy its syslog configuration.
+00:00:00.000 --> 00:00:06.876
+An admin signs in.
 
 2
-00:00:17.695 --> 00:00:22.800
-Tell the page which sender to wait for.
+00:00:06.876 --> 00:00:17.588
+Sources: pick the device type and copy its syslog configuration.
 
 3
-00:00:22.800 --> 00:00:25.723
-The device sends its first lines over UDP 5514.
+00:00:17.588 --> 00:00:22.634
+Tell the page which sender to wait for.
 
 4
-00:00:25.723 --> 00:00:29.329
-The page confirms the first event and the parser that read it.
+00:00:22.634 --> 00:00:25.549
+The device sends its first lines over UDP 5514.
 
 5
-00:00:29.329 --> 00:00:37.525
-The new sender's events in the log explorer.
+00:00:25.549 --> 00:00:29.155
+The page confirms the first event and the parser that read it.
 
 6
-00:00:37.525 --> 00:00:44.200
+00:00:29.155 --> 00:00:37.226
+The new sender's events in the log explorer.
+
+7
+00:00:37.226 --> 00:00:43.840
 Not in Inventory: it is keyed by MAC address, and syslog lines carry none.

@@ -1,6 +1,6 @@
 // Chapter: an analyst works an alarm. Note and verdict, the NIS2 early-warning draft in German, the incident report,
 // and the log explorer (facets, keyboard, raw versus OCSF).      node chapter_triage.mjs <outDir>
-import { record } from "./tourlib.mjs";
+import { record, showVerified } from "./tourlib.mjs";
 
 const out = process.argv[2];
 await record("fengarde-chapter-triage", out, async ({ page, sleep, clickOn, typeInto, nav, signIn, cue }) => {
@@ -25,7 +25,8 @@ await record("fengarde-chapter-triage", out, async ({ page, sleep, clickOn, type
   cue("The incident, its evidence package and the incident report.", "Der Vorfall, sein Beweispaket und der Vorfallbericht.");
   await nav("incidents", 2000);
   await clickOn(page.locator("table.data tbody tr.clk").first(), 2200);
-  await clickOn(page.locator("button.btn", { hasText: /build/i }).first(), 2600);
+  await clickOn(page.locator("button.btn", { hasText: /build/i }).first(), 600);
+  await showVerified(page, sleep);                                                       // "Verified · N blocks" on screen
   await page.locator('select[aria-label*="eport"], select.ctl').last().selectOption("de").catch(() => {});
   await clickOn(page.locator("button.btn", { hasText: /^Report$/ }).last(), 3400);
 

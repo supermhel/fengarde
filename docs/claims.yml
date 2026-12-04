@@ -727,6 +727,17 @@ claims:
   runs_in: gate
   evidence:
     - path: services/ws3-indexer/test_admin_api.py
+    - path: services/ws4-detection/test_tenants.py
+      cmd: python services/ws4-detection/test_tenants.py
+    - path: services/ws4-detection/test_hot_reload.py
+      cmd: python services/ws4-detection/test_hot_reload.py
+  note: >-
+    A rule switch is written to the tenant config; WS-4 caches it until its rule-reload
+    watcher sees the change (test_tenants.py: "cached: not visible until the watcher
+    invalidates"; test_hot_reload.py: the watcher picks up real changes when enabled).
+    The compose stack sets RULES_RELOAD_INTERVAL_S=5; outside compose the watcher is off
+    by default and a switch needs a WS-4 restart. The README says "next rule reload, every
+    5 s in the compose stack" (corrected 2026-12-05 from "within a request", review of #288).
   exit: "Admin API test fails."
 
 - id: cap-rest-api
