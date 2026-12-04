@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
+
+- `services/shared/sealing.py`: the pure, standard-library primitives ADR-013 (evidence sealing at ingest, accepted 2026-12-03) builds on. It covers raw and document leaf encodings (scheme-tagged canonical JSON arrays, so a raw leaf never equals a document leaf and field boundaries are unambiguous). It also has an append-only `MerkleLog` with RFC 9162 tree hashing, inclusion and consistency proofs (generation and verification), the exact bytes of a checkpoint body (tenant, kind, store, size, root, time, key id), `key_id`, and the owner's exact wording for the local-store warning and the backfill label.
+- Not wired into any service yet. Nothing signs, stores or publishes a checkpoint, and no evidence package changes. The claim row `evidence-tamper-evident` stays NOT TESTED until ADR-013 WP-4.
+- `services/shared/test_sealing.py` (run_all_tests.sh, and the shared coverage tier) checks:
+  - the Certificate Transparency reference roots for the standard eight test leaves;
+  - parity with a naive implementation of the RFC's recursive definitions up to 70 leaves;
+  - all 820 inclusion and 820 consistency proofs up to 40 leaves verify, and 20,566 tampered variants are rejected;
+  - input validation, and that the module uses the standard library only.
+- A hand mutation check (11 mutants: hash prefixes, split point, proof orientation, size checks, the signed `store` field) was killed in full.
+- Review fixes (external review of #259):
+  - a hash, root, key id or proof element must be exactly the lowercase hex alphabet at full length; `bytes.fromhex` skips embedded whitespace, so a 64-character value containing a space used to pass and decode to 31 bytes;
+  - text fields with a lone surrogate are a `ValueError` with a clear message;
+  - the `raw_sha256` docstring says what is hashed: the text ws1 published after UTF-8 decoding with replacement and line-ending strip, not the bytes on the wire.
+  Each fix has a test, and reverting either validator fails it.
+
 ### Added (2026-12-03, roadmap S12: ADR-012 agent_session key scope)
 
 - `services/ws2-normalization/parsers/mcp_agent.py`: stamps `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` when the record's MCP session id passes `canon_agent_session` and an agent id string (at most 128 chars) is present. Before this the parser stamped no scope, so WS-4 dropped every agent key and no `agent_session` link could form. No agent id, no key (a bare session id is not unique across agent runtimes); `unmapped.mcp.session_id` is unchanged.
