@@ -654,6 +654,8 @@ jobs:
           python-version: "3.12"
       - name: Owner-only env file, real Win32 path
         run: python tools/test_hardened_env.py
+      - name: Install PyYAML (pinned, hash-checked; the sender-token test imports check_open_surfaces)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
       - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
         run: python tools/test_sender_tokens_hardened.py
 
