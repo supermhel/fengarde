@@ -85,7 +85,9 @@ partition-key change.
 Optional Contract A fields, all absent on old events: `siem.sender` (`{ip, source, auth}`,
 copied by WS-2 from ws1 `meta.shipper_ip` / `meta.source` / `meta.sender_auth`; `auth = {method, id}`
 is written by the ws1 HTTP listener only for a request that presented a per-sender ingest token,
-ADR-012 amendment S2, and is the only thing that makes a causal key `observed`), `siem.key_scope`
+ADR-012 amendment S2, and is the only thing that makes a causal key `observed`; ws1 signs it in
+`meta.sender_auth_sig` (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`, `services/shared/sender_auth.py`)
+and WS-2 copies it only with a valid signature, so a `raw.events` producer other than ws1 cannot set it), `siem.key_scope`
 (`{host, sensor, boot}`), `actor.process.uid`, `actor.process.parent_process`
 (`uid`/`pid`/`name`), `actor.session.uid` and `connection_info.uid`. Values are
 canonicalised by `services/shared/causal_keys.py`. Tolerant readers; no topic or

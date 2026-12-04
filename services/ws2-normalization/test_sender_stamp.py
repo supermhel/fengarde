@@ -3,6 +3,10 @@
 The sender is the authenticated-sender part of a causal key hash, so it must
 come ONLY from ws1's meta (never from the record body), be absent when meta
 lacks it, and the event must still validate against Contract A.
+
+ADR-012 S2 integrity: ``meta.sender_auth`` is copied only with ws1's HMAC
+(``meta.sender_auth_sig`` under ``FENGARDE_SENDER_AUTH_KEY``); a value written
+onto the bus without it, with another key, or moved onto another record is dropped.
 """
 from __future__ import annotations
 
@@ -15,8 +19,11 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 os.environ["BUS_BACKEND"] = "memory"
+KEY = "test-sender-auth-key-0123456789-abcdef"  # >= 32 characters
+os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
 
 import main as ws2  # noqa: E402
+from shared import sender_auth  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -28,6 +35,13 @@ def check(cond, msg):
 
 LINE = ("Jun 10 13:55:36 db01 sshd[2154]: Failed password for invalid user "
         "admin from 203.0.113.5 port 51000 ssh2")
+
+
+def signed(meta, key=KEY, source_type="linux_ssh", raw=LINE):
+    """meta with ws1's signature over its sender_auth (what the ws1 HTTP listener writes)."""
+    auth = meta["sender_auth"]
+    sig = sender_auth.sign(key.encode(), auth["method"], auth["id"], meta, source_type, raw)
+    return {**meta, "sender_auth_sig": sig}
 
 
 def run(meta):
@@ -71,16 +85,19 @@ def main():
     check(ev is not None and "sender" not in ev["siem"], "body-supplied sender fields are ignored")
 
     # ADR-012 S2: meta.sender_auth (ws1's authenticated-channel marker) -> siem.sender.auth, from meta ONLY
-    ev = run({"received_at": 1700000000, "ingest_id": "a1", "shipper_ip": "172.21.0.1",
-              "sender_auth": {"method": "token", "id": "host-a"}})
+    ev = run(signed({"received_at": 1700000000, "ingest_id": "a1", "shipper_ip": "172.21.0.1",
+                     "sender_auth": {"method": "token", "id": "host-a"}}))
     check(ev["siem"].get("sender") == {"ip": "172.21.0.1", "auth": {"method": "token", "id": "host-a"}},
           f"S2: sender_auth copied from meta, got {ev['siem'].get('sender')}")
     check(not ws2.validate(ev), f"S2: event with siem.sender.auth validates: {ws2.validate(ev)}")
-    ev = run({"received_at": 1700000000, "ingest_id": "a2", "sender_auth": {"method": "token", "id": "host-a"}})
+    ev = run(signed({"received_at": 1700000000, "ingest_id": "a2", "sender_auth": {"method": "token", "id": "host-a"}}))
     check(ev["siem"].get("sender") == {"auth": {"method": "token", "id": "host-a"}}, "S2: auth without an ip")
     for bad in (None, "token:host-a", {"method": "token"}, {"id": "host-a"}, {"method": "token", "id": ""},
                 {"method": 1, "id": "host-a"}, {"method": "token", "id": "x" * 129}):
-        ev = run({"received_at": 1700000000, "ingest_id": "a3", "shipper_ip": "10.0.0.1", "sender_auth": bad})
+        meta = {"received_at": 1700000000, "ingest_id": "a3", "shipper_ip": "10.0.0.1", "sender_auth": bad}
+        if isinstance(bad, dict) and isinstance(bad.get("method"), str) and isinstance(bad.get("id"), str):
+            meta = signed(meta)  # signed but unusable: still not copied
+        ev = run(meta)
         check(ev["siem"].get("sender") == {"ip": "10.0.0.1"}, f"S2: unusable sender_auth {bad!r} is not copied")
     raw = {"source_type": "linux_ssh", "raw": LINE, "sender_auth": {"method": "token", "id": "forged"},
            "siem": {"sender": {"auth": {"method": "token", "id": "forged"}}},
@@ -88,6 +105,48 @@ def main():
     ev, _ = ws2.normalize_one(raw)
     check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
           "S2: a body-supplied sender_auth / siem.sender.auth is ignored")
+
+    # S2 integrity: only a value ws1 signed for THIS record under THIS key is copied
+    good = {"received_at": 1700000000, "ingest_id": "i1", "tenant_id": "t1", "shipper_ip": "10.0.0.1",
+            "sender_auth": {"method": "token", "id": "host-a"}}
+    ok = signed(good)
+    ev = run(ok)
+    check(ev["siem"].get("sender", {}).get("auth") == {"method": "token", "id": "host-a"},
+          f"integrity: a genuine signed sender_auth is copied, got {ev['siem'].get('sender')}")
+    before = ws2.SENDER_AUTH_STATS["sender_auth_rejected"]
+    forged = {
+        "no signature (written onto the bus directly)": dict(good),
+        "signed with another key": signed(good, key="another-key-that-is-long-enough-0123456"),
+        "signature of host-a, id changed to host-b": {**ok, "sender_auth": {"method": "token", "id": "host-b"}},
+        "method changed": {**ok, "sender_auth": {"method": "cert", "id": "host-a"}},
+        "ingest_id changed": {**ok, "ingest_id": "i2"},
+        "tenant_id changed": {**ok, "tenant_id": "t2"},
+        "received_at changed": {**ok, "received_at": 1700000001},
+        "signature for another record": signed(good, raw=LINE.replace("admin", "root")),
+        "signature for another source_type": signed(good, source_type="generic_syslog"),
+        "signature truncated": {**ok, "sender_auth_sig": ok["sender_auth_sig"][:32]},
+        "signature not a string": {**ok, "sender_auth_sig": 7},
+        "signature upper-cased": {**ok, "sender_auth_sig": ok["sender_auth_sig"].upper()},
+    }
+    for label, meta in forged.items():
+        ev = run(meta)
+        check(ev["siem"].get("sender") == {"ip": "10.0.0.1"}, f"integrity: {label}: not copied, got {ev['siem'].get('sender')}")
+    check(ws2.SENDER_AUTH_STATS["sender_auth_rejected"] - before == len(forged),
+          "integrity: every dropped sender_auth is counted (sender_auth_rejected)")
+    ev, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE.replace("admin", "root"), "meta": ok})
+    check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
+          "integrity: a genuine meta replayed onto another record is not copied")
+    for label, value in (("unset", None), ("shorter than 32 characters", "k" * 31)):
+        if value is None:
+            os.environ.pop("FENGARDE_SENDER_AUTH_KEY", None)
+        else:
+            os.environ["FENGARDE_SENDER_AUTH_KEY"] = value
+        try:
+            ev = run(signed(good, key=value or KEY) if value else ok)
+            check(ev["siem"].get("sender") == {"ip": "10.0.0.1"},
+                  f"integrity: ws2 key {label}: nothing is copied (fail closed), got {ev['siem'].get('sender')}")
+        finally:
+            os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
 
     # review L1 (PR #245): a sender block a PARSER put on the event never survives; meta is the only source
     planted = {"ip": "6.6.6.6", "auth": {"method": "token", "id": "planted-by-parser"}}

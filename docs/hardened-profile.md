@@ -302,8 +302,10 @@ name.
   `FENGARDE_INGEST_SENDER_TOKENS_FILE` (one `<sender_id> <token>` per line; the shared
   `FENGARDE_INGEST_TOKEN` stays required). This profile does not generate or mount that file yet,
   so a hardened install has no per-sender tokens (no key is `observed`) until you add them
-  yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
-  mounts it.
+  yourself, together with `FENGARDE_SENDER_AUTH_KEY` (the same value for ws1 and
+  ws2-normalization; the base compose file passes it to both). `check_open_surfaces.py` row
+  `sender-auth-integrity` says which refusal a configuration triggers. Follow-up (S3b):
+  `tools/hardened_env.py` writes a sender-tokens file and the key, and this override mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
   (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with

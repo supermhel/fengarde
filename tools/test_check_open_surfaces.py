@@ -24,6 +24,10 @@ as a cross-check when the docker CLI is present, starting no container):
   the shared state volume first (demo-profile-mark, declared in the base file so `make down`
   deletes it), so hardened -> demo -> hardened is refused; the guard's mounts, script and
   entrypoint are pinned, and every service with a named volume waits for it;
+- ADR-012 S2: the sender-auth-integrity row reports, without printing the key, which fail-closed
+  refusal a configuration triggers (no per-sender tokens; ws1 exits without a usable key; ws2 without
+  the same key copies no sender id; both keyed), and the base file passes FENGARDE_SENDER_AUTH_KEY to
+  ws1 and ws2 only;
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
@@ -700,6 +704,41 @@ def test_volume_guard() -> None:
             check((state / marker).read_text(encoding="utf-8").strip() == "demo", "a refusal keeps the demo mark")
 
 
+def test_sender_auth_integrity() -> None:
+    key = "Test-only-sender-auth-key-0123456789abcdef"
+    for profile, env in (("demo", {}), ("hardened", secrets_env())):
+        cfg = yaml_cfg(profile, env)
+        holders = sorted(n for n, s in cfg["services"].items() if "FENGARDE_SENDER_AUTH_KEY" in cos._env_map(s.get("environment")))
+        check(holders == ["ws1-collectors", "ws2-normalization"],
+              f"{profile}: only ws1 and ws2 receive FENGARDE_SENDER_AUTH_KEY, got {holders}")
+        f = by_surface(cos.evaluate(cfg))
+        check(f["sender-auth-integrity"].status == "CLOSED" and "no per-sender ingest tokens" in f["sender-auth-integrity"].detail,
+              f"{profile}: no per-sender tokens by default, got {f['sender-auth-integrity']}")
+
+    def row(ws1_env: dict, ws2_env: dict) -> cos.Finding:
+        cfg = yaml_cfg("demo", {})
+        for svc, extra in (("ws1-collectors", ws1_env), ("ws2-normalization", ws2_env)):
+            cfg["services"][svc]["environment"] = {**cos._env(cfg, svc), **extra}
+        return by_surface(cos.evaluate(cfg))["sender-auth-integrity"]
+
+    tokens = {"FENGARDE_INGEST_SENDER_TOKENS_FILE": "/run/secrets/sender-tokens"}
+    cases: tuple[tuple[str, dict[str, str], dict[str, str], str], ...] = (
+        ("tokens, no key", {**tokens}, {}, "WILL EXIT"),
+        ("tokens, key under 32 characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "k" * 31},
+         {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
+        ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "ws2 copies no sender id"),
+        ("tokens, ws2 with another key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key},
+         {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "ws2 copies no sender id"),
+        ("tokens, both keyed", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {"FENGARDE_SENDER_AUTH_KEY": key},
+         "ws1 signs each sender id and ws2 checks it"),
+    )
+    for label, e1, e2, want in cases:
+        r = row(e1, e2)
+        check(r.status == "CLOSED" and want in r.detail, f"sender-auth-integrity ({label}): want '{want}', got {r}")
+        check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail,
+              f"sender-auth-integrity ({label}) never prints the key")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -714,7 +753,7 @@ if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_wiring):
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
