@@ -69,6 +69,16 @@ SHUFFLE_COLLAPSE_FRACTION = 0.25
 #: Bases whose link has no direction of its own (ADR-012 s.1). Order from ADR-011 only.
 SYMMETRIC_BASES = frozenset({"network_flow", "agent_session"})
 BASES = ("process_tree", "network_flow", "agent_session")
+#: Bases whose link the monitored software DECLARES about itself (ADR-012: agent_session is never causal,
+#: at most key-linked). Never graded: such a truth link is non-gradable (reason ``declared_basis``), such an
+#: emitted link (or any emitted link with trust ``declared``) is neither a prediction nor a false positive,
+#: and the basis can never count toward MIN_PER_BASIS / MIN_BASES (S12 review SF2).
+DECLARED_BASES = frozenset({"agent_session"})
+
+
+def declared_link(basis, trust=None) -> bool:
+    """Is this link a self-declared one the gate must not grade?"""
+    return basis in DECLARED_BASES or trust == "declared"
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +199,9 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
     non_gradable: list = []
     for lk in truth or []:
         f, t, basis = lk.get("from"), lk.get("to"), lk.get("basis")
+        if declared_link(basis):
+            non_gradable.append({"storyline": name, "from": f, "to": t, "basis": basis, "reason": "declared_basis"})
+            continue
         miss = [x for x, s in (("from", f), ("to", t)) if s not in alerted]
         if miss:
             non_gradable.append({"storyline": name, "from": f, "to": t, "basis": basis,
@@ -197,10 +210,13 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         gradable[pair_key(basis, f, t)] = {"from": f, "to": t, "basis": basis}
 
     predicted: dict = {}     # pair_key -> {"from","to","basis","orders"}
-    unmapped = intra = 0
+    unmapped = intra = declared = 0
     seen_event_pairs: set = set()
     for lk in emitted or []:
         fe, te, basis = lk.get("from_event_id"), lk.get("to_event_id"), lk.get("basis")
+        if declared_link(basis, lk.get("trust")):
+            declared += 1  # never a prediction, never a false positive (DECLARED_BASES)
+            continue
         ident = (str(fe), str(te), basis)
         if ident in seen_event_pairs:
             continue  # the same event link repeated across incident graphs counts once
@@ -248,6 +264,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         "n_predicted": n_pred,
         "unmapped": unmapped,
         "intra_step": intra,
+        "declared_excluded": declared,
         "matched": len(matched),
         "precision": _rate(len(matched), n_pred),
         "recall": _rate(len(matched), len(gradable)),
@@ -293,6 +310,7 @@ def combine(results: list) -> dict:
         "n_predicted": sum(r["n_predicted"] for r in results),
         "unmapped": sum(r["unmapped"] for r in results),
         "intra_step": sum(r["intra_step"] for r in results),
+        "declared_excluded": sum(r.get("declared_excluded", 0) for r in results),
         "matched": sum(r["matched"] for r in results),
         "precision": tot("precision"),
         "recall": tot("recall"),

@@ -63,6 +63,8 @@ echo
 echo "== WP-0.1-A: lane-coverage meta-guard (services/parsers/rules/live-tests/HTTP-surface/pin-consistency) =="; LAST_HEADER="== WP-0.1-A: lane-coverage meta-guard (services/parsers/rules/live-tests/HTTP-surface/pin-consistency) =="
 $PY tools/check_lane_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_lane_coverage.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
@@ -195,6 +197,9 @@ $PY services/ws3-indexer/test_opensearch_retry.py || { fail=1; FAILED="${FAILED}
 echo
 echo "== ws3 (S3): OpenSearch basic auth when OPENSEARCH_USERNAME is set, none when unset =="; LAST_HEADER="== ws3 (S3): OpenSearch basic auth =="
 $PY services/ws3-indexer/test_opensearch_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3 (S3b d): OpenSearch HTTPS verified against OPENSEARCH_CA_FILE =="; LAST_HEADER="== ws3 (S3b d): OpenSearch TLS =="
+$PY services/ws3-indexer/test_opensearch_tls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="; LAST_HEADER="== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="
 $PY services/ws3-indexer/test_bulk_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -605,6 +610,8 @@ echo
 echo "== S3 hardened profile: open-surface check (demo 12 OPEN, hardened 0, missing secrets refuse to render) =="; LAST_HEADER="== S3 hardened profile =="
 $PY tools/test_check_open_surfaces.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S3b e: make rotate-hardened (services first, rollback, no value on a command line) =="; LAST_HEADER="== S3b e: rotate_hardened =="
+$PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
 $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
@@ -615,6 +622,9 @@ $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEA
 echo
 echo "== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="; LAST_HEADER="== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="
 $PY tools/test_build_keyed_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="; LAST_HEADER="== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="
+$PY tools/test_agent_session_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="; LAST_HEADER="== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="
 $PY tools/test_agent_log_shipper.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

@@ -91,6 +91,33 @@ class WriteSpy:
         he._write_all = self.real  # type: ignore[assignment]
 
 
+def test_no_value_looks_like_an_option() -> None:
+    """A value starting with '-' stops OpenSearch Dashboards ("must have a value"): the image's entrypoint passes
+    OPENSEARCH_PASSWORD as --opensearch.password=<value> and its CLI splits that in two. The old generator did
+    this for about 1 value in 64; 2000 rendered files hold 20000 values, so it could not pass this loop."""
+    rounds, firsts, seen = 2000, set(), set()
+    for _ in range(rounds):
+        values = dict(line.split("=", 1) for line in he.render().splitlines() if line and not line.startswith("#"))
+        check(set(values) == set(he.SECRETS), f"render writes every SECRETS key once, got {sorted(values)}")
+        for name, value in values.items():
+            length, classes, _c = he.SECRETS[name]
+            if value[:1] not in he.FIRST:
+                check(False, f"{name} starts with {value[:1]!r}: the first character must be a letter or digit")
+                return
+            check(len(value) == length, f"{name}: length {len(value)}, want {length}")
+            check(set(value) <= set(he.ALPHABET), f"{name}: a character outside the alphabet")
+            if classes:
+                check(any(c.isupper() for c in value) and any(c.islower() for c in value)
+                      and any(c.isdigit() for c in value) and any(c in "-_" for c in value),
+                      f"{name}: missing a character class")
+            firsts.add(value[0])
+            seen.update(value)
+    check(set(he.FIRST) == set(he.ALPHABET) - {"-", "_"}, "FIRST is the alphabet without '-' and '_'")
+    check(seen == set(he.ALPHABET), "'-' and '_' still appear after the first character (alphabet unchanged)")
+    check(any(c.isdigit() for c in firsts) and any(c.isupper() for c in firsts) and any(c.islower() for c in firsts),
+          "the first character still ranges over letters of both cases and digits")
+
+
 def test_sddl_problem() -> None:
     ok = [OWNER_ONLY, f"O:{SID}D:PAI(A;;FA;;;{SID})", f"O:{SID}D:P(A;;0x1f01ff;;;{SID})",
           f"O:{SID}G:S-1-5-21-1D:P(A;;FA;;;{SID})"]
@@ -268,13 +295,14 @@ def test_real_windows() -> None:
 
 
 if __name__ == "__main__":
-    for fn in (test_sddl_problem, test_written_through_the_checked_handle, test_refused_access_list_keeps_nothing,
-               test_swapped_file_is_caught, test_discard_spares_a_swapped_file, test_failures_keep_nothing,
-               test_real_windows):
+    for fn in (test_no_value_looks_like_an_option, test_sddl_problem, test_written_through_the_checked_handle,
+               test_refused_access_list_keeps_nothing, test_swapped_file_is_caught, test_discard_spares_a_swapped_file,
+               test_failures_keep_nothing, test_real_windows):
         fn()
     if FAILS:
         print("[FAIL] hardened_env:", *FAILS, sep="\n  - ")
         sys.exit(1)
-    print("[OK] hardened_env: owner-only from creation and checked on the handle before any secret is written; "
-          "written through that handle; a swapped file is caught; existing files refused; every failure keeps "
+    print("[OK] hardened_env: no generated value starts with '-' (2000 files, every key); owner-only from creation "
+          "and checked on the handle before any secret is written; written through that handle; a swapped file is "
+          "caught; existing files refused; every failure keeps "
           f"nothing (exit 1); real Win32 path {'checked' if os.name == 'nt' else 'skipped (not Windows)'}")
