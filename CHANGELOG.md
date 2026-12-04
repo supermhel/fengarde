@@ -7,6 +7,201 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
+_Headline: a hardened profile that CI boots and checks live on every PR; sender identity by credential,
+with per-sender tokens and a signed sender id (ws1 -> WS-2); the evidence-sealing library and sealer
+core (library and core only, not wired into the pipeline); retention for every WS-3 index; and outsider
+tooling to check the project without trusting it. Every entry below says how it is proven and what it
+does not cover._
+
+- **Proven live in CI:** the hardened profile, per-sender tokens and the signed sender id on the accept
+  path. CI job `hardened-boot` issues two senders, indexes an event with `siem.sender.auth.id` (for
+  example run 47371641427 on #283's head) and finds shared-token events unstamped. The refusal of
+  forged or moved sender ids is proven zero-infra only (`test_sender_stamp.py`,
+  `test_sender_trust_s2.py`).
+- **Not wired:** ADR-013 sealing (`services/shared/sealing.py`, `services/ws10-sealer/`) has no bus
+  topic, no `main.py`, no Dockerfile and no compose entry. Claim row `evidence-tamper-evident` stays
+  NOT TESTED.
+- **Synthetic:** the causal-key numbers (twin, seed 7) are synthetic, not a field measurement.
+
+### Upgrade notes
+
+- **Breaks (hardened profile, existing `infra/hardened.env`):** the profile now requires
+  `FENGARDE_SENDER_AUTH_KEY` (passed to ws1 and ws2-normalization only, required even with no senders)
+  and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (S3b a). A file written before these changes refuses to
+  render, and `tools/hardened_env.py` never overwrites it. Append the missing lines, for example
+  `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env` (the same form works
+  for the cookie key). `FENGARDE_INGEST_SENDER_TOKENS` is optional: empty means shared-token ingest
+  only. Add senders with `python tools/hardened_env.py --add-sender <id>`. `make check-surfaces` names
+  anything still missing.
+- **Breaks (per-sender tokens outside the hardened profile):** an install that sets
+  `FENGARDE_INGEST_SENDER_TOKENS_FILE` must also set `FENGARDE_SENDER_AUTH_KEY` (at least 32
+  characters, 8 of them distinct, the same value in ws1 and ws2-normalization). Without it ws1 exits
+  with status 2. If the key is missing or different in WS-2, keys stay `asserted`. Installs without
+  per-sender tokens need nothing.
+- **Breaks (hardened volumes from before the volume guard):** the guard refuses data volumes it did not
+  mark. For volumes from a hardened run made before S3b, start once with
+  `FENGARDE_ADOPT_VOLUMES=hardened` (command line only). Demo-marked volumes are never adopted.
+- **Changed (secrets starting with `-`):** generated secrets now start with a letter or digit. An
+  existing env file whose Dashboards password starts with `-` keeps Dashboards from starting, and
+  `check_open_surfaces --strict` reports it as OPEN `dashboards-password-option`. Fix it on a running
+  stack with
+  `python tools/rotate_hardened.py --env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD`.
+  On a stack that never started, write a fresh file with `tools/hardened_env.py --write`.
+- **Changed (keys and ids):**
+  - a host-less flow from a token-authenticated sender is now keyed by sender, so an incident that spans
+    the upgrade does not key-link on such a flow;
+  - under a per-sender token with an idempotency key the `ingest_id` changes, so drain or finish
+    in-flight retries before upgrading, or the accepted part of a batch resent afterwards is indexed
+    twice;
+  - `FENGARDE_WS1_DIRECT` is retired: it is ignored and a warning is logged.
+- **Migrates (manual, optional, S7b index layout):** new `entities` and `incident-graphs` ids go into
+  day buckets (`entities-<YYYY.MM.DD>`) under a 365-day ISM policy. The existing flat `entities[-<tenant>]`
+  and `incident-graphs[-<tenant>]` indices are still read and updated, but no policy matches them, so
+  they never expire. `docs/sizing.md` ("Migrating the older flat indices") gives three options: leave
+  them, reindex them into today's bucket, or delete them. Take a snapshot first; the reindex and delete
+  steps have not been rehearsed on a live cluster.
+- **New dependency (contributors):** `services/ws10-sealer` needs `cryptography==51.0.0` (with
+  `cffi==2.1.1` and `pycparser==3.12`, hash-pinned in `services/ws10-sealer/requirements.txt`). The gate
+  runs its tests, so install that file before `make test`. No running service uses it: ws10 has no
+  Dockerfile and is not in compose.
+- **Steps:**
+  1. Back up (`tools/backup.py`, `docs/upgrade.md`).
+  2. Finish in-flight HTTP ingest retries.
+  3. Stop the stack with `docker compose ... down`. Never use `-v` or `make down`.
+  4. `git checkout v0.13.0`.
+  5. Hardened profile only: update `infra/hardened.env` as above and run `make check-surfaces`.
+  6. Start with `make up-hardened`, or `docker compose ... up -d --build`.
+  7. Hardened profile only: check with
+     `python tools/hardened_live_check.py --env-file infra/hardened.env`.
+- **Rollback:** stop with `down` (no `-v`), check out v0.12.0 and start. v0.12.0's compose files ignore
+  the extra env lines. v0.12.0 looks entities and graphs up by wildcard (`entities*`,
+  `incident-graphs*`), so it still finds day-bucketed records, but it writes updates to the flat index.
+  An id updated after a rollback can therefore end up in two indices. This was not tested; restore
+  from the backup for a clean rollback.
+
+### Added
+
+- Hardened profile: per-sender HTTP ingest tokens (roadmap S3b item h). `tools/hardened_env.py --add-sender <id>`
+  issues a token into `infra/hardened.env` and prints the id only; `--revoke-sender <id>` removes it. Both rewrite
+  the env file owner-only. A one-shot `ingest-sender-tokens` service is the only container that receives the
+  tokens; it has no network, checks every pair first (the tool's id and token rules, a subset of ws1's; no id or
+  token twice) and on a bad list exits 1 without touching the file; compose then does not start ws1, so
+  `check_open_surfaces --strict` (run by `make up-hardened` before compose) applies the same rules and reports a bad
+  list as OPEN `sender-tokens`. It writes ws1's tokens file (uid 10001, mode 0400) into a named volume that ws1 mounts read-only, and `make up-hardened`
+  re-renders it and restarts ws1 when the list changed. `tools/test_sender_tokens_hardened.py` (gate and the
+  Windows env-file job) checks that no other container gets a token, also through `docker compose config`, the add
+  and revoke rules, that tool, renderer, strict check and ws1 agree on the rules, and runs the renderer with `sh` on
+  good and bad lists. Live run by hand on 2026-12-04
+  (`docs/hardened-profile.md`): sender token 200 with `siem.sender.auth.id` indexed, revoked token 401, shared
+  token unaffected. CI job `hardened-boot` now issues two senders and `tools/hardened_live_check.py` checks them on
+  the running stack: tokens file `10001:999` `0400` with one line per sender, no token list in ws1's environment,
+  only the renderer holds a token (`docker inspect`), the sender's token 200 with `siem.sender.auth.id` indexed,
+  shared-token events without one (`tools/test_hardened_live_check.py` proves each of these checks can fail). Not
+  covered yet: revoking on a running stack in CI, and rotation by `make rotate-hardened`.
+
+### Changed
+
+- **Changelog entries are now fragments.** A PR adds `changelog.d/<pr-or-branch>.<type>.md` and no longer edits
+  `CHANGELOG.md`, so merges stop putting every other open PR into conflict. `tools/changelog.py --check` runs in the
+  gate, `--build <version>` folds the fragments into `CHANGELOG.md` at release time, and the CI job
+  `changelog-guard` (part of the required `contract-tests` check) fails a PR that edits `CHANGELOG.md` unless it is
+  a release PR. PRs numbered up to #272 are only warned; PRs opened after #257 merges use `changelog.d/`. See
+  `changelog.d/README.md`.
+- README hero and intro follow positioning decision (d) (roadmap P2): FENGARDE's own category
+  leads ("Security evidence pipeline for IT, OT and AI agents"), and "SIEM" is the comparison
+  anchor ("An open-source SIEM alternative that keeps going after the alert"). A new intro
+  paragraph says what it shares with a SIEM and where it falls short today: throughput measured
+  at laptop scale only, and the repo's own 58 rules. Each limit names its next step, and the
+  Performance section gets a "Next" line; the hero nav links "Try it". Two new
+  register rows in `docs/claims.yml`: `hero-siem-anchor` (PASS, manual: the SIEM job, not scale or
+  breadth; the pipeline core runs in the gate, OpenSearch and the console in the L1 live run) and `intro-limits`. The `siem.*` contract fields and `siem-*` container
+  names are not renamed. `SSOT.md` describes the repo the same way. Two docstrings that still
+  said "46 rules" in the present tense now say "every rule" or "most rules"; dated measurements
+  on the 46-rule build keep their number. Proven by `claims.py --check`, `check_counts.py`,
+  `test_claims.py`, `build_site.py --check` and `run_all_tests.sh`.
+- README "What is real" covers the features merged since 2026-12-02, each backed by a register row
+  (now 74): sender identity by credential (S2, row `sender-identity-by-credential`), the signed
+  sender id (#283, `sender-auth-signed`), per-sender ingest tokens in the hardened profile (#279,
+  `hardened-sender-tokens`, checked by CI job `hardened-boot`), day-bucketed entities and incident
+  graphs with 365-day ISM policies (S7b #260, `ops-s7b-buckets`; the delete itself not yet
+  exercised), the ADR-013 sealing library and sealer core (#259/#264, `sealing-core`, claimed as
+  core only: nothing in the pipeline calls it yet, and `evidence-tamper-evident` stays NOT
+  TESTED), agent
+  session links (S12, `cap-agent-session`), the hardened profile (S3/S3b, `hardened-profile-config`,
+  booted by the required CI job `hardened-boot`), ISM retention for every WS-3 index (S7,
+  `ops-ism-retention`) and the release signature and provenance check (`release-verify`, green
+  against v0.12.0). The Performance section adds the CI runner envelope (S4, `perf-ci-envelope`),
+  labelled as runner numbers, not server hardware. Review fixes on #286: `hero-siem-anchor` is
+  `manual`, because OpenSearch and the console are proven by the L1 live run and not the gate; the
+  limits paragraph and Performance name their next steps; the hero nav links "Try it"; NIS2 is
+  spelled out at first use.
+- ADR-012 S2: ws1 now signs `meta.sender_auth` (`meta.sender_auth_sig`, HMAC-SHA256 under the new
+  `FENGARDE_SENDER_AUTH_KEY`, `services/shared/sender_auth.py`) and WS-2 copies the sender id only with a
+  valid signature. Before, WS-2 accepted any `meta.sender_auth` it read from `raw.events`, whoever wrote it.
+  The signature covers the sender and the record it was stamped on (ingest_id, tenant_id, received_at,
+  source_type, raw record), not the other meta fields (shipper_ip, source, shipper, trace_id and the like).
+  WS-2 checks it on the payload as received, before a shipper adapter rewrites the record; a missing,
+  malformed or wrong one is dropped and counted (`sender_auth_rejected` on WS-2's `/metrics`). A record ws1
+  cannot sign is skipped like a malformed one, and the rest of the batch is accepted. Design note: ADR-012
+  "Integrity on the bus" (signing chosen over Redis ACLs alone).
+- Hardened profile: `tools/hardened_env.py` generates `FENGARDE_SENDER_AUTH_KEY` (48 characters, letter
+  or digit first) and `infra/docker-compose.hardened.yml` requires it (`:?`) for ws1 and
+  ws2-normalization only. `make rotate-hardened` rotates it only on request
+  (`ROTATE_ARGS="--only FENGARDE_SENDER_AUTH_KEY"`): events signed with the old key and still queued then
+  read `asserted`.
+- **Upgrade notes:** an install that uses `FENGARDE_INGEST_SENDER_TOKENS_FILE` must set
+  `FENGARDE_SENDER_AUTH_KEY` (at least 32 characters, 8 of them distinct, the same value in ws1 and ws2-normalization; the base
+  compose file passes it to both). Without it ws1 exits with status 2 at start; with the key missing or
+  different in WS-2, evidence keys stay `asserted`. Installs without per-sender tokens need nothing.
+  **Hardened profile:** it now requires `FENGARDE_SENDER_AUTH_KEY` (also with an empty sender list), so an
+  existing `infra/hardened.env` refuses to render until you add the line (`hardened_env.py` never
+  overwrites), for example `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env`.
+- `tools/check_open_surfaces.py`: new row `sender-auth-integrity` says which of these refusals a
+  configuration triggers (never prints the key); per-sender tokens without the key in ws1, or without
+  the same key in ws2-normalization, are OPEN, so `make up-hardened` stops first.
+- Tests: `services/ws2-normalization/test_sender_stamp.py` (14 forged variants dropped and counted, a
+  genuine value copied, also in each shipper shape an adapter rewrites, no key or a short key copies nothing), `services/ws1-collectors/test_http_json_sender_tokens.py`
+  (section 10: the signature verifies for that record only and survives the spool's JSON round trip; a
+  lone-surrogate record or a signing failure skips one record, never the batch; no key
+  refuses per-sender tokens, and the real daemon exits with status 2), `tools/test_sender_trust_s2.py` (f):
+  real ws1 -> WS-2 -> ws4, bus-written and moved values give `asserted` keys, with a WS-2 mutant that skips
+  the check, `tools/test_check_open_surfaces.py` (the row's cases, the hardened profile with per-sender
+  tokens reads CLOSED, the key reaches ws1 and ws2 only), `tools/test_rotate_hardened.py` (rotated
+  only with `--only`). Not measured on a live stack.
+- WS-3: `entities` and `incident-graphs` are now day-bucketed by first-seen time and have 365-day ISM policies
+  (S7b); until now they were flat and grew without bound. One id stays one document: an existing record is updated
+  where it lives, and is moved to today's bucket when its own bucket nears retention; a new id whose first-seen time
+  is already that old (a backfill) starts in today's bucket. When the placement lookup fails for a message, every
+  later message for the same id in that batch is left unacked too, so the redelivered older version cannot overwrite
+  a newer one. Existing flat indices are not moved and get no policy; see the migration note in `docs/sizing.md`.
+  Proven zero-infra
+  (`test_canonical_bucketing.py`, `test_ism_coverage.py`) and in the live OpenSearch CI lane (patterns, lookup across
+  buckets); the delete itself and the migration steps were not exercised.
+
+### Fixed
+
+- CI tool locks (`.github/ci-requirements/`): restored the environment markers Dependabot relocks had dropped
+  (`librt` in `quality.txt`; the `typing-extensions` pin for Python below 3.13 in `cyclonedx.txt`). New offline
+  gate check `tools/check_lock_markers.py` fails a lock whose markers differ from the recorded uv output.
+- **Hardened secrets never start with `-`.** `tools/hardened_env.py` drew every character from letters, digits,
+  `-` and `_`, so about one value in 64 started with `-`. OpenSearch Dashboards' image entrypoint passes
+  `OPENSEARCH_PASSWORD` as `--opensearch.password=<value>`, its CLI splits that into two arguments and refuses a value
+  starting with `-` (`Extra serve options "--opensearch.password" must have a value`, exit 64), so Dashboards did not
+  start; CI job `hardened-boot` failed this way on #266. Reproduced with the 2.13.0 image and a forced leading-dash
+  password; the same value without the dash parses. The first character is now a letter or digit; length, alphabet
+  and the four character classes are unchanged, and `tools/rotate_hardened.py` uses the same generator.
+  `tools/test_hardened_env.py` renders 2000 env files and checks every value (the old generator fails it).
+- **Older env files are caught before compose.** `check_open_surfaces --strict` (run by `make up-hardened`) reports
+  a Dashboards password starting with `-` as OPEN `dashboards-password-option`, naming the fix: on a running stack
+  `python tools/rotate_hardened.py --env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD`, on a stack
+  that never started a fresh `tools/hardened_env.py --write`. Tested as mutation 36 in
+  `tools/test_check_open_surfaces.py`, and the rotation of such a value in `tools/test_rotate_hardened.py` (fake
+  stack). Only this secret is checked: it is the one known to break. Redis also gets its password on a command line
+  (`--requirepass "$REDIS_PASSWORD"`), and `redis:7-alpine` takes a value starting with `-` there (tried by hand:
+  an authenticated PING answers); the others reach their services through the environment or files.
+
 ### Added (2026-12-03, roadmap S1 / ADR-013 WP-2a: ws10-sealer core, no bus wiring, not deployed)
 
 - `services/ws10-sealer/` (`log_store.py`, `sealer.py`, `INTERFACE.md`): the core of the sealer service that ADR-013 decision 1 makes the only holder of the signing key.
@@ -3753,7 +3948,8 @@ Full Docker stack (Docker Desktop 4.80.0 / engine 29.6.1): a real UDP syslog pac
 
 - **Apache-2.0 license** — permissive license; use in commercial products, fork freely.
 
-[Unreleased]: https://github.com/supermhel/fengarde/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/supermhel/fengarde/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/supermhel/fengarde/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/supermhel/fengarde/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/supermhel/fengarde/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/supermhel/fengarde/compare/v0.11.1...v0.11.2
