@@ -5,10 +5,11 @@
 <p align="center"><a href="https://www.bestpractices.dev/projects/14443"><img src="https://www.bestpractices.dev/projects/14443/badge" alt="OpenSSF Best Practices"></a></p>
 
 <p align="center"><b>Security evidence pipeline for IT, OT and AI agents.</b><br>
-An open-source SIEM alternative that keeps going after the alert: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</p>
+An open-source SIEM alternative that keeps going after the alert: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification (NIS2: the EU directive on network and information security).</p>
 
 <p align="center">
 <a href="https://supermhel.github.io/fengarde/"><b>Project page and live demo</b></a> ·
+<a href="#try-it">Try it</a> ·
 <a href="#quickstart">Quickstart</a> ·
 <a href="#the-console">Console</a> ·
 <a href="#architecture">Architecture</a> ·
@@ -48,9 +49,12 @@ Where it stands against a SIEM: it does the same job (collect, normalize,
 correlate, alert, index, show it in a console) and then carries on to the
 incident, its evidence and the notification draft. Throughput is measured at
 laptop scale, not yet on server hardware, and the detection content is the
-58 rules this repo ships, not a vendor library of hundreds. The next steps for
-both are in [Performance](#performance) and [SSOT.md](SSOT.md): an idle-host and
-server re-measure, and new rules that each come with a producer fixture.
+58 rules this repo ships, not a vendor library of hundreds. Next for
+throughput: a re-measure on an idle host with the current rules, then a run on
+server hardware (see the "Next" line under [Performance](#performance) and row
+`perf-live` in [CLAIMS.md](CLAIMS.md)). Next for rules: more of them, each with a
+sample log that makes it fire; CI already checks that every MITRE-tagged rule
+fires on its own sample (`eval/attack/fire_check.py`).
 
 ## Why FENGARDE
 
@@ -314,6 +318,8 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Anti-dormancy and rule-boundary guardrails | ✅ Works | CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced (`python eval/attack/fire_check.py`, re-run 2026-11-26: 21 stateful and 26 stateless rules held; all 55 MITRE-tagged rules fire on their own producer fixture; 8 tagged rules and 2 of the 3 untagged rules are not negatively verified, and the script says so): engine-versus-declaration agreement, not a claim that thresholds are well chosen |
 | **Cross-alert correlation** (WS-8) | ✅ Works | Promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic `incident_id`; bounded memory |
 | **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 161 of 297 attack alerts, ~54%, carry a causal key, 143, ~48%, one ws8 can link, 17 of them an agent key the agent declares, which never makes a link causal); all other edges are entity- or time-linked |
+| **Sender identity by credential** (ADR-012 S2) | ✅ Works in code, opt-in (ADR amendment proposed) | A causal key reads `observed` only when ws1 verified a per-sender HTTP ingest token (`FENGARDE_INGEST_SENDER_TOKENS_FILE`); a peer address (Docker gateway, NAT, spoofed UDP source) or the shared ingest token never does. Under a token the flow scope, the idempotent `ingest_id` and the rate bucket are per sender. Gate-tested on the real listeners with mutants; not measured on a live stack. Next: per-sender tokens wired into the hardened profile and a sender id only ws1 can set (both in open pull requests), then client certificates |
+| **Agent session links** (ADR-012 S12) | ✅ Works (key-linked, never causal) | An MCP agent's session becomes an `agent` key (`scope_trust: declared`) on its alerts, and two alerts of one session link in the incident graph as key-linked, never causal, even under the strongest sender binding the code knows. The key includes the agent runtime and the sender, so the same session id from another runtime or host does not link. Tested end to end in the gate (`tools/test_agent_session_keys.py`) |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
 | HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
@@ -342,6 +348,8 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Outbound webhooks | ✅ Works, opt-in | HMAC-SHA256 signed; see [`docs/webhooks.md`](docs/webhooks.md) |
 | Parser and rule plugins | ✅ Works | Entry-point packages, no fork needed; see [`docs/plugin-development.md`](docs/plugin-development.md) |
 | Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) | Proven live 2026-12-02 ([`docs/live-verification-2026-12-02.md`](docs/live-verification-2026-12-02.md) §4, `prom.mjs` 3/3 twice): the Operations panel lists the seven scrape targets, all up, with last-scrape age and per-target bus events/s. No CPU or memory: the services export no `process_*` metrics, so those columns stay hidden |
+| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR | No open surface in the configuration check (`tools/check_open_surfaces.py`). CI job `hardened-boot`, a required check, boots it on fresh volumes and checks it from outside (`tools/hardened_live_check.py`): OpenSearch security, console login over a Caddy TLS edge, HTTP ingest token. The profile also runs OpenSearch on FENGARDE's own TLS CA, makes admins enrol TOTP (wrong codes count toward the login lockout), signs Dashboards cookies with their own key, refuses volumes that hold demo data, and has `make rotate-hardened` for secret rotation (tested against a fake stack, live runs by hand). Secrets come from `tools/hardened_env.py`: an owner-only file on Linux and Windows, no value starting with `-`. Not in CI: Dashboards login, the Grafana guard, Docker Desktop on Windows (recorded hand runs in [docs/hardened-profile.md](docs/hardened-profile.md)) |
+| Index retention (ISM) | ✅ Works (a decision for every index) | Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs, or listed as an exemption with its reason; a stale exemption fails the test (`tools/test_ism_coverage.py`, gate). `incident-graphs*` and `entities*` are exempt and have no age-based delete (one live document per id) until their routing is bucketed by first-seen (roadmap S7b) |
 
 **Validation**
 
@@ -350,6 +358,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | AI-to-OT digital twin (`eval/twin/`) | ✅ Works | Offline harness (PLC simulator, attack scenario, oracle, negative controls); every number harness-measured, honest `null` where nothing exists to measure |
 | Adversarial mutation validation (`eval/adversarial/`) | ✅ Works | Blocking mutation matrix (8 axes), curated corpus, and an advisory nightly LLM-composed adversary that never blocks CI |
 | `eval/trend.jsonl` viewer | ✅ Works | Static render of the nightly detection-quality and twin scorecard history |
+| **Release signature and provenance check** | ✅ Works (v0.12.0) | `.github/workflows/verify-release.yml` verifies a published release as a consumer would: cosign signatures on the source tarball and every service image, and the SLSA provenance, each pinned to this repository and the exact tag. It is set to run after every tagged release and runs on pull requests that edit it, against the latest release (green against v0.12.0). The commands are in [SECURITY.md](SECURITY.md); checking an exported evidence package offline is the `fengarde-verify` row in [Try it](#try-it) |
 
 **Not done**
 
@@ -449,6 +458,13 @@ WS-4 is `docker compose up -d --scale ws4-detection=3` (the window counter is
 global in Redis for exactly this); it trades strict per-source event order for
 throughput.
 
+**CI runner envelope (not server hardware).** The same live harness on a GitHub-hosted
+4-vCPU runner (`.github/workflows/capacity-envelope.yml`, started by hand; two runs on
+2026-12-03, [`benchmark/loadtest.md`](benchmark/loadtest.md) section 8): one run held its
+whole 100-800 events/s ramp, the other held through 1,200 events/s and fell behind at
+1,600 (WS-4 x3 first). A 12-minute soak at 500 events/s held on both, with the WS-8
+backlog flat. A shared virtual machine, so these are runner numbers, not a server envelope.
+
 **This is a laptop-scale result, not SIEM-scale.** One laptop shared with other
 Docker projects, one replica per service, 512 MB OpenSearch heap. The live stack
 holds on the order of 100 events/s with three WS-4 replicas (tested for 12
@@ -456,6 +472,10 @@ minutes), not thousands. Nothing above 400 events/s offered, no multi-node
 OpenSearch, ran under other Docker projects' load, and nothing longer than 12
 minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
 5,000-event drain, pre-bulk) remains a manual one-shot.
+
+**Next:** re-measure the live stack on an idle host with the current rule set,
+with this table and the prose above in agreement (the exit of register row
+`perf-live` in [CLAIMS.md](CLAIMS.md)), then record a run on server hardware.
 
 ---
 

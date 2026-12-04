@@ -11,7 +11,7 @@ earlier scenario):
   stage-ws2   normalize_one() per event, closed loop (as fast as it goes).
               Latency = per-event service time.
   stage-ws4   Detector.process()+_emit() per pre-normalized event, closed
-              loop, full 46-rule set. Latency = per-event service time.
+              loop, every rule in contracts/rules. Latency = per-event service time.
   e2e         paced open loop at --rates: events "arrive" on a fixed
               schedule, one thread does ws2 -> ws4 -> ws3 (MemoryStore) per
               event. Latency = completion time minus scheduled arrival, so

@@ -3,7 +3,7 @@ window.FG = {
  "counts": {
   "ahead": 0,
   "ai_rules": 5,
-  "claims": 66,
+  "claims": 70,
   "experimental": 5,
   "fail": 3,
   "insufficient": 6,
@@ -11,7 +11,7 @@ window.FG = {
   "not_tested": 5,
   "ot_rules": 8,
   "parsers": 21,
-  "pass": 52,
+  "pass": 56,
   "rules": 58,
   "stable": 53,
   "views": 11
