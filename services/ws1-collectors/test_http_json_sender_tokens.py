@@ -441,27 +441,27 @@ def main() -> int:
                 status, answer = r.status, json.loads(r.read() or b"{}")
             finally:
                 conn.close()
-            got = [m.payload for m in bus.drain("raw.events")]
+            drained = [m.payload for m in bus.drain("raw.events")]
         finally:
             c.stop()
             mod._sender_auth.sign = real_sign
         check(status == 200 and (answer.get("accepted"), answer.get("skipped")) == want,
-              f"integrity: {label}: the batch answers 200 with accepted/skipped {want}, got {status} {answer}")
-        check(len(got) == want[0] and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a")
-                                          for x in got),
-              f"integrity: {label}: every accepted record is on the bus with a valid signature, got {len(got)}")
+              f"integrity: {label}: the batch answers 200 with accepted/skipped {want}, drained {status} {answer}")
+        check(len(drained) == want[0] and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a")
+                                          for x in drained),
+              f"integrity: {label}: every accepted record is on the bus with a valid signature, drained {len(drained)}")
     # re-review R1: a record nested too deep to encode is skipped on its own (RecursionError), the batch goes on
     deep: dict = {"EventID": 9}
     for _ in range(100_000):
         deep = {"a": deep}
     bus = Bus()
     c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
-    out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+    deep_out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
                          idempotency_key=None, peer_ip="172.21.0.1", sender_id="host-a")
-    got = [m.payload for m in bus.drain("raw.events")]
-    check((out["accepted"], out["skipped"]) == (2, 1) and len(got) == 2
-          and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a") for x in got),
-          f"integrity: a too-deep record is skipped and the other two are accepted and signed, got {out}")
+    deep_got = [m.payload for m in bus.drain("raw.events")]
+    check((deep_out["accepted"], deep_out["skipped"]) == (2, 1) and len(deep_got) == 2
+          and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a") for x in deep_got),
+          f"integrity: a too-deep record is skipped and the other two are accepted and signed, got {deep_out}")
     os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
     try:
         msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},
