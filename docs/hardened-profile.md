@@ -27,6 +27,12 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
 ```
 
+Generated values start with a letter or digit. An env file written before that rule may hold a
+Dashboards password starting with `-`, which Dashboards' command line takes for an option, so it
+does not start. The strict check reports it as OPEN `dashboards-password-option`. On a running
+stack, replace it with `python tools/rotate_hardened.py --env-file infra/hardened.env --only
+OPENSEARCH_DASHBOARDS_PASSWORD`. If the stack never started, write a fresh file.
+
 Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
 [tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
@@ -64,6 +70,57 @@ refuses short or default values.
 You need Docker Compose 2.24 or newer: the override uses `!reset` and `!override`. The demo feeder
 (`devkit-feeder`, which injects a synthetic brute-force burst) is moved to a profile nobody
 enables, so it never runs in a hardened install.
+
+### Per-sender ingest tokens
+
+The shared `FENGARDE_INGEST_TOKEN` lets a shipper in, but it does not say which shipper. A
+per-sender token does (ADR-012 amendment S2, [ingest-http.md](ingest-http.md#per-sender-tokens-adr-012-amendment-s2)):
+events sent with it carry `siem.sender.auth.id`, which lets causal keys reach scope trust
+`observed`. The live run below shows the sender id on the indexed event; the step from that id to
+`observed` is covered by a cross-service test in `tools/` (`tools/test_sender_trust_s2.py`: ws1, ws2
+and ws4 in one process), not checked live.
+
+```sh
+python tools/hardened_env.py --add-sender fw-01      # issues a token, stored in infra/hardened.env
+make up-hardened                                     # re-renders the tokens file, restarts ws1
+python tools/hardened_env.py --revoke-sender fw-01   # then make up-hardened again
+```
+
+The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
+prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for
+`https://ingest.internal`.
+
+- **The env file stays owner-only.** `--add-sender` and `--revoke-sender` write the whole file anew
+  next to the old one, with the same owner-only creation and checks as `--write`, and then replace
+  it in one rename. A duplicate id is refused, revoking an id that is not there changes nothing,
+  and every other line is kept.
+- **Only one container receives the tokens.** Compose passes `FENGARDE_INGEST_SENDER_TOKENS` to the
+  one-shot `ingest-sender-tokens` service and to no other. It writes ws1's tokens file into the
+  named volume `ingest-sender-tokens`, owned by ws1's user (uid 10001) with mode 0400. ws1 mounts
+  that volume read-only and gets only the file's path. The renderer has no network
+  (`network_mode: none`). Why not a host file (reasoning, not tested): an owner-only file on a Linux
+  host belongs to your user, and ws1 runs as uid 10001, so ws1 could not read it.
+- **A bad list is refused before compose starts.** The rules: id 1-31 characters of
+  `A-Z a-z 0-9 . _ : @ -`, token 32-512 characters of `A-Z a-z 0-9 _ -`, no id or token twice. These
+  are the tool's rules and a subset of ws1's (ws1 takes any printable ASCII token; the env file and
+  the comma-separated list cannot carry all of it). `make up-hardened` runs the strict check first,
+  which applies them (surface `sender-tokens`, OPEN on a bad list) and stops before compose. Messages
+  name the pair's position, never a value.
+- **Without the strict check, a bad list stops ingest.** A plain `docker compose ... up -d` reaches
+  the renderer, which checks the same rules before it writes and exits 1, leaving the previous file
+  untouched. compose then does not start ws1: on a running stack it has already stopped ws1 to
+  restart it (`restart: true`), and on a fresh start ws1 is never started. HTTP and syslog ingest stay
+  down until the list is fixed and `up` runs again. (A reviewer reproduced this with a throwaway compose
+  project; the gate test covers the renderer's refusal, not compose's behaviour.)
+- **Changes take effect on `make up-hardened`.** When the list changed, compose re-runs the
+  renderer and restarts ws1 (`depends_on` with `restart: true`); ws1 does not reload the file
+  itself. A revoked token keeps working until that restart.
+- With no senders, the renderer writes an empty file and ingest accepts the shared token only.
+  `tools/test_sender_tokens_hardened.py` checks the wiring (no token value anywhere in the rendered
+  config outside the renderer, also through `docker compose config`), the add and revoke rules, that
+  the tool, the renderer and ws1 agree on the character rules, and runs the renderer with `sh` on a
+  good list (ws1's own loader reads the result) and on each bad class (skipped where no POSIX `sh`
+  exists).
 
 ### Volumes from another profile
 
@@ -300,16 +357,19 @@ name.
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (PR #245, ADR-012 amendment S2)
-  adds per-sender tokens for "observed" evidence keys, read from
-  `FENGARDE_INGEST_SENDER_TOKENS_FILE` (one `<sender_id> <token>` per line; the shared
-  `FENGARDE_INGEST_TOKEN` stays required). This profile does not generate or mount that file yet,
-  so a hardened install has no per-sender tokens (no key is `observed`) until you add them
-  yourself. The signing key they need, `FENGARDE_SENDER_AUTH_KEY`, is already generated by
-  `tools/hardened_env.py` and required by this override for ws1 and ws2-normalization; per-sender
-  tokens without it in ws1, or without the same value in ws2, are an OPEN line in
-  `check_open_surfaces.py` (row `sender-auth-integrity`), so `make up-hardened` refuses first. Follow-up (S3b h): `tools/hardened_env.py`
-  writes a sender-tokens file and this override mounts it.
+- **Per-sender tokens are not rotated by `make rotate-hardened` yet.** Rotating one sender today means
+  `--revoke-sender` and `--add-sender`, and that sender is refused from the restart until its shipper
+  has the new token. Path to yes: a `--rotate-sender <id>` that adds a second token for the same id
+  (ws1 accepts up to 4 per sender), and `make rotate-hardened` drops the old one once the shipper has
+  switched, with the same rollback rules as the other secrets.
+- **The renderer's stopped container keeps the tokens in its environment**, like every secret in
+  this profile ("Anyone with Docker access on the host reads every secret"): `docker inspect
+  siem-ingest-sender-tokens` shows them. ws1 and every other container do not have them.
+- **The sender-auth key comes with the tokens.** `FENGARDE_SENDER_AUTH_KEY` (ADR-012 S2) is generated by
+  `tools/hardened_env.py` and required by this override for ws1 and ws2-normalization only: ws1 signs each
+  per-sender id, ws2 copies it only with a valid signature. Per-sender tokens without it in ws1, or without
+  the same value in ws2, are an OPEN line in `check_open_surfaces.py` (row `sender-auth-integrity`), so
+  `make up-hardened` refuses first.
 - **Upgrading an existing `infra/hardened.env` (2026-12-04).** A file written before this change has
   no `FENGARDE_SENDER_AUTH_KEY`, so the profile refuses to render. `hardened_env.py` never
   overwrites, so add the line yourself, for example
@@ -324,8 +384,9 @@ name.
 
 ## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs on 2026-12-02 and more on 2026-12-03, each starting on a fresh set of volumes, all by
-hand, before CI job `hardened-boot` existed.
+Two runs on 2026-12-02 and more on 2026-12-03 and 2026-12-04, all by hand, before CI job
+`hardened-boot` existed. The first ones started on a fresh set of volumes; later runs per S3b
+item say which volumes they used.
 
 ### First run
 
@@ -522,6 +583,37 @@ Caddy and nginx to WS-3.
 - The 503 on a user-store error and the `mark_mfa` race are tested in
   `services/ws3-indexer/test_admin_mfa_required.py`, not live (this run used the code before them).
 
+### S3b item h: per-sender ingest tokens (2026-12-04, branch head f67764eb)
+
+An existing compose project whose volumes were already marked `hardened` (adopted with
+`FENGARDE_ADOPT_VOLUMES=hardened`), not fresh volumes. The env file was made by
+`tools/hardened_env.py`; one sender was added with `--add-sender fw-01`.
+
+- **Open-surface check**: `--strict` on that env file: 0 OPEN, exit 0.
+- **Commands**: `docker compose -p <project> -f infra/docker-compose.yml -f infra/docker-compose.tls.yml
+  -f infra/docker-compose.hardened.yml --env-file <env file> up -d --build --wait`, not `make
+  up-hardened` (which runs the strict check and then `up -d` on the same files). The renderer at that
+  head did not yet check the pairs (added after the review of #279; covered by the gate test, not by
+  this run).
+- **Boot**: `up -d --wait` brought every service up; the renderer logged "wrote 1 sender(s)". On a
+  stack that was already running, `up --wait` exited 1 with `container siem-provision exited (0)`
+  while every service was up and healthy: Compose's `--wait` counts the finished one-shot
+  provisioning job as a failure. It is not specific to sender tokens.
+- **Tokens file in ws1**: owned `10001:999`, mode `0400`, one line; ws1 logged "http ingest
+  per-sender tokens loaded" with `senders: 1`. ws1's environment has
+  `FENGARDE_INGEST_SENDER_TOKENS_FILE` and no `FENGARDE_INGEST_SENDER_TOKENS`.
+- **Where the token is**: of every container in the project, only `siem-ingest-sender-tokens`
+  shows the token value in `docker inspect`.
+- **Ingest through Caddy**: the sender token 200, the shared token 200, a wrong token 401. The event
+  sent with the sender token was indexed in `events-*` with `siem.sender.auth.id = fw-01`; the event
+  sent with the shared token was indexed without a sender id.
+- **Revoke**: `--revoke-sender fw-01` and `up -d` again: the renderer re-ran ("wrote 0 sender(s)"),
+  ws1 restarted, the revoked token got 401 and the shared token still 200. `down` (no `-v`) left no
+  container.
+- The first three attempts were stopped by defects in the test script: a leftover empty token, ws
+  container names, and Git Bash rewriting the in-container path of Caddy's root certificate. Each
+  was fixed in the script before the run above; none involved the compose files.
+
 ## Live check
 
 `tools/hardened_live_check.py` checks a running hardened stack from outside: every service healthy
@@ -532,8 +624,14 @@ syslog TCP not reachable from the host, Dashboards and the inventory API 401 ano
 over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wrong password, admin
 login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
 `https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
-indexed in `events-*`. Secrets go to curl on stdin, never on a command line. Exit 0 all passed, 1 a
-check failed, 2 the stack is not up. CI job `hardened-boot` runs it on fresh volumes on every PR;
+indexed in `events-*`. When the env file lists senders (S3b item h): ws1's tokens file owned
+`10001:999`, mode `0400`, one line per sender; no token list in ws1's environment; of the project's
+containers only `ingest-sender-tokens` holds a token (`docker inspect`); the first sender's token
+200 and its event indexed with `siem.sender.auth.id` set to that sender; shared-token events
+without a sender id. Revoking needs a restart and stays a hand-run item. Secrets go to curl on
+stdin, never on a command line. Exit 0 all passed, 1 a check failed, 2 the stack is not up. CI job
+`hardened-boot` issues two senders (`--add-sender ci-fw-01`, `ci-fw-02`, each token masked in the
+log) and runs it on fresh volumes on every PR;
 `tools/test_hardened_live_check.py` (gate) proves each check can fail.
 
 ```sh

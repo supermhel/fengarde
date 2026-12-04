@@ -44,6 +44,27 @@ services:
       - grafana-data:/check/grafana-data:ro
     restart: "no"
 
+  # S3b (h): per-sender HTTP ingest tokens (docs/ingest-http.md, "Per-sender tokens"). The tokens
+  # live in infra/hardened.env (owner-only; tools/hardened_env.py --add-sender) and reach ONLY this
+  # one-shot service, which writes ws1's sender-tokens file into a named volume, owned by ws1's
+  # user with mode 0400. ws1 mounts it read-only and never sees the tokens in its environment.
+  # An empty variable renders an empty file: shared-token ingest only. It checks every pair first
+  # and, on a bad list, exits 1 without touching the file; ws1 then does not start (the strict check
+  # in `make up-hardened` refuses such a list before compose). It holds every token and needs no
+  # network, so it gets none. busybox is pinned by tag like the base file's one-shot jobs.
+  ingest-sender-tokens:
+    image: busybox:1.36
+    container_name: siem-ingest-sender-tokens
+    network_mode: none
+    entrypoint: ["sh", "/hardened-sender-tokens.sh"]
+    environment:
+      FENGARDE_INGEST_SENDER_TOKENS: ${FENGARDE_INGEST_SENDER_TOKENS:-}
+    volumes:
+      - ./hardened-sender-tokens.sh:/hardened-sender-tokens.sh:ro
+      - ingest-sender-tokens:/out
+    depends_on: *after-volume-guard
+    restart: "no"
+
   # The base file's demo marker must not run here: it would mark these volumes as demo volumes.
   demo-profile-mark:
     entrypoint: ["true"]
@@ -151,6 +172,14 @@ services:
       # ws1 seeds bundled mock events and assets on every start unless this is 0 (live re-run
       # 2026-12-02 showed "seeded raw_events 9"): a real install must not get fake events.
       WS1_SEED_MOCK: "0"
+      # S3b (h): rendered by ingest-sender-tokens; ws1 exits if the file is missing or invalid.
+      FENGARDE_INGEST_SENDER_TOKENS_FILE: /run/fengarde/senders/tokens
+    volumes:
+      - ingest-sender-tokens:/run/fengarde/senders:ro
+    depends_on:
+      # restart: true -> when `make up-hardened` re-runs the renderer (the token list changed), ws1
+      # restarts and reads the new file; ws1 does not reload it on its own.
+      ingest-sender-tokens: { condition: service_completed_successfully, restart: true }
 
   ws2-normalization:
     environment:
@@ -245,3 +274,6 @@ volumes:
   # The volume guard's marker (one file: "hardened", or "demo" once the demo started on these
   # volumes). Also declared in the base file, so `make down` deletes it with the data.
   hardened-profile-state:
+  # S3b (h): ws1's rendered sender-tokens file. Also declared in the base file, so `make down`
+  # deletes it.
+  ingest-sender-tokens:

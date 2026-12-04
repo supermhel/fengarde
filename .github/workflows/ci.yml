@@ -654,6 +654,10 @@ jobs:
           python-version: "3.12"
       - name: Owner-only env file, real Win32 path
         run: python tools/test_hardened_env.py
+      - name: Install PyYAML (pinned, hash-checked; the sender-token test imports check_open_surfaces)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
+        run: python tools/test_sender_tokens_hardened.py
 
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
@@ -838,11 +842,20 @@ jobs:
         run: sudo sysctl -w vm.max_map_count=262144
       - name: Generate the run's secrets (owner-only file, never printed)
         run: python tools/hardened_env.py --write infra/hardened.env
+      - name: Issue two per-sender ingest tokens (S3b h; the live check uses them)
+        run: |
+          python tools/hardened_env.py --add-sender ci-fw-01
+          python tools/hardened_env.py --add-sender ci-fw-02
       - name: Mask every generated value in the log (the failure step dumps service logs)
         run: |
           while IFS='=' read -r key value; do
             case "$key" in ''|'#'*) continue ;; esac
             [ -n "$value" ] && echo "::add-mask::$value"
+            # The sender list is "<id>=<token>,...": each token is masked on its own too.
+            if [ "$key" = FENGARDE_INGEST_SENDER_TOKENS ] && [ -n "$value" ]; then
+              IFS=',' read -ra pairs <<< "$value"
+              for pair in "${pairs[@]}"; do echo "::add-mask::${pair#*=}"; done
+            fi
           done < infra/hardened.env
       - name: Open-surface check, strict (as make up-hardened runs it)
         run: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict

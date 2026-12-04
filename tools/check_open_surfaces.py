@@ -39,6 +39,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hardened_env  # noqa: E402  (the per-sender token rules, shared with the renderer)
+
 ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra"
 PROFILES = {
@@ -77,6 +80,7 @@ DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "
 STATE_VOLUME = "hardened-profile-state"
 DEMO_MARK = "demo-profile-mark"
 DEMO_MARK_ENTRYPOINT = ["sh", "-c", "echo demo > /state/fengarde-profile"]
+SENDER_RENDERER = "ingest-sender-tokens"
 # Why each known service may publish a port, and which surface row decides whether it is safe.
 # A published port of a service not listed here is OPEN: nobody recorded a reason for it.
 PORT_REASONS = {
@@ -592,6 +596,18 @@ def evaluate(cfg: dict) -> list[Finding]:
     if dash:
         dash_env = _env(cfg, "dashboards")
         pub = [_where(p) for p in _ports(dash)]
+        # The image's entrypoint passes OPENSEARCH_PASSWORD as --opensearch.password=<value>; the Dashboards CLI
+        # splits that in two and refuses a value starting with '-' ("must have a value"), so Dashboards does not
+        # start. tools/hardened_env.py no longer generates such values; env files written before may hold one.
+        if dash_env.get("OPENSEARCH_PASSWORD", "").startswith("-"):
+            add("OPEN", "dashboards-password-option", "1",
+                "the Dashboards server password (OPENSEARCH_DASHBOARDS_PASSWORD) starts with '-': Dashboards takes it "
+                "for a command-line option and does not start. Running stack: python tools/rotate_hardened.py "
+                "--env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD (OpenSearch must be up). Never "
+                "started: delete infra/hardened.env and run tools/hardened_env.py --write again")
+        elif dash_env.get("OPENSEARCH_PASSWORD"):
+            add("CLOSED", "dashboards-password-option", "1",
+                "the Dashboards server password does not start with '-' (its CLI would take it for an option)")
         if dash_env.get("DISABLE_SECURITY_DASHBOARDS_PLUGIN", "").lower() == "true":
             add("OPEN", "dashboards-security", "1", "OpenSearch Dashboards without login"
                 + (f" on {', '.join(pub)}" if pub else ""))
@@ -763,6 +779,19 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("INFO", "volumes-from-demo", "1",
                 "demo profile: its volumes are the hardened profile's too; every demo start marks them, so the hardened "
                 "profile refuses them afterwards; 'make down' deletes them (-v)")
+
+    # 7c. per-sender ingest tokens (S3b h). The renderer refuses a bad list with exit 1, and compose then never
+    # starts ws1 (it already stopped a running ws1 to restart it): HTTP and syslog ingest are down. Checking the list
+    # here, with the renderer's rules, stops `make up-hardened` before compose touches ws1.
+    if SENDER_RENDERER in svcs:
+        value = _env(cfg, SENDER_RENDERER).get(hardened_env.SENDERS_VAR, "")
+        try:
+            senders = hardened_env.parse_senders(value)
+        except ValueError as exc:  # names a position, never a value
+            add("OPEN", "sender-tokens", "5", f"{exc}: the renderer would refuse the list and ws1 would not start "
+                "(HTTP and syslog ingest down); fix it with tools/hardened_env.py")
+        else:
+            add("CLOSED", "sender-tokens", "5", f"{len(senders)} per-sender ingest token(s), list valid for the renderer")
 
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")

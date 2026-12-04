@@ -493,6 +493,9 @@ volumes:
   # Which profile last started on these volumes (see demo-profile-mark). Declared here so that
   # `make down` (down -v on this file) deletes it together with the data.
   hardened-profile-state:
+  # The hardened profile's rendered per-sender ingest tokens (docker-compose.hardened.yml,
+  # ingest-sender-tokens); unused by the demo, declared here so `make down` deletes it too.
+  ingest-sender-tokens:
   redis-data:
   os-data:
   inventory-data:

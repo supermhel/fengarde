@@ -179,9 +179,8 @@ def replace_values(text: str, new: dict[str, str]) -> str:
 
 
 def new_value(name: str) -> str:
-    if name in hardened_env.SECRETS:
-        return hardened_env.secret_for(name)
-    return hardened_env.make_secret(48, False)
+    length, classes, _c = hardened_env.SECRETS.get(name, (48, False, ""))
+    return hardened_env.make_secret(length, classes)
 
 
 class Rotation:

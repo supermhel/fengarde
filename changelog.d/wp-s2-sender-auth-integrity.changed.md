@@ -16,7 +16,7 @@
   `FENGARDE_SENDER_AUTH_KEY` (at least 32 characters, 8 of them distinct, the same value in ws1 and ws2-normalization; the base
   compose file passes it to both). Without it ws1 exits with status 2 at start; with the key missing or
   different in WS-2, evidence keys stay `asserted`. Installs without per-sender tokens need nothing.
-  **Hardened profile:** it now requires `FENGARDE_SENDER_AUTH_KEY` even without per-sender tokens, so an
+  **Hardened profile:** it now requires `FENGARDE_SENDER_AUTH_KEY` (also with an empty sender list), so an
   existing `infra/hardened.env` refuses to render until you add the line (`hardened_env.py` never
   overwrites), for example `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env`.
 - `tools/check_open_surfaces.py`: new row `sender-auth-integrity` says which of these refusals a
