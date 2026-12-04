@@ -276,7 +276,9 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
-        check(hardened_env.main(["--write", str(path)]) == 0, "first write must succeed")
+        if hardened_env.main(["--write", str(path)]) != 0:
+            check(False, "first write must succeed (owner-only restriction refused?)")
+            return
         first = path.read_text(encoding="utf-8")
         check(hardened_env.main(["--write", str(path)]) == 1, "second write must refuse")
         check(path.read_text(encoding="utf-8") == first, "refused write must leave the file unchanged")
@@ -286,6 +288,8 @@ def test_hardened_env() -> None:
         check(set(hardened_env.SECRETS) <= set(env), "env file must carry every secret")
         f = by_surface(cos.evaluate(cos.render("hardened", {}, observability=True, renderer="yaml", env_file=path)))
         check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
+        # Owner-only on both platforms (the Windows access list, the races and the failure paths):
+        # tools/test_hardened_env.py, which also runs on windows-latest in CI.
 
 
 def test_mutations() -> None:

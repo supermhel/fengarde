@@ -15,7 +15,7 @@ zero-infra tools and their tests are untouched.
 ## Start
 
 ```sh
-python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, mode 600, git-ignored
+python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, owner-only, git-ignored
 make up-hardened                                            # check (strict), then compose up
 ```
 
@@ -211,8 +211,15 @@ in it.
 - **Anyone with Docker access on the host reads every secret.** The profile passes secrets as
   environment variables (`docker inspect`, `docker compose config` print them), and the volumes
   hold the data unencrypted.
-- **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
-  the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
+- **`infra/hardened.env` is owner-only from creation, and only then.** `tools/hardened_env.py`
+  creates the file (never an existing one) already restricted: POSIX mode 600; on Windows, where mode
+  bits are ignored, a protected access list with one entry, the current user's SID with full access,
+  set by `CreateFileW` at creation, so the file never inherits the folder's entries. Owner and access
+  list are checked on the open handle before any secret is written, the secrets go through that same
+  handle, and on Windows no other handle can open, rename or delete the file meanwhile (share mode 0).
+  Afterwards the path must still name that file; any failure deletes it and exits 1. Tested with a
+  fake Win32 API on Linux and the real one on Windows (CI job `env-file-acl-windows`). Not covered:
+  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access).
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.
