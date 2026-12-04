@@ -25,6 +25,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
   red. ADR-012 amendment S2 text updated (Proposed).
 
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
 ### Changed (2026-12-02, project site redesign, roadmap P1)
 
 - The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
