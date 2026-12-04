@@ -26,6 +26,12 @@
       el.getAttribute("data-i18n-attr").split(",").forEach(function (p) { var i = p.indexOf(":"); el.setAttribute(p.slice(0, i), t(p.slice(i + 1))); });
     });
     $$("[data-lang]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-lang") === lang)); });
+    // recordings: show the caption track in the page language (English is the HTML default)
+    $$("video").forEach(function (v) {
+      var tt = v.textTracks, i, has = false;
+      for (i = 0; i < tt.length; i++) if (tt[i].language === lang) has = true;
+      if (has) for (i = 0; i < tt.length; i++) tt[i].mode = tt[i].language === lang ? "showing" : "disabled";
+    });
     renderers.forEach(function (f) { f(); });
     try { localStorage.setItem("fg.site.lang", lang); localStorage.setItem("fg.lang", lang); } catch (e) { /* storage blocked */ }
   }
