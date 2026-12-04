@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Headline: a hardened profile that CI boots and checks live on every PR; sender identity by credential,
 with per-sender tokens and a signed sender id (ws1 -> WS-2); the evidence-sealing library and sealer
-core (library and core only, not wired into the pipeline); retention for every WS-3 index; and outsider
-tooling to check the project without trusting it. Every entry below says how it is proven and what it
-does not cover._
+core (library and core only, not wired into the pipeline); retention for every WS-3 index (policies
+installed; deletion not yet exercised); and outsider tooling to check the project without trusting it.
+Every entry below says how it is proven and what it does not cover._
 
 - **Proven live in CI:** the hardened profile, per-sender tokens and the signed sender id on the accept
   path. CI job `hardened-boot` issues two senders, indexes an event with `siem.sender.auth.id` (for
@@ -24,10 +24,37 @@ does not cover._
   topic, no `main.py`, no Dockerfile and no compose entry. Claim row `evidence-tamper-evident` stays
   NOT TESTED.
 - **Synthetic:** the causal-key numbers (twin, seed 7) are synthetic, not a field measurement.
+- **Measured, did not pass:**
+  - **AI triage (#249):** with llama3.1:8b it got 7 and 9 of 54 in two runs, and called 35 and 38 of
+    the 44 attacks benign. Register rows `why-ai-quality` and `cap-ai-triage` stay FAIL.
+  - **`make demo` (#250):** the first alert came 78 s and 85 s after `compose up`, against the README's
+    30-60 s. Row `try-make-demo` stays FAIL. #255 corrected the third run's stall, which was caused by
+    the timing script, but the row is unchanged.
+
+### Also in this release (no entry at merge time)
+
+- #249: AI triage eval run with llama3.1:8b, recorded as FAIL against the bar.
+- #250: L1 live-stack proof on 2026-12-02 (`cap-chaos` PASS, `try-make-demo` FAIL); #255 corrected the
+  third-run stall (it was the timing script).
+- #252: fresh-clone run. The README's full path took about 18 minutes, not ten; the stack part alone
+  took 8.9 minutes. It also fixed the check and tour bugs it found.
+- #253: README Prometheus panel row moved to Works.
+- #254: LLM eval runs record git HEAD, a dirty flag and argv.
+- #244: ADR-013 (evidence sealing at ingest) accepted.
+- #240: lab demo scenario re-recorded on a live stack.
+- #263: CI capacity envelope on a GitHub runner (S4; runner numbers, not server hardware).
+- #219: README causal claim qualified per ADR-012.
 
 ### Upgrade notes
 
-- **Breaks (hardened profile, existing `infra/hardened.env`):** the profile now requires
+- **From v0.12.0 (no hardened profile at that tag):** `infra/docker-compose.hardened.yml` is new in
+  this release, so for a v0.12.0 install the hardened profile is a fresh setup, not an upgrade. Write
+  the secrets with `python tools/hardened_env.py --write` and start with `make up-hardened` on fresh
+  volumes or under a new compose project. The volume guard refuses the demo-profile volumes a v0.12.0
+  stack left behind. **Do not set `FENGARDE_ADOPT_VOLUMES=hardened` for them:** adopting demo data
+  defeats the guard. The three bullets marked "main between releases", and step 5, apply only to
+  installs that ran the hardened profile from `main` before this tag.
+- **Breaks (main between releases; existing `infra/hardened.env`):** the profile now requires
   `FENGARDE_SENDER_AUTH_KEY` (passed to ws1 and ws2-normalization only, required even with no senders)
   and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (S3b a). A file written before these changes refuses to
   render, and `tools/hardened_env.py` never overwrites it. Append the missing lines, for example
@@ -40,10 +67,10 @@ does not cover._
   characters, 8 of them distinct, the same value in ws1 and ws2-normalization). Without it ws1 exits
   with status 2. If the key is missing or different in WS-2, keys stay `asserted`. Installs without
   per-sender tokens need nothing.
-- **Breaks (hardened volumes from before the volume guard):** the guard refuses data volumes it did not
-  mark. For volumes from a hardened run made before S3b, start once with
+- **Breaks (main between releases; hardened volumes from before the volume guard):** the guard refuses
+  data volumes it did not mark. For volumes from a hardened run made before S3b, start once with
   `FENGARDE_ADOPT_VOLUMES=hardened` (command line only). Demo-marked volumes are never adopted.
-- **Changed (secrets starting with `-`):** generated secrets now start with a letter or digit. An
+- **Changed (main between releases; secrets starting with `-`):** generated secrets now start with a letter or digit. An
   existing env file whose Dashboards password starts with `-` keeps Dashboards from starting, and
   `check_open_surfaces --strict` reports it as OPEN `dashboards-password-option`. Fix it on a running
   stack with
@@ -66,12 +93,15 @@ does not cover._
   `cffi==2.1.1` and `pycparser==3.12`, hash-pinned in `services/ws10-sealer/requirements.txt`). The gate
   runs its tests, so install that file before `make test`. No running service uses it: ws10 has no
   Dockerfile and is not in compose.
+- **New required check (contributors):** `hardened-boot` is now one of the 9 required status checks
+  in branch protection on `main`, so every PR must boot the hardened profile and pass the live check.
 - **Steps:**
   1. Back up (`tools/backup.py`, `docs/upgrade.md`).
   2. Finish in-flight HTTP ingest retries.
   3. Stop the stack with `docker compose ... down`. Never use `-v` or `make down`.
   4. `git checkout v0.13.0`.
-  5. Hardened profile only: update `infra/hardened.env` as above and run `make check-surfaces`.
+  5. Hardened profile, main between releases only: update `infra/hardened.env` as above and run
+     `make check-surfaces`. From v0.12.0, follow the first bullet instead.
   6. Start with `make up-hardened`, or `docker compose ... up -d --build`.
   7. Hardened profile only: check with
      `python tools/hardened_live_check.py --env-file infra/hardened.env`.
