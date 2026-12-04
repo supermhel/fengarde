@@ -196,6 +196,9 @@ echo
 echo "== ws3 (S3): OpenSearch basic auth when OPENSEARCH_USERNAME is set, none when unset =="; LAST_HEADER="== ws3 (S3): OpenSearch basic auth =="
 $PY services/ws3-indexer/test_opensearch_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws3 (S3b d): OpenSearch HTTPS verified against OPENSEARCH_CA_FILE =="; LAST_HEADER="== ws3 (S3b d): OpenSearch TLS =="
+$PY services/ws3-indexer/test_opensearch_tls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="; LAST_HEADER="== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="
 $PY services/ws3-indexer/test_bulk_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -605,6 +608,8 @@ echo
 echo "== S3 hardened profile: open-surface check (demo 12 OPEN, hardened 0, missing secrets refuse to render) =="; LAST_HEADER="== S3 hardened profile =="
 $PY tools/test_check_open_surfaces.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S3b e: make rotate-hardened (services first, rollback, no value on a command line) =="; LAST_HEADER="== S3b e: rotate_hardened =="
+$PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
 $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="

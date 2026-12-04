@@ -4,7 +4,7 @@
 
 COMPOSE := docker compose -f infra/docker-compose.yml
 
-.PHONY: help preflight demo up-hardened down-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
+.PHONY: help preflight demo up-hardened down-hardened rotate-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
 
 PYTHON ?= python3
 
@@ -18,6 +18,7 @@ help:
 	@echo "  make nis2-demo  - zero-infra: bank-DB priv-esc alert -> German NIS2 draft (no Docker)"
 	@echo "  make up         - start the DEMO stack detached (no login, OpenSearch security off; not for real data)"
 	@echo "  make up-hardened - start the hardened profile: TLS edge, console login, OpenSearch security (needs infra/hardened.env)"
+	@echo "  make rotate-hardened - rotate the hardened secrets of the running stack (ROTATE_ARGS=--dry-run to preview)"
 	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
 	@echo "  make down       - stop the stack and remove volumes"
 	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
@@ -102,6 +103,12 @@ up-hardened: preflight
 
 down-hardened:
 	$(HARDENED_COMPOSE) down
+
+# S3b e: rotate the hardened secrets of a running stack (OpenSearch users through the security API,
+# Grafana through its API, then the env file and a restart). ROTATE_ARGS="--dry-run" or
+# ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN"; see tools/rotate_hardened.py.
+rotate-hardened:
+	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(ROTATE_ARGS)
 
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo

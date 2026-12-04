@@ -389,10 +389,15 @@ The following are **known** and **deferred** to later releases:
   but nothing forces either on, and the WS-3 triage API (§7) and WS-6 inventory
   API stay open by default like every other service unless an operator sets the
   relevant env var.
-- TLS between services and for external endpoints (see `docs/deployment.md` for
-  a reverse-proxy TLS example — documented, not built-in).
-- Hardened, production-grade OpenSearch security configuration (§1 — the
-  security plugin stays disabled; mitigation is the network boundary only).
+- TLS between services and for external endpoints in the **demo** profile (see
+  `docs/deployment.md` for a reverse-proxy TLS example). The hardened profile
+  has Caddy TLS at the edge and OpenSearch HTTPS + transport TLS with
+  FENGARDE's own CA, verified by every client (roadmap S3b d); the Redis bus
+  and the internal HTTP hops (nginx to WS-3, WS-3 to WS-6) stay plaintext inside
+  the compose network there too (docs/hardened-profile.md, "Known limits").
+- OpenSearch security in the **demo** profile (§1: the security plugin stays
+  disabled; mitigation is the network boundary only). The hardened profile turns
+  it on with its own users, its own certificates and `make rotate-hardened`.
 - Multi-replica / HA is opt-in, not the default deployment. Redis Sentinel
   failover (`make ha-up`) is built and live-kill-tested (automatic promotion,
   app-tier recovery with zero lost messages). 3-node OpenSearch HA ships in
