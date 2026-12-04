@@ -7,7 +7,13 @@
   once M2 writes it, the new one-row-per-area section 1 (a row describes main: no "not merged"); `--print` renders
   the log index (not committed); `--base REF` is the append-only guard (merge-base comparison, as in
   `tools/changelog.py`); `--no-loss OLD` proves a migration lost no line (whitespace normalised); `--report` measures.
-  The 30 KB, 600-character line and 800-character table-row caps are report-only until M4: today `SSOT.md` is 456,764
-  bytes with 2 long lines, 151 long table rows and 10 section 1 rows that say "not merged". Proven by
+  The 30 KB, 600-character line and 800-character table-row caps are report-only until M4: before this change
+  `SSOT.md` had 2 long lines, 151 long table rows and 10 section 1 rows that said "not merged". Proven by
   `tools/test_ssot.py` (42 planted-defect cases) and 5 new `tools/test_claims.py` cases. Not covered yet: the site
   rendering of the index and tally (M2), the CI guard job (M4).
+- **Truth pass 2026-12-04, the first status log entries.** Every PR merged from 2026-12-02 to 2026-12-04 (plus the
+  Dependabot bumps, `hardened-boot` as a required check and roadmap decision 27) has a current-state row in its
+  claim area's `docs/status/log/2026-12-04-truth-pass-*.md` entry (10 areas), each PROVEN with the gate test, CI job
+  or recorded run named, or marked ASSUMED (live rotation, ISM on a live cluster, a Sandbox capture, the post-tag
+  release verification, decision 27). `SSOT.md` section 1 is dated to the current main, gains one row pointing at
+  the entries, and the rows that said "not merged" for merged PRs now name the PR.
