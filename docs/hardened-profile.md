@@ -605,8 +605,14 @@ syslog TCP not reachable from the host, Dashboards and the inventory API 401 ano
 over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wrong password, admin
 login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
 `https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
-indexed in `events-*`. Secrets go to curl on stdin, never on a command line. Exit 0 all passed, 1 a
-check failed, 2 the stack is not up. CI job `hardened-boot` runs it on fresh volumes on every PR;
+indexed in `events-*`. When the env file lists senders (S3b item h): ws1's tokens file owned
+`10001:999`, mode `0400`, one line per sender; no token list in ws1's environment; of the project's
+containers only `ingest-sender-tokens` holds a token (`docker inspect`); the first sender's token
+200 and its event indexed with `siem.sender.auth.id` set to that sender; shared-token events
+without a sender id. Revoking needs a restart and stays a hand-run item. Secrets go to curl on
+stdin, never on a command line. Exit 0 all passed, 1 a check failed, 2 the stack is not up. CI job
+`hardened-boot` issues two senders (`--add-sender ci-fw-01`, `ci-fw-02`, each token masked in the
+log) and runs it on fresh volumes on every PR;
 `tools/test_hardened_live_check.py` (gate) proves each check can fail.
 
 ```sh

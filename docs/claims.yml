@@ -1178,8 +1178,10 @@ claims:
     no demo feeder; compose refuses without FENGARDE_ADMIN_PASSWORD / FENGARDE_INGEST_TOKEN; OpenSearch 401 anonymous
     and demo credentials, 200 for the three users, WS-3 as fengarde_indexer; host ports closed, Dashboards and
     inventory 401; console over Caddy TLS with a Secure, HttpOnly, SameSite=Strict cookie; HTTP ingest 401/401/200 and
-    the event indexed in events-*. Not in CI: Dashboards login itself, the Grafana guard, RBAC store surviving a ws3
-    restart, Docker Desktop on Windows (the hand runs below).
+    the event indexed in events-*; with two senders issued (S3b h): ws1's tokens file 10001:999 0400 with one line
+    per sender, no token list in ws1's environment, only the renderer holds a token, a sender's token 200 with
+    siem.sender.auth.id indexed, shared-token events without one. Not in CI: Dashboards login itself, the Grafana
+    guard, RBAC store surviving a ws3 restart, revoking a sender, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
     docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
