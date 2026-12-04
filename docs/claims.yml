@@ -30,8 +30,8 @@
 #
 # Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
 # derives them from contracts/rules/*.yml and the parser registry and compares
-# README.md and docs/index.html against them. The one tolerated mismatch is the
-# row with `count_exception` below.
+# README.md and the project site against them. A known mismatch can be pinned
+# with a `count_exception` (file: site) on a non-PASS row; none is pinned today.
 
 claims:
 
@@ -223,18 +223,20 @@ claims:
 
 # ----------------------------------------------------------------------- Try it
 - id: try-project-page
-  claim: "The project page shows the real console on a recording of a lab run, with 46 of the 58 rules the repo ships today."
+  claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "46 of the 58 rules the repo ships today; the page has not been regenerated since"
+  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
     - path: docs/console-demo.md
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
-  exit: "Page regenerated; the README row then drops the '46 of' wording."
+  note: "build_site.py renders the rule list and every count from contracts/rules and the parser registry; check_counts.py verifies the README number against what the site shows. The page tests (tools/console_e2e/pages.mjs) run locally against a static server, not in CI."
+  exit: "A site count or the rule list drifts from the repo (build_site.py --check or check_counts.py fails)."
 
 - id: try-one-minute
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
@@ -545,7 +547,7 @@ claims:
   runs_in: manual
   evidence:
     - path: docs/console-demo.md
-    - path: docs/demo
+    - path: docs/console
   exit: "The demo build breaks or stops labelling recorded data."
 
 - id: cap-triage
@@ -776,23 +778,23 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
-  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
-  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: FAIL
+  quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/live-verification-2026-12-02.md
   note: >-
-    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
+  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -826,7 +828,7 @@ claims:
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
-    corpus's Security+Sysmon records. The other 52 rules have no oracle label
+    corpus's Security+Sysmon records. The other 52 have no oracle label
     there (13 fire unlabelled), so this is not a whole-ruleset FP claim.
   exit: "A corpus run regresses."
 
@@ -885,37 +887,43 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
+    - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
     58-rule set. The README contradicts itself: its table reports 500 events/s for
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
+    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
+    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
+    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
+    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
+    WS-8 backlog flat. Labelled "CI runner
+    envelope, not server hardware": it does not settle this row, which needs an idle
+    host measurement with the README table and prose in agreement.
   exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
-  claim: "Project page: '46 rules, all listed.', '46 rules, 45 MITRE-tagged', '19 parsers to OCSF' (English and German)."
+  claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
   source: docs/index.html
-  status: FAIL
+  status: PASS
   runs_in: gate
   evidence:
-    - path: docs/index.html
+    - path: docs/site/strings.json
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  count_exception:
-    file: docs/index.html
-    metrics:
-      rules: 46
-      mitre: 45
-      parsers: 19
   note: >-
-    The repo ships 58 rules, 55 MITRE-tagged, and 21 parsers. Owner decision
-    2026-12-01: no stopgap edit to the page; the redesign (roadmap P1)
-    regenerates it. check_counts.py tolerates exactly these values on the page,
-    fails on any other wrong number, and fails once the page shows the true
-    count while this exception is still here. Not count-checked: the page's
-    "7 for OT", "5 for AI agents" and "12 console views" (README says eleven).
-  exit: "Page regenerated with derived counts; delete count_exception and set PASS."
+    Was FAIL with a pinned count_exception (46/45/19 for rules, MITRE tags, parsers)
+    while the October page was hand-written. The redesigned site (roadmap P1)
+    keeps every count as a placeholder in docs/site/strings.json; build_site.py
+    fills it from check_counts.truth() and the console's App.tsx (views), and
+    --check fails on a stale page. check_counts.py strips tags from every site
+    page and scans strings.json, so a hand-typed number anywhere fails. Not
+    count-checked by check_counts.py: the console view count and the OT-rule
+    count, which build_site.py derives the same way.
+  exit: "A site page or strings.json states a count that differs from the repo (check_counts.py fails) or a generated part is stale (build_site.py --check fails) -> FAIL."
 
 - id: causal-key-linked
   claim: >-
@@ -983,6 +991,10 @@ claims:
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
     turn the test red. Not measured on a live stack. Client-certificate
     identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
+    by the sender, not the peer address (L3), and the idempotent ingest_id
+    and the per-source rate bucket are per sender (L4); both are in the
+    cited tests and mutation-checked.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
