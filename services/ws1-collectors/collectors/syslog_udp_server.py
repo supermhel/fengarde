@@ -391,8 +391,14 @@ class SyslogUDPServer:
         """True while the recv + worker threads are live (start() called and
         stop() not yet). Exposed for the self-liveness wire-up in main.py's
         health worker (gap-hunt #70): a collector whose UDP ingest daemon is
-        down must not report healthy."""
-        return self._running.is_set()
+        down must not report healthy.
+
+        Review SF1 of PR #271: the flag alone stayed set when the recv thread
+        died on a non-OSError (or a worker died), so the threads themselves must
+        be alive too."""
+        recv = self._recv_thread
+        return (self._running.is_set() and recv is not None and recv.is_alive()
+                and bool(self._worker_threads) and all(t.is_alive() for t in self._worker_threads))
 
     def seconds_since_last_event(self) -> float:
         """Monotonic seconds since the last datagram reached the socket.
