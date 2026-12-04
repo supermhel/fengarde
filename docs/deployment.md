@@ -4,7 +4,7 @@ FENGARDE itself does not terminate TLS anywhere. This is still true even
 though the rest of SECURITY.md §2's original v0.4 scope has moved well past
 "no users, roles" — real per-user accounts, roles, and RBAC shipped in M4.2
 (`services/shared/users.py`/`rbac.py`, part of the v0.5.0 release line; tags
-went through v0.11.3 as of 2026-10-22; the latest tag is v0.12.0) and MFA/audit-logging landed
+went through v0.11.3 as of 2026-10-22; the latest tag is v0.13.0) and MFA/audit-logging landed
 since. TLS specifically stayed out of scope the whole time: none of that
 identity work terminates TLS either, so if analysts need to reach the
 dashboard from outside the machine it runs on, a reverse proxy is still the
