@@ -1102,27 +1102,31 @@ claims:
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
     merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
-    secret (8, including the first console admin and the HTTP ingest token) refuses to render when missing, that
-    each published port has a recorded reason, that opening any one surface on the rendered config (16 mutations)
-    produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened profile, that the demo feeder
-    is excluded, that the OpenSearch first-boot script creates exactly admin, kibanaserver and
-    fengarde_indexer (none of the image's demo users) and reads passwords from the environment, and that provisioning
-    authenticates every call. S3b d: OpenSearch HTTP and transport TLS use FENGARDE's own CA (demo installer off),
-    WS-3, provisioning and Dashboards verify certificate and host name (test_opensearch_tls.py runs a real TLS server:
-    right CA passes, another CA, a wrong host name, the system store and a missing CA file are refused), and the TLS
-    keys are mounted only where needed; the certificate script, run with a stub keytool, puts only ca.pem in the
-    public volume, shows keytool's errors and re-issues a half-replaced set; no compose file repeats a key in one
-    mapping. S3b e: tools/rotate_hardened.py is tested against a fake stack: services first; each undo is registered
-    before its change and checked by logging in with the old value, so a failed check or a lost answer is undone
-    (review cases R1-R3), and so is Ctrl-C or an unexpected error, with one failed undo not skipping the others; an
-    undo that cannot be checked (also after a second Ctrl-C) gives STATE UNCERTAIN, exit 3 and the .rotating file
-    kept, never "rolled back"; an env file that cannot be replaced after every change was checked gives STATE (services
-    on the new values), exit 3 and the .rotating file kept; a failed restart after a complete rotation exits 4; a
-    container-name clash with another compose project and --no-restart with the admin
-    password are refused before any change; no value on a command line. The rollback paths are tested with the fake
-    stack only, not live. Disclosed as LIMIT by the check itself: MFA is per-user
-    opt-in, the Dashboards cookie password is the plugin default. Whether the stack boots
-    with these settings is the separate row hardened-profile-live.
+    secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
+    to render when missing, that each published port has a recorded reason, that opening any one surface on the
+    rendered config (34 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
+    kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
+    that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
+    from the environment and parses it (S3b), and that every service mounting a named volume waits for the volume
+    guard, directly or through its dependencies, whose entrypoint, script and read-only /check mounts are pinned and
+    whose script refuses demo data on temp directories; every demo start marks the shared state volume first (the
+    base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
+    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b). S3b d: OpenSearch HTTP and transport
+    TLS use FENGARDE's own CA (demo installer off), WS-3, provisioning and Dashboards verify certificate and host
+    name (test_opensearch_tls.py runs a real TLS server: right CA passes, another CA, a wrong host name, the system
+    store and a missing CA file are refused), and the TLS keys are mounted only where needed; the certificate
+    script, run with a stub keytool, puts only ca.pem in the public volume, shows keytool's errors and re-issues a
+    half-replaced set; no compose file repeats a key in one mapping. S3b e: tools/rotate_hardened.py is tested
+    against a fake stack: services first; each undo is registered before its change and checked by logging in with
+    the old value, so a failed check or a lost answer is undone (review cases R1-R3), and so is Ctrl-C or an
+    unexpected error, with one failed undo not skipping the others; an undo that cannot be checked (also after a
+    second Ctrl-C) gives STATE UNCERTAIN, exit 3 and the .rotating file kept, never "rolled back"; an env file that
+    cannot be replaced after every change was checked gives STATE (services on the new values), exit 3 and the
+    .rotating file kept; a failed restart after a complete rotation exits 4; a container-name clash with another
+    compose project and --no-restart with the admin password are refused before any change; no value on a command
+    line. The rollback paths are tested with the fake stack only, not live. Disclosed as LIMIT by the check itself:
+    MFA is per-user opt-in. Whether the stack boots with these settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
@@ -1143,7 +1147,14 @@ claims:
     strict check 0 OPEN; boot on fresh volumes in 255 s; demo feeder not rendered or started; stdin OpenSearch
     healthcheck healthy with no password in the stored healthcheck; OpenSearch, console and TLS checks as in the
     first run; HTTP ingest through Caddy 401 without or with a wrong token, 200 with the right one. The re-run found
-    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". S3b d+e run
+    ws1 seeding mock events; WS1_SEED_MOCK=0 was added and a boot with it logged "mock seed disabled". Run of
+    2026-12-03 on the S3b volume guard and Dashboards cookie key: fresh volumes marked and booted healthy, a restart
+    passed the guard, volumes holding data without a marker were refused before any data service started, and
+    the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
+    2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
+    before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
+    FENGARDE_ADOPT_VOLUMES=hardened.
+    S3b d+e run
     on 2026-12-03 (fresh volumes): OpenSearch HTTP and transport on FENGARDE-issued certificates, plain HTTP and
     the system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch
     and Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final
