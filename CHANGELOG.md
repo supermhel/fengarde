@@ -25,6 +25,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
   red. ADR-012 amendment S2 text updated (Proposed).
 
+### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
+
+- Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in
+  `tools/hardened_env.py`, 48 characters, required with `:?`) instead of the plugin's published default key. The new
+  `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
+  refuses to start without it.
+- `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
+  hardened profile on data volumes it did not create (`make up` shares the compose project). Every service that mounts
+  a named volume waits for it. Fresh volumes get the marker `hardened` in `hardened-profile-state`; the base file's new
+  one-shot `demo-profile-mark` writes `demo` there on every demo start, so hardened -> demo -> hardened is refused.
+  The state volume is declared in the base file, so `make down` deletes it with the data.
+  `FENGARDE_ADOPT_VOLUMES=hardened` (one start, command line only) adopts volumes from a hardened run made before the
+  guard; it never adopts demo-marked volumes. Live, the refusal was run on pre-guard hardened volumes and on volumes
+  a demo start marked; demo data files were refused on temp directories.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
+  new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
+  service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
+  Tests: 18 new mutations (27 in total; an optional `required: false` wait on the guard or the mark counts as none), and the guard script runs on temp directories, including the demo-mark
+  sequence and an empty or unknown marker (refused, even with adoption).
+- Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
+  2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
+
 ### Fixed (2026-12-03, twin Windows logon ids, B4 follow-up)
 
 - The twin's Windows 4624 / 4672 records now carry `TargetLogonId` / `SubjectLogonId` (`eval/twin/scenario_kit.logon_id`), as real Windows records do; before, 18 alerts counted as `source_emits_no_key` because of twin data, not the source (#234 review K1). Contract test: `eval/twin/test_keyed_coverage.py` (f), with a mutant that strips the ids.
