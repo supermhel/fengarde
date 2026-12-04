@@ -6,6 +6,12 @@ What must hold:
   service reads infra/hardened.env as an env_file, and the compose files name the variable only in
   that service (checked with the built-in renderer everywhere and with `docker compose config`
   when the docker CLI is present, as in CI);
+- the renderer has no network (`network_mode: none`); run for real (POSIX sh), it writes a good list
+  as `<id> <token>` lines that ws1's own loader accepts, and refuses every bad class (no `=`, empty or
+  bad id, empty, short, long or bad token, a duplicate id or token) with exit 1, no value in its
+  output, no staging file left and the previous file unchanged;
+- the tool, the renderer and ws1 agree on the character rules: the same id rule, and every token the
+  tool and the renderer accept is one ws1 accepts;
 - ws1 gets only the file path, mounts the rendered volume read-only, and restarts when the renderer
   re-runs (it does not reload the file itself); the renderer and the volume sit behind the volume
   guard, and the strict open-surface check stays at 0 OPEN with senders configured;
@@ -30,9 +36,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "services"))
+sys.path.insert(0, str(ROOT / "services" / "ws1-collectors"))
 
 import check_open_surfaces as cos  # noqa: E402
 import hardened_env as he  # noqa: E402
+from collectors import http_json_collector as ws1  # noqa: E402
+
+SCRIPT = ROOT / "infra" / "hardened-sender-tokens.sh"
 
 FAILS: list[str] = []
 RENDERER = "ingest-sender-tokens"
@@ -79,6 +90,7 @@ def exposure(cfg: dict, label: str) -> None:
     check(dep.get("condition") == "service_completed_successfully" and dep.get("restart") is True,
           f"{label}: ws1 waits for the renderer and restarts when it re-runs: {dep}")
     rend = services.get(RENDERER) or {}
+    check(rend.get("network_mode") == "none", f"{label}: the renderer has no network: {rend.get('network_mode')!r}")
     check((rend.get("depends_on") or {}).get(cos.VOLUME_GUARD, {}).get("condition") == "service_completed_successfully",
           f"{label}: the renderer waits for the volume guard")
     out = [m for m in cos._mounts(rend) if m["target"] == "/out"]
@@ -111,12 +123,118 @@ def test_tokens_reach_only_the_renderer() -> None:
 def test_renderer_script() -> None:
     script = (ROOT / "infra" / "hardened-sender-tokens.sh").read_text(encoding="utf-8")
     check("\r" not in script, "the renderer script has LF line endings")
-    for must in ("set -f", "umask 077", "chown 10001:999", "chmod 0400", 'mv -f "$tmp" "$out"'):
+    for must in ("set -f", "umask 077", "chown 10001:999", "chmod 0400", 'mv -f "$tmp" "$out/tokens"'):
         check(must in script, f"renderer script: {must}")
     check(not re.search(r"echo[^\n]*\$\{?pair", script), "the renderer never echoes a pair")
     if shutil.which("sh"):
         r = subprocess.run(["sh", "-n", str(ROOT / "infra" / "hardened-sender-tokens.sh")], capture_output=True)
         check(r.returncode == 0, f"renderer script parses: {r.stderr[:200]!r}")
+
+
+T1 = "Renderer-test-token-one-0123456789abcdefABCDEF"
+T2 = "Renderer-test-token-two-0123456789abcdefABCDEF"
+
+
+def render_with(sh: str, out: Path, shim: Path, value: str | None) -> subprocess.CompletedProcess:
+    """Run the renderer the way the container does, with /out moved to `out` and `chown` replaced by a no-op
+    (the container runs as root; the test does not)."""
+    env = {k: v for k, v in os.environ.items() if k != he.SENDERS_VAR}
+    env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
+    env["FENGARDE_SENDER_TOKENS_OUT"] = out.as_posix()
+    if value is not None:
+        env[he.SENDERS_VAR] = value
+    os.chmod(out, 0o700)  # root writes into the 0500 directory; the test user needs the bit back
+    return subprocess.run([sh, str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
+
+
+BAD = {
+    "no =": f"fw-01{T1}",
+    "empty id": f"={T1}",
+    "empty token": "fw-01=",
+    "bad id character": f"fw 01={T1}",
+    "id of 32 characters": f"{'a' * 32}={T1}",
+    "token of 31 characters": f"fw-01={'a' * 31}",
+    "token of 513 characters": f"fw-01={'a' * 513}",
+    "bad token character": f"fw-01={T1[:-1]}+",
+    "= inside the token": f"fw-01={T1}=",
+    "duplicate id": f"fw-01={T1},fw-01={T2}",
+    "duplicate token": f"fw-01={T1},gw-02={T1}",
+    "bad pair after a good one": f"fw-01={T1},gw-02",
+}
+
+
+def test_renderer_runs() -> None:
+    sh = shutil.which("sh")
+    if not sh:
+        print("  (no POSIX sh: renderer run skipped; CI runs it)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        out, shim = Path(tmp) / "out", Path(tmp) / "shim"
+        out.mkdir()
+        shim.mkdir()
+        (shim / "chown").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+        os.chmod(shim / "chown", 0o755)
+        tokens = out / "tokens"
+
+        r = render_with(sh, out, shim, None)
+        check(r.returncode == 0 and tokens.read_text(encoding="utf-8") == "" and "wrote 0 sender(s)" in r.stdout,
+              f"no variable: exit 0, empty file: rc={r.returncode} {r.stderr[:200]!r}")
+        r = render_with(sh, out, shim, f",fw-01={T1},,gw@site:2={T2},")
+        text = tokens.read_text(encoding="utf-8") if tokens.exists() else ""
+        check(r.returncode == 0 and text == f"fw-01 {T1}\ngw@site:2 {T2}\n" and "wrote 2 sender(s)" in r.stdout,
+              f"good list: exit 0, one '<id> <token>' line each: rc={r.returncode} {r.stderr[:200]!r}")
+        check(T1 not in r.stdout + r.stderr and "fw-01" not in r.stdout + r.stderr, "a good run prints no value")
+        try:
+            loaded = ws1.load_sender_tokens(str(tokens), shared_token="Test-only-shared-token-0123456789abcdef")
+        except (OSError, ValueError) as exc:
+            loaded = {"error": str(exc)}
+        check(loaded == {"fw-01": (T1,), "gw@site:2": (T2,)}, f"ws1's own loader accepts the rendered file: {loaded}")
+        if os.name == "posix":
+            check(tokens.stat().st_mode & 0o777 == 0o400, "the rendered file is mode 0400")
+        good = tokens.read_bytes()
+        for label, value in BAD.items():
+            r = render_with(sh, out, shim, value)
+            said = r.stdout + r.stderr
+            check(r.returncode == 1, f"{label}: exit 1, got {r.returncode}")
+            check(tokens.read_bytes() == good, f"{label}: the previous file is unchanged")
+            check(not (out / ".tokens.new").exists(), f"{label}: no staging file is left")
+            check("pair #" in said and not any(v in said for v in (T1, T2, "fw-01", "fw 01", "gw-02", "a" * 31)),
+                  f"{label}: the message names the pair's position and no value: {said[:160]!r}")
+        # The renderer accepts exactly the lists the tool accepts, on the boundary characters.
+        for c in " =,.@:/+#$*\"'\\~!%&()[]{}|;<>?^`_-":
+            for value in (f"a{c}b={T1}", f"fw-01={T1[:-1]}{c}"):
+                ok = render_with(sh, out, shim, value).returncode == 0
+                check(ok == tool_accepts(value), f"character {c!r} in {value[:5]!r}...: renderer and tool agree")
+
+
+def tool_accepts(value: str) -> bool:
+    try:
+        he.parse_senders(value)
+        return True
+    except ValueError:
+        return False
+
+
+def test_rules_agree_with_ws1() -> None:
+    for code in range(0x20, 0x7f):
+        c = chr(code)
+        check(bool(he.SENDER_ID.fullmatch(f"a{c}b")) == bool(ws1._SENDER_ID_RE.match(f"a{c}b")),
+              f"id character {c!r}: the tool and ws1 agree")
+        tok = T1[:-1] + c
+        if he.SENDER_TOKEN.fullmatch(tok):
+            check(bool(ws1._SENDER_TOKEN_RE.match(tok)), f"token character {c!r}: accepted by the tool, so by ws1")
+    for n, ok in ((31, False), (32, True), (512, True), (513, False)):
+        check(bool(he.SENDER_TOKEN.fullmatch("a" * n)) == ok == bool(ws1._SENDER_TOKEN_RE.match("a" * n)),
+              f"token length {n}: tool and ws1 agree")
+    for n, ok in ((31, True), (32, False)):
+        check(bool(he.SENDER_ID.fullmatch("a" * n)) == ok == bool(ws1._SENDER_ID_RE.match("a" * n)),
+              f"id length {n}: tool and ws1 agree")
+    for value, label in ((f"fw-01={T1},gw-02={T1}", "duplicate token"), (f" fw-01={T1}", "leading space")):
+        try:
+            he.parse_senders(value)
+            check(False, f"the tool refuses a {label}")
+        except ValueError:
+            pass
 
 
 def run(argv: list[str]) -> tuple[int, str]:
@@ -214,7 +332,8 @@ def test_old_env_file_without_the_variable() -> None:
 
 
 if __name__ == "__main__":
-    for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_add_and_revoke,
+    for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_renderer_runs, test_rules_agree_with_ws1,
+               test_add_and_revoke,
                test_refusals_change_nothing, test_old_env_file_without_the_variable):
         fn()
     if FAILS:
@@ -222,5 +341,7 @@ if __name__ == "__main__":
         sys.exit(1)
     print("[OK] sender tokens (S3b h): tokens reach only the ingest-sender-tokens renderer (built-in renderer"
           f"{' and docker compose config' if shutil.which('docker') else ''}); ws1 gets a read-only file and restarts "
-          "when it changes; the renderer waits for the volume guard; strict check 0 OPEN; --add-sender/--revoke-sender "
+          "when it changes; the renderer waits for the volume guard, has no network and refuses every bad list "
+          f"{'(run with sh) ' if shutil.which('sh') else ''}keeping the last good file; tool, renderer and ws1 agree on the "
+          "rules; strict check 0 OPEN; --add-sender/--revoke-sender "
           "rewrite the env file owner-only, refuse duplicates, are idempotent and never print a token")

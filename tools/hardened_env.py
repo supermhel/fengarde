@@ -38,7 +38,11 @@ from typing import Protocol
 ALPHABET = string.ascii_letters + string.digits + "-_"
 
 SENDERS_VAR = "FENGARDE_INGEST_SENDER_TOKENS"
-SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")  # ws1's rule (http_json_collector._check_pair)
+# The same rules as infra/hardened-sender-tokens.sh, which renders the list for ws1. The id rule is ws1's
+# (http_json_collector._check_pair); the token rule is a subset of ws1's (any printable ASCII, 32-512), narrowed to
+# what the env file and this comma-separated list can carry. tools/test_sender_tokens_hardened.py pins all three.
+SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")
+SENDER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
 SENDER_TOKEN_LENGTH = 48
 
 # name -> (length, needs all four character classes, comment)
@@ -92,14 +96,18 @@ def render() -> str:
 
 
 def parse_senders(value: str) -> dict[str, str]:
-    """`id=token,id=token` -> {id: token}. Raises ValueError naming the pair's position, never a value."""
+    """`id=token,id=token` -> {id: token}. Raises ValueError naming the pair's position, never a value.
+    Empty pairs are skipped; nothing is trimmed, because the renderer does not trim either."""
     out: dict[str, str] = {}
-    for i, pair in enumerate((p for p in value.split(",") if p.strip()), 1):
-        sid, sep, token = pair.strip().partition("=")
-        if not sep or not SENDER_ID.fullmatch(sid) or not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
-            raise ValueError(f"{SENDERS_VAR} pair #{i} is not <id>=<token> (id: 1-31 of A-Z a-z 0-9 . _ : @ -)")
+    for i, pair in enumerate((p for p in value.split(",") if p), 1):
+        sid, sep, token = pair.partition("=")
+        if not sep or not SENDER_ID.fullmatch(sid) or not SENDER_TOKEN.fullmatch(token):
+            raise ValueError(f"{SENDERS_VAR} pair #{i} is not <id>=<token> (id: 1-31 of A-Z a-z 0-9 . _ : @ -; "
+                             "token: 32-512 of A-Z a-z 0-9 _ -)")
         if sid in out:
             raise ValueError(f"{SENDERS_VAR} pair #{i}: the sender id is listed twice")
+        if token in out.values():
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the token is listed twice (it must name exactly one sender)")
         out[sid] = token
     return out
 

@@ -70,7 +70,8 @@ enables, so it never runs in a hardened install.
 The shared `FENGARDE_INGEST_TOKEN` lets a shipper in, but it does not say which shipper. A
 per-sender token does (ADR-012 amendment S2, [ingest-http.md](ingest-http.md#per-sender-tokens-adr-012-amendment-s2)):
 events sent with it carry `siem.sender.auth.id`, which lets causal keys reach scope trust
-`observed`.
+`observed`. The live run below shows the sender id on the indexed event; the step from that id to
+`observed` is unit-tested in ws4 (`tools/test_sender_trust_s2.py`), not checked live.
 
 ```sh
 python tools/hardened_env.py --add-sender fw-01      # issues a token, stored in infra/hardened.env
@@ -89,14 +90,25 @@ prints the sender id only. Give the shipper that token as its `Authorization: Be
 - **Only one container receives the tokens.** Compose passes `FENGARDE_INGEST_SENDER_TOKENS` to the
   one-shot `ingest-sender-tokens` service and to no other. It writes ws1's tokens file into the
   named volume `ingest-sender-tokens`, owned by ws1's user (uid 10001) with mode 0400. ws1 mounts
-  that volume read-only and gets only the file's path. A host file would not work on Linux: an
-  owner-only file belongs to your user, and ws1 runs as uid 10001.
+  that volume read-only and gets only the file's path. The renderer has no network
+  (`network_mode: none`). Why not a host file (reasoning, not tested): an owner-only file on a Linux
+  host belongs to your user, and ws1 runs as uid 10001, so ws1 could not read it.
+- **A bad list keeps the last good file.** The renderer checks every pair before it writes: id 1-31
+  characters of `A-Z a-z 0-9 . _ : @ -`, token 32-512 characters of `A-Z a-z 0-9 _ -`, no id or token
+  twice. These are the tool's rules and a subset of ws1's (ws1 takes any printable ASCII token; the
+  env file and the comma-separated list cannot carry all of it). On a bad list it exits 1 and leaves
+  the previous file, so ws1 still starts instead of refusing the file and restarting in a loop, which
+  would stop all HTTP ingest. Messages name the pair's position, never a value. The gate test runs
+  this; a bad list in a live stack has not been tried.
 - **Changes take effect on `make up-hardened`.** When the list changed, compose re-runs the
   renderer and restarts ws1 (`depends_on` with `restart: true`); ws1 does not reload the file
   itself. A revoked token keeps working until that restart.
 - With no senders, the renderer writes an empty file and ingest accepts the shared token only.
   `tools/test_sender_tokens_hardened.py` checks the wiring (no token value anywhere in the rendered
-  config outside the renderer, also through `docker compose config`) and the add and revoke rules.
+  config outside the renderer, also through `docker compose config`), the add and revoke rules, that
+  the tool, the renderer and ws1 agree on the character rules, and runs the renderer with `sh` on a
+  good list (ws1's own loader reads the result) and on each bad class (skipped where no POSIX `sh`
+  exists).
 
 ### Volumes from another profile
 
@@ -414,6 +426,11 @@ An existing compose project whose volumes were already marked `hardened` (adopte
 `tools/hardened_env.py`; one sender was added with `--add-sender fw-01`.
 
 - **Open-surface check**: `--strict` on that env file: 0 OPEN, exit 0.
+- **Commands**: `docker compose -p <project> -f infra/docker-compose.yml -f infra/docker-compose.tls.yml
+  -f infra/docker-compose.hardened.yml --env-file <env file> up -d --build --wait`, not `make
+  up-hardened` (which runs the strict check and then `up -d` on the same files). The renderer at that
+  head did not yet check the pairs (added after the review of #279; covered by the gate test, not by
+  this run).
 - **Boot**: `up -d --wait` brought every service up; the renderer logged "wrote 1 sender(s)". On a
   stack that was already running, `up --wait` exited 1 with `container siem-provision exited (0)`
   while every service was up and healthy: Compose's `--wait` counts the finished one-shot
