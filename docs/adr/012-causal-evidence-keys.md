@@ -641,7 +641,7 @@ name any sender and get `observed` keys. Decision: ws1 signs, WS-2 verifies (opt
   truncated or moved signature drops it and counts it (`sender_auth_rejected` on WS-2's `/metrics`). A record ws1
   cannot sign is skipped like a malformed one; the rest of the batch is accepted. Code:
   `services/shared/sender_auth.py`.
-- *Key.* At least 32 characters, the same value in ws1 and WS-2, nowhere else (the base compose file passes it to
+- *Key.* At least 32 characters with at least 8 distinct ones, the same value in ws1 and WS-2, nowhere else (the base compose file passes it to
   those two services only). ws1 refuses per-sender tokens without a usable key (exit status 2 when the token file is
   set); WS-2 without the key copies no sender id. Both fail closed: a missing or mismatched key can only cost
   `observed`, never grant it. `tools/check_open_surfaces.py` reports which refusal a configuration triggers

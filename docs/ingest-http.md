@@ -82,7 +82,7 @@ plc-gw-07  a81e...64 hex chars...
   The token, not the address or `X-Fengarde-Source`, names the sender. The shared token keeps working, but
   it never names a sender.
 - **Signing key (required with this file):** set `FENGARDE_SENDER_AUTH_KEY` to the same secret, at least 32
-  characters (`openssl rand -hex 32`), in ws1 **and** ws2-normalization. ws1 signs each `meta.sender_auth`
+  characters with at least 8 distinct ones (`openssl rand -hex 32`), in ws1 **and** ws2-normalization. ws1 signs each `meta.sender_auth`
   (`meta.sender_auth_sig`, HMAC-SHA256 over the sender and the record) and ws2 copies the sender id only with
   a valid signature, so a process that writes the bus directly cannot name a sender. Without the key ws1
   exits with status 2; ws2 without it (or with another value) keeps every key `asserted`. Rotate it in both

@@ -138,7 +138,8 @@ def main():
     ev, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE.replace("admin", "root"), "meta": ok})
     check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
           "integrity: a genuine meta replayed onto another record is not copied")
-    for label, value in (("unset", None), ("shorter than 32 characters", "k" * 31)):
+    for label, value in (("unset", None), ("shorter than 32 characters", "k" * 31),
+                         ("fewer than 8 distinct characters", "abcdefg" * 6)):
         if value is None:
             os.environ.pop("FENGARDE_SENDER_AUTH_KEY", None)
         else:

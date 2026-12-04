@@ -313,7 +313,8 @@ class HttpJsonCollector:
         if sender_tokens and self._sender_auth_key is None:
             raise ValueError(
                 f"per-sender ingest tokens need {_sender_auth.ENV_KEY} (at least {_sender_auth.MIN_KEY_LEN} "
-                "characters, the same value in ws1 and ws2-normalization) to sign meta.sender_auth")
+                f"characters, {_sender_auth.MIN_KEY_DISTINCT} of them distinct, the same value in ws1 and "
+                "ws2-normalization) to sign meta.sender_auth")
         if not ingest_token and not sender_tokens and not (dev_loopback and _is_loopback(host)):
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
@@ -591,8 +592,9 @@ class HttpJsonCollector:
                 try:
                     meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
                         self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
-                except (TypeError, ValueError) as exc:
-                    # A record that cannot be signed is skipped like a malformed one, never aborts the batch.
+                except (TypeError, ValueError, RecursionError) as exc:
+                    # A record that cannot be signed (also one nested too deep to encode) is skipped like a malformed
+                    # one, never aborts the batch.
                     skipped += 1
                     all_errors.append(f"record {ordinal} cannot be signed: {type(exc).__name__}")
                     continue

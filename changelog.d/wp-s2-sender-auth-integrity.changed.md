@@ -13,7 +13,7 @@
   (`ROTATE_ARGS="--only FENGARDE_SENDER_AUTH_KEY"`): events signed with the old key and still queued then
   read `asserted`.
 - **Upgrade notes:** an install that uses `FENGARDE_INGEST_SENDER_TOKENS_FILE` must set
-  `FENGARDE_SENDER_AUTH_KEY` (at least 32 characters, the same value in ws1 and ws2-normalization; the base
+  `FENGARDE_SENDER_AUTH_KEY` (at least 32 characters, 8 of them distinct, the same value in ws1 and ws2-normalization; the base
   compose file passes it to both). Without it ws1 exits with status 2 at start; with the key missing or
   different in WS-2, evidence keys stay `asserted`. Installs without per-sender tokens need nothing.
   **Hardened profile:** it now requires `FENGARDE_SENDER_AUTH_KEY` even without per-sender tokens, so an

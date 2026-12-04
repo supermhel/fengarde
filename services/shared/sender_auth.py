@@ -25,18 +25,21 @@ from typing import Any, Optional
 ENV_KEY = "FENGARDE_SENDER_AUTH_KEY"
 #: A shorter key is treated as no key (ws1 refuses per-sender tokens, WS-2 copies no sender_auth).
 MIN_KEY_LEN = 32
+#: So is a key with fewer distinct characters ("a" * 32 is long but not a secret).
+MIN_KEY_DISTINCT = 8
 SIG_FIELD = "sender_auth_sig"
 _DOMAIN = "fengarde-sender-auth-v1"
 _HEX = frozenset("0123456789abcdef")
 
 
 def load_key(value: Optional[str] = None) -> Optional[bytes]:
-    """The signing key from ``value`` (or ``FENGARDE_SENDER_AUTH_KEY`` when None); None if unset or short."""
+    """The signing key from ``value`` (or ``FENGARDE_SENDER_AUTH_KEY`` when None); None if unset, short, or
+    made of fewer than MIN_KEY_DISTINCT distinct characters."""
     raw = os.getenv(ENV_KEY) if value is None else value
     if not isinstance(raw, str):
         return None
     raw = raw.strip()
-    return raw.encode("utf-8") if len(raw) >= MIN_KEY_LEN else None
+    return raw.encode("utf-8") if len(raw) >= MIN_KEY_LEN and len(set(raw)) >= MIN_KEY_DISTINCT else None
 
 
 def _message(method: str, sender_id: str, meta: dict, source_type: Any, raw: Any) -> bytes:
@@ -74,6 +77,6 @@ def verified_sender_auth(key: Optional[bytes], payload: Any) -> Optional[tuple]:
         return None
     try:
         expected = sign(key, method, sender_id, meta, payload.get("source_type"), payload.get("raw"))
-    except (TypeError, ValueError):  # a value json cannot encode: nothing ws1 could have signed
+    except (TypeError, ValueError, RecursionError):  # a value json cannot encode: nothing ws1 could have signed
         return None
     return (method, sender_id) if hmac.compare_digest(expected, sig) else None

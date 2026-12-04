@@ -67,6 +67,7 @@ COOKIE_MIN = 32  # the security plugin refuses a shorter cookie password
 # (services/shared/sender_auth.py, which treats a key under 32 characters as no key).
 SENDER_AUTH_KEY = "FENGARDE_SENDER_AUTH_KEY"
 SENDER_AUTH_KEY_MIN = 32
+SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
 # S3b (b): named volumes that hold data, and the one-shot guard that must approve them first.
 VOLUME_GUARD = "hardened-volume-guard"
 GUARD_SCRIPT = "hardened-volume-guard.sh"
@@ -687,11 +688,12 @@ def evaluate(cfg: dict) -> list[Finding]:
         if not ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip():
             add("CLOSED", "sender-auth-integrity", "2",
                 f"no per-sender ingest tokens: every evidence key stays asserted; {base}")
-        elif len(k1) < SENDER_AUTH_KEY_MIN:
+        elif len(k1) < SENDER_AUTH_KEY_MIN or len(set(k1)) < SENDER_AUTH_KEY_MIN_DISTINCT:
             # Not a way in (ws1 refuses), but the authenticated ingest path would be dead: --strict stops it here.
             add("OPEN", "sender-auth-integrity", "2",
-                f"per-sender ingest tokens set but {SENDER_AUTH_KEY} is missing or under {SENDER_AUTH_KEY_MIN} "
-                "characters: ws1 WILL EXIT at start (status 2); set it for ws1 and ws2-normalization")
+                f"per-sender ingest tokens set but {SENDER_AUTH_KEY} is missing, under {SENDER_AUTH_KEY_MIN} "
+                f"characters or under {SENDER_AUTH_KEY_MIN_DISTINCT} distinct ones: ws1 WILL EXIT at start (status 2); "
+                "set it for ws1 and ws2-normalization")
         elif k2 != k1:
             # Not a way in either (ws2 copies nothing), but every per-sender id would be dropped: --strict stops it.
             add("OPEN", "sender-auth-integrity", "2",

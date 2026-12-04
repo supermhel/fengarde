@@ -746,6 +746,8 @@ def test_sender_auth_integrity() -> None:
         ("tokens, no key", {**tokens}, {}, "WILL EXIT"),
         ("tokens, key under 32 characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "k" * 31},
          {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
+        ("tokens, key with fewer than 8 distinct characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6},
+         {"FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6}, "WILL EXIT"),
         ("tokens, ws1 key emptied by an operator override", {**tokens, "FENGARDE_SENDER_AUTH_KEY": ""},
          {"FENGARDE_SENDER_AUTH_KEY": key}, "WILL EXIT"),
         ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "WILL COPY NO sender id"),
@@ -759,7 +761,8 @@ def test_sender_auth_integrity() -> None:
         status = "OPEN" if want.startswith("WILL ") else "CLOSED"
         check(r.status == status and want in r.detail,
               f"sender-auth-integrity ({label}): want {status} '{want}', got {r}")
-        check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail,
+        check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail
+              and "abcdefg" * 6 not in r.detail,
               f"sender-auth-integrity ({label}) never prints the key")
 
 
