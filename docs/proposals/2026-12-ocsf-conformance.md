@@ -1,6 +1,7 @@
 # Proposal: S6b, from the FENGARDE profile to strict OCSF 1.10.0
 
-**Status: Draft for owner decision, 2026-12-04.** This is a design record. Nothing in `services/`, `contracts/`,
+**Status: Accepted plan; build waits for S6 #270.** The owner decided D1-D6 on 2026-12-04, taking every
+recommendation (section 8). This is a design record. Nothing in `services/`, `contracts/`,
 `eval/` or the console changes because of it. The build waits for S6 (#270, still a draft until the A1 re-run).
 Each work package in section 5 becomes its own PR.
 
@@ -71,11 +72,11 @@ These are different things, and the names collide:
 FENGARDE's own data lives in the top-level `siem` object on every event (1243 of 1243). That object holds tenant,
 sector, `ingest_id`, `trace_id`, `key_scope` and the ADR-012 sender binding. Fifteen rules reference `siem.*` (mostly
 `siem.source_type` and `siem.sector`), and ws4 reads `siem.key_scope` for ADR-012 keys. Under
-strict validation, `siem` is an undefined attribute. There are two options (owner decision D1, section 8):
+strict validation, `siem` is an undefined attribute. There were two options; the owner picked (A) (D1, decided by the owner 2026-12-04):
 
 - **(A) A `fengarde` OCSF extension.** It defines `siem` and its sub-attributes. Events list it in
   `metadata.extensions`, and the validator compiles the schema with the extension. Rules and consumers keep reading
-  `siem.*`. *Recommended.*
+  `siem.*`. **Decided (owner, 2026-12-04).**
 - **(B) Move `siem` into `unmapped`.** This is valid without an extension, but every rule, ws4 key-scope read and
   consumer that reads `siem.*` changes path. Also, the 1.10.0 schema describes `unmapped` as a container for
   source-specific attributes that do not map to any defined OCSF attribute, and warns that consumers should not rely
@@ -102,7 +103,7 @@ contribution docs before any code.
   - nested recommended attributes;
   - caption meaning (that is S6's test);
   - fields ws2 enrichment adds later in the pipeline;
-  - ws4 alert and incident documents, which are not OCSF events today (D6).
+  - ws4 alert and incident documents, which are not OCSF events today (D6: out of S6b).
 
 ### 2.2 Headline
 
@@ -171,7 +172,7 @@ Notable findings the table surfaces:
 
 - **3002 `user` is missing on every authentication event** (200). FENGARDE puts the account in `actor.user`. Upstream,
   `user` is "the subject (user/role or account) to authenticate", and it is required. 41 rules read `actor.user`.
-  Whether the fix copies the account into `user`, moves it there, or splits subject from actor is owner decision D2.
+  D2, decided by the owner 2026-12-04: copy the account into `user` and keep `actor.user` while rules read it.
 - **Sysmon 1001 events carry neither `file` nor `device`** (56). The file path sits in `unmapped.target_filename`,
   the host in `src_endpoint`, and `src_endpoint` is not an attribute of 1001 or 1007.
 - **DNS events populate no `query`** (recommended). The queried name sits in `dst_endpoint.hostname`, and answers,
@@ -188,7 +189,7 @@ them. 1002 is not one class upstream: it splits across five classes.
 
 | FENGARDE pair | Meaning | Emitted by | Upstream home in 1.10.0 |
 |---|---|---|---|
-| 1002/1 | Launch | sysmon 1, windows 4688, generic_syslog (every line) | 1007/1 Launch; `generic_syslog` needs its own class decision (D5) |
+| 1002/1 | Launch | sysmon 1, windows 4688, generic_syslog (every line) | 1007/1 Launch; `generic_syslog` needs its own class decision (D5: settled in WP0 with a mapping table the owner reviews) |
 | 1002/2 | Privilege Use | windows 4672 | 3003/1 Authorize Session: Assign Privileges |
 | 1002/3 | Service Install / Terminate | windows 4697 / 7045; sysmon 5 | `win/windows_service_activity` 201004/1 Create (needs the `win` extension); sysmon 5 → 1007/2 Terminate |
 | 1002/4 | Log Cleared | windows 1102 / 104 | 1008/1 Event Log Activity: Clear |
@@ -196,7 +197,7 @@ them. 1002 is not one class upstream: it splits across five classes.
 | 1002/6 | Script | windows 4104 / 4103 / 800 | 1009/1 Script Activity: Execute |
 | 3003/1, /2, /4 | Create, Enable, Delete | windows 4720 / 4722 / 4726 | 3007/1 Create, /4 Enable, /3 Delete |
 | 3003/5 | Privilege Grant (group member added) | windows 4728 / 4732 | 3006/3 Group Management: Add User |
-| 3003/6 | Directory Object Modified | windows 5136 | **open**: no exact upstream activity found; candidates 3004 Entity Management or 3007/2 Update (D5) |
+| 3003/6 | Directory Object Modified | windows 5136 | **open**: no exact upstream activity found; candidates 3004 Entity Management or 3007/2 Update (D5: settled in WP0 with a mapping table the owner reviews) |
 | 4002/1, /2 | Query, Response | dns_query, suricata, zeek | 4003/1, /2 |
 | 3002/4 | Failure | active_directory 4625 / 4771, cef, linux_ssh, m365_audit | 3002/1 Logon with `status_id` 2 Failure (S6 profile note) |
 | 4001/6, /7, 6005/1-5 | Caption deviations | (S6 profile) | remap ids to the upstream captions; no class change |
@@ -262,8 +263,8 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
   byte-identical.
 - **The test checks the hashes and never fetches.** An updater script (`tools/ocsf_schema_pin.py --update`) is the
   only thing that downloads, and it writes the new hashes into the test in the same change.
-- **Size (D4).** Either vendor the full export, or vendor a subset generated from it: the emitted classes plus the
-  objects they reach, with the full file's sha recorded so the subset is reproducible.
+- **Size (D4, decided by the owner 2026-12-04: subset).** Vendor a subset generated from the export: the emitted
+  classes plus the objects they reach, with the full file's sha256 recorded so the subset is reproducible.
 - **With the `fengarde` extension (D1 = A),** the vendored file is the schema compiled with the extension. The
   extension's source is the reviewed artefact, and the compiled file is generated.
 
@@ -271,7 +272,7 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 
 | WP | Content | Depends on | Size / who reviews |
 |---|---|---|---|
-| WP0 | Owner decisions D1-D6 (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5 | #270 merged | small, docs |
+| WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews | #270 merged | small, docs |
 | WP1 | Vendored, pinned schema; `tools/test_ocsf_strict.py` in count mode with negative controls; claim rows reworded | WP0 | medium |
 | WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
 | WP3 | Required attributes in the classes that stay: 3002 `user` (D2); 6003 `api` / `api.request.uid`; `connection_info.direction_id` (Zeek, Suricata); 4009 `direction_id`; 1001 `file` + `device`; 1007 `device` + `process` | WP2 | medium; one PR per parser family |
@@ -298,14 +299,14 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 | Risk | Mitigation |
 |---|---|
 | **Rule regressions** from class moves (19 rules select a moving class) | One class per PR; twin alert equivalence (5); the ratchet catches lost detections |
-| **Stored data.** Indexed events keep the old ids, so a rule or dashboard query that reads history mixes old and new | D3: reindex at upgrade, or a dual-read window where rules accept both ids for one release; documented in the upgrade notes |
+| **Stored data.** Indexed events keep the old ids, so a rule or dashboard query that reads history mixes old and new | D3 (decided, owner 2026-12-04): one release of dual-read, where rules accept both ids, then reindex; documented in the upgrade notes |
 | **FENGARDE's validator has its own bugs** | The cross-check against the official server (WP4); negative controls |
 | **Schema drift.** The server recompiles exports, and 1.11.0-dev already exists (`/api/versions`) | Vendored and sha-pinned; the updater is the only fetch; moving to 1.11 is its own plan |
 | **Extension uid clash** or an unclear registration process | WP0 checks it before code; option B (`unmapped`) is the fallback |
 | **The corpus is synthetic.** Mock samples plus twin storylines; the real lab captures (B7) stay outside the repo | The claim names the corpus; a local B7 run of the same checker is a separate step, numbers only |
 | **Structural pass mistaken for meaning pass** | L2 and L3 are separate claim rows; the wording ban lifts only on both |
-| **Scope creep into alerts**: ws4 alerts are not OCSF events | D6 decides whether alerts become Detection Finding (2004); it is out of this plan unless the owner adds it |
-| **`generic_syslog` has no honest upstream class** for "any line" | D5: Base Event (class 0) or 1007 only when a process is named |
+| **Scope creep into alerts**: ws4 alerts are not OCSF events | D6 (decided, owner 2026-12-04): alerts as Detection Finding (2004) stay out of S6b |
+| **`generic_syslog` has no honest upstream class** for "any line" | D5 (decided, owner 2026-12-04): settled in WP0 with a mapping table the owner reviews; candidates Base Event (class 0), or 1007 only when a process is named |
 
 ## 7. Claims register rows (added in this PR, status NOT TESTED)
 
@@ -317,16 +318,18 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 
 All three are guard rows (not claimed publicly). The README keeps S6's wording until WP7.
 
-## 8. Owner decisions needed
+## 8. Owner decisions (decided 2026-12-04)
 
-| # | Decision | Recommendation |
-|---|---|---|
-| D1 | `siem.*`: OCSF extension (A) or `unmapped` (B) | A |
-| D2 | Authentication: put the authenticated account in `user` (required) and keep `actor.user` for the initiator, or move the account | copy into `user`, keep `actor.user` while 41 rules read it; drop the copy later only if no rule needs it |
-| D3 | Stored events after class moves: reindex or a one-release dual-read window | dual-read for one release, then reindex |
-| D4 | Vendor the full 4.7 MB export or a generated subset | generated subset with the full file's sha |
-| D5 | Open activity homes: 3003/6 (5136) and `generic_syslog` | decide in WP0 with the mapping table |
-| D6 | ws4 alerts as OCSF Detection Finding (2004): in or out of S6b | out; a separate plan if wanted |
+The owner took every recommendation on 2026-12-04 (relayed by the planning session).
+
+| # | Decision | Recommendation | Status |
+|---|---|---|---|
+| D1 | `siem.*`: OCSF extension (A) or `unmapped` (B) | A | **Decided (owner, 2026-12-04):** a `fengarde` OCSF extension for `siem.*` |
+| D2 | Authentication: put the authenticated account in `user` (required) and keep `actor.user` for the initiator, or move the account | copy into `user`, keep `actor.user` while 41 rules read it; drop the copy later only if no rule needs it | **Decided (owner, 2026-12-04):** copy into `user`, keep `actor.user` while rules read it |
+| D3 | Stored events after class moves: reindex or a one-release dual-read window | dual-read for one release, then reindex | **Decided (owner, 2026-12-04):** one release of dual-read, then reindex |
+| D4 | Vendor the full 4.7 MB export or a generated subset | generated subset with the full file's sha | **Decided (owner, 2026-12-04):** generated, pinned subset with the full file's sha256 |
+| D5 | Open activity homes: 3003/6 (5136) and `generic_syslog` | decide in WP0 with the mapping table | **Decided (owner, 2026-12-04):** settled in WP0 with a mapping table the owner reviews |
+| D6 | ws4 alerts as OCSF Detection Finding (2004): in or out of S6b | out; a separate plan if wanted | **Decided (owner, 2026-12-04):** out of S6b |
 
 ## 9. Reproduce
 
