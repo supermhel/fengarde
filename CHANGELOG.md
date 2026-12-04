@@ -17,6 +17,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review fixes (PR #266): the agent key's scope is qualified by the sender, so two hosts with one agent name and session string never link (negative tests in `test_causal_keys_alert.py` and `tools/test_agent_session_keys.py`); `eval/twin/causal_links.py` excludes declared links (`DECLARED_BASES`: agent_session, or trust `declared`) from grading, so an agent_session basis can never become claimable and an unauthored agent link is no false positive (`eval/twin/test_causal_links.py` (e), with a mutation); the scorecard's no_keys blind spot names ai_to_ot and supply_chain_ci, whose 17 MCP alerts carry a declared agent key (the linkable headline row lands with #268). The twin's MCP records (ai_to_ot, supply_chain_ci and its decoy) now carry `meta.shipper_ip` as every real ws1 HTTP record does, since the agent scope needs a sender; `fixtures-ai-ot.json` regenerated (new agent key value, same links). `eval/llm_triage/build_labelled_set.py` projects `siem.sender` out of the model-visible payload (`POST_SNAPSHOT_FIELDS`), so the frozen labelled set and every committed model run stay byte-identical.
 - With S2 merged (review SF4/N4): `tools/test_sender_trust_s2.py` gains an agent_session case through the real ws1 listener (one gateway address, one runtime, one session: the victim's per-sender token reproduces its agent key, a shared-token or other-token forger gets a different one; every agent key stays `declared`) and a mutant that hashes agent keys without the sender binding, which turns it red; `tools/test_agent_session_keys.py` drops the retired `FENGARDE_WS1_DIRECT` loop and adds the same two forgers at link level (no `agent_session` link).
 
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
 ### Changed (2026-12-02, project site redesign, roadmap P1)
 
 - The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
