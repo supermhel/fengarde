@@ -1,6 +1,6 @@
 # FENGARDE hardened profile (roadmap S3): the default for any install that is not a demo.
 #
-#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, file mode 600
+#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, owner-only file
 #   python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
 #   docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 #     -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
@@ -18,7 +18,36 @@
 x-prod-env: &prod-env
   FENGARDE_PROFILE: prod
 
+# Every service that mounts a named volume waits for the volume guard (below) to approve,
+# directly or through a dependency (tools/check_open_surfaces.py checks the whole chain).
+x-after-volume-guard: &after-volume-guard
+  hardened-volume-guard: { condition: service_completed_successfully }
+
 services:
+  # S3b (b): the demo profile (`make up`) uses the same compose project and so the same named
+  # volumes. This one-shot guard refuses to start the stack when those volumes hold data that the
+  # hardened profile did not create (infra/hardened-volume-guard.sh says how it decides). It
+  # mounts the data volumes read-only and writes its marker only into its own state volume.
+  hardened-volume-guard:
+    image: busybox:1.36
+    container_name: siem-hardened-volume-guard
+    entrypoint: ["sh", "/hardened-volume-guard.sh"]
+    environment:
+      FENGARDE_ADOPT_VOLUMES: ${FENGARDE_ADOPT_VOLUMES:-}
+    volumes:
+      - ./hardened-volume-guard.sh:/hardened-volume-guard.sh:ro
+      - hardened-profile-state:/state
+      - os-data:/check/os-data:ro
+      - redis-data:/check/redis-data:ro
+      - ws3-indexer-data:/check/ws3-indexer-data:ro
+      - inventory-data:/check/inventory-data:ro
+      - grafana-data:/check/grafana-data:ro
+    restart: "no"
+
+  # The base file's demo marker must not run here: it would mark these volumes as demo volumes.
+  demo-profile-mark:
+    entrypoint: ["true"]
+
   # Caddy is the only listener on the network: 127.0.0.1:443 by default, FENGARDE_TLS_BIND for a
   # LAN address. The TLS file puts it in the opt-in `tls` profile; here it is always on.
   caddy:
@@ -27,29 +56,54 @@ services:
   redis:
     # The bus needs no host port: every client is on the compose network.
     ports: !reset []
+    depends_on: *after-volume-guard
     environment:
       REDIS_PASSWORD: "${REDIS_PASSWORD:?hardened profile: set REDIS_PASSWORD (16+ characters; tools/hardened_env.py)}"
+
+  # S3b d: FENGARDE's own TLS material for OpenSearch, made before OpenSearch starts (keytool from
+  # the OpenSearch image, which has no openssl). First run: a new CA and node + admin certificates;
+  # later runs keep the CA and re-issue the leaf certificates within 30 days of expiry. Each key
+  # lives in the only volume that needs it: the CA key here, the node and admin keys in
+  # opensearch-tls (OpenSearch only), the public ca.pem in opensearch-ca for every client.
+  opensearch-certs:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: siem-opensearch-certs
+    user: "0:0"
+    entrypoint: ["/bin/bash", "/fengarde/hardened-certs.sh"]
+    volumes:
+      - ./opensearch/hardened-certs.sh:/fengarde/hardened-certs.sh:ro
+      - opensearch-tls-ca:/ca
+      - opensearch-tls:/tls
+      - opensearch-ca:/pub
+    depends_on: *after-volume-guard
+    restart: "no"
 
   opensearch:
     # Security plugin ON. hardened-entrypoint.sh writes the internal users before first boot:
     # admin, kibanaserver (Dashboards) and fengarde_indexer (WS-3, its own indices only), each with
     # an operator password. The image's demo users with published passwords (readall, logstash,
-    # kibanaro, snapshotrestore, anomalyadmin) are not created. HTTP stays plaintext INSIDE the
-    # compose network and the port is not published; TLS is Caddy's job at the edge. The transport
-    # layer uses the image's demo certificates (single node; see docs/hardened-profile.md).
+    # kibanaro, snapshotrestore, anomalyadmin) are not created. HTTP and transport use TLS with
+    # FENGARDE's own certificates (opensearch.hardened.yml); the demo installer, whose keys are
+    # public, is off. The port is still not published: every client is on the compose network.
     entrypoint: ["/bin/bash", "/fengarde/hardened-entrypoint.sh"]
+    depends_on:
+      hardened-volume-guard: { condition: service_completed_successfully }
+      opensearch-certs: { condition: service_completed_successfully }
     environment:
       DISABLE_SECURITY_PLUGIN: "false"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_INITIAL_ADMIN_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD (tools/hardened_env.py)}"
       FENGARDE_OS_DASHBOARDS_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD (tools/hardened_env.py)}"
       FENGARDE_OS_INDEXER_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD (tools/hardened_env.py)}"
-      plugins.security.ssl.http.enabled: "false"
     volumes:
       - ./opensearch/hardened-entrypoint.sh:/fengarde/hardened-entrypoint.sh:ro
+      - ./opensearch/opensearch.hardened.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - opensearch-tls:/usr/share/opensearch/config/fengarde-tls:ro
     ports: !reset []
     healthcheck:
-      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell builtin).
-      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf -K - http://localhost:9200/_cluster/health || exit 1"]
+      # The credential goes to curl on stdin (-K -), not on its command line (printf is a shell
+      # builtin). HTTPS, verified against FENGARDE's CA.
+      test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$OPENSEARCH_INITIAL_ADMIN_PASSWORD\" | curl -sf --cacert /usr/share/opensearch/config/fengarde-tls/ca.pem -K - https://localhost:9200/_cluster/health || exit 1"]
       # First boot initialises the security index (about 2.5 minutes on a laptop, live run
       # 2026-12-02); the demo's 10 x 10 s budget marked it unhealthy before it finished.
       start_period: 300s
@@ -57,15 +111,29 @@ services:
 
   dashboards:
     # Dashboards' own security plugin ON: login page, operator accounts only. Still loopback.
+    # S3b (a): the mounted configuration sets the session-cookie password from the environment
+    # (the image leaves it at the plugin's default, a published key).
     environment:
       DISABLE_SECURITY_DASHBOARDS_PLUGIN: "false"
+      # HTTPS to OpenSearch; certificate and host name verified against FENGARDE's CA.
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+      OPENSEARCH_SSL_VERIFICATIONMODE: full
+      OPENSEARCH_SSL_CERTIFICATEAUTHORITIES: /fengarde/opensearch-ca/ca.pem
       OPENSEARCH_USERNAME: kibanaserver
       OPENSEARCH_PASSWORD: "${OPENSEARCH_DASHBOARDS_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_PASSWORD}"
+      FENGARDE_DASHBOARDS_COOKIE_PASSWORD: "${OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD:?hardened profile: set OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD (32+ characters; tools/hardened_env.py)}"
+    volumes:
+      - ./opensearch/opensearch_dashboards.hardened.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml:ro
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   provision:
     environment:
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_CA_FILE: /fengarde/opensearch-ca/ca.pem
       OPENSEARCH_USERNAME: admin
       OPENSEARCH_PASSWORD: "${OPENSEARCH_ADMIN_PASSWORD:?hardened profile: set OPENSEARCH_ADMIN_PASSWORD}"
+    volumes:
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   ws1-collectors:
     # The TLS file publishes nothing for ws1; HTTP ingest goes through Caddy (ingest.internal,
@@ -84,10 +152,21 @@ services:
   ws2-normalization:
     environment: *prod-env
 
+  ws1-spool-init:
+    depends_on: *after-volume-guard
+
+  goatcounter:
+    depends_on: *after-volume-guard
+
+  ws3-indexer-init:
+    # chowns ws3-indexer-data; waits for the guard like every other user of a data volume.
+    depends_on: *after-volume-guard
+
   ws3-indexer:
     # prod gate: API key, RBAC store, first admin, Redis password (docs/secure-defaults.md). The
     # RBAC store lives in the persistent ws3-indexer-data volume, so the console always asks for a
     # login and the triage API answers only to a session or the machine key.
+    depends_on: *after-volume-guard
     environment:
       FENGARDE_PROFILE: prod
       FENGARDE_RBAC_DB: ${FENGARDE_RBAC_DB:-/app/ws3-indexer/data/rbac.sqlite}
@@ -98,8 +177,15 @@ services:
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
       # The console is only served over TLS here, so the session cookie must never travel in clear.
       FENGARDE_COOKIE_SECURE: "true"
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_CA_FILE: /fengarde/opensearch-ca/ca.pem
+      # S3b (c): TOTP is mandatory for admins. An admin without it gets an enrolment-only session:
+      # the console opens the Account page, and every other route answers 403 until the code is verified.
+      FENGARDE_REQUIRE_ADMIN_MFA: "true"
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
+    volumes:
+      - opensearch-ca:/fengarde/opensearch-ca:ro
 
   ws4-detection:
     environment: *prod-env
@@ -108,6 +194,7 @@ services:
     environment: *prod-env
 
   ws6-inventory:
+    depends_on: *after-volume-guard
     environment:
       FENGARDE_PROFILE: prod
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY}"
@@ -129,6 +216,7 @@ services:
   # first start, so the guard below runs before /run.sh and refuses an empty, `admin` or short
   # password instead of falling back to the demo's admin/admin.
   grafana:
+    depends_on: *after-volume-guard
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
@@ -142,3 +230,13 @@ services:
         if [ $${#GF_SECURITY_ADMIN_PASSWORD} -lt 12 ]; then
         echo "FENGARDE hardened: GF_SECURITY_ADMIN_PASSWORD is shorter than 12 characters" >&2; exit 1; fi;
         exec /run.sh
+
+volumes:
+  # S3b d: OpenSearch TLS material (infra/opensearch/hardened-certs.sh). They survive `down`
+  # (without -v) like the data volumes; deleting them makes a new CA on the next start.
+  opensearch-tls-ca:
+  opensearch-tls:
+  opensearch-ca:
+  # The volume guard's marker (one file: "hardened", or "demo" once the demo started on these
+  # volumes). Also declared in the base file, so `make down` deletes it with the data.
+  hardened-profile-state:

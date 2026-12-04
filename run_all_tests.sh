@@ -43,6 +43,14 @@ $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
+$PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_build_site.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI guard) =="; LAST_HEADER="== CHANGELOG fragments =="
+$PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
 $PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -55,6 +63,8 @@ echo
 echo "== WP-0.1-A: lane-coverage meta-guard (services/parsers/rules/live-tests/HTTP-surface/pin-consistency) =="; LAST_HEADER="== WP-0.1-A: lane-coverage meta-guard (services/parsers/rules/live-tests/HTTP-surface/pin-consistency) =="
 $PY tools/check_lane_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_lane_coverage.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
@@ -70,6 +80,9 @@ echo
 echo "== WP-2.2 labelling lane: export->label->scrub->publish refusal + eval/real per-rule precision =="; LAST_HEADER="== WP-2.2 labelling lane =="
 $PY tools/test_alert_labeller.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
+$PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== S7 ISM coverage: every index WS-3 writes has a retention policy or a reasoned exemption =="; LAST_HEADER="== S7 ISM coverage =="
 $PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws3-indexer/test_canonical_bucketing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -84,6 +97,9 @@ $PY tools/test_compose_prod_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="; LAST_HEADER="== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="
 $PY tools/test_fengarde_loadtest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="; LAST_HEADER="== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="
+$PY tools/test_capacity_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="; LAST_HEADER="== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="
 $PY services/ws4-detection/test_window_lua.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -182,6 +198,9 @@ $PY services/ws3-indexer/test_opensearch_retry.py || { fail=1; FAILED="${FAILED}
 echo
 echo "== ws3 (S3): OpenSearch basic auth when OPENSEARCH_USERNAME is set, none when unset =="; LAST_HEADER="== ws3 (S3): OpenSearch basic auth =="
 $PY services/ws3-indexer/test_opensearch_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3 (S3b d): OpenSearch HTTPS verified against OPENSEARCH_CA_FILE =="; LAST_HEADER="== ws3 (S3b d): OpenSearch TLS =="
+$PY services/ws3-indexer/test_opensearch_tls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="; LAST_HEADER="== ws3 P1-4 (2026-07-21 audit): OpenSearch _bulk API (NDJSON, partial-failure parsing) =="
 $PY services/ws3-indexer/test_bulk_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -556,6 +575,12 @@ $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAIL
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
+$PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="; LAST_HEADER="== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="
+$PY tools/test_sender_trust_s2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 $PY services/ws1-collectors/test_http_spool_drain.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws1 health/metrics (gap-hunt #70/#71/#76: /health 503 on bus outage, flat gauges) =="; LAST_HEADER="== ws1 health/metrics (gap-hunt #70/#71/#76: /health 503 on bus outage, flat gauges) =="
@@ -586,11 +611,21 @@ echo
 echo "== S3 hardened profile: open-surface check (demo 12 OPEN, hardened 0, missing secrets refuse to render) =="; LAST_HEADER="== S3 hardened profile =="
 $PY tools/test_check_open_surfaces.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S3b e: make rotate-hardened (services first, rollback, no value on a command line) =="; LAST_HEADER="== S3b e: rotate_hardened =="
+$PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
+$PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
+$PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="; LAST_HEADER="== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="
 $PY tools/test_build_keyed_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="; LAST_HEADER="== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="
+$PY tools/test_agent_session_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="; LAST_HEADER="== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="
 $PY tools/test_agent_log_shipper.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -715,6 +750,7 @@ $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_
 echo
 echo "== twin: ADR-012 keyed coverage by source / rule family with the reason per unkeyed alert (B4; a ws4 that drops process keys moves it and regresses the ratchet) =="; LAST_HEADER="== twin: ADR-012 keyed coverage split =="
 $PY eval/twin/test_keyed_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY eval/twin/test_key_shuffle_rng_shift.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="; LAST_HEADER="== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="
 $PY eval/twin/test_causal_gate_wiring.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -860,6 +896,9 @@ $PY services/ws3-indexer/test_fix_audit.py || { fail=1; FAILED="${FAILED} ${LAST
 echo
 echo "== ws3 E3: opt-in MFA/TOTP (stdlib generate+verify, login gating, backward compat) =="; LAST_HEADER="== ws3 E3: opt-in MFA/TOTP (stdlib generate+verify, login gating, backward compat) =="
 $PY services/ws3-indexer/test_fix_mfa.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3 S3b: admin MFA enforcement (FENGARDE_REQUIRE_ADMIN_MFA, enrolment-only session) =="; LAST_HEADER="== ws3 S3b: admin MFA enforcement (FENGARDE_REQUIRE_ADMIN_MFA, enrolment-only session) =="
+$PY services/ws3-indexer/test_admin_mfa_required.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws3 FIX-4/5/6/L4: no-redirect SSRF hardening, session signing, require_auth_or_die, rate limiter =="; LAST_HEADER="== ws3 FIX-4/5/6/L4: no-redirect SSRF hardening, session signing, require_auth_or_die, rate limiter =="
 $PY services/ws3-indexer/test_fix_security.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

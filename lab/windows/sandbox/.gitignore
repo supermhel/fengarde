@@ -1,0 +1,5 @@
+# Vendor binaries, staged copies, captures and the generated config never go into the repo.
+tools/
+staging/
+output/
+*.generated.wsb

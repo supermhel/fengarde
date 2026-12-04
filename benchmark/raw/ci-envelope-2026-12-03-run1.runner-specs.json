@@ -1,0 +1,27 @@
+{
+  "vcpu": 4,
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "ram_gib": 15.6,
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-1020-azure",
+  "loadavg_1_5_15": [
+    0.89,
+    0.21,
+    0.07
+  ],
+  "docker": {
+    "ncpu": 4,
+    "mem_gib": 15.6,
+    "server_version": "29.4.2"
+  },
+  "runner": {
+    "os": "Linux",
+    "arch": "X64",
+    "name": "GitHub Actions 1000030301",
+    "environment": "github-hosted",
+    "image_os": "ubuntu26",
+    "image_version": "20261122.9.1"
+  },
+  "git_sha": "ff31238c14875e6e84ec7f59e1ef2e1a246e3a1a",
+  "run_id": "47021925131"
+}

@@ -15,7 +15,7 @@ zero-infra tools and their tests are untouched.
 ## Start
 
 ```sh
-python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, mode 600, git-ignored
+python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, owner-only, git-ignored
 make up-hardened                                            # check (strict), then compose up
 ```
 
@@ -27,13 +27,39 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
 ```
 
+Generated values start with a letter or digit. An env file written before that rule may hold a
+Dashboards password starting with `-`, which Dashboards' command line takes for an option, so it
+does not start. The strict check reports it as OPEN `dashboards-password-option`. On a running
+stack, replace it with `python tools/rotate_hardened.py --env-file infra/hardened.env --only
+OPENSEARCH_DASHBOARDS_PASSWORD`. If the stack never started, write a fresh file.
+
 Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
 [tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
-env file, then enable TOTP for that account on the Account page.
+env file. The console opens the Account page and nothing else: the hardened profile requires TOTP for
+every admin (`FENGARDE_REQUIRE_ADMIN_MFA=true`), so WS-3 answers every other request from that
+session with 403 `mfa_setup_required` until you have added the secret to an authenticator app and
+verified a code. The session that verified the code then works normally, and WS-3 ends every
+other session of that account; later logins need the code. The second factor counts per session:
+a session that logged in with the password alone stays enrolment-only, even after the account has
+enrolled from another session. Enrol right after the install: until then the admin account is
+protected by its password alone, and whoever knows it can enrol first (see Known limits).
+
+While TOTP is active, a new secret is refused (409) unless you replace your own authenticator with
+a current code from it (Account page, "Replace authenticator"), or a full admin resets another
+user's TOTP with `"reset": true` for a lost device. Either way the target's other sessions end,
+and the reset is audited as `mfa_reset`. Wrong enrolment codes are locked out per account (5 in 5
+minutes). If the user store fails while a new secret is requested, WS-3 answers 503 and changes
+nothing, rather than reading the error as "no TOTP". "Full admin" (a session that presented a code)
+applies only while `FENGARDE_REQUIRE_ADMIN_MFA` is on, as in this profile. Without it (the demo
+stack), any admin session, password-only included, can reset another admin's TOTP.
+
+A code for a new secret must come from the step after the one you used to request it. A code is
+accepted once, so verifying in the same 30-second step answers 401 and counts as a wrong code.
+Wait for the next code (seen live, below).
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
-key and pepper, the first console admin, the HTTP ingest token and the three OpenSearch users), so
+key and pepper, the first console admin, the HTTP ingest token, the three OpenSearch users and the Dashboards cookie password), so
 compose refuses to render the stack when one is missing: there is no silent fallback to the demo
 behaviour. The one exception is Grafana, which is in the opt-in observability profile: a `:?` there
 would stop every hardened start without that profile, so its password is checked by a start-up
@@ -45,6 +71,61 @@ You need Docker Compose 2.24 or newer: the override uses `!reset` and `!override
 (`devkit-feeder`, which injects a synthetic brute-force burst) is moved to a profile nobody
 enables, so it never runs in a hardened install.
 
+### Volumes from another profile
+
+`make up` (demo) and `make up-hardened` use the same compose project, so they share the named
+volumes. Volumes a demo run filled hold its unsecured OpenSearch indices and synthetic events,
+Grafana's `admin`/`admin` (Grafana stores it in `grafana.db` on its first start and ignores the env
+file afterwards), and the demo inventory and audit trail.
+
+A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
+first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
+OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter) or
+through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the whole dependency
+chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data` and `grafana-data`
+read-only and looks for the files each service writes on its first start (`nodes`, `dump.rdb` or
+`appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`). A shared volume,
+`hardened-profile-state`, holds one marker file:
+
+- marker `hardened`: the volumes were approved before, the stack starts;
+- marker `demo`: the demo started on these volumes (below); the guard exits 1;
+- no marker and none of those files: fresh volumes, the guard writes `hardened`, the stack starts;
+- no marker but data found: the guard exits 1 and names the files.
+
+On a refusal no service that mounts a named volume starts (`docker compose ps -a` shows the
+guard's exit code; `docker logs siem-hardened-volume-guard` says why).
+
+The demo marks the volumes itself. The base compose file has a one-shot `demo-profile-mark` that
+writes `demo` into `hardened-profile-state` on every demo start, before any demo service that
+holds data starts; the hardened override turns it into a no-op. So `make up` on volumes the
+hardened profile created makes the next `make up-hardened` refuse, even if the demo wrote nothing
+the guard looks for. `hardened-profile-state` is declared in the base file too, so `make down`
+(`down -v`) deletes it with the data.
+
+To start the hardened profile after a demo, delete the demo's volumes first (`make down`; this
+deletes the demo data) or use another compose project (`docker compose -p fengarde-prod ...`).
+The container names are fixed (`siem-*`), so two projects cannot run at the same time, and a
+stopped container of one project blocks the other's `up` until it is removed.
+
+The ordering holds for `up` and `make up-hardened`. Operator actions that skip dependencies also
+skip the guard and the demo mark: `docker compose up --no-deps`, `docker compose run --no-deps`,
+and `docker start` of an existing container. A marker that is neither `hardened` nor `demo`
+(an empty file, say) is refused like the demo's, even with `FENGARDE_ADOPT_VOLUMES=hardened`.
+
+Volumes from a hardened run made before this guard existed have data and no marker. Adopt them
+with one start, the variable on the command line only:
+
+```sh
+FENGARDE_ADOPT_VOLUMES=hardened docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
+```
+
+Never set it for demo volumes, and never put it in `infra/hardened.env`: the surface check reports
+`volumes-from-demo` OPEN while it is set, so `make up-hardened` stops. It does not adopt volumes
+marked `demo`. If you are sure such volumes hold only hardened data, delete the marker yourself
+(`docker run --rm -v infra_hardened-profile-state:/state busybox:1.36 rm /state/fengarde-profile`)
+and adopt them as above.
+
 ## Design note: every SECURITY.md surface, and what the hardened profile does to it
 
 Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
@@ -53,9 +134,11 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
 | 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
-| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies use the plugin's default cookie password (LIMIT below). |
+| 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
+| 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
+| 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
-| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
+| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
@@ -68,7 +151,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | 8 | Ingest spool in cleartext | off | off; the check flags it if you enable it |
 | 9 | Webhooks | none configured | unchanged (operator configuration) |
 | 10 | API key pepper | empty | required (`FENGARDE_API_KEY_PEPPER`) |
-| 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it |
+| 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it. Inside the compose network, OpenSearch speaks HTTPS with FENGARDE's own CA (row above); the rest of the internal traffic is plaintext (Known limits). |
 | 11 | `/metrics` endpoints | open by design | unchanged: open by design, compose network only (ACCEPTED) |
 | 12 | Modbus change ticket | unvalidated | unchanged (no ticketing system to check against) |
 
@@ -85,56 +168,159 @@ It renders the merged compose configuration the way `docker compose up` would (w
 `docker compose config` when the CLI is present; nothing is started) and prints one line per
 surface: `OPEN`, `CLOSED`, `ACCEPTED` (open on purpose), `LIMIT` (a gap configuration cannot close)
 or `INFO` (operator configuration). `--strict` exits 1 when anything is OPEN; `make up-hardened`
-runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces and
-the hardened profile none.
+runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces (with
+`--observability`) and the hardened profile none, with three LIMIT lines.
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
 in it.
 
+## Rotating secrets: `make rotate-hardened`
+
+```sh
+make rotate-hardened ROTATE_ARGS=--dry-run                      # list what would change
+make rotate-hardened                                            # rotate the default set
+make rotate-hardened ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN" # one secret (update your shippers too)
+```
+
+`tools/rotate_hardened.py` works on the running stack. The three OpenSearch users (`admin`,
+`kibanaserver`, `fengarde_indexer`) are changed through the security REST API with the
+super-admin client certificate, because `admin` and `kibanaserver` are reserved users that the
+API refuses to change otherwise (live: the `admin` user got 403 "Resource 'kibanaserver' is
+reserved"). Grafana's admin is changed through Grafana's API when Grafana runs, and skipped
+otherwise. Each new password is checked by logging in with it. Only then does the env file get
+the new values, and `docker compose up -d` recreates the services that were running.
+
+Before any change it stops, with nothing done (exit 2), when a container that this `up -d` would
+recreate has a fixed `container_name` already used by another compose project (the names come
+from `docker compose config`, so new services are covered), and when `--no-restart` is asked for
+while the OpenSearch admin password rotates (OpenSearch's healthcheck reads that password from the
+container environment, which only the restart renews).
+
+A failure before the env file is replaced is undone, or reported as uncertain; never silently
+left. The undo of each change is registered before its request is sent, because a change can be
+applied even when its answer is lost or its login check fails. A failed check, Ctrl-C and an
+unexpected error (docker missing, a malformed answer) all run the undos, and an error inside one
+undo does not skip the others. Each undo first logs in with the old value, sends the old value
+again only if that fails, and then checks that the old value logs in. When every undo is checked,
+the tool removes `infra/hardened.env.rotating` and says "rolled back" (exit 1). When an undo cannot
+be checked (the service stopped answering, an undo raised an error, or a second Ctrl-C stopped
+the undos, including one pressed while the failure line prints), it does not claim a rollback: it
+prints `STATE UNCERTAIN` with the services to check and keeps `infra/hardened.env.rotating`,
+possibly the only copy of a live value (exit 3). Find out which value each named service accepts,
+make the env file hold it, then delete the `.rotating` file; a later run refuses to start while
+that file exists and says the same. Ctrl-C is ignored while that final report prints, so it is not
+cut short.
+
+Once every change is checked, the env file follows the services instead. If replacing it fails
+(a file lock on Windows, say) or is interrupted, the tool prints `STATE: the services use the NEW
+values`, keeps `infra/hardened.env.rotating`, which holds those values, and exits 3: move it over the
+env file and run the printed `up -d`. Interrupted just after the replace, the env file and the
+services agree and the tool says the containers were not recreated (exit 4). With only
+environment keys (nothing changed in a service), a failed replace changes nothing (exit 1).
+
+Only a process that is killed outright (no chance to undo or report) leaves the state unchecked
+without one of these messages. These cases are tested with a fake stack, not live.
+
+The undo converges on the env file, not on whatever the service held before: OpenSearch users
+are set back to the env file's values, so a password that had drifted from the file (changed by
+hand before the run) ends on the file's value after a rollback. Grafana's undo has to log in, so
+a Grafana password that had drifted is reported as uncertain instead.
+
+If the final `docker compose up -d` fails (exit 4), the services and the env file already agree on the new
+values, but compose creates every container before it starts any, so services may be left
+stopped: the tool says so and prints the command to run once the error is fixed (seen live,
+below). By default it also rotates
+`REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
+`FENGARDE_API_KEY` and `FENGARDE_INGEST_TOKEN` only with `--only`, because callers outside the
+stack hold them. It refuses `FENGARDE_API_KEY_PEPPER` and `FENGARDE_ADMIN_PASSWORD`. No value is
+printed or put on a command line. Pass `-p NAME` if the stack runs under its own compose project
+name.
+
 ## Known limits (the check prints them as LIMIT)
 
-- **MFA is not forced.** TOTP is per-user opt-in; enable it for every admin right after the first
-  login. Enforcing it needs a ws3 change (follow-up).
-- **OpenSearch HTTP is plaintext inside the compose network.** It uses basic auth and is not
-  published; TLS terminates at Caddy. Anyone who can join the compose network can see that
-  traffic.
-- **Transport TLS uses the image's demo certificates.** That is fine for the single node here.
-  Replace them before running a cluster; `infra/docker-compose.ha.yml` is not covered by this
-  profile.
-- **Passwords are applied on first boot only.** OpenSearch copies its users into the security
-  index on the first start of an empty `os-data` volume. Grafana keeps its admin password in
-  `grafana-data`, and the RBAC store keeps the first admin. A new `infra/hardened.env` does not
-  change passwords on existing volumes. To rotate, use the OpenSearch security REST API (or
-  `securityadmin.sh`), Grafana's admin UI and the console's user management, then update the env
-  file. Or start from fresh volumes (`make down-hardened`, then `docker volume rm` the volumes;
-  this deletes data).
-- **Moving from the demo to the hardened profile on the same volumes** keeps the demo's
-  unsecured OpenSearch data and Grafana's `admin` password. Start the hardened profile on fresh
-  volumes.
-- **Dashboards cookie password not set.** `opensearch_security.cookie.password` keeps the plugin's
-  default, so Dashboards session cookies are signed with a known key. Setting it needs a mounted
-  `opensearch_dashboards.yml` (follow-up).
-- **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
-  the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
+- **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
+- **The first enrolment trusts the password.** Until an admin has enrolled, or after a full admin
+  resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
+  the second factor, and the other party's sessions end. Enrol right after the install and after
+  creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
+- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
+  can copy a full admin's session row under another token. Redis is password-protected and not
+  published; this predates S3b. Binding the token into the signature is a follow-up.
+- **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
+  enable or verify count per account in a separate namespace. Someone holding the password
+  therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
+  million codes per step.
+- **The machine key has no second factor.** `FENGARDE_API_KEY` (in `infra/hardened.env`) passes
+  `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
+  env file holds a credential that MFA does not cover.
+- **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
+  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-3 to WS-6 do not. None of them is
+  published; anyone who can join the compose network can read that traffic. Follow-up: TLS for
+  the bus and the internal HTTP hops.
+- **Anyone with Docker access on the host reads every secret.** The secrets are container
+  environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
+  a file in a Docker volume (`opensearch-tls-ca`), next to `ca.pass`, the password that unlocks
+  it: only the one-shot certificate job mounts that volume, so the pass file adds no protection
+  beyond the volume's. Docker access is root-equivalent on the host anyway; keep it to the
+  operators who already read `infra/hardened.env`. The volumes hold the data unencrypted. Leaf
+  certificates are re-issued only when the stack starts within 30 days of their expiry (825
+  days); a stack that runs for more than two years without a restart will need one. The six TLS files are replaced one at a time, not as one
+  atomic step; `set.sha256`, written after the last, marks a complete set, and a start that finds
+  a mix re-issues them all. To replace the CA itself, stop the stack and remove the three
+  `opensearch-tls*`/`opensearch-ca` volumes; the next start makes a new CA.
+- **Only one OpenSearch node is covered.** `infra/docker-compose.ha.yml` (three nodes) is not part
+  of this profile and keeps its own configuration. With one node, transport TLS hostname
+  verification is off (`enforce_hostname_verification: false`); nodes are still authenticated by
+  the FENGARDE CA and the pinned `nodes_dn`. A multi-node version would need it on.
+- **A new env file does not change stored passwords; `make rotate-hardened` does.** OpenSearch
+  copies its users into the security index on the first start of an empty `os-data` volume, and
+  Grafana keeps its admin password in `grafana-data`, so editing `infra/hardened.env` alone
+  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" below). It does not
+  rotate the API key pepper, the console users (change those in the console) or the TLS CA, and
+  the services see 401 from OpenSearch for the minute the restart takes.
+- **The demo does not refuse hardened volumes.** `make up` (demo) on volumes the hardened profile
+  created starts OpenSearch with its security plugin off on the hardened data, so that data is
+  readable without a login on `127.0.0.1:9200` while the demo runs. The demo only marks the
+  volumes, so the next hardened start refuses them. Use a separate compose project for demos on a
+  host with a hardened install.
+- **Without a marker, the volume guard checks for known data files only.** It recognises the
+  first-start files listed in "Volumes from another profile", in those five volumes. A volume
+  holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
+  passes as fresh. Any demo start writes the `demo` marker, so this matters only when
+  `hardened-profile-state` was deleted separately.
+- **`infra/hardened.env` is owner-only from creation, and only then.** `tools/hardened_env.py`
+  creates the file (never an existing one) already restricted: POSIX mode 600; on Windows, where mode
+  bits are ignored, a protected access list with one entry, the current user's SID with full access,
+  set by `CreateFileW` at creation, so the file never inherits the folder's entries. Owner and access
+  list are checked on the open handle before any secret is written, the secrets go through that same
+  handle, and on Windows no other handle can open, rename or delete the file meanwhile (share mode 0).
+  Afterwards the path must still name that file; any failure deletes it and exits 1. Tested with a
+  fake Win32 API on Linux and the real one on Windows (CI job `env-file-acl-windows`). Not covered:
+  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access).
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (open PR #245, not merged)
+- **Only the shared HTTP ingest token is provisioned.** Roadmap S2 (PR #245, ADR-012 amendment S2)
   adds per-sender tokens for "observed" evidence keys, read from
   `FENGARDE_INGEST_SENDER_TOKENS_FILE` (one `<sender_id> <token>` per line; the shared
   `FENGARDE_INGEST_TOKEN` stays required). This profile does not generate or mount that file yet,
-  so after S2 a hardened install has no per-sender tokens until you add them yourself. Follow-up
-  once #245 merges: `tools/hardened_env.py` writes a sender-tokens file and this override mounts it.
+  so a hardened install has no per-sender tokens (no key is `observed`) until you add them
+  yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
+  mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand once (below); CI checks the configuration
-  only.
+- **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
+  (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with
+  `tools/hardened_live_check.py` (see "Live check"). It does not cover what the hand runs below
+  also checked: the Dashboards login itself (CI checks only that anonymous access gets 401), the
+  Grafana guard, the RBAC store surviving a ws3 restart, and Docker Desktop on Windows.
 
-## Live runs, 2026-12-02 (by hand, Docker Desktop on Windows 11, Compose 5.1)
+## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs, each on a fresh set of volumes. Neither is part of CI.
+Two runs on 2026-12-02 and more on 2026-12-03, each starting on a fresh set of volumes, all by
+hand, before CI job `hardened-boot` existed.
 
 ### First run
 
@@ -188,7 +374,168 @@ The compose files at that head are the ones in this commit, except for `WS1_SEED
 Not covered by the re-run (unchanged since the first run): the Dashboards login itself, the
 Grafana guard, indexing as `fengarde_indexer`, and the RBAC store surviving a ws3 restart.
 
-## Live check (manual, not reproduced in CI)
+### S3b items a and b, 2026-12-03 (branch head 755ef8a8)
+
+- **Fresh volumes** (new compose project): `up -d` exit 0 after 141 s, image build included. The
+  guard exited 0 ("fresh volumes; marked them as hardened") and the marker reads `hardened`. Every
+  service was healthy or had exited 0. The guard's read-only mounts did not change volume
+  ownership: `os-data` belongs to `opensearch:opensearch`, and the ws3 data directory to
+  `10001:10001` with `rbac.sqlite` in it.
+- **Restart on the same volumes** (`down`, then `up -d`): the guard exited 0 ("volumes were created
+  by the hardened profile"), twice.
+- **Volumes holding data without a marker.** These were the volumes of the 2026-12-02 re-run, a
+  hardened run made before the guard existed. `up -d` exit 1: `service "hardened-volume-guard"
+  didn't complete successfully: exit 1`. The guard named `os-data/nodes`, `redis-data/dump.rdb`,
+  `redis-data/appendonlydir`, `ws3-indexer-data/audit.jsonl` and more. None of Redis, OpenSearch,
+  WS-3, WS-6 or Grafana started: their containers stayed `created`. A demo set of volumes (`make
+  up`) was listed read-only and holds the same files. The refusal itself was not run on a demo set.
+- **Dashboards cookie key.** The mounted file carries the `${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}`
+  line, and the container has a 48-character value. Login as `admin`: 200, with a
+  `security_authentication` cookie. The account API answered 200 with that cookie and 401 without
+  it. Unsealing that cookie inside the container (`@hapi/iron`, the library Dashboards seals it
+  with) succeeded with the env key and was refused with the plugin's default key (`Bad hmac
+  value`).
+- **Missing variable.** The Dashboards image with the mounted file and no
+  `FENGARDE_DASHBOARDS_COOKIE_PASSWORD` exits 1: `Unknown environment variable referenced in config
+  : FENGARDE_DASHBOARDS_COOKIE_PASSWORD`.
+
+### Review fix for #256: hardened, then demo, then hardened (2026-12-03)
+
+One new compose project on fresh volumes, with the demo marker and the guard as in this commit.
+`docker compose -f infra/docker-compose.yml config --volumes` lists `hardened-profile-state`, so
+`make down` (`down -v` on that file) deletes it; `down -v` itself was not run.
+
+- **Hardened on fresh volumes**: `up -d` exit 0 after 318 s (image build included); the guard
+  exited 0 ("fresh volumes; marked them as hardened"); `demo-profile-mark` ran as the no-op and
+  exited 0; the marker read `hardened`. `down` exit 0.
+- **Demo (`make up`) on the same volumes**: `up -d` exit 0 after 106 s; `demo-profile-mark` exited
+  0 before Redis started (finished 1.8 s earlier); the marker read `demo`. `down` exit 0.
+- **Hardened again**: `up -d` exit 1 after 9 s, `service "hardened-volume-guard" didn't complete
+  successfully: exit 1`; the guard said the demo profile had started on these volumes. Redis,
+  OpenSearch, the ws3 init and the ws1 spool init stayed `created`; no container of the project
+  was running.
+- **The same with `FENGARDE_ADOPT_VOLUMES=hardened`**: exit 1 again, nothing running; the marker
+  still read `demo`. `down` (no `-v`) left no container.
+
+### S3b items d and e: own TLS certificates and rotation (2026-12-03)
+
+One compose project on a fresh set of volumes, used for three passes in a row. The compose files
+and the tool are the ones in this branch; the failed-restart message was improved after pass 2.
+
+- **Boot (pass 1)**: `up -d` exited 0 after 284 s; `opensearch-certs` and provisioning exited 0;
+  OpenSearch, ws3 and the console healthy.
+- **TLS**: plain HTTP to OpenSearch inside its container got no answer (curl exit 52); no demo
+  certificate file in `config/` and no sign of the demo installer in the log. The security
+  plugin's certificate list showed `CN=opensearch,OU=FENGARDE` issued by
+  `CN=FENGARDE OpenSearch CA` for both HTTP and transport. From the ws3 container, a TLS 1.3
+  connection to `opensearch:9200` verified with the FENGARDE CA and failed with the system store
+  (`CERTIFICATE_VERIFY_FAILED`); ws3 logged no TLS errors. Dashboards reported green over its
+  verified connection and logged no TLS errors.
+- **Rotation 1 (Grafana not running)**: dry run listed the plan; the real run skipped Grafana with
+  its message, changed and checked the three OpenSearch passwords, replaced 5 values in the env
+  file and recreated the containers; exit 0 after 181 s. Each OpenSearch user then got 200 with
+  the new password and 401 with the old one; Redis refused the old password; Dashboards green.
+  `down` (no `-v`) left no container.
+- **Pass 2**: Grafana started with its env password (200); WS-3's own `OpenSearchStore` (https,
+  `fengarde_indexer`, the CA file) indexed a document and read it back.
+- **Rotation 2 (Grafana running)**: the three OpenSearch passwords and the Grafana admin password
+  changed and checked, 6 values replaced in the env file. The final `docker compose up -d`
+  failed: an unrelated stopped container from another compose project held the
+  `siem-prometheus` name. Compose had already recreated the other containers but not started
+  them, so the stack was down. The tool exited 1; its message then only said "run it again",
+  which is why it now says services may be stopped, prints compose's error and the command.
+- **Pass 3 (restart by hand)**: `up -d` exited 0 (Grafana started with `--no-deps`, Prometheus
+  left out). Each OpenSearch user and Grafana `admin`: new password 200, old 401; the Grafana
+  start-up guard passed with the new value; WS-3's `OpenSearchStore` indexed and read back a
+  document as `fengarde_indexer`; Redis refused the old password and accepted the new one; the
+  certificate job found its files current and issued nothing; ws3 logged no 401. Dashboards
+  green (checked by the pass-2 script, whose remaining checks ran once pass 3 had restarted the
+  stack). `down` (no `-v`) left no container.
+
+### Review fixes for #262 (2026-12-03)
+
+A new compose project on fresh volumes, with the tool at commit 8f1297e6:
+
+- **Boot**: `up -d` exited 0 after 157 s; the certificate job exited 0; OpenSearch healthy;
+  provisioning ran.
+- **Rotation**: the default set without Grafana (skipped with its message): three OpenSearch
+  passwords changed and checked, 4 values replaced, containers recreated, exit 0 after 168 s;
+  OpenSearch healthy again afterwards.
+- **Audit log**: `security-auditlog-*` held 20 documents (17 `INDEX_EVENT`, 2 `FAILED_LOGIN`,
+  1 `COMPLIANCE_INTERNAL_CONFIG_WRITE`). Only the compliance document mentions `internalusers`.
+  None of the 20 holds an old or a new OpenSearch password in plain text, and none holds a
+  password hash.
+- **Preflight against real Docker** (`clashes()`, nothing started): in a new project with Grafana
+  running it reports `siem-prometheus (compose project 'infra')`, the clash that stopped rotation
+  2 above. In project `infra`, or without Grafana, it reports nothing.
+- `down` (no `-v`) left no container.
+
+The rollback paths (R1-R3, Ctrl-C and unexpected errors, an error inside an undo, STATE UNCERTAIN) are
+tested with the fake stack only.
+
+Not covered: the env file's mode on Windows (it showed 644; S3b item f), certificate renewal
+against a real clock (the 30-day window was tested by forcing it on throwaway volumes), and a
+multi-node cluster.
+
+These runs were made on each branch before #256 and #262 met: the merged profile (volume guard
+and FENGARDE's own OpenSearch TLS together) has not been booted by hand yet.
+
+### S3b item c (admin TOTP), 2026-12-03 (branch head daf3e638)
+
+Volumes from an earlier hardened run, whose `admin` had no TOTP. Requests went through Caddy and
+nginx to WS-3, which logged `FENGARDE_REQUIRE_ADMIN_MFA=true`.
+
+- Login as `admin`: 200, `mfa_setup_required: true`; `/api/auth/me` 200 with the same flag.
+- With that session: `/api/alerts`, `/api/incidents`, `/api/audit`, `GET` and `POST
+  /api/triage/users` answered 403 `mfa_setup_required`. `/api/ops/ws1`, which nginx gates with
+  `auth_request /auth/check-admin`, answered 403 as well.
+- `mfa/enable` 200 and `mfa/verify` 200 (`mfa_active: true`). The same session then got
+  `mfa_setup_required: false` and 200 on `/api/alerts`, `/api/ops/ws1` and `/api/audit`.
+- Next login without a code: 401. With the next code: 200, `mfa_setup_required: false`.
+- Not covered: the console's enrolment screen in a browser (the flow above is the HTTP API it calls).
+
+### S3b item c review fixes, 2026-12-03 (branch head c11766fc)
+
+New compose project, fresh volumes; `up -d --build` exited 0 after 234 s. Every request went through
+Caddy and nginx to WS-3.
+
+- **Per-session gate**: two password-only sessions; the first one's `enable` ended the second one
+  (401). A session opened between enable and verify was enrolment-only and was ended by `verify`.
+  The verifying session became a full admin (alerts and audit 200). A login without a code then
+  got 401. A login with a code got a full session.
+- **Replace**: `enable` without a code 409, with a wrong code 409, with a current code 200 (other
+  sessions ended; this one enrolment-only until verified). Verify in the same 30 s step 401 (the
+  code's step was used), in the next step 200.
+- **Reset**: an admin `bob` enrolled. Another admin's `enable` for bob without `reset` 409, with
+  `"reset": true` 200. Bob's session ended; his next password login was enrolment-only. The audit
+  trail holds `mfa_reset`.
+- **Console**: the Account page (page text in a browser, English and German) shows "Two-factor
+  authentication is active." with Password, "Current 6-digit code" and "Replace authenticator";
+  no console errors.
+- **Redis**: the bus Redis runs the Lua compare-and-set that `mark_mfa` now uses; a missing key is
+  not created and the TTL is kept.
+- The 503 on a user-store error and the `mark_mfa` race are tested in
+  `services/ws3-indexer/test_admin_mfa_required.py`, not live (this run used the code before them).
+
+## Live check
+
+`tools/hardened_live_check.py` checks a running hardened stack from outside: every service healthy
+and no demo feeder; compose refuses to render without `FENGARDE_ADMIN_PASSWORD` or
+`FENGARDE_INGEST_TOKEN`; OpenSearch 401 for anonymous and the demo credentials, 200 for the three
+FENGARDE users, WS-3 configured as `fengarde_indexer`; console, OpenSearch, Redis, HTTP ingest and
+syslog TCP not reachable from the host, Dashboards and the inventory API 401 anonymous; the console
+over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wrong password, admin
+login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
+`https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
+indexed in `events-*`. Secrets go to curl on stdin, never on a command line. Exit 0 all passed, 1 a
+check failed, 2 the stack is not up. CI job `hardened-boot` runs it on fresh volumes on every PR;
+`tools/test_hardened_live_check.py` (gate) proves each check can fail.
+
+```sh
+python tools/hardened_live_check.py --env-file infra/hardened.env
+```
+
+The same by hand, a few of the checks:
 
 Only one stack at a time: the hardened profile uses the same container names and ports as the
 demo stack.
@@ -199,9 +546,11 @@ make up-hardened
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env ps   # all healthy, provision exited 0
 set -a; . infra/hardened.env; set +a
-docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/            # 401
-docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' -u "readall:readall" http://localhost:9200/   # 401
-printf 'user = "admin:%s"\n' "$OPENSEARCH_ADMIN_PASSWORD" | docker exec -i siem-store curl -s -K - http://localhost:9200/_cat/indices   # FENGARDE indices
+CA=/usr/share/opensearch/config/fengarde-tls/ca.pem
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9200/                    # 000: HTTPS only
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' --cacert $CA https://localhost:9200/     # 401
+docker exec siem-store curl -s -o /dev/null -w '%{http_code}\n' --cacert $CA -u "readall:readall" https://localhost:9200/   # 401
+printf 'user = "admin:%s"\n' "$OPENSEARCH_ADMIN_PASSWORD" | docker exec -i siem-store curl -s --cacert $CA -K - https://localhost:9200/_cat/indices   # FENGARDE indices
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/        # 000: the console is not published
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9200/        # 000: OpenSearch is not published
 curl --cacert fengarde-root.crt --resolve siem.internal:443:127.0.0.1 -s -o /dev/null \

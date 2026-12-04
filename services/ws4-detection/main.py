@@ -28,7 +28,7 @@ sys.path.insert(0, str(SERVICES))
 from shared.bus import Bus  # noqa: E402
 from shared.envelope import valid_tenant_id  # noqa: E402
 import engine as _engine  # noqa: E402
-from engine import load_rules  # noqa: E402
+from engine import evidence_window_key, load_rules  # noqa: E402
 from causal_alert import build_causal_keys  # noqa: E402
 from shared.window import DequeWindowCounter  # noqa: E402
 from scoring import Scorer  # noqa: E402
@@ -436,9 +436,18 @@ class Detector:
             else:
                 try:
                     assert counter is not None
-                    results = counter.hit_many([
-                        ("distinct", p.key, p.now, p.window_ms, p.value) if p.kind == "distinct"
-                        else ("hit", p.key, p.now, p.window_ms, p.member) for _r, p in todo])
+                    ops: list = []
+                    at: list[int] = []
+                    for _r, p in todo:
+                        at.append(len(ops))
+                        ops.append(("distinct", p.key, p.now, p.window_ms, p.value) if p.kind == "distinct"
+                                   else ("hit", p.key, p.now, p.window_ms, p.member))
+                        if p.kind == "distinct" and p.evidence_member:
+                            # roadmap S11: the distinct rule's keyed evidence window, same round trip
+                            ops.append(("keyed", evidence_window_key(p.key), p.now, p.window_ms,
+                                        (p.value, p.evidence_member)))
+                    raw = counter.hit_many(ops)
+                    results = [raw[i] for i in at]
                 except (TypeError, ValueError):
                     # keep evaluate()'s per-rule fail-closed guard: re-run singly
                     results = [None if (ok := r._finish_unbatched(p)) is None else ok for r, p in todo]
@@ -845,6 +854,12 @@ def main():
     # P2.4: watch WS-4's own output topics for backpressure buildup (signal-only;
     # see start_depth_watchdog's docstring for why internal topics aren't trimmed).
     log = get_logger("ws4-detection")
+    from causal_alert import ws1_direct_is_set  # noqa: E402
+    if ws1_direct_is_set():
+        # ADR-012 S2: the flag used to turn keys "observed" on the peer ip alone; a gateway/NAT address vouches for
+        # nobody, so it is retired. Say so instead of silently ignoring an operator's setting.
+        log.warn("FENGARDE_WS1_DIRECT is retired and has no effect: causal keys are 'observed' only for senders "
+                 "authenticated by a per-sender ingest token (ADR-012 amendment S2)")
     shutdown = threading.Event()
     warn_at = int(os.getenv("DETECTION_OUTPUT_DEPTH_WARN", "100000"))
     watchdog = start_depth_watchdog(Bus(), log, shutdown,

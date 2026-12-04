@@ -15,12 +15,25 @@ OS="${OPENSEARCH_URL:-http://opensearch:9200}"
 # S3 hardened profile: with the OpenSearch security plugin on, every call carries the admin
 # credential. It goes through a curl config file (mode 600, removed on exit) so the password is
 # not on any command line. Unset (the demo profile) = no auth, exactly as before.
+# S3b d: with OPENSEARCH_CA_FILE set (hardened profile, https), curl verifies OpenSearch's
+# certificate against FENGARDE's own CA (infra/opensearch/hardened-certs.sh) and nothing else;
+# it rides in the same config file.
 AUTH=""
-if [ -n "${OPENSEARCH_USERNAME:-}" ]; then
+if [ -n "${OPENSEARCH_USERNAME:-}" ] || [ -n "${OPENSEARCH_CA_FILE:-}" ]; then
   CFG="$(mktemp)"
   trap 'rm -f "$CFG"' EXIT
   chmod 600 "$CFG"
-  printf 'user = "%s:%s"\n' "$OPENSEARCH_USERNAME" "${OPENSEARCH_PASSWORD:-}" > "$CFG"
+  : > "$CFG"
+  if [ -n "${OPENSEARCH_USERNAME:-}" ]; then
+    printf 'user = "%s:%s"\n' "$OPENSEARCH_USERNAME" "${OPENSEARCH_PASSWORD:-}" >> "$CFG"
+  fi
+  if [ -n "${OPENSEARCH_CA_FILE:-}" ]; then
+    if [ ! -s "$OPENSEARCH_CA_FILE" ]; then
+      echo "provision: OPENSEARCH_CA_FILE $OPENSEARCH_CA_FILE is missing or empty" >&2
+      exit 1
+    fi
+    printf 'cacert = "%s"\n' "$OPENSEARCH_CA_FILE" >> "$CFG"
+  fi
   AUTH="-K $CFG"
 fi
 

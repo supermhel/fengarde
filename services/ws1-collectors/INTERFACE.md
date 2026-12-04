@@ -46,11 +46,18 @@
     `{source_type, raw: <the record>, meta: {received_at, ingest_id, format,
     trace_id, tenant_id}}` — `raw` is the wire record (the parser's own key
     convention), `meta.format` is `ndjson`/`json-array`. Bearer token
-    (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Body cap → 413,
-    per-source rate limit (reuses the syslog tenant/source token buckets) → 429,
+    (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Optional per-sender
+    tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
+    per line; one id on several lines = rotation): a request presenting one
+    gets `meta.sender_auth = {method: "token", id: <sender_id>}`, the only
+    input that makes a causal key `observed` (ADR-012 amendment S2). The
+    shared token and the peer address never set it. Body cap → 413,
+    per-source rate limit (reuses the syslog tenant/source token buckets; keyed by
+    (sender, label) under a per-sender token) → 429,
     malformed records counted in `skipped` (never abort the batch), bus down →
     spool (202) or 503 without a spool. Idempotent redelivery via the
-    `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`). Full
+    `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
+    hashes the sender under a per-sender token). Full
     contract detail and response precedence: `docs/ingest-http.md`.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
@@ -71,6 +78,13 @@
   keeps the seed on and logs a warning.
 - Other tuning env vars: `SYSLOG_UDP_WORKERS`, `SYSLOG_UDP_QUEUE_MAXSIZE`,
   `SYSLOG_UDP_SO_RCVBUF`, `PORT` (health server).
+- `/health` (on `PORT`) answers 503 `degraded` while the bus is unreachable, and also while a required ingest listener
+  is down, with a fixed reason in `error`: syslog UDP always (failed bind, or its receive or a worker thread died),
+  syslog TCP always (a failed bind or construction is kept as a failed listener, not as "not configured"), HTTP/JSON
+  when requested (`FENGARDE_INGEST_TOKEN` or `FENGARDE_INGEST_DEV_LOOPBACK` set: a failed construction, for example
+  an unusable `INGEST_HTTP_SPOOL_PATH`, a failed bind, or a stopped listener). With neither set, the HTTP listener is
+  refused on purpose, logged at start, and counts as not configured. With `FENGARDE_INGEST_SENDER_TOKENS_FILE` set, a
+  listener that does not start makes ws1 exit with status 2 instead.
 
 ## Mocks provided
 - `mocks/sample_syslog.txt`, `mocks/sample_snmp.json`, `mocks/sample_netflow.json`

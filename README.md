@@ -68,9 +68,12 @@ so any piece can be scaled or replaced without rewriting the others.
   Merkle hash-chain evidence package that the API verifies before serving it.
   Links are *causal* only where an id the source itself assigned backs them:
   Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor,
-  and only when ws1 is directly reachable (`FENGARDE_WS1_DIRECT=1`). Measured on
+  and only when the sender is identified by its own ingest token, never by its
+  address (ADR-012 amendment S2, proposed; client certificates next). Measured on
   synthetic, builder-authored data (61 of 61 links; a shuffled-key control
-  collapses it); keyed coverage is 126 of 297 attack alerts (~42%); no real
+  collapses it); keyed coverage is 161 of 297 attack alerts (~54%), 143 (~48%)
+  with a key ws8 can link (17 of them an agent key the agent declares, never
+  causal); no real
   capture yet. Everything else is entity- or time-linked,
   not causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is
@@ -88,7 +91,7 @@ so any piece can be scaled or replaced without rewriting the others.
 | Way | Needs | What you get |
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
-| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run, with a replayable attack, the architecture, the rule list as recorded (46 of the 58 rules the repo ships today; the page has not been regenerated since) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
+| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 58 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
 | **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
@@ -198,7 +201,9 @@ to check it: `wsl -d docker-desktop sysctl vm.max_map_count`).
 ```sh
 # make preflight
 sh infra/preflight.sh
-# make up   (runs preflight first)
+# make demo (runs preflight first; stays in the foreground, streaming logs)
+sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up
+# make up   (runs preflight first; detached)
 sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up -d
 # make down
 docker compose -f infra/docker-compose.yml down -v
@@ -300,7 +305,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Rule grammar and prefilter | ✅ Works | Boolean logic, comparisons, allowlist suppression (CIDR and exact), time of day; fails closed on malformed input; rules bucketed by `class_uid` |
 | Anti-dormancy and rule-boundary guardrails | ✅ Works | CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced (`python eval/attack/fire_check.py`, re-run 2026-11-26: 21 stateful and 26 stateless rules held; all 55 MITRE-tagged rules fire on their own producer fixture; 8 tagged rules and 2 of the 3 untagged rules are not negatively verified, and the script says so): engine-versus-declaration agreement, not a claim that thresholds are well chosen |
 | **Cross-alert correlation** (WS-8) | ✅ Works | Promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic `incident_id`; bounded memory |
-| **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 126 of 297 attack alerts, ~42%, carry a causal key); all other edges are entity- or time-linked |
+| **Causal incident graph** | ⚠️ Partial | Typed DAG per incident, each edge grounded in one alert's own evidence, never a transitive inference. "Causal" holds only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, proven on synthetic data only (ADR-012 gate: 61 gradable links, 9 storylines, shuffled-key control collapses; coverage: 161 of 297 attack alerts, ~54%, carry a causal key, 143, ~48%, one ws8 can link, 17 of them an agent key the agent declares, which never makes a link causal); all other edges are entity- or time-linked |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
 | HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
@@ -310,7 +315,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Capability | Status | Notes |
 |---|---|---|
 | **Console (React)** (console rebuild) | ✅ Works | Eleven views, DE/EN, light/dark, phone widths, MFA sign-in. `check.mjs` (90 checks across three roles) and `mfa.mjs` pass against the live stack |
-| **Static console demo** (console rebuild) | ✅ Works | `npm run build:demo`: the real console on a recording of a lab run (`docs/demo/`), with an attack replay; labelled as recorded data |
+| **Static console demo** (console rebuild) | ✅ Works | `npm run build:demo`: the real console on a recording of a lab run (`docs/console/`), with an attack replay; labelled as recorded data |
 | Triage workflow | ✅ Works | Status and note per alert; concurrent writes protected (lock plus OpenSearch optimistic concurrency) |
 | AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured | `OLLAMA_URL` enables it (no default; unset means the stub), `OLLAMA_MODEL` picks the model (default `qwen2.5`); unset or unreachable degrades to a deterministic offline stub with no network calls; per-rule `llm_gate: false` opt-out; bounded concurrency. Measured so far (54 labelled alerts, 2026-10-28, no stub fallback in the model runs): with the shipped prompt `qwen2.5:3b` was right on 1 of 54 and `qwen2.5:7b` on 7 of 54 (13%), both mostly answering `suspicious`, against 24% for the offline stub and 81.5% for always answering malicious. `llama3.1:8b` (2026-12-02, same prompt, stub share 0) was right on 7 and 9 of 54 in two runs (production / `--direct`): it called 35 and 38 of the 44 real attacks benign and none malicious. A rewritten prompt that forces benign/malicious reached 29-33% (3B) and 48% (7B) on 21 held-out alerts, still below always-malicious (86%) with most real attacks called benign; the 3B and 7B intervals overlap at that size, and some labels cannot be decided from one event ([`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md)) |
 | Alert and incident reports | ✅ Works | Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft (3 stages, 2 languages); entity-specific facts are explicit `[ANALYST MUST PROVIDE]` placeholders, never fabricated; incident-level draft built from the verified evidence package |
@@ -328,6 +333,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Versioned REST API | ✅ Works | OpenAPI 3.1 (`contracts/triage-api.yaml`), bare or `/api/v1/...`; spec-versus-code drift is CI-tested |
 | Outbound webhooks | ✅ Works, opt-in | HMAC-SHA256 signed; see [`docs/webhooks.md`](docs/webhooks.md) |
 | Parser and rule plugins | ✅ Works | Entry-point packages, no fork needed; see [`docs/plugin-development.md`](docs/plugin-development.md) |
+| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) | Proven live 2026-12-02 ([`docs/live-verification-2026-12-02.md`](docs/live-verification-2026-12-02.md) §4, `prom.mjs` 3/3 twice): the Operations panel lists the seven scrape targets, all up, with last-scrape age and per-target bus events/s. No CPU or memory: the services export no `process_*` metrics, so those columns stay hidden |
 
 **Validation**
 
@@ -344,7 +350,6 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](CONTRIBUTING.md) |
 | TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/syslog-tcp.md](docs/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | Needed vocabulary sits behind a Siemens support login |
-| Prometheus health panel with data | ⚠️ Not proven | The unreachable state is tested; the populated state is not |
 
 > **No AI required.** The pipeline produces real alerts with zero infra and no LLM;
 > Ollama triage is an optional layer that degrades gracefully to a stub.
@@ -502,7 +507,8 @@ that is not a demo, use the **hardened profile** (`make up-hardened`,
 console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
 The hardened profile has no open surface in the configuration check
 (`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice (results in
-the doc), and the live boot is not part of CI. The
+the doc), and CI boots it on every PR (Linux, job `hardened-boot`, checked from
+outside by `tools/hardened_live_check.py`). The
 RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
 detection engine executes rule files — only run rules you trust.
 See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to

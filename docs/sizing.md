@@ -41,6 +41,16 @@ need for 250 events/s on an idle 8-core server?") is **not measured** — size
 from the nearest measured point and leave headroom, or measure it yourself
 with `tools/fengarde_loadtest_live.py` on your host.
 
+### CI runner envelope (not server hardware)
+
+On standard GitHub-hosted runners (4 vCPU, ~15 GiB; loadtest section 8), WS-2 x2 +
+WS-4 x3: run 1 (AMD EPYC 7763) held its whole 100-800 events/s ramp; run 2 (Xeon
+6975P-C) held through 1,200 events/s and fell behind at 1,600 (WS-4 first, the
+runner's CPU full). A 12-minute soak at 500 events/s held on both, with the WS-8
+correlation backlog flat. These are CI runner numbers,
+not a server envelope; re-run them on your own host with the workflow
+`.github/workflows/capacity-envelope.yml` or the commands in loadtest section 2.
+
 ### What was measured about the machine
 
 From loadtest.md's own limits section — everything below applies to the rows

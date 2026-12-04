@@ -101,9 +101,14 @@ def test_storyline() -> None:
     _check("(b) the gate-seed sweep row IS the graded key_shuffle (one control, not two)",
            (row["matched"], row["n_predicted"]) == (g["key_shuffle"]["matched"], g["key_shuffle"]["n_predicted"]))
     u = _graded(UNKEYED)
-    _check("(b) a storyline with no oracle causal_links is no_keys: no baseline, coverage still reported",
+    # A link-less storyline may still carry keys ws8 cannot link (its Windows 4624 logon keys since the twin logon
+    # fix): no_keys means "nothing to grade", so the check is on LINKABLE keys, not on every key.
+    import keyed_coverage as kcov  # noqa: PLC0415
+    u_win = kcov.pool({UNKEYED: u["keyed_coverage"]})
+    _check("(b) a storyline with no oracle causal_links is no_keys: no baseline, coverage still reported, and none of "
+           "its keyed alerts carries a key ws8 can link",
            u["status"] == "no_keys" and "baseline" not in u and u["coverage"]["n"] > 0
-           and u["coverage"]["k"] == 0, str(u["coverage"]))
+           and u_win["total"]["keyed_linkable"] == 0, f"{u['coverage']} {u_win['total']}")
     _check("(b) a link-less storyline is excluded from the pool, its alerts stay in the coverage denominator",
            report.causal_links_pooled({UNKEYED: u})["coverage_all_storylines"]["attack_alerts"] == u["coverage"]["n"])
 
@@ -244,8 +249,7 @@ def test_observed(section: dict) -> None:
         """The F1 mutant: ws4 keeps labelling keys ``observed`` but leaves the sender out of the hash."""
         e = copy.deepcopy(event)
         (e.get("siem") or {}).pop("sender", None)
-        with report._ws1_direct(True):
-            keys = orig(e)
+        keys = orig(e)
         for k in keys:
             if k.get("scope_trust") == "asserted":
                 k["scope_trust"] = "observed"
@@ -283,16 +287,14 @@ def test_observed(section: dict) -> None:
     _check("(e) the real ws4 is restored after the mutation (no leak into later checks)",
            report._WS4_MOD.build_causal_keys is orig)
 
-    # F4: the specs the proxy demo replays carry the trust ws4 gives them under the CURRENT flag
+    # F4 (S2): forge specs carry the trust ws4 gives the CURRENT sender identity
     parsed = [e for e in result.events if e.parsed]
-    with report._ws1_direct(False):
-        unset_specs = report._forge_specs(report._build_chain_alerts(parsed))
     with report._ws1_direct(True):
-        set_specs = report._forge_specs(report._build_chain_alerts(parsed))
-    _check("(e) forge specs are labelled asserted with the flag unset and observed with it set (never observed while "
-           "the flag is unset)",
+        unset_specs = report._forge_specs(report._build_chain_alerts(report._with_sender_auth(parsed, False)))
+    set_specs = report._forge_specs(report._build_chain_alerts(report._with_sender_auth(parsed, True)))
+    _check("(e) S2: forge specs are asserted without an authenticated sender (even with FENGARDE_WS1_DIRECT=1) and "
+           "observed with a per-sender token identity",
            unset_specs and "observed" not in {sp["trust"] for v in unset_specs.values() for sp in v}
-           and "asserted" in {sp["trust"] for v in unset_specs.values() for sp in v}
            and "observed" in {sp["trust"] for v in set_specs.values() for sp in v})
 
     # F3: declared agent keys / agent_session links never decide scope_verified
@@ -316,22 +318,24 @@ def test_observed(section: dict) -> None:
            report.causal_links_pooled(with_agent, scope="observed")["trust"]["scope_verified"] is False)
 
     nc = obs["negative_controls"]
-    _check("(e) NEGATIVE: with the flag unset, with no siem.sender and behind a one-ip proxy nothing reads observed",
+    _check("(e) NEGATIVE: with FENGARDE_WS1_DIRECT=1, no authenticated sender, no siem.sender or one shared gateway ip "
+           "nothing reads observed",
            nc["ok"] and set(nc["scenarios"]) == set(op["graded_storylines"])
-           and all(v["flag_unset"]["ok"] and v["no_sender"]["ok"] and v["proxy_flag_unset"]["ok"]
+           and all(v["no_auth"]["ok"] and v["no_sender"]["ok"] and v["gateway_shared_ip"]["ok"]
                    for v in nc["scenarios"].values()), str(nc["ok"]))
-    sample = nc["scenarios"][KEYED]
-    _check("(e) ... the flag-unset and proxy runs still LINK (at asserted trust), the no-sender Sysmon run too",
-           sample["flag_unset"]["n_links"] > 0 and sample["proxy_flag_unset"]["n_links"] > 0
-           and sample["no_sender"]["n_links"] > 0 and set(sample["no_sender"]["links"]) == {"asserted"})
     flow = nc["scenarios"]["flow_zeek_ot_pivot"]
-    _check("(e) a sensor storyline without siem.sender fails CLOSED (no flow key at all), it is not upgraded",
-           flow["no_sender"]["n_keys"] == 0 and flow["no_sender"]["n_links"] == 0)
-    fp, fs = sample["proxy_flag_set"], sample["proxy_flag_unset"]
-    _check("(e) LIMIT, recorded not graded: behind a proxy with the flag set WRONGLY, a forger on the same proxy ip "
-           "joins genuine events at observed; with the flag unset the same replay is labelled asserted",
-           fp["forge_via_proxy"]["forged_vs_genuine_links"] > 0 and set(fp["forge_via_proxy"]["trust"]) == {"observed"}
-           and set(fs["forge_via_proxy"]["trust"]) <= {"asserted"} and fp["ok"] is None)
+    # Its only keys left are the host-scoped logon keys of its Windows 4624 alerts (one per alert, asserted, never
+    # linked); a flow key surviving without a sender would make n_keys exceed that count.
+    import keyed_coverage as kcov  # noqa: PLC0415
+    fwin = kcov.pool({"flow_zeek_ot_pivot": section["scenarios"]["flow_zeek_ot_pivot"]["keyed_coverage"]})
+    n_logon = fwin["by_source"].get("windows_eventlog", {}).get("keyed", 0)
+    _check("(e) a sensor storyline without siem.sender fails CLOSED (no flow key at all, only its asserted logon "
+           "keys), it is not upgraded",
+           flow["no_sender"]["n_keys"] == n_logon and set(flow["no_sender"]["keys"]) <= {"asserted"}
+           and flow["no_sender"]["n_links"] == 0, f"{flow['no_sender']['keys']} vs {n_logon} logon")
+    _check("(e) S2: behind one gateway with a per-sender token per host every key and link is observed and a forger "
+           "with its own token joins NO genuine event, on every keyed storyline",
+           all(v["gateway_authenticated"]["ok"] for v in nc["scenarios"].values()))
 
     # the lane self-check blocks a mislabelled or failing observed section
     import scenario_matrix as sm  # noqa: PLC0415
@@ -432,9 +436,13 @@ def test_keyed_coverage(section: dict) -> None:
                                                                      cov["attack_alerts"]) is None, str(ka["total"]))
     _check("(g) the split is identical at observed scope (the sender changes the hash, not whether a key exists)",
            ka["by_source"] == ko["by_source"] and ka["unkeyed"] == ko["unkeyed"])
+    # mcp_agent since S12: the MCP session id is the agent_session producer id, scope declared by the agent
     _check("(g) keys come only from sources whose records carry an ADR-012 producer id",
-           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json"} and ka["sources_with_keys"],
-           str(ka["sources_with_keys"]))
+           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json", "windows_eventlog", "mcp_agent"}
+           and ka["sources_with_keys"], str(ka["sources_with_keys"]))
+    _check("(g) windows_eventlog keys are logon keys only: keyed, never linkable (ws8 has no logon basis)",
+           ka["by_source"].get("windows_eventlog", {}).get("keyed", 0) > 0
+           and ka["by_source"]["windows_eventlog"].get("keyed_linkable", 0) == 0, str(ka["by_source"].get("windows_eventlog")))
     _check("(g) no unkeyed alert is a ws4 defect (key_not_on_alert == 0)", ka["unkeyed"]["key_not_on_alert"] == 0,
            str(ka["unkeyed"]))
     import scenario_matrix as sm  # noqa: PLC0415

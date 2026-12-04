@@ -1,0 +1,388 @@
+"""ADR-012 amendment S2: per-sender ingest tokens on the HTTP/JSON edge.
+
+  1. the token file format: '<sender_id> <token>' per line, comments/blank lines ignored, malformed = error;
+     one sender id on several lines = rotation (each token authenticates as that sender)
+  2. a token map that would identify nobody is refused at start (short, shared by two ids, equal to the shared token)
+  3. sender tokens alone are enough to start the listener; a request without a valid token is still a 401
+  4. only a per-sender token writes meta.sender_auth; the shared token and the dev-loopback mode never do;
+     no header can choose it
+  5. NEGATIVE CONTROL: with the sender_auth stamp removed from handle_batch, check 4 fails (it is load-bearing)
+  6. review M1 (PR #245): a line written in the wrong order is refused, non-ASCII tokens are refused, and NO error
+     text ever contains either column of the offending line (a token must never reach the log)
+  7. review M2: a file with a UTF-8 byte-order mark loads; a missing file raises OSError
+  8. review M2b: the REAL ws1 daemon (subprocess) EXITS with status 2 when a sender token file is configured and the
+     listener is refused (swapped line, missing file), and logs no token; with a valid file it stays up and /health
+     answers 200 (positive control)
+  9. review L4: with an X-Fengarde-Idempotency-Key the authenticated sender is part of ingest_id (a second sender
+     with the same key and record gets a different id; the same sender redelivering gets the same id; two identical
+     records in one batch get two ids; shared-token ids are unchanged), and under a per-sender token the per-source
+     rate bucket is keyed by (sender, label), so one sender cannot drain another's bucket by claiming its label
+     (shared-token labels still share, control)
+
+Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+from shared.bus import Bus  # noqa: E402
+from collectors import http_json_collector as mod  # noqa: E402
+from collectors.http_json_collector import HttpJsonCollector, parse_sender_tokens, validate_sender_tokens  # noqa: E402
+
+FAILS: list = []
+SHARED = "shared-ingest-token-000"
+TOK_A = "per-sender-token-host-a-0001-abcdef0123456789"
+TOK_A2 = "per-sender-token-host-a-0002-rotated-abcdef0123"
+TOK_B = "per-sender-token-host-b-0002-abcdef0123456789"
+URL = "/v1/ingest?source_type=windows_eventlog"
+REC = json.dumps({"EventID": 4625, "Computer": "WIN-DEV-01"})
+
+
+def check(cond, msg):
+    if not cond:
+        FAILS.append(msg)
+
+
+def raises(fn) -> bool:
+    try:
+        fn()
+    except ValueError:
+        return True
+    return False
+
+
+def _free_port() -> int:
+    import socket  # noqa: PLC0415
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0) -> tuple[int | None, str]:
+    """Run the real ws1 daemon (main.py) with a sender token file. expect_exit: return its exit code. Otherwise wait
+    for /health to answer, return the HTTP status, then stop it. Memory bus, loopback, ephemeral ports."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    port = _free_port()
+    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
+           "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": str(port),
+           "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
+           "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
+    for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE"):
+        env.pop(k, None)
+    proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                            errors="replace")
+    try:
+        if expect_exit:
+            try:
+                out, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, _ = proc.communicate()
+                return None, out
+            return proc.returncode, out
+        status = None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                conn.request("GET", "/health")
+                status = conn.getresponse().status
+                conn.close()
+                if status == 200:
+                    time.sleep(1.0)   # let the 'loaded' line flush
+                    break
+            except OSError:
+                pass
+            time.sleep(0.3)
+        proc.terminate()
+        try:
+            out, _ = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+        return status, out
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def error_text(fn) -> str:
+    try:
+        fn()
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def post(port, token, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Authorization": f"Bearer {token}"} if token else {}
+    h.update(headers or {})
+    try:
+        conn.request("POST", URL, body=REC.encode(), headers=h)
+        r = conn.getresponse()
+        r.read()
+        return r.status
+    finally:
+        conn.close()
+
+
+def metas(bus):
+    return [m.payload["meta"] for m in bus.drain("raw.events")]
+
+
+def main() -> int:
+    # 1. file format
+    got = parse_sender_tokens("# comment\n\nhost-a  " + TOK_A + "\n  host-b\t" + TOK_B + " \n")
+    check(got == {"host-a": (TOK_A,), "host-b": (TOK_B,)}, f"parsed map, got {got}")
+    check(raises(lambda: parse_sender_tokens("host-a\n")), "a line without a token is an error")
+    check(raises(lambda: parse_sender_tokens("host-a a b\n")), "a line with three fields is an error")
+    got = parse_sender_tokens(f"host-a {TOK_A}\nhost-a {TOK_A2}\n")
+    check(got == {"host-a": (TOK_A, TOK_A2)}, f"rotation: one sender id on two lines holds both tokens, got {got}")
+    check(raises(lambda: validate_sender_tokens({"host-a": [TOK_A, TOK_A]}, None)),
+          "the same token listed twice for one sender is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": [f"rot-token-{i:030d}" for i in range(5)]}, None)),
+          "more than MAX_TOKENS_PER_SENDER tokens is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": []}, None)), "a sender with no token is refused")
+
+    # 2. maps that identify nobody
+    check(raises(lambda: validate_sender_tokens({"host-a": "short"}, None)), "a short token is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": TOK_A, "host-b": TOK_A}, None)),
+          "one token registered to two senders is refused")
+    check(raises(lambda: validate_sender_tokens({"host-a": SHARED + "-padding-0123456789"}, SHARED + "-padding-0123456789")),
+          "a sender token equal to the shared token is refused")
+    check(raises(lambda: validate_sender_tokens({"bad id": TOK_A}, None)), "a malformed sender id is refused")
+    check(raises(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A, "x": TOK_A},
+                                           host="127.0.0.1", port=0)), "the constructor validates the map")
+
+    # 3 + 4. sender tokens alone; who gets sender_auth
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, None) == 401, "no token: 401")
+        check(post(c.port, SHARED) == 401, "a token that is not registered: 401")
+        check(post(c.port, TOK_A[:-1] + "X") == 401, "a near-miss sender token: 401")
+        check(post(c.port, TOK_A, {"X-Fengarde-Source": "host-b"}) == 200, "a registered sender token: 200")
+        m = metas(bus)
+        check(len(m) == 1 and m[0].get("sender_auth") == {"method": "token", "id": "host-a"},
+              f"the per-sender token names host-a whatever the source label says, got {m}")
+        check(m and m[0].get("source") == "host-b", "the self-label is still recorded, only as a label")
+    finally:
+        c.stop()
+
+    # rotation: old and new token both authenticate as the SAME sender while both are listed
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": (TOK_A, TOK_A2)}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, TOK_A) == 200 and post(c.port, TOK_A2) == 200, "rotation: old and new token accepted")
+        m = metas(bus)
+        check([x.get("sender_auth") for x in m] == [{"method": "token", "id": "host-a"}] * 2,
+              f"rotation: both tokens name host-a, so the sender's keys survive the rollover, got {m}")
+    finally:
+        c.stop()
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": (TOK_A2,)}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, TOK_A) == 401, "rotation: once the old line is removed the old token is a 401")
+    finally:
+        c.stop()
+
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=SHARED, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, SHARED, {"X-Fengarde-Sender-Auth": "host-a"}) == 200, "the shared token still works")
+        check(post(c.port, TOK_A) == 200, "a sender token next to the shared token works")
+        m = metas(bus)
+        check(len(m) == 2 and "sender_auth" not in m[0], f"the shared token never writes sender_auth, got {m[:1]}")
+        check(len(m) == 2 and m[1].get("sender_auth") == {"method": "token", "id": "host-a"},
+              "the sender token does")
+    finally:
+        c.stop()
+
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, dev_loopback=True, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, None) == 200, "dev loopback accepts without a token")
+        check(all("sender_auth" not in x for x in metas(bus)), "dev loopback never writes sender_auth")
+    finally:
+        c.stop()
+
+    # 5. negative control: the stamp is load-bearing
+    orig = HttpJsonCollector.handle_batch
+
+    def no_stamp(self, *a, **kw):
+        kw.pop("sender_id", None)
+        return orig(self, *a, **kw)
+
+    setattr(HttpJsonCollector, "handle_batch", no_stamp)  # noqa: B010 (mypy method-assign)
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        post(c.port, TOK_A)
+        m = metas(bus)
+        check(len(m) == 1 and "sender_auth" not in m[0], "NEGATIVE CONTROL: without the stamp no sender_auth appears")
+    finally:
+        c.stop()
+        setattr(HttpJsonCollector, "handle_batch", orig)  # noqa: B010
+    check(mod.SENDER_AUTH_TOKEN == "token", "the stamped method is 'token'")
+
+    # 6. review M1: swapped lines, non-ASCII tokens, and error texts that never quote a value
+    long_id = "plc-line-3-hall-b-cabinet-07"   # 28 chars: a long, guessable sender id
+    cases = {
+        "swapped line": f"{TOK_A} host-a\n",
+        "swapped line with a long id": f"{TOK_A} {long_id}\n",
+        # both columns >= 32 characters: ONLY the id length limit refuses this one (raising MAX_SENDER_ID_LEN to 128
+        # would let it through with the token as the sender id), so it pins that limit
+        "swapped line with a 32+ char id": f"{TOK_A} plc-line-3-hall-b-cabinet-07-rack-0042\n",
+        "id of 32 characters": f"{'a' * 32} {TOK_A}\n",
+        "non-ASCII token": "host-a per-sender-token-host-a-\u00e9\u00e9\u00e9\u00e9-0123456789abcdef\n",
+        "short token": "host-a short-token\n",
+        "three fields": f"host-a {TOK_A} extra\n",
+        "bad id": f"bad/id {TOK_A}\n",
+    }
+    for label, text in cases.items():
+        msg = error_text(lambda: parse_sender_tokens(text))
+        fields = text.split()
+        check(bool(msg), f"M1: {label} is refused")
+        check(not any(f in msg for f in fields), f"M1: the error for '{label}' quotes no field value, got {msg!r}")
+        check("line 1" in msg, f"M1: the error for '{label}' names the line number, got {msg!r}")
+    for label, tokens, shared in (("duplicate token", {"host-a": TOK_A, "host-b": TOK_A}, None),
+                                  ("token equals shared", {"host-a": TOK_A}, TOK_A),
+                                  ("swapped map entry", {TOK_A: "host-a"}, None)):
+        msg = error_text(lambda: validate_sender_tokens(tokens, shared))
+        values = [v for kv in tokens.items() for v in kv]
+        check(bool(msg) and not any(v in msg for v in values),
+              f"M1: validate error for '{label}' is raised and quotes no id or token, got {msg!r}")
+
+    check(mod.MAX_SENDER_ID_LEN < mod.MIN_SENDER_TOKEN_LEN, "M1: an id can never be long enough to be a token")
+
+    # 7. review M2: BOM file, missing file
+    import os  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as d:
+        bom = os.path.join(d, "tokens.txt")
+        with open(bom, "w", encoding="utf-8-sig") as fh:      # what PowerShell 5.1 -Encoding utf8 writes
+            fh.write(f"host-a {TOK_A}\r\nhost-b {TOK_B}\r\n")
+        got = mod.load_sender_tokens(bom)
+        check(got == {"host-a": (TOK_A,), "host-b": (TOK_B,)}, f"M2: a BOM + CRLF file loads, got {got}")
+        try:
+            mod.load_sender_tokens(os.path.join(d, "missing.txt"))
+            check(False, "M2: a missing token file must raise")
+        except OSError:
+            pass
+        check(raises(lambda: mod.load_sender_tokens(bom, TOK_A)),
+              "M2: load_sender_tokens also refuses a token equal to the shared token (full validation before 'loaded')")
+    # 8. review M2b: the real daemon exits when the configured sender token file refuses the listener
+    with tempfile.TemporaryDirectory() as d:
+        swapped = os.path.join(d, "swapped.txt")
+        with open(swapped, "w", encoding="utf-8") as fh:
+            fh.write(f"{TOK_A} host-a\n")
+        good = os.path.join(d, "good.txt")
+        with open(good, "w", encoding="utf-8") as fh:
+            fh.write(f"host-a {TOK_A}\n")
+        for label, path in (("swapped line", swapped), ("missing file", os.path.join(d, "missing.txt"))):
+            code, out = run_daemon(path, expect_exit=True)
+            check(code == 2, f"M2b: ws1 exits with status 2 on a refused sender token file ({label}), got {code}: "
+                             f"{out[-600:]}")
+            check("FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start" in out,
+                  f"M2b: the exit is logged with its cause ({label})")
+            check(TOK_A not in out and "host-a" not in out, f"M2b: the daemon log quotes no token or id ({label})")
+        code, out = run_daemon(good, expect_exit=False)
+        check(code == 200, f"M2b positive control: with a valid file ws1 stays up and /health is 200, got {code}: "
+                           f"{out[-600:]}")
+        check("per-sender tokens loaded" in out and TOK_A not in out,
+              "M2b positive control: 'loaded' is logged (after validation and start), without the token")
+
+    # 9. review L4: ingest_id and the per-source bucket are per authenticated sender
+    def post_idem(port, token, key, source=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        h = {"Authorization": f"Bearer {token}", "X-Fengarde-Idempotency-Key": key}
+        if source:
+            h["X-Fengarde-Source"] = source
+        try:
+            conn.request("POST", URL, body=REC.encode(), headers=h)
+            r = conn.getresponse()
+            r.read()
+            return r.status
+        finally:
+            conn.close()
+
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        for tok in (TOK_A, TOK_A, TOK_B, SHARED + "-padding-0123456789"):
+            post_idem(c.port, tok, "batch-0001", source="host-a")
+        ids = [x.get("ingest_id") for x in metas(bus)]
+        check(len(ids) == 4 and ids[0] == ids[1], f"L4 positive control: the same sender redelivering gets the same "
+                                                  f"ingest_id, got {ids}")
+        check(len(ids) == 4 and ids[2] != ids[0], "L4: another sender with the same key, record and label cannot "
+                                                  "produce the first sender's ingest_id")
+        legacy = mod._deterministic_ingest_id("batch-0001", "0", mod._canonical_json(json.loads(REC)),
+                                              "windows_eventlog")
+        check(len(ids) == 4 and ids[3] == legacy and ids[3] not in ids[:3],
+              "L4: the shared-token id keeps the old formula and differs from every sender-bound id")
+        # Review SF2 (PR #272): two byte-identical records in ONE batch under a sender token + key must stay two
+        # events (the line ordinal is in the sender digest), and redelivering that batch gives the same two ids.
+        def post_twins(port):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                conn.request("POST", URL, body=f"{REC}\n{REC}\n".encode(),
+                             headers={"Authorization": f"Bearer {TOK_A}", "X-Fengarde-Idempotency-Key": "batch-twins"})
+                r = conn.getresponse()
+                r.read()
+                return r.status
+            finally:
+                conn.close()
+
+        check(post_twins(c.port) == 200 and post_twins(c.port) == 200, "SF2: the two-record batch is accepted twice")
+        tw = [x.get("ingest_id") for x in metas(bus)][len(ids):]  # metas() re-reads the stream: only the new four
+        check(len(tw) == 4 and tw[0] != tw[1], f"SF2: two identical records in one batch get two ingest_ids, got {tw}")
+        check(len(tw) == 4 and tw[2:] == tw[:2], f"SF2 positive control: redelivering the batch repeats both ids, got {tw}")
+    finally:
+        c.stop()
+
+    c = HttpJsonCollector(Bus(), ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0,
+                          max_events_per_sec_per_source=1)
+
+    def limited(sender, source="dev-1"):
+        rec = [json.loads(REC)]
+        return c.handle_batch("windows_eventlog", "ndjson", rec, [], idempotency_key=None, peer_ip="172.21.0.1",
+                              source_id=source, sender_id=sender)["rate_limited"]
+
+    check(limited("host-a") == 0, "L4: host-a's first record under label dev-1 passes")
+    check(limited("host-a") == 1, "L4 positive control: host-a's bucket for dev-1 is now empty")
+    check(limited("host-b") == 0, "L4: host-b claiming the same label dev-1 still has its own bucket")
+    check(limited(None) == 0 and limited(None) == 1,
+          "L4 control: without a sender token the label alone keys the bucket (shared-token holders share it)")
+    check(limited("host-a", source=None) == 0, "L4: host-a without a label has its own per-sender bucket")
+
+    if FAILS:
+        print(f"[FAIL] ws1 per-sender tokens: {len(FAILS)} problem(s)")
+        for f in FAILS:
+            print("   -", f)
+        return 1
+    print("[OK] ws1 per-sender ingest tokens (ADR-012 S2) PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
