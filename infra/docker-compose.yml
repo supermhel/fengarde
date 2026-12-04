@@ -8,9 +8,23 @@
 # infra/docker-compose.ha.yml overlay; dashboard auth is infra/docker-compose.auth.yml.
 
 services:
+  # S3b (b): the demo and the hardened profile share this compose project and its named volumes.
+  # Every demo start first writes "demo" into the shared state volume; the data services below
+  # wait for it. The hardened profile's volume guard (infra/hardened-volume-guard.sh) refuses to
+  # start on volumes with that mark, so a demo run on hardened volumes is never approved later.
+  # The hardened override turns this service into a no-op.
+  demo-profile-mark:
+    image: busybox:1.36
+    container_name: siem-demo-profile-mark
+    volumes:
+      - hardened-profile-state:/state
+    entrypoint: ["sh", "-c", "echo demo > /state/fengarde-profile"]
+    restart: "no"
+
   redis:
     image: redis:7-alpine
     container_name: siem-bus
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     ports: ["127.0.0.1:6379:6379"]
     # v0.4 Track S3: REDIS_PASSWORD is opt-in. Unset (default) = no auth, same
     # as before. Set it to require AUTH on the bus (:6379 is the spine --
@@ -38,6 +52,7 @@ services:
   opensearch:
     image: opensearchproject/opensearch:2.13.0
     container_name: siem-store
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     environment:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
@@ -86,6 +101,7 @@ services:
   ws1-spool-init:
     image: busybox:1.36
     container_name: siem-ws1-spool-init
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     volumes:
       - ws1-spool:/var/lib/fengarde/spool
     entrypoint: ["chown", "10001:999", "/var/lib/fengarde/spool"]
@@ -101,6 +117,7 @@ services:
   ws3-indexer-init:
     image: busybox:1.36
     container_name: siem-ws3-indexer-init
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     volumes:
       - ws3-indexer-data:/app/ws3-indexer/data
       - tenants-config:/app/contracts/tenants
@@ -458,6 +475,7 @@ services:
   goatcounter:
     image: arp242/goatcounter:2.7.0
     container_name: siem-goatcounter
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     profiles: [observability]
     ports: ["127.0.0.1:8081:8081"]
     environment:
@@ -467,6 +485,9 @@ services:
     restart: unless-stopped
 
 volumes:
+  # Which profile last started on these volumes (see demo-profile-mark). Declared here so that
+  # `make down` (down -v on this file) deletes it together with the data.
+  hardened-profile-state:
   redis-data:
   os-data:
   inventory-data:
