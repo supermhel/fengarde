@@ -112,6 +112,20 @@ check(not ed.is_small_order_encoding(PUB), "the RFC 8032 key is not small order"
 for _ in range(20):
     g = ed.Ed25519Signer.generate()
     check(ed.TrustedKeys([g.public_key]).verify(g.key_id, b"x", g.sign(b"x")), "generated keys are accepted")
+# review R2-N3: a non-canonical encoding (y >= p) of an ordinary point is refused,
+# so one point cannot be trusted under two key ids. y = 3 is on the curve.
+for y in (P + 3, 2**255 - 1):
+    for sign in (0, 0x80):
+        enc = y.to_bytes(32, "little")
+        enc = enc[:31] + bytes([enc[31] | sign])
+        try:
+            ed.TrustedKeys([enc])
+            msg = "accepted"
+        except ValueError as exc:
+            msg = str(exc)
+        check("non-canonical" in msg, f"TrustedKeys refuses the non-canonical key {enc.hex()} ({msg})")
+three = (3).to_bytes(32, "little")
+check(len(ed.TrustedKeys([three])._keys) == 1, "the canonical encoding of the same point (y = 3) is accepted")
 # review ED-N1, ED-N2, ED-N3
 not_bytes: Any = "not bytes"
 check(trust.verify(v.key_id, not_bytes, SIG) is False, "a non-bytes body is False, not an exception")

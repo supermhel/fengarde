@@ -70,6 +70,13 @@ _SMALL_ORDER_Y = frozenset(bytes.fromhex(h) for h in (
 ))
 
 
+# A public key encodes y (255 bits, little-endian) plus the x-sign bit; y must
+# be below the field prime p, as RFC 8032 section 5.1.3 requires when decoding
+# (libsodium refuses y >= p too). Input validation, not curve arithmetic.
+_P = 2**255 - 19
+_Y_MASK = (1 << 255) - 1
+
+
 def is_small_order_encoding(raw_public_key: bytes) -> bool:
     """True for the 14 encodings of small-order points (7 y values x 2 signs)."""
     if not isinstance(raw_public_key, bytes) or len(raw_public_key) != 32:
@@ -90,11 +97,14 @@ class TrustedKeys:
 
     def add(self, raw_public_key: bytes) -> str:
         """Trust a raw 32-byte Ed25519 public key; returns its key id. A
-        small-order key is refused, and so is a different key whose 64-bit key
-        id collides with one already trusted."""
+        small-order key is refused, so is a non-canonical encoding (y >= p),
+        and so is a different key whose 64-bit key id collides with one
+        already trusted."""
         kid = sealing.key_id(raw_public_key)        # validates the 32-byte length
         if is_small_order_encoding(raw_public_key):
             raise ValueError("refusing a small-order Ed25519 public key: it cannot authenticate checkpoints")
+        if int.from_bytes(raw_public_key, "little") & _Y_MASK >= _P:
+            raise ValueError("refusing a non-canonical Ed25519 public key (y >= p): one point, two key ids")
         if kid in self._raw and self._raw[kid] != raw_public_key:
             raise ValueError(f"another public key already has key id {kid}")
         self._keys[kid] = Ed25519PublicKey.from_public_bytes(raw_public_key)

@@ -13,7 +13,8 @@ documented local-store limit; the key map; proofs from a reopened log verifying
 against the stored checkpoint; the owner's warning text. After the external
 review: every log opened and verified at construction; a full disk mid-write
 undone (or the log poisoned); write-time validation; crash repair only after
-verification, with quarantine; tenant-id hygiene.
+verification, with quarantine; tenant-id hygiene. After the second review:
+fsync failures poison the log; one failing tenant does not stop `tick`.
 """
 from __future__ import annotations
 
@@ -155,8 +156,8 @@ with tempfile.TemporaryDirectory() as td:
     check(not p.due("t1", T0 + 1), "9 of 10 leaves: not due")
     p.append("t1", leaves(1, 9), T0 + 2)
     check(p.due("t1", T0 + 2), "10 leaves: due at once")
-    check([c["tree_size"] for c in p.tick(T0 + 2)] == [10], "tick cuts the due checkpoint")
-    check(p.tick(T0 + 10**7) == [], "tick with nothing pending cuts nothing")
+    check([c["tree_size"] for c in p.tick(T0 + 2).checkpoints] == [10], "tick cuts the due checkpoint")
+    check(p.tick(T0 + 10**7) == ([], {}), "tick with nothing pending cuts nothing")
     p.append("t1", leaves(1, 10), T0 + 5_000)
     p.append("t1", leaves(1, 11), T0 + 50_000)
     check(not p.due("t1", T0 + 64_999), "the 60 s clock starts at the first uncovered leaf")
@@ -346,7 +347,8 @@ with tempfile.TemporaryDirectory() as td:
     r2 = fresh(base)
     check(sorted(r2._logs) == ["t1", "t2", "t3"], f"every tenant log is opened at construction ({sorted(r2._logs)})")
     check(sorted(r2.open_all()) == ["t1", "t2", "t3"], "open_all lists them (and is idempotent)")
-    cut = r2.tick(T0)
+    check(sorted(r2.skipped_entries) == ["README", "not-a-tenant"], f"unrelated entries are listed ({r2.skipped_entries})")
+    cut = r2.tick(T0).checkpoints
     check([(c["tenant_id"], c["tree_size"]) for c in cut] == [("t3", 5)],
           f"recovered uncovered leaves are checkpointed by the next tick, without new traffic ({cut})")
     flip_leaf(log_store.tenant_dir(base, "t2"))
@@ -515,6 +517,136 @@ with tempfile.TemporaryDirectory() as td:
           == "café \U0001F600".encode("utf-8"), "the tenant file holds the id's UTF-8 bytes, no newline translation")
     check(log_store.tenant_dir(root, "t1").name == hashlib.sha256(b"t1").hexdigest()[:32]
           and len(log_store.tenant_dir(root, "t1").name) == 32, "the tenant directory is sha256(tenant)[:32]")
+
+    # --- 11. round-2 review: fsync failures poison (R2-S1, R2-N2) ----------------
+    import os
+    real_fsync = os.fsync
+
+    def fsync_failing_on(*calls: int):
+        count = [0]
+
+        def fake(fd):
+            count[0] += 1
+            if count[0] in calls:
+                raise OSError(5, "Input/output error")
+            return real_fsync(fd)
+        return fake
+
+    base = root / "fsyncgate"
+    fg = fresh(base)
+    fg.append("t1", leaves(2), T0)
+    d = log_store.tenant_dir(base, "t1")
+    os.fsync = fsync_failing_on(1)                 # the leaves fsync before the checkpoint
+    try:
+        msg = raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0)
+    finally:
+        os.fsync = real_fsync
+    tl = fg.tenant("t1")
+    check(msg is not None and "fsync of leaves.bin" in msg, f"a failed leaves fsync raises LogPoisoned ({msg})")
+    check(tl.poisoned is not None and not (d / "checkpoints.jsonl").exists(),
+          "the log is poisoned and no checkpoint was written over the unsynced leaves")
+    check(raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0 + 1) is not None,
+          "a retry is refused (a second fsync may report success over lost pages)")
+    check(raises(log_store.LogPoisoned, tl.sync) is not None, "sync() on a poisoned log is refused too")
+    fg = fresh(base)
+    check(fg.tenant("t1").size == 2 and fg.tenant("t1").poisoned is None, "a reopen re-verifies and clears the poison")
+    os.fsync = fsync_failing_on(1)
+    try:
+        msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and fg.tenant("t1").poisoned is not None, "a failed sync() (WP-2b per batch) poisons the log")
+
+    fg = fresh(base)
+    os.fsync = fsync_failing_on(2)                 # the checkpoints.jsonl fsync, after the line is written
+    try:
+        msg = raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0 + 2)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and fg.tenant("t1").poisoned is not None and not fg.tenant("t1").checkpoints,
+          f"a failed checkpoint fsync poisons the log, with no in-memory record ({msg})")
+    check(len(fresh(base).tenant("t1").checkpoints) == 1, "the next start re-verifies the written line and keeps it")
+
+    real_fsync_dir = log_store._fsync_dir
+
+    def failing_fsync_dir(path):
+        raise OSError(5, "Input/output error")
+
+    base = root / "fsyncdir"
+    fd2 = fresh(base)
+    fd2.tenant("t1")                               # the tenant directory and file exist; leaves.bin does not
+    log_store._fsync_dir = failing_fsync_dir
+    try:
+        msg = raises(log_store.LogPoisoned, fd2.append, "t1", leaves(2), T0)
+    finally:
+        log_store._fsync_dir = real_fsync_dir
+    check(msg is not None and fd2.tenant("t1").poisoned is not None,
+          f"a failed directory fsync after a new leaves.bin poisons the log ({msg})")
+    fd2 = fresh(base)
+    check(fd2.tenant("t1").size == 2, "the reopen picks up the written leaves")
+    log_store._fsync_dir = failing_fsync_dir
+    try:
+        msg = raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0)
+    finally:
+        log_store._fsync_dir = real_fsync_dir
+    check(msg is not None and raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0 + 1) is not None,
+          f"a failed directory fsync after a new checkpoints.jsonl poisons the log, and a retry is refused ({msg})")
+    check(len(fresh(base).tenant("t1").checkpoints) == 1, "the next start keeps the written, valid checkpoint")
+
+    # --- 12. round-2 review: one failing tenant does not stop tick (R2-S2) -------
+    base = root / "tick"
+    tk = fresh(base)
+    for tn in ("a", "b", "c"):
+        tk.append(tn, leaves(2), T0)
+    tk.tenant("b")._poisoned = "test: b's disk failed"
+    res = tk.tick(T0 + sl.CHECKPOINT_EVERY_MS)
+    check([c["tenant_id"] for c in res.checkpoints] == ["a", "c"],
+          f"the tenants before and after a failing one are checkpointed and returned ({res.checkpoints})")
+    check(list(res.errors) == ["b"] and isinstance(res.errors["b"], log_store.LogPoisoned),
+          f"the failing tenant's error is reported ({res.errors})")
+    check(tk.pending("a") == 0 and tk.pending("c") == 0 and tk.pending("b") == 2, "only b is left uncovered")
+
+    # --- 13. round-2 review: test gaps (R2-N4, R2-N5) and look-alike entries (R2-N1)
+    base = root / "n4"
+    fresh(base).append("ta", leaves(1), T0)
+    (log_store.tenant_dir(base, "ta") / "tenant").write_bytes(b"tb")
+    msg = raises(log_store.LogIntegrityError, log_store.TenantLog, base, "ta", make_keys(K1, K2).verify)
+    check(msg is not None and "belongs to tenant 'tb'" in msg,
+          f"a TenantLog opened directly refuses a directory whose tenant file names another tenant ({msg})")
+
+    base = root / "n5"
+    n5 = fresh(base)
+    n5.append("t1", leaves(2), T0)
+    n5.checkpoint("t1", T0)
+    n5.append("t1", leaves(1, 2), T0 + 1)
+    n5.checkpoint("t1", T0 + 1)
+    d = log_store.tenant_dir(base, "t1")
+    lines = (d / "checkpoints.jsonl").read_bytes().split(b"\n")[:-1]
+    rec = json.loads(lines[1])
+    rec["sig"] = ("0" if rec["sig"][0] != "0" else "1") + rec["sig"][1:]
+    (d / "checkpoints.jsonl").write_bytes(lines[0] + b"\n" + json.dumps(rec, separators=(",", ":")).encode())
+    t = fresh(base).tenant("t1")
+    torn_files = [p for p in d.iterdir() if p.name.startswith("checkpoints.jsonl.torn-")]
+    check(len(t.checkpoints) == 1 and len(torn_files) == 1 and "moved" in t.repairs[0],
+          f"an unterminated, well-formed checkpoint with a bad signature is quarantined, not kept ({t.repairs})")
+    check((d / "checkpoints.jsonl").read_bytes() == lines[0] + b"\n", "and cut from the log")
+
+    base = root / "n1"
+    fresh(base).append("t1", leaves(1), T0)
+    real_dir = log_store.tenant_dir(base, "t1")
+    upper = real_dir.with_name(real_dir.name.upper())
+    real_dir.rename(base / "tmp")
+    (base / "tmp").rename(upper)                   # two steps, so it also works on a case-insensitive FS
+    msg = raises(log_store.LogIntegrityError, fresh, base)
+    check(msg is not None and "lower-case hex" in msg,
+          f"an upper-case tenant directory is refused, not skipped into a fresh empty log ({msg})")
+    (base / "tmp").mkdir()
+    upper.rename(base / "tmp" / "x")
+    (base / "tmp" / "x").rename(real_dir)
+    (base / "tmp").rmdir()
+    (base / ("0" * 32)).write_bytes(b"")
+    msg = raises(log_store.LogIntegrityError, fresh, base)
+    check(msg is not None and "not a directory" in msg, f"a file with a tenant directory's name is refused ({msg})")
 
 if FAILS:
     print(f"[FAIL] ws10 sealer core: {len(FAILS)} check(s) failed")

@@ -25,6 +25,9 @@ Every repair is listed in `TenantLog.repairs`; nothing is cut silently.
 A write that fails part-way (a full disk, an I/O error) is undone: the file is
 truncated back to its last good size. If even that fails, the log is poisoned
 and refuses every further write until it is reopened, which re-verifies it.
+Any failed fsync, and any failure after data has reached a file, poisons the
+log the same way: after a failed fsync a later one can report success over
+pages the kernel dropped, so nothing is signed over them.
 Before each write the file size must equal what the in-memory tree expects.
 
 This store is **local, not write-once**: anyone with write access to the host
@@ -44,6 +47,8 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
@@ -308,6 +313,33 @@ class TenantLog:
             self._poisoned = (f"tenant {self.tenant_id!r}: a failed write to {name} ({exc!r}) could not be "
                               f"undone ({undo_exc!r}); reopen the log to re-verify it")
 
+    @contextmanager
+    def _poison_on_error(self, what: str) -> Iterator[None]:
+        """Any failure inside poisons the log. Used for every fsync and for
+        every step after data has reached a file: after a failed fsync the
+        kernel may already have dropped the dirty pages, and a later fsync can
+        report success over the loss ("fsyncgate"). Only a reopen, which
+        re-reads and re-verifies the files, can continue from there."""
+        try:
+            yield
+        except BaseException as exc:
+            self._poisoned = (f"tenant {self.tenant_id!r}: {what} failed ({exc!r}); what is on disk is "
+                              f"unknown, reopen the log to re-verify it")
+            if isinstance(exc, Exception):
+                raise LogPoisoned(self._poisoned) from exc
+            raise
+
+    def sync(self) -> None:
+        """fsync `leaves.bin`. `write_checkpoint` calls it before writing, and
+        WP-2b calls it after each batch, before acknowledging. A failure
+        poisons the log (`LogPoisoned`, the OSError as its cause)."""
+        self._check_writable()
+        if self.size == 0:
+            return
+        with self._poison_on_error(f"fsync of {LEAVES}"):
+            with _open_append(self.dir / LEAVES) as f:
+                os.fsync(f.fileno())
+
     def append(self, leaf_hashes: list[bytes]) -> list[int]:
         """Append leaf hashes (in order); returns their leaf indexes. Written
         (not yet fsynced) before the in-memory tree changes, and undone if the
@@ -333,7 +365,8 @@ class TenantLog:
                 self._undo(f, expected, LEAVES, exc)
                 raise
         if new_file:
-            _fsync_dir(self.dir)
+            with self._poison_on_error(f"fsync of the directory entry for a new {LEAVES}"):
+                _fsync_dir(self.dir)
         return [self.log.append_hash(h) for h in leaf_hashes]
 
     def write_checkpoint(self, body: bytes, sig: bytes) -> dict:
@@ -341,7 +374,12 @@ class TenantLog:
         checkpoint passes at load (canonical form, tenant, signature, store,
         order, root over the stored leaves); otherwise ValueError and nothing
         is written. The leaves it covers are fsynced first, so a checkpoint on
-        disk never covers leaves that are not."""
+        disk never covers leaves that are not.
+
+        A write that fails is undone (as in `append`). Any fsync failure, and
+        any failure once the line is written, poisons the log (`LogPoisoned`):
+        the line may or may not be on disk, and the next start decides by
+        re-verifying it."""
         self._check_writable()
         try:
             line = json.dumps({"body": body.decode("ascii"), "sig": sig.hex()}, separators=(",", ":")).encode("ascii")
@@ -349,19 +387,20 @@ class TenantLog:
             self._validate(cp, self.last_checkpoint)
         except (LogIntegrityError, ValueError, AttributeError) as exc:
             raise ValueError(f"refusing to write the checkpoint: {exc}") from None
-        with _open_append(self.dir / LEAVES) as f:
-            os.fsync(f.fileno())
+        self.sync()
         path = self.dir / CHECKPOINTS
         new_file = not path.exists()
         with _open_append(path) as f:
             start = os.fstat(f.fileno()).st_size
             try:
                 _write_all(f, line + b"\n")
-                os.fsync(f.fileno())
             except BaseException as exc:
                 self._undo(f, start, CHECKPOINTS, exc)
                 raise
+            with self._poison_on_error(f"fsync of {CHECKPOINTS}"):
+                os.fsync(f.fileno())
         if new_file:
-            _fsync_dir(self.dir)
+            with self._poison_on_error(f"fsync of the directory entry for a new {CHECKPOINTS}"):
+                _fsync_dir(self.dir)
         self.checkpoints.append(cp)
         return cp

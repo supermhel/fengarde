@@ -14,7 +14,7 @@ publishes is WP-2b, after the owner accepts ADR-013's derived points.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from shared import sealing
 
@@ -43,6 +43,14 @@ class KeyMap:
 
     def signer_for(self, tenant_id: str) -> Signer:
         return self.per_tenant.get(tenant_id, self.default)
+
+
+class TickResult(NamedTuple):
+    """What one `Sealer.tick` did: the checkpoints it wrote, and the error of
+    each tenant that failed (tenant id -> exception)."""
+
+    checkpoints: list[dict]
+    errors: dict[str, Exception]
 
 
 class TestSignerRefused(RuntimeError):
@@ -92,13 +100,23 @@ class Sealer:
     def open_all(self) -> list[str]:
         """Open and verify every tenant log under `root`; returns the tenant ids.
         Raises `log_store.LogIntegrityError` if any log fails, so the caller
-        must not start consuming."""
+        must not start consuming. An entry that looks like a tenant directory
+        but is not one (upper-case hex, or a file) is refused too: on a
+        case-sensitive file system that tenant would otherwise get a fresh,
+        empty log. Every other entry is listed in `skipped_entries`."""
+        self.skipped_entries: list[str] = []
         if not self.root.exists():
             return []
         opened = []
         for d in sorted(self.root.iterdir()):
-            if not d.is_dir() or not log_store.is_tenant_dir_name(d.name):
+            if not log_store.is_tenant_dir_name(d.name):
+                if log_store.is_tenant_dir_name(d.name.lower()):
+                    raise log_store.LogIntegrityError(
+                        f"{d} looks like a tenant directory but its name is not lower-case hex")
+                self.skipped_entries.append(d.name)
                 continue
+            if not d.is_dir():
+                raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
             tid = log_store.read_tenant_id(d)
             if tid is not None:
                 self.tenant(tid)
@@ -154,6 +172,16 @@ class Sealer:
         self._pending_since.pop(tenant_id, None)
         return rec
 
-    def tick(self, now_ms: int) -> list[dict]:
-        """Cut every checkpoint that is due; returns the new checkpoints."""
-        return [self.checkpoint(t, now_ms) for t in sorted(self._logs) if self.due(t, now_ms)]
+    def tick(self, now_ms: int) -> TickResult:
+        """Cut every checkpoint that is due. Each tenant runs on its own: one
+        that fails (a poisoned log, an I/O error, a refused write) is reported
+        in `errors` and does not stop the tenants after it, and every
+        checkpoint written in this tick is returned in `checkpoints`."""
+        result = TickResult([], {})
+        for t in sorted(self._logs):
+            try:
+                if self.due(t, now_ms):
+                    result.checkpoints.append(self.checkpoint(t, now_ms))
+            except Exception as exc:  # noqa: BLE001 -- reported per tenant, never swallowed
+                result.errors[t] = exc
+        return result
