@@ -23,7 +23,8 @@ still far above the live number. Laptop-scale result only; see the limits at the
 end. Sections: 1 zero-infra, 2 original live runs, 3 bulk writes, 4 WS-4
 profile, alert batching and replicas, 5 window-op round trips and alert evidence,
 6 per-event window batching and WS-2 vs Redis, 7 the 300-800 events/s run and
-500 events/s soak (contended host).
+500 events/s soak (contended host), 8 the CI runner envelope (GitHub-hosted
+runner, not server hardware).
 
 ## Machine
 
@@ -635,6 +636,108 @@ steady state:** WS-8 (one replica, ~49% CPU) falls behind on alert messages (abo
 quarter of events at this mix, ~125/s) and its backlog grows linearly. It is the first
 consumer to fall behind in this configuration, and Redis, at 94% of a core, is the
 other resource close to its limit. WS-8 was not scaled or profiled here.
+
+## 8. CI runner envelope (GitHub-hosted runner, roadmap S4)
+
+The same harness (`tools/fengarde_loadtest_live.py`) run by the workflow
+[`.github/workflows/capacity-envelope.yml`](../.github/workflows/capacity-envelope.yml)
+on a standard GitHub-hosted `ubuntu-latest` runner. The two runs below were
+triggered by a push to the S4 branch, on earlier versions of that workflow
+(commits `ff31238c` and `d53877d2`, which carried a temporary `push` trigger
+because a new `workflow_dispatch` workflow cannot be started before it is on
+`main`); the steps and the harness command are the ones the merged manual
+workflow runs, except that run 1 used the older default ramp (100-800). Setup: the whole stack (Redis, one
+OpenSearch node with a 512 MB heap, WS-2 x2, WS-4 x3, ws3, ws5 with the stub LLM,
+ws8, ws9) and the load generator share the runner's 4 vCPU. The runner's specs
+are read from the runner itself before the stack starts
+(`tools/capacity_envelope.py specs`). Ramp: 60 s per rate, no drain between
+steps; then a 12-minute soak at 500 events/s. Raw outputs:
+`raw/ci-envelope-2026-12-03-run{1,2}.*` (summary, 3-second samples, runner specs,
+envelope verdict). A step counts as **held** when OpenSearch indexed at least 95%
+of the offered events/s and the `raw` plus `normalized` backlog at step end was
+under one second of input. These are **CI runner numbers, not a server envelope**:
+a GitHub-hosted runner is a shared virtual machine, and the two runs below landed
+on different CPUs.
+
+### CI runner envelope (GitHub-hosted runner, 4 vCPU, 15.6 GiB RAM, AMD EPYC 7763 64-Core Processor, Ubuntu 26.04.1 LTS), not server hardware
+
+Run 1, 2026-12-03 03:10Z, commit `ff31238c` (workflow run 47021925131), runner
+image ubuntu26 20261122.9.1, load average 0.89 before the run.
+
+| Offered ev/s | WS-2 read/s | WS-4 read/s | OpenSearch event docs/s | Backlog at step end (all groups) | Redis CPU | Held |
+|---|---|---|---|---|---|---|
+| 100 | 100 | 100 | 101 | 22 | 12% | yes |
+| 200 | 200 | 200 | 200 | 28 | 19% | yes |
+| 300 | 300 | 300 | 300 | 57 | 24% | yes |
+| 400 | 400 | 400 | 400 | 63 | 30% | yes |
+| 500 | 500 | 500 | 499 | 84 | 47% | yes |
+| 600 | 600 | 600 | 602 | 86 | 50% | yes |
+| 800 | 800 | 800 | 802 | 450 | 55% | yes |
+
+Backlog at the end of the ramp 450 messages, drained in 6 s. Every step held, so
+this run did not find the ceiling; run 2 extends the ramp.
+
+### CI runner envelope (GitHub-hosted runner, 4 vCPU, 15.3 GiB RAM, Intel(R) Xeon(R) 6975P-C, Ubuntu 26.04.1 LTS), not server hardware
+
+Run 2, 2026-12-03 04:02Z, commit `d53877d2` (workflow run 47028314574), runner
+image ubuntu26 20261122.9.1, load average 0.97 before the run.
+
+| Offered ev/s | WS-2 read/s | WS-4 read/s | OpenSearch event docs/s | Backlog at step end (all groups) | Redis CPU | Held |
+|---|---|---|---|---|---|---|
+| 100 | 100 | 100 | 100 | 19 | 7% | yes |
+| 200 | 200 | 200 | 199 | 53 | 10% | yes |
+| 400 | 400 | 400 | 400 | 57 | 27% | yes |
+| 600 | 600 | 600 | 602 | 89 | 25% | yes |
+| 800 | 800 | 800 | 803 | 112 | 36% | yes |
+| 1,000 | 1,000 | 1,000 | 1,008 | 136 | 58% | yes |
+| 1,200 | 1,200 | 1,201 | 1,195 | 223 | 55% | yes |
+| 1,600 | 1,600 | 1,539 | 1,610 | 10,528 | 56% | no |
+| 2,000 | 1,947 | 1,474 | 1,980 | 48,920 | 62% | no |
+
+* **Ceiling on this runner: held through 1,200 events/s, not at 1,600.** At 1,600
+  WS-4 (three replicas) falls behind first: it reads 1,539/s and the `normalized`
+  backlog reaches 3,111 at step end while WS-2 still keeps pace. At 2,000 WS-2 starts
+  to lag too (`raw` backlog 2,700) and WS-4 drops to 1,474/s. OpenSearch event docs
+  keep pace in both steps because ws3 indexes `normalized.events` directly; the lag
+  is in detection. Nothing was lost: the 48,920-message backlog drained in 40 s.
+* **What saturates:** the harness sums the CPU of a scaled service's replicas, so
+  WS-4 at 83-89% from 1,200 events/s up is all three replicas together (roughly
+  30% of a core each), not one replica near a core. Redis stayed at 55-62% of a
+  core. The limit is the runner's total CPU: all containers together averaged 351%
+  of the 400% at 1,200 events/s and 371% at 1,600 (max 403%), with the load
+  generator running on the same 4 vCPU on top. No single service or Redis is
+  pegged; the machine is full.
+
+### CI runner envelope (GitHub-hosted runner, 4 vCPU each: run 1 AMD EPYC 7763 64-Core Processor / 15.6 GiB RAM, run 2 Intel(R) Xeon(R) 6975P-C / 15.3 GiB RAM, Ubuntu 26.04.1 LTS), not server hardware: 500 events/s soak, 12 minutes
+
+| | Run 1 (AMD EPYC 7763) | Run 2 (Xeon 6975P-C) |
+|---|---|---|
+| Events / OpenSearch event docs per s | 360,050 / 499.9 | 360,050 / 500.2 |
+| WS-4 read/s | 500.0 | 500.0 |
+| Total backlog, soak start -> end | 85 -> 0 | 97 -> 0 |
+| **WS-8 (`alerts` / `cg-correlate`) backlog** | 0 -> max 39 -> 0, slope 0.0 messages/min | 0 -> max 5 -> 0, slope -0.1 messages/min |
+| WS-8 alert messages read | 120.1/s | 120.1/s |
+| Post-soak drain | 2 s | 2 s |
+| Redis (one thread) | 47% of a core mean, 15,778 ops/s mean, 475 MB max | 26% of a core mean, 16,062 ops/s mean, 993 MB max (streams still held the 2,000 events/s ramp) |
+| WS-8 CPU (one replica) | 28% mean | 20% mean |
+
+**WS-8 kept up at 500 events/s on both runners:** its backlog stayed flat (the
+verdict rule in `tools/capacity_envelope.py` is a least-squares slope under 60
+messages/min over the second half of the soak plus a finished drain; the laptop
+soak in section 7a failed it at ~1,150 messages/min). This does not contradict 7a:
+7a ran on a contended laptop (host CPU mean 78%) where WS-8 had about half a core;
+here the runner's load average was below 1 before each run and no other job ran on it
+(assumed from GitHub-hosted runners being single-job VMs, not measured during the run). It shows WS-8 is not intrinsically too slow
+for 500 events/s at this mix (about 120 alert messages/s), not that it keeps up on
+any host.
+
+Limits of this section: two runs, one per runner CPU type, so no run-to-run spread
+on the same hardware; the same synthetic three-source mix as sections 1-7; one
+OpenSearch node; the load generator runs on the same 4 vCPU; `os_index_failed`
+counts rose during the soak (93,723 in run 1, 112,661 in run 2), which section 7a found to track
+the 409 conflicts of idempotent alert re-writes, not checked again here. **No
+statement about server hardware follows from this section;** the server envelope
+(`perf-live` in `docs/claims.yml`) stays open.
 
 ## What this does and does not show
 

@@ -785,23 +785,23 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
-  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
-  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: FAIL
+  quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/live-verification-2026-12-02.md
   note: >-
-    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
+  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -894,11 +894,19 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
+    - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
     58-rule set. The README contradicts itself: its table reports 500 events/s for
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
+    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
+    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
+    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
+    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
+    WS-8 backlog flat. Labelled "CI runner
+    envelope, not server hardware": it does not settle this row, which needs an idle
+    host measurement with the README table and prose in agreement.
   exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
@@ -990,6 +998,10 @@ claims:
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
     turn the test red. Not measured on a live stack. Client-certificate
     identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
+    by the sender, not the peer address (L3), and the idempotent ingest_id
+    and the per-source rate bucket are per sender (L4); both are in the
+    cited tests and mutation-checked.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert

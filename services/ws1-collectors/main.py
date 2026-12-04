@@ -131,24 +131,59 @@ def run_once(bus) -> dict:
 #   * bus unreachable -> the worker's consume() raises -> /health reports 503;
 #   * UDP daemon down -> the handler raises on every heartbeat -> the message
 #     is never acked, piling it into the PEL and counting "failed" on /metrics.
+#     A handler exception never reached /health, so serve() also gets
+#     listener_health_check(): /health answers 503 with the reason while a
+#     required listener is down (review M2b of PR #245, follow-up).
 # WS-1 is a producer (it has no bus-consumer contract), so this is a private
 # self-check topic fed by _start_syslog_liveness_producer() below.
 _HEALTH_TOPIC = "ws1.liveness"
 _HEALTH_GROUP = "ws1-health"
 
 
+class FailedListener:
+    """Stand-in for a listener ws1 was configured to run but could not construct (review SF1 of PR #271).
+
+    ``None`` means "not configured"; this object means "configured but failed", so the health check reports it.
+    It holds no reason text from the exception: the check's reason is a fixed string."""
+
+    def is_running(self) -> bool:
+        return False
+
+    def metrics(self) -> dict:
+        return {}
+
+    def stop(self) -> None:
+        pass
+
+
+def listener_health_check(udp, http=None, tcp=None):
+    """Zero-arg check for ``serve(health_check=...)``: the reason a required ingest listener is down, else None.
+
+    UDP is always required; HTTP and TCP only when present. ``None`` = not configured or refused at construction on
+    purpose (for example no ingest token, logged at start); a ``FailedListener`` or a stopped listener is down."""
+
+    def check():
+        if udp is None or not udp.is_running():
+            return "syslog UDP ingest daemon is not running"
+        if http is not None and not http.is_running():
+            return "HTTP/JSON ingest daemon is not running"
+        if tcp is not None and not tcp.is_running():
+            return "syslog TCP ingest daemon is not running"
+        return None
+
+    return check
+
+
 def build_health_handlers(udp, http=None, tcp=None):
     """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
+    check = listener_health_check(udp, http, tcp)
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
         # daemons -- WS-1's actual reason to exist -- are still running.
-        if udp is None or not udp.is_running():
-            raise RuntimeError("syslog UDP ingest daemon is not running")
-        if http is not None and not http.is_running():
-            raise RuntimeError("HTTP/JSON ingest daemon is not running")
-        if tcp is not None and not tcp.is_running():
-            raise RuntimeError("syslog TCP ingest daemon is not running")
+        problem = check()
+        if problem:
+            raise RuntimeError(problem)
 
     return {_HEALTH_TOPIC: (_HEALTH_GROUP, handler)}
 
@@ -299,7 +334,7 @@ def main() -> None:
                               so_rcvbuf=udp_so_rcvbuf)
         udp.start()
     except OSError as exc:
-        # e.g. port in use, or 514 without elevation. Stay up for /health anyway.
+        # e.g. port in use, or 514 without elevation. Stay up so /health can answer 503 with the reason.
         log.error("syslog UDP bind failed", host=syslog_host, port=syslog_port,
                   error=str(exc))
 
@@ -307,9 +342,11 @@ def main() -> None:
     # FENGARDE_INGEST_TOKEN the listener refuses to start, unless the explicit
     # loopback-only dev switch (FENGARDE_INGEST_DEV_LOOPBACK) is set. A refused
     # start (missing token, unreadable spool path, bind failure) is logged and
-    # the daemon stays up for /health, exactly like the failed-UDP-bind
-    # posture above; the health worker treats http=None as "not required".
-    http = None
+    # the daemon stays up. Only the deliberate refusal (no token, no dev
+    # loopback) leaves http=None ("not configured"); a requested listener that
+    # fails to construct becomes a FailedListener, so /health answers 503
+    # (review N3 of PR #271); a failed start() keeps its own stopped object.
+    http: "HttpJsonCollector | FailedListener | None" = None
     try:
         ingest_spool = None
         ingest_spool_path = os.getenv("INGEST_HTTP_SPOOL_PATH")
@@ -354,21 +391,23 @@ def main() -> None:
     except (ValueError, OSError) as exc:
         log.error("HTTP/JSON ingest not started", error=str(exc))
         if os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE"):
-            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest. Staying up would leave
-            # /health green with that path gone (the runner's /health reflects bus reachability only; a liveness
-            # handler error is logged, not surfaced), so fail the process instead: the orchestrator sees the exit.
+            # Review M2b (PR #245): the operator asked for authenticated per-sender ingest, so fail the process
+            # (the orchestrator sees the exit) instead of relying on /health.
             log.error("exiting: FENGARDE_INGEST_SENDER_TOKENS_FILE is set but HTTP/JSON ingest did not start",
                       exit_code=2)
             if udp is not None:
                 udp.stop()
             raise SystemExit(2) from None
+        if http is None and (os.getenv("FENGARDE_INGEST_TOKEN") or os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")):
+            http = FailedListener()  # requested but not constructed (spool path, proxies, loopback rule, ...)
 
     # WP-1.2: TCP syslog listener (RFC 6587 framing: newline or
     # octet-counting via SYSLOG_TCP_FRAMING). Shares the UDP path's dispatch,
     # rate limiting and spool machinery (SyslogDispatcher). A failed start
-    # (bad framing value, bind failure) is logged and the daemon stays up for
-    # /health; the health worker treats tcp=None as "not required".
-    tcp = None
+    # (bad framing value, bind failure) is logged and the daemon stays up;
+    # tcp becomes a FailedListener, so /health answers 503 with a fixed reason
+    # (the listener binds in __init__, so None would read "not configured").
+    tcp: "SyslogTCPServer | FailedListener | None" = None
     try:
         tcp_spool = None
         tcp_spool_path = os.getenv("SYSLOG_TCP_SPOOL_PATH")
@@ -405,6 +444,8 @@ def main() -> None:
         tcp.start()
     except (ValueError, OSError) as exc:
         log.error("syslog TCP listener not started", error=str(exc))
+        if tcp is None:  # failed in construction (bind, framing, spool); a failed start() keeps its own object
+            tcp = FailedListener()
 
     shutdown = threading.Event()
     depth_thread = _start_depth_watchdog(bus, log, shutdown)
@@ -418,7 +459,8 @@ def main() -> None:
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
               metrics_provider=lambda: _syslog_metrics(udp, http, tcp),
-              bus_factory=lambda: bus)
+              bus_factory=lambda: bus,
+              health_check=listener_health_check(udp, http, tcp))
     finally:
         if udp is not None:
             udp.stop()

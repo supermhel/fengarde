@@ -47,6 +47,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The committed sample package and the demo's generated fixtures are regenerated; the sample is complete
   (36 blocks, the 20 ASA events included).
 
+### Changed (2026-12-03, roadmap S2 follow-ups L3/L4: per-sender flow scope, ingest ids and rate buckets)
+
+- ws4: a flow record with no host (every Zeek record) from a token-authenticated sender is scoped by
+  (sensor, sender) instead of (sensor, peer ip), so a sensor whose address changes (gateway, DHCP, dual-homed) keeps
+  its flow links. Unauthenticated flows keep the old fallback (peer ip, then self-label). Review L3 of PR #245.
+  Upgrade note: such a flow's key changes with this release, so an incident that spans the upgrade does not
+  key-link on that flow.
+- ws1 HTTP ingest: under a per-sender token the idempotent `ingest_id` also hashes the sender, so another sender
+  with the same `X-Fengarde-Idempotency-Key` and record cannot produce it, and the per-source rate bucket is keyed by
+  (sender, label), so one sender cannot drain another's bucket by claiming its label. Shared-token and
+  unauthenticated ids and buckets are unchanged. Review L4 of PR #245. Upgrade note: for a request with both a
+  per-sender token and an idempotency key the `ingest_id` changes, so a batch partly accepted (429/503) before the
+  upgrade and resent after it is indexed twice for its accepted part; drain or finish in-flight retries before
+  upgrading.
+- Tests: `services/ws4-detection/test_causal_keys_alert.py` (L3), `services/ws1-collectors/test_http_json_sender_tokens.py`
+  section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
+  red. ADR-012 amendment S2 text updated (Proposed).
+
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
 ### Changed (2026-12-02, project site redesign, roadmap P1)
 
 - The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
