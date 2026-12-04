@@ -62,9 +62,11 @@ from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, status_from_outcome
 from .timeutil import to_epoch_ms
+from shared.causal_keys import MAX_VALUE_LEN, canon_agent_session
 from shared.ocsf import valid_ip
 
 _CLASS = 6003  # API Activity
+SOURCE_SENSOR = "mcp_agent"  # siem.key_scope.sensor for the ADR-012 agent_session scope
 
 # FIX L3: "put"/"add" are short enough that plain substring containment matches
 # them inside unrelated tool names (compute, output, status, addon, address),
@@ -391,8 +393,31 @@ class McpAgentParser(Parser):
         if egress_domain is not None:
             unmapped["mcp"]["egress_domain"] = egress_domain
         event["unmapped"] = unmapped
+        self._stamp_agent_scope(event, session, agent)
 
         return event
+
+    @staticmethod
+    def _stamp_agent_scope(event: dict, session, agent) -> None:
+        """ADR-012 ``agent_session`` (roadmap S12): record the scope the MCP session id is unique in, so WS-4 can
+        emit an ``agent`` key for it.
+
+        The ADR's scope is "tenant + agent runtime"; tenant is already part of every key hash, and the runtime is
+        the record's agent id (``agent`` / ``agent_id`` / ``agentId``). ``siem.key_scope = {sensor: "mcp_agent",
+        runtime: <agent id>}``; ``host`` is not set, because an agent id names no machine. Fail closed: no key
+        scope (so no key) when the session id is not a usable string (``shared.causal_keys.canon_agent_session``:
+        empty, ``-``, null-like or over 128 characters), or when there is no agent id or it is not a string or is
+        over 128 characters. A bare session id like "sess-42" is not unique across agent runtimes, so it must
+        not link on its own.
+
+        Both values are written by the monitored agent itself: an ``agent`` key is always ``declared`` (WS-4),
+        and a link built on it is at most key-linked, never causal (ADR-012 s.1, owner amendment 2026-12-01)."""
+        if canon_agent_session(session) is None:
+            return
+        runtime = agent.strip() if isinstance(agent, str) else ""
+        if not runtime or len(runtime) > MAX_VALUE_LEN:
+            return
+        event["siem"]["key_scope"] = {"sensor": SOURCE_SENSOR, "runtime": runtime}
 
     @staticmethod
     def _egress_domain(tool: str, arguments) -> Optional[str]:

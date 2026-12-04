@@ -88,7 +88,7 @@ is written by the ws1 HTTP listener only for a request that presented a per-send
 ADR-012 amendment S2, and is the only thing that makes a causal key `observed`; ws1 signs it in
 `meta.sender_auth_sig` (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`, `services/shared/sender_auth.py`)
 and WS-2 copies it only with a valid signature, so a `raw.events` producer other than ws1 cannot set it), `siem.key_scope`
-(`{host, sensor, boot}`), `actor.process.uid`, `actor.process.parent_process`
+(`{host, sensor, runtime, boot}`; `runtime` is the agent id an MCP record reports, S12: a self-reported name, so ws4 scopes the agent key by `[runtime, siem.sender ip or source]`), `actor.process.uid`, `actor.process.parent_process`
 (`uid`/`pid`/`name`), `actor.session.uid` and `connection_info.uid`. Values are
 canonicalised by `services/shared/causal_keys.py`. Tolerant readers; no topic or
 partition-key change.

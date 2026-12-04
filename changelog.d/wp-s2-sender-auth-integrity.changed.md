@@ -13,6 +13,6 @@
 - Tests: `services/ws2-normalization/test_sender_stamp.py` (12 forged variants dropped and counted, a
   genuine value copied, no key or a short key copies nothing), `services/ws1-collectors/test_http_json_sender_tokens.py`
   (section 10: the signature verifies for that record only and survives the spool's JSON round trip; no key
-  refuses per-sender tokens, and the real daemon exits with status 2), `tools/test_sender_trust_s2.py` (e):
+  refuses per-sender tokens, and the real daemon exits with status 2), `tools/test_sender_trust_s2.py` (f):
   real ws1 -> WS-2 -> ws4, bus-written and moved values give `asserted` keys, with a WS-2 mutant that skips
   the check, `tools/test_check_open_surfaces.py` (the row's five cases). Not measured on a live stack.
