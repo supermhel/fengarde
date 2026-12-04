@@ -43,6 +43,14 @@ $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
+$PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_build_site.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI guard) =="; LAST_HEADER="== CHANGELOG fragments =="
+$PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
 $PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -86,6 +94,9 @@ $PY tools/test_compose_prod_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="; LAST_HEADER="== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="
 $PY tools/test_fengarde_loadtest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="; LAST_HEADER="== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="
+$PY tools/test_capacity_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="; LAST_HEADER="== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="
 $PY services/ws4-detection/test_window_lua.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -729,6 +740,7 @@ $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_
 echo
 echo "== twin: ADR-012 keyed coverage by source / rule family with the reason per unkeyed alert (B4; a ws4 that drops process keys moves it and regresses the ratchet) =="; LAST_HEADER="== twin: ADR-012 keyed coverage split =="
 $PY eval/twin/test_keyed_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY eval/twin/test_key_shuffle_rng_shift.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="; LAST_HEADER="== twin: ADR-012 pooled causal-link gate wiring (real storylines -> real parsers/ws4/ws8 -> gate; controls hold; thin data, a non-collapsing shuffle and a broken control each say no) =="
 $PY eval/twin/test_causal_gate_wiring.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

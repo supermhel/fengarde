@@ -1,0 +1,56 @@
+{
+  "label": "CI runner envelope (GitHub-hosted runner, 4 vCPU, 15.6 GiB RAM, AMD EPYC 7763 64-Core Processor, Ubuntu 26.04.1 LTS), not server hardware",
+  "specs": {
+    "vcpu": 4,
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "ram_gib": 15.6,
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-1020-azure",
+    "loadavg_1_5_15": [
+      0.89,
+      0.21,
+      0.07
+    ],
+    "docker": {
+      "ncpu": 4,
+      "mem_gib": 15.6,
+      "server_version": "29.4.2"
+    },
+    "runner": {
+      "os": "Linux",
+      "arch": "X64",
+      "name": "GitHub Actions 1000030301",
+      "environment": "github-hosted",
+      "image_os": "ubuntu26",
+      "image_version": "20261122.9.1"
+    },
+    "git_sha": "ff31238c14875e6e84ec7f59e1ef2e1a246e3a1a",
+    "run_id": "47021925131"
+  },
+  "config": "WS-2 x2, WS-4 x3, ws3/ws5 (stub LLM)/ws8/ws9 x1, OpenSearch 512 MB heap, ramp 100 200 300 400 500 600 800 events/s at 60 s per step, soak 500 events/s for 12 min",
+  "held_rates": [
+    100,
+    200,
+    300,
+    400,
+    500,
+    600,
+    800
+  ],
+  "max_held_rate": 800,
+  "ws8_soak": {
+    "verdict": "KEPT UP",
+    "offered_eps": 500,
+    "minutes": 12.0,
+    "backlog_start": 0,
+    "backlog_max": 39,
+    "backlog_end": 0,
+    "slope_second_half_per_min": 0.0,
+    "slope_limit_per_min": 60.0,
+    "ws8_alert_msgs_per_s": 120.1,
+    "post_drain_seconds": 2.0,
+    "soak_span_s": 717.1,
+    "samples": 240
+  },
+  "date_utc": "2026-12-03T03:10:46Z"
+}

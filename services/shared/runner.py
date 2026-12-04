@@ -211,7 +211,8 @@ def render_prometheus(service_name: str, topics: dict, extra: dict | None = None
 
 def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                          metrics: "Metrics | None" = None,
-                         extra_metrics_fn: "Callable[[], dict] | None" = None):
+                         extra_metrics_fn: "Callable[[], dict] | None" = None,
+                         health_check: "Callable[[], str | None] | None" = None):
     class _HealthHandler(BaseHTTPRequestHandler):
         timeout = HTTP_TIMEOUT_S
 
@@ -237,6 +238,16 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                 if state is not None and not state.bus_ok:
                     return self._send(503, {"status": "degraded", "service": service_name,
                                             "error": state.last_error or "bus unreachable"})
+                if health_check is not None:
+                    # The service's own liveness (e.g. ws1's ingest listeners). A handler exception is absorbed by the
+                    # worker loop and never reached /health, so a dead listener read 200 (review M2b of PR #245).
+                    try:
+                        problem = health_check()
+                    except Exception as exc:  # a broken check is itself unhealthy, never a silent 200
+                        problem = f"health check failed: {type(exc).__name__}"
+                    if problem:
+                        return self._send(503, {"status": "degraded", "service": service_name,
+                                                "error": str(problem)})
                 return self._send(200, {"status": "ok", "service": service_name})
             if path == "/metrics":
                 # FENGARDE-OPEN-BY-DESIGN (WP-0.1-A, assertion #5): /metrics and
@@ -579,7 +590,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
           install_signal_handlers: bool = True,
           bus_factory: Callable | None = None,
           metrics_provider: "Callable[[], dict] | None" = None,
-          topic_workers: "dict[str, int] | None" = None) -> None:
+          topic_workers: "dict[str, int] | None" = None,
+          health_check: "Callable[[], str | None] | None" = None) -> None:
     """Run the bus consume loop for every topic in ``handlers`` until shutdown.
 
     Args:
@@ -626,6 +638,11 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             ``bus_factory`` that returns ONE shared instance across calls;
             production callers never need to, since ``BUS_BACKEND=redis``
             shares state via the server, not via Python object identity.
+        health_check: optional zero-arg callable run on every ``/health``
+            request after the bus check: ``None``/empty means healthy, a string
+            is the reason and makes ``/health`` answer 503 ``degraded``. An
+            exception in the check also answers 503. Without it ``/health``
+            reflects bus reachability only.
     """
     if shutdown is None:
         shutdown = threading.Event()
@@ -662,7 +679,7 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     if health_port is not None:
         health_srv = ThreadingHTTPServer(
             ("0.0.0.0", health_port),
-            _make_health_handler(service_name, state, metrics, _combined_metrics_provider))
+            _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check))
         health_thread = threading.Thread(
             target=health_srv.serve_forever, name="health", daemon=True)
         health_thread.start()

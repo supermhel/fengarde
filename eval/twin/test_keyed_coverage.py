@@ -13,6 +13,9 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 key_not_on_alert (a defect, never folded away), and the ratchet atoms regress.
   (d) RULES     every contracts/rules file maps to a family.
   (e) LINKABLE  ``keyed_linkable`` counts proc / flow / agent keys only: a logon-only alert is keyed, not linkable.
+  (f) TWIN LOGON  every twin 4624 / 4672 / 4648 record carries the logon id real Windows records carry
+                (TargetLogonId / SubjectLogonId), so its alerts are keyed (logon) through the real parser and ws4 and
+                not linkable; a MUTANT payload source that strips the ids drops exactly those keys.
 """
 from __future__ import annotations
 
@@ -154,6 +157,91 @@ def test_pipeline() -> None:
     _check("(c) the real ws4 key builder is restored", report._WS4_MOD.build_causal_keys is real)
 
 
+#: The Windows record types the parser maps to an ADR-012 ``logon`` key, and the field it reads (windows_eventlog.py).
+_LOGON_FIELD = {4624: "TargetLogonId", 4672: "SubjectLogonId", 4648: "SubjectLogonId"}
+
+
+def _raw(payload: dict) -> dict:
+    """The raw record as a dict; {} for a non-JSON line (syslog, CEF, ...), which is never a logon record."""
+    raw = payload.get("raw")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _logon_payloads(seed: int, *, with_meta: bool = False) -> list:
+    """(storyline, EventID, raw) for every twin windows_eventlog record the parser would key by logon; with
+    ``with_meta`` the record's ``meta`` and whether ANY record of its storyline carries ``meta.shipper_ip`` follow."""
+    out = []
+    for sdef in reg.ALL:
+        payloads = sdef.build(seed)[0]
+        sender_scoped = any((p.get("meta") or {}).get("shipper_ip") for _s, p in payloads)
+        for _spec, payload in payloads:
+            raw = _raw(payload)
+            if payload.get("source_type") == "windows_eventlog" and raw.get("EventID") in _LOGON_FIELD:
+                row = (sdef.name, raw["EventID"], raw)
+                out.append(row + (payload.get("meta") or {}, sender_scoped) if with_meta else row)
+    return out
+
+
+def _strip_logon(build):
+    """MUTANT payload source: the same twin records with every logon id removed (the pre-fix twin data)."""
+    def source(seed: int):
+        payloads, readings, notes, baseline = build(seed)
+        bare = []
+        for spec, payload in payloads:
+            raw = _raw(payload)
+            if payload.get("source_type") == "windows_eventlog" and raw.get("EventID") in _LOGON_FIELD:
+                payload = {**payload, "raw": {k: v for k, v in raw.items() if k != _LOGON_FIELD[raw["EventID"]]}}
+            bare.append((spec, payload))
+        return bare, readings, notes, baseline
+    return source
+
+
+def test_twin_logon() -> None:
+    for seed in (7, 11):
+        recs = _logon_payloads(seed)
+        missing = [(n, e) for n, e, r in recs if ck.canon_logon_id(r.get(_LOGON_FIELD[e])) is None]
+        _check(f"(f) DATA seed {seed}: every twin 4624 / 4672 / 4648 record carries the logon id the parser keys "
+               "(TargetLogonId / SubjectLogonId, as real Windows records do)",
+               len(recs) >= 12 and not missing, f"{len(recs)} records, missing {missing[:5]}")
+    recs = _logon_payloads(7)
+    ids = [ck.canon_logon_id(r.get(_LOGON_FIELD[e])) for _n, e, r in recs]
+    _check("(f) DATA: the ids are distinct per (host, user, time), never the reserved SYSTEM / zero session",
+           len(set(ids)) == len(ids) and not {"3e7", "3e4", "3e5", "0"} & set(ids), str(sorted(ids)[:5]))
+
+    # A storyline whose records ship under their own sender (the ones graded at observed scope) must ship its
+    # logon-keyed records the same way, or their keys stay ``asserted`` and the observed pass is not observed.
+    unsent = sorted({n for n, _e, _r, m, scoped in _logon_payloads(7, with_meta=True)
+                     if scoped and not (m.get("shipper_ip") and m.get("shipper_ip") == m.get("ip"))})
+    _check("(f) DATA: in every sender-scoped storyline the logon-keyed records carry meta.shipper_ip == meta.ip",
+           not unsent, str(unsent))
+    fdef = reg.get("flow_suricata_c2_exfil")
+    fg = report.grade_causal_links(fdef.name, reg.run(fdef, 7), reg.load_oracle(fdef), sweep=(), scope="observed")
+    keys_t = fg["trust_census"]["keys"]
+    _check("(f) PIPELINE: at observed scope every key on flow_suricata_c2_exfil's alerts (its 4624 logon keys "
+           "included) is observed", set(keys_t) == {"observed"}, str(keys_t))
+
+    sdef = reg.get("ransomware")
+    oracle = reg.load_oracle(sdef)
+    g = report.grade_causal_links(sdef.name, reg.run(sdef, 7), oracle, sweep=())
+    win = kcov.pool({sdef.name: g["keyed_coverage"]})["by_source"].get("windows_eventlog", {})
+    _check("(f) PIPELINE: ransomware's 4624 / 4672-triggered alerts are keyed (logon) through the real parser and ws4, "
+           "and NOT linkable (ws8 has no logon basis)",
+           win.get("keyed", 0) > 0 and win.get("keyed_linkable", 0) == 0, str(win))
+    gm = report.grade_causal_links(sdef.name, reg.run(sdef, 7, payload_source=_strip_logon(sdef.build)), oracle,
+                                   sweep=())
+    pm = kcov.pool({sdef.name: gm["keyed_coverage"]})
+    win_m = pm["by_source"].get("windows_eventlog", {})
+    _check("(f) MUTANT: the same records without logon ids lose exactly those keys, and the reason is a source "
+           "property again (source_emits_no_key), not a defect",
+           win_m.get("keyed", 0) == 0 and pm["unkeyed"]["key_not_on_alert"] == 0
+           and pm["unkeyed"]["source_emits_no_key"] >= win.get("keyed", 0), f"{win_m} {pm['unkeyed']}")
+
+
 def test_rules() -> None:
     idx = kcov.rule_index()
     files = sorted((ROOT / "contracts" / "rules").glob("*.yml"))
@@ -166,6 +254,7 @@ def main() -> int:
     test_pool()
     test_linkable()
     test_pipeline()
+    test_twin_logon()
     test_rules()
     print()
     if _FAILURES:
