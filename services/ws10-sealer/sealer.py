@@ -56,10 +56,17 @@ def _is_test_signer(signer: object) -> bool:
 class Sealer:
     """The deployment's sealer: one `TenantLog` per tenant under `root`.
 
-    Startup guard: a signer marked test-only (`InsecureTestSigner`, or any
+    Startup: every tenant log already under `root` is opened and verified at
+    construction (`open_all`), and if any one fails the constructor raises, so
+    the sealer does not start on a log it cannot vouch for. Leaves recovered
+    without a covering checkpoint are due at once, so the next `tick` covers
+    them even if that tenant stays quiet.
+
+    Test-signer guard: a signer marked test-only (`InsecureTestSigner`, or any
     signer with `test_only = True`) is refused unless `allow_test_signer=True`
-    is passed. Only tests pass it, so nothing outside tests can write a
-    checkpoint "signed" by something that is not a signature."""
+    (the bool) is passed. It is a deny-list on that marker, not proof that a
+    signer is real: the production allow-list (`Ed25519Signer` only, and
+    `TrustedKeys.verify` as the verify function) is WP-2b's `main.py`."""
 
     def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
                  every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False):
@@ -80,6 +87,23 @@ class Sealer:
         self._logs: dict[str, log_store.TenantLog] = {}
         # tenant -> time of the first leaf not yet covered by a checkpoint
         self._pending_since: dict[str, int] = {}
+        self.open_all()
+
+    def open_all(self) -> list[str]:
+        """Open and verify every tenant log under `root`; returns the tenant ids.
+        Raises `log_store.LogIntegrityError` if any log fails, so the caller
+        must not start consuming."""
+        if not self.root.exists():
+            return []
+        opened = []
+        for d in sorted(self.root.iterdir()):
+            if not d.is_dir() or not log_store.is_tenant_dir_name(d.name):
+                continue
+            tid = log_store.read_tenant_id(d)
+            if tid is not None:
+                self.tenant(tid)
+                opened.append(tid)
+        return opened
 
     def tenant(self, tenant_id: str) -> log_store.TenantLog:
         log = self._logs.get(tenant_id)

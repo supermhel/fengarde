@@ -8,9 +8,12 @@ startup guard that refuses it otherwise is tested in section 0.
 Covers: the test-signer guard; append + checkpoint + reopen; the 60 s /
 10,000-leaf policy; restart recovery (partial leaf, partial checkpoint line);
 tamper refusal at startup (leaf byte, root, signature, key, tenant, order,
-canonical form, truncation); the documented local-store limit; the key map;
-proofs from a reopened log verifying against the stored checkpoint; the
-owner's warning text.
+canonical form, truncation, store label, time or size going back alone); the
+documented local-store limit; the key map; proofs from a reopened log verifying
+against the stored checkpoint; the owner's warning text. After the external
+review: every log opened and verified at construction; a full disk mid-write
+undone (or the log poisoned); write-time validation; crash repair only after
+verification, with quarantine; tenant-id hygiene.
 """
 from __future__ import annotations
 
@@ -96,6 +99,13 @@ with tempfile.TemporaryDirectory() as td:
     check(raises(sl.TestSignerRefused, sl.Sealer, root / "guard",
                  sl.KeyMap(real, its.verifier(), {"tb": K2})) is not None,
           "a test signer hidden in the per-tenant map is refused too")
+    class MarkedSigner(StubRealSigner):
+        test_only = True                           # not an InsecureTestSigner, only the marker (review R3)
+    check(raises(sl.TestSignerRefused, sl.Sealer, root / "guard", sl.KeyMap(MarkedSigner(), its.verifier()))
+          is not None, "a signer of another class marked test_only = True is refused")
+    check(raises(sl.TestSignerRefused, sl.Sealer, root / "guard",
+                 sl.KeyMap(real, its.verifier(), {"tb": MarkedSigner()})) is not None,
+          "a marked signer in the per-tenant map is refused")
     ok = sl.Sealer(root / "guard", sl.KeyMap(real, its.verifier()))
     check(ok.allow_test_signer is False, "a non-test signer starts without the flag")
     ok.keys = make_keys(K1)                        # swapped in after the startup check
@@ -187,6 +197,10 @@ with tempfile.TemporaryDirectory() as td:
     t = c2.tenant("t1")
     check(t.size == 4 and len(t.checkpoints) == 1, "partial leaf and partial checkpoint line are dropped")
     check(t.repaired_bytes > 10, f"repair is reported ({t.repaired_bytes} bytes)")
+    check(len(t.repairs) == 2 and all("moved to" in r for r in t.repairs), f"each repair is listed ({t.repairs})")
+    torn = sorted(p.name for p in d.iterdir() if ".torn-" in p.name)
+    check(len(torn) == 2 and (d / [n for n in torn if n.startswith("leaves")][0]).read_bytes() == b"\x01" * 10,
+          f"torn bytes are quarantined, not deleted ({torn})")
     check((d / "leaves.bin").stat().st_size == 4 * 32, "leaves file cut back to whole leaves")
     c2.append("t1", leaves(2, 4), T0 + 1)
     c2.checkpoint("t1", T0 + 2)
@@ -201,11 +215,11 @@ with tempfile.TemporaryDirectory() as td:
         w.append("t1", leaves(2, 6), T0 + 1)
         w.checkpoint("t1", T0 + 1)
         mutate(log_store.tenant_dir(base, "t1"))
-        return raises(log_store.LogIntegrityError, fresh(base).tenant, "t1")
+        return raises(log_store.LogIntegrityError, fresh, base)     # the Sealer itself refuses to start
 
     def flip_leaf(d: Path):
         b = bytearray((d / "leaves.bin").read_bytes())
-        b[3 * 32] ^= 1
+        b[0] ^= 1
         (d / "leaves.bin").write_bytes(bytes(b))
 
     def edit_cp(fn):
@@ -240,8 +254,30 @@ with tempfile.TemporaryDirectory() as td:
           f"even re-signed with the real key, a root that does not match the leaves is refused ({msg})")
     msg = tampered("store", edit_cp(set_body_field(0, "store", "object-lock")))
     check(msg is not None and "signature" in msg, f"relabelling local as object-lock is refused ({msg})")
+    msg = tampered("store-resigned", edit_cp(set_body_field(0, "store", "object-lock", resign=K1)))
+    check(msg is not None and "claims store 'object-lock'" in msg,
+          f"even re-signed with the real key, a local log cannot claim object-lock (review S4) ({msg})")
     msg = tampered("order", edit_cp(lambda ls: [ls[1], ls[0]]))
     check(msg is not None and "backwards" in msg, f"reordered checkpoints are refused ({msg})")
+    # review N2: each monotonic check on its own (time back at the same size, size back at the same time)
+    msg = tampered("time-back", edit_cp(set_body_field(1, "time_ms", T0 - 1, resign=K1)))
+    check(msg is not None and "backwards" in msg, f"a later checkpoint going back in time only is refused ({msg})")
+
+    def size_back(lines):
+        rec = json.loads(lines[1])
+        body = json.loads(rec["body"])
+        body["tree_size"], body["time_ms"] = 5, T0
+        body["root_hash"] = sealing.MerkleLog.from_leaf_hashes([sealing.leaf_hash(x) for x in leaves(5)]).root().hex()
+        rec["body"] = sealing.canonical_json(body).decode()
+        rec["sig"] = K1.sign(rec["body"].encode()).hex()
+        lines[1] = json.dumps(rec)
+        return lines
+    msg = tampered("size-back", edit_cp(size_back))
+    check(msg is not None and "backwards" in msg, f"a later checkpoint going back in size only is refused ({msg})")
+    msg = tampered("list-body", edit_cp(lambda ls: ls + [json.dumps({"body": "[1]", "sig": "00"})]))
+    check(msg is not None and "unreadable" in msg, f"a JSON-list body is a LogIntegrityError (review N1) ({msg})")
+    msg = tampered("non-ascii-body", edit_cp(lambda ls: ls + [json.dumps({"body": "{é}", "sig": "00"})]))
+    check(msg is not None and "unreadable" in msg, f"a non-ASCII body is a LogIntegrityError ({msg})")
     msg = tampered("tenant", lambda d: (d / "tenant").write_text("t2"))
     check(msg is not None and "belongs to tenant" in msg, f"a directory of another tenant is refused ({msg})")
     msg = tampered("truncated", lambda d: (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:5 * 32]))
@@ -265,7 +301,7 @@ with tempfile.TemporaryDirectory() as td:
         sw.checkpoint(tn, T0)
     da, db = log_store.tenant_dir(swap, "ta"), log_store.tenant_dir(swap, "tb")
     (db / "checkpoints.jsonl").write_bytes((da / "checkpoints.jsonl").read_bytes())
-    msg = raises(log_store.LogIntegrityError, fresh(swap).tenant, "tb")
+    msg = raises(log_store.LogIntegrityError, fresh, swap)
     check(msg is not None and "names tenant" in msg, f"another tenant's checkpoint is refused ({msg})")
 
     # The documented limit of a local store: dropping the newest checkpoint and
@@ -297,8 +333,193 @@ with tempfile.TemporaryDirectory() as td:
           "a checkpoint over leaves the log lacks is refused")
     check(g.append("t1", [], T0) == [], "an empty append is a no-op")
 
+    # --- 6. startup opens and verifies EVERY log (review B2) -------------------
+    base = root / "startup"
+    st = fresh(base)
+    st.append("t1", leaves(3), T0)
+    st.checkpoint("t1", T0)
+    st.append("t2", leaves(3), T0)
+    st.checkpoint("t2", T0)
+    st.append("t3", leaves(5), T0)                 # acked leaves, no checkpoint yet; then a restart
+    (base / "not-a-tenant").mkdir()                # unrelated entries in the root are ignored
+    (base / "README").write_text("x")
+    r2 = fresh(base)
+    check(sorted(r2._logs) == ["t1", "t2", "t3"], f"every tenant log is opened at construction ({sorted(r2._logs)})")
+    check(sorted(r2.open_all()) == ["t1", "t2", "t3"], "open_all lists them (and is idempotent)")
+    cut = r2.tick(T0)
+    check([(c["tenant_id"], c["tree_size"]) for c in cut] == [("t3", 5)],
+          f"recovered uncovered leaves are checkpointed by the next tick, without new traffic ({cut})")
+    flip_leaf(log_store.tenant_dir(base, "t2"))
+    msg = raises(log_store.LogIntegrityError, fresh, base)
+    check(msg is not None and "'t2'" in msg, f"a tampered log of a quiet tenant stops the whole sealer at startup ({msg})")
+    bare = log_store.tenant_dir(root / "bare", "tx")
+    bare.mkdir(parents=True)
+    check(fresh(root / "bare")._logs == {}, "a tenant directory a crash left empty (no tenant file) is skipped")
+    (bare / "leaves.bin").write_bytes(b"\x00" * 32)
+    check(raises(log_store.LogIntegrityError, fresh, root / "bare") is not None,
+          "a tenant directory with leaves but no tenant file is refused")
+
+    # --- 7. a failed write is undone, never signed over (review B1) -----------
+    class FailingFile:
+        """Writes `budget` bytes, then raises ENOSPC, like a filling disk."""
+
+        def __init__(self, real, budget, fail_truncate=False):
+            self.real, self.budget, self.fail_truncate = real, budget, fail_truncate
+
+        def write(self, b):
+            if self.budget <= 0:
+                raise OSError(28, "No space left on device")
+            n = min(len(b), self.budget)
+            self.budget -= n
+            return self.real.write(bytes(b[:n]))
+
+        def truncate(self, size):
+            if self.fail_truncate:
+                raise OSError(5, "I/O error")
+            return self.real.truncate(size)
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.real.close()
+
+    real_open = log_store._open_append
+
+    def failing(name, budget, fail_truncate=False):
+        def opener(path):
+            f = real_open(path)
+            return FailingFile(f, budget, fail_truncate) if Path(path).name == name else f
+        return opener
+
+    base = root / "enospc"
+    e = fresh(base)
+    e.append("t1", leaves(2), T0)
+    e.checkpoint("t1", T0)
+    d = log_store.tenant_dir(base, "t1")
+    log_store._open_append = failing("leaves.bin", 40)
+    try:
+        msg = raises(OSError, e.append, "t1", leaves(2, 2), T0 + 1)
+    finally:
+        log_store._open_append = real_open
+    check(msg is not None and "No space" in msg, f"the write error surfaces ({msg})")
+    check((d / "leaves.bin").stat().st_size == 2 * 32 and e.tenant("t1").size == 2,
+          "the partial write is truncated away; file and tree still agree")
+    check(e.append("t1", leaves(2, 2), T0 + 2) == [2, 3], "a retry appends at the right indexes")
+    e.checkpoint("t1", T0 + 2)
+    check(fresh(base).tenant("t1").size == 4, "after the retry the log reopens cleanly (signed root = stored leaves)")
+
+    log_store._open_append = failing("checkpoints.jsonl", 10)
+    try:
+        e2 = fresh(base)
+        e2.append("t1", leaves(1, 4), T0 + 3)
+        before = (d / "checkpoints.jsonl").stat().st_size
+        check(raises(OSError, e2.checkpoint, "t1", T0 + 3) is not None, "a failed checkpoint write surfaces")
+    finally:
+        log_store._open_append = real_open
+    check((d / "checkpoints.jsonl").stat().st_size == before and len(e2.tenant("t1").checkpoints) == 2,
+          "a failed checkpoint write leaves no partial line and no in-memory record")
+    e2.checkpoint("t1", T0 + 4)
+    check(len(fresh(base).tenant("t1").checkpoints) == 3, "the checkpoint is written on retry")
+
+    log_store._open_append = failing("leaves.bin", 40, fail_truncate=True)
+    try:
+        e3 = fresh(base)
+        raises(OSError, e3.append, "t1", leaves(2, 5), T0 + 5)
+    finally:
+        log_store._open_append = real_open
+    t = e3.tenant("t1")
+    check(t.poisoned is not None, "a write that cannot be undone poisons the log")
+    check(raises(log_store.LogPoisoned, e3.append, "t1", leaves(1, 9), T0 + 6) is not None
+          and raises(log_store.LogPoisoned, e3.checkpoint, "t1", T0 + 6) is not None,
+          "a poisoned log refuses every further append and checkpoint")
+    check(fresh(base).tenant("t1").size >= 5, "reopening re-verifies the poisoned log against its checkpoints")
+
+    base = root / "drift"
+    dr = fresh(base)
+    dr.append("t1", leaves(2), T0)
+    with open(log_store.tenant_dir(base, "t1") / "leaves.bin", "ab") as fb:
+        fb.write(b"\x02" * 32)                     # the file changed underneath the log
+    msg = raises(log_store.LogPoisoned, dr.append, "t1", leaves(1, 2), T0)
+    check(msg is not None and "expects 64" in msg, f"an append refuses a file that is not the expected size ({msg})")
+    check((log_store.tenant_dir(base, "t1") / "leaves.bin").stat().st_size == 96, "and writes nothing")
+
+    # --- 8. write_checkpoint validates like load (review S1, S4) ----------------
+    base = root / "wcheck"
+    wc = fresh(base)
+    wc.append("t1", leaves(3), T0)
+    wc.checkpoint("t1", T0 + 10)
+    tl = wc.tenant("t1")
+    cps_file = log_store.tenant_dir(base, "t1") / "checkpoints.jsonl"
+    size0 = cps_file.stat().st_size
+    root3 = tl.log.root(3).hex()
+
+    def body(**kw):
+        f = dict(tenant_id="t1", kind="regular", store="local", tree_size=3, root_hash=root3,
+                 time_ms=T0 + 20, key_id=K1.key_id)
+        f.update(kw)
+        return sealing.checkpoint_body(**f)
+    unknown = HmacTestSigner(b"not-in-the-verify-map")
+    b = body(key_id=unknown.key_id)
+    check(raises(ValueError, tl.write_checkpoint, b, unknown.sign(b)) is not None, "a key the verify map lacks is refused at write")
+    b = body(time_ms=T0)
+    check(raises(ValueError, tl.write_checkpoint, b, K1.sign(b)) is not None, "a checkpoint going back in time is refused at write")
+    b = body(root_hash="11" * 32)
+    check(raises(ValueError, tl.write_checkpoint, b, K1.sign(b)) is not None,
+          "a root that does not match the leaves is refused at write")
+    b = body(store="object-lock")
+    check(raises(ValueError, tl.write_checkpoint, b, K1.sign(b)) is not None, "a local log refuses to write an object-lock checkpoint")
+    check(cps_file.stat().st_size == size0 and len(tl.checkpoints) == 1, "nothing was written by the refused checkpoints")
+    keys_unknown = sl.KeyMap(unknown, its.verifier(K1))
+    wc.keys = keys_unknown
+    tl._verify = keys_unknown.verify
+    wc.append("t1", leaves(1, 3), T0 + 30)
+    check(raises(ValueError, wc.checkpoint, "t1", T0 + 30) is not None and len(tl.checkpoints) == 1,
+          "a sealer whose signer is not trusted fails at signing time, not at the next restart")
+    check(fresh(base).tenant("t1").size == 4, "and the log still opens")
+
+    # --- 9. crash repair runs after verification, and keeps a whole checkpoint (review S2)
+    base = root / "s2"
+    s2 = fresh(base)
+    s2.append("t1", leaves(2), T0)
+    s2.checkpoint("t1", T0)
+    s2.append("t1", leaves(1, 2), T0 + 1)
+    s2.checkpoint("t1", T0 + 1)
+    d = log_store.tenant_dir(base, "t1")
+    raw = (d / "checkpoints.jsonl").read_bytes()
+    (d / "checkpoints.jsonl").write_bytes(raw[:-1])          # only the final newline is missing
+    t = fresh(base).tenant("t1")
+    check(len(t.checkpoints) == 2 and (d / "checkpoints.jsonl").read_bytes() == raw,
+          f"a complete signed checkpoint missing only its newline is kept, not cut ({t.repairs})")
+    check(len(t.repairs) == 1 and "kept" in t.repairs[0], "and the repair is listed")
+    flip_leaf(d)
+    with open(d / "leaves.bin", "ab") as fb:
+        fb.write(b"\x05" * 5)
+    sizes = ((d / "leaves.bin").stat().st_size, (d / "checkpoints.jsonl").stat().st_size)
+    check(raises(log_store.LogIntegrityError, fresh, base) is not None, "a corrupt log with a torn tail is refused")
+    check(((d / "leaves.bin").stat().st_size, (d / "checkpoints.jsonl").stat().st_size) == sizes
+          and not [p for p in d.iterdir() if ".torn-" in p.name],
+          "and nothing is cut or moved before the refusal (the evidence is left as found)")
+
+    # --- 10. tenant ids (review S6, N3) -----------------------------------------
+    for bad in ("a\rb", "a\nb", "a\r\nb", "a\x00b", "a\x7fb", "a\x85b", chr(0xD800)):
+        check(raises(ValueError, log_store.tenant_dir, root, bad) is not None, f"tenant id {bad!r} rejected")
+    uni = fresh(root / "unicode")
+    uni.append("café \U0001F600", leaves(1), T0)
+    uni.checkpoint("café \U0001F600", T0)
+    check(fresh(root / "unicode").tenant("café \U0001F600").size == 1, "a non-ASCII tenant id reopens")
+    check((log_store.tenant_dir(root / "unicode", "café \U0001F600") / "tenant").read_bytes()
+          == "café \U0001F600".encode("utf-8"), "the tenant file holds the id's UTF-8 bytes, no newline translation")
+    check(log_store.tenant_dir(root, "t1").name == hashlib.sha256(b"t1").hexdigest()[:32]
+          and len(log_store.tenant_dir(root, "t1").name) == 32, "the tenant directory is sha256(tenant)[:32]")
+
 if FAILS:
     print(f"[FAIL] ws10 sealer core: {len(FAILS)} check(s) failed")
     sys.exit(1)
-print("[OK] ws10 sealer core: append/checkpoint/reopen, 60 s and 10,000-leaf policy, crash repair, "
-      "tampered logs refused at startup, documented local-store limit, key map, proofs against stored checkpoints")
+print("[OK] ws10 sealer core: append/checkpoint/reopen, 60 s and 10,000-leaf policy, every log verified at "
+      "construction, failed writes undone or poisoned, write-time validation, crash repair after verification "
+      "with quarantine, tampered logs refused at startup, documented local-store limit, key map, tenant-id "
+      "hygiene, proofs against stored checkpoints")

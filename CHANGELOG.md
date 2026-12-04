@@ -14,23 +14,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Checkpoints are cut every 60 s or every 10,000 new leaves, and only when there are new leaves.
   - Signing goes through a key map: one deployment key today, with a per-tenant `key_id` possible later.
   - The clock is passed in, never read.
-- On startup, every stored checkpoint is re-checked: canonical body, tenant, signature, order, and root against the stored leaves. A mismatch refuses to start. A crash-torn tail is cut back.
-- The store signs `"store": "local"` and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
+- `services/ws10-sealer/ed25519_signer.py`: the production signer, `Ed25519Signer`, and `TrustedKeys` for verification, through PyCA `cryptography` 51.0.0 (with `cffi` and `pycparser`, hash-pinned in `services/ws10-sealer/requirements.txt` and the gate's CI lock; `sbom.json` regenerated). It passes RFC 8032 test vector 1, and a Sealer runs on it without the test flag. `TrustedKeys` refuses the published small-order public-key encodings, and a second key under an existing key id. The owner's sign-off on the `cryptography` dependency is tracked by the roadmap.
+- Constructing a `Sealer` opens and verifies every tenant log under its root, and refuses to start if any one fails. Each stored checkpoint is re-checked: canonical body, tenant, signature, store kind, order, and root against the stored leaves. Leaves recovered without a covering checkpoint are due at once.
+- `write_checkpoint` runs the same checks before writing, so a checkpoint the next start would refuse is never written.
+- A write that fails part-way (a full disk, an I/O error) is undone by truncating to the last good size; if that fails too, the log refuses further writes until it is reopened and re-verified. Before every append the file size must match the in-memory tree.
+- Crash repair runs only after verification. A torn leaf or checkpoint tail is moved to a `*.torn-<ns>` file, not deleted. An unterminated last line that is a complete, correctly signed checkpoint is kept. Every repair is listed in `TenantLog.repairs`.
+- Tenant ids with control characters are refused, and the tenant file is read and written as bytes. New files and directories are fsynced into their parent directory on POSIX.
+- The store signs `"store": "local"`, refuses a checkpoint that names any other store, and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
+- `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses a signer marked test-only unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time. It is a deny-list on that marker; WP-2b's `main.py` adds the production allow-list.
 - Not yet:
-  - the production signer is `ed25519_signer.Ed25519Signer` (PyCA `cryptography` 51.0.0 with `cffi` and `pycparser`, hash-pinned in `services/ws10-sealer/requirements.txt` and the gate's CI lock; `sbom.json` regenerated), approved by the owner. It passes RFC 8032 test vector 1, and a Sealer runs on it without the test flag. `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses it unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time;
   - no `main.py`, Dockerfile, compose or helm entry;
-  - no bus topic in or out (WP-2b waits for the owner to accept ADR-013's derived points).
+  - no bus topic in or out (WP-2b);
+  - one process per store root is assumed; the lock lands in WP-2b.
 
   Nothing in the pipeline uses it. The claim row `evidence-tamper-evident` stays NOT TESTED.
-- `services/ws10-sealer/test_sealer_core.py` (run_all_tests.sh; ws10 added to the CI mypy loop). It covers:
-  - the test-signer guard: refused by default, refused for a truthy non-bool flag, refused when hidden in the per-tenant map or swapped in after startup, and no checkpoint written;
-  - append, checkpoint and reopen;
-  - the checkpoint policy;
-  - crash repair;
-  - ten tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, a local-to-object-lock relabel, reordering, another tenant's directory or checkpoint, truncation, garbage and non-canonical lines);
+- `services/ws10-sealer/test_sealer_core.py` and `test_ed25519_signer.py` (run_all_tests.sh; ws10 added to the CI mypy loop). They cover:
+  - the test-signer guard: refused by default, refused for a truthy non-bool flag, refused for another class marked `test_only`, refused when hidden in the per-tenant map or swapped in after startup, and no checkpoint written;
+  - append, checkpoint and reopen; the checkpoint policy;
+  - startup: every log opened at construction, a tampered log of a quiet tenant stops the sealer, recovered leaves checkpointed by the next tick;
+  - a full disk mid-append and mid-checkpoint (undone, then a retry reopens cleanly), an undo that fails (the log refuses further writes), and a file that changed size underneath the log;
+  - write-time validation (an untrusted key, time going back, a wrong root, an object-lock label);
+  - crash repair (quarantined torn bytes, a kept whole checkpoint, nothing changed before a refusal);
+  - tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, an object-lock label with or without re-signing, reordering, time or size going back alone, another tenant's directory or checkpoint, truncation, garbage, non-canonical and non-object lines);
   - the documented local-store limit (a host-admin rollback still opens cleanly);
-  - proofs from a reopened log against the stored checkpoints.
-- Hand mutation check: 20 mutants, 19 killed (two of them only after two tests were added; all 4 guard mutants were killed). The one survivor (dropping the reset of the pending-leaf timer) is equivalent to the original, because the next append resets that timer anyway.
+  - proofs from a reopened log against the stored checkpoints;
+  - all 14 small-order encodings refused; every one the library accepts is confirmed small-order with the library itself (the identity signature verifies under it).
+- Hand mutation checks: 20 mutants on the first version, 19 killed (the survivor is equivalent). After the external review, 14 more mutants, one per review fix, all killed.
 
 ### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
 
