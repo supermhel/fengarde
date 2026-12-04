@@ -58,8 +58,12 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   and `meta.source` -> `siem.sender.source` from ws1's `meta` ONLY (sanitised,
   capped at 128, omitted when absent or not a string), and `meta.sender_auth`
   -> `siem.sender.auth = {method, id}` (ADR-012 amendment S2: written by the ws1
-  HTTP listener only for a per-sender token; copied only when both parts are
-  strings of at most 128 characters, never truncated). Any `siem.sender` a parser
+  HTTP listener only for a per-sender token; copied only when ws1's signature
+  `meta.sender_auth_sig` verifies under `FENGARDE_SENDER_AUTH_KEY`, which must be
+  the same value as ws1's (`shared/sender_auth.py`; checked on the payload as
+  received, before a shipper adapter rewrites it; no key = nothing copied,
+  rejections counted as `sender_auth_rejected` on `/metrics`), and only when both
+  parts are strings of at most 128 characters, never truncated). Any `siem.sender` a parser
   put on the event is DROPPED first, so meta is the only source. Sender fields in
   the record body are ignored; `source` is a self-label for display, never an
   authorization decision.

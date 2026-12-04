@@ -97,13 +97,13 @@ def test_shape_dispatch_order_is_collision_free():
                            "entity_value": "admin", "label": "admin"}],
                 "edges": [], "tactic_sources": {}}
     idx, doc_id = route(graph_v2)
-    check(idx == "incident-graphs" and doc_id == "inc-1",
+    check(idx.startswith("incident-graphs-") and doc_id == "inc-1",
           f"a nodes+incident_id doc must route to incident-graphs, got {idx}/{doc_id}")
 
     entity = {"entity_id": "e1", "entity_type": "actor", "entity_value": "admin",
               "tenant_id": "default"}
     idx2, doc_id2 = route(entity)
-    check(idx2 == "entities" and doc_id2 == "e1",
+    check(idx2.startswith("entities-") and doc_id2 == "e1",
           f"an entity_id+entity_type doc must route to entities, got {idx2}/{doc_id2}")
 
     # The near-future shape review flagged: the SAME entity_id+entity_type
@@ -114,7 +114,7 @@ def test_shape_dispatch_order_is_collision_free():
     flattened_node = {"entity_id": "e1", "entity_type": "actor",
                        "entity_value": "admin", "label": "admin", "tenant_id": "default"}
     idx3, doc_id3 = route(flattened_node)
-    check(idx3 == "entities" and doc_id3 == "e1",
+    check(idx3.startswith("entities-") and doc_id3 == "e1",
           f"a flattened graph-node-shaped doc must route to entities (a lone "
           f"entity_id+entity_type IS entity-shaped, regardless of origin), "
           f"got {idx3}/{doc_id3}")

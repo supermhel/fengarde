@@ -30,9 +30,14 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 os.environ["BUS_BACKEND"] = "memory"
+SIGN_KEY = "s12-test-sender-auth-key-0123456789-abcdef"  # ws1 signs sender_auth, WS-2 verifies (shared/sender_auth.py)
+os.environ["FENGARDE_SENDER_AUTH_KEY"] = SIGN_KEY
 sys.path.insert(0, str(SERVICES))
 
+from shared import sender_auth  # noqa: E402
 from shared.bus import Bus  # noqa: E402
+
+KEY = sender_auth.load_key(SIGN_KEY)
 
 FAILS: list[str] = []
 T0 = 1_751_500_000_000
@@ -66,12 +71,13 @@ TOKEN_A = {"method": "token", "id": "mcp-gateway-1"}
 
 
 def _payload(i: int, ts: int, rec: dict, ip: str = "10.20.0.50", auth: dict | None = TOKEN_A) -> dict:
-    """ws1 meta as the HTTP listener writes it: the peer as shipper_ip, and ``sender_auth`` only for a request
-    that presented a per-sender ingest token (ADR-012 S2)."""
+    """ws1 meta as the HTTP listener writes it: the peer as shipper_ip, and ``sender_auth`` (signed, as ws1 signs
+    it) only for a request that presented a per-sender ingest token (ADR-012 S2)."""
     meta: dict[str, Any] = {"ingest_id": f"s12-{i:04d}", "received_at": ts, "tenant_id": "default", "ip": ip,
                             "shipper_ip": ip, "source": "mcp-gateway"}
     if auth is not None:
         meta["sender_auth"] = dict(auth)
+        meta[sender_auth.SIG_FIELD] = sender_auth.sign(KEY, auth["method"], auth["id"], meta, "mcp_agent", rec)
     return {"source_type": "mcp_agent", "raw": rec, "meta": meta}
 
 

@@ -360,8 +360,8 @@ def main() -> None:
                      path=ingest_spool_path)
         # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
         # authenticated AS that sender (meta.sender_auth). With this file set, a listener that does not start (bad
-        # or missing file, bind failure) makes ws1 EXIT with status 2 (see the except branch below). Errors never
-        # quote a token or an id (review M1).
+        # or missing file, no usable FENGARDE_SENDER_AUTH_KEY to sign meta.sender_auth, bind failure) makes ws1 EXIT
+        # with status 2 (see the except branch below). Errors never quote a token, an id or the key (review M1).
         sender_tokens = None
         sender_tokens_path = os.getenv("FENGARDE_INGEST_SENDER_TOKENS_FILE")
         if sender_tokens_path:

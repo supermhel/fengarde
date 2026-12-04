@@ -196,7 +196,8 @@ def test_default_rotation() -> None:
             check(stack.os[user] == new[k], f"OpenSearch user {user} must hold the env file's new value")
         check(new[rh.GRAFANA] != env[rh.GRAFANA] and stack.gf == new[rh.GRAFANA], "Grafana changed and matches")
         check(new["REDIS_PASSWORD"] != env["REDIS_PASSWORD"], "Redis password rotated by default")
-        for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD"):
+        for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD",
+                  "FENGARDE_SENDER_AUTH_KEY"):
             check(new[k] == env[k], f"{k} must not change by default")
         check(stack.patches == 1, f"one PATCH for the three OpenSearch users, saw {stack.patches}")
         check(sorted(stack.logins) == sorted(rh.OS_USERS.values()), f"each new OpenSearch password is checked: {stack.logins}")
@@ -264,6 +265,14 @@ def test_only_and_refusals() -> None:
         changed = [k for k in env if new[k] != env[k]]
         check(changed == ["FENGARDE_INGEST_TOKEN"], f"--only changes exactly that key, changed {changed}")
         check(stack.patches == 0 and len(stack.restarts) == 1, "env-only: no API call, one restart")
+        # ADR-012 S2: the sender-auth key rotates only on request (queued signed events then read asserted)
+        old = rh.read_env(path.read_text(encoding="utf-8"))
+        check(rot.execute(["FENGARDE_SENDER_AUTH_KEY"], dry_run=False, restart=True) == 0, "--only the sender-auth key")
+        new = rh.read_env(path.read_text(encoding="utf-8"))
+        changed = [k for k in old if new[k] != old[k]]
+        sak = new["FENGARDE_SENDER_AUTH_KEY"]
+        check(changed == ["FENGARDE_SENDER_AUTH_KEY"] and len(sak) == 48 and sak[0] in hardened_env.FIRST,
+              f"--only FENGARDE_SENDER_AUTH_KEY changes exactly that key (48 characters, FIRST-class first), {changed}")
         for bad in (["FENGARDE_API_KEY_PEPPER"], ["FENGARDE_ADMIN_PASSWORD"], ["NOT_A_SECRET"]):
             before = path.read_text(encoding="utf-8")
             check(rot.execute(bad, dry_run=False, restart=True) == 2, f"{bad} must be refused with exit 2")
