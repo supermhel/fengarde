@@ -541,12 +541,12 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("OPEN", "opensearch-security", "1",
                 "security plugin on but the image's demo users (published passwords) are not replaced")
         # S3b d: TLS on HTTP and transport with FENGARDE's own certificates, verified by every client.
-        conf = _os_conf(os_svc)
+        os_conf = _os_conf(os_svc)
         demo_installer = os_env.get("DISABLE_INSTALL_DEMO_CONFIG", "").lower() != "true"
         certs = svcs.get(OS_CERTS_SERVICE) or {}
         own = (not demo_installer and "hardened-certs" in _entrypoint_text(certs)
                and _deps(os_svc).get(OS_CERTS_SERVICE) == "service_completed_successfully"
-               and all(str(conf.get(f"plugins.security.ssl.{layer}.keystore_filepath", "")).startswith("fengarde-tls/")
+               and all(str(os_conf.get(f"plugins.security.ssl.{layer}.keystore_filepath", "")).startswith("fengarde-tls/")
                        for layer in ("http", "transport")))
         if demo_installer:
             add("OPEN", "opensearch-transport-certs", "1",
@@ -560,7 +560,7 @@ def evaluate(cfg: dict) -> list[Finding]:
                 "demo installer off but FENGARDE's certificates are not wired (opensearch-certs service, "
                 "dependency, or opensearch.hardened.yml keystores missing)")
         if os_env.get("plugins.security.ssl.http.enabled", "").lower() == "false" or (
-                own and conf.get("plugins.security.ssl.http.enabled") is not True):
+                own and os_conf.get("plugins.security.ssl.http.enabled") is not True):
             add("OPEN", "opensearch-http-tls", "1",
                 "OpenSearch HTTP is plaintext inside the compose network: credentials and events travel in clear")
         elif not own:
@@ -574,9 +574,9 @@ def evaluate(cfg: dict) -> list[Finding]:
                 add("CLOSED", "opensearch-http-tls", "1",
                     "HTTPS with FENGARDE's own CA; WS-3, provision and Dashboards verify the certificate "
                     "and host name")
-        holders = {vol: sorted(n for n, svc in svcs.items() if any(_is_volume(m, vol) for m in _mounts(svc)))
+        key_holders = {vol: sorted(n for n, svc in svcs.items() if any(_is_volume(m, vol) for m in _mounts(svc)))
                    for vol in OS_KEY_VOLUMES}
-        extra = {vol: [n for n in names if n not in OS_KEY_VOLUMES[vol]] for vol, names in holders.items()}
+        extra = {vol: [n for n in names if n not in OS_KEY_VOLUMES[vol]] for vol, names in key_holders.items()}
         if own and not any(extra.values()):
             add("CLOSED", "opensearch-tls-keys", "1",
                 "CA key only in opensearch-certs; node and admin keys only in opensearch-certs and opensearch")
