@@ -567,7 +567,8 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
    `siem.sender.ip` is never hashed as the sender and never decides trust.
 2. Only ws1 writes the marker, in `meta.sender_auth`, at the moment its channel verified a credential that names
    ONE sender. WS-2 copies it from `meta` only, never from the record body, as it already does for `shipper_ip`. An
-   id that is too long is dropped, never cut.
+   id that is too long is dropped, never cut. Since 2026-12-04 ws1 also signs it and WS-2 copies it only with a valid
+   signature (see "Integrity on the bus" below), so a producer that writes the bus directly cannot set it.
 3. These are never an identity, so they always give `asserted`, whatever `FENGARDE_WS1_DIRECT` says:
    - any peer address: direct, gateway, NAT, proxy, or an `X-Forwarded-For` hop, even one from a trusted proxy;
    - UDP and plain TCP syslog: no credential exists on these channels;
@@ -629,6 +630,39 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
 - *Revocation.* Delete the line and restart.
 - *Not built.* Hot reload without a restart, and a ws1-side token store.
 
+**Integrity on the bus (2026-12-04, owner task after the #279 review).** Before this change WS-2 trusted
+`meta.sender_auth` as it arrived on `raw.events`, so any producer able to write the bus (a Redis login, no ws1) could
+name any sender and get `observed` keys. Decision: ws1 signs, WS-2 verifies (option B of the owner's task).
+- *Mechanism.* ws1 writes `meta.sender_auth_sig`: HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY` over the canonical
+  JSON of a version tag, the method, the id, and the event it is stamped on (`ingest_id`, `tenant_id`, `received_at`,
+  `source_type`, the raw record; ASCII-escaped JSON, so any record ws1 accepts can be signed). WS-2 checks it on the
+  payload as received, before a shipper adapter rewrites `source_type` and the record, and copies `sender_auth` only
+  when the signature is 64 lowercase hex characters and matches in constant time; a missing, malformed, wrong,
+  truncated or moved signature drops it and counts it (`sender_auth_rejected` on WS-2's `/metrics`). A record ws1
+  cannot sign is skipped like a malformed one; the rest of the batch is accepted. Code:
+  `services/shared/sender_auth.py`.
+- *Key.* At least 32 characters with at least 8 distinct ones, the same value in ws1 and WS-2, nowhere else (the base compose file passes it to
+  those two services only). ws1 refuses per-sender tokens without a usable key (exit status 2 when the token file is
+  set); WS-2 without the key copies no sender id. Both fail closed: a missing or mismatched key can only cost
+  `observed`, never grant it. `tools/check_open_surfaces.py` reports which refusal a configuration triggers
+  (row `sender-auth-integrity`; per-sender tokens without the key in ws1, or without the same key in WS-2, are
+  OPEN, so `make up-hardened` stops first). The hardened profile generates the key (`tools/hardened_env.py`) and
+  requires it for ws1 and WS-2. Rotation: change the value in both services and restart both
+  (`make rotate-hardened ROTATE_ARGS="--only FENGARDE_SENDER_AUTH_KEY"`; never part of the default set). There is no
+  old-and-new key window: events signed under the old key and still queued then read `asserted`.
+- *What it does not stop.* The signature covers the fields named above and nothing else in `meta`. A copy of a
+  signed event keeps its signature: it carries the same `ingest_id`, which every consumer already treats as one
+  event, but its unsigned meta fields (`shipper_ip`, `shipper_proxy_ip`, `source`, `shipper`, `format`, `trace_id`)
+  can differ from the original. A process that holds the key (ws1, WS-2, or anyone
+  who reads their environment) can sign. Bus writers can still inject `asserted` events (Redis AUTH, SECURITY.md
+  section 2, is the control for that).
+- *Why not Redis ACLs only (option A).* Per-producer Redis users would stop a second producer on the live stack, but
+  not in the memory-bus tests (nothing to test there), and they would also have to admit the other legitimate
+  writers of `raw.events` (the spool replay inside ws1, `tools/dlq_peek.py --requeue`), which then could forge
+  again. The signature travels with the event, so it is checked the same way on every path, including spool and
+  requeue (both re-produce the payload unchanged). ACLs stay a reasonable second layer for the hardened profile; not
+  built here.
+
 **What changes for measured claims.** W3c (2026-11-30) measured the observed pass under `FENGARDE_WS1_DIRECT=1`
 with the IP in the hash. After S2, the twin's observed pass gives each twin shipper its own per-sender token
 identity, one per shipper IP, which is the same partition the IP gave. The scope negatives now run with the retired
@@ -645,9 +679,9 @@ involved; the HTTP path itself is proven by `tools/test_sender_trust_s2.py`). It
 deployment issues tokens.
 
 **Residual risks.** A leaked per-sender token lets its holder speak as that sender: keys bind to the credential, not
-the machine. Rotation limits the window. Anyone with write access to the bus can write `meta.sender_auth`, but bus
-access is outside this rule: a producer that can write `raw.events` can set any `meta` field, exactly as it can
-set `meta.shipper_ip` today. Error messages and logs name a line number, never a token or an id.
+the machine. Rotation limits the window. A producer that writes `raw.events` directly can still set any `meta` field
+(`meta.shipper_ip` included), but since 2026-12-04 not a sender id WS-2 accepts: that needs ws1's signature (see
+"Integrity on the bus"). Error messages and logs name a line number, never a token, an id or the key.
 
 **Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
 address.

@@ -16,9 +16,13 @@
   and rejected — never normalized — before it reaches an index name).
 - The other families (`router.py` `route()`): `incidents-YYYY.MM.DD` /
   `incidents-{tenant}-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
-  and two flat, non-date-suffixed stores, `entities` / `entities-{tenant}`
-  (WS-9 `entity.updates`) and `incident-graphs` / `incident-graphs-{tenant}`
-  (WS-8 `incident.graph`). Generated reports (alert and incident) are written
+  and two one-document-per-id stores, `entities[-{tenant}]-YYYY.MM.DD`
+  (WS-9 `entity.updates`) and `incident-graphs[-{tenant}]-YYYY.MM.DD`
+  (WS-8 `incident.graph`), bucketed by first-seen when an id is new; an existing
+  record is updated where it lives, including the flat pre-S7b indices, and is
+  moved to today's bucket when its own nears retention; a new id whose
+  first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
+  `docs/sizing.md`). Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
 

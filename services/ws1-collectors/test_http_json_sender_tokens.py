@@ -18,6 +18,10 @@
      records in one batch get two ids; shared-token ids are unchanged), and under a per-sender token the per-source
      rate bucket is keyed by (sender, label), so one sender cannot drain another's bucket by claiming its label
      (shared-token labels still share, control)
+ 10. S2 integrity: every per-sender meta carries meta.sender_auth_sig, valid under FENGARDE_SENDER_AUTH_KEY for that
+     exact record (the shared token writes none); per-sender tokens without a usable key are refused at construction
+     (no key text in the error), and the REAL daemon exits with status 2 instead of starting unsigned; a batch with
+     a lone-surrogate record, or a record that cannot be signed, still answers 200 with the other records accepted
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,7 +37,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+KEY = "ws1-test-sender-auth-key-0123456789-abcdef"  # >= 32 characters
+os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
+
 from shared.bus import Bus  # noqa: E402
+from shared import sender_auth  # noqa: E402
 from collectors import http_json_collector as mod  # noqa: E402
 from collectors.http_json_collector import HttpJsonCollector, parse_sender_tokens, validate_sender_tokens  # noqa: E402
 
@@ -65,7 +74,8 @@ def _free_port() -> int:
         return sk.getsockname()[1]
 
 
-def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0) -> tuple[int | None, str]:
+def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
+               drop_env: tuple = ()) -> tuple[int | None, str]:
     """Run the real ws1 daemon (main.py) with a sender token file. expect_exit: return its exit code. Otherwise wait
     for /health to answer, return the HTTP status, then stop it. Memory bus, loopback, ephemeral ports."""
     import os  # noqa: PLC0415
@@ -76,7 +86,7 @@ def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0) ->
            "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": str(port),
            "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
-    for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE"):
+    for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE", *drop_env):
         env.pop(k, None)
     proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -374,6 +384,110 @@ def main() -> int:
     check(limited(None) == 0 and limited(None) == 1,
           "L4 control: without a sender token the label alone keys the bucket (shared-token holders share it)")
     check(limited("host-a", source=None) == 0, "L4: host-a without a label has its own per-sender bucket")
+
+    # 10. S2 integrity: ws1 signs sender_auth for the exact record; no key, no per-sender tokens
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        check(post(c.port, TOK_A) == 200 and post(c.port, SHARED + "-padding-0123456789") == 200,
+              "integrity setup: per-sender and shared token accepted")
+        payloads = [m.payload for m in bus.drain("raw.events")]
+    finally:
+        c.stop()
+    check(len(payloads) == 2, f"integrity setup: two records, got {len(payloads)}")
+    if len(payloads) == 2:
+        signed_p, shared_p = payloads
+        check(sender_auth.verified_sender_auth(KEY.encode(), signed_p) == ("token", "host-a"),
+              f"integrity: the per-sender record carries a valid signature, meta={signed_p['meta']}")
+        check(sender_auth.verified_sender_auth(b"another-key-that-is-long-enough-0123456", signed_p) is None,
+              "integrity: the signature does not verify under another key")
+        moved = {**signed_p, "raw": {**signed_p["raw"], "Computer": "WIN-OTHER"}}
+        check(sender_auth.verified_sender_auth(KEY.encode(), moved) is None,
+              "integrity: the signature does not verify on another record")
+        check(sender_auth.SIG_FIELD not in shared_p["meta"] and "sender_auth" not in shared_p["meta"],
+              "integrity: the shared token writes neither sender_auth nor a signature")
+        # the memory bus already round-trips JSON; the spool writes ensure_ascii=True lines (spool.py), so a
+        # non-ASCII record replayed from the spool must still verify
+        uni = {**signed_p, "raw": {**signed_p["raw"], "Computer": "WIN-Ü-büro"}}
+        uni["meta"] = {**signed_p["meta"], sender_auth.SIG_FIELD: sender_auth.sign(
+            KEY.encode(), "token", "host-a", signed_p["meta"], uni["source_type"], uni["raw"])}
+        replayed = json.loads(json.dumps(uni, ensure_ascii=True))
+        check(sender_auth.verified_sender_auth(KEY.encode(), replayed) == ("token", "host-a"),
+              "integrity: a non-ASCII record still verifies after the spool's ensure_ascii JSON round trip")
+    # review #283 finding 3: a record holding a lone surrogate (valid JSON in escaped form) is signed like any other,
+    # and a record that cannot be signed is skipped on its own: the batch still answers 200 with the rest accepted
+    body = "\n".join([json.dumps({"EventID": 1, "Computer": "WIN-A"}), '{"EventID": 2, "Computer": "B\\ud800"}',
+                      json.dumps({"EventID": 3, "Computer": "WIN-C"})]).encode()
+    real_sign = mod._sender_auth.sign
+
+    def failing_sign(key, method, sid, meta, st, raw):
+        if raw.get("EventID") == 3:
+            raise ValueError("cannot encode")
+        return real_sign(key, method, sid, meta, st, raw)
+
+    for label, patch, want in (("surrogate record", None, (3, 0)), ("signing failure", failing_sign, (2, 1))):
+        bus = Bus()
+        c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+        if patch is not None:
+            mod._sender_auth.sign = patch
+        c.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", c.port, timeout=10)
+            try:
+                conn.request("POST", URL, body=body, headers={"Authorization": f"Bearer {TOK_A}"})
+                r = conn.getresponse()
+                status, answer = r.status, json.loads(r.read() or b"{}")
+            finally:
+                conn.close()
+            drained = [m.payload for m in bus.drain("raw.events")]
+        finally:
+            c.stop()
+            mod._sender_auth.sign = real_sign
+        check(status == 200 and (answer.get("accepted"), answer.get("skipped")) == want,
+              f"integrity: {label}: the batch answers 200 with accepted/skipped {want}, drained {status} {answer}")
+        check(len(drained) == want[0] and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a")
+                                          for x in drained),
+              f"integrity: {label}: every accepted record is on the bus with a valid signature, drained {len(drained)}")
+    # re-review R1: a record nested too deep to encode is skipped on its own (RecursionError), the batch goes on
+    deep: dict = {"EventID": 9}
+    for _ in range(100_000):
+        deep = {"a": deep}
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+    deep_out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+                         idempotency_key=None, peer_ip="172.21.0.1", sender_id="host-a")
+    deep_got = [m.payload for m in bus.drain("raw.events")]
+    check((deep_out["accepted"], deep_out["skipped"]) == (2, 1) and len(deep_got) == 2
+          and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a") for x in deep_got),
+          f"integrity: a too-deep record is skipped and the other two are accepted and signed, got {deep_out}")
+    os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
+    try:
+        msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},
+                                                   host="127.0.0.1", port=0))
+        check("FENGARDE_SENDER_AUTH_KEY" in msg, f"integrity: per-sender tokens without a key are refused, got {msg!r}")
+        msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},
+                                                   host="127.0.0.1", port=0, sender_auth_key="k" * 31))
+        check("FENGARDE_SENDER_AUTH_KEY" in msg and "k" * 31 not in msg,
+              f"integrity: a key under 32 characters is refused and never quoted, got {msg!r}")
+        weak = "abcdefg" * 6  # 42 characters, 7 distinct
+        msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},
+                                                   host="127.0.0.1", port=0, sender_auth_key=weak))
+        check("FENGARDE_SENDER_AUTH_KEY" in msg and weak not in msg,
+              f"integrity: a key with fewer than 8 distinct characters is refused and never quoted, got {msg!r}")
+        check(not raises(lambda: HttpJsonCollector(Bus(), ingest_token=SHARED, host="127.0.0.1", port=0)),
+              "integrity control: without per-sender tokens no key is needed")
+    finally:
+        os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
+    with tempfile.TemporaryDirectory() as d:
+        good = os.path.join(d, "good.txt")
+        with open(good, "w", encoding="utf-8") as fh:
+            fh.write(f"host-a {TOK_A}\n")
+        code, out = run_daemon(good, expect_exit=True, drop_env=("FENGARDE_SENDER_AUTH_KEY",))
+        check(code == 2, f"integrity: the real daemon exits with status 2 without a key, got {code}: {out[-600:]}")
+        check("FENGARDE_SENDER_AUTH_KEY" in out and TOK_A not in out,
+              "integrity: the exit names the missing key and quotes no token")
 
     if FAILS:
         print(f"[FAIL] ws1 per-sender tokens: {len(FAILS)} problem(s)")

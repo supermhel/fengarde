@@ -37,7 +37,7 @@ claims:
 
 # ---------------------------------------------------------------- hero + intro
 - id: hero
-  claim: "Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
+  claim: "Security evidence pipeline for IT, OT and AI agents: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
   source: README.md
   readme: hero
   quote: "raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification"
@@ -68,6 +68,61 @@ claims:
     and the demo/Makefile/pyproject docstrings still say "verified incident"
     (project-page counts and wording are tracked separately).
   exit: "The hero wording changes back to 'verified', or the one-minute-path CI job or tools/test_fengarde_demo.py goes red."
+
+- id: hero-siem-anchor
+  claim: "An open-source SIEM alternative: it does a SIEM's job (collect, normalize, correlate, alert, index, console) and keeps going to incident, evidence and NIS2 draft."
+  source: README.md
+  readme: hero
+  quote: "An open-source SIEM alternative that keeps going after the alert"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: tools/demo_e2e.py
+      cmd: make e2e
+    - path: tools/integration_e2e.py
+      cmd: python tools/integration_e2e.py
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
+    - path: tools/console_e2e/check.mjs
+      cmd: node tools/console_e2e/check.mjs
+    - path: docs/live-verification-2026-12-02.md
+  note: >-
+    Positioning decision (d), 2026-12-01 (roadmap P2): FENGARDE's own category
+    leads ("security evidence pipeline") and "SIEM" is the comparison anchor. The
+    row claims the job, not the scale or the breadth. Two kinds of proof, so the
+    row is "manual": the pipeline core runs in every gate (raw line -> OCSF ->
+    correlated alert -> indexed, and on to incident, evidence package and NIS2
+    draft in the one-minute path), but there the index is the in-memory store and
+    no console is involved. Indexing into OpenSearch and reading it in the console
+    are proven by the recorded L1 live run (live-verification-2026-12-02.md: the
+    first alert read back from OpenSearch in section 1; check.mjs 93/93 against the
+    live console in section 3, row cap-console). Scale and breadth are stated as
+    limits in the next row (intro-limits) and in perf-live. Internal siem.*
+    contract fields and siem-* container names stay as they are.
+  exit: "The README drops the job-not-scale qualification (row intro-limits); make e2e, integration_e2e or test_fengarde_demo goes red; or a live re-run (L1 procedure) no longer reads the alert from OpenSearch in the console. Moves to runs_in live-ci once a CI job drives the console against the live stack."
+
+- id: intro-limits
+  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a sample log that makes it fire."
+  source: README.md
+  readme: intro
+  quote: "Throughput is measured at laptop scale, not yet on server hardware"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: benchmark/loadtest.md
+    - path: eval/attack/fire_check.py
+      cmd: python eval/attack/fire_check.py
+  note: >-
+    A limit statement, true as worded: every throughput number in the README and
+    benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
+    (CI runner envelope, labelled as such), none from server hardware. The rule
+    count in the sentence is checked by tools/check_counts.py. Path to the
+    stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
+    re-measure with the current rule set) and a server-hardware run; new rules go
+    through fire_check, which already requires each MITRE-tagged rule to fire on
+    its own sample log (its producer fixture). The README's next steps are in the
+    intro sentence itself and in the "Next" line under Performance.
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package."
@@ -751,6 +806,212 @@ claims:
     - path: tools/test_generate_trend_viewer.py
   exit: "Viewer test fails."
 
+- id: cap-agent-session
+  claim: "An MCP agent's session gives its alerts an agent key (scope_trust declared); two alerts of one session link key-linked, never causal; another runtime or sender host does not link."
+  source: README.md
+  readme: "Agent session links (ADR-012 S12)"
+  quote: "as key-linked, never causal, even under the strongest sender binding the code knows"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_agent_session_keys.py
+      cmd: python tools/test_agent_session_keys.py
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: >-
+    Roadmap S12 (PR #266). Raw MCP tool-call records through the real WS-2 (mcp_agent
+    parser), WS-4 (rules and causal_alert) and WS-8 (Correlator, incident.graph v2
+    links[]) in-process on the memory bus, graded with the server-side vocabulary
+    (evidence_kind.link_verdict) and WS-8's causal_path_label. Controls: same session
+    id under another runtime, from another sender host, or no agent id gives no link;
+    a forger without the victim's per-sender token gets a different key. Synthetic
+    records only; keyed coverage including agent keys is row causal-keyed-coverage.
+    "Never causal" is a design limit, not a gap: the session id is the agent's own
+    declaration, so the link can only be key-linked.
+  exit: "tools/test_agent_session_keys.py fails, or an agent_session link is ever graded causal."
+
+- id: ops-ism-retention
+  claim: "Every OpenSearch index WS-3 writes has an ISM policy installed by provision.sh or a reasoned exemption; since S7b no index is exempt."
+  source: README.md
+  readme: "Index retention (ISM)"
+  quote: "Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_ism_coverage.py
+      cmd: python tools/test_ism_coverage.py
+    - path: infra/provision.sh
+    - path: docs/sizing.md
+  note: >-
+    Roadmap S7, ISM retention (PR #236); not the S7/PROFINET parser (row notdone-s7).
+    Zero-infra: derives the index names WS-3 can write from router.route() for every
+    document shape (default and named tenant, plus the report index) and requires a
+    matching ism_template in contracts/opensearch-mappings/ism-*.json that provision.sh
+    installs, or an exemption with a reason; a stale exemption fails. Not tested here:
+    that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
+    closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
+  exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
+
+- id: release-verify
+  claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.12.0."
+  source: README.md
+  readme: "Release signature and provenance check"
+  quote: "verifies a published release as a consumer would"
+  status: PASS
+  runs_in: live-ci
+  evidence:
+    - path: .github/workflows/verify-release.yml
+      cmd: "CI workflow Verify release (cosign + SLSA)"
+    - path: SECURITY.md
+    - path: REPRODUCE.md
+  note: >-
+    PR #247. Runs SECURITY.md's verification steps against what the release published
+    (source tarball and bundle, SLSA provenance, every image on GHCR; the image list is
+    every services/*/Dockerfile in the verified tarball). Runs on PRs that edit the
+    workflow, against the latest release: green against v0.12.0 (latest runs read
+    2026-12-04). The trigger after a tagged release is configured but has not fired
+    yet, because no tag has been cut since the workflow merged; the next release (v0.13.0)
+    is its first post-release run. The offline evidence-package verifier is a separate
+    row (try-verify-evidence).
+  exit: "The workflow fails against the latest release, or the first post-release run after the next tag fails."
+
+- id: perf-ci-envelope
+  claim: "CI runner envelope (GitHub-hosted 4 vCPU, not server hardware): one run held 100-800 events/s, the other held through 1,200 and fell behind at 1,600; a 12-minute 500 events/s soak held on both."
+  source: README.md
+  quote: "the other held through 1,200 events/s and fell behind at"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: .github/workflows/capacity-envelope.yml
+      cmd: "workflow_dispatch: Capacity envelope"
+    - path: tools/capacity_envelope.py
+    - path: tools/test_capacity_envelope.py
+      cmd: python tools/test_capacity_envelope.py
+    - path: benchmark/loadtest.md
+  note: >-
+    Roadmap S4 (PR #263), benchmark/loadtest.md section 8, runs 47021925131 and
+    47028314574 on 2026-12-03 (temporary push trigger on the S4 branch; the merged
+    workflow is started by hand). Two runner CPUs (AMD EPYC 7763, Xeon 6975P-C),
+    stack and load generator share 4 vCPU. A step is held when OpenSearch indexed at
+    least 95% of the offered rate and the raw plus normalized backlog was under one
+    second of input. Runner numbers, labelled as such; the server-hardware run is the
+    path named in row intro-limits and perf-live.
+  exit: "A re-run of the workflow on the current main contradicts the numbers, or the README drops 'not server hardware'."
+
+- id: sender-auth-signed
+  claim: "ws1 signs each record's sender id (HMAC-SHA256 under FENGARDE_SENDER_AUTH_KEY) and WS-2 copies it only with a valid signature; a record written directly onto raw.events, signed with another key, or carrying a moved signature keeps asserted keys and is counted."
+  source: README.md
+  readme: "Signed sender id (ADR-012 S2)"
+  quote: "ws1 signs each record's sender id (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`)"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_sender_stamp.py
+      cmd: python services/ws2-normalization/test_sender_stamp.py
+    - path: services/ws1-collectors/test_http_json_sender_tokens.py
+      cmd: python services/ws1-collectors/test_http_json_sender_tokens.py
+    - path: tools/test_sender_trust_s2.py
+      cmd: python tools/test_sender_trust_s2.py
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: docs/adr/012-causal-evidence-keys.md
+  note: >-
+    PR #283, ADR-012 "Integrity on the bus" (2026-12-04). test_sender_stamp.py drops
+    and counts 14 forged variants and copies a genuine value, also in each shipper
+    shape an adapter rewrites; test_sender_trust_s2.py (f) runs real ws1 -> WS-2 ->
+    ws4 with bus-written and moved values and a WS-2 mutant that skips the check.
+    The signature covers sender, ingest_id, tenant_id, received_at, source_type and
+    the raw record, not the other meta fields. Per-sender tokens without the key are
+    refused by ws1 (exit 2) and reported OPEN by check_open_surfaces. Not measured on
+    a live stack; that run is the path to live-ci. Also summarised in the note of row
+    sender-identity-by-credential.
+  exit: "Leaves PASS if any of the cited tests fails, or WS-2 copies a sender id without checking the signature."
+
+- id: hardened-sender-tokens
+  claim: "The hardened profile issues and revokes per-sender HTTP ingest tokens; only a one-shot renderer holds them, and CI boots the profile with two senders and checks the tokens file, ws1's environment and that a sender's events are indexed with its sender id."
+  source: README.md
+  readme: "Per-sender ingest tokens in the hardened profile"
+  quote: "`tools/hardened_env.py --add-sender <id>` issues a token and `--revoke-sender <id>` removes it"
+  status: PASS
+  runs_in: live-ci
+  evidence:
+    - path: tools/test_sender_tokens_hardened.py
+      cmd: python tools/test_sender_tokens_hardened.py
+    - path: tools/hardened_live_check.py
+      cmd: "CI job hardened-boot (tools/hardened_live_check.py)"
+    - path: tools/test_hardened_live_check.py
+      cmd: python tools/test_hardened_live_check.py
+    - path: infra/hardened-sender-tokens.sh
+    - path: docs/hardened-profile.md
+  note: >-
+    PR #279 (roadmap S3b item h). Gate: test_sender_tokens_hardened.py checks that no
+    other container gets a token (also through docker compose config), the add and
+    revoke rules, that tool, renderer, strict check and ws1 agree on the rules, and runs
+    the renderer with sh on good and bad lists. Live CI: hardened-boot issues two senders;
+    hardened_live_check.py checks the tokens file 10001:999 0400 with one line per sender,
+    no token list in ws1's environment, only the renderer holds a token, the sender's
+    token 200 with siem.sender.auth.id indexed, shared-token events without one; and
+    test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
+    showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
+    rotate-hardened; those two are the path to covering the whole lifecycle in CI.
+  exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
+
+- id: ops-s7b-buckets
+  claim: "WS-3 writes entities and incident-graphs as day buckets by first-seen time with 365-day ISM policies, keeping one document per id (updated where it lives, moved to today's bucket when its own nears retention)."
+  source: README.md
+  readme: "Date-bucketed entities and incident graphs (S7b)"
+  quote: "`entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies"
+  status: PASS
+  runs_in: live-ci
+  evidence:
+    - path: services/ws3-indexer/test_canonical_bucketing.py
+      cmd: python services/ws3-indexer/test_canonical_bucketing.py
+    - path: tools/test_ism_coverage.py
+      cmd: python tools/test_ism_coverage.py
+    - path: services/ws3-indexer/storage/test_opensearch_live.py
+      cmd: "CI job opensearch-integration (services/ws3-indexer/storage/test_opensearch_live.py)"
+    - path: contracts/opensearch-mappings/ism-entities-365d.json
+    - path: contracts/opensearch-mappings/ism-incident-graphs-365d.json
+    - path: docs/sizing.md
+  note: >-
+    PR #260 (roadmap S7b). Zero-infra: placement, the move near retention, a backfill
+    starting in today's bucket, and a failed placement lookup leaving later messages for
+    the same id unacked so an older redelivery cannot overwrite a newer one. Live
+    OpenSearch CI: the two-dot policy patterns attach to day buckets (default and tenant)
+    and the lookup finds a record across buckets. Not exercised: the ISM delete itself
+    and migrating pre-S7b flat indices, which keep no policy (migration note in
+    docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
+    ages a bucket past retention.
+  exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
+
+- id: sealing-core
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer core (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested; nothing in the pipeline calls them yet."
+  source: README.md
+  readme: "Evidence sealing (ADR-013)"
+  quote: "Nothing in the pipeline calls them yet: no running service and no bus topic"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/shared/test_sealing.py
+      cmd: python services/shared/test_sealing.py
+    - path: services/ws10-sealer/test_sealer_core.py
+      cmd: python services/ws10-sealer/test_sealer_core.py
+    - path: services/ws10-sealer/test_ed25519_signer.py
+      cmd: python services/ws10-sealer/test_ed25519_signer.py
+    - path: services/ws10-sealer/INTERFACE.md
+    - path: docs/adr/013-evidence-sealing.md
+  note: >-
+    PRs #259 (WP-1, library) and #264 (WP-2a, sealer core). The library matches the
+    Certificate Transparency reference roots, a naive RFC implementation up to 70 leaves,
+    and verifies all inclusion and consistency proofs up to 40 leaves while rejecting
+    20,566 tampered variants. The core refuses to start on a tampered log, undoes or
+    poisons a failed write, quarantines torn tails, and passes RFC 8032 test vector 1.
+    Claimed at its real level: a library and a core, not a running service. The store is
+    local, not write-once. The evidence package is unchanged, so row
+    evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-2b (the sealer as a
+    service on the bus), WP-3 (ws3 publishes leaves), WP-4 (sealed package and
+    fengarde-verify v2), which moves evidence-tamper-evident for sealed blocks.
+  exit: "Any cited test fails, or a README row claims sealing of the pipeline before WP-4 lands."
+
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
@@ -987,7 +1248,9 @@ claims:
     credential (today: a per-sender HTTP ingest token); a peer address
     (Docker gateway, NAT, spoofed UDP source) or the shared ingest token never
     yields observed, whatever FENGARDE_WS1_DIRECT says.
-  source: "ADR-012 amendment S2 (proposed 2026-12-02)"
+  source: README.md
+  readme: "Sender identity by credential (ADR-012 S2)"
+  quote: "A causal key reads `observed` only when ws1 verified a per-sender HTTP ingest token"
   status: PASS
   runs_in: gate
   evidence:
@@ -997,6 +1260,8 @@ claims:
       cmd: python services/ws1-collectors/test_http_json_sender_tokens.py
     - path: services/ws4-detection/test_causal_keys_alert.py
       cmd: python services/ws4-detection/test_causal_keys_alert.py
+    - path: services/ws2-normalization/test_sender_stamp.py
+      cmd: python services/ws2-normalization/test_sender_stamp.py
   note: >-
     Zero-infra, real ws1 listeners -> real WS-2 -> real ws4 key builder:
     behind one shared gateway address, two per-sender tokens give two
@@ -1008,6 +1273,23 @@ claims:
     by the sender, not the peer address (L3), and the idempotent ingest_id
     and the per-source rate bucket are per sender (L4); both are in the
     cited tests and mutation-checked.
+    Integrity on the bus (2026-12-04): ws1 signs meta.sender_auth (HMAC
+    under FENGARDE_SENDER_AUTH_KEY) and WS-2 copies it only with a valid
+    signature, so a producer that writes raw.events directly gets asserted
+    keys (unsigned, wrong key, or a genuine signature moved onto another
+    record); WS-2 without the key keeps every key asserted. WS-2 checks the
+    payload as received, so a genuine record in a shipper shape (Docker
+    json-file, Fluent Bit, Winlogbeat) keeps its sender id. The signature
+    covers the sender, ingest_id, tenant_id, received_at, source_type and the
+    record, not the other meta fields. Proven in the cited tests, including a
+    WS-2 mutant that skips the check. Not measured on a live stack.
+    The rule itself is ADR-012 amendment S2 (proposed 2026-12-02, owner
+    decides); the README row (roadmap P2, 2026-12-04) says "ADR amendment
+    proposed". Per-sender tokens in the hardened profile (#279; booted with
+    two senders in CI job hardened-boot, row hardened-profile-live) and the
+    signed sender id (#283, this note) are merged. Path to the stronger
+    claim: observed keys measured on a live stack, the owner's decision on
+    the amendment, then client certificates (row sender-identity-client-cert).
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
@@ -1111,6 +1393,7 @@ claims:
 - id: hardened-profile-config
   claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
   source: README.md
+  readme: "Hardened profile (make up-hardened)"
   quote: "The hardened profile has no open surface in the configuration check"
   status: PASS
   runs_in: gate
@@ -1128,14 +1411,25 @@ claims:
       cmd: python tools/test_rotate_hardened.py
     - path: services/ws3-indexer/test_admin_mfa_required.py
       cmd: python services/ws3-indexer/test_admin_mfa_required.py
+    - path: services/ws3-indexer/test_fix_mfa.py
+      cmd: python services/ws3-indexer/test_fix_mfa.py
+    - path: tools/test_hardened_env.py
+      cmd: python tools/test_hardened_env.py
     - path: docs/hardened-profile.md
   note: >-
+    README row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
+    hardened-profile-live: the CI job hardened-boot is a required check on main
+    (branch protection, read 2026-12-04); wrong TOTP codes count toward the per-user
+    login lockout (test_fix_mfa.py, case 3c); tools/hardened_env.py writes the env
+    file owner-only on POSIX and Windows (protected DACL, real Win32 path in CI job
+    env-file-acl-windows) and never generates a value starting with '-'
+    (test_hardened_env.py).
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
     merged compose files (built-in renderer, cross-checked against docker compose config when the CLI is present) and
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
     to render when missing, that each published port has a recorded reason, that opening any one surface on the
-    rendered config (35 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    rendered config (37 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
     profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
     kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
     that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
@@ -1183,8 +1477,10 @@ claims:
     no demo feeder; compose refuses without FENGARDE_ADMIN_PASSWORD / FENGARDE_INGEST_TOKEN; OpenSearch 401 anonymous
     and demo credentials, 200 for the three users, WS-3 as fengarde_indexer; host ports closed, Dashboards and
     inventory 401; console over Caddy TLS with a Secure, HttpOnly, SameSite=Strict cookie; HTTP ingest 401/401/200 and
-    the event indexed in events-*. Not in CI: Dashboards login itself, the Grafana guard, RBAC store surviving a ws3
-    restart, Docker Desktop on Windows (the hand runs below).
+    the event indexed in events-*; with two senders issued (S3b h): ws1's tokens file 10001:999 0400 with one line
+    per sender, no token list in ws1's environment, only the renderer holds a token, a sender's token 200 with
+    siem.sender.auth.id indexed, shared-token events without one. Not in CI: Dashboards login itself, the Grafana
+    guard, RBAC store surviving a ws3 restart, revoking a sender, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
     docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;

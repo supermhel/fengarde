@@ -196,7 +196,8 @@ def test_default_rotation() -> None:
             check(stack.os[user] == new[k], f"OpenSearch user {user} must hold the env file's new value")
         check(new[rh.GRAFANA] != env[rh.GRAFANA] and stack.gf == new[rh.GRAFANA], "Grafana changed and matches")
         check(new["REDIS_PASSWORD"] != env["REDIS_PASSWORD"], "Redis password rotated by default")
-        for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD"):
+        for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD",
+                  "FENGARDE_SENDER_AUTH_KEY"):
             check(new[k] == env[k], f"{k} must not change by default")
         check(stack.patches == 1, f"one PATCH for the three OpenSearch users, saw {stack.patches}")
         check(sorted(stack.logins) == sorted(rh.OS_USERS.values()), f"each new OpenSearch password is checked: {stack.logins}")
@@ -264,10 +265,39 @@ def test_only_and_refusals() -> None:
         changed = [k for k in env if new[k] != env[k]]
         check(changed == ["FENGARDE_INGEST_TOKEN"], f"--only changes exactly that key, changed {changed}")
         check(stack.patches == 0 and len(stack.restarts) == 1, "env-only: no API call, one restart")
+        # ADR-012 S2: the sender-auth key rotates only on request (queued signed events then read asserted)
+        old = rh.read_env(path.read_text(encoding="utf-8"))
+        check(rot.execute(["FENGARDE_SENDER_AUTH_KEY"], dry_run=False, restart=True) == 0, "--only the sender-auth key")
+        new = rh.read_env(path.read_text(encoding="utf-8"))
+        changed = [k for k in old if new[k] != old[k]]
+        sak = new["FENGARDE_SENDER_AUTH_KEY"]
+        check(changed == ["FENGARDE_SENDER_AUTH_KEY"] and len(sak) == 48 and sak[0] in hardened_env.FIRST,
+              f"--only FENGARDE_SENDER_AUTH_KEY changes exactly that key (48 characters, FIRST-class first), {changed}")
         for bad in (["FENGARDE_API_KEY_PEPPER"], ["FENGARDE_ADMIN_PASSWORD"], ["NOT_A_SECRET"]):
             before = path.read_text(encoding="utf-8")
             check(rot.execute(bad, dry_run=False, restart=True) == 2, f"{bad} must be refused with exit 2")
             check(path.read_text(encoding="utf-8") == before, f"{bad}: nothing changes")
+
+
+def test_fixes_a_leading_dash_value() -> None:
+    """Env files written before the generator fix may hold a Dashboards password starting with '-', which stops
+    Dashboards (check_open_surfaces: dashboards-password-option). --only that key replaces it with a safe value."""
+    key = "OPENSEARCH_DASHBOARDS_PASSWORD"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = fake_env()
+        env[key] = "-" + env[key]
+        path = Path(tmp) / "hardened.env"
+        path.write_text(env_text(env), encoding="utf-8")
+        stack = FakeStack(env, {"opensearch", "redis", "ws3-indexer"})
+        lines: list[str] = []
+        rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
+        check(rot.execute([key], dry_run=False, restart=True) == 0, f"rotating a leading-dash value succeeds: {lines}")
+        new = rh.read_env(path.read_text(encoding="utf-8"))
+        check(new[key] != env[key] and new[key][:1] in hardened_env.FIRST,
+              "the new Dashboards password starts with a letter or digit")
+        check(stack.os[rh.OS_USERS[key]] == new[key], "OpenSearch holds the new value")
+        check([k for k in env if new[k] != env[k]] == [key], "only that key changes")
+        no_leak(stack, lines, list(env.values()) + list(new.values()), "leading-dash rotation")
 
 
 def test_preconditions() -> None:
@@ -525,7 +555,8 @@ def test_admin_script() -> None:
 
 if __name__ == "__main__":
     for fn in (test_default_rotation, test_dry_run, test_grafana_not_running, test_grafana_failure_rolls_back,
-               test_opensearch_failure, test_only_and_refusals, test_preconditions, test_review_r1_login_503,
+               test_opensearch_failure, test_only_and_refusals, test_fixes_a_leading_dash_value, test_preconditions,
+               test_review_r1_login_503,
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_admin_script):
         fn()
@@ -535,5 +566,6 @@ if __name__ == "__main__":
     print("[OK] rotate_hardened: services first (OpenSearch via the admin certificate, Grafana API), each new "
           "password checked by login, then the env file and a restart; failures roll back with each undo "
           "registered first and checked (R1-R3), else STATE UNCERTAIN with .rotating kept; name clashes and "
-          "--no-restart with the admin password refused; refused and unknown names change nothing; no value on "
+          "--no-restart with the admin password refused; refused and unknown names change nothing; a leading-dash "
+          "Dashboards password is replaced by a safe one; no value on "
           "a command line or in the output")

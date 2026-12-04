@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import threading
 
+from canonical import preferred_index
+
 from .adapter import StorageAdapter
 
 
@@ -149,26 +151,21 @@ class MemoryStore(StorageAdapter):
 
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities(-tenant) (Phase 5, 2026-09-04)."""
-        with self._lock:
-            for index in self._indices:
-                if index != "entities" and not index.startswith("entities-"):
-                    continue
-                doc = self._indices[index].get(entity_id)
-                if doc is not None:
-                    return index, doc
-            return None
+        return self._find_canonical("entities", entity_id)
 
     def find_incident_graph(self, incident_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across incident-graphs(-tenant) (Phase 5,
         2026-09-04)."""
+        return self._find_canonical("incident-graphs", incident_id)
+
+    def _find_canonical(self, family: str, doc_id: str) -> tuple[str, dict] | None:
         with self._lock:
-            for index in self._indices:
-                if index != "incident-graphs" and not index.startswith("incident-graphs-"):
-                    continue
-                doc = self._indices[index].get(incident_id)
-                if doc is not None:
-                    return index, doc
-            return None
+            hits = [i for i, docs in self._indices.items()
+                    if (i == family or i.startswith(family + "-")) and docs.get(doc_id) is not None]
+            if not hits:
+                return None
+            index = preferred_index(hits)
+            return index, self._indices[index][doc_id]
 
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:
         """Locate an incident doc by id across all daily incidents(-tenant)-*

@@ -24,6 +24,10 @@ as a cross-check when the docker CLI is present, starting no container):
   the shared state volume first (demo-profile-mark, declared in the base file so `make down`
   deletes it), so hardened -> demo -> hardened is refused; the guard's mounts, script and
   entrypoint are pinned, and every service with a named volume waits for it;
+- ADR-012 S2: the sender-auth-integrity row reports, without printing the key, which fail-closed
+  refusal a configuration triggers (no per-sender tokens; ws1 exits without a usable key; ws2 without
+  the same key copies no sender id; both keyed), and the base file passes FENGARDE_SENDER_AUTH_KEY to
+  ws1 and ws2 only;
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
@@ -50,7 +54,7 @@ import hardened_env  # noqa: E402
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
             "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
-            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD")
+            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -128,7 +132,7 @@ def test_hardened() -> None:
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
-              "dashboards-cookie-password", "volumes-from-demo"):
+              "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
     for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
         check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
@@ -446,6 +450,10 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["REDIS_PASSWORD"][0] >= 16,
           "Redis password must meet the prod gate (16+)")
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
+    check(hardened_env.SECRETS["FENGARDE_SENDER_AUTH_KEY"][0] >= cos.SENDER_AUTH_KEY_MIN,
+          "the sender-auth key meets ws1/ws2's minimum (32+)")
+    check(hardened_env.make_secret(*hardened_env.SECRETS["FENGARDE_SENDER_AUTH_KEY"][:2])[0] in hardened_env.FIRST,
+          "the sender-auth key starts with a FIRST-class character (letter or digit)")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
         if hardened_env.main(["--write", str(path)]) != 0:
@@ -507,7 +515,11 @@ def test_mutations() -> None:
                                           "dashboards-cookie-password"),
         "Dashboards short cookie key": (lambda c: env_of(c, "dashboards").__setitem__(
             "FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "short"), "dashboards-cookie-password"),
+        "Dashboards password looks like an option": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_PASSWORD", "-" + env_of(c, "dashboards")["OPENSEARCH_PASSWORD"]), "dashboards-password-option"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
+        "sender list the renderer refuses": (lambda c: env_of(c, cos.SENDER_RENDERER).__setitem__(
+            hardened_env.SENDERS_VAR, "=x"), "sender-tokens"),
         "OpenSearch starts before the guard": (lambda c: [c["services"][s]["depends_on"].pop(cos.VOLUME_GUARD)
                                                           for s in ("opensearch", "opensearch-certs")],
                                                "volumes-from-demo"),
@@ -700,6 +712,70 @@ def test_volume_guard() -> None:
             check((state / marker).read_text(encoding="utf-8").strip() == "demo", "a refusal keeps the demo mark")
 
 
+def test_sender_auth_integrity() -> None:
+    key = "Test-only-sender-auth-key-0123456789abcdef"
+    for profile, env in (("demo", {}), ("hardened", secrets_env())):
+        cfg = yaml_cfg(profile, env)
+        holders = sorted(n for n, s in cfg["services"].items() if "FENGARDE_SENDER_AUTH_KEY" in cos._env_map(s.get("environment")))
+        check(holders == ["ws1-collectors", "ws2-normalization"],
+              f"{profile}: only ws1 and ws2 receive FENGARDE_SENDER_AUTH_KEY, got {holders}")
+        f = by_surface(cos.evaluate(cfg))
+        # demo has no per-sender tokens; hardened mounts #279's rendered tokens file and signs with the env file's key
+        want = "no per-sender ingest tokens" if profile == "demo" else "ws1 signs each sender id"
+        check(f["sender-auth-integrity"].status == "CLOSED" and want in f["sender-auth-integrity"].detail,
+              f"{profile}: sender-auth-integrity CLOSED with '{want}', got {f['sender-auth-integrity']}")
+    hk = cos._env(yaml_cfg("hardened", secrets_env()), "ws2-normalization")
+    check(hk.get("FENGARDE_PROFILE") == "prod" and hk.get("FENGARDE_SENDER_AUTH_KEY") == secrets_env()["FENGARDE_SENDER_AUTH_KEY"],
+          f"hardened ws2 keeps the prod gate and gets the key from the env file, got {sorted(hk)}")
+    # each of ws1 and ws2 requires the key itself (`:?`): one alone would still stop the render, so check both
+    text = (ROOT / "infra" / "docker-compose.hardened.yml").read_text(encoding="utf-8")
+    blocks = dict(re.findall(r"(?m)^  ([a-z0-9-]+):\n((?:(?: {4}.*)?\n)*)", text))
+    requiring = sorted(n for n, b in blocks.items() if "${FENGARDE_SENDER_AUTH_KEY:?" in b)
+    check(requiring == ["ws1-collectors", "ws2-normalization"],
+          f"hardened: ws1 and ws2 each require FENGARDE_SENDER_AUTH_KEY (:?), got {requiring}")
+    # the hardened profile sets #279's tokens file for ws1; an operator override that drops the key from ws2 (D1) or
+    # empties it in ws1 opens the row
+    hcfg = yaml_cfg("hardened", secrets_env())
+    check(bool(cos._env(hcfg, "ws1-collectors").get("FENGARDE_INGEST_SENDER_TOKENS_FILE")),
+          "hardened ws1 reads the per-sender tokens file (#279)")
+    for svc, want in (("ws2-normalization", "WILL COPY NO sender id"), ("ws1-collectors", "WILL EXIT")):
+        ocfg = yaml_cfg("hardened", secrets_env())
+        ocfg["services"][svc]["environment"] = {**cos._env(ocfg, svc), "FENGARDE_SENDER_AUTH_KEY": ""}
+        r = by_surface(cos.evaluate(ocfg))["sender-auth-integrity"]
+        check(r.status == "OPEN" and want in r.detail,
+              f"hardened tokens with {svc}'s key emptied by an override: OPEN '{want}', got {r}")
+
+    def row(ws1_env: dict, ws2_env: dict) -> cos.Finding:
+        cfg = yaml_cfg("demo", {})
+        for svc, extra in (("ws1-collectors", ws1_env), ("ws2-normalization", ws2_env)):
+            cfg["services"][svc]["environment"] = {**cos._env(cfg, svc), **extra}
+        return by_surface(cos.evaluate(cfg))["sender-auth-integrity"]
+
+    tokens = {"FENGARDE_INGEST_SENDER_TOKENS_FILE": "/run/secrets/sender-tokens"}
+    cases: tuple[tuple[str, dict[str, str], dict[str, str], str], ...] = (
+        ("tokens, no key", {**tokens}, {}, "WILL EXIT"),
+        ("tokens, key under 32 characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "k" * 31},
+         {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
+        ("tokens, key with fewer than 8 distinct characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6},
+         {"FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6}, "WILL EXIT"),
+        ("tokens, ws1 key emptied by an operator override", {**tokens, "FENGARDE_SENDER_AUTH_KEY": ""},
+         {"FENGARDE_SENDER_AUTH_KEY": key}, "WILL EXIT"),
+        ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "WILL COPY NO sender id"),
+        ("tokens, ws2 with another key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key},
+         {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "WILL COPY NO sender id"),
+        ("tokens, both keyed", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {"FENGARDE_SENDER_AUTH_KEY": key},
+         "ws1 signs each sender id and ws2 checks it"),
+    )
+    for label, e1, e2, want in cases:
+        r = row(e1, e2)
+        status = "OPEN" if want.startswith("WILL ") else "CLOSED"
+        check(r.status == status and want in r.detail,
+              f"sender-auth-integrity ({label}): want {status} '{want}', got {r}")
+        check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail
+              and "abcdefg" * 6 not in r.detail,
+              f"sender-auth-integrity ({label}) never prints the key")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -714,7 +790,7 @@ if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_wiring):
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
