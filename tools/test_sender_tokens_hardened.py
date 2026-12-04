@@ -176,7 +176,7 @@ def test_renderer_runs() -> None:
         out.mkdir()
         shim.mkdir()
         (shim / "chown").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
-        os.chmod(shim / "chown", 0o755)
+        os.chmod(shim / "chown", 0o700)  # the shim only has to run for this user
         tokens = out / "tokens"
 
         r = render_with(sh, out, shim, None)
