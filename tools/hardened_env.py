@@ -11,8 +11,11 @@ change passwords already stored by OpenSearch, Grafana or the RBAC database on e
 except the path.
 
 Character set: letters, digits, '-' and '_' only, so a value is safe in an env file, in a
-redis:// URL, in a curl config line and on a shell command line. OpenSearch passwords also get
-at least one upper-case letter, lower-case letter, digit and symbol, which its demo installer
+redis:// URL, in a curl config line and on a shell command line. The first character is a
+letter or digit, never '-': OpenSearch Dashboards' entrypoint passes OPENSEARCH_PASSWORD as
+`--opensearch.password=<value>`, its CLI splits that into two arguments and refuses a value that
+starts with '-' ("must have a value"), so Dashboards would not start. OpenSearch passwords also
+get at least one upper-case letter, lower-case letter, digit and symbol, which its demo installer
 requires.
 """
 from __future__ import annotations
@@ -27,6 +30,8 @@ from pathlib import Path
 from typing import Protocol
 
 ALPHABET = string.ascii_letters + string.digits + "-_"
+# A value must not look like a command-line option (see the module docstring).
+FIRST = string.ascii_letters + string.digits
 
 # name -> (length, needs all four character classes, comment)
 SECRETS = {
@@ -45,7 +50,7 @@ SECRETS = {
 
 def make_secret(length: int, all_classes: bool) -> str:
     while True:
-        value = "".join(secrets.choice(ALPHABET) for _ in range(length))
+        value = secrets.choice(FIRST) + "".join(secrets.choice(ALPHABET) for _ in range(length - 1))
         if not all_classes or (any(c.isupper() for c in value) and any(c.islower() for c in value)
                                and any(c.isdigit() for c in value) and any(c in "-_" for c in value)):
             return value

@@ -270,6 +270,27 @@ def test_only_and_refusals() -> None:
             check(path.read_text(encoding="utf-8") == before, f"{bad}: nothing changes")
 
 
+def test_fixes_a_leading_dash_value() -> None:
+    """Env files written before the generator fix may hold a Dashboards password starting with '-', which stops
+    Dashboards (check_open_surfaces: dashboards-password-option). --only that key replaces it with a safe value."""
+    key = "OPENSEARCH_DASHBOARDS_PASSWORD"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = fake_env()
+        env[key] = "-" + env[key]
+        path = Path(tmp) / "hardened.env"
+        path.write_text(env_text(env), encoding="utf-8")
+        stack = FakeStack(env, {"opensearch", "redis", "ws3-indexer"})
+        lines: list[str] = []
+        rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
+        check(rot.execute([key], dry_run=False, restart=True) == 0, f"rotating a leading-dash value succeeds: {lines}")
+        new = rh.read_env(path.read_text(encoding="utf-8"))
+        check(new[key] != env[key] and new[key][:1] in hardened_env.FIRST,
+              "the new Dashboards password starts with a letter or digit")
+        check(stack.os[rh.OS_USERS[key]] == new[key], "OpenSearch holds the new value")
+        check([k for k in env if new[k] != env[k]] == [key], "only that key changes")
+        no_leak(stack, lines, list(env.values()) + list(new.values()), "leading-dash rotation")
+
+
 def test_preconditions() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = setup(Path(tmp), {"redis"})
@@ -525,7 +546,8 @@ def test_admin_script() -> None:
 
 if __name__ == "__main__":
     for fn in (test_default_rotation, test_dry_run, test_grafana_not_running, test_grafana_failure_rolls_back,
-               test_opensearch_failure, test_only_and_refusals, test_preconditions, test_review_r1_login_503,
+               test_opensearch_failure, test_only_and_refusals, test_fixes_a_leading_dash_value, test_preconditions,
+               test_review_r1_login_503,
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_admin_script):
         fn()
@@ -535,5 +557,6 @@ if __name__ == "__main__":
     print("[OK] rotate_hardened: services first (OpenSearch via the admin certificate, Grafana API), each new "
           "password checked by login, then the env file and a restart; failures roll back with each undo "
           "registered first and checked (R1-R3), else STATE UNCERTAIN with .rotating kept; name clashes and "
-          "--no-restart with the admin password refused; refused and unknown names change nothing; no value on "
+          "--no-restart with the admin password refused; refused and unknown names change nothing; a leading-dash "
+          "Dashboards password is replaced by a safe one; no value on "
           "a command line or in the output")
