@@ -10,9 +10,11 @@ personal machine's commands, user names or LAN addresses end up in it. (The one
 change to your machine is the one-time Windows Sandbox feature below, which needs
 an administrator and a reboot.)
 
-> **The owner runs this. Claude does not.** This folder was written and checked
-> statically (XML, PowerShell syntax, a lint test); it has not been run yet. The
-> first run is the test: expect to fix something. Unverified until then: that
+> **Who runs it.** The owner switches Windows Sandbox on once (below). The capture
+> itself is started by the owner, or by a Claude session when the owner asks for
+> it. This folder was written and checked statically (XML, PowerShell syntax, a
+> lint test); it has not been run yet. The first run is the test: expect to fix
+> something. Unverified until then: that
 > SMB logons over loopback produce 4624, 4625 and 4648 with networking disabled, that
 > the logon command runs elevated, that Sysmon logs loopback connections, and that
 > notepad starts on your Windows build. The script checks for the promised records
@@ -37,10 +39,12 @@ with start and end times and the expected parent/child and connection pairs),
 hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.txt`,
 `SHA256SUMS.txt` and one marker file:
 
-- `DONE.txt`: every check passed (audit policy and Sysmon install exit codes, a
-  non-empty `records.ndjson`, and at least one record for each of Security 4624,
-  4625, 4648, 4688, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11; the counts are in
-  `environment.json`). The sandbox then shuts down.
+- `DONE.txt`: every check passed (audit policy, log size and Sysmon install exit
+  codes, a non-empty `records.ndjson`, at least one record for each of Security
+  4624, 4625, 4648, 4688, 4689, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11, and the
+  PID churn checks: at least 2000 processes, at least one reused process id, and
+  no fewer process-start and process-exit records than processes; the counts are
+  in `environment.json`). The sandbox then shuts down.
 - `INCOMPLETE.txt`: a check failed; it lists what is missing. The sandbox stays
   open so you can read `C:\fb-lab\capture.log` inside it before closing.
 - `ERROR.txt`: the script stopped (for example Fluent Bit did not start or the
@@ -73,8 +77,10 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
 Double-click **`start-capture.cmd`**. It stages the inputs (refusing a Sysmon that
 is not Microsoft-signed), writes `fengarde-capture.generated.wsb` with the absolute
 paths of this folder, prints the hashes of the staged tools and starts Windows Sandbox. Only one sandbox can run at a time. The
-capture takes about 3 to 5 minutes (Fluent Bit start, 19 scripted steps, a
-flush wait) and the sandbox then shuts itself down if every check passed
+capture runs Fluent Bit, 21 scripted steps and a flush wait. The PID churn step
+alone may take up to 4 minutes and the wait for Fluent Bit to catch up up to 5
+more, so allow about 15 minutes (not measured in a sandbox yet). The sandbox
+then shuts itself down if every check passed
 (`shutdown /a` inside it cancels that). Do not close the window before `DONE.txt`
 appears in the output folder. Closing the sandbox wipes everything that is not in the output folder.
 
@@ -91,10 +97,16 @@ command line, file name or manifest entry:
 | D files | write a file, copy `whoami.exe` to a work path and run it, delete the file | Sysmon 11 (paths containing `fb-lab` only), Sysmon 1 from an unusual path |
 | E logons | create `fblabuser`, 2 failed then 1 successful network logon, a burst of 6 failures, a success | Security 4720, 4625, 4624, 4648 (4648 and the loopback SMB logons are unverified until the first run) |
 | F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
+| G PID churn | up to 4000 short-lived `cmd.exe` processes, one after another, for at most 4 minutes, then one marker process | Security 4688 and 4689, Sysmon 1 and 5, in bulk, with process ids handed out again |
 
 The ATT&CK ids are labels for the simulated action, not a claim that the sandbox was
 attacked. Sysmon 3 is loopback only because the sandbox has no network by design;
 real cross-host flows need a different capture.
+
+Process exits (4689) need the Process Termination audit subcategory, which the
+script enables next to Process Creation; it also raises the Security and Sysmon
+log sizes to 256 MB so the churn cannot wrap them. Both happen only inside the
+sandbox and are discarded with it.
 
 ## Before anything is committed
 

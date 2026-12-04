@@ -86,7 +86,7 @@ def test_inside_script():
     if g >= 0:
         check("throw" in code[g + 1], "the guard must throw on the next line")
         for change in (r"auditpol /set", r"\bnet user\b", r"-accepteula", r"Set-ItemProperty", r"schtasks /create",
-                       r"Start-Process -FilePath \$fbExe"):
+                       r"Start-Process -FilePath \$fbExe", r"wevtutil sl"):
             i = first_index(code, change)
             check(i < 0 or i > g, f"state change /{change}/ at code line {i} must come after the guard at {g}")
 
@@ -109,10 +109,10 @@ def test_inside_script():
     ips = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", joined))
     check(ips <= {"127.0.0.1"}, f"only loopback addresses are allowed in the script, found {sorted(ips)}")
 
-    # steps: derived, unique, phases A-F, count matches what the README states
-    steps = re.findall(r"^\s*Step '(FBLAB-[A-F]\d\d)'", s, re.M)
+    # steps: derived, unique, phases A-G, count matches what the README states
+    steps = re.findall(r"^\s*Step '(FBLAB-[A-G]\d\d)'", s, re.M)
     check(len(steps) == len(set(steps)), f"duplicate step ids: {steps}")
-    check({x[6] for x in steps} == set("ABCDEF"), f"phases present: {sorted({x[6] for x in steps})}")
+    check({x[6] for x in steps} == set("ABCDEFG"), f"phases present: {sorted({x[6] for x in steps})}")
     readme = text(SB / "README.md")
     m = re.search(r"(\d+) scripted steps", readme)
     stated = m.group(1) if m else None
@@ -120,9 +120,10 @@ def test_inside_script():
     for needle in ("sequence-manifest.json", "environment.json", "SHA256SUMS.txt", "expected_edges", "nonzero_exit_expected"):
         check(needle in joined, f"{needle} missing from the in-sandbox script")
 
-    # the promised records are checked: 11 (channel, id) pairs, each named in the README
+    # the promised records are checked: 12 (channel, id) pairs, each named in the README
     req = re.findall(r"@\(\$(?:secCh|sysCh), (\d+)\)", joined)
-    check(len(req) == 11, f"expected 11 required (channel, EventID) pairs, got {len(req)}")
+    check(len(req) == 12, f"expected 12 required (channel, EventID) pairs, got {len(req)}")
+    check("@($secCh, 4689)" in joined, "Security 4689 must be one of the promised records")
     for eid in set(req):
         check(eid in readme, f"README does not mention required EventID {eid}")
 
@@ -141,6 +142,36 @@ def test_inside_script():
     check(re.search(r"WriteAllText\(\"\$outD\\records\.ndjson\", \$text\.Replace\(\$pw, \$redacted\)", joined) is not None,
           "records.ndjson must leave the sandbox through the password redaction")
     check(not re.search(r"Copy-Item[^\n]*records\.ndjson", joined), "the raw records file must not be copied out directly")
+
+
+def test_process_exit_auditing_and_churn():
+    s = "\n".join(code_lines(text(SB / "sandbox-capture.ps1")))
+    end_guid = "{0CCE922C-69AE-11D9-BED3-505054503030}"  # Process Termination
+    check(f"$guidProcEnd = '{end_guid}'" in s, "sandbox script must name the Process Termination subcategory by GUID")
+    check(re.search(r"foreach \(\$g in @\(\$guidProcess, \$guidProcEnd\)\) \{[^\n]*auditpol /set /subcategory:\$g /success:enable", s)
+          is not None, "sandbox script must enable process creation and termination auditing")
+    # the churn is bounded by count and by time, releases each handle and shares the console
+    check(re.search(r"for \(\$i = 1; \$i -le \$count -and \$clock\.Elapsed\.TotalSeconds -lt \$maxSeconds; \$i\+\+\)", s)
+          is not None, "the churn loop must be bounded by count and by time")
+    for need in ("$p.Dispose()", "$psi.UseShellExecute = $false", "reused_pids", "rem $marker n$i"):
+        check(need in s, f"churn: {need!r} missing")
+    # the DONE gate covers the churn: every churn check reports a problem, and the drain wait comes before Fluent Bit stops
+    for need in (r"Problem \"PID churn started only", r"Problem 'PID churn reused no process id'",
+                 r"Problem \"PID churn records are missing", r"Problem \"Fluent Bit did not reach FBLAB-G02"):
+        check(re.search(need, s) is not None, f"churn check missing: {need}")
+    wait, stop = s.find("(Wait-Marker "), s.find("Stop-Process -Id $fb.Id")
+    check(0 <= wait < stop, "the wait for the post-churn marker must come before Fluent Bit is stopped")
+    order = [s.find(f"Step 'FBLAB-{x}'") for x in ("F05", "G01", "G02")]
+    check(0 <= order[0] < order[1] < order[2] < wait, "the churn runs after phase F, then the marker, then the wait")
+
+    lab = "\n".join(code_lines(text(SB.parent / "run-lab.ps1")))
+    check(f"$guidProcEnd = '{end_guid}'" in lab, "run-lab.ps1 must name the Process Termination subcategory by GUID")
+    check("auditpol /set /subcategory:$guidProcEnd /success:enable }" in lab, "run-lab.ps1 must enable process termination auditing")
+    check("auditpol /set /subcategory:$guidProcEnd /success:disable /failure:disable" in lab,
+          "run-lab.ps1 -Undo without a backup must switch process termination auditing off")
+    undo, backup = lab.find("if ($Undo) {"), lab.find("auditpol /backup")
+    enable = lab.find("/subcategory:$guidProcEnd /success:enable }")
+    check(0 <= undo < backup < enable, "run-lab.ps1 must back up the audit policy before it enables anything")
 
 
 def test_host_script_and_files():
@@ -173,7 +204,7 @@ def test_host_script_and_files():
 def test_readme():
     r = text(SB / "README.md").lower()
     for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
-                 "scrub", "owner", "claude does not", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
+                 "scrub", "owner", "who runs it", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
                  "no network", "incomplete.txt", "done.txt", "error.txt", "has not been run yet", "no committed scrubber"):
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
@@ -187,7 +218,7 @@ def test_powershell_parses() -> bool:
     if not ps:
         NOTES.append("no PowerShell on this machine, .ps1 parse check SKIPPED")
         return False
-    for f in ("sandbox-capture.ps1", "New-SandboxCapture.ps1"):
+    for f in ("sandbox-capture.ps1", "New-SandboxCapture.ps1", "../run-lab.ps1"):
         path = str(SB / f).replace("'", "''")
         cmd = ("$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('" + path +
                "',[ref]$null,[ref]$e); if($e){ $e | ForEach-Object { $_.ToString() }; exit 1 } else { exit 0 }")
@@ -197,7 +228,7 @@ def test_powershell_parses() -> bool:
 
 
 def main() -> int:
-    for t in (test_wsb_template, test_inside_script, test_host_script_and_files, test_readme):
+    for t in (test_wsb_template, test_inside_script, test_process_exit_auditing_and_churn, test_host_script_and_files, test_readme):
         t()
     parsed = test_powershell_parses()
     for n in NOTES:
@@ -209,6 +240,7 @@ def main() -> int:
         return 1
     print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard before any change, elevation check, SID-resolved group, "
           "no network or host access, derived step ids match the README, DONE/shutdown only after checks, password redaction, "
+          "process-exit auditing and bounded PID churn, "
           "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)"))
     return 0
 

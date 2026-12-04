@@ -5,9 +5,14 @@
 # ERROR.txt instead of DONE.txt and leaves the sandbox open so the owner can read C:\fb-lab\capture.log.
 # Nothing here reaches the network (the sandbox has networking disabled) and nothing from the host machine is read.
 # Every step puts a marker FBLAB-<phase><nn> into a command line, a file name or the manifest, so a grader can
-# find it again in the records: phase A benign, B process tree, C network, D files, E logons, F attack simulation.
+# find it again in the records: phase A benign, B process tree, C network, D files, E logons, F attack simulation,
+# G PID churn (thousands of short-lived processes, so Windows reuses process ids inside the capture).
 param(
   [int]$FlushSeconds = 25,
+  [int]$ChurnCount = 4000,        # phase G stops at this many processes or at ChurnMaxSeconds, whichever comes first
+  [int]$ChurnMaxSeconds = 240,
+  [int]$ChurnMinimum = 2000,      # fewer than this and the capture is INCOMPLETE
+  [int]$DrainMaxSeconds = 300,    # longest wait for Fluent Bit to reach the record that follows the churn
   [switch]$NoShutdown
 )
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; do not turn that into terminating errors on PS 5.1
@@ -21,6 +26,7 @@ $sysmonExe = "$in\tools\Sysmon64.exe"
 $fbExe     = "$in\tools\fluent-bit\bin\fluent-bit.exe"
 $guidLogon   = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # Logon
 $guidProcess = '{0CCE922B-69AE-11D9-BED3-505054503030}'   # Process Creation
+$guidProcEnd = '{0CCE922C-69AE-11D9-BED3-505054503030}'   # Process Termination (4689)
 $guidUserAcc = '{0CCE9235-69AE-11D9-BED3-505054503030}'   # User Account Management
 $guidGroup   = '{0CCE9237-69AE-11D9-BED3-505054503030}'   # Security Group Management
 $polKey      = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
@@ -40,7 +46,7 @@ $problems = New-Object System.Collections.ArrayList   # anything that makes the 
 # The records this capture promises (README table). Channel, EventID. A missing one is reported, never ignored.
 $secCh = 'Security'; $sysCh = 'Microsoft-Windows-Sysmon/Operational'
 $required = @(
-  @($secCh, 4624), @($secCh, 4625), @($secCh, 4648), @($secCh, 4688), @($secCh, 4720), @($secCh, 4726), @($secCh, 4732),
+  @($secCh, 4624), @($secCh, 4625), @($secCh, 4648), @($secCh, 4688), @($secCh, 4689), @($secCh, 4720), @($secCh, 4726), @($secCh, 4732),
   @($sysCh, 1), @($sysCh, 3), @($sysCh, 5), @($sysCh, 11)
 )
 
@@ -68,6 +74,57 @@ function Native([string]$label, [scriptblock]$cmd) {   # run a native tool, keep
   if ($LASTEXITCODE -ne 0) { Problem "$label failed (exit $LASTEXITCODE)" }
 }
 
+# Starts short-lived cmd.exe processes one after another so that Windows hands out process ids again inside the
+# capture. Bounded by count and by time. The child shares this console, so no extra conhost.exe starts per process,
+# and each handle is released at once (an open handle keeps the process id from being reused).
+function Invoke-PidChurn([string]$marker, [int]$count, [int]$maxSeconds) {
+  $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "$env:windir\System32\cmd.exe"
+  $psi.UseShellExecute = $false
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $spawned = 0; $failed = 0
+  for ($i = 1; $i -le $count -and $clock.Elapsed.TotalSeconds -lt $maxSeconds; $i++) {
+    $psi.Arguments = "/d /c rem $marker n$i"
+    try { $p = [Diagnostics.Process]::Start($psi) } catch { $failed++; continue }
+    [void]$seen.Add($p.Id); $spawned++
+    if (-not $p.WaitForExit(10000)) { $p.Kill(); $failed++ }
+    $p.Dispose()
+  }
+  [ordered]@{ marker = $marker; requested = $count; max_seconds = $maxSeconds; spawned = $spawned; failed = $failed
+    seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); distinct_pids = $seen.Count; reused_pids = $spawned - $seen.Count }
+}
+
+# Waits until Fluent Bit has written the marker's record from every listed channel. Each channel is read in order, so
+# what the churn logged before the marker process has then been read too. The file is opened shared: it is still written.
+function Wait-Marker([string]$path, [string]$marker, [string[]]$channels, [int]$maxSeconds) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    $found = @{}
+    if (Test-Path -LiteralPath $path) {
+      $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+      try {
+        $sr = New-Object IO.StreamReader($fs)
+        while ($null -ne ($ln = $sr.ReadLine())) {
+          if ($ln.Contains($marker)) { $m = [regex]::Match($ln, '"Channel"\s*:\s*"([^"]+)"'); if ($m.Success) { $found[$m.Groups[1].Value] = $true } }
+        }
+      } finally { $fs.Dispose() }
+    }
+    if (@($channels | Where-Object { -not $found.ContainsKey($_) }).Count -eq 0) { return $true }
+    if ($clock.Elapsed.TotalSeconds -ge $maxSeconds) { return $false }
+    Start-Sleep 3
+  }
+}
+
+# Counts the churn's own records: process starts by their command line, process exits (no command line) by image name,
+# so the exit count also includes the few other cmd.exe processes of the script and is a lower bound check.
+function Add-ChurnRecord($churn, [string]$key, [string]$line, [string]$marker) {
+  if ($key -eq 'Security|4689') { if ($line -match '\\cmd\.exe"') { $churn['records_cmd_4689']++ }; return }
+  if (-not $line.Contains("rem $marker n")) { return }
+  if ($key -eq 'Security|4688') { $churn['records_security_4688']++ }
+  if ($key -eq 'Microsoft-Windows-Sysmon/Operational|1') { $churn['records_sysmon_1']++ }
+}
+
 try {
   Log 'sandbox capture start'
 
@@ -81,17 +138,19 @@ try {
 
   # 1. Audit policy (this sandbox only). Subcategories by GUID because their names are localized.
   foreach ($g in @($guidLogon, $guidUserAcc, $guidGroup)) { Native "auditpol set $g" { auditpol /set /subcategory:$g /success:enable /failure:enable } }
-  Native "auditpol set $guidProcess" { auditpol /set /subcategory:$guidProcess /success:enable }
+  foreach ($g in @($guidProcess, $guidProcEnd)) { Native "auditpol set $g" { auditpol /set /subcategory:$g /success:enable } }
   if (-not (Test-Path $polKey)) { New-Item -Path $polKey | Out-Null }
   Set-ItemProperty $polKey -Name 'ProcessCreationIncludeCmdLine_Enabled' -Value 1 -Type DWord
   Remove-Item "$lab\auditpol.txt" -ErrorAction SilentlyContinue
-  foreach ($g in @($guidLogon, $guidProcess, $guidUserAcc, $guidGroup)) { auditpol /get /subcategory:$g 2>&1 | Add-Content "$lab\auditpol.txt" }
+  foreach ($g in @($guidLogon, $guidProcess, $guidProcEnd, $guidUserAcc, $guidGroup)) { auditpol /get /subcategory:$g 2>&1 | Add-Content "$lab\auditpol.txt" }
 
   # 2. Sysmon with the lab config (EventIDs 1, 3, 5 for everything; 11 only for paths containing fb-lab).
   & $sysmonExe -accepteula -i "$in\sysmon-lab.xml" 2>&1 | Set-Content "$lab\sysmon-install.txt"
   $sysExit = $LASTEXITCODE
   Log "sysmon install exit=$sysExit"
   if ($sysExit -ne 0) { Problem "Sysmon install failed (exit $sysExit); see sysmon-install.txt" }
+  # Phase G logs thousands of records; the default log sizes could wrap before Fluent Bit has read them.
+  foreach ($c in @($secCh, $sysCh)) { Native "wevtutil set size $c" { wevtutil sl $c /ms:268435456 } }
 
   # 3. Fluent Bit first (tail only), then generate events while it runs.
   $fb = Start-Process -FilePath $fbExe -ArgumentList "-c `"$in\fb-lab.conf`"" -PassThru -NoNewWindow -RedirectStandardError "$lab\fluentbit.stderr.txt"
@@ -159,7 +218,20 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   }
   Step 'FBLAB-F05' 'F-attack' 'T1531 remove fblabuser again (4726): rapid account lifecycle' { net localgroup $adm fblabuser /delete; net user fblabuser /delete }
 
+  # ---- Phase G: PID churn, last, so that process ids of the earlier phases are free to be handed out again ----
+  $churnMarker = 'FBLAB-G01'
+  $churn = [ordered]@{}
+  Step 'FBLAB-G01' 'G-pid-churn' 'short-lived cmd.exe processes one after another (4688, 4689, Sysmon 1 and 5)' {
+    $r = Invoke-PidChurn $churnMarker $ChurnCount $ChurnMaxSeconds
+    foreach ($k in $r.Keys) { $churn[$k] = $r[$k] }
+  }
+  Log "churn: $($churn['spawned']) processes in $($churn['seconds']) s, $($churn['reused_pids']) reused process ids"
+  Edge 'powershell.exe (capture script)' 'FBLAB-G01 cmd.exe processes' 'many share a ProcessId with an earlier one; only ProcessGuid or the start time tells them apart'
+  Step 'FBLAB-G02' 'G-pid-churn' 'one marker process after the churn (the drain wait looks for it)' { cmd.exe /c 'echo FBLAB-G02' }
+
   # ---- finish: let Fluent Bit pick everything up, then check what was captured ----
+  Log "waiting up to $DrainMaxSeconds s for Fluent Bit to reach FBLAB-G02"
+  if (-not (Wait-Marker "$rec\records.ndjson" 'FBLAB-G02' @($secCh, $sysCh) $DrainMaxSeconds)) { Problem "Fluent Bit did not reach FBLAB-G02 in both channels within $DrainMaxSeconds s" }
   Log "waiting $FlushSeconds s for Fluent Bit"
   Start-Sleep $FlushSeconds
   if (-not $fb.HasExited) { Stop-Process -Id $fb.Id -Force }
@@ -169,6 +241,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   $counts = [ordered]@{}
   $lineCount = 0
   $redactions = 0
+  foreach ($k in @('records_security_4688', 'records_sysmon_1', 'records_cmd_4689')) { $churn[$k] = 0 }
   if (Test-Path $recFile) {
     $text = [IO.File]::ReadAllText($recFile, $utf8)
     $redactions = ([regex]::Matches($text, [regex]::Escape($pw))).Count
@@ -176,7 +249,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
       if (-not $ln.Trim()) { continue }
       $lineCount++
       $cm = [regex]::Match($ln, '"Channel"\s*:\s*"([^"]+)"'); $im = [regex]::Match($ln, '"EventID"\s*:\s*(\d+)')
-      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k] }
+      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k]; Add-ChurnRecord $churn $k $ln $churnMarker }
     }
     # only the redacted copy leaves the sandbox: the throwaway password is replaced wherever it appears
     [IO.File]::WriteAllText("$outD\records.ndjson", $text.Replace($pw, $redacted), $utf8)
@@ -188,6 +261,12 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   $missing = @()
   foreach ($r in $required) { if (-not $counts.Contains(('{0}|{1}' -f $r[0], $r[1]))) { $missing += ('{0} {1}' -f $r[0], $r[1]) } }
   foreach ($m in $missing) { Problem "no record for $m" }
+  if ($churn['spawned'] -lt $ChurnMinimum) { Problem "PID churn started only $([int]$churn['spawned']) processes (needs $ChurnMinimum)" }
+  if ($churn['failed'] -gt 0) { Problem "PID churn: $($churn['failed']) process(es) failed to start or to exit" }
+  if ($churn['reused_pids'] -lt 1) { Problem 'PID churn reused no process id' }
+  foreach ($k in @('records_security_4688', 'records_sysmon_1', 'records_cmd_4689')) {
+    if ($churn[$k] -lt $churn['spawned']) { Problem "PID churn records are missing: $k = $($churn[$k]) for $($churn['spawned']) processes" }
+  }
 
   $sysVer = (Get-Item $sysmonExe).VersionInfo.FileVersion
   $fbVer = (& $fbExe --version 2>&1 | Select-Object -First 1)
@@ -201,6 +280,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
     fluent_bit_config_sha256 = (Get-FileHash "$in\fb-lab.conf" -Algorithm SHA256).Hash
     record_lines = $lineCount
     event_counts = $counts
+    pid_churn = $churn
     required_missing = $missing
     password_redactions_in_output = $redactions
     problems = $problems
@@ -216,7 +296,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   Get-ChildItem $outD -File | Where-Object { $_.Name -notin @('SHA256SUMS.txt', 'DONE.txt', 'INCOMPLETE.txt') } |
     ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ASCII "$outD\SHA256SUMS.txt"
   if ($okRun) {
-    Set-Content "$outD\DONE.txt" 'capture complete: every promised EventID is present (counts in environment.json); SHA256SUMS.txt covers the other files in this folder'
+    Set-Content "$outD\DONE.txt" 'capture complete: every promised EventID is present and the PID churn checks passed (counts in environment.json); SHA256SUMS.txt covers the other files in this folder'
     if (-not $NoShutdown) { shutdown /s /t 20 }
   } else {
     Set-Content "$outD\INCOMPLETE.txt" (@('capture NOT complete; the sandbox stays open, read C:\fb-lab\capture.log inside it:') + $problems)
