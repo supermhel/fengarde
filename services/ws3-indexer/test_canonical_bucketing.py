@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -252,14 +253,11 @@ def test_cache():
 
 
 def run() -> int:
-    saved = (router.datetime, canonical.datetime)
-    router.datetime = canonical.datetime = _FrozenDatetime
-    try:
+    with mock.patch.object(router, "datetime", _FrozenDatetime), \
+            mock.patch.object(canonical, "datetime", _FrozenDatetime):
         for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
                   test_batch_and_run_paths, test_rehome, test_cache):
             t()
-    finally:
-        router.datetime, canonical.datetime = saved
     if FAILS:
         print(f"[FAIL] canonical bucketing: {len(FAILS)} problem(s)")
         for f in FAILS:
