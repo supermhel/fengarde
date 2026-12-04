@@ -121,3 +121,18 @@ node ../../../tools/console_e2e/pages.mjs                # checks against docs/ 
 
 Needs a running stack with RBAC and the three test accounts (see `tools/console_e2e/README.md`). Local lab
 stacks only: these scripts create users, add devices and send unauthenticated UDP syslog.
+
+## Rebuilding docs/console
+
+Any change under `services/ws7-dashboard/app` (source, fixtures, lock file) needs a rebuild of `docs/console`
+in the same pull request. Record the rebuild afterwards:
+
+```sh
+npm --prefix services/ws7-dashboard/app ci
+npm --prefix services/ws7-dashboard/app run build:demo
+python tools/check_console_build.py --write             # updates docs/console.build-stamp
+```
+
+The gate (`tools/check_console_build.py`, fast tier) fails when the console source or `docs/console` changed
+after the build recorded in `docs/console.build-stamp`. It compares git blob ids and does not run Node. It does
+not prove that `docs/console` is what the source builds to; only a rebuild shows that.
