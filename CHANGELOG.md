@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
 ### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
 
 - ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
