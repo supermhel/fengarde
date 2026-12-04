@@ -2,6 +2,7 @@
 
     fengarde-verify package.json [more.json ...]     # after `pip install -e .`
     python tools/verify_evidence.py package.json     # same, without installing
+    fengarde-verify --require-complete package.json  # also fail when referenced events are missing
 
 Input is a package JSON file as served by `GET /incidents/{id}/evidence` or written by
 `fengarde-demo --evidence-out FILE`. The check is WS-3's own
@@ -25,6 +26,14 @@ What a PASS means, and what it does not (read this before quoting a result):
         unverified. tools/test_verify_evidence.py pins this limit, so a fix (roadmap
         S1) has to flip that test.
 
+  COMPLETENESS  every PASS also says whether the package holds every event its alerts
+        reference. Missing events (aged out by retention, never stored, or not found) are
+        listed as INCOMPLETE, never verified silently, and so is an alert that cites no
+        event at all; `--require-complete` turns either into a failure. Events WS-4 did not
+        cite because of its per-alert cap are reported but do not make a package
+        incomplete. The list is recomputed from the chained alert and event blocks, so an
+        edited `missing_events` field in the package fails verification (roadmap S11).
+
   NOT   proof that the stored alerts and events were unchanged since ingest. The
         package is rebuilt from the store on each request and is not signed or
         anchored anywhere outside it, so whoever can change the store, or re-hash
@@ -33,8 +42,8 @@ What a PASS means, and what it does not (read this before quoting a result):
         show that the blocks you received are consistent with their chain, not that
         the evidence in them is true or complete.
 
-Exit codes: 0 every file passes, 1 at least one file fails verification,
-2 a file could not be read or is not JSON.
+Exit codes: 0 every file passes, 1 at least one file fails verification (or is
+incomplete under --require-complete), 2 a file could not be read or is not JSON.
 """
 from __future__ import annotations
 
@@ -57,8 +66,12 @@ It is NOT proof that the stored alerts and events were unchanged since ingest: t
 package is rebuilt from the store on each request and is not signed or externally
 anchored (roadmap S1), so a changed store, or blocks re-hashed end to end, yields a
 package that also passes.
+Every PASS states whether the package holds every event its alerts reference; missing
+events, and alerts that cite no event, are listed as INCOMPLETE (--require-complete makes
+that a failure; events left uncited by WS-4's per-alert cap do not).
 
-exit codes: 0 all pass, 1 a file fails verification, 2 unreadable file or invalid JSON
+exit codes: 0 all pass, 1 a file fails verification (or is incomplete under
+--require-complete), 2 unreadable file or invalid JSON
 """
 
 
@@ -91,7 +104,30 @@ def load_verifier() -> ModuleType:
     return module
 
 
-def verify_file(path: Path, verifier: ModuleType) -> tuple[int, list[str]]:
+def _completeness(pkg: dict, verifier: ModuleType) -> tuple[dict, list[str]]:
+    """Missing events recomputed from the chained blocks (never read from the file's own field)."""
+    missing = verifier.missing_events_of(pkg.get("blocks"))
+    bare = missing.get("alerts_without_evidence") or []
+    lines: list[str] = []
+    if verifier.is_complete(missing):
+        lines.append("      complete: every alert cites at least one event, and every event the alerts "
+                     "reference is in the package")
+    if missing["count"]:
+        shown = ", ".join(missing["event_ids"][:10]) + (" ..." if missing["count"] > 10 else "")
+        lines.append(f"      INCOMPLETE: {missing['count']} event(s) the alerts reference are not in the package "
+                     "(aged out by retention, never stored, or not found): " + shown)
+        lines += [f"        alert {m['alert_id']}: {len(m['event_ids'])} missing" for m in missing["by_alert"]]
+    if bare:
+        lines.append(f"      INCOMPLETE: {len(bare)} alert(s) cite no event at all")
+        lines += [f"        alert {b['alert_id']}: {b['reason']}" for b in bare]
+    if missing["uncited_by_cap"]:
+        lines.append(f"      up to {missing['uncited_by_cap']} further contributing event(s) were not cited by the "
+                     "alerts (WS-4's per-alert cap), so the package cannot name them; this does not make the "
+                     "package incomplete")
+    return missing, lines
+
+
+def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False) -> tuple[int, list[str]]:
     """(exit code, lines to print) for one file."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -111,10 +147,18 @@ def verify_file(path: Path, verifier: ModuleType) -> tuple[int, list[str]]:
         lines += [f"  - {f}" for f in failures]
         return 1, lines
     chain = pkg.get("chain") or {}
+    missing, completeness = _completeness(pkg, verifier)
+    incomplete = not verifier.is_complete(missing)
+    n_bare = len(missing.get("alerts_without_evidence") or [])
+    why = f"{missing['count']} referenced event(s) missing, {n_bare} alert(s) citing no event"
+    if incomplete and require_complete:
+        return 1, [f"FAIL  {path}: incomplete ({why}, --require-complete)", *completeness]
+    tag = f" (INCOMPLETE: {why})" if incomplete else ""
     return 0, [
-        f"PASS  {path}: package {pkg.get('package_id')}",
+        f"PASS  {path}: package {pkg.get('package_id')}{tag}",
         f"      {chain.get('block_count')} blocks, chain head {str(chain.get('head_hash'))[:16]}..., "
         f"incident {pkg.get('incident_id')}",
+        *completeness,
         "      the chained blocks and their chain recompute. NOT hashed, so unverified: tenant_id, "
         "primary_alert_id, built_at_ms, provenance, extra keys.",
         "      Not proof the stored data is unchanged since ingest: no signature or external anchor (see --help).",
@@ -127,11 +171,15 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("packages", nargs="+", type=Path, metavar="PACKAGE.json",
                         help="exported evidence package file(s)")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="fail (exit 1) when an event the alerts reference is not in the package, or an "
+                             "alert cites no event; events WS-4 did not cite because of its per-alert cap "
+                             "(uncited_by_cap) do not fail it")
     args = parser.parse_args(argv)
     verifier = load_verifier()
     worst = 0
     for path in args.packages:
-        code, lines = verify_file(path, verifier)
+        code, lines = verify_file(path, verifier, require_complete=args.require_complete)
         print(*lines, sep="\n")
         worst = max(worst, code)
     return worst

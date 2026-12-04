@@ -42,11 +42,28 @@ def expect(name: str, ok: bool, detail: object = "") -> None:
         failed.append(name)
 
 
-def run(*paths: Path) -> tuple[int, str]:
+def run(*paths: Path, flags: tuple = ()) -> tuple[int, str]:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = verify_evidence.main([str(p) for p in paths])
+        code = verify_evidence.main([*flags, *[str(p) for p in paths]])
     return code, out.getvalue()
+
+
+COMPLETE_LINE = ("complete: every alert cites at least one event, and every event the alerts "
+                 "reference is in the package")
+
+
+def incomplete_package(**alert_overrides) -> dict:
+    """A valid package (chain intact) whose alert references two events it does not hold.
+    ``alert_overrides`` replaces alert fields; ``event_ids=None`` drops the key."""
+    ep = verify_evidence.load_verifier()
+    incident = {"incident_id": "default:ip:203.0.113.9:1", "tenant_id": "default", "member_alert_ids": ["a1"]}
+    alert = {"alert_id": "a1", "time": 1, "rule_title": "Port scan", "event_ids": ["ev-1", "gone-2", "gone-3"]}
+    alert.update(alert_overrides)
+    if alert.get("event_ids", "") is None:
+        alert.pop("event_ids")
+    events = [{"time": 1, "class_uid": 4001, "siem": {"ingest_id": "ev-1"}}]
+    return ep.build_evidence_package(incident, [alert], events, None, now_ms=1, package_id_prefix="test")
 
 
 def write(tmp: Path, name: str, data: bytes) -> Path:
@@ -76,6 +93,8 @@ def main() -> int:
     expect("PASS output names the unhashed fields", all(f in out for f in ("tenant_id", "built_at_ms", "provenance")), out)
     expect("PASS output names the verifier code that judged the file", "verifier code:" in out
            and "evidence_package.py" in out, out)
+    expect("the committed sample is complete (roadmap S11: the port-scan alert cites real event ids)",
+           COMPLETE_LINE in out and "INCOMPLETE" not in out, out)
 
     with tempfile.TemporaryDirectory() as tmp_name:
         tmp = Path(tmp_name)
@@ -108,6 +127,40 @@ def main() -> int:
         expect("missing file exits 2", code == 2 and "cannot read" in out, out)
         code, out = run(SAMPLE, write(tmp, "t2.json", mutated))
         expect("several files: worst result wins", code == 1 and "PASS" in out and "FAIL" in out, out)
+
+        # Roadmap S11: a package with absent events says so instead of silently verifying.
+        inc = write(tmp, "incomplete.json", json.dumps(incomplete_package()).encode())
+        code, out = run(inc)
+        expect("incomplete package: chain PASS, header says INCOMPLETE, exit 0", code == 0
+               and out.startswith("PASS")
+               and "(INCOMPLETE: 2 referenced event(s) missing, 0 alert(s) citing no event)" in out, out)
+        expect("incomplete package: the missing ids and the alert are named", "gone-2, gone-3" in out
+               and "alert a1: 2 missing" in out, out)
+        code, out = run(inc, flags=("--require-complete",))
+        expect("--require-complete turns an incomplete package into exit 1", code == 1
+               and out.startswith("FAIL") and "incomplete" in out, out)
+        # S11 review F3: an alert that cites nothing used to read as "complete" with zero evidence.
+        for label, ids in (("empty list", []), ("a string", "gone-1"), ("no key", None)):
+            bare = write(tmp, f"bare-{label.replace(' ', '-')}.json", json.dumps(incomplete_package(event_ids=ids)).encode())
+            code, out = run(bare)
+            expect(f"alert with event_ids {label}: PASS but INCOMPLETE, the alert named, never 'complete'",
+                   code == 0 and "1 alert(s) citing no event" in out and "alert a1:" in out
+                   and "complete: every alert" not in out, out)
+            code, out = run(bare, flags=("--require-complete",))
+            expect(f"alert with event_ids {label}: --require-complete exits 1", code == 1 and out.startswith("FAIL"), out)
+        capped = write(tmp, "capped.json", json.dumps(incomplete_package(
+            event_ids=["ev-1"], event_ids_omitted=40)).encode())
+        code, out = run(capped, flags=("--require-complete",))
+        expect("events left uncited by the per-alert cap do not fail --require-complete", code == 0
+               and "up to 40 further contributing event(s)" in out, out)
+        pkg = incomplete_package()
+        pkg["missing_events"] = {"count": 0, "event_ids": [], "by_alert": [], "alerts_without_evidence": [],
+                                 "uncited_by_cap": 0}
+        code, out = run(write(tmp, "hidden.json", json.dumps(pkg).encode()))
+        expect("an emptied missing_events field fails (it is recomputed from the chained blocks)", code == 1
+               and "missing_events does not match" in out, out)
+        code, out = run(SAMPLE, flags=("--require-complete",))
+        expect("--require-complete passes a complete package", code == 0, out)
 
         for label, data in (("list", b"[]"), ("null", b"null"), ("string", b'"pkg"')):
             code, out = run(write(tmp, f"top-{label}.json", data))
@@ -157,6 +210,8 @@ def main() -> int:
         if fresh.is_file():
             code, out = run(fresh)
             expect("freshly exported demo package passes", code == 0, out)
+            expect("freshly exported demo package is complete (S11 root-cause fix)",
+                   COMPLETE_LINE in out, out)
 
     if failed:
         print(f"[FAIL] verify_evidence: {len(failed)} check(s) failed: {failed}")

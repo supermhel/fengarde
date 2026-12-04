@@ -334,6 +334,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Versioned REST API | ✅ Works | OpenAPI 3.1 (`contracts/triage-api.yaml`), bare or `/api/v1/...`; spec-versus-code drift is CI-tested |
 | Outbound webhooks | ✅ Works, opt-in | HMAC-SHA256 signed; see [`docs/webhooks.md`](docs/webhooks.md) |
 | Parser and rule plugins | ✅ Works | Entry-point packages, no fork needed; see [`docs/plugin-development.md`](docs/plugin-development.md) |
+| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) | Proven live 2026-12-02 ([`docs/live-verification-2026-12-02.md`](docs/live-verification-2026-12-02.md) §4, `prom.mjs` 3/3 twice): the Operations panel lists the seven scrape targets, all up, with last-scrape age and per-target bus events/s. No CPU or memory: the services export no `process_*` metrics, so those columns stay hidden |
 
 **Validation**
 
@@ -350,7 +351,6 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](CONTRIBUTING.md) |
 | TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/syslog-tcp.md](docs/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | Needed vocabulary sits behind a Siemens support login |
-| Prometheus health panel with data | ⚠️ Not proven | The unreachable state is tested; the populated state is not |
 
 > **No AI required.** The pipeline produces real alerts with zero infra and no LLM;
 > Ollama triage is an optional layer that degrades gracefully to a stub.

@@ -295,9 +295,16 @@ claims:
     that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
     or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
-    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1). The sample's
-    provenance lists 20 unresolved event ids for the port-scan alert (its ASA events are not in
-    the package); the verifier checks the chain, not completeness.
+    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1, design in ADR-013).
+    Completeness (roadmap S11, 2026-12-02): the sample used to list 20 unresolved event ids for the
+    port-scan alert. Root cause: WS-4 cited the distinct-count rule's counted values (dst ports) as
+    event_ids; it now cites one real event per distinct value (up to 50; the rest counted as omitted),
+    and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
+    the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
+    INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
+    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
+    means every cited event is present, not that every contributing event is cited
+    (tools/test_verify_evidence.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -783,23 +790,23 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
-  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
-  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: FAIL
+  quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/live-verification-2026-12-02.md
   note: >-
-    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
+  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -892,11 +899,19 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
+    - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
     58-rule set. The README contradicts itself: its table reports 500 events/s for
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
+    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
+    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
+    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
+    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
+    WS-8 backlog flat. Labelled "CI runner
+    envelope, not server hardware": it does not settle this row, which needs an idle
+    host measurement with the README table and prose in agreement.
   exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
@@ -988,6 +1003,10 @@ claims:
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
     turn the test red. Not measured on a live stack. Client-certificate
     identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
+    by the sender, not the peer address (L3), and the idempotent ingest_id
+    and the per-source rate bucket are per sender (L4); both are in the
+    cited tests and mutation-checked.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
@@ -1098,6 +1117,8 @@ claims:
       cmd: python tools/test_check_open_surfaces.py
     - path: services/ws3-indexer/test_opensearch_auth.py
       cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: services/ws3-indexer/test_admin_mfa_required.py
+      cmd: python services/ws3-indexer/test_admin_mfa_required.py
     - path: docs/hardened-profile.md
   note: >-
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
@@ -1105,7 +1126,7 @@ claims:
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
     to render when missing, that each published port has a recorded reason, that opening any one surface on the
-    rendered config (27 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    rendered config (28 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
     profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
     kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
     that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
@@ -1113,9 +1134,14 @@ claims:
     guard, directly or through its dependencies, whose entrypoint, script and read-only /check mounts are pinned and
     whose script refuses demo data on temp directories; every demo start marks the shared state volume first (the
     base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
-    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b). Disclosed as LIMIT by the check itself: MFA is per-user
-    opt-in, OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo
-    certificates. Whether the stack boots with these settings is the separate row hardened-profile-live.
+    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b), and that ws3 requires TOTP for admins
+    (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement itself is tested in services/ws3-indexer/test_admin_mfa_required.py:
+    per session, so a password-only session is never upgraded and verify ends the account's other sessions; an
+    active TOTP is re-provisioned only with a current code or an explicit admin reset; a user-store error there
+    answers 503 and changes nothing; mark_mfa is a Redis compare-and-set that never brings back a deleted session;
+    wrong enrolment codes lock out). Disclosed as LIMIT by the check itself: OpenSearch HTTP is plaintext inside
+    the compose network, transport TLS uses the image's demo certificates. Whether the stack boots with these
+    settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
@@ -1142,5 +1168,12 @@ claims:
     the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
     2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
     before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
-    FENGARDE_ADOPT_VOLUMES=hardened. Manual, not CI.
+    FENGARDE_ADOPT_VOLUMES=hardened. Run of
+    2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an enrolment-only session (403
+    mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops route), enable and verify
+    turned the same session into a full one, and the next login needed the code. Run on the review fixes (head
+    c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session never became
+    full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without reset,
+    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. Manual,
+    not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

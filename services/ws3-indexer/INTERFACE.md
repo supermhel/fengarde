@@ -81,6 +81,19 @@
   per-user TOTP) — both require the acting user's own current password in
   the body (session cookie alone is not sufficient to touch MFA config),
   rate-limited separately from login lockout, every outcome audited.
+  `FENGARDE_REQUIRE_ADMIN_MFA=true` (S3b, set by the hardened profile) makes
+  TOTP mandatory for admins: an admin without active TOTP still logs in, but
+  that session reaches only `/auth/me`, `/auth/logout` and these two routes
+  (own account); everything else, `/auth/check` and `/auth/check-admin`
+  included, answers 403 `{"error": "mfa_setup_required"}` until the code is
+  verified. The second factor is per session: only a login with a code, or
+  the session that verified the enrolment, becomes a full admin session;
+  verify ends the account's other sessions. While TOTP is active, `enable`
+  answers 409 unless the body carries a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user); wrong codes at enable
+  and verify lock out per account (429). Login and `/auth/me` return
+  `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other roles and
+  the machine key are not affected.
 - `GET /audit` (E1, 2026-08-06, admin-only) — recent entries from the
   append-only, capacity-capped, fail-open audit log
   (`services/ws3-indexer/audit.py`); records login/triage/report events.

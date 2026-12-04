@@ -43,7 +43,10 @@ records to one id (the syslog listener's FIX 21 lesson, see
 syslog_udp_server.py), so the content-hash hazard is only opted into via an
 explicit client promise.  The line ordinal is part of the digest so two
 identical lines inside one batch stay distinct; redelivery must preserve
-line order to get identical ids.
+line order to get identical ids.  A request with a per-sender token also
+hashes that sender (``[method, id]``) into the digest (review L4), so a second
+sender who knows the key and the exact record cannot produce the first
+sender's ``ingest_id``; shared-token and unauthenticated ids are unchanged.
 
 Limits and failure modes (all counted; a malformed record never aborts the
 batch):
@@ -51,7 +54,9 @@ batch):
   * unknown source_type / format       -> 400
   * malformed JSON line/element        -> counted in ``skipped``, batch continues
   * per-source rate limit (reuses the syslog path's TenantTokenBuckets,
-    keyed by the client IP)            -> 429 when any record was shed
+    keyed by the device label or client IP; under a per-sender token by
+    (sender, label), so one sender cannot drain another's bucket)
+                                       -> 429 when any record was shed
   * bus down + spool configured        -> 202 "accepted for later delivery"
   * bus down + no spool                -> 503, dropped records counted
 
@@ -523,6 +528,11 @@ class HttpJsonCollector:
         # The device label when the sender gave one, else the TCP peer (behind a published Docker port or a relay every
         # sender shares one peer address). It keys the rate limit, the bus partition and the spool entry.
         key = source_id or peer_ip
+        # Review L4: under a per-sender token the per-source bucket is keyed by (sender, label). The label is
+        # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
+        # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
+        rate_key = (json.dumps([SENDER_AUTH_TOKEN, sender_id, source_id or ""], separators=(",", ":"))
+                    if sender_id else key)
         accepted = skipped = dropped = spooled = rate_limited = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
@@ -531,13 +541,19 @@ class HttpJsonCollector:
                 skipped += 1
                 all_errors.append(f"record {ordinal} is not a JSON object")
                 continue
-            if idempotency_key is not None:
+            if idempotency_key is not None and sender_id:
+                # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
+                # in its own domain, so no shared-token key/record can produce it either.
+                ingest_id = _deterministic_ingest_id("sender-v1", json.dumps(
+                    [SENDER_AUTH_TOKEN, sender_id, idempotency_key, ordinal, _canonical_json(record), source_type],
+                    separators=(",", ":")))
+            elif idempotency_key is not None:
                 ingest_id = _deterministic_ingest_id(
                     idempotency_key, str(ordinal), _canonical_json(record),
                     source_type)
             else:
                 ingest_id = str(uuid.uuid4())
-            if not self._buckets.take(tenant_id) or not self._take_source(key):
+            if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
             event = {
