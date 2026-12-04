@@ -353,6 +353,12 @@ def _meta_for(seed: int, idx: int, ts: int, ip: Optional[str] = None) -> dict:
     return meta
 
 
+# ws1's HTTP collector stamps meta.shipper_ip (the TCP peer) on every record; WS-4 qualifies the ADR-012
+# agent_session scope with it (S12 review SF1), so the MCP records model it.
+def _mcp_meta(seed: int, idx: int, ts: int) -> dict:
+    return {**_meta_for(seed, idx, ts, _ATTACKER_IP), "shipper_ip": _ATTACKER_IP}
+
+
 def _build_chain_payloads(seed: int):
     """Return (specs_and_payloads, sensor_readings, note_by_step).
 
@@ -438,7 +444,7 @@ def _build_chain_payloads(seed: int):
                     "outcome": "success",
                     "client_ip": _ATTACKER_IP,
                 },
-                "meta": _meta_for(seed, 2, mcp1_ts, _ATTACKER_IP),
+                "meta": _mcp_meta(seed, 2, mcp1_ts),
             },
         )
     )
@@ -463,7 +469,7 @@ def _build_chain_payloads(seed: int):
                     "outcome": "success",
                     "client_ip": _ATTACKER_IP,
                 },
-                "meta": _meta_for(seed, 3, cred_ts, _ATTACKER_IP),
+                "meta": _mcp_meta(seed, 3, cred_ts),
             },
         )
     )

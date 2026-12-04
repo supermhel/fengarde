@@ -177,10 +177,42 @@ def run():
     check(za == [ck.key_hash("t1", "flow", zs, json.dumps(["suricata", zs], separators=(",", ":")), "555")],
           f"L3: bound qualifier is the canonical sender, got {za!r}")
 
-    # agent session: declared
-    ag = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"host": "agent-rt"}})
-    k = alert_for(ag).get("causal_keys") or []
-    check(len(k) == 1 and k[0]["ns"] == "agent" and k[0]["scope_trust"] == "declared", f"agent declared: {k!r}")
+    # agent session: declared; scope = (runtime, sender qualifier) (S12 + review SF1)
+    def agent_ev(runtime="agent-rt", sender=None, sensor="mcp_agent", session="sess-1"):
+        ks = {"sensor": sensor, "runtime": runtime} if runtime is not None else {"sensor": sensor}
+        extra = {"key_scope": ks}
+        if sender is not None:
+            extra["sender"] = sender
+        return op({"unmapped": {"mcp": {"session_id": session}}}, extra)
+
+    def agent_keys(e):
+        return [x for x in alert_for(e).get("causal_keys") or [] if x["ns"] == "agent"]
+
+    k = agent_keys(agent_ev(sender={"ip": "10.9.9.1"}))
+    check(len(k) == 1 and k[0]["scope_trust"] == "declared", f"agent declared: {k!r}")
+    check(k and k[0]["h"] == ck.key_hash("t1", "agent", "", '["agent-rt","10.9.9.1"]', "sess-1"),
+          "agent scope = canonical JSON [runtime, sender ip]")
+    # the agent scope is never the host; a runtime alone (no sender) is no key (fail closed)
+    host_only = op({"unmapped": {"mcp": {"session_id": "sess-1"}}},
+                   {"key_scope": {"host": "agent-rt"}, "sender": {"ip": "10.9.9.1"}})
+    check(not agent_keys(host_only), "agent session with a host but no runtime -> no agent key")
+    check(not agent_keys(agent_ev()), "runtime but no sender ip/source -> no agent key (fail closed)")
+    check(not agent_keys(agent_ev(sensor="sysmon", sender={"ip": "10.9.9.1"})),
+          "a runtime stamped by another sensor than mcp_agent -> no agent key")
+    ko = agent_keys(agent_ev(runtime="other-rt", sender={"ip": "10.9.9.1"}))
+    check(len(ko) == 1 and len(k) == 1 and ko[0]["h"] != k[0]["h"], "same session id, different runtime -> different agent key")
+    # SF1 NEGATIVE: two hosts running the same agent with the same session string never share a key
+    k2 = agent_keys(agent_ev(sender={"ip": "10.9.9.2"}))
+    check(len(k2) == 1 and len(k) == 1 and k2[0]["h"] != k[0]["h"],
+          "same runtime + session from two sender hosts -> different agent keys (no cross-host link)")
+    sa, sb = agent_keys(agent_ev(sender={"source": "gw-a"})), agent_keys(agent_ev(sender={"source": "gw-b"}))
+    check(len(sa) == 1 and len(sb) == 1 and sa[0]["h"] != sb[0]["h"], "no sender ip: sender.source qualifies")
+    os.environ["FENGARDE_WS1_DIRECT"] = "1"
+    try:
+        kd = agent_keys(agent_ev(sender={"ip": "10.9.9.1"}))
+        check(len(kd) == 1 and kd[0]["scope_trust"] == "declared", f"an agent key stays declared when bound: {kd!r}")
+    finally:
+        os.environ.pop("FENGARDE_WS1_DIRECT", None)
 
     # size bound: 7 candidates -> 6
     import causal_alert
