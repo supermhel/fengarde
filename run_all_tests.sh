@@ -623,6 +623,9 @@ echo
 echo "== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="; LAST_HEADER="== demo console key-linked fixture (real pipeline on a keyed twin storyline; links asserted, not stale) =="
 $PY tools/test_build_keyed_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="; LAST_HEADER="== S12 ADR-012 agent_session: MCP agent key reaches the alert (declared), link key-linked, never causal =="
+$PY tools/test_agent_session_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="; LAST_HEADER="== agent_log_shipper e2e (JSONL file -> raw.events -> R1+R3 alerts) =="
 $PY tools/test_agent_log_shipper.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
