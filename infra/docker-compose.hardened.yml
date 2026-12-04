@@ -1,6 +1,6 @@
 # FENGARDE hardened profile (roadmap S3): the default for any install that is not a demo.
 #
-#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, file mode 600
+#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, owner-only file
 #   python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
 #   docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 #     -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
