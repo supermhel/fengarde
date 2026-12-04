@@ -1034,6 +1034,7 @@ claims:
     - path: tools/test_check_open_surfaces.py
       cmd: python tools/test_check_open_surfaces.py
     - path: docs/adr/012-causal-evidence-keys.md
+    - path: tools/hardened_live_check.py
   note: >-
     PR #283, ADR-012 "Integrity on the bus" (2026-12-04). test_sender_stamp.py drops
     and counts 14 forged variants and copies a genuine value, also in each shipper
@@ -1041,8 +1042,14 @@ claims:
     ws4 with bus-written and moved values and a WS-2 mutant that skips the check.
     The signature covers sender, ingest_id, tenant_id, received_at, source_type and
     the raw record, not the other meta fields. Per-sender tokens without the key are
-    refused by ws1 (exit 2) and reported OPEN by check_open_surfaces. Not measured on
-    a live stack; that run is the path to live-ci. Also summarised in the note of row
+    refused by ws1 (exit 2) and reported OPEN by check_open_surfaces. Live: the
+    accept path runs on every PR in the required CI job hardened-boot. The hardened
+    profile requires FENGARDE_SENDER_AUTH_KEY for ws1 and ws2-normalization
+    (infra/docker-compose.hardened.yml), and tools/hardened_live_check.py checks that
+    a per-sender token's event is indexed with siem.sender.auth.id, so ws1 signed it
+    and WS-2 verified it. Zero-infra only: the forgery paths on the bus (unsigned,
+    wrong key, moved signature); a live run that forges a record on raw.events is
+    the path to live-ci. Also summarised in the note of row
     sender-identity-by-credential.
   exit: "Leaves PASS if any of the cited tests fails, or WS-2 copies a sender id without checking the signature."
 

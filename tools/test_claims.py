@@ -350,7 +350,11 @@ def every_area_is_tallied_even_with_no_rows():
     for t in tally:
         assert t["total"] == sum(t[s] for s in claims.STATUSES), t
     text = (ROOT / "CLAIMS.md").read_text(encoding="utf-8")
-    assert "| Supply chain (`supply-chain`) | 0 | 0 | 0 | 0 | 0 | 0 |" in text, "0-row area missing from CLAIMS.md"
+    for t in tally:
+        assert f"| {t['title']} (`{t['slug']}`) | {t['total']} |" in text, f"area {t['slug']} missing from CLAIMS.md"
+    # an area with no row still gets its line (planted: the real register may have none such)
+    empty = areas + [{"slug": "planted-empty", "title": "Planted empty"}]
+    assert "| Planted empty (`planted-empty`) | 0 | 0 | 0 | 0 | 0 | 0 |" in claims.render(rows, empty)
 
 
 @case

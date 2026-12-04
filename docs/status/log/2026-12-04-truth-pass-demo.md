@@ -6,7 +6,7 @@ claims: [try-make-demo]
 ---
 # Truth pass 2026-12-04: one-minute path and demo
 
-State on main `3664cd0c`. The live-stack runs below were recorded on 2026-12-02 and were not re-run here.
+State on main `f83662fd`. The live-stack runs below were recorded on 2026-12-02 and were not re-run here.
 
 | PR | On main now | Evidence | Level |
 |---|---|---|---|

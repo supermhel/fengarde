@@ -2,12 +2,13 @@
 date: 2026-12-04
 area: [evidence]
 prs: [251, 244, 259, 264]
-claims: [cap-evidence-package, evidence-tamper-evident]
+claims: [cap-evidence-package, evidence-tamper-evident, sealing-core]
 ---
 # Truth pass 2026-12-04: evidence package and sealing
 
-State on main `3664cd0c`; "CI run 47344555255" is the CI run on that commit (`full-gate` = the whole
-`run_all_tests.sh`).
+State on main `f83662fd`. "CI run 47411476305" is the CI run on `063bc3d4`, the main just before #286 (a
+README, docs and docstring pass); its `full-gate` job runs the whole `run_all_tests.sh`, and every job named here
+passed in it.
 
 | Item | On main now | Evidence | Level |
 |---|---|---|---|

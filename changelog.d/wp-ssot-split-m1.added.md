@@ -1,5 +1,5 @@
 - **SSOT split, step M1 (issue #246): tooling, no SSOT.md text moved yet.** `docs/claims.yml` gains a top-level
-  `areas:` list (22 slugs, one per future `SSOT.md` section 1 row) and an `area:` on all 64 claims; `tools/claims.py
+  `areas:` list (22 slugs, one per future `SSOT.md` section 1 row) and an `area:` on every claim (74); `tools/claims.py
   --check` fails on a missing or unknown area, and `CLAIMS.md` gains a per-area tally (every area, 0-row ones
   included) and an Area column. New `tools/ssot.py`: `--check` (in the gate) keeps the `## 1.` prefix and the
   section 2 heading verbatim and validates the append-only log in `docs/status/log/` (name, front matter, areas,
@@ -18,7 +18,7 @@
   cluster, a Sandbox capture, the post-tag release verification, sender-auth forgery on a live bus). `SSOT.md`
   section 1 is dated to the current main, gains one row pointing at the entries, and the rows that said "not
   merged" for merged PRs now name the PR.
-- **Claim row `sender-identity-by-credential` (review N4 of #286):** it no longer says "not measured on a live
-  stack". The hardened profile requires `FENGARDE_SENDER_AUTH_KEY`, and the required CI job `hardened-boot` checks
+- **Claim rows `sender-identity-by-credential` and `sender-auth-signed`, and their README rows (review N4 of
+  #286):** they no longer say "not measured on a live stack". The hardened profile requires `FENGARDE_SENDER_AUTH_KEY`, and the required CI job `hardened-boot` checks
   that a per-sender token's event is indexed with `siem.sender.auth.id`, so the accept path runs live on every PR;
   only the forgery paths on the bus and the observed/asserted grade are zero-infra.

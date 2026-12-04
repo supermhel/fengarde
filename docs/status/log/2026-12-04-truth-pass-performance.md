@@ -2,11 +2,11 @@
 date: 2026-12-04
 area: [performance]
 prs: [263]
-claims: [perf-live]
+claims: [perf-live, perf-ci-envelope, intro-limits]
 ---
 # Truth pass 2026-12-04: performance
 
-State on main `3664cd0c`.
+State on main `f83662fd`.
 
 | PR | On main now | Evidence | Level |
 |---|---|---|---|
