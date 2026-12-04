@@ -510,6 +510,8 @@ def test_mutations() -> None:
         "Dashboards password looks like an option": (lambda c: env_of(c, "dashboards").__setitem__(
             "OPENSEARCH_PASSWORD", "-" + env_of(c, "dashboards")["OPENSEARCH_PASSWORD"]), "dashboards-password-option"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
+        "sender list the renderer refuses": (lambda c: env_of(c, cos.SENDER_RENDERER).__setitem__(
+            hardened_env.SENDERS_VAR, "=x"), "sender-tokens"),
         "OpenSearch starts before the guard": (lambda c: [c["services"][s]["depends_on"].pop(cos.VOLUME_GUARD)
                                                           for s in ("opensearch", "opensearch-certs")],
                                                "volumes-from-demo"),

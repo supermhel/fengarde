@@ -1,6 +1,8 @@
 """Write the secrets file for the FENGARDE hardened profile (roadmap S3).
 
     python tools/hardened_env.py --write infra/hardened.env
+    python tools/hardened_env.py --add-sender <id>       # per-sender HTTP ingest token (S3b h)
+    python tools/hardened_env.py --revoke-sender <id>
 
 Every value comes from `secrets` (the OS random source). The file is owner-only from the moment
 it exists (POSIX: created with mode 600; Windows: created with a protected access list that grants
@@ -9,6 +11,13 @@ that same handle, and never overwritten: delete it yourself to start over, and r
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
 (docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
 except the path.
+
+Per-sender ingest tokens (ADR-012 amendment S2, roadmap S3b h) live in the same file, in
+FENGARDE_INGEST_SENDER_TOKENS as `<id>=<token>` pairs separated by commas. --add-sender and
+--revoke-sender rewrite the file: a new owner-only file is written next to it (the same checks
+as --write) and then atomically replaces it. They print the sender id, never a token: the
+shipper's token is read from the file. Compose passes the variable only to the one-shot
+`ingest-sender-tokens` service, which writes it into ws1's read-only sender-tokens file.
 
 Character set: letters, digits, '-' and '_' only, so a value is safe in an env file, in a
 redis:// URL, in a curl config line and on a shell command line. The first character is a
@@ -32,6 +41,14 @@ from typing import Protocol
 ALPHABET = string.ascii_letters + string.digits + "-_"
 # A value must not look like a command-line option (see the module docstring).
 FIRST = string.ascii_letters + string.digits
+
+SENDERS_VAR = "FENGARDE_INGEST_SENDER_TOKENS"
+# The same rules as infra/hardened-sender-tokens.sh, which renders the list for ws1. The id rule is ws1's
+# (http_json_collector._check_pair); the token rule is a subset of ws1's (any printable ASCII, 32-512), narrowed to
+# what the env file and this comma-separated list can carry. tools/test_sender_tokens_hardened.py pins all three.
+SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")
+SENDER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
+SENDER_TOKEN_LENGTH = 48
 
 # name -> (length, needs all four character classes, comment)
 SECRETS = {
@@ -75,8 +92,95 @@ def render() -> str:
         "# (docs/hardened-profile.md, 'Volumes from another profile')",
         "# FENGARDE_ADOPT_VOLUMES=hardened",
         "",
+        "# Per-sender HTTP ingest tokens, <id>=<token>,... Manage them with",
+        "# `python tools/hardened_env.py --add-sender <id>` / `--revoke-sender <id>`, then `make up-hardened`.",
+        f"{SENDERS_VAR}=",
+        "",
     ]
     return "\n".join(lines)
+
+
+def parse_senders(value: str) -> dict[str, str]:
+    """`id=token,id=token` -> {id: token}. Raises ValueError naming the pair's position, never a value.
+    Empty pairs are skipped; nothing is trimmed, because the renderer does not trim either."""
+    out: dict[str, str] = {}
+    for i, pair in enumerate((p for p in value.split(",") if p), 1):
+        sid, sep, token = pair.partition("=")
+        if not sep or not SENDER_ID.fullmatch(sid) or not SENDER_TOKEN.fullmatch(token):
+            raise ValueError(f"{SENDERS_VAR} pair #{i} is not <id>=<token> (id: 1-31 of A-Z a-z 0-9 . _ : @ -; "
+                             "token: 32-512 of A-Z a-z 0-9 _ -)")
+        if sid in out:
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the sender id is listed twice")
+        if token in out.values():
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the token is listed twice (it must name exactly one sender)")
+        out[sid] = token
+    return out
+
+
+def change_senders(path: Path, add: str | None = None, revoke: str | None = None) -> tuple[int, str]:
+    """Add or revoke one sender in the env file at `path`. Returns (exit code, message); the message names
+    the sender id and the file, never a token. The new content goes to `<path>.new` through
+    write_owner_only and then replaces `path` atomically, so the file is owner-only at every moment."""
+    sid = add or revoke or ""
+    if not SENDER_ID.fullmatch(sid):
+        return 2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        return 1, f"cannot read {path}: {type(exc).__name__} (create it with --write)"
+    idx = [i for i, line in enumerate(lines) if line.startswith(SENDERS_VAR + "=")]
+    if len(idx) > 1:
+        return 1, f"{path} sets {SENDERS_VAR} more than once; fix it by hand first"
+    try:
+        senders = parse_senders(lines[idx[0]].split("=", 1)[1] if idx else "")
+    except ValueError as exc:
+        return 1, f"{path}: {exc}"
+    if add:
+        if add in senders:
+            return 1, f"sender {add} is already registered; nothing changed (revoke it first to issue a new token)"
+        shared = next((line.split("=", 1)[1] for line in lines if line.startswith("FENGARDE_INGEST_TOKEN=")), "")
+        taken = set(senders.values()) | {shared}
+        token = make_secret(SENDER_TOKEN_LENGTH, False)
+        while token in taken:
+            token = make_secret(SENDER_TOKEN_LENGTH, False)
+        senders[add] = token
+    elif revoke not in senders:
+        return 0, f"sender {revoke} is not registered; nothing changed"
+    else:
+        del senders[revoke]
+    new_line = f"{SENDERS_VAR}=" + ",".join(f"{k}={v}" for k, v in senders.items())
+    if idx:
+        lines[idx[0]] = new_line
+    else:
+        lines += ["", "# Per-sender HTTP ingest tokens (tools/hardened_env.py --add-sender / --revoke-sender)", new_line]
+    tmp = path.with_name(path.name + ".new")
+    try:
+        problem = write_owner_only(tmp, "\n".join(lines) + "\n")
+    except FileExistsError:
+        return 1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again"
+    except Exception as exc:  # noqa: BLE001 - any failure: nothing changed, never a traceback
+        problem = f"{type(exc).__name__}: {exc}"
+    if problem:
+        return 1, f"{path} not changed: {problem}"
+    try:
+        os.replace(tmp, path)
+    except OSError as exc:
+        _discard_path(tmp)
+        return 1, f"{path} not changed: {type(exc).__name__}: {exc}"
+    verb = "added" if add else "revoked"
+    where = (f"its token is in {path} ({SENDERS_VAR}, after '{add}=')" if add
+             else "its token no longer authenticates once ws1 restarts")
+    return 0, (f"{verb} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens file "
+               "and restarts ws1-collectors)")
+
+
+def _discard_path(path: Path) -> None:
+    try:
+        with open(path, "r+b") as fh:
+            fh.truncate(0)
+        path.unlink()
+    except OSError:
+        pass
 
 
 class Win32(Protocol):
@@ -300,8 +404,17 @@ def _discard(fd: int, path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hardened_env", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--write", type=Path, required=True, metavar="FILE", help="file to create (refuses to overwrite)")
+    what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument("--write", type=Path, metavar="FILE", help="file to create (refuses to overwrite)")
+    what.add_argument("--add-sender", metavar="ID", help="issue a per-sender HTTP ingest token")
+    what.add_argument("--revoke-sender", metavar="ID", help="remove a sender's token")
+    ap.add_argument("--env-file", type=Path, default=Path("infra/hardened.env"),
+                    help="env file for --add-sender / --revoke-sender (default: infra/hardened.env)")
     args = ap.parse_args(argv)
+    if args.write is None:
+        rc, msg = change_senders(args.env_file, add=args.add_sender, revoke=args.revoke_sender)
+        print(f"hardened_env: {msg}", file=sys.stderr if rc else sys.stdout)
+        return rc
     path: Path = args.write
     try:
         problem = write_owner_only(path, render())

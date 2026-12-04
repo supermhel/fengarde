@@ -620,6 +620,9 @@ $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEAD
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
 $PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== S3b h per-sender ingest tokens: only the renderer sees them, add/revoke owner-only, no token printed =="; LAST_HEADER="== S3b h per-sender ingest tokens =="
+$PY tools/test_sender_tokens_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

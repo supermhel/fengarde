@@ -98,6 +98,8 @@ def test_no_value_looks_like_an_option() -> None:
     rounds, firsts, seen = 2000, set(), set()
     for _ in range(rounds):
         values = dict(line.split("=", 1) for line in he.render().splitlines() if line and not line.startswith("#"))
+        # S3b h: a fresh file lists no sender (empty FENGARDE_INGEST_SENDER_TOKENS); sender tokens are checked below.
+        check(values.pop(he.SENDERS_VAR, None) == "", f"render writes an empty {he.SENDERS_VAR} line")
         check(set(values) == set(he.SECRETS), f"render writes every SECRETS key once, got {sorted(values)}")
         for name, value in values.items():
             length, classes, _c = he.SECRETS[name]
@@ -116,6 +118,22 @@ def test_no_value_looks_like_an_option() -> None:
     check(seen == set(he.ALPHABET), "'-' and '_' still appear after the first character (alphabet unchanged)")
     check(any(c.isdigit() for c in firsts) and any(c.isupper() for c in firsts) and any(c.islower() for c in firsts),
           "the first character still ranges over letters of both cases and digits")
+    # Per-sender tokens (S3b h) come from the same generator: 4000 of them, then 300 issued through --add-sender
+    # (a generator that bypasses make_secret there is caught with probability 1 - (63/64)^300 > 99%).
+    for _ in range(4000):
+        token = he.make_secret(he.SENDER_TOKEN_LENGTH, False)
+        if token[:1] not in he.FIRST or not he.SENDER_TOKEN.fullmatch(token):
+            check(False, f"a sender token starts with {token[:1]!r} or breaks the token rule")
+            return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hardened.env"
+        check(he.main(["--write", str(path)]) == 0, "env file for --add-sender written")
+        for i in range(300):
+            check(he.main(["--add-sender", f"fw-{i:03d}", "--env-file", str(path)]) == 0, f"--add-sender fw-{i:03d}")
+        line = next((ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith(he.SENDERS_VAR + "=")), "")
+        issued = he.parse_senders(line.split("=", 1)[1]) if line else {}
+        check(len(issued) == 300 and all(t[:1] in he.FIRST for t in issued.values()),
+              f"every token --add-sender issued starts with a letter or digit ({len(issued)} issued)")
 
 
 def test_sddl_problem() -> None:
