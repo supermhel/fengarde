@@ -128,7 +128,7 @@ def test_hardened() -> None:
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
-              "dashboards-cookie-password", "volumes-from-demo"):
+              "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
     for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
         check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
@@ -507,6 +507,8 @@ def test_mutations() -> None:
                                           "dashboards-cookie-password"),
         "Dashboards short cookie key": (lambda c: env_of(c, "dashboards").__setitem__(
             "FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "short"), "dashboards-cookie-password"),
+        "Dashboards password looks like an option": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_PASSWORD", "-" + env_of(c, "dashboards")["OPENSEARCH_PASSWORD"]), "dashboards-password-option"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
         "OpenSearch starts before the guard": (lambda c: [c["services"][s]["depends_on"].pop(cos.VOLUME_GUARD)
                                                           for s in ("opensearch", "opensearch-certs")],

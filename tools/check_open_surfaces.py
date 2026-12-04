@@ -587,6 +587,18 @@ def evaluate(cfg: dict) -> list[Finding]:
     if dash:
         dash_env = _env(cfg, "dashboards")
         pub = [_where(p) for p in _ports(dash)]
+        # The image's entrypoint passes OPENSEARCH_PASSWORD as --opensearch.password=<value>; the Dashboards CLI
+        # splits that in two and refuses a value starting with '-' ("must have a value"), so Dashboards does not
+        # start. tools/hardened_env.py no longer generates such values; env files written before may hold one.
+        if dash_env.get("OPENSEARCH_PASSWORD", "").startswith("-"):
+            add("OPEN", "dashboards-password-option", "1",
+                "the Dashboards server password (OPENSEARCH_DASHBOARDS_PASSWORD) starts with '-': Dashboards takes it "
+                "for a command-line option and does not start. Running stack: python tools/rotate_hardened.py "
+                "--env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD (OpenSearch must be up). Never "
+                "started: delete infra/hardened.env and run tools/hardened_env.py --write again")
+        elif dash_env.get("OPENSEARCH_PASSWORD"):
+            add("CLOSED", "dashboards-password-option", "1",
+                "the Dashboards server password does not start with '-' (its CLI would take it for an option)")
         if dash_env.get("DISABLE_SECURITY_DASHBOARDS_PLUGIN", "").lower() == "true":
             add("OPEN", "dashboards-security", "1", "OpenSearch Dashboards without login"
                 + (f" on {', '.join(pub)}" if pub else ""))

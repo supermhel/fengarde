@@ -27,6 +27,12 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
   -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
 ```
 
+Generated values start with a letter or digit. An env file written before that rule may hold a
+Dashboards password starting with `-`, which Dashboards' command line takes for an option, so it
+does not start. The strict check reports it as OPEN `dashboards-password-option`. On a running
+stack, replace it with `python tools/rotate_hardened.py --env-file infra/hardened.env --only
+OPENSEARCH_DASHBOARDS_PASSWORD`. If the stack never started, write a fresh file.
+
 Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
 [tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
