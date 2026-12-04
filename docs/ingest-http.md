@@ -81,10 +81,18 @@ plc-gw-07  a81e...64 hex chars...
 - A request with `Authorization: Bearer <that token>` gets `meta.sender_auth = {method: "token", id}`.
   The token, not the address or `X-Fengarde-Source`, names the sender. The shared token keeps working, but
   it never names a sender.
+- **Signing key (required with this file):** set `FENGARDE_SENDER_AUTH_KEY` to the same secret, at least 32
+  characters with at least 8 distinct ones (`openssl rand -hex 32`), in ws1 **and** ws2-normalization. ws1 signs each `meta.sender_auth`
+  (`meta.sender_auth_sig`, HMAC-SHA256 over the sender and the record) and ws2 copies the sender id only with
+  a valid signature, so a process that writes the bus directly cannot name a sender. Without the key ws1
+  exits with status 2; ws2 without it (or with another value) keeps every key `asserted`. Rotate it in both
+  services together; events signed with the old key and still queued then read `asserted`. The signature covers
+  the sender, ingest_id, tenant_id, received_at, source_type and the record, not the other meta fields.
+  ADR-012, "Integrity on the bus".
 - **Rotation:** up to 4 lines per sender id. Add the new token, switch the shipper, delete the old line,
   restart ws1. The sender's keys stay the same throughout. **Revocation:** delete the line and restart.
-- **Refused:** a missing file, a short, non-ASCII, duplicated or shared-equal token, or a malformed line
-  (including one written as `<token> <id>`). The log names the line number (never a value) and ws1 exits with
+- **Refused:** a missing file, a short, non-ASCII, duplicated or shared-equal token, a malformed line
+  (including one written as `<token> <id>`), or no usable `FENGARDE_SENDER_AUTH_KEY`. The log names the line number (never a value) and ws1 exits with
   status 2, so the orchestrator restarts or flags it; it does not stay up without its authenticated path. The
   file may carry a UTF-8 byte-order mark.
 - Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate

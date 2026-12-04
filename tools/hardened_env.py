@@ -62,6 +62,7 @@ SECRETS = {
     "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD": (48, False, "key that signs OpenSearch Dashboards session cookies (plugin: 32+)"),
     "GF_SECURITY_ADMIN_PASSWORD": (24, True, "Grafana admin (observability profile)"),
     "FENGARDE_INGEST_TOKEN": (40, False, "bearer token for HTTP ingest via https://ingest.internal"),
+    "FENGARDE_SENDER_AUTH_KEY": (48, False, "key ws1 signs per-sender ids with and ws2 checks (ADR-012 S2); ws1 and ws2 only"),
 }
 
 
