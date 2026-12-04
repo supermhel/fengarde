@@ -1,0 +1,49 @@
+# FENGARDE hardened profile (roadmap S3b d): OpenSearch configuration.
+#
+# Mounted read-only over /usr/share/opensearch/config/opensearch.yml by
+# infra/docker-compose.hardened.yml. It replaces what the image's demo installer
+# (install_demo_configuration.sh, disabled there with DISABLE_INSTALL_DEMO_CONFIG) would append:
+# that installer wires the demo certificates, whose private keys are public. The TLS material here
+# is FENGARDE's own, made by infra/opensearch/hardened-certs.sh into the opensearch-tls volume
+# (mounted at config/fengarde-tls). The keystore password comes from that volume too:
+# hardened-entrypoint.sh exports it as FENGARDE_OS_TLS_PASSWORD, and OpenSearch substitutes
+# ${...} in this file.
+
+cluster.name: docker-cluster
+network.host: 0.0.0.0
+
+# Transport layer (node to node): mutual TLS with the node certificate.
+plugins.security.ssl.transport.keystore_type: PKCS12
+plugins.security.ssl.transport.keystore_filepath: fengarde-tls/node.p12
+plugins.security.ssl.transport.keystore_password: ${FENGARDE_OS_TLS_PASSWORD}
+plugins.security.ssl.transport.truststore_type: PKCS12
+plugins.security.ssl.transport.truststore_filepath: fengarde-tls/truststore.p12
+plugins.security.ssl.transport.truststore_password: ${FENGARDE_OS_TLS_PASSWORD}
+plugins.security.ssl.transport.enforce_hostname_verification: false
+
+# HTTP layer (REST clients: WS-3, provision, Dashboards): TLS on, same certificate. Clients verify
+# it against ca.pem; a client certificate is optional and only the admin one below is special.
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.keystore_type: PKCS12
+plugins.security.ssl.http.keystore_filepath: fengarde-tls/node.p12
+plugins.security.ssl.http.keystore_password: ${FENGARDE_OS_TLS_PASSWORD}
+plugins.security.ssl.http.truststore_type: PKCS12
+plugins.security.ssl.http.truststore_filepath: fengarde-tls/truststore.p12
+plugins.security.ssl.http.truststore_password: ${FENGARDE_OS_TLS_PASSWORD}
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+
+# Identities. nodes_dn: the certificate a node must present on the transport layer. admin_dn: the
+# super-admin client certificate, used only by tools/rotate_hardened.py (it changes the passwords
+# of the reserved users admin and kibanaserver, which the REST API refuses to anyone else).
+plugins.security.nodes_dn: ["CN=opensearch,OU=FENGARDE"]
+plugins.security.authcz.admin_dn: ["CN=fengarde-admin,OU=FENGARDE"]
+
+# First boot loads config/opensearch-security/*.yml (internal users from hardened-entrypoint.sh)
+# into the security index; later boots keep the index.
+plugins.security.allow_default_init_securityindex: true
+plugins.security.audit.type: internal_opensearch
+plugins.security.enable_snapshot_restore_privilege: true
+plugins.security.check_snapshot_restore_write_privileges: true
+plugins.security.restapi.roles_enabled: ["all_access", "security_rest_api_access"]
+plugins.security.system_indices.enabled: true
+plugins.security.system_indices.indices: [".plugins-ml-config", ".plugins-ml-connector", ".plugins-ml-model-group", ".plugins-ml-model", ".plugins-ml-task", ".plugins-ml-conversation-meta", ".plugins-ml-conversation-interactions", ".plugins-ml-memory-meta", ".plugins-ml-memory-message", ".opendistro-alerting-config", ".opendistro-alerting-alert*", ".opendistro-anomaly-results*", ".opendistro-anomaly-detector*", ".opendistro-anomaly-checkpoints", ".opendistro-anomaly-detection-state", ".opendistro-reports-*", ".opensearch-notifications-*", ".opensearch-notebooks", ".opensearch-observability", ".ql-datasources", ".opendistro-asynchronous-search-response*", ".replication-metadata-store", ".opensearch-knn-models", ".geospatial-ip2geo-data*", ".plugins-flow-framework-config", ".plugins-flow-framework-templates", ".plugins-flow-framework-state"]

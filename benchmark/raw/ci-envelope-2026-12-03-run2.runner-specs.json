@@ -1,0 +1,27 @@
+{
+  "vcpu": 4,
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "ram_gib": 15.3,
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-1018-aws",
+  "loadavg_1_5_15": [
+    0.97,
+    0.29,
+    0.1
+  ],
+  "docker": {
+    "ncpu": 4,
+    "mem_gib": 15.3,
+    "server_version": "29.4.2"
+  },
+  "runner": {
+    "os": "Linux",
+    "arch": "X64",
+    "name": "GitHub Actions 1000030565",
+    "environment": "github-hosted",
+    "image_os": "ubuntu26",
+    "image_version": "20261122.9.1"
+  },
+  "git_sha": "d53877d27da17ce7b5cae65fe74b3bac55310b7c",
+  "run_id": "47028314574"
+}
