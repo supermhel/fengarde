@@ -1209,3 +1209,38 @@ claims:
     run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
     password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
   exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."
+
+# S6b (docs/proposals/2026-12-ocsf-conformance.md): the path from S6's declared FENGARDE profile to strict OCSF
+# 1.10.0. Guard rows; nothing measures them in the gate yet. Measured gap 2026-12-04: 0 of 1243 corpus events
+# pass strict validation (docs/proposals/2026-12-ocsf-conformance/gap-measurement.json).
+- id: ocsf-strict-structural
+  claim: "Every event the parsers emit passes strict validation against the pinned official OCSF 1.10.0 schema: no required attribute missing, no undefined attribute, no enum or classification violation, profile attributes only with their profile."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/proposals/2026-12-ocsf-conformance.md
+    - path: docs/proposals/2026-12-ocsf-conformance/measure_gaps.py
+    - path: docs/proposals/2026-12-ocsf-conformance/gap-measurement.json
+  note: "Design measurement, not a gate test: 0 of 1243 events from 21 parsers pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves)."
+  exit: "tools/test_ocsf_strict.py runs in the gate in zero-error mode over the S6 corpus against the vendored, sha256-pinned 1.10.0 schema, every negative control is caught, and the ocsf-server cross-check job reports zero errors and agrees with it."
+
+- id: ocsf-upstream-semantics
+  claim: "Every class and activity id FENGARDE emits carries its upstream OCSF 1.10.0 meaning; the FENGARDE profile lists no deviations."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/proposals/2026-12-ocsf-conformance.md
+  note: "S6 (#270) lists the deviations (1002, 3003 and 4002 whole; 3002/4, 4001/6, 4001/7, 6005/1-5; no status_id). S6b work package WP5 moves them, one class per PR."
+  exit: "S6's profile test (tools/test_ocsf_profile.py) recomputes an empty deviation set from the captions, and every class-move PR showed twin alert equivalence at seed 7."
+
+- id: ocsf-fengarde-extension
+  claim: "FENGARDE-specific event fields (siem.*) are defined by a declared OCSF extension that every event lists in metadata.extensions."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/proposals/2026-12-ocsf-conformance.md
+  note: "Owner decided D1 = OCSF extension (2026-12-04). Today siem is a top-level key no OCSF class defines (1243 of 1243 events)."
+  exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present."
