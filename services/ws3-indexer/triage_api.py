@@ -871,9 +871,11 @@ def mfa_reauth(self, session, body) -> bool:
     the ACTING session's own current `password` in the body. See original
     in-repo comment (FENGARDE E3, 2026-08-06).
 
-    A right password never clears the failure count here: only a valid code at
-    /auth/mfa/verify does, so enable/verify rounds with the right password
-    cannot reset the count between bad codes."""
+    Wrong passwords count here, per acting user (mfa:<actor>). Wrong TOTP codes
+    at enable/verify do not: they count per target in their own bucket
+    (mfa-code:<target>, see _mfa_code_locked). A right password clears neither;
+    a valid code at /auth/mfa/verify clears both, so enable/verify rounds with
+    the right password cannot reset a count between bad codes."""
     assert self.deps.rate_limiter is not None
     key = _mfa_key(session)
     if self.deps.rate_limiter.is_locked_out(key):

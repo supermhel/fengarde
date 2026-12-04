@@ -367,6 +367,68 @@ def test_enrolment_code_lockout() -> None:
         os.environ.pop(ENV, None)
 
 
+_LIMIT = 5  # LoginRateLimiter default (rbac.py): 5 failures per 5-minute window
+
+
+def test_replace_code_throttle() -> None:
+    """#258 security review (should-fix): replacing an ACTIVE TOTP with a code is throttled per target.
+    _LIMIT wrong current codes lock the replace path (429), the right code is refused too, and the
+    active TOTP stays as it was."""
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        _s, d, s1 = _login(port, "root", "pw-root-1")
+        csrf = d.get("csrf_token")
+        secret = _enrol(port, s1, csrf, "pw-root-1")
+        before = users.get_user("root")["totp_secret"]
+        wrong = [_req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "totp_code": "000000"},
+                      cookie=s1, csrf=csrf)[0] for _ in range(_LIMIT)]
+        check(wrong == [409] * _LIMIT, f"{_LIMIT} wrong replace codes: 409 each, got {wrong}")
+        locked = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "totp_code": "000000"},
+                      cookie=s1, csrf=csrf)[0]
+        check(locked == 429, f"after {_LIMIT} wrong replace codes the replace path is locked: 429, got {locked}")
+        right = _req(port, "POST", "/auth/mfa/enable",
+                     {"password": "pw-root-1", "totp_code": mfa.generate_code(secret, at=time.time() + 30)},
+                     cookie=s1, csrf=csrf)[0]
+        check(right == 429, f"locked out even with the right code: 429, got {right}")
+        check(users.is_totp_enabled("root") and users.get_user("root")["totp_secret"] == before,
+              "a locked replace leaves the active TOTP active and unchanged")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
+def test_code_bucket_keyed_by_target() -> None:
+    """#258 security review (N8): wrong codes an admin sends for another user's enrolment count in
+    that user's code bucket, not the admin's own."""
+    os.environ[ENV] = "true"
+    srv, port, users = _fresh()
+    try:
+        _s, d, s1 = _login(port, "root", "pw-root-1")
+        csrf = d.get("csrf_token")
+        root_secret = _enrol(port, s1, csrf, "pw-root-1")
+        status, enable, _ = _req(port, "POST", "/auth/mfa/enable", {"password": "pw-root-1", "username": "alice"},
+                                 cookie=s1, csrf=csrf)
+        check(status == 200, f"setup: root provisions alice's TOTP, got {status} {enable}")
+        alice_secret = dict(p.split("=", 1) for p in enable["otpauth_uri"].split("?", 1)[1].split("&"))["secret"]
+        codes = [_req(port, "POST", "/auth/mfa/verify",
+                      {"password": "pw-root-1", "username": "alice", "totp_code": "000000"},
+                      cookie=s1, csrf=csrf)[0] for _ in range(_LIMIT + 1)]
+        check(codes == [401] * _LIMIT + [429], f"root's wrong codes for alice: 401 x {_LIMIT}, then 429, got {codes}")
+        _s, da, sa = _login(port, "alice", "pw-alice-1")
+        own = _req(port, "POST", "/auth/mfa/verify", {"password": "pw-alice-1", "totp_code": mfa.generate_code(alice_secret)},
+                   cookie=sa, csrf=da.get("csrf_token"))[0]
+        check(own == 429 and not users.is_totp_enabled("alice"),
+              f"alice's own verify is locked by the codes sent for her (bucket keyed by target): 429, got {own}")
+        mine = _req(port, "POST", "/auth/mfa/enable",
+                    {"password": "pw-root-1", "totp_code": mfa.generate_code(root_secret, at=time.time() + 30)},
+                    cookie=s1, csrf=csrf)[0]
+        check(mine == 200, f"root's own code bucket is untouched: replacing its own TOTP with a current code works, got {mine}")
+    finally:
+        srv.shutdown()
+        os.environ.pop(ENV, None)
+
+
 class _FakeRedis:
     """Just the calls RedisSessionStore makes (no fakeredis dependency)."""
 
@@ -458,7 +520,8 @@ def main() -> None:
     for fn in (test_off_by_default, test_enforced_admin_enrolment_only, test_enforced_leaves_others_alone,
                test_fail_closed_on_store_error, test_enable_fails_closed_on_store_error,
                test_password_session_not_upgraded, test_reprovision_while_active,
-               test_enrolment_code_lockout, test_redis_store_flag):
+               test_enrolment_code_lockout, test_replace_code_throttle, test_code_bucket_keyed_by_target,
+               test_redis_store_flag):
         fn()
     if FAILS:
         print(f"[FAIL] admin MFA enforcement: {len(FAILS)} problem(s)")
@@ -468,8 +531,8 @@ def main() -> None:
     print("[OK] S3b admin MFA: off by default; when on, an admin without TOTP gets an enrolment-only session "
           "(403 mfa_setup_required elsewhere, auth_request gates included), the session that verified works, "
           "the second factor is per session (a password-only session is never upgraded; verify ends the "
-          "others), re-provisioning an active TOTP needs a code or an explicit reset, wrong enrolment codes "
-          "lock out, others and the machine key unaffected, store errors fail closed")
+          "others), re-provisioning an active TOTP needs a code or an explicit reset, wrong enrolment and "
+          "replace codes lock out per target, others and the machine key unaffected, store errors fail closed")
 
 
 if __name__ == "__main__":
