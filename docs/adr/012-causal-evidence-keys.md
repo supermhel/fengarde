@@ -635,19 +635,25 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
 name any sender and get `observed` keys. Decision: ws1 signs, WS-2 verifies (option B of the owner's task).
 - *Mechanism.* ws1 writes `meta.sender_auth_sig`: HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY` over the canonical
   JSON of a version tag, the method, the id, and the event it is stamped on (`ingest_id`, `tenant_id`, `received_at`,
-  `source_type`, the raw record). WS-2 copies `sender_auth` only when the signature matches in constant time; a
-  missing, wrong, truncated or moved signature drops it and counts it (`sender_auth_rejected` on WS-2's `/metrics`).
-  Code: `services/shared/sender_auth.py`.
+  `source_type`, the raw record; ASCII-escaped JSON, so any record ws1 accepts can be signed). WS-2 checks it on the
+  payload as received, before a shipper adapter rewrites `source_type` and the record, and copies `sender_auth` only
+  when the signature is 64 lowercase hex characters and matches in constant time; a missing, malformed, wrong,
+  truncated or moved signature drops it and counts it (`sender_auth_rejected` on WS-2's `/metrics`). A record ws1
+  cannot sign is skipped like a malformed one; the rest of the batch is accepted. Code:
+  `services/shared/sender_auth.py`.
 - *Key.* At least 32 characters, the same value in ws1 and WS-2, nowhere else (the base compose file passes it to
   those two services only). ws1 refuses per-sender tokens without a usable key (exit status 2 when the token file is
   set); WS-2 without the key copies no sender id. Both fail closed: a missing or mismatched key can only cost
   `observed`, never grant it. `tools/check_open_surfaces.py` reports which refusal a configuration triggers
-  (row `sender-auth-integrity`; per-sender tokens without the key are OPEN, so `make up-hardened` stops first). The
-  hardened profile generates the key (`tools/hardened_env.py`) and requires it for ws1 and WS-2. Rotation: change
-  the value in both services and restart both (`make rotate-hardened` does this by default); events signed under
-  the old key and still queued then read `asserted`.
-- *What it does not stop.* A byte-identical copy of a signed event keeps its signature; it carries the same
-  `ingest_id`, which every consumer already treats as one event. A process that holds the key (ws1, WS-2, or anyone
+  (row `sender-auth-integrity`; per-sender tokens without the key in ws1, or without the same key in WS-2, are
+  OPEN, so `make up-hardened` stops first). The hardened profile generates the key (`tools/hardened_env.py`) and
+  requires it for ws1 and WS-2. Rotation: change the value in both services and restart both
+  (`make rotate-hardened ROTATE_ARGS="--only FENGARDE_SENDER_AUTH_KEY"`; never part of the default set). There is no
+  old-and-new key window: events signed under the old key and still queued then read `asserted`.
+- *What it does not stop.* The signature covers the fields named above and nothing else in `meta`. A copy of a
+  signed event keeps its signature: it carries the same `ingest_id`, which every consumer already treats as one
+  event, but its unsigned meta fields (`shipper_ip`, `shipper_proxy_ip`, `source`, `shipper`, `format`, `trace_id`)
+  can differ from the original. A process that holds the key (ws1, WS-2, or anyone
   who reads their environment) can sign. Bus writers can still inject `asserted` events (Redis AUTH, SECURITY.md
   section 2, is the control for that).
 - *Why not Redis ACLs only (option A).* Per-producer Redis users would stop a second producer on the live stack, but

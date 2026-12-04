@@ -86,7 +86,9 @@ plc-gw-07  a81e...64 hex chars...
   (`meta.sender_auth_sig`, HMAC-SHA256 over the sender and the record) and ws2 copies the sender id only with
   a valid signature, so a process that writes the bus directly cannot name a sender. Without the key ws1
   exits with status 2; ws2 without it (or with another value) keeps every key `asserted`. Rotate it in both
-  services together. ADR-012, "Integrity on the bus".
+  services together; events signed with the old key and still queued then read `asserted`. The signature covers
+  the sender, ingest_id, tenant_id, received_at, source_type and the record, not the other meta fields.
+  ADR-012, "Integrity on the bus".
 - **Rotation:** up to 4 lines per sender id. Add the new token, switch the shipper, delete the old line,
   restart ws1. The sender's keys stay the same throughout. **Revocation:** delete the line and restart.
 - **Refused:** a missing file, a short, non-ASCII, duplicated or shared-equal token, a malformed line

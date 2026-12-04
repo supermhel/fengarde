@@ -1009,9 +1009,12 @@ claims:
     under FENGARDE_SENDER_AUTH_KEY) and WS-2 copies it only with a valid
     signature, so a producer that writes raw.events directly gets asserted
     keys (unsigned, wrong key, or a genuine signature moved onto another
-    record); WS-2 without the key keeps every key asserted. Proven in the
-    cited tests with a WS-2 mutant that skips the check; 19 mutants in all.
-    Not measured on a live stack.
+    record); WS-2 without the key keeps every key asserted. WS-2 checks the
+    payload as received, so a genuine record in a shipper shape (Docker
+    json-file, Fluent Bit, Winlogbeat) keeps its sender id. The signature
+    covers the sender, ingest_id, tenant_id, received_at, source_type and the
+    record, not the other meta fields. Proven in the cited tests, including a
+    WS-2 mutant that skips the check. Not measured on a live stack.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert

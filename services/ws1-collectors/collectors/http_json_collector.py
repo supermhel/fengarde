@@ -588,8 +588,14 @@ class HttpJsonCollector:
                 # Signed after stamp_meta: the signature covers the tenant_id and received_at the event carries.
                 meta = event["meta"]
                 meta["sender_auth"] = {"method": SENDER_AUTH_TOKEN, "id": sender_id}
-                meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
-                    self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
+                try:
+                    meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
+                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
+                except (TypeError, ValueError) as exc:
+                    # A record that cannot be signed is skipped like a malformed one, never aborts the batch.
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} cannot be signed: {type(exc).__name__}")
+                    continue
             if (self._spool is not None
                     and time.monotonic() < self._bus_down_until):
                 # Bus known down: spool at once, no per-event client timeout.

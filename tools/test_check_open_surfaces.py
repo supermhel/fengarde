@@ -748,15 +748,15 @@ def test_sender_auth_integrity() -> None:
          {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
         ("tokens, ws1 key emptied by an operator override", {**tokens, "FENGARDE_SENDER_AUTH_KEY": ""},
          {"FENGARDE_SENDER_AUTH_KEY": key}, "WILL EXIT"),
-        ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "ws2 copies no sender id"),
+        ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "WILL COPY NO sender id"),
         ("tokens, ws2 with another key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key},
-         {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "ws2 copies no sender id"),
+         {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "WILL COPY NO sender id"),
         ("tokens, both keyed", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {"FENGARDE_SENDER_AUTH_KEY": key},
          "ws1 signs each sender id and ws2 checks it"),
     )
     for label, e1, e2, want in cases:
         r = row(e1, e2)
-        status = "OPEN" if want == "WILL EXIT" else "CLOSED"
+        status = "OPEN" if want.startswith("WILL ") else "CLOSED"
         check(r.status == status and want in r.detail,
               f"sender-auth-integrity ({label}): want {status} '{want}', got {r}")
         check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail,

@@ -20,7 +20,8 @@
      (shared-token labels still share, control)
  10. S2 integrity: every per-sender meta carries meta.sender_auth_sig, valid under FENGARDE_SENDER_AUTH_KEY for that
      exact record (the shared token writes none); per-sender tokens without a usable key are refused at construction
-     (no key text in the error), and the REAL daemon exits with status 2 instead of starting unsigned
+     (no key text in the error), and the REAL daemon exits with status 2 instead of starting unsigned; a batch with
+     a lone-surrogate record, or a record that cannot be signed, still answers 200 with the other records accepted
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_json_sender_tokens.py
 """
@@ -415,6 +416,40 @@ def main() -> int:
         replayed = json.loads(json.dumps(uni, ensure_ascii=True))
         check(sender_auth.verified_sender_auth(KEY.encode(), replayed) == ("token", "host-a"),
               "integrity: a non-ASCII record still verifies after the spool's ensure_ascii JSON round trip")
+    # review #283 finding 3: a record holding a lone surrogate (valid JSON in escaped form) is signed like any other,
+    # and a record that cannot be signed is skipped on its own: the batch still answers 200 with the rest accepted
+    body = "\n".join([json.dumps({"EventID": 1, "Computer": "WIN-A"}), '{"EventID": 2, "Computer": "B\\ud800"}',
+                      json.dumps({"EventID": 3, "Computer": "WIN-C"})]).encode()
+    real_sign = mod._sender_auth.sign
+
+    def failing_sign(key, method, sid, meta, st, raw):
+        if raw.get("EventID") == 3:
+            raise ValueError("cannot encode")
+        return real_sign(key, method, sid, meta, st, raw)
+
+    for label, patch, want in (("surrogate record", None, (3, 0)), ("signing failure", failing_sign, (2, 1))):
+        bus = Bus()
+        c = HttpJsonCollector(bus, ingest_token=None, sender_tokens={"host-a": TOK_A}, host="127.0.0.1", port=0)
+        if patch is not None:
+            mod._sender_auth.sign = patch
+        c.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", c.port, timeout=10)
+            try:
+                conn.request("POST", URL, body=body, headers={"Authorization": f"Bearer {TOK_A}"})
+                r = conn.getresponse()
+                status, answer = r.status, json.loads(r.read() or b"{}")
+            finally:
+                conn.close()
+            got = [m.payload for m in bus.drain("raw.events")]
+        finally:
+            c.stop()
+            mod._sender_auth.sign = real_sign
+        check(status == 200 and (answer.get("accepted"), answer.get("skipped")) == want,
+              f"integrity: {label}: the batch answers 200 with accepted/skipped {want}, got {status} {answer}")
+        check(len(got) == want[0] and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a")
+                                          for x in got),
+              f"integrity: {label}: every accepted record is on the bus with a valid signature, got {len(got)}")
     os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
     try:
         msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},

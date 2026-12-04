@@ -127,6 +127,8 @@ def main():
         "signature truncated": {**ok, "sender_auth_sig": ok["sender_auth_sig"][:32]},
         "signature not a string": {**ok, "sender_auth_sig": 7},
         "signature upper-cased": {**ok, "sender_auth_sig": ok["sender_auth_sig"].upper()},
+        "signature of 64 non-ASCII characters": {**ok, "sender_auth_sig": "\u00e9" * 64},
+        "signature of 64 non-hex characters": {**ok, "sender_auth_sig": "z" * 64},
     }
     for label, meta in forged.items():
         ev = run(meta)
@@ -147,6 +149,33 @@ def main():
                   f"integrity: ws2 key {label}: nothing is copied (fail closed), got {ev['siem'].get('sender')}")
         finally:
             os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
+
+    # review #283 finding 1: ws1 signs the record as received; an adapter (Docker json-file, Fluent Bit journald /
+    # winevtlog, Winlogbeat) rewrites source_type and raw before parsing, and the sender id must survive that
+    from adapters import adapt_record, docker_json, fluentbit_journald, fluentbit_winevtlog, winlogbeat  # noqa: PLC0415
+    shapes = (("docker_json", "generic_syslog", docker_json.FIXTURE),
+              ("fluentbit_journald", "generic_syslog", fluentbit_journald.FIXTURE),
+              ("fluentbit_winevtlog", "windows_eventlog", fluentbit_winevtlog.FIXTURE),
+              ("winlogbeat", "windows_eventlog", winlogbeat.FIXTURE))
+    for i, (name, st, rec) in enumerate(shapes):
+        meta = {"received_at": 1673963483, "ingest_id": f"ad{i}", "tenant_id": "default", "shipper_ip": "10.0.0.1",
+                "sender_auth": {"method": "token", "id": "host-a"}}
+        payload = {"source_type": st, "raw": dict(rec), "meta": signed(meta, source_type=st, raw=rec)}
+        adapted = adapt_record(payload)
+        check(adapted is not payload and (adapted["source_type"], adapted["raw"]) != (st, rec),
+              f"adapter shape {name}: the adapter rewrites the record (else this case proves nothing)")
+        before = ws2.SENDER_AUTH_STATS["sender_auth_rejected"]
+        ev, errors = ws2.normalize_one(payload)
+        check(ev is not None and not errors, f"adapter shape {name}: event produced and valid: {errors[:1]}")
+        check((ev or {}).get("siem", {}).get("sender", {}).get("auth") == {"method": "token", "id": "host-a"},
+              f"adapter shape {name}: a genuine signed record keeps its sender id, got {(ev or {}).get('siem')}")
+        check(ws2.SENDER_AUTH_STATS["sender_auth_rejected"] == before,
+              f"adapter shape {name}: a genuine record is not counted as rejected")
+        other = shapes[(i + 1) % len(shapes)]
+        moved = {"source_type": st, "raw": dict(rec), "meta": signed(meta, source_type=other[1], raw=other[2])}
+        ev, _ = ws2.normalize_one(moved)
+        check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
+              f"adapter shape {name}: a signature for another record is still dropped")
 
     # review L1 (PR #245): a sender block a PARSER put on the event never survives; meta is the only source
     planted = {"ip": "6.6.6.6", "auth": {"method": "token", "id": "planted-by-parser"}}
