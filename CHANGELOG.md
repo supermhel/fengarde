@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2026-12-03, owner-only hardened.env from creation, roadmap S3b item f)
+
+- `tools/hardened_env.py`: `infra/hardened.env` is now owner-only from the moment it exists and the secrets are written through the handle that was checked. POSIX: `O_CREAT|O_EXCL` with mode 600, owner and mode checked on the descriptor before writing. Windows (mode bits are ignored there): `CreateFileW(CREATE_NEW)` with a protected DACL granting only the current user's SID, share mode 0, and the owner and DACL read back from the handle before writing (compared with the SID as Windows writes it, which is an alias such as `LA` for the built-in Administrator on GitHub's Windows runners; the owner must be that user, an Administrators-group owner is refused); no subprocess, so no console code page to decode. Afterwards the path must still name the written file (same device and inode), so a file swapped in by someone with write access to the folder is reported and left alone, and our copy is wiped. An existing file is refused, and any failure deletes the file and exits 1 instead of a traceback.
+- `tools/test_hardened_env.py` (gate tier fast): the access-list rules, the check before the first write (mutant M7), a swapped file, a refused access list, an API decode error and a write error, against a fake Win32 API; on Windows also the real API (folder name with non-ASCII characters, no second handle and no rename while writing); a refused file is removed only while the path still names it. 14 mutations caught. New CI job `env-file-acl-windows` runs it on `windows-latest`.
+- `docs/hardened-profile.md` Known limits: the line describes the creation-time restriction and what it does not cover.
+
 ### Changed (2026-12-03, roadmap S2 follow-ups L3/L4: per-sender flow scope, ingest ids and rate buckets)
 
 - ws4: a flow record with no host (every Zeek record) from a token-authenticated sender is scoped by
