@@ -15,6 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
 - Fresh-clone fixes from `docs/fresh-clone-2026-12-02.md`: the live-stack steps (`/mittelstand`, `/reproduce`) drop the separate `make preflight` (`make demo` runs it), say that `make demo` stays in the foreground (second terminal, or `make up` detached), state the measured 534 s from clone to first alert instead of a promise, and link the README's Windows-without-`make` recipes; that list gains the `make demo` recipe. Syslog text matches claim row `notdone-syslog` (plaintext TCP 5515 ships, TLS planned). `tools/console_e2e/README.md` lists the RBAC and test-account setup `check.mjs` needs. The page checks' default static-server port moved from 8099 to 8737, because `services/shared/test_runner.py` binds health ports counting up from 8099. `docs/console` rebuilt (includes #242's Sources text).
 
+### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
+
+- Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in
+  `tools/hardened_env.py`, 48 characters, required with `:?`) instead of the plugin's published default key. The new
+  `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
+  refuses to start without it.
+- `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
+  hardened profile on data volumes it did not create (`make up` shares the compose project). Every service that mounts
+  a named volume waits for it. Fresh volumes get the marker `hardened` in `hardened-profile-state`; the base file's new
+  one-shot `demo-profile-mark` writes `demo` there on every demo start, so hardened -> demo -> hardened is refused.
+  The state volume is declared in the base file, so `make down` deletes it with the data.
+  `FENGARDE_ADOPT_VOLUMES=hardened` (one start, command line only) adopts volumes from a hardened run made before the
+  guard; it never adopts demo-marked volumes. Live, the refusal was run on pre-guard hardened volumes and on volumes
+  a demo start marked; demo data files were refused on temp directories.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
+  new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
+  service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
+  Tests: 18 new mutations (27 in total; an optional `required: false` wait on the guard or the mark counts as none), and the guard script runs on temp directories, including the demo-mark
+  sequence and an empty or unknown marker (refused, even with adoption).
+- Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
+  2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
+
 ### Fixed (2026-12-03, twin Windows logon ids, B4 follow-up)
 
 - The twin's Windows 4624 / 4672 records now carry `TargetLogonId` / `SubjectLogonId` (`eval/twin/scenario_kit.logon_id`), as real Windows records do; before, 18 alerts counted as `source_emits_no_key` because of twin data, not the source (#234 review K1). Contract test: `eval/twin/test_keyed_coverage.py` (f), with a mutant that strips the ids.
