@@ -292,9 +292,16 @@ claims:
     that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
     or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
-    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1). The sample's
-    provenance lists 20 unresolved event ids for the port-scan alert (its ASA events are not in
-    the package); the verifier checks the chain, not completeness.
+    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1, design in ADR-013).
+    Completeness (roadmap S11, 2026-12-02): the sample used to list 20 unresolved event ids for the
+    port-scan alert. Root cause: WS-4 cited the distinct-count rule's counted values (dst ports) as
+    event_ids; it now cites one real event per distinct value (up to 50; the rest counted as omitted),
+    and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
+    the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
+    INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
+    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
+    means every cited event is present, not that every contributing event is cited
+    (tools/test_verify_evidence.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
