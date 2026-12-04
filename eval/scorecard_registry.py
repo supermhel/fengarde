@@ -1129,7 +1129,7 @@ METRICS: tuple[MetricSpec, ...] = (
         control_key="causal_gate",
         blind_spot=(
             "ADR-012 needs >= 15 gradable links per basis for a per-basis claim; a basis below it is "
-            "insufficient on its own. logon_session and agent_session have no storyline here."),
+            "insufficient on its own. logon_session has no storyline here; agent_session links (ai_to_ot 1, supply_chain_ci 2; declared by the agent) are excluded from grading in code (causal_links.DECLARED_BASES), never causal."),
     ),
     MetricSpec(
         key="causal_links_precision",
@@ -1153,8 +1153,10 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "coverage"),
         control_key="key_drop",
         blind_spot=(
-            "Keyed attack alerts over ALL attack alerts of ALL storylines, no_keys storylines (syslog, ASA, DNS, "
-            "CloudTrail, OPC UA, ...) included at 0: the honesty number a high link score cannot hide."),
+            "Keyed attack alerts over ALL attack alerts of ALL storylines; the storylines with no authored truth "
+            "links (status no_keys) count with the keys they carry: 0 for syslog, ASA, DNS, CloudTrail, OPC UA, ...; "
+            "ai_to_ot and supply_chain_ci are no_keys too, yet their 17 MCP alerts carry a declared agent key. An "
+            "agent key never makes a link causal. The honesty number a high link score cannot hide."),
     ),
     MetricSpec(
         key="causal_linkable_coverage_all_storylines",
@@ -1167,8 +1169,12 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "The coverage the causal-link claims rest on: an alert counts only if it carries a proc, flow or agent "
             "key. The 'any key' row above also counts logon keys (Windows 4624 / 4672 / 4648), which are keyed but "
-            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Same "
-            "denominator: every attack alert of every storyline, no_keys storylines included at 0."),
+            "never linkable (ws8 has no logon basis), so that row can rise while this one stays put. Linkable is "
+            "not causal-eligible: since S12, 17 of these alerts (the MCP alerts of ai_to_ot and supply_chain_ci, "
+            "both no_keys storylines) carry only an agent key the agent declares; they count here, but "
+            "causal_links.DECLARED_BASES keeps agent_session links out of grading, so they are never causal. Same "
+            "denominator: every attack alert of every storyline, no_keys storylines included with the keys they "
+            "carry."),
     ),
     MetricSpec(
         key="causal_coverage_by_source",
@@ -1214,8 +1220,8 @@ METRICS: tuple[MetricSpec, ...] = (
             "no_producer_key_on_record: the source keys other records, not this one (Windows 4104, 1102, 7045, "
             "4728 / 4732 / 4726, 5136 are record types the parser maps no key for; twin Sysmon EID 3 records built "
             "without ProcessGuid). pid_only: a PID without a producer GUID, not causal-grade per ADR-012. scope_missing: a key "
-            "value without its scope (the mcp_agent parser stamps no key scope: the ADR-012 agent_session scope is "
-            "not implemented). Record type = source:EventID from the raw record. The twin has no Security 4688 or "
+            "value without its scope (an MCP record with no agent id: the mcp_agent parser stamps the ADR-012 "
+            "agent_session scope, the agent runtime, only from an agent id). Record type = source:EventID from the raw record. The twin has no Security 4688 or "
             "4662 trigger."),
     ),
     MetricSpec(

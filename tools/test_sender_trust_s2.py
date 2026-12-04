@@ -20,6 +20,10 @@ cannot come from the retired flag being off.
                       (that is exactly why it must not be called observed).
   (c) AUTHENTICATED   the same two hosts through the same gateway, each with its OWN per-sender token: ``observed``
                       keys, and the forger (host-b's token, host-a's Computer and GUIDs) shares no key with host-a.
+  (e) AGENT SESSION   (S12 review SF4) MCP records of ONE agent runtime and ONE session through the same gateway:
+                      the victim's per-sender token reproduces its agent key, a forger with the shared token (no
+                      sender identity) or with its OWN token gets a different agent key, so no agent_session link
+                      can form; every agent key stays ``declared``, token or not.
   (d) MUTATION        each claim above is re-run against ws4 mutants: the pre-S2 rule (WS1_DIRECT + peer ip), a rule
                       that accepts any ``siem.sender`` as an identity, a rule that accepts any auth method, and a rule
                       that labels authenticated keys observed but hashes without the sender. Every mutant must make
@@ -83,12 +87,19 @@ def sysmon(computer: str, **extra) -> dict:
     return rec
 
 
-def post(port: int, token: str, record: dict) -> int:
+def mcp_call() -> dict:
+    """One MCP tool call of the runtime ``claude-code`` in session ``sess-1`` (both chosen by whoever sends it)."""
+    return {"ts": 1750000000000, "session_id": "sess-1", "agent": "claude-code", "server": "ot-bridge",
+            "tool": "read_file", "arguments": {"path": "/opt/ot/keys/id_rsa"}, "outcome": "success",
+            "client_ip": "10.0.0.5"}
+
+
+def post(port: int, token: str, record: dict, source_type: str = "sysmon") -> int:
     """POST one Sysmon record through the gateway: the listener trusts 127.0.0.1 as a proxy, so the client
     address ws1 stamps into meta.shipper_ip is the X-Forwarded-For hop, the Docker Desktop gateway."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
-        conn.request("POST", "/v1/ingest?source_type=sysmon", body=json.dumps(record).encode(),
+        conn.request("POST", f"/v1/ingest?source_type={source_type}", body=json.dumps(record).encode(),
                      headers={"Authorization": f"Bearer {token}", "X-Forwarded-For": GATEWAY})
         r = conn.getresponse()
         r.read()
@@ -134,9 +145,14 @@ def collect_inputs() -> dict:
                  ("shared_forger", SHARED, sysmon("wks-a")),          # host-b, shared token, claims host-a
                  ("auth_a", TOKENS["host-a"], sysmon("wks-a")),
                  ("auth_a_again", TOKENS["host-a"], sysmon("wks-a")),
-                 ("auth_forger", TOKENS["host-b"], sysmon("wks-a"))]  # host-b's own token, claims host-a
+                 ("auth_forger", TOKENS["host-b"], sysmon("wks-a")),  # host-b's own token, claims host-a
+                 # (e) agent_session: one runtime + one session, three ws1 credentials
+                 ("agent_a", TOKENS["host-a"], mcp_call()),
+                 ("agent_a_again", TOKENS["host-a"], mcp_call()),
+                 ("agent_shared_forger", SHARED, mcp_call()),
+                 ("agent_auth_forger", TOKENS["host-b"], mcp_call())]
         for name, tok, rec in sends:
-            st = post(c.port, tok, rec)
+            st = post(c.port, tok, rec, "mcp_agent" if name.startswith("agent_") else "sysmon")
             assert st == 200, f"{name}: ingest must accept, got {st}"
         st = post(c.port, TOKENS["host-a"][:-1] + "X", sysmon("wks-a"))
         assert st == 401, f"a near-miss per-sender token must be refused, got {st}"
@@ -179,6 +195,18 @@ def claims(inp: dict) -> dict:
          hashes(inp["auth_a"]) == hashes(inp["auth_a_again"]) and bool(hashes(inp["auth_a"])))
     need("(c) a forger with its OWN token and host-a's Computer/GUIDs shares NO key with host-a",
          bool(hashes(inp["auth_forger"])) and hashes(inp["auth_forger"]).isdisjoint(hashes(inp["auth_a"])))
+    def agent_h(ev):
+        return {k["h"] for k in keys(ev) if k["ns"] == "agent"}
+
+    need("(e) agent_session: the token-bound agent key exists and is declared, never observed",
+         bool(agent_h(inp["agent_a"])) and {k["scope_trust"] for k in keys(inp["agent_a"]) if k["ns"] == "agent"}
+         == {"declared"})
+    need("(e) agent_session: the same per-sender token reproduces the agent key (positive control)",
+         agent_h(inp["agent_a"]) == agent_h(inp["agent_a_again"]) and bool(agent_h(inp["agent_a"])))
+    need("(e) agent_session: a shared-token forger with the same runtime + session gets a DIFFERENT agent key",
+         bool(agent_h(inp["agent_shared_forger"])) and agent_h(inp["agent_shared_forger"]).isdisjoint(agent_h(inp["agent_a"])))
+    need("(e) agent_session: a forger with its OWN token and the same runtime + session gets a DIFFERENT agent key",
+         bool(agent_h(inp["agent_auth_forger"])) and agent_h(inp["agent_auth_forger"]).isdisjoint(agent_h(inp["agent_a"])))
     mtls = json.loads(json.dumps(inp["auth_a"]))
     mtls["siem"]["sender"]["auth"]["method"] = "mtls"
     need("(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted",
@@ -252,6 +280,22 @@ def main() -> int:
         _check(f"(d) MUTATION {label}: the claim set goes red, incl. '{must_fail[:60]}...'",
                must_fail in got, str(got))
     _check("(d) the real ws4 sender_binding is restored", ca.sender_binding is orig)
+
+    # (d) MUTATION S1 (review of #266): the agent key hashed without S2's sender binding
+    orig_kh = ca.key_hash
+
+    def agent_unbound(tenant, ns, sender, scope, value):
+        return orig_kh(tenant, ns, "" if ns == "agent" else sender, scope, value)
+
+    ca.key_hash = agent_unbound
+    try:
+        got = [n for n, ok in claims(inp).items() if not ok]
+    finally:
+        ca.key_hash = orig_kh
+    must = "(e) agent_session: a forger with its OWN token and the same runtime + session gets a DIFFERENT agent key"
+    _check("(d) MUTATION agent key ignores the sender binding: the claim set goes red, incl. the agent forger claim",
+           must in got, str(got))
+    _check("(d) the real ws4 key_hash is restored", ca.key_hash is orig_kh)
 
     print()
     if FAILS:

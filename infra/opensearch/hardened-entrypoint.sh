@@ -13,9 +13,13 @@
 # Passwords are hashed with the plugin's own hash.sh, reading each one from an environment
 # variable (-env) so it never appears on a command line. The security plugin copies these files
 # into its index ONCE, on the first boot of an empty data volume; after that, change passwords
-# through the security REST API or securityadmin.sh (docs/hardened-profile.md). Then the stock
-# entrypoint runs, which installs the demo TLS material for the transport layer and starts
-# OpenSearch.
+# with `make rotate-hardened` (tools/rotate_hardened.py, docs/hardened-profile.md).
+#
+# TLS (S3b d): the certificates are FENGARDE's own, made by hardened-certs.sh into
+# config/fengarde-tls before this container starts, and opensearch.hardened.yml wires them for
+# HTTP and transport. The demo installer is off (DISABLE_INSTALL_DEMO_CONFIG). This script exports
+# the keystore password from that volume as FENGARDE_OS_TLS_PASSWORD for the yml, then the stock
+# entrypoint starts OpenSearch.
 set -euo pipefail
 
 HOME_DIR=/usr/share/opensearch
@@ -29,6 +33,16 @@ for var in OPENSEARCH_INITIAL_ADMIN_PASSWORD FENGARDE_OS_DASHBOARDS_PASSWORD FEN
     exit 1
   fi
 done
+
+TLS="$HOME_DIR/config/fengarde-tls"
+for f in node.p12 truststore.p12 tls.pass; do
+  if [ ! -s "$TLS/$f" ]; then
+    echo "FENGARDE hardened: $TLS/$f is missing (the opensearch-certs service makes it); refusing to start OpenSearch" >&2
+    exit 1
+  fi
+done
+FENGARDE_OS_TLS_PASSWORD="$(cat "$TLS/tls.pass")"
+export FENGARDE_OS_TLS_PASSWORD
 
 hash_of() {
   # hash.sh prints the bcrypt hash on its last line (warnings may come first).
