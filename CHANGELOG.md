@@ -7,13 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed (2026-12-03, OCSF 1.10.0 with a named FENGARDE profile, roadmap S6 option A)
+### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
 
-- Every parser emits `metadata.version` `1.10.0` (was `1.1.0`), from one constant `shared.ocsf.OCSF_VERSION` used by `Parser.base_event()`.
-- The deviations from upstream OCSF 1.10.0 are declared as the FENGARDE profile: `contracts/ocsf-profile.json` and the "FENGARDE profile deviations" section of `contracts/ocsf-classes.md` (classes 1002, 3003, 4002 whole; 3002/4, 4001/6, 4001/7, 6005/1-5; no `status_id`). README and the claims register now say "OCSF 1.10.0 with the FENGARDE profile deviations listed in `contracts/ocsf-classes.md`".
-- `tools/test_ocsf_profile.py` (gate tier fast): every parser's output carries the version and only declared (class_uid, activity_id) pairs; the deviation list is recomputed from upstream vs FENGARDE captions, so none can be declared away by hand; conformance wording is banned; negative controls for each.
-- Regenerated with their builders: `eval/llm_triage/labelled_cases.json` (version string only) and the generated ws7 demo scenarios `fixtures-keyed.json` / `fixtures-ai-ot.json` (version string, plus the evidence-chain hashes and report timestamps that follow from it). The four `fixtures/*.json` contract samples say `1.10.0`. The recorded lab scenario `fixtures.json` is a recording of a live stack (`tools/console_e2e/record_fixtures.mjs`) and still says `1.1.0` until the next lab recording. The A1 triage result files are re-run on the new set separately.
-- No rule, parser mapping or consumer changed. Not upstream-conformant; the path to conformance (1002 -> 1007 with upstream activity ids, `status_id`, rules + WS-8/WS-9 + fixtures) is a follow-up.
+- Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in
+  `tools/hardened_env.py`, 48 characters, required with `:?`) instead of the plugin's published default key. The new
+  `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
+  refuses to start without it.
+- `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
+  hardened profile on data volumes it did not create (`make up` shares the compose project). Every service that mounts
+  a named volume waits for it. Fresh volumes get the marker `hardened` in `hardened-profile-state`; the base file's new
+  one-shot `demo-profile-mark` writes `demo` there on every demo start, so hardened -> demo -> hardened is refused.
+  The state volume is declared in the base file, so `make down` deletes it with the data.
+  `FENGARDE_ADOPT_VOLUMES=hardened` (one start, command line only) adopts volumes from a hardened run made before the
+  guard; it never adopts demo-marked volumes. Live, the refusal was run on pre-guard hardened volumes and on volumes
+  a demo start marked; demo data files were refused on temp directories.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
+  new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
+  service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
+  Tests: 18 new mutations (27 in total; an optional `required: false` wait on the guard or the mark counts as none), and the guard script runs on temp directories, including the demo-mark
+  sequence and an empty or unknown marker (refused, even with adoption).
+- Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
+  2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
 
 ### Fixed (2026-12-03, twin Windows logon ids, B4 follow-up)
 
