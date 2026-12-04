@@ -27,16 +27,91 @@
 #             Redis/OpenSearch) | manual (recorded run, not in CI) | none
 #   evidence  files (must exist; --check verifies) and the command to re-run
 #   exit      what moves this row to another status
+#   area      one slug from `areas:` below: the SSOT.md section 1 row this claim belongs to
+#             (SSOT split M1). CLAIMS.md tallies the rows per area; --check fails on a
+#             missing or unknown area.
 #
 # Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
 # derives them from contracts/rules/*.yml and the parser registry and compares
 # README.md and the project site against them. A known mismatch can be pinned
 # with a `count_exception` (file: site) on a non-PASS row; none is pinned today.
 
+# SSOT.md section 1 areas (SSOT split, issue #246, owner-approved 2026-12-04).
+# One SSOT.md section 1 row per area; every claim names one with `area:`. tools/ssot.py and
+# tools/claims.py read this list. Renaming a slug means renaming it in every row and log entry.
+areas:
+- slug: pipeline-core
+  title: "Pipeline core"
+  scope: "WS-1 to WS-4, the bus, at-least-once delivery, storage, REST API, webhooks"
+- slug: parsers
+  title: "Parsers and normalization"
+  scope: "WS-2 parsers, OCSF, syslog and HTTP intake formats, parser plugins"
+- slug: detection
+  title: "Detection rules and scoring"
+  scope: "WS-4 rules, rule grammar, scoring, ATT&CK coverage and anti-dormancy"
+- slug: correlation
+  title: "Correlation and incidents"
+  scope: "WS-8 incident promotion, the incident graph and its edge kinds"
+- slug: causal-keys
+  title: "Causal evidence keys"
+  scope: "ADR-012: key-linked causal links, sender identity, keyed coverage, the causal gate"
+- slug: entity-resolution
+  title: "Entity resolution"
+  scope: "WS-9 deterministic entity ids"
+- slug: ai-triage
+  title: "AI triage"
+  scope: "WS-5, local LLM triage and its labelled eval"
+- slug: console
+  title: "Console"
+  scope: "WS-7 React console, static demo build, triage workflow, operations panel"
+- slug: inventory-ot
+  title: "Inventory and OT"
+  scope: "WS-6 inventory, OT parsers and business context, exposure scoring"
+- slug: evidence
+  title: "Evidence package and sealing"
+  scope: "Merkle evidence package, offline verifier, ADR-013 sealing"
+- slug: nis2
+  title: "NIS2 draft and reports"
+  scope: "NIS2 Art. 23 / BSIG draft, incident and alert reports, nis2-demo"
+- slug: hardened-access
+  title: "Hardened profile and access"
+  scope: "hardened profile, TLS edge, auth, RBAC, sessions, MFA, admin APIs, prod gate"
+- slug: multi-tenancy
+  title: "Multi-tenancy"
+  scope: "tenant_id end to end, per-tenant indices, rules and fairness"
+- slug: ha
+  title: "High availability"
+  scope: "Redis Sentinel and 3-node OpenSearch profile, failover"
+- slug: eval-harness
+  title: "Eval harness, twin, scorecard"
+  scope: "digital twin, scorecard, ratchet, trend viewer"
+- slug: accuracy-corpora
+  title: "Detection-accuracy corpora"
+  scope: "independent-oracle replay of real corpora, detection-quality eval"
+- slug: adversarial
+  title: "Adversarial and evasion lanes"
+  scope: "mutation matrix, curated corpus, evasion search, nightly adversary"
+- slug: performance
+  title: "Performance and benchmarks"
+  scope: "zero-infra and live-stack throughput, public benchmark"
+- slug: supply-chain
+  title: "Supply chain"
+  scope: "releases, cosign, SLSA provenance, SBOM, dependency pinning"
+- slug: demo
+  title: "One-minute path and demo"
+  scope: "fengarde-demo, make e2e, make demo"
+- slug: site-docs
+  title: "Project site and docs"
+  scope: "GitHub Pages site, generated counts, docs"
+- slug: governance
+  title: "Governance, community, launch"
+  scope: "honest-status rule, governance, community, launch"
+
 claims:
 
 # ---------------------------------------------------------------- hero + intro
 - id: hero
+  area: pipeline-core
   claim: "Security evidence pipeline for IT, OT and AI agents: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
   source: README.md
   readme: hero
@@ -70,6 +145,7 @@ claims:
   exit: "The hero wording changes back to 'verified', or the one-minute-path CI job or tools/test_fengarde_demo.py goes red."
 
 - id: hero-siem-anchor
+  area: pipeline-core
   claim: "An open-source SIEM alternative: it does a SIEM's job (collect, normalize, correlate, alert, index, console) and keeps going to incident, evidence and NIS2 draft."
   source: README.md
   readme: hero
@@ -102,6 +178,7 @@ claims:
   exit: "The README drops the job-not-scale qualification (row intro-limits); make e2e, integration_e2e or test_fengarde_demo goes red; or a live re-run (L1 procedure) no longer reads the alert from OpenSearch in the console. Moves to runs_in live-ci once a CI job drives the console against the live stack."
 
 - id: intro-limits
+  area: performance
   claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a sample log that makes it fire."
   source: README.md
   readme: intro
@@ -125,6 +202,7 @@ claims:
   exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
+  area: pipeline-core
   claim: "Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package."
   source: README.md
   readme: intro
@@ -147,6 +225,7 @@ claims:
   exit: "The sentence says 'causal' again without the ADR-012 qualification, or the typed graph test goes red."
 
 - id: intro-built-for
+  area: pipeline-core
   claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), AI triage that never leaves your network."
   source: README.md
   readme: intro
@@ -162,6 +241,7 @@ claims:
 
 # ----------------------------------------------------------------- Why FENGARDE
 - id: why-ocsf
+  area: parsers
   claim: "OCSF-native: every source normalizes to one schema, so one rule covers SSH, Windows and AD logins."
   source: README.md
   readme: "OCSF-native, not retrofitted."
@@ -177,6 +257,7 @@ claims:
   exit: "A parser emits a non-OCSF shape or the brute-force rule stops matching one of the three sources."
 
 - id: why-ot-it
+  area: inventory-ot
   claim: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine, console and report path."
   source: README.md
   readme: "OT and IT in one pipeline."
@@ -192,6 +273,7 @@ claims:
   exit: "An OT source needs a separate path, or a real capture contradicts the fixtures."
 
 - id: why-ai-local
+  area: ai-triage
   claim: "AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine."
   source: README.md
   readme: "AI triage that never leaves your network."
@@ -206,6 +288,7 @@ claims:
   exit: "A hosted-LLM adapter is added, or the stub makes a network call."
 
 - id: why-ai-quality
+  area: ai-triage
   claim: "AI triage verdict quality clears the stated bar (eval/llm_triage/README.md, The bar)."
   source: README.md
   readme: "AI triage that never leaves your network."
@@ -220,6 +303,7 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
 
 - id: why-evidence
+  area: evidence
   claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by its own ingest token, ADR-012 S2), synthetic data, keyed coverage 161 of 297 attack alerts (~54%), 143 (~48%) linkable (17 of them an agent key the agent declares, never causal)."
   source: README.md
   readme: "Evidence, not just alerts."
@@ -235,6 +319,7 @@ claims:
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
+  area: governance
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
   source: README.md
   readme: "Honest status."
@@ -253,6 +338,7 @@ claims:
 
 # --------------------------------------------------------------------- callouts
 - id: callout-opensearch
+  area: pipeline-core
   claim: "Storage is OpenSearch, not Elasticsearch (no license asterisk)."
   source: README.md
   readme: "OpenSearch, not Elastic:"
@@ -265,6 +351,7 @@ claims:
   exit: "The compose stack switches storage engine."
 
 - id: callout-no-ai
+  area: pipeline-core
   claim: "No AI required: the pipeline produces real alerts with zero infra and no LLM."
   source: README.md
   readme: "No AI required."
@@ -278,6 +365,7 @@ claims:
 
 # ----------------------------------------------------------------------- Try it
 - id: try-project-page
+  area: site-docs
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
@@ -294,6 +382,7 @@ claims:
   exit: "A site count or the rule list drifts from the repo (build_site.py --check or check_counts.py fails)."
 
 - id: try-one-minute
+  area: demo
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
   source: README.md
   readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
@@ -320,6 +409,7 @@ claims:
   exit: "The clean-runner job or the stage test fails."
 
 - id: try-verify-evidence
+  area: evidence
   claim: "`fengarde-verify FILE` checks an exported evidence package offline and names the failing block; internal consistency only, not proof the stored data is unchanged since ingest."
   source: README.md
   readme: "fengarde-verify FILE (installed with the line above)"
@@ -360,6 +450,7 @@ claims:
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
+  area: demo
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
   source: README.md
   readme: "make e2e"
@@ -372,6 +463,7 @@ claims:
   exit: "demo_e2e.py fails."
 
 - id: try-make-demo
+  area: demo
   claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s)."
   source: README.md
   readme: "make demo"
@@ -402,6 +494,7 @@ claims:
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
+  area: pipeline-core
   claim: "Detection pipeline (collect, normalize, detect, index, console) works end to end."
   source: README.md
   readme: "Detection pipeline (collect, normalize, detect, index, console)"
@@ -415,6 +508,7 @@ claims:
   exit: "integration_e2e.py fails."
 
 - id: cap-parsers
+  area: parsers
   claim: "21 parsers, all to OCSF."
   source: README.md
   readme: "Parsers (21)"
@@ -430,6 +524,7 @@ claims:
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
+  area: parsers
   claim: "Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst."
   source: README.md
   readme: "Live syslog routing (console rebuild)"
@@ -444,6 +539,7 @@ claims:
   exit: "Routing test fails."
 
 - id: cap-rules
+  area: detection
   claim: "58 detection rules (53 stable, 5 experimental); 55 carry a MITRE tag."
   source: README.md
   readme: "Detection rules (58)"
@@ -459,6 +555,7 @@ claims:
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
+  area: detection
   claim: "Rule grammar: boolean logic, comparisons, CIDR/exact allowlists, time of day; fails closed on malformed input."
   source: README.md
   readme: "Rule grammar and prefilter"
@@ -472,6 +569,7 @@ claims:
   exit: "A grammar test fails."
 
 - id: cap-anti-dormancy
+  area: detection
   claim: "CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced."
   source: README.md
   readme: "Anti-dormancy and rule-boundary guardrails"
@@ -487,6 +585,7 @@ claims:
   exit: "Either check fails."
 
 - id: cap-ws8
+  area: correlation
   claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
   source: README.md
   readme: "Cross-alert correlation (WS-8)"
@@ -499,6 +598,7 @@ claims:
   exit: "WS-8 contract test fails."
 
 - id: cap-causal-graph
+  area: causal-keys
   claim: "Causal incident graph: works."
   source: README.md
   readme: "Causal incident graph"
@@ -515,6 +615,7 @@ claims:
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified row."
 
 - id: cap-ws9
+  area: entity-resolution
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
   source: README.md
   readme: "Entity resolution (WS-9)"
@@ -527,6 +628,7 @@ claims:
   exit: "WS-9 contract test fails."
 
 - id: cap-chaos
+  area: pipeline-core
   claim: "`make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts."
   source: README.md
   readme: "Chaos-tested delivery"
@@ -549,6 +651,7 @@ claims:
   exit: "Stays PASS while a recorded re-run on a fresh cluster exits 0; a CI job running it would move runs_in to live-ci."
 
 - id: cap-ha
+  area: ha
   claim: "HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested."
   source: README.md
   readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
@@ -570,6 +673,7 @@ claims:
 
 # ------------------------------------------------------ What is real: analyst workflow
 - id: cap-console
+  area: console
   claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (93 checks, three roles) and mfa.mjs pass live."
   source: README.md
   readme: "Console (React) (console rebuild)"
@@ -601,6 +705,7 @@ claims:
   exit: "Stays PASS while a dated re-run on current main passes both scripts."
 
 - id: cap-static-demo
+  area: console
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
   source: README.md
   readme: "Static console demo (console rebuild)"
@@ -613,6 +718,7 @@ claims:
   exit: "The demo build breaks or stops labelling recorded data."
 
 - id: cap-triage
+  area: console
   claim: "Triage workflow: status and note per alert; concurrent writes protected."
   source: README.md
   readme: "Triage workflow"
@@ -625,6 +731,7 @@ claims:
   exit: "A concurrency test fails."
 
 - id: cap-ai-triage
+  area: ai-triage
   claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured."
   source: README.md
   readme: "AI triage (local Ollama)"
@@ -638,6 +745,7 @@ claims:
   exit: "Same as why-ai-quality."
 
 - id: cap-reports
+  area: nis2
   claim: "Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts."
   source: README.md
   readme: "Alert and incident reports"
@@ -652,6 +760,7 @@ claims:
   exit: "A report test fails."
 
 - id: cap-evidence-package
+  area: evidence
   claim: "Evidence package: Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure)."
   source: README.md
   readme: "Evidence package"
@@ -667,6 +776,7 @@ claims:
   exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
+  area: inventory-ot
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
   source: README.md
   readme: "OT business context and exposure scoring"
@@ -680,6 +790,7 @@ claims:
 
 # ---------------------------------------------------------- What is real: operating it
 - id: cap-auth
+  area: hardened-access
   claim: "Opt-in auth, RBAC, MFA/TOTP, append-only audit log."
   source: README.md
   readme: "Opt-in auth, RBAC, MFA/TOTP, audit log"
@@ -694,6 +805,7 @@ claims:
   exit: "An auth test fails."
 
 - id: cap-sessions
+  area: hardened-access
   claim: "Redis-backed sessions, every row HMAC-signed."
   source: README.md
   readme: "Redis-backed sessions"
@@ -706,6 +818,7 @@ claims:
   exit: "Session test fails on the memory or Redis backend."
 
 - id: cap-tenancy
+  area: multi-tenancy
   claim: "Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering."
   source: README.md
   readme: "Multi-tenancy"
@@ -719,6 +832,7 @@ claims:
   exit: "An isolation test fails."
 
 - id: cap-admin-api
+  area: hardened-access
   claim: "Admin APIs (/users, /webhooks, rule enable, inventory assets): admin only, CSRF, audited."
   source: README.md
   readme: "Admin APIs (console rebuild)"
@@ -730,6 +844,7 @@ claims:
   exit: "Admin API test fails."
 
 - id: cap-rest-api
+  area: pipeline-core
   claim: "Versioned REST API, OpenAPI 3.1; spec-versus-code drift is CI-tested."
   source: README.md
   readme: "Versioned REST API"
@@ -742,6 +857,7 @@ claims:
   exit: "Drift test fails."
 
 - id: cap-webhooks
+  area: pipeline-core
   claim: "Outbound webhooks, HMAC-SHA256 signed."
   source: README.md
   readme: "Outbound webhooks"
@@ -753,6 +869,7 @@ claims:
   exit: "Webhook test fails."
 
 - id: cap-plugins
+  area: parsers
   claim: "Parser and rule plugins via entry-point packages."
   source: README.md
   readme: "Parser and rule plugins"
@@ -766,6 +883,7 @@ claims:
 
 # -------------------------------------------------------- What is real: validation
 - id: cap-twin
+  area: eval-harness
   claim: "AI-to-OT digital twin: offline harness, every number harness-measured, honest null where nothing exists."
   source: README.md
   readme: "AI-to-OT digital twin (eval/twin/)"
@@ -779,6 +897,7 @@ claims:
   exit: "Twin tier fails."
 
 - id: cap-adversarial
+  area: adversarial
   claim: "Adversarial mutation validation: blocking 8-axis matrix, curated corpus, advisory nightly adversary."
   source: README.md
   readme: "Adversarial mutation validation (eval/adversarial/)"
@@ -791,6 +910,7 @@ claims:
   exit: "Matrix tier fails."
 
 - id: cap-trend-viewer
+  area: eval-harness
   claim: "eval/trend.jsonl viewer renders the nightly history."
   source: README.md
   readme: "eval/trend.jsonl viewer"
@@ -802,6 +922,7 @@ claims:
   exit: "Viewer test fails."
 
 - id: cap-agent-session
+  area: causal-keys
   claim: "An MCP agent's session gives its alerts an agent key (scope_trust declared); two alerts of one session link key-linked, never causal; another runtime or sender host does not link."
   source: README.md
   readme: "Agent session links (ADR-012 S12)"
@@ -825,6 +946,7 @@ claims:
   exit: "tools/test_agent_session_keys.py fails, or an agent_session link is ever graded causal."
 
 - id: ops-ism-retention
+  area: pipeline-core
   claim: "Every OpenSearch index WS-3 writes has an ISM policy installed by provision.sh or a reasoned exemption; since S7b no index is exempt."
   source: README.md
   readme: "Index retention (ISM)"
@@ -847,6 +969,7 @@ claims:
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
+  area: supply-chain
   claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.12.0."
   source: README.md
   readme: "Release signature and provenance check"
@@ -870,6 +993,7 @@ claims:
   exit: "The workflow fails against the latest release, or the first post-release run after the next tag fails."
 
 - id: perf-ci-envelope
+  area: performance
   claim: "CI runner envelope (GitHub-hosted 4 vCPU, not server hardware): one run held 100-800 events/s, the other held through 1,200 and fell behind at 1,600; a 12-minute 500 events/s soak held on both."
   source: README.md
   quote: "the other held through 1,200 events/s and fell behind at"
@@ -893,6 +1017,7 @@ claims:
   exit: "A re-run of the workflow on the current main contradicts the numbers, or the README drops 'not server hardware'."
 
 - id: sender-auth-signed
+  area: causal-keys
   claim: "ws1 signs each record's sender id (HMAC-SHA256 under FENGARDE_SENDER_AUTH_KEY) and WS-2 copies it only with a valid signature; a record written directly onto raw.events, signed with another key, or carrying a moved signature keeps asserted keys and is counted."
   source: README.md
   readme: "Signed sender id (ADR-012 S2)"
@@ -922,6 +1047,7 @@ claims:
   exit: "Leaves PASS if any of the cited tests fails, or WS-2 copies a sender id without checking the signature."
 
 - id: hardened-sender-tokens
+  area: hardened-access
   claim: "The hardened profile issues and revokes per-sender HTTP ingest tokens; only a one-shot renderer holds them, and CI boots the profile with two senders and checks the tokens file, ws1's environment and that a sender's events are indexed with its sender id."
   source: README.md
   readme: "Per-sender ingest tokens in the hardened profile"
@@ -951,6 +1077,7 @@ claims:
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
+  area: pipeline-core
   claim: "WS-3 writes entities and incident-graphs as day buckets by first-seen time with 365-day ISM policies, keeping one document per id (updated where it lives, moved to today's bucket when its own nears retention)."
   source: README.md
   readme: "Date-bucketed entities and incident graphs (S7b)"
@@ -979,6 +1106,7 @@ claims:
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core
+  area: evidence
   claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer core (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested; nothing in the pipeline calls them yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
@@ -1009,6 +1137,7 @@ claims:
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
+  area: parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
   source: README.md
   readme: "SNMP, NetFlow, custom-JSON, proxy parsers"
@@ -1020,6 +1149,7 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-syslog
+  area: pipeline-core
   claim: "Plaintext TCP syslog (RFC 6587, port 5515) ships; TLS syslog (RFC 5425) and RFC 5424 are planned; UDP is RFC 3164 only."
   source: README.md
   readme: "TLS syslog (RFC 5425), RFC 5424"
@@ -1035,6 +1165,7 @@ claims:
   exit: "TLS ships (then the README row moves to Works), or the TCP listener test goes red."
 
 - id: notdone-s7
+  area: parsers
   claim: "S7/PROFINET parser deferred (vocabulary behind a Siemens support login)."
   source: README.md
   readme: "S7/PROFINET parser"
@@ -1046,6 +1177,7 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
+  area: console
   claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
@@ -1066,6 +1198,7 @@ claims:
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
+  area: detection
   claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
   source: README.md
   readme: "make attack-scorecard"
@@ -1078,6 +1211,7 @@ claims:
   exit: "fire_check fails."
 
 - id: eval-detection
+  area: accuracy-corpora
   claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
   source: README.md
   readme: "make eval-detection"
@@ -1101,6 +1235,7 @@ claims:
   exit: "A corpus run regresses."
 
 - id: eval-nis2-demo
+  area: nis2
   claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
   source: README.md
   readme: "make nis2-demo"
@@ -1115,6 +1250,7 @@ claims:
   exit: "Report-generator eval fails."
 
 - id: eval-detection-quality
+  area: accuracy-corpora
   claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
   source: README.md
   readme: "python tools/detection_quality_eval.py"
@@ -1129,6 +1265,7 @@ claims:
 
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
+  area: performance
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
   source: README.md
   readme: "Performance: zero-infra"
@@ -1146,6 +1283,7 @@ claims:
   exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
 
 - id: perf-live
+  area: performance
   claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
   source: README.md
   readme: "Performance: live stack"
@@ -1172,6 +1310,7 @@ claims:
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
+  area: site-docs
   claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
   source: docs/index.html
   status: PASS
@@ -1194,6 +1333,7 @@ claims:
   exit: "A site page or strings.json states a count that differs from the repo (check_counts.py fails) or a generated part is stale (build_site.py --check fails) -> FAIL."
 
 - id: causal-key-linked
+  area: causal-keys
   claim: >-
     Key-linked causal links only on Sysmon process trees (ProcessGuid) and
     Suricata/Zeek flows within one sensor, with the sender identified by its
@@ -1238,6 +1378,7 @@ claims:
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for this exact wording."
 
 - id: sender-identity-by-credential
+  area: causal-keys
   claim: >-
     A causal key reads "observed" only when ws1 verified a per-sender
     credential (today: a per-sender HTTP ingest token); a peer address
@@ -1288,6 +1429,7 @@ claims:
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
+  area: causal-keys
   claim: "A TLS client certificate (mTLS on ws1, syslog over TLS, or verified by a trusted reverse proxy) identifies a sender for observed trust."
   source: "not claimed publicly (guard row)"
   status: NOT TESTED
@@ -1299,6 +1441,7 @@ claims:
 
 
 - id: causal-keyed-coverage
+  area: causal-keys
   claim: >-
     Keyed coverage is published per source and per rule family: 161 of 297
     attack alerts (~54%) carry ADR-012 causal keys, 143 (~48%) a key ws8 can
@@ -1339,6 +1482,7 @@ claims:
     keyed is 161 because 18 twin alerts carry a logon key only.
   exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
+  area: causal-keys
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
   source: "not claimed publicly (guard row)"
   status: NOT TESTED
@@ -1349,6 +1493,7 @@ claims:
   exit: "A real capture is labelled and graded through the same gate."
 
 - id: evidence-tamper-evident
+  area: evidence
   claim: "The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store)."
   source: "not claimed publicly (guard row)"
   status: NOT TESTED
@@ -1359,6 +1504,7 @@ claims:
   exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
 
 - id: nis2-draft-causal-heading
+  area: nis2
   claim: "The incident NIS2 draft's timeline ('Timeline of the incident' / 'Zeitlicher Ablauf') lists every member alert, labels each graph edge and key link by its ADR-012 kind, and says 'causal' only for a link that is causal by ADR-012."
   source: "printed by fengarde-demo and POST /incidents/{id}/report (services/ws3-indexer/nis2_template.py), not stated in the README"
   status: PASS
@@ -1386,6 +1532,7 @@ claims:
   exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green and the demo recording keeps the current heading."
 
 - id: hardened-profile-config
+  area: hardened-access
   claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
   source: README.md
   readme: "Hardened profile (make up-hardened)"
@@ -1454,6 +1601,7 @@ claims:
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
+  area: hardened-access
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
   source: "not claimed publicly (guard row; README says the profile was booted by hand twice and CI boots it on every PR)"
   status: PASS

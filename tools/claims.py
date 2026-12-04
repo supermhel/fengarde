@@ -5,6 +5,8 @@
 
 Validation fails (exit 1) when:
   - a row misses a field, repeats an id, or uses a status/runs_in outside the enums;
+  - the top-level `areas:` list (the SSOT.md section 1 rows, SSOT split M1) is missing,
+    repeats a slug or lacks a title, or a row's `area` is not one of its slugs;
   - an evidence path does not exist;
   - a row's `quote` is no longer in README.md (whitespace-insensitive), so a README
     edit to a claim forces a register edit in the same PR;
@@ -31,7 +33,7 @@ README = Path("README.md")
 
 STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
 RUNS_IN = ("gate", "live-ci", "manual", "none")
-REQUIRED = ("id", "claim", "source", "status", "runs_in", "evidence", "exit")
+REQUIRED = ("id", "claim", "source", "area", "status", "runs_in", "evidence", "exit")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 # README table headers whose rows are each a claim anchor (first cell, normalized).
@@ -87,15 +89,48 @@ def readme_anchors(text: str) -> list[str]:
     return anchors
 
 
-def load(root: Path) -> list[dict]:
+def _data(root: Path) -> dict:
     data = yaml.safe_load((root / REGISTER).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
         raise ValueError(f"{REGISTER}: top level must be a mapping with a 'claims' list")
-    return data["claims"]
+    return data
 
 
-def validate(root: Path, rows: list[dict]) -> list[str]:
+def load(root: Path) -> list[dict]:
+    return _data(root)["claims"]
+
+
+def load_areas(root: Path) -> list[dict]:
+    """The SSOT.md section 1 areas, in order: [{slug, title, scope}]. Validated by validate_areas."""
+    areas = _data(root).get("areas")
+    if not isinstance(areas, list):
+        raise ValueError(f"{REGISTER}: top level needs an 'areas' list (SSOT split M1)")
+    return areas
+
+
+def validate_areas(areas: list) -> list[str]:
     errors: list[str] = []
+    seen: set[str] = set()
+    for n, a in enumerate(areas):
+        if not isinstance(a, dict):
+            errors.append(f"area {n + 1}: not a mapping")
+            continue
+        slug = str(a.get("slug", ""))
+        if not ID_RE.match(slug):
+            errors.append(f"area {n + 1}: slug {slug!r} must be a lowercase slug")
+        if slug in seen:
+            errors.append(f"area {n + 1}: duplicate slug '{slug}'")
+        seen.add(slug)
+        if not str(a.get("title", "")).strip():
+            errors.append(f"area {n + 1} ({slug}): missing 'title'")
+    return errors
+
+
+def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> list[str]:
+    if areas is None:
+        areas = load_areas(root)
+    errors: list[str] = validate_areas(areas)
+    slugs = {str(a.get("slug")) for a in areas if isinstance(a, dict)}
     readme = (root / README).read_text(encoding="utf-8")
     readme_ws = _ws(readme)
     seen: set[str] = set()
@@ -116,6 +151,8 @@ def validate(root: Path, rows: list[dict]) -> list[str]:
         seen.add(rid)
         if row.get("status") not in STATUSES:
             errors.append(f"{where}: status '{row.get('status')}' is not one of {', '.join(STATUSES)}")
+        if row.get("area") and row.get("area") not in slugs:
+            errors.append(f"{where}: area '{row.get('area')}' is not a slug in the top-level 'areas' list")
         if row.get("runs_in") not in RUNS_IN:
             errors.append(f"{where}: runs_in '{row.get('runs_in')}' is not one of {', '.join(RUNS_IN)}")
         for ev in row.get("evidence") or []:
@@ -153,7 +190,18 @@ def _esc(text: str) -> str:
     return _ws(str(text)).replace("|", "\\|")
 
 
-def render(rows: list[dict]) -> str:
+def area_tally(rows: list[dict], areas: list[dict]) -> list[dict]:
+    """Per area, in `areas:` order: {slug, title, total, <status>: n}. Areas with no row stay (total 0)."""
+    out = []
+    for a in areas:
+        mine = [r for r in rows if r.get("area") == a["slug"]]
+        t = {"slug": a["slug"], "title": a["title"], "total": len(mine)}
+        t.update({s: sum(1 for r in mine if r.get("status") == s) for s in STATUSES})
+        out.append(t)
+    return out
+
+
+def render(rows: list[dict], areas: list[dict]) -> str:
     counts = {s: sum(1 for r in rows if r.get("status") == s) for s in STATUSES}
     out = [
         "# FENGARDE claim register",
@@ -177,8 +225,22 @@ def render(rows: list[dict]) -> str:
         "`Runs in`: **gate** = `run_all_tests.sh` on every PR; **live-ci** = CI job with real Redis/OpenSearch;",
         "**manual** = a recorded run, not in CI; **none** = nothing to run.",
         "",
-        "| ID | Claim | Where | Status | Runs in | Evidence | Exit condition |",
+        "## Claims per area",
+        "",
+        "One area per [`SSOT.md`](SSOT.md) section 1 row. An area with no row has nothing public to claim yet.",
+        "",
+        "| Area | Rows | PASS | FAIL | INSUFFICIENT | NOT TESTED | AHEAD-OF-EVIDENCE |",
         "|---|---|---|---|---|---|---|",
+    ]
+    for t in area_tally(rows, areas):
+        out.append(f"| {_esc(t['title'])} (`{t['slug']}`) | {t['total']} | "
+                   + " | ".join(str(t[s]) for s in STATUSES) + " |")
+    out += [
+        "",
+        "## Rows",
+        "",
+        "| ID | Claim | Where | Area | Status | Runs in | Evidence | Exit condition |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         where = r["source"] + (f" › {r['readme']}" if r.get("readme") else "")
@@ -192,7 +254,7 @@ def render(rows: list[dict]) -> str:
         if r.get("note"):
             claim += f"<br>*Note: {_esc(r['note'])}*"
         out.append(
-            f"| `{r['id']}` | {claim} | {_esc(where)} | **{r['status']}** | {r['runs_in']} | "
+            f"| `{r['id']}` | {claim} | {_esc(where)} | `{r['area']}` | **{r['status']}** | {r['runs_in']} | "
             f"{'<br>'.join(ev).replace('|', chr(92) + '|')} | {_esc(r['exit'])} |"
         )
     out.append("")
@@ -207,15 +269,16 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     root = args.root
     try:
         rows = load(root)
+        areas = load_areas(root)
     except (OSError, ValueError, yaml.YAMLError) as e:
         print(f"[FAIL] cannot read {REGISTER}: {e}")
         return 1
-    errors = validate(root, rows)
+    errors = validate(root, rows, areas)
     if errors:
         for err in errors:
             print(f"[FAIL] {err}")
         return 1
-    text = render(rows)
+    text = render(rows, areas)
     target = root / RENDERED
     if args.check:
         current = target.read_text(encoding="utf-8").replace("\r\n", "\n") if target.exists() else ""

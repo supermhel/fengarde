@@ -300,6 +300,59 @@ def exception_on_pass_row_fails():
     assert code == 1 and "cannot be PASS" in out, out
 
 
+def edit_areas(root: Path, mutate) -> None:
+    p = root / "docs" / "claims.yml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    mutate(data)
+    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+# ------------------------------------------------------- areas (SSOT split M1)
+@case
+def missing_area_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].pop("area"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "missing 'area'" in out, out
+
+
+@case
+def unknown_area_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].update(area="kafka"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "area 'kafka' is not a slug in the top-level 'areas' list" in out, out
+
+
+@case
+def missing_areas_list_fails():
+    t = make_tree()
+    edit_areas(t, lambda data: data.pop("areas"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "needs an 'areas' list" in out, out
+
+
+@case
+def duplicate_or_untitled_area_fails():
+    t = make_tree()
+    edit_areas(t, lambda data: data["areas"].extend([dict(data["areas"][0]), {"slug": "Bad Slug", "title": ""}]))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "duplicate slug" in out and "must be a lowercase slug" in out and "missing 'title'" in out, out
+
+
+@case
+def every_area_is_tallied_even_with_no_rows():
+    rows, areas = claims.load(ROOT), claims.load_areas(ROOT)
+    assert len(areas) == 22, len(areas)
+    tally = claims.area_tally(rows, areas)
+    assert [t["slug"] for t in tally] == [a["slug"] for a in areas]
+    assert sum(t["total"] for t in tally) == len(rows)
+    for t in tally:
+        assert t["total"] == sum(t[s] for s in claims.STATUSES), t
+    text = (ROOT / "CLAIMS.md").read_text(encoding="utf-8")
+    assert "| Supply chain (`supply-chain`) | 0 | 0 | 0 | 0 | 0 | 0 |" in text, "0-row area missing from CLAIMS.md"
+
+
 @case
 def stale_rendered_file_fails_then_regenerates():
     t = make_tree()
