@@ -32,6 +32,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
   rows `hardened-profile-config` and `hardened-profile-live` cite it.
 
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
+### Changed (2026-12-02, project site redesign, roadmap P1)
+
+- The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
+- `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`, 13 cases) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. `/reproduce` links REPRODUCE.md and runs `fengarde-verify` as a step; TESTING.md stays marked "coming" until it exists.
+- The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
+- Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
+- Fresh-clone fixes from `docs/fresh-clone-2026-12-02.md`: the live-stack steps (`/mittelstand`, `/reproduce`) drop the separate `make preflight` (`make demo` runs it), say that `make demo` stays in the foreground (second terminal, or `make up` detached), state the measured 534 s from clone to first alert instead of a promise, and link the README's Windows-without-`make` recipes; that list gains the `make demo` recipe. Syslog text matches claim row `notdone-syslog` (plaintext TCP 5515 ships, TLS planned). `tools/console_e2e/README.md` lists the RBAC and test-account setup `check.mjs` needs. The page checks' default static-server port moved from 8099 to 8737, because `services/shared/test_runner.py` binds health ports counting up from 8099. `docs/console` rebuilt (includes #242's Sources text).
+
 ### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
 
 - Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in

@@ -175,8 +175,9 @@ Read these before you quote a result.
   item S1, not built. Claim row `evidence-tamper-evident` stays NOT TESTED until it is.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. Real triage needs a local Ollama (`OLLAMA_URL`).
-- **The project page is a recording** of a lab run and has not been regenerated since; its rule and
-  parser counts are older than the repository's (claim row `page-rule-count`, FAIL).
+- **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic
+  AI-to-OT chain), not on live data. The site's counts and rule list are generated from the repository
+  by `tools/build_site.py` and checked in the gate (claim row `page-rule-count`, PASS).
 - **Signatures are about artifacts, not correctness** (section 1).
 
 ## Report what you found

@@ -107,7 +107,8 @@ with actual per-user identity and roles:
   resource exists), session cookies (`HttpOnly`, `SameSite=Strict`, 8h TTL,
   in-memory — a restart logs everyone out, no persistence across replicas
   yet), and per-username login rate limiting (5 failures / 5 min lockout,
-  `services/shared/rbac.py::LoginRateLimiter`). First boot with an empty
+  `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
+  a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
   `FENGARDE_ADMIN_PASSWORD` (read once at first boot; unset it afterwards).
   The service never generates, logs, or stores a plaintext credential —

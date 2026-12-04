@@ -769,29 +769,31 @@ def route_auth_login(self):
     if not isinstance(username, str) or not isinstance(password, str) or not username:
         raise _BadRequest("username and password (strings) are required")
 
-    if self.deps.rate_limiter.is_locked_out(username):
+    login_key = _login_key(username)
+    if self.deps.rate_limiter.is_locked_out(login_key):
         self._audit("login_failure", actor=username,
                     detail={"reason": "locked_out", "username": username})
         return self._send(401, {"error": "invalid credentials"})
 
     row = self.deps.users_db.verify_login(username, password)
     if row is None:
-        self.deps.rate_limiter.record_failure(username)
+        self.deps.rate_limiter.record_failure(login_key)
         self._audit("login_failure", actor=username,
                     detail={"reason": "bad_credentials", "username": username})
         return self._send(401, {"error": "invalid credentials"})
-    self.deps.rate_limiter.record_success(username)
 
     # FENGARDE E3 MFA -- OPT-IN per user. See original in-repo comment.
     second_factor = False
     if self.deps.users_db.is_totp_enabled(username):
         totp_code = body.get("totp_code")
         if not isinstance(totp_code, str) or not self.deps.users_db.verify_totp(username, totp_code):
-            self.deps.rate_limiter.record_failure(username)
+            self.deps.rate_limiter.record_failure(login_key)
             self._audit("login_failure", actor=username,
                         detail={"reason": "bad_totp", "username": username})
             return self._send(401, {"error": "invalid credentials"})
         second_factor = True
+    # Clear the per-user failure count only once the whole login passed (password AND, when active, TOTP).
+    self.deps.rate_limiter.record_success(login_key)
 
     # S3b (c): the session records whether THIS login presented a second factor.
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"], mfa=second_factor)
@@ -854,12 +856,26 @@ def mfa_target(self, session, body):
     return target
 
 
+# Limiter keys: login and MFA re-auth count in separate namespaces, so a failed login for the username
+# "mfa:alice" cannot touch alice's MFA bucket (and the reverse).
+def _login_key(username: str) -> str:
+    return f"login:{username}"
+
+
+def _mfa_key(session) -> str:
+    return f"mfa:{session.username}"
+
+
 def mfa_reauth(self, session, body) -> bool:
     """Re-auth gate for MFA-config-changing routes (enable/verify). Requires
     the ACTING session's own current `password` in the body. See original
-    in-repo comment (FENGARDE E3, 2026-08-06)."""
+    in-repo comment (FENGARDE E3, 2026-08-06).
+
+    A right password never clears the failure count here: only a valid code at
+    /auth/mfa/verify does, so enable/verify rounds with the right password
+    cannot reset the count between bad codes."""
     assert self.deps.rate_limiter is not None
-    key = f"mfa:{session.username}"
+    key = _mfa_key(session)
     if self.deps.rate_limiter.is_locked_out(key):
         self._audit("mfa_reauth_failure", actor=session.username,
                     tenant_id=session.tenant_id, detail={"reason": "locked_out"})
@@ -873,7 +889,6 @@ def mfa_reauth(self, session, body) -> bool:
                     tenant_id=session.tenant_id, detail={"reason": "bad_password"})
         self._send(401, {"error": "reauthentication required"})
         return False
-    self.deps.rate_limiter.record_success(key)
     return True
 
 
@@ -978,6 +993,9 @@ def route_mfa_verify(self):
                     tenant_id=session.tenant_id, detail={"target": target})
         return self._send(401, {"error": "invalid totp code"})
     self.deps.rate_limiter.record_success(f"mfa-code:{target}")
+    # #261: a valid code is the only thing that clears the acting user's re-auth failure count
+    # (mfa_reauth never clears it on a right password).
+    self.deps.rate_limiter.record_success(_mfa_key(session))
     # S3b (c): only THIS session presented the code. Mark it, and end every other session of the
     # account, so no password-only session (an attacker's included) carries on after enrolment.
     keep = ""
