@@ -95,6 +95,9 @@ echo
 echo "== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="; LAST_HEADER="== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="
 $PY tools/test_fengarde_loadtest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="; LAST_HEADER="== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="
+$PY tools/test_capacity_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="; LAST_HEADER="== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="
 $PY services/ws4-detection/test_window_lua.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
