@@ -1,12 +1,13 @@
 # The console demo (static build on a recording)
 
-`docs/demo/` is the real console, built for static hosting. The project page embeds it and the board on that
-page follows it. This file says exactly what is real in it and what is not.
+`docs/console/` is the real console, built for static hosting. The project site's landing page embeds it and the
+board on that page follows it; `/demo` shows the recordings, view tiles and architecture. (Until roadmap P1 the
+console lived at `docs/demo/`; old `demo/#/...` and `demo/?scenario=...` links forward to `console/`.) This file says exactly what is real in it and what is not.
 
 ## What it is
 
 - The same React app as the live console (`services/ws7-dashboard/app`), built with `npm run build:demo`
-  (`vite build --mode demo`, output `docs/demo/`). The normal build contains none of the demo code or data
+  (`vite build --mode demo`, output `docs/console/`). The normal build contains none of the demo code or data
   (`import.meta.env.VITE_DEMO` is a compile-time constant).
 - Every `/api/*` call is answered in the browser by `src/demo/adapter.ts` from `src/demo/fixtures.json`.
 
@@ -27,7 +28,7 @@ recording are that stack's own history: the `make demo` feeder burst and the 40 
 
 ## The second scenario: AI agent to OT (generated, not recorded)
 
-Pick it in the demo bar's scenario list, or open `docs/demo/?scenario=ai-ot`. The project's headline story: an n8n
+Pick it in the demo bar's scenario list, or open `docs/console/?scenario=ai-ot`. The project's headline story: an n8n
 webhook exposed out of hours, an agent tool call carrying a prompt-injection indicator that reaches a non-allowlisted
 domain and reads credential material, then a Modbus/TCP write outside the PLC address range.
 
@@ -53,17 +54,17 @@ domain and reads credential material, then a Modbus/TCP write outside the PLC ad
   share one ADR-012 `agent` key (the agent's own session id, scoped to its agent id), so each incident carries one
   `agent_session` link. The agent writes that id itself, so the console and the incident report show the link as
   **key-linked, declared by the agent**, never causal.
-- **The project page** (`docs/index.html`) has two replay buttons: "Replay the attack" (key `R`, the recorded lab
+- **The landing page** (`docs/index.html`) has two replay buttons: "Replay the attack" (key `R`, the recorded lab
   scenario) and "Replay the AI-to-OT chain" (key `A`). The second posts `scenario: "ai-ot"` to the embedded console. While it
   plays, the board tag and the terminal caption read "synthetic input, real pipeline output" instead of "recorded
-  lab data", and WS-1 stays "ready" on the board (no collector ran: raw records are injected). The board shows the
+  lab data", and WS-1 stays "waiting" on the board (no collector ran: raw records are injected). The board shows the
   newest three rows; the page receives 7 `alarm` messages and 2 `incident` messages (7 and 5 alarms).
 - Regenerate with `python tools/build_ai_ot_fixtures.py`; `tools/test_build_ai_ot_fixtures.py` fails when the
   committed `fixtures-ai-ot.json` is stale (it ignores only wall-clock stamps).
 
 ## The third scenario: key-linked process tree (generated, not recorded)
 
-Pick it in the demo bar's scenario list, or open `docs/demo/?scenario=keyed`. It exists so the incident graph's
+Pick it in the demo bar's scenario list, or open `docs/console/?scenario=keyed`. It exists so the incident graph's
 **edge and link evidence panel** (ADR-012 work package 9) has process-tree key links to show: the lab recording
 carries no ADR-012 key, and the AI-to-OT chain only a self-declared agent-session key.
 
@@ -114,8 +115,8 @@ node close_alarms.mjs                                     # earlier lab alarms c
 python ../console_tour_traffic.py 127.0.0.1 5514 203.0.113.50   # one fresh attack, wait ~45 s
 node record_fixtures.mjs 203.0.113.50                    # writes src/demo/fixtures.json
 cd ../../services/ws7-dashboard/app && npm run build:demo
-node ../../../tools/console_e2e/demo.mjs                 # 42 checks against docs/demo (both scenarios, EN and DE)
-node ../../../tools/console_e2e/pages.mjs                # 75 checks against docs/ (project page, both replays, EN/DE, phone width)
+node ../../../tools/console_e2e/demo.mjs                 # checks against docs/console (scenarios, EN and DE)
+node ../../../tools/console_e2e/pages.mjs                # checks against docs/ (every site page, both replays, EN/DE, light/dark, phone width)
 ```
 
 Needs a running stack with RBAC and the three test accounts (see `tools/console_e2e/README.md`). Local lab

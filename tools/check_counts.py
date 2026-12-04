@@ -1,4 +1,4 @@
-"""Count consistency check (roadmap R1): README.md and docs/index.html vs the repo.
+"""Count consistency check (roadmap R1): README.md and the project site vs the repo.
 
     python tools/check_counts.py
 
@@ -12,19 +12,22 @@ Every count the README states (and every "<n> rules" / "<n> parsers" mention) mu
 equal the truth. A README pattern that no longer matches anything also fails, so a
 rewording cannot silently switch the check off.
 
-The project page (docs/index.html) is checked too. It may differ from the truth
-only by a known exception listed in docs/claims.yml (`count_exception` on a
-non-PASS row): every page mention of that metric must then equal exactly the
-registered value. Any other number fails; the page showing the true count while
-the exception is still registered also fails, so the exception cannot outlive
-the fix. Why not report-only: report-only output is read by nobody, and a pinned
-exception keeps the known mismatch visible in CLAIMS.md while still catching a
-new, different drift on the page. (Owner decision 2026-12-01: no stopgap edit to
-the page; the redesign regenerates it.)
+The project site is checked too: every page that carries `data-page=` (docs/index.html
+and docs/<page>/index.html, tags stripped, so "<b>58</b> detection rules" counts) plus
+docs/site/strings.json, where counts must be placeholders like {rules}, never typed
+numbers. tools/build_site.py fills those placeholders from the same truth(), so the
+pages are right by construction; this check catches a hand-typed number anywhere on
+the site. A known mismatch can be pinned with a `count_exception` (file: site) on a
+non-PASS row of docs/claims.yml: every site mention of that metric must then equal
+exactly the registered value, any other number fails, and the site showing the true
+count while the exception is still registered also fails, so the exception cannot
+outlive the fix. (The October page's 46/45/19 exception was removed when the
+redesigned site, roadmap P1, started generating its counts.)
 """
 from __future__ import annotations
 
 import argparse
+import html
 import re
 import sys
 from pathlib import Path
@@ -33,7 +36,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 README = Path("README.md")
-PAGE = Path("docs/index.html")
+SITE = "site"
+SITE_STRINGS = Path("docs/site/strings.json")
 RULES_GLOB = "contracts/rules/*.yml"
 PARSER_REGISTRY = Path("services/ws2-normalization/parsers/__init__.py")
 REGISTER = Path("docs/claims.yml")
@@ -45,7 +49,7 @@ README_REQUIRED = [
     ("MITRE share", r"(\d+) of the (\d+) rules carry a MITRE tag", ["mitre", "rules"]),
     ("fire_check MITRE count", r"all (\d+) MITRE-tagged rules", ["mitre"]),
     ("capability row 'Parsers (N)'", r"\*\*Parsers \((\d+)\)\*\*", ["parsers"]),
-    ("Try-it page row", r"(\d+) of the (\d+) rules the repo ships today", ["page:rules", "rules"]),
+    ("Try-it page row", r"all (\d+) rules the repo ships today", ["page:rules"]),
 ]
 # README: every mention of these must equal the truth (catches new stray numbers).
 README_SWEEP = [
@@ -53,7 +57,7 @@ README_SWEEP = [
     (r"(?i)\b(\d+) parsers\b", "parsers"),
     (r"(?i)\b(\d+) MITRE-tagged\b", "mitre"),
 ]
-# Page: every mention, English and German, per metric.
+# Site: every mention, English and German, per metric.
 PAGE_PATTERNS = {
     "rules": [
         r"\b(\d+) (?:detection rules|rules|Regeln|Erkennungsregeln)\b",
@@ -85,6 +89,22 @@ def truth(root: Path) -> dict[str, int]:
             "mitre": mitre, "parsers": parsers}
 
 
+def site_files(root: Path) -> list[Path]:
+    pages = [root / "docs" / "index.html"] + sorted((root / "docs").glob("*/index.html"))
+    out = [p for p in pages if p.exists() and "data-page=" in p.read_text(encoding="utf-8")]
+    if (root / SITE_STRINGS).exists():
+        out.append(root / SITE_STRINGS)
+    return out
+
+
+def site_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".html":
+        text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", text)
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return text
+
+
 def exceptions(root: Path) -> dict[tuple[str, str], tuple[int, str]]:
     data = yaml.safe_load((root / REGISTER).read_text(encoding="utf-8")) or {}
     out: dict[tuple[str, str], tuple[int, str]] = {}
@@ -92,7 +112,10 @@ def exceptions(root: Path) -> dict[tuple[str, str], tuple[int, str]]:
         exc = row.get("count_exception") if isinstance(row, dict) else None
         if isinstance(exc, dict) and isinstance(exc.get("metrics"), dict):
             for metric, value in exc["metrics"].items():
-                out[(str(exc.get("file")), str(metric))] = (int(value), str(row.get("id")))
+                where = str(exc.get("file"))
+                if (where.startswith("docs/") and where.endswith(".html")) or where == SITE_STRINGS.as_posix():
+                    where = SITE
+                out[(where, str(metric))] = (int(value), str(row.get("id")))
     return out
 
 
@@ -107,33 +130,37 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     """Returns (report lines, errors)."""
     t = truth(root)
     readme = (root / README).read_text(encoding="utf-8")
-    html = (root / PAGE).read_text(encoding="utf-8")
+    files = site_files(root)
+    site = "\n".join(site_text(p) for p in files)
     exc = exceptions(root)
     report = [f"truth: {t['rules']} rules ({t['stable']} stable, {t['experimental']} experimental), "
               f"{t['mitre']} MITRE-tagged, {t['parsers']} parsers"]
     errors: list[str] = []
 
-    # --- page ---------------------------------------------------------------
-    page = page_values(html)
+    # --- site ---------------------------------------------------------------
+    if not files:
+        errors.append("site: no pages with data-page= found under docs/ (site moved? update site_files)")
+    report.append(f"site    {len(files)} files: " + ", ".join(p.relative_to(root).as_posix() for p in files))
+    page = page_values(site)
     page_effective: dict[str, int] = {}
     for metric, values in page.items():
-        key = (PAGE.as_posix(), metric)
+        key = (SITE, metric)
         allowed = exc.get(key)
         if not values:
-            errors.append(f"{PAGE.as_posix()}: no '{metric}' count found (page reworded? update PAGE_PATTERNS)")
+            errors.append(f"{SITE}: no '{metric}' count found on any page (reworded? update PAGE_PATTERNS)")
             continue
         distinct = sorted(set(values))
         page_effective[metric] = values[0]
         if distinct == [t[metric]]:
             if allowed:
-                errors.append(f"{PAGE.as_posix()}: {metric} now matches the repo ({t[metric]}); remove the stale "
+                errors.append(f"{SITE}: {metric} now matches the repo ({t[metric]}); remove the stale "
                               f"count_exception from claims row '{allowed[1]}' and update its status")
-            report.append(f"page    {metric:8} {values[0]:>4} == {t[metric]:<4} OK")
+            report.append(f"site    {metric:8} {values[0]:>4} == {t[metric]:<4} OK ({len(values)} mentions)")
         elif allowed and distinct == [allowed[0]]:
-            report.append(f"page    {metric:8} {values[0]:>4} != {t[metric]:<4} KNOWN (claims row '{allowed[1]}')")
+            report.append(f"site    {metric:8} {values[0]:>4} != {t[metric]:<4} KNOWN (claims row '{allowed[1]}')")
         else:
             want = f"{t[metric]}" + (f" or the registered exception {allowed[0]}" if allowed else "")
-            errors.append(f"{PAGE.as_posix()}: {metric} mentions {distinct}, expected {want}")
+            errors.append(f"{SITE}: {metric} mentions {distinct}, expected {want}")
 
     # --- README -------------------------------------------------------------
     for label, pat, metrics in README_REQUIRED:
@@ -148,7 +175,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 expected: int | None
                 if metric.startswith("page:"):
                     expected = page_effective.get(metric.split(":", 1)[1])
-                    where = f"what {PAGE.as_posix()} shows"
+                    where = "what the site shows"
                 else:
                     expected = t[metric]
                     where = "the repo"
@@ -177,7 +204,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print(f"[FAIL] {err}")
     if errors:
         return 1
-    print("[OK] README, project page and contracts/rules agree (known page exceptions listed in docs/claims.yml)")
+    print("[OK] README, project site and contracts/rules agree (known site exceptions listed in docs/claims.yml)")
     return 0
 
 
