@@ -82,8 +82,10 @@ def _build(seed: int, *, n_burst: int | None = None):
     def add(label: str, source_type: str, raw, ts: int) -> None:
         k = seen.get(label, 0)
         seen[label] = k + 1
-        payloads.append((steps[label], {"source_type": source_type, "raw": raw,
-                                        "meta": meta(seed, "sc", ordinal[label] * 100 + k, ts, runner_ip)}))
+        m = meta(seed, "sc", ordinal[label] * 100 + k, ts, runner_ip)
+        if source_type == "mcp_agent":
+            m["shipper_ip"] = runner_ip  # ws1 stamps the TCP peer; WS-4 scopes agent keys with it (S12)
+        payloads.append((steps[label], {"source_type": source_type, "raw": raw, "meta": m}))
 
     def call(session: str, tool: str, args: dict, ts: int) -> dict:
         return {"ts": ts, "session_id": session, "agent": "ci-build-agent", "server": "ci-tools",
@@ -157,7 +159,7 @@ def _build_decoys(seed: int) -> list:
                                    "server": "ci-tools", "tool": "read_file",
                                    "arguments": {"path": f"/workspace/lib/part_{i:03d}.py"},
                                    "outcome": "success", "client_ip": "10.81.0.7"},
-                           "meta": meta(seed, "scd", i, ts, "10.81.0.7")}))
+                           "meta": {**meta(seed, "scd", i, ts, "10.81.0.7"), "shipper_ip": "10.81.0.7"}}))
     return out
 
 
