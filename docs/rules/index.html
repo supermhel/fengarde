@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- GEN:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="ru_title">Rules · FENGARDE</title>
+<meta name="description" data-i18n-attr="content:ru_desc" content="Every FENGARDE detection rule, generated from contracts/rules: level, title, MITRE tag, status and file.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rules · FENGARDE">
+<meta property="og:description" content="Every FENGARDE detection rule, generated from contracts/rules: level, title, MITRE tag, status and file.">
+<meta property="og:url" content="https://supermhel.github.io/fengarde/rules/">
+<meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://supermhel.github.io/fengarde/rules/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site/site.css">
+<script>(function(){var t;try{t=localStorage.getItem('fg.site.theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<!-- /GEN:head -->
+</head>
+<body data-page="rules">
+<!-- GEN:header -->
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <nav class="nav" data-i18n-attr="aria-label:nav_label" aria-label="Pages">
+      <a href="../evaluators/" data-i18n="nav_eval">Evaluate</a>
+      <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a>
+      <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="../claims/" data-i18n="nav_claims">Claims</a>
+      <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a>
+      <a href="../demo/" data-i18n="nav_demo">Demo</a>
+      <a href="../rules/" data-i18n="nav_rules" aria-current="page">Rules</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
+    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="Switch between light and dark"><svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="Language"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>
+  </div>
+</header>
+<!-- /GEN:header -->
+
+<main id="main">
+  <section class="wrap page-hero">
+    <h1 class="cond" data-i18n-html="ru_h_html">58 rules, all listed.</h1>
+    <p class="lede" data-i18n-html="ru_lede_html">Generated from <a href='https://github.com/supermhel/fengarde/tree/main/contracts/rules'>contracts/rules/*.yml</a>: 53 stable and 5 experimental, 55 MITRE-tagged. Level, title, the MITRE ATT&amp;CK, ATLAS or ICS tag, and a link to each file.</p>
+  </section>
+
+  <section class="wrap" style="padding-top:20px">
+    <div class="shapes" style="display:flex;flex-wrap:wrap;gap:8px 22px;margin:18px 0 0">
+      <span class="lv critical" data-i18n="lv_critical">critical</span><span class="lv high" data-i18n="lv_high">high</span>
+      <span class="lv medium" data-i18n="lv_medium">medium</span><span class="lv low" data-i18n="lv_low">low</span>
+    </div>
+<!-- GEN:rules -->
+<section class="rdom" id="identity"><div class="rdom-h"><h2 class="cond" data-i18n="dom_identity">Identity, network and hosts</h2><span class="rdom-n mono">35</span></div><ul class="rlist">
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">LSASS memory dump started from the command line</span><span class="mt mono">TA0006 · T1003.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_lsass_dump_cmdline.yml">win_lsass_dump_cmdline.yml</a></span></li>
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">Suspicious process access to lsass.exe</span><span class="mt mono">TA0006 · T1003.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_lsass_access_suspicious.yml">win_lsass_access_suspicious.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Authentication brute-force against one host (source IP not recorded)</span><span class="mt mono">TA0006 · T1110 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_bruteforce_sourceless.yml">common_bruteforce_sourceless.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Authentication brute-force from single source</span><span class="mt mono">TA0006 · T1110 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_bruteforce.yml">common_bruteforce.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">certutil used to download a file</span><span class="mt mono">TA0011 · T1105 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_certutil_download.yml">win_certutil_download.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Credential stuffing (one account attempted from many distinct source IPs)</span><span class="mt mono">TA0006 · T1110.004 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_password_spray.yml">common_password_spray.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Document host spawned a shell or script host</span><span class="mt mono">TA0002 · T1204.002 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_office_spawns_shell.yml">win_office_spawns_shell.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Event log cleared from the command line</span><span class="mt mono">TA0005 · T1070.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_event_log_cleared_cmdline.yml">win_event_log_cleared_cmdline.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Impossible travel (same account, distinct countries in a short window) <span class="exp" data-i18n="ru_exp">experimental</span></span><span class="mt mono">TA0001 · T1078 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_impossible_travel.yml">common_impossible_travel.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Lateral movement (one account auth success to many distinct hosts)</span><span class="mt mono">TA0008 · T1021 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_lateral_movement.yml">common_lateral_movement.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Lateral movement from one source host (any number of accounts)</span><span class="mt mono">TA0008 · T1021 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_lateral_movement_by_source.yml">common_lateral_movement_by_source.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Local account created or added to Administrators from the command line (net user /add)</span><span class="mt mono">TA0003 · T1136.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_local_account_created.yml">win_local_account_created.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Password spray (one source failing against many distinct accounts)</span><span class="mt mono">TA0006 · T1110.003 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_password_spray_by_source.yml">common_password_spray_by_source.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Port scan from single source (many distinct destination ports)</span><span class="mt mono">TA0007 · T1046 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_port_scan.yml">common_port_scan.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Privileged group membership grant</span><span class="mt mono">TA0003 · T1098 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_priv_grant.yml">common_priv_grant.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Privileged logon outside business hours</span><span class="mt mono">TA0004 · T1078 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_after_hours_admin.yml">common_after_hours_admin.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Rapid account create-then-delete (same target account)</span><span class="mt mono">TA0003 · T1136 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_rapid_account_lifecycle.yml">common_rapid_account_lifecycle.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Sensitive Active Directory attribute modified</span><span class="mt mono">TA0003 · T1098 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_ad_sensitive_attribute_modified.yml">win_ad_sensitive_attribute_modified.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Service installed from a suspicious path</span><span class="mt mono">TA0003 · T1543.003 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_service_installed_suspicious_path.yml">win_service_installed_suspicious_path.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Suricata IDS alert with signature severity 1 (high)</span><span class="mt mono">— · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_ids_high_severity_alert.yml">common_ids_high_severity_alert.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Suspicious PowerShell script content</span><span class="mt mono">TA0002 · T1059.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_powershell_suspicious_script.yml">win_powershell_suspicious_script.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Volume shadow copies deleted or recovery disabled from the command line</span><span class="mt mono">TA0040 · T1490 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_shadow_copy_deleted.yml">win_shadow_copy_deleted.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Windows audit log cleared</span><span class="mt mono">TA0005 · T1070.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_audit_log_cleared.yml">win_audit_log_cleared.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Authentication brute-force against one account (any number of sources)</span><span class="mt mono">TA0006 · T1110 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_bruteforce_by_account.yml">common_bruteforce_by_account.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">DNS query volume to many distinct domains from one source</span><span class="mt mono">TA0011 · T1071.004 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_dns_exfil.yml">common_dns_exfil.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">DNS tunnelling shape - many distinct names under one parent domain</span><span class="mt mono">TA0011 · T1071.004 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_dns_tunnel_by_domain.yml">common_dns_tunnel_by_domain.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Horizontal sweep (one source denied across many distinct hosts)</span><span class="mt mono">TA0007 · T1046 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_port_sweep.yml">common_port_sweep.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">PowerShell started with an encoded command</span><span class="mt mono">TA0002 · T1059.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_powershell_encoded_command.yml">win_powershell_encoded_command.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)</span><span class="mt mono">TA0007 · T1046 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_refused_connection_scan.yml">common_refused_connection_scan.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Regular-interval outbound connections from one source (beaconing)</span><span class="mt mono">TA0011 · T1071 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_beaconing.yml">common_beaconing.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Service created from the command line (sc.exe create)</span><span class="mt mono">TA0003 · T1543.003 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_service_created_cmdline.yml">win_service_created_cmdline.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Sustained credential stuffing (one account from many distinct source IPs over 24 hours) <span class="exp" data-i18n="ru_exp">experimental</span></span><span class="mt mono">TA0006 · T1110.004 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_credential_stuffing_sustained.yml">common_credential_stuffing_sustained.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+) <span class="exp" data-i18n="ru_exp">experimental</span></span><span class="mt mono">— · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_large_outbound_flow.yml">common_large_outbound_flow.yml</a></span></li>
+<li class="rl"><span class="lv low" data-i18n="lv_low">low</span><span class="rt">Port scan against one target (any number of sources)</span><span class="mt mono">TA0007 · T1046 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/common_port_scan_by_target.yml">common_port_scan_by_target.yml</a></span></li>
+<li class="rl"><span class="lv low" data-i18n="lv_low">low</span><span class="rt">Scheduled task created from the command line (schtasks /create)</span><span class="mt mono">TA0003 · T1053.005 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/win_scheduled_task_created.yml">win_scheduled_task_created.yml</a></span></li>
+</ul></section>
+<section class="rdom" id="cloud"><div class="rdom-h"><h2 class="cond" data-i18n="dom_cloud">Cloud, mail, containers and automation</h2><span class="rdom-n mono">8</span></div><ul class="rlist">
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">AWS root console login without MFA</span><span class="mt mono">TA0001 · T1078.004 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/cloud_root_console_login.yml">cloud_root_console_login.yml</a></span></li>
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">Mass VM deletion from one source address (any number of accounts)</span><span class="mt mono">TA0040 · T1485 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/dc_mass_vm_delete_by_source.yml">dc_mass_vm_delete_by_source.yml</a></span></li>
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">Mass VM deletion via hypervisor API (ransomware / sabotage pattern)</span><span class="mt mono">TA0040 · T1485 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/dc_mass_vm_delete.yml">dc_mass_vm_delete.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Mailbox rule forwards mail to an external address</span><span class="mt mono">TA0009 · T1114.003 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/m365_inbox_rule_external_forward.yml">m365_inbox_rule_external_forward.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Privileged container created via the Kubernetes API</span><span class="mt mono">TA0002 · T1610 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/dc_privileged_container.yml">dc_privileged_container.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Inbound email with a macro-capable attachment was delivered</span><span class="mt mono">TA0001 · T1566.001 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/email_macro_attachment_delivered.yml">email_macro_attachment_delivered.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">n8n automation-platform activity outside business hours</span><span class="mt mono">TA0004 · T1078 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/n8n_workflow_modified_after_hours.yml">n8n_workflow_modified_after_hours.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">n8n new webhook exposed</span><span class="mt mono">TA0003 · T1133 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/n8n_new_webhook_exposed.yml">n8n_new_webhook_exposed.yml</a></span></li>
+</ul></section>
+<section class="rdom" id="ot"><div class="rdom-h"><h2 class="cond" data-i18n="dom_ot">Operational technology</h2><span class="rdom-n mono">8</span></div><ul class="rlist">
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Modbus/TCP write outside the expected address range (unauthorized write)</span><span class="mt mono">TA0106 · T0855 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_modbus_unauthorized_write.yml">ot_modbus_unauthorized_write.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">New OT device appeared on the OT inventory segment</span><span class="mt mono">TA0108 · T0864 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_new_device_on_segment.yml">ot_new_device_on_segment.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">OT configuration/firmware node changed</span><span class="mt mono">TA0106 · T0836 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_config_change.yml">ot_config_change.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">OT control-system write outside the maintenance window</span><span class="mt mono">TA0106 · T0836 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_write_outside_maintenance.yml">ot_write_outside_maintenance.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">OT write command (Modbus/TCP or DNP3) seen on the wire from a source not on the authorised-writer list <span class="exp" data-i18n="ru_exp">experimental</span></span><span class="mt mono">TA0106 · T0855 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_write_unlisted_source.yml">ot_write_unlisted_source.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">Multiple distinct sources connecting to the same PLC (concurrent)</span><span class="mt mono">TA0108 · T0864 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_new_engineering_connection.yml">ot_new_engineering_connection.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">OPC UA write to a node not on the authorised-node list <span class="exp" data-i18n="ru_exp">experimental</span></span><span class="mt mono">TA0106 · T0855 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_opcua_write_unauthorized_node.yml">ot_opcua_write_unauthorized_node.yml</a></span></li>
+<li class="rl"><span class="lv low" data-i18n="lv_low">low</span><span class="rt">Modbus/TCP write outside the expected address range, ticketed (authorized change)</span><span class="mt mono">TA0106 · T0855 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/ot_modbus_unauthorized_write_ticketed.yml">ot_modbus_unauthorized_write_ticketed.yml</a></span></li>
+</ul></section>
+<section class="rdom" id="ai"><div class="rdom-h"><h2 class="cond" data-i18n="dom_ai">AI agents</h2><span class="rdom-n mono">5</span></div><ul class="rlist">
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">AI agent tool call carries a destructive command pattern</span><span class="mt mono">TA0040 · T1485 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/agent_destructive_command.yml">agent_destructive_command.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">AI agent tool call accessed credential material</span><span class="mt mono">TA0006 · T1552 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/agent_credential_file_access.yml">agent_credential_file_access.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">AI agent tool call reached a non-allowlisted domain</span><span class="mt mono">TA0011 · T1071 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/agent_egress_non_allowlisted_domain.yml">agent_egress_non_allowlisted_domain.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">AI agent tool call carries a prompt-injection indicator</span><span class="mt mono">AML.TA0004 · AML.T0051 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/agent_prompt_injection_indicator.yml">agent_prompt_injection_indicator.yml</a></span></li>
+<li class="rl"><span class="lv medium" data-i18n="lv_medium">medium</span><span class="rt">AI agent tool-call burst (runaway/abused agent session)</span><span class="mt mono">— · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/agent_tool_call_burst.yml">agent_tool_call_burst.yml</a></span></li>
+</ul></section>
+<section class="rdom" id="bank"><div class="rdom-h"><h2 class="cond" data-i18n="dom_bank">Banking data</h2><span class="rdom-n mono">2</span></div><ul class="rlist">
+<li class="rl"><span class="lv critical" data-i18n="lv_critical">critical</span><span class="rt">Privileged database operation on a banking DB</span><span class="mt mono">TA0004 · T1548 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/bank_db_priv_esc.yml">bank_db_priv_esc.yml</a></span></li>
+<li class="rl"><span class="lv high" data-i18n="lv_high">high</span><span class="rt">Mass cardholder-data read (one database object hammered, bank)</span><span class="mt mono">TA0009 · T1005 · <a href="https://github.com/supermhel/fengarde/blob/main/contracts/rules/bank_mass_card_read.yml">bank_mass_card_read.yml</a></span></li>
+</ul></section>
+<!-- /GEN:rules -->
+  </section>
+
+  <section class="block wrap" id="parsers">
+    <div class="sec-head">
+      <h2 class="big cond" data-i18n="ru_parsers_h">What feeds them</h2>
+      <p data-i18n="ru_parsers_p">21 parsers turn raw logs into OCSF, one module per source:</p>
+    </div>
+<!-- GEN:parsers -->
+<ul class="plist"><li class="mono">CiscoAsa</li><li class="mono">ActiveDirectory</li><li class="mono">VmwareVsphere</li><li class="mono">LinuxSsh</li><li class="mono">GenericSyslog</li><li class="mono">WindowsEventLog</li><li class="mono">DbAudit</li><li class="mono">McpAgent</li><li class="mono">OpcUaAudit</li><li class="mono">N8nAudit</li><li class="mono">DnsQuery</li><li class="mono">K8sAudit</li><li class="mono">Cef</li><li class="mono">CloudTrail</li><li class="mono">Sysmon</li><li class="mono">ModbusAnomaly</li><li class="mono">InventoryDiff</li><li class="mono">MailGateway</li><li class="mono">M365Audit</li><li class="mono">SuricataEve</li><li class="mono">ZeekJson</li></ul>
+<!-- /GEN:parsers -->
+  </section>
+</main>
+
+<!-- GEN:footer -->
+<footer class="foot">
+  <div class="wrap">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <div class="foot-row">
+      <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+    </div>
+  </div>
+</footer>
+<!-- /GEN:footer -->
+<script src="../site/data.js"></script>
+<script src="../site/site.js"></script>
+</body>
+</html>

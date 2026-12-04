@@ -15,7 +15,7 @@ zero-infra tools and their tests are untouched.
 ## Start
 
 ```sh
-python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, mode 600, git-ignored
+python tools/hardened_env.py --write infra/hardened.env     # once: random secrets, owner-only, git-ignored
 make up-hardened                                            # check (strict), then compose up
 ```
 
@@ -30,7 +30,27 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 Then trust Caddy's local root once and open the console at `https://siem.internal`, as described in
 [tls-profile.md](tls-profile.md) (add `siem.internal` and `ingest.internal` to your hosts file for
 127.0.0.1, or for `FENGARDE_TLS_BIND`). Log in as `admin` with `FENGARDE_ADMIN_PASSWORD` from the
-env file, then enable TOTP for that account on the Account page.
+env file. The console opens the Account page and nothing else: the hardened profile requires TOTP for
+every admin (`FENGARDE_REQUIRE_ADMIN_MFA=true`), so WS-3 answers every other request from that
+session with 403 `mfa_setup_required` until you have added the secret to an authenticator app and
+verified a code. The session that verified the code then works normally, and WS-3 ends every
+other session of that account; later logins need the code. The second factor counts per session:
+a session that logged in with the password alone stays enrolment-only, even after the account has
+enrolled from another session. Enrol right after the install: until then the admin account is
+protected by its password alone, and whoever knows it can enrol first (see Known limits).
+
+While TOTP is active, a new secret is refused (409) unless you replace your own authenticator with
+a current code from it (Account page, "Replace authenticator"), or a full admin resets another
+user's TOTP with `"reset": true` for a lost device. Either way the target's other sessions end,
+and the reset is audited as `mfa_reset`. Wrong enrolment codes are locked out per account (5 in 5
+minutes). If the user store fails while a new secret is requested, WS-3 answers 503 and changes
+nothing, rather than reading the error as "no TOTP". "Full admin" (a session that presented a code)
+applies only while `FENGARDE_REQUIRE_ADMIN_MFA` is on, as in this profile. Without it (the demo
+stack), any admin session, password-only included, can reset another admin's TOTP.
+
+A code for a new secret must come from the step after the one you used to request it. A code is
+accepted once, so verifying in the same 30-second step answers 401 and counts as a wrong code.
+Wait for the next code (seen live, below).
 
 Every required secret of the core stack is written `${VAR:?...}` in the override (Redis, the API
 key and pepper, the first console admin, the HTTP ingest token, the three OpenSearch users and the Dashboards cookie password), so
@@ -112,7 +132,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
-| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). MFA (TOTP) is available per user, not forced (LIMIT below). |
+| 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
@@ -213,8 +233,21 @@ name.
 
 ## Known limits (the check prints them as LIMIT)
 
-- **MFA is not forced.** TOTP is per-user opt-in; enable it for every admin right after the first
-  login. Enforcing it needs a ws3 change (follow-up).
+- **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
+- **The first enrolment trusts the password.** Until an admin has enrolled, or after a full admin
+  resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
+  the second factor, and the other party's sessions end. Enrol right after the install and after
+  creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
+- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
+  can copy a full admin's session row under another token. Redis is password-protected and not
+  published; this predates S3b. Binding the token into the signature is a follow-up.
+- **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
+  enable or verify count per account in a separate namespace. Someone holding the password
+  therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
+  million codes per step.
+- **The machine key has no second factor.** `FENGARDE_API_KEY` (in `infra/hardened.env`) passes
+  `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
+  env file holds a credential that MFA does not cover.
 - **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
   but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-3 to WS-6 do not. None of them is
   published; anyone who can join the compose network can read that traffic. Follow-up: TLS for
@@ -250,8 +283,15 @@ name.
   holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
   passes as fresh. Any demo start writes the `demo` marker, so this matters only when
   `hardened-profile-state` was deleted separately.
-- **`infra/hardened.env` is mode 600 on POSIX only.** On Windows the mode bits are ignored; restrict
-  the file yourself (for example `icacls infra\hardened.env /inheritance:r /grant:r "%USERNAME%:F"`).
+- **`infra/hardened.env` is owner-only from creation, and only then.** `tools/hardened_env.py`
+  creates the file (never an existing one) already restricted: POSIX mode 600; on Windows, where mode
+  bits are ignored, a protected access list with one entry, the current user's SID with full access,
+  set by `CreateFileW` at creation, so the file never inherits the folder's entries. Owner and access
+  list are checked on the open handle before any secret is written, the secrets go through that same
+  handle, and on Windows no other handle can open, rename or delete the file meanwhile (share mode 0).
+  Afterwards the path must still name that file; any failure deletes it and exits 1. Tested with a
+  fake Win32 API on Linux and the real one on Windows (CI job `env-file-acl-windows`). Not covered:
+  it does not re-check later (an administrator, a backup tool, a copy or a move can widen access).
 - **The users file is rewritten when the OpenSearch container is recreated.** The marker
   `.fengarde-hardened` lives in the container filesystem, not in a volume. That is harmless: the
   security index in `os-data` is already initialised and is not re-read from the file.
@@ -265,13 +305,16 @@ name.
   yourself. Follow-up (S3b): `tools/hardened_env.py` writes a sender-tokens file and this override
   mounts it.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
-- **The live boot is not part of CI.** It was run by hand (below); CI checks the configuration
-  only.
+- **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
+  (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with
+  `tools/hardened_live_check.py` (see "Live check"). It does not cover what the hand runs below
+  also checked: the Dashboards login itself (CI checks only that anonymous access gets 401), the
+  Grafana guard, the RBAC store surviving a ws3 restart, and Docker Desktop on Windows.
 
 ## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs on 2026-12-02 and more on 2026-12-03, each starting on a fresh set of volumes. None is
-part of CI.
+Two runs on 2026-12-02 and more on 2026-12-03, each starting on a fresh set of volumes, all by
+hand, before CI job `hardened-boot` existed.
 
 ### First run
 
@@ -431,7 +474,62 @@ multi-node cluster.
 These runs were made on each branch before #256 and #262 met: the merged profile (volume guard
 and FENGARDE's own OpenSearch TLS together) has not been booted by hand yet.
 
-## Live check (manual, not reproduced in CI)
+### S3b item c (admin TOTP), 2026-12-03 (branch head daf3e638)
+
+Volumes from an earlier hardened run, whose `admin` had no TOTP. Requests went through Caddy and
+nginx to WS-3, which logged `FENGARDE_REQUIRE_ADMIN_MFA=true`.
+
+- Login as `admin`: 200, `mfa_setup_required: true`; `/api/auth/me` 200 with the same flag.
+- With that session: `/api/alerts`, `/api/incidents`, `/api/audit`, `GET` and `POST
+  /api/triage/users` answered 403 `mfa_setup_required`. `/api/ops/ws1`, which nginx gates with
+  `auth_request /auth/check-admin`, answered 403 as well.
+- `mfa/enable` 200 and `mfa/verify` 200 (`mfa_active: true`). The same session then got
+  `mfa_setup_required: false` and 200 on `/api/alerts`, `/api/ops/ws1` and `/api/audit`.
+- Next login without a code: 401. With the next code: 200, `mfa_setup_required: false`.
+- Not covered: the console's enrolment screen in a browser (the flow above is the HTTP API it calls).
+
+### S3b item c review fixes, 2026-12-03 (branch head c11766fc)
+
+New compose project, fresh volumes; `up -d --build` exited 0 after 234 s. Every request went through
+Caddy and nginx to WS-3.
+
+- **Per-session gate**: two password-only sessions; the first one's `enable` ended the second one
+  (401). A session opened between enable and verify was enrolment-only and was ended by `verify`.
+  The verifying session became a full admin (alerts and audit 200). A login without a code then
+  got 401. A login with a code got a full session.
+- **Replace**: `enable` without a code 409, with a wrong code 409, with a current code 200 (other
+  sessions ended; this one enrolment-only until verified). Verify in the same 30 s step 401 (the
+  code's step was used), in the next step 200.
+- **Reset**: an admin `bob` enrolled. Another admin's `enable` for bob without `reset` 409, with
+  `"reset": true` 200. Bob's session ended; his next password login was enrolment-only. The audit
+  trail holds `mfa_reset`.
+- **Console**: the Account page (page text in a browser, English and German) shows "Two-factor
+  authentication is active." with Password, "Current 6-digit code" and "Replace authenticator";
+  no console errors.
+- **Redis**: the bus Redis runs the Lua compare-and-set that `mark_mfa` now uses; a missing key is
+  not created and the TTL is kept.
+- The 503 on a user-store error and the `mark_mfa` race are tested in
+  `services/ws3-indexer/test_admin_mfa_required.py`, not live (this run used the code before them).
+
+## Live check
+
+`tools/hardened_live_check.py` checks a running hardened stack from outside: every service healthy
+and no demo feeder; compose refuses to render without `FENGARDE_ADMIN_PASSWORD` or
+`FENGARDE_INGEST_TOKEN`; OpenSearch 401 for anonymous and the demo credentials, 200 for the three
+FENGARDE users, WS-3 configured as `fengarde_indexer`; console, OpenSearch, Redis, HTTP ingest and
+syslog TCP not reachable from the host, Dashboards and the inventory API 401 anonymous; the console
+over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wrong password, admin
+login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
+`https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
+indexed in `events-*`. Secrets go to curl on stdin, never on a command line. Exit 0 all passed, 1 a
+check failed, 2 the stack is not up. CI job `hardened-boot` runs it on fresh volumes on every PR;
+`tools/test_hardened_live_check.py` (gate) proves each check can fail.
+
+```sh
+python tools/hardened_live_check.py --env-file infra/hardened.env
+```
+
+The same by hand, a few of the checks:
 
 Only one stack at a time: the hardened profile uses the same container names and ports as the
 demo stack.

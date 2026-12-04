@@ -616,7 +616,12 @@ def evaluate(cfg: dict) -> list[Finding]:
     rbac, key = ws3.get("FENGARDE_RBAC_DB", ""), ws3.get("FENGARDE_API_KEY", "")
     if rbac:
         add("CLOSED", "console-login", "2", f"RBAC on (FENGARDE_RBAC_DB={rbac}): the console asks for a login")
-        add("LIMIT", "console-mfa", "2", "TOTP MFA is per-user opt-in; nothing forces an admin to enable it")
+        if ws3.get("FENGARDE_REQUIRE_ADMIN_MFA", "").strip().lower() in ("1", "true", "yes"):
+            add("CLOSED", "console-mfa", "2",
+                "TOTP required for admins: an admin without it can only enrol (FENGARDE_REQUIRE_ADMIN_MFA)")
+        else:
+            add("OPEN", "console-mfa", "2",
+                "admins may sign in with a password alone: TOTP is per-user opt-in (set FENGARDE_REQUIRE_ADMIN_MFA=true)")
         if ws3.get("FENGARDE_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"):
             add("CLOSED", "session-cookie-secure", "2", "session cookie carries Secure (HTTPS only)")
         elif "caddy" in svcs:

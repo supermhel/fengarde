@@ -30,8 +30,8 @@
 #
 # Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
 # derives them from contracts/rules/*.yml and the parser registry and compares
-# README.md and docs/index.html against them. The one tolerated mismatch is the
-# row with `count_exception` below.
+# README.md and the project site against them. A known mismatch can be pinned
+# with a `count_exception` (file: site) on a non-PASS row; none is pinned today.
 
 claims:
 
@@ -223,18 +223,20 @@ claims:
 
 # ----------------------------------------------------------------------- Try it
 - id: try-project-page
-  claim: "The project page shows the real console on a recording of a lab run, with 46 of the 58 rules the repo ships today."
+  claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "46 of the 58 rules the repo ships today; the page has not been regenerated since"
+  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
     - path: docs/console-demo.md
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "The README row states the page is stale; check_counts.py verifies both numbers. The page's own claim is row page-rule-count (FAIL)."
-  exit: "Page regenerated; the README row then drops the '46 of' wording."
+  note: "build_site.py renders the rule list and every count from contracts/rules and the parser registry; check_counts.py verifies the README number against what the site shows. The page tests (tools/console_e2e/pages.mjs) run locally against a static server, not in CI."
+  exit: "A site count or the rule list drifts from the repo (build_site.py --check or check_counts.py fails)."
 
 - id: try-one-minute
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
@@ -290,9 +292,16 @@ claims:
     that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
     or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
-    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1). The sample's
-    provenance lists 20 unresolved event ids for the port-scan alert (its ASA events are not in
-    the package); the verifier checks the chain, not completeness.
+    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1, design in ADR-013).
+    Completeness (roadmap S11, 2026-12-02): the sample used to list 20 unresolved event ids for the
+    port-scan alert. Root cause: WS-4 cited the distinct-count rule's counted values (dst ports) as
+    event_ids; it now cites one real event per distinct value (up to 50; the rest counted as omitted),
+    and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
+    the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
+    INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
+    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
+    means every cited event is present, not that every contributing event is cited
+    (tools/test_verify_evidence.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -545,7 +554,7 @@ claims:
   runs_in: manual
   evidence:
     - path: docs/console-demo.md
-    - path: docs/demo
+    - path: docs/console
   exit: "The demo build breaks or stops labelling recorded data."
 
 - id: cap-triage
@@ -776,23 +785,23 @@ claims:
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
-  claim: "Prometheus health panel with data is not proven; the unreachable state is tested."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
-  quote: "| Prometheus health panel with data | ⚠️ Not proven |"
-  status: FAIL
+  quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
+  status: PASS
   runs_in: manual
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/live-verification-2026-12-02.md
   note: >-
-    The populated state is now proven, so "not proven" no longer holds. 2026-12-02 on
+    Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "The README row says the populated panel is proven (targets, scrape ages, event rates; no CPU or memory), with this evidence."
+  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -826,7 +835,7 @@ claims:
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
-    corpus's Security+Sysmon records. The other 52 rules have no oracle label
+    corpus's Security+Sysmon records. The other 52 have no oracle label
     there (13 fire unlabelled), so this is not a whole-ruleset FP claim.
   exit: "A corpus run regresses."
 
@@ -885,37 +894,43 @@ claims:
   evidence:
     - path: benchmark/loadtest.md
     - path: tools/fengarde_loadtest_live.py
+    - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
     58-rule set. The README contradicts itself: its table reports 500 events/s for
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
+    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
+    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
+    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
+    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
+    WS-8 backlog flat. Labelled "CI runner
+    envelope, not server hardware": it does not settle this row, which needs an idle
+    host measurement with the README table and prose in agreement.
   exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
-  claim: "Project page: '46 rules, all listed.', '46 rules, 45 MITRE-tagged', '19 parsers to OCSF' (English and German)."
+  claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
   source: docs/index.html
-  status: FAIL
+  status: PASS
   runs_in: gate
   evidence:
-    - path: docs/index.html
+    - path: docs/site/strings.json
+    - path: tools/build_site.py
+      cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  count_exception:
-    file: docs/index.html
-    metrics:
-      rules: 46
-      mitre: 45
-      parsers: 19
   note: >-
-    The repo ships 58 rules, 55 MITRE-tagged, and 21 parsers. Owner decision
-    2026-12-01: no stopgap edit to the page; the redesign (roadmap P1)
-    regenerates it. check_counts.py tolerates exactly these values on the page,
-    fails on any other wrong number, and fails once the page shows the true
-    count while this exception is still here. Not count-checked: the page's
-    "7 for OT", "5 for AI agents" and "12 console views" (README says eleven).
-  exit: "Page regenerated with derived counts; delete count_exception and set PASS."
+    Was FAIL with a pinned count_exception (46/45/19 for rules, MITRE tags, parsers)
+    while the October page was hand-written. The redesigned site (roadmap P1)
+    keeps every count as a placeholder in docs/site/strings.json; build_site.py
+    fills it from check_counts.truth() and the console's App.tsx (views), and
+    --check fails on a stale page. check_counts.py strips tags from every site
+    page and scans strings.json, so a hand-typed number anywhere fails. Not
+    count-checked by check_counts.py: the console view count and the OT-rule
+    count, which build_site.py derives the same way.
+  exit: "A site page or strings.json states a count that differs from the repo (check_counts.py fails) or a generated part is stale (build_site.py --check fails) -> FAIL."
 
 - id: causal-key-linked
   claim: >-
@@ -983,6 +998,10 @@ claims:
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
     turn the test red. Not measured on a live stack. Client-certificate
     identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
+    by the sender, not the peer address (L3), and the idempotent ingest_id
+    and the per-source rate bucket are per sender (L4); both are in the
+    cited tests and mutation-checked.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
@@ -1097,6 +1116,8 @@ claims:
       cmd: python services/ws3-indexer/test_opensearch_tls.py
     - path: tools/test_rotate_hardened.py
       cmd: python tools/test_rotate_hardened.py
+    - path: services/ws3-indexer/test_admin_mfa_required.py
+      cmd: python services/ws3-indexer/test_admin_mfa_required.py
     - path: docs/hardened-profile.md
   note: >-
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
@@ -1104,7 +1125,7 @@ claims:
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
     to render when missing, that each published port has a recorded reason, that opening any one surface on the
-    rendered config (34 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    rendered config (35 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
     profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
     kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
     that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
@@ -1112,31 +1133,48 @@ claims:
     guard, directly or through its dependencies, whose entrypoint, script and read-only /check mounts are pinned and
     whose script refuses demo data on temp directories; every demo start marks the shared state volume first (the
     base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
-    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b). S3b d: OpenSearch HTTP and transport
-    TLS use FENGARDE's own CA (demo installer off), WS-3, provisioning and Dashboards verify certificate and host
-    name (test_opensearch_tls.py runs a real TLS server: right CA passes, another CA, a wrong host name, the system
-    store and a missing CA file are refused), and the TLS keys are mounted only where needed; the certificate
-    script, run with a stub keytool, puts only ca.pem in the public volume, shows keytool's errors and re-issues a
-    half-replaced set; no compose file repeats a key in one mapping. S3b e: tools/rotate_hardened.py is tested
-    against a fake stack: services first; each undo is registered before its change and checked by logging in with
-    the old value, so a failed check or a lost answer is undone (review cases R1-R3), and so is Ctrl-C or an
-    unexpected error, with one failed undo not skipping the others; an undo that cannot be checked (also after a
-    second Ctrl-C) gives STATE UNCERTAIN, exit 3 and the .rotating file kept, never "rolled back"; an env file that
-    cannot be replaced after every change was checked gives STATE (services on the new values), exit 3 and the
-    .rotating file kept; a failed restart after a complete rotation exits 4; a container-name clash with another
-    compose project and --no-restart with the admin password are refused before any change; no value on a command
-    line. The rollback paths are tested with the fake stack only, not live. Disclosed as LIMIT by the check itself:
-    MFA is per-user opt-in. Whether the stack boots with these settings is the separate row hardened-profile-live.
+    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b), and that ws3 requires TOTP for admins
+    (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement itself is tested in services/ws3-indexer/test_admin_mfa_required.py:
+    per session, so a password-only session is never upgraded and verify ends the account's other sessions; an active
+    TOTP is re-provisioned only with a current code or an explicit admin reset; a user-store error there answers 503 and
+    changes nothing; mark_mfa is a Redis compare-and-set that never brings back a deleted session; wrong enrolment codes
+    lock out). S3b d: OpenSearch HTTP and transport TLS use FENGARDE's own CA (demo installer off), WS-3, provisioning
+    and Dashboards verify certificate and host name (test_opensearch_tls.py runs a real TLS server: right CA passes,
+    another CA, a wrong host name, the system store and a missing CA file are refused), and the TLS keys are mounted
+    only where needed; the certificate script, run with a stub keytool, puts only ca.pem in the public volume, shows
+    keytool's errors and re-issues a half-replaced set; no compose file repeats a key in one mapping. S3b e:
+    tools/rotate_hardened.py is tested against a fake stack: services first; each undo is registered before its change
+    and checked by logging in with the old value, so a failed check or a lost answer is undone (review cases R1-R3), and
+    so is Ctrl-C or an unexpected error, with one failed undo not skipping the others; an undo that cannot be checked
+    (also after a second Ctrl-C) gives STATE UNCERTAIN, exit 3 and the .rotating file kept, never "rolled back"; an env
+    file that cannot be replaced after every change was checked gives STATE (services on the new values), exit 3 and the
+    .rotating file kept; a failed restart after a complete rotation exits 4; a container-name clash with another compose
+    project and --no-restart with the admin password are refused before any change; no value on a command line. The
+    rollback paths are tested with the fake stack only, not live. Whether the stack boots with these settings is the
+    separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
-  source: "not claimed publicly (guard row; README says the profile was booted by hand and the live boot is not part of CI)"
+  source: "not claimed publicly (guard row; README says the profile was booted by hand twice and CI boots it on every PR)"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job hardened-boot"
+    - path: tools/hardened_live_check.py
+      cmd: python tools/hardened_live_check.py --env-file infra/hardened.env
+    - path: tools/test_hardened_live_check.py
+      cmd: python tools/test_hardened_live_check.py
     - path: docs/hardened-profile.md
   note: >-
+    CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
+    tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
+    no demo feeder; compose refuses without FENGARDE_ADMIN_PASSWORD / FENGARDE_INGEST_TOKEN; OpenSearch 401 anonymous
+    and demo credentials, 200 for the three users, WS-3 as fengarde_indexer; host ports closed, Dashboards and
+    inventory 401; console over Caddy TLS with a Secure, HttpOnly, SameSite=Strict cookie; HTTP ingest 401/401/200 and
+    the event indexed in events-*. Not in CI: Dashboards login itself, the Grafana guard, RBAC store surviving a ws3
+    restart, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
     docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
@@ -1153,13 +1191,16 @@ claims:
     the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
     2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
     before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
-    FENGARDE_ADOPT_VOLUMES=hardened.
-    S3b d+e run
-    on 2026-12-03 (fresh volumes): OpenSearch HTTP and transport on FENGARDE-issued certificates, plain HTTP and
-    the system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch
-    and Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final
-    compose restart failed on a name clash with another project's container, the tool exited 1, and the message
-    was improved. Review-fix run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20
-    security-auditlog documents holds a password or a password hash; the preflight found the real
-    siem-prometheus clash. Manual, not CI.
-  exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
+    FENGARDE_ADOPT_VOLUMES=hardened. Run of 2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an
+    enrolment-only session (403 mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops
+    route), enable and verify turned the same session into a full one, and the next login needed the code. Run on the
+    review fixes (head c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session
+    never became full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without
+    reset, 200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. S3b d+e
+    run on 2026-12-03 (fresh volumes): OpenSearch HTTP and transport on FENGARDE-issued certificates, plain HTTP and the
+    system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch and
+    Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final compose restart
+    failed on a name clash with another project's container, the tool exited 1, and the message was improved. Review-fix
+    run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
+    password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
+  exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."

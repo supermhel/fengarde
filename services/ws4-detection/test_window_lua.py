@@ -18,7 +18,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from shared.window import _HIT_DISTINCT_GT_LUA, _HIT_LUA, RedisWindowCounter  # noqa: E402
+from shared.window import (  # noqa: E402
+    _HIT_DISTINCT_GT_LUA,
+    _HIT_LUA,
+    _KEYED_READ_LUA,
+    _RECORD_KEYED_LUA,
+    RedisWindowCounter,
+)
 
 FAILS: list[str] = []
 
@@ -174,8 +180,41 @@ def test_redis_capped_members_one_pipeline_round_trip():
     check(c.log[2][1] == "ns:d:k", "distinct windows live under the :d: key")
 
 
+def test_keyed_evidence_scripts_dispatch():
+    """S11 review F1/F4: record_keyed is one registered script over the zset (tag -> time)
+    and the hash (tag -> member), with the same trim bound / ttl as hit(); the capped read
+    is one script returning {ZCARD, members}. The live test runs both scripts on Redis."""
+    c = _LuaClient()
+    w = RedisWindowCounter(c, namespace="ns")
+    n = w.record_keyed("r:g#ev", 1_750_000_000_000, 60_000, 443, "evt-9")
+    check(n == 7, f"returns the script's count: {n}")
+    src, keys, args = c.calls[0]
+    check(src == _RECORD_KEYED_LUA and keys == ["ns:k:r:g#ev", "ns:kh:r:g#ev"], f"keyed script/keys: {keys}")
+    check(args == ["443", 1_750_000_000_000, 1_750_000_000_000 - 60_000 - 1, 61, "evt-9"],
+          f"args = tag, score, trim bound, ttl, member: {args}")
+
+    class _ReadScript(_Script):
+        def __call__(self, keys, args):
+            self.log.append((self.src, list(keys), list(args)))
+            return [3, "evt-1", b"evt-2"]
+
+    class _ReadClient(_LuaClient):
+        def register_script(self, src):
+            self.registered.append(src)
+            return _ReadScript(src, self.calls)
+
+    rc = _ReadClient()
+    page, omitted = RedisWindowCounter(rc, namespace="ns").keyed_members_capped("r:g#ev", 2)
+    src, keys, args = rc.calls[0]
+    check(src == _KEYED_READ_LUA and keys == ["ns:k:r:g#ev", "ns:kh:r:g#ev"] and args == [2],
+          f"read script/keys/args: {keys} {args}")
+    check(page == ["evt-1", "evt-2"] and omitted == 1, f"page decoded, omitted = card - cap: {page} {omitted}")
+    check(c.pipelines == 0 and rc.pipelines == 0, "no pipeline on the Lua path")
+
+
 def main() -> int:
-    for fn in (test_hit_uses_one_script_with_pipeline_equivalent_args,
+    for fn in (test_keyed_evidence_scripts_dispatch,
+               test_hit_uses_one_script_with_pipeline_equivalent_args,
                test_hit_distinct_uses_gt_script_on_modern_redis,
                test_legacy_redis_and_use_lua_false_and_fakes_keep_old_paths,
                test_capped_members_equal_sliced_full_read,

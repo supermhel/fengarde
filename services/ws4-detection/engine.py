@@ -385,11 +385,20 @@ def _valid_window_time(value) -> int | None:
 class _WindowPlan:
     """One stateful rule's pending window-counter call (kind: "hit",
     "distinct" or "periodic"), computed by ``Rule._plan_stateful``."""
-    __slots__ = ("kind", "key", "now", "window_ms", "value", "member")
+    __slots__ = ("kind", "key", "now", "window_ms", "value", "member", "evidence_member")
 
-    def __init__(self, kind, key, now, window_ms, value, member):
+    def __init__(self, kind, key, now, window_ms, value, member, evidence_member=None):
         self.kind, self.key, self.now, self.window_ms = kind, key, now, window_ms
         self.value, self.member = value, member
+        # distinct-count windows only: the event's REAL ingest id (None when it has none),
+        # recorded in the sibling evidence window so the alert can cite events (roadmap S11)
+        self.evidence_member = evidence_member
+
+
+def evidence_window_key(window_key: str) -> str:
+    """Sibling count window of a distinct-count rule: the ingest ids of the events that fed
+    the distinct window (the distinct window itself stores VALUES, e.g. ports). Roadmap S11."""
+    return f"{window_key}#ev"
 
 class Rule:
     def __init__(self, raw: dict, allowlists_dir: Path | None = None):
@@ -899,21 +908,35 @@ class Rule:
         if group_value is None:
             return ([own_id] if own_id else []), 0
         window_key = f"{self.id}:{self._namespaced_group(tenant, group_value)}"
+        keyed_capped = getattr(self._counter, "keyed_members_capped", None)
+        if self.distinct_field and keyed_capped is not None:
+            # Roadmap S11: one real event per distinct value (its newest), oldest value
+            # first; `omitted` counts the distinct values past the cap. Repeats of an
+            # already-cited value are not stored, so they are neither cited nor counted.
+            ids, omitted = keyed_capped(evidence_window_key(window_key), self._MAX_CONTRIBUTING_IDS)
+            ids = [str(i) for i in ids]
+            if not ids and own_id:
+                ids = [own_id]
+            return ids, omitted
         capped = getattr(self._counter, "members_capped", None)
         if capped is not None:
             # O(cap) read (the full window can hold thousands of entries);
             # `omitted` is the same number the slice below would compute.
-            ids, omitted = capped(window_key, self._MAX_CONTRIBUTING_IDS,
-                                  distinct=bool(self.distinct_field))
+            # A distinct-count rule on a counter without keyed windows reads its
+            # sibling count window of ingest ids, never the distinct values (S11).
+            key = evidence_window_key(window_key) if self.distinct_field else window_key
+            ids, omitted = capped(key, self._MAX_CONTRIBUTING_IDS, distinct=False)
             ids = [str(i) for i in ids]
             if not ids and own_id:
                 ids = [own_id]
             return ids, omitted
         if self.distinct_field:
-            # The tracked "member" for a distinct-field window IS the field
-            # value (e.g. distinct dst ports), not an event id -- still real
-            # evidence of what tripped the rule, just a different shape.
-            ids = self._counter.distinct_members(window_key)
+            # Roadmap S11 (2026-12-02): the distinct window stores the distinct
+            # VALUES (e.g. dst ports), which this used to return as event_ids --
+            # a port-scan alert cited "20", "27", ... and no event could be
+            # joined to it (evidence package provenance: 20 unresolved ids).
+            # The ingest ids now live in a sibling count window.
+            ids = self._counter.members(evidence_window_key(window_key))
         else:
             ids = self._counter.members(window_key)
         ids = [str(i) for i in ids]
@@ -1078,7 +1101,8 @@ class Rule:
                 # (e.g. impossible-travel firing on 2 logins with no geo
                 # enrichment). Fail closed on both.
                 return None
-            return _WindowPlan("distinct", window_key, now, window_ms, value, member)
+            return _WindowPlan("distinct", window_key, now, window_ms, value, member,
+                               evidence_member=(event.get("siem") or {}).get("ingest_id") or None)
         if self.periodicity:
             return _WindowPlan("periodic", window_key, now, window_ms, None, member)
         return _WindowPlan("hit", window_key, now, window_ms, None, member)
@@ -1093,11 +1117,28 @@ class Rule:
     def _run_plan(self, plan):
         """The one counter call a plan stands for, issued on its own."""
         if plan.kind == "distinct":
-            return self._counter.hit_distinct(plan.key, plan.now, plan.window_ms,
-                                              plan.value, plan.member)
+            count = self._counter.hit_distinct(plan.key, plan.now, plan.window_ms,
+                                               plan.value, plan.member)
+            self.record_distinct_evidence(plan)
+            return count
         if plan.kind == "periodic":
             return self._counter.hit_periodic(plan.key, plan.now, plan.window_ms, plan.member)
         return self._counter.hit(plan.key, plan.now, plan.window_ms, plan.member)
+
+    def record_distinct_evidence(self, plan) -> None:
+        """Distinct-count rules: remember the event's real ingest id in the sibling
+        evidence window (same window length), keyed by the counted value, so the alert
+        cites one real event per distinct value, never the values themselves.
+        An event without an ingest id records nothing (never a fabricated id).
+        ``record_keyed`` keeps one id per value (bounded like the distinct window) and
+        does not move the in-process counter's idle-key sweep; a counter without it
+        (a minimal test double) falls back to a plain count window."""
+        if plan.kind == "distinct" and plan.evidence_member:
+            keyed = getattr(self._counter, "record_keyed", None)
+            if keyed is not None:
+                keyed(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.value, plan.evidence_member)
+            else:
+                self._counter.hit(evidence_window_key(plan.key), plan.now, plan.window_ms, plan.evidence_member)
 
     def _finish_stateful(self, plan, result) -> bool:
         if plan.kind == "periodic":

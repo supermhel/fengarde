@@ -43,6 +43,10 @@ $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
+$PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_build_site.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI guard) =="; LAST_HEADER="== CHANGELOG fragments =="
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -90,6 +94,9 @@ $PY tools/test_compose_prod_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="; LAST_HEADER="== tools: fengarde_loadtest harness (percentiles + realistic profile stays alert-light) =="
 $PY tools/test_fengarde_loadtest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="; LAST_HEADER="== tools: capacity_envelope (CI runner envelope table + WS-8 soak verdict, S4) =="
+$PY tools/test_capacity_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="; LAST_HEADER="== ws4 window counter: single-EVALSHA dispatch (live parity vs pipeline runs in CI redis-integration) =="
 $PY services/ws4-detection/test_window_lua.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -603,6 +610,10 @@ $PY tools/test_check_open_surfaces.py || { fail=1; FAILED="${FAILED} ${LAST_HEAD
 echo
 echo "== S3b e: make rotate-hardened (services first, rollback, no value on a command line) =="; LAST_HEADER="== S3b e: rotate_hardened =="
 $PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
+$PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
+$PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -879,6 +890,9 @@ $PY services/ws3-indexer/test_fix_audit.py || { fail=1; FAILED="${FAILED} ${LAST
 echo
 echo "== ws3 E3: opt-in MFA/TOTP (stdlib generate+verify, login gating, backward compat) =="; LAST_HEADER="== ws3 E3: opt-in MFA/TOTP (stdlib generate+verify, login gating, backward compat) =="
 $PY services/ws3-indexer/test_fix_mfa.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3 S3b: admin MFA enforcement (FENGARDE_REQUIRE_ADMIN_MFA, enrolment-only session) =="; LAST_HEADER="== ws3 S3b: admin MFA enforcement (FENGARDE_REQUIRE_ADMIN_MFA, enrolment-only session) =="
+$PY services/ws3-indexer/test_admin_mfa_required.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws3 FIX-4/5/6/L4: no-redirect SSRF hardening, session signing, require_auth_or_die, rate limiter =="; LAST_HEADER="== ws3 FIX-4/5/6/L4: no-redirect SSRF hardening, session signing, require_auth_or_die, rate limiter =="
 $PY services/ws3-indexer/test_fix_security.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

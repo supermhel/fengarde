@@ -1,6 +1,6 @@
 # FENGARDE hardened profile (roadmap S3): the default for any install that is not a demo.
 #
-#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, file mode 600
+#   python tools/hardened_env.py --write infra/hardened.env      # once: random secrets, owner-only file
 #   python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env
 #   docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
 #     -f infra/docker-compose.hardened.yml --env-file infra/hardened.env up -d
@@ -179,6 +179,9 @@ services:
       FENGARDE_COOKIE_SECURE: "true"
       OPENSEARCH_URL: https://opensearch:9200
       OPENSEARCH_CA_FILE: /fengarde/opensearch-ca/ca.pem
+      # S3b (c): TOTP is mandatory for admins. An admin without it gets an enrolment-only session:
+      # the console opens the Account page, and every other route answers 403 until the code is verified.
+      FENGARDE_REQUIRE_ADMIN_MFA: "true"
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
     volumes:

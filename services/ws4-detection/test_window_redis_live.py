@@ -22,6 +22,39 @@ sys.path.insert(0, str(HERE.parent))
 from shared.window import DequeWindowCounter, RedisWindowCounter  # noqa: E402
 
 
+def _keyed_parity(client, ns: str, base: int) -> list:
+    """S11 review F1/F4: the real _RECORD_KEYED_LUA / _KEYED_READ_LUA against the deque, on the
+    registered-script path, the plain EVAL path (use_lua=False) and the hit_many "keyed" op."""
+    fails: list = []
+    rng = random.Random(251)
+    deque = DequeWindowCounter()
+    script = RedisWindowCounter(client, namespace=ns + ":ks")
+    plain = RedisWindowCounter(client, namespace=ns + ":ke", use_lua=False)
+    batched = RedisWindowCounter(client, namespace=ns + ":kb")
+    for i in range(600):
+        t = base + i * 50 + rng.randint(-4000, 0)          # shuffled arrival
+        tag = rng.choice([443, 80, 22] + list(range(1000, 1040)))
+        d = deque.record_keyed("ev", t, 60_000, tag, f"e{i}")
+        a = script.record_keyed("ev", t, 60_000, tag, f"e{i}")
+        b = plain.record_keyed("ev", t, 60_000, tag, f"e{i}")
+        c = batched.hit_many([("keyed", "ev", t, 60_000, (tag, f"e{i}"))])[0]
+        if not d == a == b == c:
+            fails.append(f"keyed op {i}: deque={d} script={a} eval={b} hit_many={c}")
+            break
+    want = set(deque.keyed_members("ev"))
+    for name, w in (("script", script), ("eval", plain), ("hit_many", batched)):
+        got = set(w.keyed_members("ev"))
+        if got != want:
+            fails.append(f"keyed members {name}: {sorted(got)[:5]} != deque {sorted(want)[:5]}")
+        page, omitted = w.keyed_members_capped("ev", 10)
+        if len(page) != 10 or not set(page) <= want or omitted != len(want) - 10:
+            fails.append(f"keyed capped read {name}: page={page} omitted={omitted} live={len(want)}")
+        zkey, hkey = w._keyed_keys("ev")
+        if set(client.zrange(zkey, 0, -1)) != set(client.hkeys(hkey)):
+            fails.append(f"keyed {name}: hash and zset did not trim together")
+    return fails
+
+
 def main() -> int:
     url = os.environ.get("REDIS_URL")
     if not url:
@@ -61,6 +94,7 @@ def main() -> int:
         n = lua.hit_distinct("forge", base + 14_000, 60_000, value=1014)
         if n != 15:
             fails.append(f"Lua path: a stale repeat aged a live value out ({n} != 15)")
+        fails.extend(_keyed_parity(client, ns, base))
     finally:
         for key in client.scan_iter(match=f"{ns}*"):
             client.delete(key)
@@ -68,7 +102,8 @@ def main() -> int:
         print("[FAIL] live Redis Lua fallback:", *fails, sep="\n   - ")
         return 1
     print(f"[OK] live Redis {client.info('server').get('redis_version')}: Lua fallback == ZADD GT == deque "
-          "on 400 mixed-order ops; stale repeats never age a live value out")
+          "on 400 mixed-order ops; stale repeats never age a live value out; S11 keyed evidence window "
+          "(registered script, EVAL and hit_many) == deque, hash and zset trim together")
     return 0
 
 

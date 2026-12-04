@@ -127,10 +127,9 @@ def test_hardened() -> None:
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
-              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure",
+              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
-    check(f["console-mfa"].status == "LIMIT", "hardened must disclose console-mfa as LIMIT")
     for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
         check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
     check("opensearch-http-plaintext" not in f, "the plaintext-HTTP LIMIT is gone (S3b d)")
@@ -145,8 +144,9 @@ def test_hardened() -> None:
     ports = [s for s in f if s.startswith("port ")]
     check(ports and all(f[s].status == "INFO" for s in ports), f"every published port needs a reason: {ports}")
     limits = sorted(s for s, x in f.items() if x.status == "LIMIT")
-    # S3b d closed opensearch-http-plaintext and opensearch-transport-certs (FENGARDE's own TLS).
-    check(limits == ["console-mfa"], f"hardened LIMIT lines must be exactly the one open follow-up, got {limits}")
+    # S3b c closed console-mfa (admins must enrol TOTP); S3b d closed opensearch-http-plaintext and
+    # opensearch-transport-certs (FENGARDE's own TLS).
+    check(limits == [], f"hardened has no LIMIT line left, got {limits}")
     dash = svcs["dashboards"]
     check(dash["environment"].get("FENGARDE_DASHBOARDS_COOKIE_PASSWORD") == env["OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD"],
           "Dashboards cookie password wiring")
@@ -199,6 +199,7 @@ def test_hardened() -> None:
         check(name in (cfg.get("volumes") or {}), f"volume {name} must be declared")
     check(" -u " not in hc, "the healthcheck password must not be on curl's command line")
     ws3 = svcs["ws3-indexer"]["environment"]
+    check(ws3.get("FENGARDE_REQUIRE_ADMIN_MFA") == "true", "hardened ws3 must require TOTP for admins")
     check(ws3.get("OPENSEARCH_USERNAME") == "fengarde_indexer", "WS-3 must use its own OpenSearch user, not admin")
     check(ws3.get("OPENSEARCH_PASSWORD") == env["OPENSEARCH_INDEXER_PASSWORD"], "WS-3 OpenSearch password wiring")
     check(ws3.get("FENGARDE_ADMIN_PASSWORD") == env["FENGARDE_ADMIN_PASSWORD"], "first-admin password reaches WS-3")
@@ -447,7 +448,9 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
-        check(hardened_env.main(["--write", str(path)]) == 0, "first write must succeed")
+        if hardened_env.main(["--write", str(path)]) != 0:
+            check(False, "first write must succeed (owner-only restriction refused?)")
+            return
         first = path.read_text(encoding="utf-8")
         check(hardened_env.main(["--write", str(path)]) == 1, "second write must refuse")
         check(path.read_text(encoding="utf-8") == first, "refused write must leave the file unchanged")
@@ -457,6 +460,8 @@ def test_hardened_env() -> None:
         check(set(hardened_env.SECRETS) <= set(env), "env file must carry every secret")
         f = by_surface(cos.evaluate(cos.render("hardened", {}, observability=True, renderer="yaml", env_file=path)))
         check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
+        # Owner-only on both platforms (the Windows access list, the races and the failure paths):
+        # tools/test_hardened_env.py, which also runs on windows-latest in CI.
 
 
 def test_mutations() -> None:
@@ -480,6 +485,7 @@ def test_mutations() -> None:
         "console published": (lambda c: c["services"]["ws7-dashboard"].__setitem__("ports", ["127.0.0.1:8080:80"]),
                               "tls-edge"),
         "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
+        "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
