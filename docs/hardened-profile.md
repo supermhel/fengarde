@@ -239,8 +239,8 @@ in it.
 
 ## Live runs (by hand, Docker Desktop on Windows 11, Compose 5.1)
 
-Two runs on 2026-12-02 and two on 2026-12-03, each starting on a fresh set of volumes. None is part
-of CI.
+Two runs on 2026-12-02 and two on 2026-12-03, each starting on a fresh set of volumes, then later
+runs per S3b item (each says which volumes it used). None is part of CI.
 
 ### First run
 
@@ -336,6 +336,32 @@ One new compose project on fresh volumes, with the demo marker and the guard as 
   was running.
 - **The same with `FENGARDE_ADOPT_VOLUMES=hardened`**: exit 1 again, nothing running; the marker
   still read `demo`. `down` (no `-v`) left no container.
+
+### S3b item h: per-sender ingest tokens (2026-12-04, branch head f67764eb)
+
+An existing compose project whose volumes were already marked `hardened` (adopted with
+`FENGARDE_ADOPT_VOLUMES=hardened`), not fresh volumes. The env file was made by
+`tools/hardened_env.py`; one sender was added with `--add-sender fw-01`.
+
+- **Open-surface check**: `--strict` on that env file: 0 OPEN, exit 0.
+- **Boot**: `up -d --wait` brought every service up; the renderer logged "wrote 1 sender(s)". On a
+  stack that was already running, `up --wait` exited 1 with `container siem-provision exited (0)`
+  while every service was up and healthy: Compose's `--wait` counts the finished one-shot
+  provisioning job as a failure. It is not specific to sender tokens.
+- **Tokens file in ws1**: owned `10001:999`, mode `0400`, one line; ws1 logged "http ingest
+  per-sender tokens loaded" with `senders: 1`. ws1's environment has
+  `FENGARDE_INGEST_SENDER_TOKENS_FILE` and no `FENGARDE_INGEST_SENDER_TOKENS`.
+- **Where the token is**: of every container in the project, only `siem-ingest-sender-tokens`
+  shows the token value in `docker inspect`.
+- **Ingest through Caddy**: the sender token 200, the shared token 200, a wrong token 401. The event
+  sent with the sender token was indexed in `events-*` with `siem.sender.auth.id = fw-01`; the event
+  sent with the shared token was indexed without a sender id.
+- **Revoke**: `--revoke-sender fw-01` and `up -d` again: the renderer re-ran ("wrote 0 sender(s)"),
+  ws1 restarted, the revoked token got 401 and the shared token still 200. `down` (no `-v`) left no
+  container.
+- The first three attempts were stopped by defects in the test script: a leftover empty token, ws
+  container names, and Git Bash rewriting the in-container path of Caddy's root certificate. Each
+  was fixed in the script before the run above; none involved the compose files.
 
 ## Live check (manual, not reproduced in CI)
 
