@@ -1141,12 +1141,25 @@ claims:
 
 - id: hardened-profile-live
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
-  source: "not claimed publicly (guard row; README says the profile was booted by hand and the live boot is not part of CI)"
+  source: "not claimed publicly (guard row; README says the profile was booted by hand twice and CI boots it on every PR)"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job hardened-boot"
+    - path: tools/hardened_live_check.py
+      cmd: python tools/hardened_live_check.py --env-file infra/hardened.env
+    - path: tools/test_hardened_live_check.py
+      cmd: python tools/test_hardened_live_check.py
     - path: docs/hardened-profile.md
   note: >-
+    CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
+    tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
+    no demo feeder; compose refuses without FENGARDE_ADMIN_PASSWORD / FENGARDE_INGEST_TOKEN; OpenSearch 401 anonymous
+    and demo credentials, 200 for the three users, WS-3 as fengarde_indexer; host ports closed, Dashboards and
+    inventory 401; console over Caddy TLS with a Secure, HttpOnly, SameSite=Strict cookie; HTTP ingest 401/401/200 and
+    the event indexed in events-*. Not in CI: Dashboards login itself, the Grafana guard, RBAC store surviving a ws3
+    restart, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
     docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
@@ -1169,6 +1182,6 @@ claims:
     turned the same session into a full one, and the next login needed the code. Run on the review fixes (head
     c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session never became
     full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without reset,
-    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. Manual,
-    not CI.
-  exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
+    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. These 2026-12-03 runs were by
+    hand.
+  exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."
