@@ -127,7 +127,7 @@ def log_readme_required():
 def good_entry_passes_and_is_indexed():
     t = make_tree()
     entry(t, "2026-12-04-claim-areas.md", GOOD, "# Claim areas land\n\nBody.\n")
-    entry(t, "2026-12-01-older.md", "date: 2026-12-01\narea: governance\nprs: []")
+    entry(t, "2026-12-01-older.md", "date: 2026-12-01\narea: [governance]\nprs: []")
     assert "2 log entries valid" in passes(t)
     out = passes(t, "--print")
     gov = out.split("### Governance, community, launch (`governance`)")[1].split("###")[0]
@@ -169,6 +169,14 @@ def missing_required_key_fails():
     t = make_tree()
     entry(t, "2026-12-04-x.md", "date: 2026-12-04\narea: [governance]")
     fails_with(t, "front matter needs 'prs'")
+
+
+@case
+def area_must_be_a_non_empty_list():
+    for bad in ("area: []", "area: governance"):
+        t = make_tree()
+        entry(t, "2026-12-04-x.md", GOOD.replace("area: [governance]", bad))
+        fails_with(t, "area must be a non-empty list")
 
 
 @case

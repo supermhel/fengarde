@@ -162,7 +162,10 @@ def load_log(root: Path) -> tuple[list[dict], list[str]]:
         date = str(front.get("date", ""))
         if date and date != m.group(1):
             problems.append(f"{rel}: date {date} differs from the date in the file name ({m.group(1)})")
-        area = [str(a) for a in _as_list(front.get("area"))]
+        raw_area = front.get("area")
+        if "area" in front and (not isinstance(raw_area, list) or not raw_area):
+            problems.append(f"{rel}: area must be a non-empty list of slugs, e.g. [governance]")
+        area = [str(a) for a in _as_list(raw_area)]
         for a in area:
             if a not in slugs:
                 problems.append(f"{rel}: unknown area '{a}' (docs/claims.yml areas)")
@@ -460,7 +463,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     mode.add_argument("--print", dest="print_index", action="store_true", help="print the log index")
     mode.add_argument("--report", action="store_true", help="print measurements (never fails)")
     mode.add_argument("--base", default="", help="append-only guard against merge-base(BASE, --head)")
-    mode.add_argument("--no-loss", type=Path, metavar="OLD", help="prove no line of OLD was lost")
+    mode.add_argument("--no-loss", type=Path, metavar="OLD", help="check that every line of OLD still occurs")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--root", type=Path, default=root, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

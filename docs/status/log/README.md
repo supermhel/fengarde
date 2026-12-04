@@ -35,8 +35,9 @@ the diff from the merge base changes or deletes an existing entry (the same merg
 `tools/changelog.py --guard`). This README is the only file here that may change.
 
 Entries carrying `migrated: true` were moved word for word from the pre-split `SSOT.md` and keep their original line
-lengths; `python tools/ssot.py --no-loss <old SSOT.md>` proves that no line was lost in the move (whitespace
-normalised).
+lengths; `python tools/ssot.py --no-loss <old SSOT.md>` checks that every old line still occurs in `SSOT.md` or a log
+body (whitespace normalised). It is a substring check: necessary, not sufficient, since short common lines such
+as a table separator always match.
 
 ## A row describes main
 
