@@ -1105,6 +1105,8 @@ claims:
       cmd: python tools/test_check_open_surfaces.py
     - path: services/ws3-indexer/test_opensearch_auth.py
       cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: services/ws3-indexer/test_admin_mfa_required.py
+      cmd: python services/ws3-indexer/test_admin_mfa_required.py
     - path: docs/hardened-profile.md
   note: >-
     Roadmap S3 (includes console need C1). PASS for the configuration, not for a running stack: the test renders the
@@ -1112,7 +1114,7 @@ claims:
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
     to render when missing, that each published port has a recorded reason, that opening any one surface on the
-    rendered config (27 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    rendered config (28 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
     profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
     kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
     that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
@@ -1120,9 +1122,14 @@ claims:
     guard, directly or through its dependencies, whose entrypoint, script and read-only /check mounts are pinned and
     whose script refuses demo data on temp directories; every demo start marks the shared state volume first (the
     base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
-    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b). Disclosed as LIMIT by the check itself: MFA is per-user
-    opt-in, OpenSearch HTTP is plaintext inside the compose network, transport TLS uses the image's demo
-    certificates. Whether the stack boots with these settings is the separate row hardened-profile-live.
+    with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b), and that ws3 requires TOTP for admins
+    (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement itself is tested in services/ws3-indexer/test_admin_mfa_required.py:
+    per session, so a password-only session is never upgraded and verify ends the account's other sessions; an
+    active TOTP is re-provisioned only with a current code or an explicit admin reset; a user-store error there
+    answers 503 and changes nothing; mark_mfa is a Redis compare-and-set that never brings back a deleted session;
+    wrong enrolment codes lock out). Disclosed as LIMIT by the check itself: OpenSearch HTTP is plaintext inside
+    the compose network, transport TLS uses the image's demo certificates. Whether the stack boots with these
+    settings is the separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
@@ -1149,5 +1156,12 @@ claims:
     the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
     2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
     before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
-    FENGARDE_ADOPT_VOLUMES=hardened. Manual, not CI.
+    FENGARDE_ADOPT_VOLUMES=hardened. Run of
+    2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an enrolment-only session (403
+    mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops route), enable and verify
+    turned the same session into a full one, and the next login needed the code. Run on the review fixes (head
+    c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session never became
+    full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without reset,
+    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. Manual,
+    not CI.
   exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."

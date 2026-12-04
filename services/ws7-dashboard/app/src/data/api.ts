@@ -103,7 +103,10 @@ export interface ApiKeyMeta { key_id: string; tenant_id: string; scope?: string;
 export interface AuditEntry { ts: string; event: string; actor: string; tenant_id?: string | null; detail?: Record<string, unknown> }
 export interface UserRow { username: string; role: string; tenant_id: string; created_at?: string; last_login_at?: number | null; /* epoch seconds */ mfa_active: boolean; disabled: boolean }
 export interface WebhookRow { id: string; scheme: string; host: string; tenant_id?: string; min_score?: number; secret_env: string; enabled: boolean }
-export interface Session { username: string; role: string; tenant_id: string; csrf_token?: string }
+// mfa_setup_required (S3b): an admin without active TOTP while WS-3 enforces admin MFA; every route but
+// /auth/me, logout and the MFA enrolment pair answers 403 until the code is verified. mfa_active: the
+// account's TOTP is on (replacing it needs a current code).
+export interface Session { username: string; role: string; tenant_id: string; csrf_token?: string; mfa_setup_required?: boolean; mfa_active?: boolean }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; reason: string };
 
@@ -178,9 +181,11 @@ export const api = {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }),
   audit: () => call<{ entries: AuditEntry[]; count: number }>("/api/audit?limit=200"),
-  mfaEnable: (password: string) =>
+  // totp_code: a current code, required by WS-3 to replace an authenticator that is already active.
+  mfaEnable: (password: string, totp_code?: string) =>
     call<{ username: string; otpauth_uri: string }>("/api/auth/mfa/enable", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }),
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(totp_code ? { password, totp_code } : { password }),
     }),
   mfaVerify: (password: string, totp_code: string) =>
     call<{ username: string; mfa_active: boolean }>("/api/auth/mfa/verify", {
