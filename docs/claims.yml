@@ -1237,5 +1237,5 @@ claims:
   runs_in: none
   evidence:
     - path: docs/proposals/2026-12-ocsf-conformance.md
-  note: "Pending owner decision D1 (extension vs unmapped). Today siem is a top-level key no OCSF class defines (1243 of 1243 events)."
-  exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present; or D1 picks unmapped and this row is retired."
+  note: "Owner decided D1 = OCSF extension (2026-12-04). Today siem is a top-level key no OCSF class defines (1243 of 1243 events)."
+  exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present."
