@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any, Iterable, Sequence
 
 #: Scheme tags. A new leaf layout gets a new tag, never a changed old one.
@@ -72,12 +73,15 @@ def sha256_hex(data: bytes) -> str:
 
 def raw_sha256(raw: Any) -> str:
     """Hash of a raw record as ws1 published it. Text is hashed as its UTF-8
-    bytes and bytes as they are, so `sha256sum` of the received line gives the
-    same value; a structured record (dict or list, e.g. an HTTP JSON body) is
-    hashed as canonical JSON. A text record and a structured record with
-    identical canonical bytes hash equal, by design: they are the same content."""
+    bytes: that is the text ws1 published after decoding the line as UTF-8 with
+    replacement and stripping the line ending, so for a line with invalid UTF-8
+    or a trailing CR it is not `sha256sum` of the bytes on the wire. Bytes are
+    hashed as they are. A structured record (dict or list, e.g. an HTTP JSON
+    body) is hashed as canonical JSON. A text record and a structured record
+    with identical canonical bytes hash equal, by design: they are the same
+    content."""
     if isinstance(raw, str):
-        return sha256_hex(raw.encode("utf-8"))
+        return sha256_hex(_utf8("raw record", raw))
     if isinstance(raw, (bytes, bytearray)):
         return sha256_hex(bytes(raw))
     if isinstance(raw, (dict, list)):
@@ -92,9 +96,17 @@ def doc_sha256(doc: dict) -> str:
     return sha256_hex(canonical_json(doc))
 
 
+def _utf8(name: str, value: str) -> bytes:
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{name} must be valid Unicode text (no lone surrogates)") from None
+
+
 def _require_text(name: str, value: Any) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{name} must be a non-empty string")
+    _utf8(name, value)
     return value
 
 
@@ -106,13 +118,9 @@ def _require_int(name: str, value: Any, minimum: int = 0) -> int:
 
 
 def _require_hex(name: str, value: Any, nbytes: int = HASH_SIZE) -> str:
-    if not isinstance(value, str) or len(value) != 2 * nbytes:
-        raise ValueError(f"{name} must be {2 * nbytes} lowercase hex characters")
-    try:
-        bytes.fromhex(value)
-    except ValueError:
-        raise ValueError(f"{name} must be {2 * nbytes} lowercase hex characters") from None
-    if value != value.lower():
+    # A full match on the alphabet, not bytes.fromhex: fromhex skips embedded
+    # whitespace, so "00 00" would pass a character-length check and decode short.
+    if not isinstance(value, str) or re.fullmatch("[0-9a-f]{%d}" % (2 * nbytes), value) is None:
         raise ValueError(f"{name} must be {2 * nbytes} lowercase hex characters")
     return value
 
