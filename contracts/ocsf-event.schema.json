@@ -20,7 +20,7 @@
       "type": "object",
       "required": ["version", "product"],
       "properties": {
-        "version": { "type": "string", "description": "OCSF schema version, e.g. 1.1.0" },
+        "version": { "type": "string", "description": "OCSF schema version: 1.10.0, emitted with the FENGARDE profile deviations declared in contracts/ocsf-profile.json and contracts/ocsf-classes.md" },
         "product": {
           "type": "object",
           "required": ["name"],

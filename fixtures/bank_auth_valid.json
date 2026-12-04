@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "version": "1.1.0",
+    "version": "1.10.0",
     "product": { "name": "Active Directory", "vendor_name": "Microsoft" },
     "logged_time": 1750000000123,
     "original_format": "winevent"
