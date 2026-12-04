@@ -157,6 +157,26 @@ def run():
     check(len(sa) == 1 and len(sb) == 1 and sa != sb, "sender.source fallback")
     check(fh(flow_ev(None)) == [], "same flow_id, no host, no sender -> no flow key")
 
+    # Review L3: a flow without host from an AUTHENTICATED sender is scoped by the credential, not the peer ip, so a
+    # Zeek sensor whose address changes (gateway, DHCP, dual-homed) keeps its flow key. Unbound events keep the ip.
+    def tok(sid, ip):
+        return {"ip": ip, "auth": {"method": "token", "id": sid}}
+
+    za, zb = fh(flow_ev(tok("zeek-1", "10.0.0.1"))), fh(flow_ev(tok("zeek-1", "172.21.0.1")))
+    check(len(za) == 1 and za == zb, f"L3: same token sender from two addresses -> same flow key, got {za!r} {zb!r}")
+    zc = fh(flow_ev(tok("zeek-2", "10.0.0.1")))
+    check(len(zc) == 1 and zc != za, "L3: two token senders behind one address -> different flow keys")
+    check(h1 != h2, "L3: unbound flow keys still differ by peer ip (fallback unchanged)")
+    fk = [k for k in alert_for(flow_ev(tok("zeek-1", "10.0.0.9")))["causal_keys"] if k["ns"] == "flow"]
+    check(len(fk) == 1 and fk[0]["scope_trust"] == "observed", f"L3: bound flow key is observed, got {fk!r}")
+    hosted = op({"connection_info": {"uid": "555"}}, {"key_scope": {"sensor": "suricata", "host": "h1"}})
+    hosted["siem"]["sender"] = tok("zeek-1", "10.0.0.1")
+    zs = json.dumps(["token", "zeek-1"], separators=(",", ":"))
+    check(fh(hosted) == [ck.key_hash("t1", "flow", zs, json.dumps(["suricata", "h1"], separators=(",", ":")), "555")],
+          "L3: a record host still comes first when bound")
+    check(za == [ck.key_hash("t1", "flow", zs, json.dumps(["suricata", zs], separators=(",", ":")), "555")],
+          f"L3: bound qualifier is the canonical sender, got {za!r}")
+
     # agent session: declared
     ag = op({"unmapped": {"mcp": {"session_id": "sess-1"}}}, {"key_scope": {"host": "agent-rt"}})
     k = alert_for(ag).get("causal_keys") or []
