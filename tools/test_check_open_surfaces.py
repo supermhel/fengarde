@@ -323,6 +323,8 @@ def test_mutations() -> None:
         "Dashboards short cookie key": (lambda c: env_of(c, "dashboards").__setitem__(
             "FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "short"), "dashboards-cookie-password"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
+        "sender list the renderer refuses": (lambda c: env_of(c, cos.SENDER_RENDERER).__setitem__(
+            hardened_env.SENDERS_VAR, "=x"), "sender-tokens"),
         "OpenSearch starts before the guard": (lambda c: c["services"]["opensearch"]["depends_on"].pop(
             cos.VOLUME_GUARD), "volumes-from-demo"),
         "guard does not check grafana-data": (lambda c: c["services"][cos.VOLUME_GUARD].__setitem__(

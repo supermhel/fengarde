@@ -71,7 +71,8 @@ The shared `FENGARDE_INGEST_TOKEN` lets a shipper in, but it does not say which 
 per-sender token does (ADR-012 amendment S2, [ingest-http.md](ingest-http.md#per-sender-tokens-adr-012-amendment-s2)):
 events sent with it carry `siem.sender.auth.id`, which lets causal keys reach scope trust
 `observed`. The live run below shows the sender id on the indexed event; the step from that id to
-`observed` is unit-tested in ws4 (`tools/test_sender_trust_s2.py`), not checked live.
+`observed` is covered by a cross-service test in `tools/` (`tools/test_sender_trust_s2.py`: ws1, ws2
+and ws4 in one process), not checked live.
 
 ```sh
 python tools/hardened_env.py --add-sender fw-01      # issues a token, stored in infra/hardened.env
@@ -93,13 +94,18 @@ prints the sender id only. Give the shipper that token as its `Authorization: Be
   that volume read-only and gets only the file's path. The renderer has no network
   (`network_mode: none`). Why not a host file (reasoning, not tested): an owner-only file on a Linux
   host belongs to your user, and ws1 runs as uid 10001, so ws1 could not read it.
-- **A bad list keeps the last good file.** The renderer checks every pair before it writes: id 1-31
-  characters of `A-Z a-z 0-9 . _ : @ -`, token 32-512 characters of `A-Z a-z 0-9 _ -`, no id or token
-  twice. These are the tool's rules and a subset of ws1's (ws1 takes any printable ASCII token; the
-  env file and the comma-separated list cannot carry all of it). On a bad list it exits 1 and leaves
-  the previous file, so ws1 still starts instead of refusing the file and restarting in a loop, which
-  would stop all HTTP ingest. Messages name the pair's position, never a value. The gate test runs
-  this; a bad list in a live stack has not been tried.
+- **A bad list is refused before compose starts.** The rules: id 1-31 characters of
+  `A-Z a-z 0-9 . _ : @ -`, token 32-512 characters of `A-Z a-z 0-9 _ -`, no id or token twice. These
+  are the tool's rules and a subset of ws1's (ws1 takes any printable ASCII token; the env file and
+  the comma-separated list cannot carry all of it). `make up-hardened` runs the strict check first,
+  which applies them (surface `sender-tokens`, OPEN on a bad list) and stops before compose. Messages
+  name the pair's position, never a value.
+- **Without the strict check, a bad list stops ingest.** A plain `docker compose ... up -d` reaches
+  the renderer, which checks the same rules before it writes and exits 1, leaving the previous file
+  untouched. compose then does not start ws1: on a running stack it has already stopped ws1 to
+  restart it (`restart: true`), and on a fresh start ws1 is never started. HTTP and syslog ingest stay
+  down until the list is fixed and `up` runs again. (A reviewer reproduced this with a throwaway compose
+  project; the gate test covers the renderer's refusal, not compose's behaviour.)
 - **Changes take effect on `make up-hardened`.** When the list changed, compose re-runs the
   renderer and restarts ws1 (`depends_on` with `restart: true`); ws1 does not reload the file
   itself. A revoked token keeps working until that restart.

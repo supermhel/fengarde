@@ -14,10 +14,11 @@
 #   token  32-512 characters of A-Z a-z 0-9 _ -   (ws1 takes any printable ASCII; the env file and
 #          this comma-separated list cannot carry all of it, so the hardened path is narrower)
 #   no id twice, no token twice.
-# A bad list exits 1 and leaves the existing /out/tokens as it was, so ws1 keeps starting with the
-# last good file instead of refusing a bad one and restart-looping (which would stop all HTTP
-# ingest). Messages name a pair's position, never an id or a token, and no value reaches a command
-# line: only shell built-ins see them. FENGARDE_SENDER_TOKENS_OUT (default /out) exists for the
+# A bad list exits 1 and leaves the existing /out/tokens as it was. compose then does not start ws1
+# (on a running stack it has already stopped ws1 to restart it), so HTTP and syslog ingest stay down
+# until the list is fixed; that is why `make up-hardened` runs check_open_surfaces --strict first,
+# which applies the same rules and stops before compose. Messages name a pair's position, never an
+# id or a token, and no value reaches a command line: only shell built-ins see them. FENGARDE_SENDER_TOKENS_OUT (default /out) exists for the
 # gate test, which runs this script outside a container.
 set -eu
 set -f            # no glob expansion of token characters

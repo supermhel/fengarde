@@ -11,7 +11,10 @@ What must hold:
   bad id, empty, short, long or bad token, a duplicate id or token) with exit 1, no value in its
   output, no staging file left and the previous file unchanged;
 - the tool, the renderer and ws1 agree on the character rules: the same id rule, and every token the
-  tool and the renderer accept is one ws1 accepts;
+  tool and the renderer accept is one ws1 accepts; the longest id (31) and token (512) pass all three;
+- the strict open-surface check (run by `make up-hardened` before compose) applies the same rules: a
+  list the renderer would refuse is OPEN `sender-tokens` and --strict exits 1, so compose never stops
+  ws1 for a list it cannot render; its message names a position, never a value;
 - ws1 gets only the file path, mounts the rendered volume read-only, and restarts when the renderer
   re-runs (it does not reload the file itself); the renderer and the volume sit behind the volume
   guard, and the strict open-surface check stays at 0 OPEN with senders configured;
@@ -191,6 +194,11 @@ def test_renderer_runs() -> None:
         check(loaded == {"fw-01": (T1,), "gw@site:2": (T2,)}, f"ws1's own loader accepts the rendered file: {loaded}")
         if os.name == "posix":
             check(tokens.stat().st_mode & 0o777 == 0o400, "the rendered file is mode 0400")
+        longest = f"{'i' * 31}={'t' * 512}"
+        r = render_with(sh, out, shim, longest)
+        check(r.returncode == 0 and tokens.read_text(encoding="utf-8") == f"{'i' * 31} {'t' * 512}\n",
+              f"the longest id (31) and token (512) are accepted: rc={r.returncode} {r.stderr[:120]!r}")
+        r = render_with(sh, out, shim, f"fw-01={T1},gw@site:2={T2}")
         good = tokens.read_bytes()
         for label, value in BAD.items():
             r = render_with(sh, out, shim, value)
@@ -198,7 +206,8 @@ def test_renderer_runs() -> None:
             check(r.returncode == 1, f"{label}: exit 1, got {r.returncode}")
             check(tokens.read_bytes() == good, f"{label}: the previous file is unchanged")
             check(not (out / ".tokens.new").exists(), f"{label}: no staging file is left")
-            check("pair #" in said and not any(v in said for v in (T1, T2, "fw-01", "fw 01", "gw-02", "a" * 31)),
+            values = [x for pair in value.split(",") for x in pair.split("=") if x]
+            check("pair #" in said and not any(v in said for v in values),
                   f"{label}: the message names the pair's position and no value: {said[:160]!r}")
         # The renderer accepts exactly the lists the tool accepts, on the boundary characters.
         for c in " =,.@:/+#$*\"'\\~!%&()[]{}|;<>?^`_-":
@@ -215,6 +224,38 @@ def tool_accepts(value: str) -> bool:
         return False
 
 
+def test_strict_check_refuses_what_the_renderer_refuses() -> None:
+    env = env_with_senders()
+    f = {x.surface: x for x in cos.evaluate(cos.render("hardened", env, observability=True, renderer="yaml"))}
+    check(f.get("sender-tokens") is not None and f["sender-tokens"].status == "CLOSED",
+          f"a valid list is CLOSED sender-tokens: {f.get('sender-tokens')}")
+    check(f["sender-tokens"].detail.startswith("2 "), f"it counts the senders: {f['sender-tokens'].detail}")
+    for label, value in BAD.items():
+        bad = {**env, he.SENDERS_VAR: value}
+        g = {x.surface: x for x in cos.evaluate(cos.render("hardened", bad, observability=True, renderer="yaml"))}
+        s = g.get("sender-tokens")
+        values = [x for pair in value.split(",") for x in pair.split("=") if x]
+        check(s is not None and s.status == "OPEN", f"strict check, {label}: OPEN sender-tokens, got {s}")
+        check(s is not None and "pair #" in s.detail and not any(v in s.detail for v in values),
+              f"strict check, {label}: names the position, no value: {s.detail if s else None!r}")
+    longest = {**env, he.SENDERS_VAR: f"{'i' * 31}={'t' * 512}"}
+    h = {x.surface: x for x in cos.evaluate(cos.render("hardened", longest, observability=True, renderer="yaml"))}
+    check(h["sender-tokens"].status == "CLOSED", "strict check: the longest id and token pass")
+    demo = {x.surface for x in cos.evaluate(cos.render("demo", {}, observability=True, renderer="yaml"))}
+    check("sender-tokens" not in demo, "the demo profile has no sender-tokens line (no renderer there)")
+    saved = dict(os.environ)
+    try:
+        for k in list(he.SECRETS) + [he.SENDERS_VAR, "FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND"]:
+            os.environ.pop(k, None)
+        os.environ.update({**env, he.SENDERS_VAR: BAD["empty id"]})
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = cos.main(["--renderer", "yaml", "--profile", "hardened", "--strict", "--observability"])
+        check(rc == 1, f"--strict exits 1 on a bad sender list (make up-hardened stops before compose), got {rc}")
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def test_rules_agree_with_ws1() -> None:
     for code in range(0x20, 0x7f):
         c = chr(code)
@@ -226,6 +267,8 @@ def test_rules_agree_with_ws1() -> None:
     for n, ok in ((31, False), (32, True), (512, True), (513, False)):
         check(bool(he.SENDER_TOKEN.fullmatch("a" * n)) == ok == bool(ws1._SENDER_TOKEN_RE.match("a" * n)),
               f"token length {n}: tool and ws1 agree")
+    check(bool(ws1._SENDER_ID_RE.match("i" * 31)) and bool(ws1._SENDER_TOKEN_RE.match("t" * 512))
+          and tool_accepts(f"{'i' * 31}={'t' * 512}"), "the longest id (31) and token (512): tool and ws1 accept")
     for n, ok in ((31, True), (32, False)):
         check(bool(he.SENDER_ID.fullmatch("a" * n)) == ok == bool(ws1._SENDER_ID_RE.match("a" * n)),
               f"id length {n}: tool and ws1 agree")
@@ -332,7 +375,8 @@ def test_old_env_file_without_the_variable() -> None:
 
 
 if __name__ == "__main__":
-    for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_renderer_runs, test_rules_agree_with_ws1,
+    for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_renderer_runs,
+               test_strict_check_refuses_what_the_renderer_refuses, test_rules_agree_with_ws1,
                test_add_and_revoke,
                test_refusals_change_nothing, test_old_env_file_without_the_variable):
         fn()
@@ -342,6 +386,6 @@ if __name__ == "__main__":
     print("[OK] sender tokens (S3b h): tokens reach only the ingest-sender-tokens renderer (built-in renderer"
           f"{' and docker compose config' if shutil.which('docker') else ''}); ws1 gets a read-only file and restarts "
           "when it changes; the renderer waits for the volume guard, has no network and refuses every bad list "
-          f"{'(run with sh) ' if shutil.which('sh') else ''}keeping the last good file; tool, renderer and ws1 agree on the "
-          "rules; strict check 0 OPEN; --add-sender/--revoke-sender "
+          f"{'(run with sh) ' if shutil.which('sh') else ''}without touching the last good file; --strict refuses the same lists; "
+          "tool, renderer and ws1 agree on the rules; strict check 0 OPEN; --add-sender/--revoke-sender "
           "rewrite the env file owner-only, refuse duplicates, are idempotent and never print a token")
