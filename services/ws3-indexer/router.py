@@ -5,6 +5,10 @@ Index selection (Contract E):
                     (siem.sector 'datacenter' maps to the 'dc' index family)
   * alerts       -> alerts-{YYYY.MM.DD}
   * incidents    -> incidents-{YYYY.MM.DD}   (WS-8 correlation, 2026-08-18)
+  * incident graphs -> incident-graphs-{YYYY.MM.DD}, entities -> entities-{YYYY.MM.DD}
+    (S7b: day = first-seen, so an age-based retention policy can apply). These two
+    are one-document-per-id records: the day here is only where a NEW id goes;
+    canonical.py keeps an existing record where it already lives.
 Doc id (idempotency, Contract B at-least-once):
   * events -> siem.ingest_id
   * alerts -> alert_id
@@ -35,6 +39,8 @@ from shared.envelope import valid_tenant_id
 
 _SECTOR_TO_FAMILY = {"bank": "bank", "datacenter": "dc", "common": "common"}
 DEFAULT_TENANT = "default"
+_EARLIEST_MS = 946_684_800_000  # 2000-01-01
+_FUTURE_SKEW_MS = 86_400_000
 
 
 def _date_suffix(epoch_ms) -> str:
@@ -52,6 +58,25 @@ def _date_suffix(epoch_ms) -> str:
     else:
         dt = datetime.now(tz=timezone.utc)
     return dt.strftime("%Y.%m.%d")
+
+
+def _plausible_ms(value) -> int | None:
+    """``value`` as epoch milliseconds if it can be a real event time, else None.
+    A bucket name must not come from a placeholder or a far-future value."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    latest = datetime.now(tz=timezone.utc).timestamp() * 1000 + _FUTURE_SKEW_MS
+    return int(value) if _EARLIEST_MS <= value <= latest else None  # NaN fails both comparisons
+
+
+def _graph_first_ms(doc: dict) -> int | None:
+    """Oldest plausible edge ``ts_ms`` of an incident.graph payload (it carries no
+    first_seen of its own). Only ``ts_ms``: ADR-011 keeps the evidence-interval
+    fields opaque to WS-3."""
+    edges = doc.get("edges")
+    times = [_plausible_ms(e.get("ts_ms")) for e in (edges if isinstance(edges, list) else [])
+             if isinstance(e, dict)]
+    return min((t for t in times if t is not None), default=None)
 
 
 def _validated_tenant(tenant: str) -> str:
@@ -99,23 +124,23 @@ def route(doc: dict) -> tuple[str, str]:
     # incident.graph? (WP-3-A/ADR-010, Phase 5 2026-09-04) -- checked BEFORE
     # the "incident_id" branch below since this payload also carries
     # incident_id; "nodes" is unique to the graph shape (an incidents
-    # summary doc has member_alert_ids, never nodes). No date suffix: each
-    # republish carries the FULL current graph, not a delta, so this is a
-    # single canonical doc per incident_id looked up directly by id
-    # (get_versioned), not a day-bucketed time series.
+    # summary doc has member_alert_ids, never nodes). Each republish carries
+    # the FULL current graph, not a delta: a single canonical doc per
+    # incident_id. S7b: day-bucketed by its oldest edge when first stored
+    # (canonical.py keeps it there afterwards).
     if "nodes" in doc and "incident_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "incident-graphs" if tenant == DEFAULT_TENANT else f"incident-graphs-{tenant}"
-        return base, str(doc["incident_id"])
+        return f"{base}-{_date_suffix(_graph_first_ms(doc))}", str(doc["incident_id"])
 
     # entity.updates? (WP-2-B, WS-9, Phase 5 2026-09-04) -- entity_id +
-    # entity_type together are unique to this shape. Same no-date-suffix
-    # reasoning as incident.graph above: one canonical doc per entity_id,
-    # WS-9 already merges before republishing.
+    # entity_type together are unique to this shape. Same as incident.graph
+    # above: one canonical doc per entity_id (WS-9 already merges before
+    # republishing), day-bucketed by first_seen_ms when first stored.
     if "entity_id" in doc and "entity_type" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "entities" if tenant == DEFAULT_TENANT else f"entities-{tenant}"
-        return base, str(doc["entity_id"])
+        return f"{base}-{_date_suffix(_plausible_ms(doc.get('first_seen_ms')))}", str(doc["entity_id"])
 
     # incident? (WS-8 correlation, 2026-08-18) -- checked before "alert_id"
     # since an incident document has no alert_id of its own, only a list
