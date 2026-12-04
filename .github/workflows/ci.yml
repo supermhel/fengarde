@@ -816,6 +816,67 @@ jobs:
         if: always()
         run: docker compose -f infra/docker-compose.yml down -v
 
+  # Roadmap S3b item g: the hardened profile (docs/hardened-profile.md) had been booted only by hand.
+  # This job boots it on fresh volumes with secrets generated for the run, as an operator would
+  # (hardened_env.py, the strict open-surface check, compose up), then checks it from outside with
+  # tools/hardened_live_check.py: OpenSearch auth, closed host ports, the console and ingest over
+  # Caddy TLS, and an ingested event indexed by WS-3 as fengarde_indexer. Nothing prints a secret.
+  hardened-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The three files of the hardened profile (Makefile HARDENED_COMPOSE), ':'-separated as compose reads them.
+      COMPOSE_FILE: infra/docker-compose.yml:infra/docker-compose.tls.yml:infra/docker-compose.hardened.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: The live check can fail (fake stack, each regression named)
+        run: python tools/test_hardened_live_check.py
+      - name: OpenSearch needs vm.max_map_count >= 262144
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Generate the run's secrets (owner-only file, never printed)
+        run: python tools/hardened_env.py --write infra/hardened.env
+      - name: Mask every generated value in the log (the failure step dumps service logs)
+        run: |
+          while IFS='=' read -r key value; do
+            case "$key" in ''|'#'*) continue ;; esac
+            [ -n "$value" ] && echo "::add-mask::$value"
+          done < infra/hardened.env
+      - name: Open-surface check, strict (as make up-hardened runs it)
+        run: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
+      - name: Boot the hardened profile on fresh volumes
+        run: docker compose --env-file infra/hardened.env up -d --build
+      - name: Wait for the stack to report healthy
+        # Same wait as container-smoke; OpenSearch's first boot with the security plugin takes minutes.
+        run: |
+          expected=$(docker compose --env-file infra/hardened.env config --services | wc -l)
+          for _ in $(seq 1 120); do
+            total=$(docker compose --env-file infra/hardened.env ps -a --services | wc -l)
+            ready=$(docker compose --env-file infra/hardened.env ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' \
+                    | awk -F'|' '($2=="running" && $3!="starting" && $3!="unhealthy") || ($2=="exited" && $4=="0") {c++} END{print c+0}')
+            if [ "$total" -eq "$expected" ] && [ "$ready" -eq "$expected" ]; then
+              echo "stack running ($ready/$expected)"; exit 0
+            fi
+            sleep 5
+          done
+          echo "stack did not reach healthy within 10 minutes"
+          docker compose --env-file infra/hardened.env ps -a
+          exit 1
+      - name: Check the running stack from outside
+        run: python tools/hardened_live_check.py --env-file infra/hardened.env
+      - name: Dump service logs on failure
+        if: failure()
+        run: docker compose --env-file infra/hardened.env logs --tail=200
+      - name: Teardown
+        if: always()
+        run: docker compose --env-file infra/hardened.env down -v
+
   docker-build:
     runs-on: ubuntu-latest
     steps:

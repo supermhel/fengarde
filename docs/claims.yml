@@ -165,7 +165,7 @@ claims:
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
 
 - id: why-evidence
-  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by its own ingest token, ADR-012 S2), synthetic data, keyed coverage 144 of 297 attack alerts (~48%), 126 (~42%) linkable."
+  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by its own ingest token, ADR-012 S2), synthetic data, keyed coverage 161 of 297 attack alerts (~54%), 143 (~48%) linkable (17 of them an agent key the agent declares, never causal)."
   source: README.md
   readme: "Evidence, not just alerts."
   quote: "Incidents carry a typed graph and a"
@@ -176,7 +176,7 @@ claims:
     - path: docs/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 144/297 = 0.4848 (126/297 = 0.4242 linkable; the 18 more are twin 4624 / 4672 logon keys, 2026-12-03), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 161/297 = 0.5421 (143/297 = 0.4815 linkable; 18 twin 4624 / 4672 logon keys are keyed, never linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified text."
 
 - id: why-honest
@@ -292,9 +292,16 @@ claims:
     that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
     or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
-    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1). The sample's
-    provenance lists 20 unresolved event ids for the port-scan alert (its ASA events are not in
-    the package); the verifier checks the chain, not completeness.
+    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1, design in ADR-013).
+    Completeness (roadmap S11, 2026-12-02): the sample used to list 20 unresolved event ids for the
+    port-scan alert. Root cause: WS-4 cited the distinct-count rule's counted values (dst ports) as
+    event_ids; it now cites one real event per distinct value (up to 50; the rest counted as omitted),
+    and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
+    the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
+    INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
+    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
+    means every cited event is present, not that every contributing event is cited
+    (tools/test_verify_evidence.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -449,7 +456,7 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 144/297 (~48%), 126/297 (~42%) linkable. The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real capture graded through the gate (roadmap RD1/RD2). See causal-key-linked.
+    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/297 (~54%), 143/297 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real capture graded through the gate (roadmap RD1/RD2). See causal-key-linked.
   exit: "A real Sysmon, Suricata or Zeek capture is labelled and graded through the same gate (RD1/RD2) -> PASS for the qualified row."
 
 - id: cap-ws9
@@ -929,8 +936,9 @@ claims:
   claim: >-
     Key-linked causal links only on Sysmon process trees (ProcessGuid) and
     Suricata/Zeek flows within one sensor, with the sender identified by its
-    own ingest token (ADR-012 S2), synthetic data only; keyed coverage 144 of
-    297 attack alerts (~48%), 126 (~42%) with a key ws8 can link.
+    own ingest token (ADR-012 S2), synthetic data only; keyed coverage 161 of
+    297 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17 of
+    them an agent key the agent declares, never causal).
   source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
@@ -942,8 +950,8 @@ claims:
   note: >-
     On main (PR #213): pooled gate passes at scope 'asserted', seed 7, 61 of 61
     gradable links (40 process_tree, 21 network_flow), key_shuffle collapses
-    (19 of 20 seeds); coverage 126/297 = 0.424 then, 144/297 = 0.4848 since the
-    twin logon fix (2026-12-03; linkable still 126). ADR-012 section 3 caps an
+    (19 of 20 seeds); coverage 126/297 = 0.424 then, 161/297 = 0.5421 since the
+    twin logon fix and S12 (2026-12-03; linkable 143). ADR-012 section 3 caps an
     asserted-scope pass at "key-linked (scope asserted by the log record)".
     The observed-scope measurement that licenses "causal" was taken with
     FENGARDE_WS1_DIRECT=1 (PR #214; same 61/61, key_forge at event level).
@@ -1010,10 +1018,11 @@ claims:
 
 - id: causal-keyed-coverage
   claim: >-
-    Keyed coverage is published per source and per rule family: 144 of 297
-    attack alerts (~48%) carry ADR-012 causal keys, 126 (~42%) a key ws8 can
-    link, all of those triggered by Sysmon (61 of 69), Suricata (34 of 34) or
-    Zeek (31 of 31) records; every unkeyed alert carries a reason read off
+    Keyed coverage is published per source and per rule family: 161 of 297
+    attack alerts (~54%) carry ADR-012 causal keys, 143 (~48%) a key ws8 can
+    link, all of those triggered by Sysmon (61 of 69), Suricata (34 of 34), Zeek (31 of 31)
+    or MCP agent (17 of 17; an agent key the agent declares, never causal)
+    records; every unkeyed alert carries a reason read off
     ws4's own key extraction.
   source: "eval/SCORECARD.md (B4 rows: keyed coverage by source / by rule family / unkeyed reasons)"
   status: PASS
@@ -1029,20 +1038,23 @@ claims:
     A measurement on SYNTHETIC builder-authored telemetry, not a quality claim.
     Twin logon fix (2026-12-03): the twin's Windows 4624 (x17) and 4672 (x1)
     records now carry TargetLogonId / SubjectLogonId as real records do, so
-    windows_eventlog is 18 of 51 keyed (logon, linkable 0). Unkeyed (153): 95
+    windows_eventlog is 18 of 51 keyed (logon, linkable 0). Unkeyed (136): 95
     source_emits_no_key, corpus-relative (no record of that source in this
     corpus had a key: Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC
     UA, Modbus, vSphere, ...); 37 no_producer_key_on_record (33 Windows record
     types the parser maps no key for, 4104, 1102, 7045, 4728/4732/4726, 5136,
-    and 4 twin Sysmon EID 3 records built without ProcessGuid); 17
-    scope_missing (the mcp_agent parser stamps no key scope: ADR-012
-    agent_session scope not implemented); 4 pid_only.
+    and 4 twin Sysmon EID 3 records built without ProcessGuid); 0
+    scope_missing since S12 (the mcp_agent parser stamps the agent runtime
+    as the agent_session scope; 17 before); 4 pid_only. The 17 agent keys are
+    declared (never causal) and scoped by [agent runtime, sender ip or source]
+    (S12), so two machines with one agent name and session string do not share
+    a key.
     Ratcheted (causal/coverage/...). Real lab slice (B7, local, one machine,
     not in the repo): Sysmon 1/5/11 always keyed, Security 4688 never (PID
     only), real 4624/4648 keyed (logon); only 2 of 12 alerts carried a key,
     all lab keys scope trust asserted. keyed_linkable (owner decision 2026-12-02:
-    proc/flow/agent keys only, a logon key is never linkable) is 126 of 297;
-    keyed is 144 because 18 twin alerts carry a logon key only.
+    proc/flow/agent keys only, a logon key is never linkable) is 143 of 297;
+    keyed is 161 because 18 twin alerts carry a logon key only.
   exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
@@ -1105,6 +1117,10 @@ claims:
       cmd: python tools/test_check_open_surfaces.py
     - path: services/ws3-indexer/test_opensearch_auth.py
       cmd: python services/ws3-indexer/test_opensearch_auth.py
+    - path: services/ws3-indexer/test_opensearch_tls.py
+      cmd: python services/ws3-indexer/test_opensearch_tls.py
+    - path: tools/test_rotate_hardened.py
+      cmd: python tools/test_rotate_hardened.py
     - path: services/ws3-indexer/test_admin_mfa_required.py
       cmd: python services/ws3-indexer/test_admin_mfa_required.py
     - path: docs/hardened-profile.md
@@ -1114,7 +1130,7 @@ claims:
     asserts 0 OPEN for the hardened profile and the 12 known OPEN surfaces for the demo profile, that every required
     secret (9, including the first console admin, the HTTP ingest token and the Dashboards cookie password) refuses
     to render when missing, that each published port has a recorded reason, that opening any one surface on the
-    rendered config (29 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
+    rendered config (36 mutations) produces an OPEN line, that --strict exits 1 on the demo and 0 on the hardened
     profile, that the demo feeder is excluded, that the OpenSearch first-boot script creates exactly admin,
     kibanaserver and fengarde_indexer (none of the image's demo users) and reads passwords from the environment,
     that provisioning authenticates every call, that Dashboards mounts a configuration reading its cookie password
@@ -1124,22 +1140,46 @@ claims:
     base file declares it, so make down deletes it), and the hardened -> demo -> hardened sequence is refused, also
     with FENGARDE_ADOPT_VOLUMES, which the check reports OPEN when set (S3b), and that ws3 requires TOTP for admins
     (FENGARDE_REQUIRE_ADMIN_MFA; the enforcement itself is tested in services/ws3-indexer/test_admin_mfa_required.py:
-    per session, so a password-only session is never upgraded and verify ends the account's other sessions; an
-    active TOTP is re-provisioned only with a current code or an explicit admin reset; a user-store error there
-    answers 503 and changes nothing; mark_mfa is a Redis compare-and-set that never brings back a deleted session;
-    wrong enrolment codes lock out). Disclosed as LIMIT by the check itself: OpenSearch HTTP is plaintext inside
-    the compose network, transport TLS uses the image's demo certificates. Whether the stack boots with these
-    settings is the separate row hardened-profile-live.
+    per session, so a password-only session is never upgraded and verify ends the account's other sessions; an active
+    TOTP is re-provisioned only with a current code or an explicit admin reset; a user-store error there answers 503 and
+    changes nothing; mark_mfa is a Redis compare-and-set that never brings back a deleted session; wrong enrolment codes
+    lock out). S3b d: OpenSearch HTTP and transport TLS use FENGARDE's own CA (demo installer off), WS-3, provisioning
+    and Dashboards verify certificate and host name (test_opensearch_tls.py runs a real TLS server: right CA passes,
+    another CA, a wrong host name, the system store and a missing CA file are refused), and the TLS keys are mounted
+    only where needed; the certificate script, run with a stub keytool, puts only ca.pem in the public volume, shows
+    keytool's errors and re-issues a half-replaced set; no compose file repeats a key in one mapping. S3b e:
+    tools/rotate_hardened.py is tested against a fake stack: services first; each undo is registered before its change
+    and checked by logging in with the old value, so a failed check or a lost answer is undone (review cases R1-R3), and
+    so is Ctrl-C or an unexpected error, with one failed undo not skipping the others; an undo that cannot be checked
+    (also after a second Ctrl-C) gives STATE UNCERTAIN, exit 3 and the .rotating file kept, never "rolled back"; an env
+    file that cannot be replaced after every change was checked gives STATE (services on the new values), exit 3 and the
+    .rotating file kept; a failed restart after a complete rotation exits 4; a container-name clash with another compose
+    project and --no-restart with the admin password are refused before any change; no value on a command line. The
+    rollback paths are tested with the fake stack only, not live. Whether the stack boots with these settings is the
+    separate row hardened-profile-live.
   exit: "The test fails, the check reports an OPEN surface for the hardened profile, or the README drops the configuration qualifier."
 
 - id: hardened-profile-live
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
-  source: "not claimed publicly (guard row; README says the profile was booted by hand and the live boot is not part of CI)"
+  source: "not claimed publicly (guard row; README says the profile was booted by hand twice and CI boots it on every PR)"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job hardened-boot"
+    - path: tools/hardened_live_check.py
+      cmd: python tools/hardened_live_check.py --env-file infra/hardened.env
+    - path: tools/test_hardened_live_check.py
+      cmd: python tools/test_hardened_live_check.py
     - path: docs/hardened-profile.md
   note: >-
+    CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
+    tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
+    no demo feeder; compose refuses without FENGARDE_ADMIN_PASSWORD / FENGARDE_INGEST_TOKEN; OpenSearch 401 anonymous
+    and demo credentials, 200 for the three users, WS-3 as fengarde_indexer; host ports closed, Dashboards and
+    inventory 401; console over Caddy TLS with a Secure, HttpOnly, SameSite=Strict cookie; HTTP ingest 401/401/200 and
+    the event indexed in events-*. Not in CI: Dashboards login itself, the Grafana guard, RBAC store surviving a ws3
+    restart, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
     docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
@@ -1156,12 +1196,16 @@ claims:
     the Dashboards session cookie unsealed with the env key and not with the plugin default. Review fix for #256,
     2026-12-03 (fresh volumes): hardened start marked the volumes hardened, a demo start on them marked them demo
     before Redis started, and the next hardened start was refused (exit 1, nothing running), also with
-    FENGARDE_ADOPT_VOLUMES=hardened. Run of
-    2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an enrolment-only session (403
-    mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops route), enable and verify
-    turned the same session into a full one, and the next login needed the code. Run on the review fixes (head
-    c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session never became
-    full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without reset,
-    200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. Manual,
-    not CI.
-  exit: "Drops to NOT TESTED if docker-compose.hardened.yml changes in a way the run did not cover and no new run is recorded; next step is a CI job that boots the hardened profile."
+    FENGARDE_ADOPT_VOLUMES=hardened. Run of 2026-12-03 on S3b item c: through Caddy, an admin without TOTP got an
+    enrolment-only session (403 mfa_setup_required on alerts, incidents, audit, users and the check-admin-gated ops
+    route), enable and verify turned the same session into a full one, and the next login needed the code. Run on the
+    review fixes (head c11766fc, fresh volumes): other sessions ended at enable and verify, a password-only session
+    never became full, replace (409 without or with a wrong code, 200 with a current one) and admin reset (409 without
+    reset, 200 with it, audited as mfa_reset) worked, and the console's Account page showed the replace form. S3b d+e
+    run on 2026-12-03 (fresh volumes): OpenSearch HTTP and transport on FENGARDE-issued certificates, plain HTTP and the
+    system trust store refused, ws3 and Dashboards verify the CA; make rotate-hardened changed the OpenSearch and
+    Grafana passwords (new 200, old 401) and Redis's, WS-3 indexed after rotation; one rotation's final compose restart
+    failed on a name clash with another project's container, the tool exited 1, and the message was improved. Review-fix
+    run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
+    password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
+  exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."

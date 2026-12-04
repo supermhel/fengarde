@@ -128,6 +128,7 @@
           "properties": {
             "host": { "type": "string" },
             "sensor": { "type": "string" },
+            "runtime": { "type": "string", "description": "ADR-012 agent_session (S12, additive): the agent runtime an MCP session id is unique in, stamped by WS-2's mcp_agent parser from the record's agent id. A self-reported name (e.g. \"claude-code\"), not an instance: ws4 scopes the agent key by [runtime, siem.sender ip or source], so two machines with the same agent and session string do not share a key. Self-declared by the monitored agent, so an agent key is always `declared` and never causal." },
             "boot": { "type": "string" }
           }
         },

@@ -37,6 +37,7 @@ import base64
 import http.client
 import json
 import os
+import ssl
 import threading
 import time
 import urllib.error
@@ -165,6 +166,14 @@ class OpenSearchStore(StorageAdapter):
         # exactly the pre-S3 requests.
         self._auth_headers: dict[str, str] = _basic_auth_headers(
             os.getenv("OPENSEARCH_USERNAME", ""), os.getenv("OPENSEARCH_PASSWORD", ""))
+        # S3b d: the hardened profile serves OpenSearch over HTTPS with FENGARDE's own CA
+        # (infra/opensearch/hardened-certs.sh). OPENSEARCH_CA_FILE names that CA's PEM file: https
+        # connections then verify the certificate chain AND the host name against it, and nothing
+        # else is trusted. Unset = the system trust store, still verifying (an https URL never
+        # skips verification). A set but unreadable file fails here, at start-up, not per request.
+        ca_file = os.getenv("OPENSEARCH_CA_FILE", "").strip()
+        self._ssl_context: ssl.SSLContext | None = (
+            ssl.create_default_context(cafile=ca_file) if ca_file else None)
         # FIX (2026-08-19, found live under real multi-topic-thread load via
         # tools/fengarde_bench_live.py): this used to be a single shared
         # ``self._conn: http.client.HTTPConnection | None``. ws3-indexer's
@@ -222,10 +231,13 @@ class OpenSearchStore(StorageAdapter):
             return conn
         with self._node_lock:
             host, port, https = self._host, self._port, self._https
-        cls = http.client.HTTPSConnection if https else http.client.HTTPConnection
-        conn = cls(host, port, timeout=self.timeout)
-        self._local.conn = conn
-        return conn
+        new: http.client.HTTPConnection
+        if https:
+            new = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=self._ssl_context)
+        else:
+            new = http.client.HTTPConnection(host, port, timeout=self.timeout)
+        self._local.conn = new
+        return new
 
     def _reset_connection(self) -> None:
         """Acquires self._node_lock itself -- callers must NOT already hold it."""

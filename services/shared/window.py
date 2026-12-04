@@ -123,6 +123,9 @@ class DequeWindowCounter:
     def __init__(self) -> None:
         self._w: dict[str, deque] = defaultdict(deque)
         self._dw: dict[str, deque] = defaultdict(deque)
+        # S11 (2026-12-02): keyed evidence windows, key -> time-sorted (t, tag, member).
+        # One live entry per tag (see record_keyed); compacted like _dw.
+        self._kw: dict[str, deque] = defaultdict(deque)
         # P1-5 (2026-07-21 audit): mirrors _w's non-None members -> their CURRENT
         # timestamp, for O(1) dedup lookup. Live-proven finding: `any(m == member
         # for _, m in w)` was an O(window-size) scan on EVERY hit, making a
@@ -183,6 +186,7 @@ class DequeWindowCounter:
     def _forget(self, key: str) -> None:
         self._w.pop(key, None)
         self._dw.pop(key, None)
+        self._kw.pop(key, None)
         self._live_members.pop(key, None)
         self._last.pop(key, None)
         self._exp.pop(key, None)
@@ -365,6 +369,60 @@ class DequeWindowCounter:
                 seen.append(v)
         return seen
 
+    def record_keyed(self, key: str, now_ms: int, window_ms: int, tag, member) -> int:
+        """Keep ONE ``member`` per ``tag`` in the window: the one from the tag's newest
+        event (a tie in time goes to the later write). Returns the number of live tags.
+
+        S11 (2026-12-02): WS-4 uses it for a distinct-count rule's evidence, tag = the
+        counted value (dst port, src ip), member = that event's ingest id. So the alert
+        cites one real event per distinct value, and the window is bounded by the
+        distinct count like ``hit_distinct``'s, never by the event count. (A plain
+        count window of ingest ids, the first S11 version, held all 50k events of a
+        24 h credential-stuffing burst against 38 distinct values, and re-sorted all of
+        them on every late event; it also cited the OLDEST 50 events, which could all
+        carry one value and not show the condition that fired.)
+
+        Never advances the idle-key sweep: the sweep runs every ``_SWEEP_EVERY`` hits
+        on the triggering hit's own clock (see ``_sweep``), so an extra tick per event
+        changes when it runs and whose clock judges the other keys; under shuffled
+        arrival that evicted live brute-force and port-scan state (eval ratchet,
+        ``delivery/shuffle_arrival``). An idle keyed window is still swept."""
+        w = self._kw[key]
+        entry = (now_ms, tag, member)
+        if w and now_ms < w[-1][0]:
+            items = list(w)
+            items.append(entry)
+            items.sort(key=lambda e: e[0])     # stable: an equal-time later write stays after
+            w = deque(items)
+            self._kw[key] = w
+        else:
+            w.append(entry)
+        horizon = now_ms - window_ms
+        while w and w[0][0] < horizon:
+            w.popleft()
+        latest = {g: (t, m) for t, g, m in w}  # time-sorted: the last entry per tag is its newest
+        count = len(latest)
+        if len(w) > 2 * count + 64:
+            w = deque(sorted(((t, g, m) for g, (t, m) in latest.items()), key=lambda e: e[0]))
+            self._kw[key] = w
+        self._touch(key, now_ms, window_ms)
+        if not w:
+            self._kw.pop(key, None)
+            self._last.pop(key, None)
+            self._exp.pop(key, None)
+        return count
+
+    def keyed_members(self, key: str) -> list:
+        """The live member of each tag of a ``record_keyed`` key, oldest tag first
+        (by that tag's newest event time). ``None`` members are omitted."""
+        latest = {g: (t, m) for t, g, m in self._kw.get(key, ())}
+        return [m for t, m in sorted(latest.values(), key=lambda e: e[0]) if m is not None]
+
+    def keyed_members_capped(self, key: str, cap: int) -> tuple:
+        """``(first `cap` keyed members, how many more tags there are)``."""
+        full = self.keyed_members(key)
+        return full[:cap], max(0, len(full) - cap)
+
     def members_capped(self, key: str, cap: int, distinct: bool = False) -> tuple:
         """``(first `cap` members, how many more there are)`` -- exactly
         ``members()`` / ``distinct_members()`` sliced and counted, so the
@@ -401,6 +459,44 @@ return n
 """
 #: Redis >= 6.2 (ZADD GT). Older servers keep using _DISTINCT_LUA via eval().
 _HIT_DISTINCT_GT_LUA = _HIT_LUA.replace("'ZADD', KEYS[1], ARGV[2]", "'ZADD', KEYS[1], 'GT', ARGV[2]")
+
+
+#: S11 (2026-12-02) keyed evidence window, see DequeWindowCounter.record_keyed.
+#: KEYS[1] zset tag -> newest event time, KEYS[2] hash tag -> member.
+#: ARGV: tag, score, trim-upper-bound, ttl seconds, member. A tag's member is replaced
+#: only by an event at least as new (>=, the deque's "later write wins a tie"); trimmed
+#: tags leave the hash too, so both stay bounded by the live distinct count. HDEL in
+#: chunks of 500 keeps unpack() far below Lua's stack limit.
+_RECORD_KEYED_LUA = """
+local cur = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if (not cur) or tonumber(ARGV[2]) >= tonumber(cur) then
+  redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+  redis.call('HSET', KEYS[2], ARGV[1], ARGV[5])
+end
+local old = redis.call('ZRANGEBYSCORE', KEYS[1], 0, ARGV[3])
+if #old > 0 then
+  for i = 1, #old, 500 do
+    redis.call('HDEL', KEYS[2], unpack(old, i, math.min(i + 499, #old)))
+  end
+  redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[3])
+end
+local n = redis.call('ZCARD', KEYS[1])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+return n
+"""
+#: Read side: {live tag count, member of each of the oldest ARGV[1] tags}. One round trip.
+_KEYED_READ_LUA = """
+local tags = redis.call('ZRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+local out = {redis.call('ZCARD', KEYS[1])}
+if #tags > 0 then
+  local ms = redis.call('HMGET', KEYS[2], unpack(tags))
+  for i = 1, #ms do
+    if ms[i] then out[#out + 1] = ms[i] end
+  end
+end
+return out
+"""
 
 
 def redis_client_for_backend(backend: str):
@@ -509,8 +605,9 @@ class RedisWindowCounter:
     def hit_many(self, ops: list) -> list:
         """Run several ``hit`` / ``hit_distinct`` calls in ONE round trip.
 
-        ``ops``: ``("hit", key, now_ms, window_ms, member)`` or
-        ``("distinct", key, now_ms, window_ms, value)`` tuples; returns the
+        ``ops``: ``("hit", key, now_ms, window_ms, member)``,
+        ``("distinct", key, now_ms, window_ms, value)`` or
+        ``("keyed", key, now_ms, window_ms, (tag, member))`` tuples; returns the
         counts in the same order. Each op is the same single EVALSHA as
         :meth:`hit` / :meth:`hit_distinct` (each atomic on its own key), queued
         on one non-transactional pipeline, so the result of every op equals
@@ -520,6 +617,7 @@ class RedisWindowCounter:
             return []
         if not self._use_lua or any(op[0] == "distinct" for op in ops) and not self._gt_supported():
             return [self.hit(op[1], op[2], op[3], op[4]) if op[0] == "hit"
+                    else self.record_keyed(op[1], op[2], op[3], *op[4]) if op[0] == "keyed"
                     else self.hit_distinct(op[1], op[2], op[3], value=op[4]) for op in ops]
         pipe = self.r.pipeline(transaction=False)
         for kind, key, now_ms, window_ms, arg in ops:
@@ -529,6 +627,11 @@ class RedisWindowCounter:
                 zkey = f"{self.ns}:{key}"
                 m = str(arg) if arg is not None else str(now_ms)
                 self._script("hit", _HIT_LUA)(keys=[zkey], args=[m, now_ms, horizon - 1, ttl], client=pipe)
+            elif kind == "keyed":
+                tag, member = arg
+                self._script("record_keyed", _RECORD_KEYED_LUA)(
+                    keys=self._keyed_keys(key),
+                    args=[str(tag), now_ms, horizon - 1, ttl, str(member)], client=pipe)
             else:
                 zkey = f"{self.ns}:d:{key}"
                 m = str(arg) if arg is not None else str(now_ms)
@@ -588,6 +691,40 @@ class RedisWindowCounter:
     def distinct_members(self, key: str) -> list:
         """Same idea as ``members()`` but for a `hit_distinct()` key."""
         return list(self.r.zrange(f"{self.ns}:d:{key}", 0, -1))
+
+    def _keyed_keys(self, key: str) -> list:
+        return [f"{self.ns}:k:{key}", f"{self.ns}:kh:{key}"]
+
+    def record_keyed(self, key: str, now_ms: int, window_ms: int, tag, member) -> int:
+        """See DequeWindowCounter.record_keyed: one member per tag, bounded by the live
+        tag count. Always one Lua script (any Redis >= 2.6): a zset (tag -> newest
+        event time) and a hash (tag -> member), trimmed together. Redis expires per key
+        and has no sweep to disturb."""
+        horizon = now_ms - window_ms
+        args = [str(tag), now_ms, horizon - 1, max(1, window_ms // 1000 + 1), str(member)]
+        if self._use_lua:
+            return int(self._script("record_keyed", _RECORD_KEYED_LUA)(keys=self._keyed_keys(key), args=args))
+        return int(self.r.eval(_RECORD_KEYED_LUA, 2, *self._keyed_keys(key), *args))
+
+    def keyed_members_capped(self, key: str, cap: int) -> tuple:
+        """``(members of the oldest `cap` tags, how many more tags there are)``, one round trip."""
+        cap = max(cap, 1)
+        if self._use_lua:
+            out = self._script("keyed_read", _KEYED_READ_LUA)(keys=self._keyed_keys(key), args=[cap])
+        else:
+            out = self.r.eval(_KEYED_READ_LUA, 2, *self._keyed_keys(key), cap)
+        card, page = int(out[0]), [m.decode() if isinstance(m, bytes) else m for m in out[1:]]
+        return page, max(0, card - cap)
+
+    def keyed_members(self, key: str) -> list:
+        """Every keyed member, oldest tag first (the alert path uses the capped read).
+        Client-side in chunks: one HMGET of a huge tag set would overflow Lua's stack."""
+        zkey, hkey = self._keyed_keys(key)
+        tags = list(self.r.zrange(zkey, 0, -1))
+        out: list = []
+        for i in range(0, len(tags), 500):
+            out.extend(m for m in self.r.hmget(hkey, tags[i:i + 500]) if m is not None)
+        return [m.decode() if isinstance(m, bytes) else m for m in out]
 
     def members_capped(self, key: str, cap: int, distinct: bool = False) -> tuple:
         """``(first `cap` members oldest-first, how many more there are)`` in ONE

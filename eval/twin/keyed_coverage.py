@@ -15,9 +15,9 @@ claim can name where keys come from and why the rest has none:
                                  ADR-012 s.1 says a PID without a start time is not causal-grade (Security 4688,
                                  or a synthetic Sysmon record the twin builds without ProcessGuid)
       scope_missing              a key value is present but its scope (``siem.key_scope`` host / sensor qualifier)
-                                 is not, so ws4 emits no key (on the twin: the mcp_agent parser stamps no key scope,
-                                 the ADR-012 agent_session scope is not implemented). Checked before weak_value: a
-                                 value with no scope is scope_missing whatever its shape
+                                 is not, so ws4 emits no key (an MCP record with no agent id, or an agent key with
+                                 no sender to qualify the runtime: the ADR-012 agent_session scope, S12). Checked
+                                 before weak_value: a value with no scope is scope_missing whatever its shape
       weak_value                 value and scope are present but the shared canonicaliser drops the value
                                  (``0``, ``0x0``, ``-``, a non-GUID process id, ...)
       no_producer_key_on_record  the record carries no producer key at all, while OTHER records of the same source
