@@ -4,8 +4,8 @@
 
 <p align="center"><a href="https://www.bestpractices.dev/projects/14443"><img src="https://www.bestpractices.dev/projects/14443/badge" alt="OpenSSF Best Practices"></a></p>
 
-<p align="center"><b>Logs in. Evidence out.</b><br>
-Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</p>
+<p align="center"><b>Security evidence pipeline for IT, OT and AI agents.</b><br>
+An open-source SIEM alternative that keeps going after the alert: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</p>
 
 <p align="center">
 <a href="https://supermhel.github.io/fengarde/"><b>Project page and live demo</b></a> ·
@@ -43,6 +43,14 @@ run through correlation rules over a sliding window, grouped into incidents with
 a typed graph and a hash-chained evidence package, and indexed in OpenSearch.
 Every service is independent and talks to the rest only through a message bus,
 so any piece can be scaled or replaced without rewriting the others.
+
+Where it stands against a SIEM: it does the same job (collect, normalize,
+correlate, alert, index, show it in a console) and then carries on to the
+incident, its evidence and the notification draft. Throughput is measured at
+laptop scale, not yet on server hardware, and the detection content is the
+58 rules this repo ships, not a vendor library of hundreds. The next steps for
+both are in [Performance](#performance) and [SSOT.md](SSOT.md): an idle-host and
+server re-measure, and new rules that each come with a producer fixture.
 
 ## Why FENGARDE
 

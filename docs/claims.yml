@@ -37,7 +37,7 @@ claims:
 
 # ---------------------------------------------------------------- hero + intro
 - id: hero
-  claim: "Open-source security pipeline for IT, AI and OT: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
+  claim: "Security evidence pipeline for IT, OT and AI agents: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification."
   source: README.md
   readme: hero
   quote: "raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification"
@@ -68,6 +68,52 @@ claims:
     and the demo/Makefile/pyproject docstrings still say "verified incident"
     (project-page counts and wording are tracked separately).
   exit: "The hero wording changes back to 'verified', or the one-minute-path CI job or tools/test_fengarde_demo.py goes red."
+
+- id: hero-siem-anchor
+  claim: "An open-source SIEM alternative: it does a SIEM's job (collect, normalize, correlate, alert, index, console) and keeps going to incident, evidence and NIS2 draft."
+  source: README.md
+  readme: hero
+  quote: "An open-source SIEM alternative that keeps going after the alert"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/demo_e2e.py
+      cmd: make e2e
+    - path: tools/integration_e2e.py
+      cmd: python tools/integration_e2e.py
+    - path: tools/test_fengarde_demo.py
+      cmd: python tools/test_fengarde_demo.py
+  note: >-
+    Positioning decision (d), 2026-12-01 (roadmap P2): FENGARDE's own category
+    leads ("security evidence pipeline") and "SIEM" is the comparison anchor. The
+    row claims the job, not the scale or the breadth: the job is proven end to end
+    in the gate (raw line -> OCSF -> correlated alert -> index, and on to incident,
+    evidence package and NIS2 draft in the one-minute path). Scale and breadth are
+    stated as limits in the next row (intro-limits) and in perf-live. Internal
+    siem.* contract fields and siem-* container names stay as they are.
+  exit: "The README drops the job-not-scale qualification (row intro-limits), or make e2e, integration_e2e or test_fengarde_demo goes red."
+
+- id: intro-limits
+  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a producer fixture."
+  source: README.md
+  readme: intro
+  quote: "Throughput is measured at laptop scale, not yet on server hardware"
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: benchmark/loadtest.md
+    - path: eval/attack/fire_check.py
+      cmd: python eval/attack/fire_check.py
+  note: >-
+    A limit statement, true as worded: every throughput number in the README and
+    benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
+    (CI runner envelope, labelled as such), none from server hardware. The rule
+    count in the sentence is checked by tools/check_counts.py. Path to the
+    stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
+    re-measure with the current rule set) and a server-hardware run; new rules go
+    through fire_check, which already requires each MITRE-tagged rule to fire on
+    its own producer fixture.
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
   claim: "Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package."

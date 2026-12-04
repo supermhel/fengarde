@@ -21,7 +21,7 @@ earlier scenario):
 HONEST SCOPE: single Python process, in-memory sink instead of a bus (no
 Redis I/O), MemoryStore instead of OpenSearch, source mix is the three
 generators in fengarde_bench.py (linux_ssh / cisco_asa / generic_syslog), so
-most of the 46 rules are skipped by the class_uid prefilter. Numbers are
+most rules are skipped by the class_uid prefilter. Numbers are
 CPU-bound ceilings for THIS host, not production capacity.
 
 Run:  python tools/fengarde_loadtest.py                 # full matrix
