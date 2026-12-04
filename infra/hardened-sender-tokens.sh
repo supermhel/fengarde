@@ -69,6 +69,7 @@ for pair in ${FENGARDE_INGEST_SENDER_TOKENS:-}; do
 done
 chown 10001:999 "$tmp" "$out"
 chmod 0400 "$tmp"
-chmod 0500 "$out"
 mv -f "$tmp" "$out/tokens"
+# The directory goes read-only only once the file is in place (an unprivileged run could not mv into it).
+chmod 0500 "$out"
 echo "ingest-sender-tokens: wrote $n sender(s)"

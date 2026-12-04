@@ -192,8 +192,9 @@ def test_renderer_runs() -> None:
         except (OSError, ValueError) as exc:
             loaded = {"error": str(exc)}
         check(loaded == {"fw-01": (T1,), "gw@site:2": (T2,)}, f"ws1's own loader accepts the rendered file: {loaded}")
-        if os.name == "posix":
+        if os.name == "posix" and tokens.exists():
             check(tokens.stat().st_mode & 0o777 == 0o400, "the rendered file is mode 0400")
+            check(out.stat().st_mode & 0o777 == 0o500, "the tokens directory ends read-only (0500)")
         longest = f"{'i' * 31}={'t' * 512}"
         r = render_with(sh, out, shim, longest)
         check(r.returncode == 0 and tokens.read_text(encoding="utf-8") == f"{'i' * 31} {'t' * 512}\n",
