@@ -50,8 +50,11 @@
     tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
     per line; one id on several lines = rotation): a request presenting one
     gets `meta.sender_auth = {method: "token", id: <sender_id>}`, the only
-    input that makes a causal key `observed` (ADR-012 amendment S2). The
-    shared token and the peer address never set it. Body cap → 413,
+    input that makes a causal key `observed` (ADR-012 amendment S2), signed in
+    `meta.sender_auth_sig` (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`, at least
+    32 characters, 8 of them distinct, the same value in ws2; per-sender tokens without it are
+    refused and ws1 exits with status 2). The shared token and the peer address
+    never set it. Body cap → 413,
     per-source rate limit (reuses the syslog tenant/source token buckets; keyed by
     (sender, label) under a per-sender token) → 429,
     malformed records counted in `skipped` (never abort the batch), bus down →

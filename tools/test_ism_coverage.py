@@ -10,13 +10,11 @@ to be either
     infra/provision.sh, or
   * listed in EXEMPT below with a reason.
 
-Exemptions exist because ISM can only delete a WHOLE index by age
-(`min_index_age`). `incident-graphs*` and `entities*` are flat indices with one
-canonical document per id, updated in place (router.py), so an age-based delete
-would remove every live entity and every graph of a young incident one year
-after the index was created. They stay exempt until the routing is bucketed by
-first_seen (roadmap S7b). A stale exemption (the index is now covered, or no
-longer written) fails the test, so the list cannot silently outlive its reason.
+`incident-graphs*` and `entities*` were exempt while they were flat indices (an
+age-based delete removes a WHOLE index). Since S7b they are day-bucketed and have
+policies; the older flat indices must stay OUT of every policy pattern, which is
+checked below. A stale exemption (the index is now covered, or no longer written)
+fails the test, so the list cannot silently outlive its reason.
 
 Zero-infra; no OpenSearch needed.  Run: python tools/test_ism_coverage.py
 """
@@ -32,18 +30,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "services" / "ws3-indexer"))
 sys.path.insert(0, str(ROOT / "services"))
 
+import canonical  # noqa: E402
 import reporting  # noqa: E402
 from router import route, template_for  # noqa: E402
 
 MAPPINGS = ROOT / "contracts" / "opensearch-mappings"
 
 # index-name glob -> why it has no ISM policy. Globs, matched like ism_template.
-EXEMPT = {
-    "incident-graphs*": "flat canonical index, one doc per incident id updated in place; an age-based "
-                        "delete would drop live graphs (S7b: bucket by first_seen, then give it a policy)",
-    "entities*": "flat canonical index, one doc per entity id updated in place; an age-based delete "
-                 "would drop live entities (S7b: bucket by first_seen, then give it a policy)",
-}
+EXEMPT: dict[str, str] = {}
+
+# Flat indices written before S7b. They hold live records, so no policy may ever match them.
+LEGACY_FLAT = ("incident-graphs", "incident-graphs-acme", "incident-graphs-acme-corp", "entities", "entities-acme",
+               "entities-acme-corp")
 
 FAILS: list[str] = []
 
@@ -106,6 +104,10 @@ def main() -> int:
             check(False, f"{n}: matched by several policies {hit} (ambiguous retention)")
         covered_by[n] = hit[0] if hit else "EXEMPT"
 
+    for n in LEGACY_FLAT:
+        hit = [p for p, pats in policies.items() if any(fnmatch.fnmatchcase(n, g) for g in pats)]
+        check(not hit, f"{n}: a flat pre-S7b index with live records is matched by {hit}")
+
     # exemptions must still describe something WS-3 writes, and carry a reason
     for g, why in EXEMPT.items():
         check(any(fnmatch.fnmatchcase(n, g) for n in names), f"exemption {g!r} matches no index WS-3 writes; remove it")
@@ -123,7 +125,8 @@ def main() -> int:
 
     # the policies keep their documented lifetimes (a typo here silently changes retention)
     expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
-                   "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400}
+                   "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400,
+                   "incident-graphs-365d": 365, "entities-365d": 365}
     for name, days in expect_days.items():
         pf = MAPPINGS / f"ism-{name}.json"
         if not pf.exists():
@@ -133,6 +136,10 @@ def main() -> int:
         ages = [tr["conditions"]["min_index_age"] for s in pol["states"] for tr in s.get("transitions", [])
                 if tr.get("state_name") == "delete"]
         check(ages == [f"{days}d"], f"{name}: delete transition {ages}, expected ['{days}d']")
+
+    for name in ("entities-365d", "incident-graphs-365d"):
+        check(canonical.REHOME_AFTER_DAYS < expect_days[name],
+              f"{name}: canonical.REHOME_AFTER_DAYS ({canonical.REHOME_AFTER_DAYS}) must stay below the delete age")
 
     if FAILS:
         print(f"[FAIL] ism coverage: {len(FAILS)} problem(s)")

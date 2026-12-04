@@ -11,8 +11,13 @@
   on the 46-rule build keep their number. Proven by `claims.py --check`, `check_counts.py`,
   `test_claims.py`, `build_site.py --check` and `run_all_tests.sh`.
 - README "What is real" covers the features merged since 2026-12-02, each backed by a register row
-  (now 70): sender identity by credential (S2, row `sender-identity-by-credential`; per-sender
-  tokens in the hardened profile and a signed sender id are not merged and not claimed), agent
+  (now 74): sender identity by credential (S2, row `sender-identity-by-credential`), the signed
+  sender id (#283, `sender-auth-signed`), per-sender ingest tokens in the hardened profile (#279,
+  `hardened-sender-tokens`, checked by CI job `hardened-boot`), day-bucketed entities and incident
+  graphs with 365-day ISM policies (S7b #260, `ops-s7b-buckets`; the delete itself not yet
+  exercised), the ADR-013 sealing library and sealer core (#259/#264, `sealing-core`, claimed as
+  core only: nothing in the pipeline calls it yet, and `evidence-tamper-evident` stays NOT
+  TESTED), agent
   session links (S12, `cap-agent-session`), the hardened profile (S3/S3b, `hardened-profile-config`,
   booted by the required CI job `hardened-boot`), ISM retention for every WS-3 index (S7,
   `ops-ism-retention`) and the release signature and provenance check (`release-verify`, green

@@ -85,6 +85,7 @@ $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S7 ISM coverage: every index WS-3 writes has a retention policy or a reasoned exemption =="; LAST_HEADER="== S7 ISM coverage =="
 $PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws3-indexer/test_canonical_bucketing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== WP-3.1 TLS profile: plaintext publishes removed, caddy 443/local-CA only =="; LAST_HEADER="== WP-3.1 TLS profile =="
 $PY tools/test_tls_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -297,6 +298,14 @@ echo
 echo "== shared causal_keys (ADR-012 WP2: canonicalisers, dropped none-values, injective key hash) =="; LAST_HEADER="== shared causal_keys (ADR-012 WP2) =="
 $PY services/shared/test_causal_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== shared sealing (ADR-013 WP-1: RFC 9162 Merkle log, CT reference roots, inclusion/consistency proofs, leaf encodings) =="; LAST_HEADER="== shared sealing (ADR-013 WP-1) =="
+$PY services/shared/test_sealing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo "== ws10 sealer core (ADR-013 WP-2a: append-only per-tenant log, checkpoint policy, tamper refusal at startup, crash repair) =="; LAST_HEADER="== ws10 sealer core (ADR-013 WP-2a) =="
+$PY services/ws10-sealer/test_sealer_core.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 Ed25519 signer (ADR-013: RFC 8032 vector, real-signer sealer without the test flag) =="; LAST_HEADER="== ws10 Ed25519 signer =="
+$PY services/ws10-sealer/test_ed25519_signer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -616,6 +625,9 @@ echo "== S3b g hardened live check: a healthy fake stack passes, each regression
 $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
 $PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== S3b h per-sender ingest tokens: only the renderer sees them, add/revoke owner-only, no token printed =="; LAST_HEADER="== S3b h per-sender ingest tokens =="
+$PY tools/test_sender_tokens_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

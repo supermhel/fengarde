@@ -28,6 +28,11 @@ cannot come from the retired flag being off.
                       that accepts any ``siem.sender`` as an identity, a rule that accepts any auth method, and a rule
                       that labels authenticated keys observed but hashes without the sender. Every mutant must make
                       at least one claim fail, so this test cannot pass with the rule removed.
+  (f) BUS FORGERY     a producer that writes ``raw.events`` itself (Redis access, no ws1): a ``sender_auth`` naming
+                      host-a without ws1's signature, and host-a's genuine signed meta copied onto the forger's own
+                      record, both give ``asserted`` keys; WS-2 without ``FENGARDE_SENDER_AUTH_KEY`` keeps even
+                      host-a's genuine record asserted (fail closed). A WS-2 mutant that copies ``sender_auth``
+                      without checking the signature turns (f) red.
 """
 from __future__ import annotations
 
@@ -43,6 +48,8 @@ SERVICES = ROOT / "services"
 sys.path.insert(0, str(SERVICES))
 os.environ["BUS_BACKEND"] = "memory"
 os.environ["FENGARDE_WS1_DIRECT"] = "1"   # the retired flag is ON for every claim (it must change nothing)
+SIGN_KEY = "s2-test-sender-auth-key-0123456789-abcdef"  # ws1 signs, WS-2 verifies (shared/sender_auth.py)
+os.environ["FENGARDE_SENDER_AUTH_KEY"] = SIGN_KEY
 
 from shared.bus import Bus  # noqa: E402
 
@@ -115,6 +122,25 @@ def normalized(raw_payload: dict) -> dict:
     return ev
 
 
+def bus_forgeries(genuine: dict) -> dict:
+    """(f) payloads a producer with bus access (no ws1) could write, normalized by the real WS-2."""
+    import copy  # noqa: PLC0415
+    out: dict = {}
+    unsigned = copy.deepcopy(genuine)
+    unsigned["meta"].pop("sender_auth_sig", None)
+    unsigned["meta"]["ingest_id"] = "forged-0001"
+    out["forged_unsigned"] = normalized(unsigned)
+    moved = copy.deepcopy(genuine)
+    moved["raw"] = sysmon("wks-a", ProcessGuid="{" + GUID_PARENT + "}", ParentProcessGuid="{" + GUID_SELF + "}")
+    out["forged_moved"] = normalized(moved)
+    os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
+    try:
+        out["genuine_without_ws2_key"] = normalized(copy.deepcopy(genuine))
+    finally:
+        os.environ["FENGARDE_SENDER_AUTH_KEY"] = SIGN_KEY
+    return out
+
+
 def collect_inputs() -> dict:
     """Run the real ws1 edges once; returns the normalized events every claim is graded on."""
     out: dict = {}
@@ -163,6 +189,8 @@ def collect_inputs() -> dict:
     for (name, _, _), m in zip(sends, msgs):
         out[name + "_meta"] = m.payload["meta"]
         out[name] = normalized(m.payload)
+    out["auth_a_payload"] = msgs[2].payload
+    out.update(bus_forgeries(out["auth_a_payload"]))
     return out
 
 
@@ -211,6 +239,12 @@ def claims(inp: dict) -> dict:
     mtls["siem"]["sender"]["auth"]["method"] = "mtls"
     need("(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted",
          trusts(mtls) == {"asserted"})
+    need("(f) a sender_auth written onto the bus without ws1's signature: keys exist and are all asserted",
+         bool(keys(inp["forged_unsigned"])) and trusts(inp["forged_unsigned"]) == {"asserted"})
+    need("(f) host-a's genuine signed meta copied onto the forger's record: keys exist and are all asserted",
+         bool(keys(inp["forged_moved"])) and trusts(inp["forged_moved"]) == {"asserted"})
+    need("(f) WS-2 without FENGARDE_SENDER_AUTH_KEY keeps even a genuine record asserted (fail closed)",
+         bool(keys(inp["genuine_without_ws2_key"])) and trusts(inp["genuine_without_ws2_key"]) == {"asserted"})
     return results
 
 
@@ -220,6 +254,9 @@ def main() -> int:
     _check("setup: ws1 stamped the gateway as shipper_ip on every HTTP batch (real trusted-proxy path)",
            all(m[n + "_meta"].get("shipper_ip") == GATEWAY for n in
                ("shared_a", "shared_forger", "auth_a", "auth_a_again", "auth_forger")))
+    _check("setup: ws1 signed every sender_auth it wrote (meta.sender_auth_sig), and only those",
+           all("sender_auth_sig" in m[n + "_meta"] for n in ("auth_a", "auth_a_again", "auth_forger"))
+           and all("sender_auth_sig" not in m[n + "_meta"] for n in ("shared_a", "shared_forger")))
     _check("setup: ws1 wrote sender_auth ONLY for per-sender tokens, naming the token's sender",
            "sender_auth" not in m["shared_a_meta"] and "sender_auth" not in m["shared_forger_meta"]
            and m["auth_a_meta"].get("sender_auth") == {"method": "token", "id": "host-a"}
@@ -296,6 +333,23 @@ def main() -> int:
     _check("(d) MUTATION agent key ignores the sender binding: the claim set goes red, incl. the agent forger claim",
            must in got, str(got))
     _check("(d) the real ws4 key_hash is restored", ca.key_hash is orig_kh)
+
+    # (f) MUTATION: WS-2 copies meta.sender_auth without checking ws1's signature (the pre-integrity behaviour)
+    orig_verify = ws2.verified_sender_auth
+
+    def unverified(_key, payload):
+        a = ((payload or {}).get("meta") or {}).get("sender_auth")
+        return (a.get("method"), a.get("id")) if isinstance(a, dict) else None
+
+    ws2.verified_sender_auth = unverified
+    try:
+        mutated = {**inp, **bus_forgeries(inp["auth_a_payload"])}
+        got = [n for n, ok in claims(mutated).items() if not ok]
+    finally:
+        ws2.verified_sender_auth = orig_verify
+    _check("(f) MUTATION WS-2 copies sender_auth unverified: every (f) claim goes red",
+           sum(n.startswith("(f)") for n in got) == 3, str(got))
+    _check("(f) the real WS-2 check is restored", ws2.verified_sender_auth is orig_verify)
 
     print()
     if FAILS:

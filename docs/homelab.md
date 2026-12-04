@@ -156,6 +156,7 @@ automatically by index-name pattern:
 | `events-dc-*` | `events-90d` | 90 days |
 | `events-bank-*` | `events-400d-pci` | 400 days |
 | `alerts-*`, `incidents-*`, `reports-*` | `*-365d` | 365 days |
+| `entities-*.*.*`, `incident-graphs-*.*.*` | `*-365d` | 365 days (records still updated are moved first, see [sizing.md](sizing.md)) |
 
 ISM attaches a policy when an index is **created**, so an index created before `provision` finished would never expire. The
 override therefore makes `ws3-indexer` (the only service that creates indexes) wait for `provision` to exit successfully

@@ -1,0 +1,187 @@
+"""WS-10 sealer core (ADR-013 WP-2a): per-tenant logs, the checkpoint policy,
+and signing through a key map. No bus wiring: which topics feed it and what it
+publishes is WP-2b, after the owner accepts ADR-013's derived points.
+
+- One signing key per deployment (owner answer 2). The tenant -> key map has a
+  single default entry today; a per-tenant entry later needs no format change,
+  because every checkpoint names its `key_id`.
+- A checkpoint is cut every `CHECKPOINT_EVERY_MS` (60 s) or every
+  `CHECKPOINT_EVERY_LEAVES` (10,000) new leaves, whichever comes first, and
+  only when a tenant has new leaves (ADR-013 decision 2).
+- The clock is passed in (`now_ms`), never read here, so policy and tests are
+  deterministic.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import NamedTuple, Protocol
+
+from shared import sealing
+
+import insecure_test_signer
+import log_store
+
+CHECKPOINT_EVERY_MS = 60_000
+CHECKPOINT_EVERY_LEAVES = 10_000
+
+
+class Signer(Protocol):
+    """Holds one private key. `key_id` is `shared.sealing.key_id(public key)`."""
+
+    key_id: str
+
+    def sign(self, body: bytes) -> bytes: ...
+
+
+class KeyMap:
+    """tenant -> signer, and key_id -> verify. One deployment key today."""
+
+    def __init__(self, default: Signer, verify: log_store.VerifyFn, per_tenant: dict[str, Signer] | None = None):
+        self.default = default
+        self.per_tenant = dict(per_tenant or {})
+        self.verify = verify
+
+    def signer_for(self, tenant_id: str) -> Signer:
+        return self.per_tenant.get(tenant_id, self.default)
+
+
+class TickResult(NamedTuple):
+    """What one `Sealer.tick` did: the checkpoints it wrote, and the error of
+    each tenant that failed (tenant id -> exception)."""
+
+    checkpoints: list[dict]
+    errors: dict[str, Exception]
+
+
+class TestSignerRefused(RuntimeError):
+    """The sealer was given a test-only signer without the explicit test flag."""
+
+
+def _is_test_signer(signer: object) -> bool:
+    return isinstance(signer, insecure_test_signer.InsecureTestSigner) or bool(getattr(signer, "test_only", False))
+
+
+class Sealer:
+    """The deployment's sealer: one `TenantLog` per tenant under `root`.
+
+    Startup: every tenant log already under `root` is opened and verified at
+    construction (`open_all`), and if any one fails the constructor raises, so
+    the sealer does not start on a log it cannot vouch for. Leaves recovered
+    without a covering checkpoint are due at once, so the next `tick` covers
+    them even if that tenant stays quiet.
+
+    Test-signer guard: a signer marked test-only (`InsecureTestSigner`, or any
+    signer with `test_only = True`) is refused unless `allow_test_signer=True`
+    (the bool) is passed. It is a deny-list on that marker, not proof that a
+    signer is real: the production allow-list (`Ed25519Signer` only, and
+    `TrustedKeys.verify` as the verify function) is WP-2b's `main.py`."""
+
+    def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
+                 every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False):
+        if every_ms <= 0 or every_leaves <= 0:
+            raise ValueError("checkpoint intervals must be positive")
+        test_signers = [s for s in [keys.default, *keys.per_tenant.values()] if _is_test_signer(s)]
+        if test_signers and allow_test_signer is not True:
+            raise TestSignerRefused(
+                f"refusing to seal with a test-only signer ({insecure_test_signer.LABEL}); "
+                "pass allow_test_signer=True in tests only")
+        self.allow_test_signer = allow_test_signer is True
+        self.root = Path(root)
+        self.keys = keys
+        self.every_ms = every_ms
+        self.every_leaves = every_leaves
+        self.store_kind = log_store.STORE_KIND
+        self.warning = log_store.WARNING
+        self._logs: dict[str, log_store.TenantLog] = {}
+        # tenant -> time of the first leaf not yet covered by a checkpoint
+        self._pending_since: dict[str, int] = {}
+        self.open_all()
+
+    def open_all(self) -> list[str]:
+        """Open and verify every tenant log under `root`; returns the tenant ids.
+        Raises `log_store.LogIntegrityError` if any log fails, so the caller
+        must not start consuming. An entry that looks like a tenant directory
+        but is not one (upper-case hex, or a file) is refused too: on a
+        case-sensitive file system that tenant would otherwise get a fresh,
+        empty log. Every other entry is listed in `skipped_entries`."""
+        self.skipped_entries: list[str] = []
+        if not self.root.exists():
+            return []
+        opened = []
+        for d in sorted(self.root.iterdir()):
+            if not log_store.is_tenant_dir_name(d.name):
+                if log_store.is_tenant_dir_name(d.name.lower()):
+                    raise log_store.LogIntegrityError(
+                        f"{d} looks like a tenant directory but its name is not lower-case hex")
+                self.skipped_entries.append(d.name)
+                continue
+            if not d.is_dir():
+                raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
+            tid = log_store.read_tenant_id(d)
+            if tid is not None:
+                self.tenant(tid)
+                opened.append(tid)
+        return opened
+
+    def tenant(self, tenant_id: str) -> log_store.TenantLog:
+        log = self._logs.get(tenant_id)
+        if log is None:
+            log = log_store.TenantLog(self.root, tenant_id, self.keys.verify)
+            self._logs[tenant_id] = log
+        return log
+
+    def append(self, tenant_id: str, leaf_inputs: list[bytes], now_ms: int) -> list[int]:
+        """Append leaves by their inputs (from `shared.sealing.raw_leaf_input`
+        or `doc_leaf_input`); returns their leaf indexes."""
+        log = self.tenant(tenant_id)
+        indexes = log.append([sealing.leaf_hash(x) for x in leaf_inputs])
+        if indexes and self.pending(tenant_id) == len(indexes):
+            self._pending_since[tenant_id] = now_ms
+        return indexes
+
+    def pending(self, tenant_id: str) -> int:
+        """Leaves not yet covered by a checkpoint."""
+        log = self.tenant(tenant_id)
+        last = log.last_checkpoint
+        return log.size - (last["tree_size"] if last else 0)
+
+    def due(self, tenant_id: str, now_ms: int) -> bool:
+        n = self.pending(tenant_id)
+        if n == 0:
+            return False
+        if n >= self.every_leaves:
+            return True
+        # Leaves recovered from disk after a restart have no in-memory start
+        # time: they count as due at once, so they are covered promptly.
+        since = self._pending_since.get(tenant_id)
+        return since is None or now_ms - since >= self.every_ms
+
+    def checkpoint(self, tenant_id: str, now_ms: int, kind: str = "regular") -> dict:
+        """Sign and persist a checkpoint over every leaf appended so far."""
+        log = self.tenant(tenant_id)
+        last = log.last_checkpoint
+        # A checkpoint never goes back in time, even if the host clock does.
+        time_ms = max(now_ms, last["time_ms"]) if last else now_ms
+        signer = self.keys.signer_for(tenant_id)
+        if _is_test_signer(signer) and not self.allow_test_signer:   # `keys` can be swapped after __init__
+            raise TestSignerRefused(f"refusing to sign with a test-only signer ({insecure_test_signer.LABEL})")
+        body =sealing.checkpoint_body(tenant_id=tenant_id, kind=kind, store=self.store_kind,
+                                       tree_size=log.size, root_hash=log.log.root().hex(),
+                                       time_ms=time_ms, key_id=signer.key_id)
+        rec = log.write_checkpoint(body, signer.sign(body))
+        self._pending_since.pop(tenant_id, None)
+        return rec
+
+    def tick(self, now_ms: int) -> TickResult:
+        """Cut every checkpoint that is due. Each tenant runs on its own: one
+        that fails (a poisoned log, an I/O error, a refused write) is reported
+        in `errors` and does not stop the tenants after it, and every
+        checkpoint written in this tick is returned in `checkpoints`."""
+        result = TickResult([], {})
+        for t in sorted(self._logs):
+            try:
+                if self.due(t, now_ms):
+                    result.checkpoints.append(self.checkpoint(t, now_ms))
+            except Exception as exc:  # noqa: BLE001 -- reported per tenant, never swallowed
+                result.errors[t] = exc
+        return result
