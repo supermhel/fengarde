@@ -170,6 +170,9 @@ services:
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY (24+ characters)}"
       # The console is only served over TLS here, so the session cookie must never travel in clear.
       FENGARDE_COOKIE_SECURE: "true"
+      # S3b (c): TOTP is mandatory for admins. An admin without it gets an enrolment-only session:
+      # the console opens the Account page, and every other route answers 403 until the code is verified.
+      FENGARDE_REQUIRE_ADMIN_MFA: "true"
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
 

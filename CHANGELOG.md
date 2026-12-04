@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (2026-12-03, roadmap S3b item c: TOTP required for admins in the hardened profile)
+
+- WS-3 `FENGARDE_REQUIRE_ADMIN_MFA` (off by default; the hardened override sets it). An admin without active TOTP
+  still logs in but gets an enrolment-only session: `/auth/me`, logout and own `/auth/mfa/{enable,verify}`. Every
+  other route answers 403 `mfa_setup_required`, including the nginx `auth_request` gates `/auth/check` and
+  `/auth/check-admin`. The second factor counts per session (`Session.mfa`, signed in the Redis backend): only a
+  login with a code, or the session that verified the enrolment, is a full admin session, and verify ends the
+  account's other sessions, so a password-only session opened before enrolment is never upgraded. A user-store
+  error fails closed. Login and `/auth/me` return `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other
+  roles and the machine key are unchanged (Known limits says the key has no second factor).
+- `/auth/mfa/enable` while TOTP is active: 409 unless the body has a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user, audited as `mfa_reset`); both end the target's other sessions.
+  Wrong codes at enable and verify lock out per account (429), in a namespace a correct password does not clear.
+  A user-store error while enable checks the TOTP state answers 503 and changes nothing. In the Redis backend,
+  marking a session as second-factor is one compare-and-set, so a session deleted meanwhile stays deleted. Run live
+  on fresh volumes (docs/hardened-profile.md): per-session gate, replace, reset and the Account page.
+- Console: such a session sees only the Account page, with a notice (EN/DE), stops polling the data routes, and
+  reloads into the console after verify. With TOTP active the Account page offers "Replace authenticator", which
+  asks for a current code.
+- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced, and is OPEN with RBAC on and
+  no enforcement (so `--strict` now fails for such setups). New mutation (10 in total).
+- Tests: `services/ws3-indexer/test_admin_mfa_required.py` (run_all_tests.sh). Docs: `docs/hardened-profile.md` (Start,
+  design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
+  rows `hardened-profile-config` and `hardened-profile-live` cite it.
+
 ### Changed (2026-12-03, owner-only hardened.env from creation, roadmap S3b item f)
 
 - `tools/hardened_env.py`: `infra/hardened.env` is now owner-only from the moment it exists and the secrets are written through the handle that was checked. POSIX: `O_CREAT|O_EXCL` with mode 600, owner and mode checked on the descriptor before writing. Windows (mode bits are ignored there): `CreateFileW(CREATE_NEW)` with a protected DACL granting only the current user's SID, share mode 0, and the owner and DACL read back from the handle before writing (compared with the SID as Windows writes it, which is an alias such as `LA` for the built-in Administrator on GitHub's Windows runners; the owner must be that user, an Administrators-group owner is refused); no subprocess, so no console code page to decode. Afterwards the path must still name the written file (same device and inode), so a file swapped in by someone with write access to the folder is reported and left alone, and our copy is wiped. An existing file is refused, and any failure deletes the file and exits 1 instead of a traceback.
