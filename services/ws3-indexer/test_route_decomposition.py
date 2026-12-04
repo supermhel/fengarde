@@ -435,7 +435,7 @@ def test_auth_routes_with_fake_rbac_deps():
 
     class _Sessions:
         def __init__(self): self.active = {}
-        def create(self, u, role, t):
+        def create(self, u, role, t, mfa=False):
             tok = "tok-" + u
             self.active[tok] = _fake_session(u, role, t)
             return tok

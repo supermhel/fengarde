@@ -13,12 +13,19 @@ as a cross-check when the docker CLI is present, starting no container):
 - the OpenSearch first-boot script replaces the demo users and never puts a password on a
   command line; provisioning authenticates every curl call;
 - tools/hardened_env.py creates mode-600 files, never overwrites, and meets OpenSearch's rules;
+- S3b d: OpenSearch HTTP and transport use FENGARDE's own certificates (hardened-certs.sh,
+  opensearch.hardened.yml), every client verifies them against the CA, and the private keys stay
+  in the two services that need them;
+- the certificate script, run with a stub keytool: the public volume gets ca.pem and nothing else,
+  keytool's errors are shown, and a half-replaced set of TLS files is re-issued (review of #262);
 - S3b: Dashboards gets its session-cookie password from a mounted configuration (no plugin
   default), and a one-shot guard refuses to start on data volumes a demo run filled
   (infra/hardened-volume-guard.sh, exercised here on temp directories). Every demo start marks
   the shared state volume first (demo-profile-mark, declared in the base file so `make down`
   deletes it), so hardened -> demo -> hardened is refused; the guard's mounts, script and
-  entrypoint are pinned, and every service with a named volume waits for it.
+  entrypoint are pinned, and every service with a named volume waits for it;
+- no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
+  a silent git merge of two `depends_on:` blocks would pass every other check here).
 
 The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
 
@@ -120,11 +127,12 @@ def test_hardened() -> None:
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
-              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure",
-              "dashboards-cookie-password", "volumes-from-demo"):
+              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
+              "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
-    for s in ("console-mfa", "opensearch-transport-certs", "opensearch-http-plaintext"):
-        check(f[s].status == "LIMIT", f"hardened must disclose {s} as LIMIT")
+    for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
+        check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
+    check("opensearch-http-plaintext" not in f, "the plaintext-HTTP LIMIT is gone (S3b d)")
 
     svcs = cfg["services"]
     check("caddy" in svcs, "caddy must run in hardened without --profile tls")
@@ -136,8 +144,9 @@ def test_hardened() -> None:
     ports = [s for s in f if s.startswith("port ")]
     check(ports and all(f[s].status == "INFO" for s in ports), f"every published port needs a reason: {ports}")
     limits = sorted(s for s, x in f.items() if x.status == "LIMIT")
-    check(limits == ["console-mfa", "opensearch-http-plaintext", "opensearch-transport-certs"],
-          f"hardened LIMIT lines must be exactly the three open follow-ups, got {limits}")
+    # S3b c closed console-mfa (admins must enrol TOTP); S3b d closed opensearch-http-plaintext and
+    # opensearch-transport-certs (FENGARDE's own TLS).
+    check(limits == [], f"hardened has no LIMIT line left, got {limits}")
     dash = svcs["dashboards"]
     check(dash["environment"].get("FENGARDE_DASHBOARDS_COOKIE_PASSWORD") == env["OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD"],
           "Dashboards cookie password wiring")
@@ -168,10 +177,29 @@ def test_hardened() -> None:
     check(os_env.get("DISABLE_SECURITY_PLUGIN") == "false", "OpenSearch security plugin must be on")
     check(os_env.get("OPENSEARCH_INITIAL_ADMIN_PASSWORD") == env["OPENSEARCH_ADMIN_PASSWORD"], "admin password wiring")
     hc = " ".join(svcs["opensearch"]["healthcheck"]["test"])
-    check("curl -sf -K -" in hc and '"$OPENSEARCH_INITIAL_ADMIN_PASSWORD"' in hc and "admin:%s" in hc,
+    check("-K -" in hc and '"$OPENSEARCH_INITIAL_ADMIN_PASSWORD"' in hc and "admin:%s" in hc,
           "OpenSearch healthcheck must authenticate as admin")
+    check("https://localhost:9200" in hc and "--cacert /usr/share/opensearch/config/fengarde-tls/ca.pem" in hc,
+          "OpenSearch healthcheck must use HTTPS verified against FENGARDE's CA")
+    check(os_env.get("DISABLE_INSTALL_DEMO_CONFIG") == "true", "the demo TLS installer must be off")
+    check("plugins.security.ssl.http.enabled" not in os_env, "HTTP TLS is set in opensearch.hardened.yml, not env")
+    certs = svcs.get("opensearch-certs") or {}
+    check(certs.get("user") == "0:0" and certs.get("restart") == "no", "opensearch-certs: one-shot, root")
+    check(svcs["opensearch"]["depends_on"]["opensearch-certs"]["condition"] == "service_completed_successfully",
+          "OpenSearch must wait for its certificates")
+    for name in ("ws3-indexer", "provision"):
+        e = svcs[name]["environment"]
+        check(e.get("OPENSEARCH_URL") == "https://opensearch:9200", f"{name} must reach OpenSearch over https")
+        check(e.get("OPENSEARCH_CA_FILE") == "/fengarde/opensearch-ca/ca.pem", f"{name} must verify with the CA")
+    de = svcs["dashboards"]["environment"]
+    check(de.get("OPENSEARCH_HOSTS") == '["https://opensearch:9200"]' and de.get("OPENSEARCH_SSL_VERIFICATIONMODE")
+          == "full" and de.get("OPENSEARCH_SSL_CERTIFICATEAUTHORITIES") == "/fengarde/opensearch-ca/ca.pem",
+          "Dashboards must use https with full verification against the CA")
+    for name in ("opensearch-tls-ca", "opensearch-tls", "opensearch-ca"):
+        check(name in (cfg.get("volumes") or {}), f"volume {name} must be declared")
     check(" -u " not in hc, "the healthcheck password must not be on curl's command line")
     ws3 = svcs["ws3-indexer"]["environment"]
+    check(ws3.get("FENGARDE_REQUIRE_ADMIN_MFA") == "true", "hardened ws3 must require TOTP for admins")
     check(ws3.get("OPENSEARCH_USERNAME") == "fengarde_indexer", "WS-3 must use its own OpenSearch user, not admin")
     check(ws3.get("OPENSEARCH_PASSWORD") == env["OPENSEARCH_INDEXER_PASSWORD"], "WS-3 OpenSearch password wiring")
     check(ws3.get("FENGARDE_ADMIN_PASSWORD") == env["FENGARDE_ADMIN_PASSWORD"], "first-admin password reaches WS-3")
@@ -260,6 +288,152 @@ def test_provision_auth() -> None:
     calls = [ln for ln in code if re.search(r"\bcurl\s+-", ln) or re.search(r"\bcurl\s+\$AUTH", ln)]
     check(calls and all("curl $AUTH" in ln for ln in calls), f"every curl call must carry $AUTH: {calls}")
     check(any("user = " in ln for ln in code), "credential must go through a curl config file")
+    check(any("cacert = " in ln for ln in code), "the CA must go through the same curl config file (S3b d)")
+    check(not any(re.search(r"\s-k\b|--insecure", ln) for ln in code), "provisioning must never skip verification")
+
+
+def test_opensearch_tls() -> None:
+    """S3b d: the certificate script and the OpenSearch config agree, and no key password is on a command line."""
+    import yaml
+
+    script = (ROOT / "infra" / "opensearch" / "hardened-certs.sh").read_text(encoding="utf-8")
+    conf = yaml.safe_load(cos.OS_CONF.read_text(encoding="utf-8"))
+    code = [ln for ln in script.splitlines() if not ln.lstrip().startswith("#")]
+    check("umask 077" in script, "certificate script must create files private by default")
+    check(not any(re.search(r"-(store|key)pass\s", ln) for ln in code),
+          "keystore passwords must go through -storepass:file, never on a command line")
+    check(not any("tls.pass" in ln and re.search(r"\b(echo|printf)\b", ln) and "cat" not in ln for ln in code)
+          and not any(re.search(r"\bcat\b.*\.pass", ln) for ln in code), "the script must not print a password")
+    for dn_var, key in (("NODE_DN", "plugins.security.nodes_dn"), ("ADMIN_DN", "plugins.security.authcz.admin_dn")):
+        m = re.search(dn_var + r'="([^"]+)"', script)
+        check(m and conf.get(key) == [m.group(1)], f"{key} must match {dn_var} in hardened-certs.sh")
+    check("san=dns:opensearch" in script and "dns:localhost" in script,
+          "node certificate must name opensearch (clients) and localhost (healthcheck)")
+    check(conf.get("plugins.security.ssl.http.enabled") is True, "HTTP TLS on")
+    for layer in ("http", "transport"):
+        check(conf.get(f"plugins.security.ssl.{layer}.keystore_filepath") == "fengarde-tls/node.p12",
+              f"{layer} keystore must be FENGARDE's node certificate")
+        check(conf.get(f"plugins.security.ssl.{layer}.keystore_password") == "${FENGARDE_OS_TLS_PASSWORD}",
+              f"{layer} keystore password must come from the environment, not the file")
+    entry = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    check("export FENGARDE_OS_TLS_PASSWORD" in entry and "refusing to start OpenSearch" in entry,
+          "the entrypoint must export the keystore password and refuse to start without the TLS files")
+    bash = shutil.which("bash")
+    if bash:
+        r = subprocess.run([bash, "-n", str(ROOT / "infra" / "opensearch" / "hardened-certs.sh")],
+                           capture_output=True, text=True)
+        check(r.returncode == 0, f"hardened-certs.sh syntax: {r.stderr}")
+
+
+STUB_KEYTOOL = r"""#!/bin/bash
+op=$1; shift
+ks=; f=; o=
+while [ $# -gt 0 ]; do
+  case "$1" in -keystore) ks=$2; shift ;; -file) f=$2; shift ;; -outfile) o=$2; shift ;; esac
+  shift
+done
+if [ "$op" = "${STUB_FAIL:-none}" ]; then echo "stub keytool: $op refused" >&2; exit 1; fi
+case "$op" in
+  -genkeypair|-importcert|-delete) echo "$op $RANDOM$RANDOM" >> "$ks" ;;
+  -exportcert) echo "PEM $(head -1 "$ks")" > "$f" ;;
+  -certreq) echo csr > "$f" ;;
+  -gencert) echo "crt $RANDOM" > "$o" ;;
+esac
+"""
+
+
+def test_certs_script_run() -> None:
+    """Run hardened-certs.sh with a stub keytool: what lands where, errors shown, interrupted swap repaired."""
+    bash = shutil.which("bash")
+    if sys.platform == "win32" or not bash:
+        print("  (skip) certificate script run: needs a POSIX bash (runs in CI)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        stub = base / "keytool"
+        stub.write_text(STUB_KEYTOOL, encoding="utf-8")
+        stub.chmod(0o755)
+        dirs = {k: base / k for k in ("ca", "tls", "pub")}
+        for d in dirs.values():
+            d.mkdir()
+        env = dict(os.environ, CERTS_KEYTOOL=str(stub), CERTS_CA_DIR=str(dirs["ca"]), CERTS_TLS_DIR=str(dirs["tls"]),
+                   CERTS_PUB_DIR=str(dirs["pub"]), CERTS_OS_UID=str(os.getuid()), CERTS_OS_GID=str(os.getgid()))
+        script = str(ROOT / "infra" / "opensearch" / "hardened-certs.sh")
+
+        def run(**extra: str) -> subprocess.CompletedProcess:
+            dirs["tls"].chmod(0o700)  # the script leaves it 500; as root it could write anyway
+            return subprocess.run([bash, script], env=dict(env, **extra), capture_output=True, text=True)
+
+        def tls() -> dict[str, bytes]:
+            return {f.name: f.read_bytes() for f in dirs["tls"].iterdir()}
+
+        r = run()
+        check(r.returncode == 0, f"certificate script run: {r.stderr}")
+        check(sorted(f.name for f in dirs["pub"].iterdir()) == ["ca.pem"],
+              f"the public volume must hold ca.pem only: {sorted(f.name for f in dirs['pub'].iterdir())}")
+        check(sorted(f.name for f in dirs["ca"].iterdir()) == ["ca.p12", "ca.pass"], "the CA volume: key + pass")
+        check(sorted(tls()) == sorted(["node.p12", "admin.p12", "truststore.p12", "tls.pass", "not_after", "ca.pem",
+                                       "set.sha256"]), f"the TLS volume: {sorted(tls())}")
+        first = tls()
+        r = run()
+        check(r.returncode == 0 and tls() == first, "a second run with a complete set changes nothing")
+        (dirs["tls"] / "tls.pass").chmod(0o600)
+        (dirs["tls"] / "tls.pass").write_text("left over from an interrupted swap", encoding="utf-8")
+        r = run()
+        now = tls()
+        check(r.returncode == 0 and "re-issuing" in r.stdout and now["node.p12"] != first["node.p12"]
+              and now["tls.pass"] != b"left over from an interrupted swap",
+              f"a half-replaced set is re-issued: {r.stdout}")
+        for d in (dirs["tls"], dirs["ca"]):
+            d.chmod(0o700)
+            for f in d.iterdir():
+                f.chmod(0o600)
+                f.unlink()
+        r = run(STUB_FAIL="-gencert")
+        check(r.returncode != 0 and "stub keytool: -gencert refused" in r.stderr,
+              f"a keytool failure stops the script and shows keytool's message: {r.returncode} {r.stderr!r}")
+
+
+def test_compose_unique_keys() -> None:
+    """A repeated key in one mapping: compose refuses the file, PyYAML silently keeps the last one."""
+    import yaml
+
+    class Strict(yaml.SafeLoader):
+        pass
+
+    def mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen: set = set()
+        for k, _v in node.value:
+            if k.tag == "tag:yaml.org,2002:merge":  # `<<: *anchor`: its keys may be overridden here
+                continue
+            key = loader.construct_object(k, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"repeated key {key!r}", k.start_mark)
+            seen.add(key)
+        return loader.construct_mapping(node, deep)
+
+    def tagged(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> object:
+        """compose's own tags (!override, !reset): read the value under them."""
+        if isinstance(node, yaml.MappingNode):
+            return mapping(loader, node)
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node)
+        return loader.construct_scalar(node)  # type: ignore[arg-type]
+
+    Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    Strict.add_multi_constructor("!", tagged)
+    files = sorted((ROOT / "infra").glob("docker-compose*.yml"))
+    check(len(files) >= 3, "compose files found")
+    for f in files:
+        try:
+            yaml.load(f.read_text(encoding="utf-8"), Loader=Strict)  # noqa: S506 - SafeLoader subclass
+        except yaml.YAMLError as exc:
+            check(False, f"{f.name}: {exc}")
+    try:
+        yaml.load("a:\n  depends_on: {x: 1}\n  depends_on: {y: 1}\n", Loader=Strict)  # noqa: S506
+        check(False, "the strict loader must refuse a repeated key")
+    except yaml.YAMLError:
+        pass
 
 
 def test_hardened_env() -> None:
@@ -274,7 +448,9 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
-        check(hardened_env.main(["--write", str(path)]) == 0, "first write must succeed")
+        if hardened_env.main(["--write", str(path)]) != 0:
+            check(False, "first write must succeed (owner-only restriction refused?)")
+            return
         first = path.read_text(encoding="utf-8")
         check(hardened_env.main(["--write", str(path)]) == 1, "second write must refuse")
         check(path.read_text(encoding="utf-8") == first, "refused write must leave the file unchanged")
@@ -284,6 +460,8 @@ def test_hardened_env() -> None:
         check(set(hardened_env.SECRETS) <= set(env), "env file must carry every secret")
         f = by_surface(cos.evaluate(cos.render("hardened", {}, observability=True, renderer="yaml", env_file=path)))
         check(not [s for s, x in f.items() if x.status == "OPEN"], "a generated env file must render with 0 OPEN")
+        # Owner-only on both platforms (the Windows access list, the races and the failure paths):
+        # tools/test_hardened_env.py, which also runs on windows-latest in CI.
 
 
 def test_mutations() -> None:
@@ -307,17 +485,34 @@ def test_mutations() -> None:
         "console published": (lambda c: c["services"]["ws7-dashboard"].__setitem__("ports", ["127.0.0.1:8080:80"]),
                               "tls-edge"),
         "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
+        "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
             "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
+        # S3b d: OpenSearch TLS
+        "OpenSearch HTTP plaintext": (lambda c: env_of(c, "opensearch").__setitem__(
+            "plugins.security.ssl.http.enabled", "false"), "opensearch-http-tls"),
+        "demo TLS installer back": (lambda c: env_of(c, "opensearch").__setitem__(
+            "DISABLE_INSTALL_DEMO_CONFIG", "false"), "opensearch-transport-certs"),
+        "certificate service gone": (lambda c: c["services"].pop("opensearch-certs"), "opensearch-transport-certs"),
+        "WS-3 without the CA": (lambda c: env_of(c, "ws3-indexer").pop("OPENSEARCH_CA_FILE"), "opensearch-http-tls"),
+        "provision over http": (lambda c: env_of(c, "provision").__setitem__(
+            "OPENSEARCH_URL", "http://opensearch:9200"), "opensearch-http-tls"),
+        "Dashboards skips verification": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_SSL_VERIFICATIONMODE", "none"), "opensearch-http-tls"),
+        "node key mounted in WS-3": (lambda c: c["services"]["ws3-indexer"]["volumes"].append(
+            "opensearch-tls:/tmp/tls:ro"), "opensearch-tls-keys"),
         "Dashboards default cookie key": (lambda c: c["services"]["dashboards"].pop("volumes"),
                                           "dashboards-cookie-password"),
         "Dashboards short cookie key": (lambda c: env_of(c, "dashboards").__setitem__(
             "FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "short"), "dashboards-cookie-password"),
+        "Dashboards password looks like an option": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_PASSWORD", "-" + env_of(c, "dashboards")["OPENSEARCH_PASSWORD"]), "dashboards-password-option"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
-        "OpenSearch starts before the guard": (lambda c: c["services"]["opensearch"]["depends_on"].pop(
-            cos.VOLUME_GUARD), "volumes-from-demo"),
+        "OpenSearch starts before the guard": (lambda c: [c["services"][s]["depends_on"].pop(cos.VOLUME_GUARD)
+                                                          for s in ("opensearch", "opensearch-certs")],
+                                               "volumes-from-demo"),
         "guard does not check grafana-data": (lambda c: c["services"][cos.VOLUME_GUARD].__setitem__(
             "volumes", [v for v in c["services"][cos.VOLUME_GUARD]["volumes"] if "grafana-data" not in str(v)]),
             "volumes-from-demo"),
@@ -334,8 +529,8 @@ def test_mutations() -> None:
             c, "hardened-profile-state:/state", "hardened-profile-state:/state:ro"), "volumes-from-demo"),
         "goatcounter starts before the guard": (lambda c: c["services"]["goatcounter"].pop("depends_on"),
                                                 "volumes-from-demo"),
-        "OpenSearch's guard wait optional": (lambda c: c["services"]["opensearch"]["depends_on"][
-            cos.VOLUME_GUARD].__setitem__("required", False), "volumes-from-demo"),
+        "OpenSearch's guard wait optional": (lambda c: [c["services"][s]["depends_on"][cos.VOLUME_GUARD].__setitem__(
+            "required", False) for s in ("opensearch", "opensearch-certs")], "volumes-from-demo"),
         "demo mark runs in hardened": (lambda c: c["services"][cos.DEMO_MARK].__setitem__(
             "entrypoint", cos.DEMO_MARK_ENTRYPOINT), "volumes-from-demo"),
         "adopt flag left in the env file": (lambda c: env_of(c, cos.VOLUME_GUARD).__setitem__(
@@ -520,12 +715,13 @@ def test_wiring() -> None:
 if __name__ == "__main__":
     for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
-               test_provision_auth, test_hardened_env, test_dashboards_conf, test_volume_guard, test_wiring):
+               test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_wiring):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
         sys.exit(1)
     print("[OK] hardened profile: demo lists 12 OPEN surfaces, hardened 0 OPEN with every change in place; "
           "missing secrets refuse to render; OpenSearch demo users replaced; provisioning authenticated; "
-          "Dashboards cookie key from the env; volume guard refuses demo data and demo-marked volumes "
-          f"({sum(MUTATIONS)} mutations)")
+          "OpenSearch TLS with FENGARDE's own CA, verified by every client; Dashboards cookie key from the env; "
+          f"volume guard refuses demo data and demo-marked volumes ({sum(MUTATIONS)} mutations)")

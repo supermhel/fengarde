@@ -173,6 +173,24 @@ sources, tests outside `eval/`) skips them and `contract-tests` still goes green
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
 
+### Dependabot relocks
+
+The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
+with its own resolver, which has dropped environment markers and a whole marked pin. `tools/check_lock_markers.py` (in
+the fast tier) compares the locks' markers with `.github/ci-requirements/uv-markers.lst` and fails such a PR. To fix it:
+
+1. Make your own branch from the Dependabot branch (or from `main`, then redo the bump with
+   `uv pip compile <f>.in ... --upgrade-package <name>`).
+2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
+   every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
+3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
+   `uv-markers.lst` means the markers really differ now; say why in the PR.
+4. Commit with `git commit -s`, open your PR and close Dependabot's.
+
+Run step 2 on any Dependabot PR for these files that adds or removes a package: the offline check cannot see a marker or
+dependency that a new version needs for the first time. The `services/*/requirements.txt` and `eval/requirements.txt`
+files are not uv locks and are not covered.
+
 ---
 
 ## Pull request expectations
