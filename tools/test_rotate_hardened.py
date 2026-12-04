@@ -196,6 +196,11 @@ def test_default_rotation() -> None:
             check(stack.os[user] == new[k], f"OpenSearch user {user} must hold the env file's new value")
         check(new[rh.GRAFANA] != env[rh.GRAFANA] and stack.gf == new[rh.GRAFANA], "Grafana changed and matches")
         check(new["REDIS_PASSWORD"] != env["REDIS_PASSWORD"], "Redis password rotated by default")
+        sak = new["FENGARDE_SENDER_AUTH_KEY"]
+        check(sak != env["FENGARDE_SENDER_AUTH_KEY"] and len(sak) == 48 and sak[0].isalnum(),
+              "ADR-012 S2 sender-auth key rotated by default: 48 characters, alphanumeric first character")
+        check(all(rh.new_value("FENGARDE_SENDER_AUTH_KEY")[0].isalnum() for _ in range(2000)),
+              "a rotated sender-auth key never starts with '-' or '_'")
         for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD"):
             check(new[k] == env[k], f"{k} must not change by default")
         check(stack.patches == 1, f"one PATCH for the three OpenSearch users, saw {stack.patches}")

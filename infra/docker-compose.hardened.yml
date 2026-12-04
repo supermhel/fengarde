@@ -145,12 +145,17 @@ services:
       # Without a token ws1 keeps running but refuses HTTP ingest, which would leave
       # https://ingest.internal silently dead: require it instead.
       FENGARDE_INGEST_TOKEN: "${FENGARDE_INGEST_TOKEN:?hardened profile: set FENGARDE_INGEST_TOKEN (tools/hardened_env.py)}"
+      # ADR-012 S2: ws1 signs per-sender ids with this key, ws2 checks them (same value, these two services only).
+      # Required here so per-sender tokens never meet a missing key (ws1 would exit with status 2).
+      FENGARDE_SENDER_AUTH_KEY: "${FENGARDE_SENDER_AUTH_KEY:?hardened profile: set FENGARDE_SENDER_AUTH_KEY (tools/hardened_env.py)}"
       # ws1 seeds bundled mock events and assets on every start unless this is 0 (live re-run
       # 2026-12-02 showed "seeded raw_events 9"): a real install must not get fake events.
       WS1_SEED_MOCK: "0"
 
   ws2-normalization:
-    environment: *prod-env
+    environment:
+      <<: *prod-env
+      FENGARDE_SENDER_AUTH_KEY: "${FENGARDE_SENDER_AUTH_KEY:?hardened profile: set FENGARDE_SENDER_AUTH_KEY (tools/hardened_env.py)}"
 
   ws1-spool-init:
     depends_on: *after-volume-guard

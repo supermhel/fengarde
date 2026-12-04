@@ -676,7 +676,8 @@ def evaluate(cfg: dict) -> list[Finding]:
 
     # 5c. ADR-012 S2: who can make a sender id (and so an "observed" evidence key). The code fails closed in every
     # configuration (ws1 refuses per-sender tokens without the key, ws2 copies nothing without a valid signature), so
-    # this row reports which of those refusals the configuration triggers. Never prints the key.
+    # this row reports which of those refusals the configuration triggers; per-sender tokens without the key are
+    # OPEN, so --strict (make up-hardened) refuses before ws1 would exit. Never prints the key.
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
         k1 = ws1.get(SENDER_AUTH_KEY, "").strip()
@@ -686,9 +687,10 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("CLOSED", "sender-auth-integrity", "2",
                 f"no per-sender ingest tokens: every evidence key stays asserted; {base}")
         elif len(k1) < SENDER_AUTH_KEY_MIN:
-            add("CLOSED", "sender-auth-integrity", "2",
+            # Not a way in (ws1 refuses), but the authenticated ingest path would be dead: --strict stops it here.
+            add("OPEN", "sender-auth-integrity", "2",
                 f"per-sender ingest tokens set but {SENDER_AUTH_KEY} is missing or under {SENDER_AUTH_KEY_MIN} "
-                "characters: ws1 WILL EXIT at start (status 2)")
+                "characters: ws1 WILL EXIT at start (status 2); set it for ws1 and ws2-normalization")
         elif k2 != k1:
             add("CLOSED", "sender-auth-integrity", "2",
                 f"per-sender ingest tokens set but ws2-normalization has no {SENDER_AUTH_KEY} or another value: "

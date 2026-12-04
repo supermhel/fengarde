@@ -642,7 +642,9 @@ name any sender and get `observed` keys. Decision: ws1 signs, WS-2 verifies (opt
   those two services only). ws1 refuses per-sender tokens without a usable key (exit status 2 when the token file is
   set); WS-2 without the key copies no sender id. Both fail closed: a missing or mismatched key can only cost
   `observed`, never grant it. `tools/check_open_surfaces.py` reports which refusal a configuration triggers
-  (row `sender-auth-integrity`). Rotation: change the value in both services and restart both; events signed under
+  (row `sender-auth-integrity`; per-sender tokens without the key are OPEN, so `make up-hardened` stops first). The
+  hardened profile generates the key (`tools/hardened_env.py`) and requires it for ws1 and WS-2. Rotation: change
+  the value in both services and restart both (`make rotate-hardened` does this by default); events signed under
   the old key and still queued then read `asserted`.
 - *What it does not stop.* A byte-identical copy of a signed event keeps its signature; it carries the same
   `ingest_id`, which every consumer already treats as one event. A process that holds the key (ws1, WS-2, or anyone

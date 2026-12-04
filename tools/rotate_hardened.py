@@ -15,7 +15,9 @@ alone changes nothing there; this tool changes them in the service first, then i
   GF_SECURITY_ADMIN_PASSWORD       Grafana admin           Grafana HTTP API (only if Grafana runs)
 
 Others live only in the environment and take effect when the containers are recreated:
-REDIS_PASSWORD and OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD (when the file has it) by default;
+REDIS_PASSWORD, OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD and FENGARDE_SENDER_AUTH_KEY (each when the file
+has it) by default. For FENGARDE_SENDER_AUTH_KEY, ws1 and ws2 are recreated together; events ws1 signed
+with the old key and still queued on the bus then read "asserted" (no "observed" key), nothing else;
 FENGARDE_API_KEY and FENGARDE_INGEST_TOKEN only with --only, because callers outside the stack
 (shippers, scripts) hold them and must be updated too. Never rotated here: FENGARDE_API_KEY_PEPPER
 (stored WS-6 key hashes depend on it) and FENGARDE_ADMIN_PASSWORD (used only while the RBAC store
@@ -101,7 +103,7 @@ OS_USERS = {
     "OPENSEARCH_INDEXER_PASSWORD": "fengarde_indexer",
 }
 GRAFANA = "GF_SECURITY_ADMIN_PASSWORD"
-ENV_ONLY_DEFAULT = ("REDIS_PASSWORD", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD")
+ENV_ONLY_DEFAULT = ("REDIS_PASSWORD", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
 OPT_IN = ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN")
 REFUSED = {
     "FENGARDE_API_KEY_PEPPER": "stored WS-6 key hashes depend on it; a new pepper invalidates every key",
@@ -176,8 +178,9 @@ def replace_values(text: str, new: dict[str, str]) -> str:
 
 
 def new_value(name: str) -> str:
-    length, classes, _c = hardened_env.SECRETS.get(name, (48, False, ""))
-    return hardened_env.make_secret(length, classes)
+    if name in hardened_env.SECRETS:
+        return hardened_env.secret_for(name)
+    return hardened_env.make_secret(48, False)
 
 
 class Rotation:

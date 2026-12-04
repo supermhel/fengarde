@@ -40,7 +40,10 @@ SECRETS = {
     "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD": (48, False, "key that signs OpenSearch Dashboards session cookies (plugin: 32+)"),
     "GF_SECURITY_ADMIN_PASSWORD": (24, True, "Grafana admin (observability profile)"),
     "FENGARDE_INGEST_TOKEN": (40, False, "bearer token for HTTP ingest via https://ingest.internal"),
+    "FENGARDE_SENDER_AUTH_KEY": (48, False, "key ws1 signs per-sender ids with and ws2 checks (ADR-012 S2); ws1 and ws2 only"),
 }
+#: Values that must start with a letter or digit (a leading '-' reads as an option to some tools).
+ALNUM_FIRST = frozenset({"FENGARDE_SENDER_AUTH_KEY"})
 
 
 def make_secret(length: int, all_classes: bool) -> str:
@@ -48,6 +51,15 @@ def make_secret(length: int, all_classes: bool) -> str:
         value = "".join(secrets.choice(ALPHABET) for _ in range(length))
         if not all_classes or (any(c.isupper() for c in value) and any(c.islower() for c in value)
                                and any(c.isdigit() for c in value) and any(c in "-_" for c in value)):
+            return value
+
+
+def secret_for(name: str) -> str:
+    """A new value for the named secret (its length and classes from SECRETS, ALNUM_FIRST applied)."""
+    length, classes, _c = SECRETS[name]
+    while True:
+        value = make_secret(length, classes)
+        if name not in ALNUM_FIRST or value[0].isalnum():
             return value
 
 
@@ -59,7 +71,7 @@ def render() -> str:
         "",
     ]
     for name, (length, classes, comment) in SECRETS.items():
-        lines += [f"# {comment}", f"{name}={make_secret(length, classes)}"]
+        lines += [f"# {comment}", f"{name}={secret_for(name)}"]
     lines += [
         "",
         "# Optional: expose the TLS edge on a LAN address instead of 127.0.0.1",

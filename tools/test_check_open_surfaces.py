@@ -54,7 +54,7 @@ import hardened_env  # noqa: E402
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
             "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
-            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD")
+            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -450,6 +450,10 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["REDIS_PASSWORD"][0] >= 16,
           "Redis password must meet the prod gate (16+)")
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
+    check(hardened_env.SECRETS["FENGARDE_SENDER_AUTH_KEY"][0] >= cos.SENDER_AUTH_KEY_MIN,
+          "the sender-auth key meets ws1/ws2's minimum (32+)")
+    check(all(hardened_env.secret_for("FENGARDE_SENDER_AUTH_KEY")[0].isalnum() for _ in range(2000)),
+          "the sender-auth key never starts with '-' or '_'")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
         if hardened_env.main(["--write", str(path)]) != 0:
@@ -714,6 +718,22 @@ def test_sender_auth_integrity() -> None:
         f = by_surface(cos.evaluate(cfg))
         check(f["sender-auth-integrity"].status == "CLOSED" and "no per-sender ingest tokens" in f["sender-auth-integrity"].detail,
               f"{profile}: no per-sender tokens by default, got {f['sender-auth-integrity']}")
+    hk = cos._env(yaml_cfg("hardened", secrets_env()), "ws2-normalization")
+    check(hk.get("FENGARDE_PROFILE") == "prod" and hk.get("FENGARDE_SENDER_AUTH_KEY") == secrets_env()["FENGARDE_SENDER_AUTH_KEY"],
+          f"hardened ws2 keeps the prod gate and gets the key from the env file, got {sorted(hk)}")
+    # each of ws1 and ws2 requires the key itself (`:?`): one alone would still stop the render, so check both
+    text = (ROOT / "infra" / "docker-compose.hardened.yml").read_text(encoding="utf-8")
+    blocks = dict(re.findall(r"(?m)^  ([a-z0-9-]+):\n((?:(?: {4}.*)?\n)*)", text))
+    requiring = sorted(n for n, b in blocks.items() if "${FENGARDE_SENDER_AUTH_KEY:?" in b)
+    check(requiring == ["ws1-collectors", "ws2-normalization"],
+          f"hardened: ws1 and ws2 each require FENGARDE_SENDER_AUTH_KEY (:?), got {requiring}")
+    # the hardened profile with per-sender tokens (what S3b h adds): the generated key makes the row CLOSED
+    hcfg = yaml_cfg("hardened", secrets_env())
+    hcfg["services"]["ws1-collectors"]["environment"] = {**cos._env(hcfg, "ws1-collectors"), **{
+        "FENGARDE_INGEST_SENDER_TOKENS_FILE": "/run/secrets/sender-tokens"}}
+    r = by_surface(cos.evaluate(hcfg))["sender-auth-integrity"]
+    check(r.status == "CLOSED" and "ws1 signs each sender id" in r.detail,
+          f"hardened + per-sender tokens: the env file's key closes the row, got {r}")
 
     def row(ws1_env: dict, ws2_env: dict) -> cos.Finding:
         cfg = yaml_cfg("demo", {})
@@ -726,6 +746,8 @@ def test_sender_auth_integrity() -> None:
         ("tokens, no key", {**tokens}, {}, "WILL EXIT"),
         ("tokens, key under 32 characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "k" * 31},
          {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
+        ("tokens, ws1 key emptied by an operator override", {**tokens, "FENGARDE_SENDER_AUTH_KEY": ""},
+         {"FENGARDE_SENDER_AUTH_KEY": key}, "WILL EXIT"),
         ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "ws2 copies no sender id"),
         ("tokens, ws2 with another key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key},
          {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "ws2 copies no sender id"),
@@ -734,7 +756,9 @@ def test_sender_auth_integrity() -> None:
     )
     for label, e1, e2, want in cases:
         r = row(e1, e2)
-        check(r.status == "CLOSED" and want in r.detail, f"sender-auth-integrity ({label}): want '{want}', got {r}")
+        status = "OPEN" if want == "WILL EXIT" else "CLOSED"
+        check(r.status == status and want in r.detail,
+              f"sender-auth-integrity ({label}): want {status} '{want}', got {r}")
         check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail,
               f"sender-auth-integrity ({label}) never prints the key")
 
