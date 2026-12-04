@@ -11,7 +11,8 @@ So a record stays where it already is: look the id up first (including the flat
 ``entities`` / ``incident-graphs`` indices written before S7b), and use the
 proposed bucket only for an id that is stored nowhere. One exception: retention
 deletes a whole bucket, so a record that is updated while its bucket is older than
-``REHOME_AFTER_DAYS`` is written into today's bucket instead. Reads prefer the
+``REHOME_AFTER_DAYS`` is written into today's bucket instead, and so is a new id
+whose proposed bucket is already that old (a backfill). Reads prefer the
 newest bucket; the old copy expires with its index. A bounded cache covers the
 search backend's refresh delay (a document written milliseconds ago is not yet
 searchable); it expires so that indexer replicas which raced on a new id converge
@@ -105,7 +106,9 @@ class CanonicalLocator:
         found = find(doc_id)
         # Never follow an id into another tenant's family of indices.
         chosen = found[0] if found is not None and canonical_base(found[0]) == base else index
-        if found is not None and chosen == found[0] and _expiring(chosen, self._today()):
+        # Existing record in an expiring bucket, or a NEW id whose first-seen time is
+        # already that old (a backfill): either way, today's bucket.
+        if _expiring(chosen, self._today()):
             chosen = f"{base}-{self._today():%Y.%m.%d}"
         with self._lock:
             current = self._cache.get(key)

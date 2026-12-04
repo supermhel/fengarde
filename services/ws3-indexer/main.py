@@ -18,7 +18,7 @@ sys.path.insert(0, str(SERVICES))
 
 from router import route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
-from canonical import place  # noqa: E402
+from canonical import canonical_base, place  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
@@ -107,15 +107,25 @@ class BatchIndexHandler:
         alerts: dict = {}     # (index, doc_id) -> [positions, last payload]
         fallback: list = []   # (positions, index, doc_id, payload) -> per-doc CAS path
         alerts_bulk = callable(getattr(self.store, "mget_versioned", None))
+        # (index family without the day bucket, doc_id) whose placement lookup failed
+        # in this batch. Every LATER message for that id fails too: writing it now
+        # would let the failed (older) message, once redelivered, overwrite the newer
+        # version. Keyed without the bucket because two versions of one id can propose
+        # different day buckets (their first-seen times differ).
+        lookup_failed: dict = {}
         for i, payload in enumerate(payloads):
             try:
                 index, doc_id = route(payload)
             except ValueError:
                 continue  # unroutable -> drop (success)
+            id_key = (canonical_base(index) or index, doc_id)
+            if id_key in lookup_failed:
+                results[i] = lookup_failed[id_key]
+                continue
             try:
                 index = place(self.store, index, doc_id)
             except Exception as exc:  # noqa: BLE001 - lookup failed: leave this message unacked
-                results[i] = exc
+                results[i] = lookup_failed[id_key] = exc
                 continue
             if not self.create_only and "alert_id" in payload:
                 if alerts_bulk:

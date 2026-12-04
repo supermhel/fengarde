@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import canonical  # noqa: E402
 import main as ws3  # noqa: E402
+import router  # noqa: E402
 from canonical import canonical_base, preferred_index  # noqa: E402
 from router import route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
@@ -22,6 +23,15 @@ from storage.memory import MemoryStore  # noqa: E402
 from shared.bus import Bus  # noqa: E402
 
 NOW = datetime.now(tz=timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+
+
+class _FrozenDatetime(datetime):
+    """``datetime`` whose ``now()`` is NOW, so a run that crosses midnight UTC still sees
+    one "today" in the router's fallback bucket, canonical's rehome check and here."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW if tz is not None else NOW.replace(tzinfo=None)
 
 
 def ms(days_ago: int) -> int:
@@ -143,6 +153,30 @@ def test_batch_and_run_paths():
           f"a failed lookup fails only its own message (it is redelivered): {results}")
     check(where(store, "e1") == [], "and nothing is written for it")
 
+    # Review F1: the lookup for v1 fails, v2 of the SAME id follows in the batch (another
+    # first-seen, so another proposed bucket). Writing v2 now would let the redelivered v1
+    # overwrite it. v2 must fail too, and the redelivery must end on v2.
+    class FailsOnce(BulkStore):
+        calls = 0
+
+        def find_entity(self, entity_id):
+            FailsOnce.calls += 1
+            if FailsOnce.calls == 1:
+                raise OSError("search backend away")
+            return super().find_entity(entity_id)
+
+    canonical._LOCATORS.clear()
+    store = FailsOnce()
+    h = ws3.BatchIndexHandler(store)
+    v1, v2 = entity(DAY1, marker="v1"), entity(DAY2, marker="v2")
+    results = h.handle_batch([v1, v2, graph(DAY1)])
+    check(isinstance(results[0], OSError) and results[1] is results[0] and results[2] is None,
+          f"a failed lookup fails every later message of the same id in the batch: {results}")
+    check(where(store, "e1") == [], f"and neither version is written: {where(store, 'e1')}")
+    results = h.handle_batch([v1, v2])  # redelivery, in order
+    check(results == [None, None], f"redelivery succeeds: {results}")
+    check(store.find_entity("e1")[1].get("marker") == "v2", "and the newer version is what stays stored")
+
     bus = Bus()
     store = MemoryStore()
     bus.produce("entity.updates", key="e1", payload=entity(DAY1))
@@ -173,6 +207,16 @@ def test_rehome():
         check(store._indices[now_bucket][doc_id].get("marker") == "again", f"{family}: later updates stay there")
         del store._indices[old]  # retention
         check(find(doc_id)[0] == now_bucket, f"{family}: the live record survives the delete")
+        # Review F3: a NEW id whose first-seen is already past the limit (a backfill) must not
+        # be created in a bucket retention is about to delete.
+        canonical._LOCATORS.clear()
+        store = MemoryStore()
+        ws3.index_doc(store, make(ms(limit + 1), marker="backfill"))
+        check(where(store, doc_id) == [now_bucket], f"{family}: an old new id goes to today's bucket, {where(store, doc_id)}")
+        canonical._LOCATORS.clear()
+        store = MemoryStore()
+        ws3.index_doc(store, make(ms(limit)))
+        check(where(store, doc_id) == [young], f"{family}: a new id inside the limit keeps its bucket, {where(store, doc_id)}")
     store = MemoryStore()  # the flat index has no policy, nothing to escape from
     store.index("entities", "e1", entity(ms(900)))
     ws3.index_doc(store, entity(ms(900), marker="u"))
@@ -208,16 +252,22 @@ def test_cache():
 
 
 def run() -> int:
-    for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
-              test_batch_and_run_paths, test_rehome, test_cache):
-        t()
+    saved = (router.datetime, canonical.datetime)
+    router.datetime = canonical.datetime = _FrozenDatetime
+    try:
+        for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
+                  test_batch_and_run_paths, test_rehome, test_cache):
+            t()
+    finally:
+        router.datetime, canonical.datetime = saved
     if FAILS:
         print(f"[FAIL] canonical bucketing: {len(FAILS)} problem(s)")
         for f in FAILS:
             print("  -", f)
         return 1
     print("[OK] canonical bucketing: day buckets from first-seen, one document per id (restart, legacy flat index, "
-          "tenants, batch, run), lookup failure retries, move out of an expiring bucket, bounded expiring cache")
+          "tenants, batch, run), lookup failure retries and fails later messages of the same id, move out of an "
+          "expiring bucket (existing and backfilled new ids), bounded expiring cache, pinned clock")
     return 0
 
 

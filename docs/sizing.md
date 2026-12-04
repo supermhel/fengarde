@@ -120,7 +120,8 @@ top of the policy:
 - Later versions are written where the record already is (`canonical.py` looks
   the id up), even if the producer now reports another first-seen time.
 - Because ISM deletes a whole index, a record updated while its bucket is more
-  than 330 days old is written into **today's** bucket. Reads prefer the newest
+  than 330 days old is written into **today's** bucket, and so is a new id whose
+  first-seen bucket is already that old (a backfill). Reads prefer the newest
   bucket; the old copy disappears with its index. A record that gets no update
   in the last 35 days before its bucket expires is deleted with it.
 
