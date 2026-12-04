@@ -26,6 +26,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docs: `docs/hardened-profile.md` ("Live check", Known limits: what CI does not cover), README hardened-profile line,
   claim row `hardened-profile-live` now `live-ci`.
 
+### Fixed (2026-12-02, roadmap S11: alerts cite real events, and evidence packages say what is missing)
+
+- **Root cause** of the demo package's 20 unresolved event ids for the port-scan alert: a distinct-count rule's
+  window stores the counted distinct VALUES (dst ports), and WS-4 cited those values as the alert's `event_ids`
+  (`"20"`, `"27"`, ...), so no event could be joined to the alert. The events were stored; the ids were wrong.
+  A distinct-count alert now cites **one real event per distinct value** (that value's newest event, by ingest
+  id), oldest value first, up to the per-alert cap of 50; `event_ids_omitted` counts the distinct values past the
+  cap. Repeats of an already-cited value are not stored, so they are neither cited nor counted. An event without
+  an ingest id is not cited (nothing is fabricated).
+- **How:** a new keyed window primitive in `services/shared/window.py`, `record_keyed(key, now, window, tag,
+  member)`: one member per tag, bounded like the distinct window (deque: compacted to about 2x the tag count;
+  Redis: a zset tag -> time plus a hash tag -> member, trimmed together by one Lua script, `_RECORD_KEYED_LUA`;
+  `hit_many` op `"keyed"`). WS-4 writes it as `<window>#ev` on both the batched and the unbatched path.
+- **Two earlier versions on this branch, found and fixed before merge:**
+  - The first version (5292eb05) wrote ingest ids into a plain count window through `hit()`. Each distinct event
+    then ticked the deque counter's idle-key sweep twice, so sweeps ran on different (under shuffled arrival:
+    late-stamped) hits. The eval ratchet caught it: **12 regressions** in `delivery/shuffle_arrival` (port scan
+    T1046 in it_intrusion, AD brute force T1110 in flow_suricata_c2_exfil). d1c3eeda moved the write to a
+    sweep-neutral `record()`.
+  - Review of PR #251 (F1/F4): that count window kept every event (a 24 h credential-stuffing burst of 50k
+    logins from one IP: 50,000 entries against 38 distinct values, each late event re-sorting all of them), and
+    it cited the oldest 50, which could all carry one value (60 denies to port 443, then 15 new ports: the alert
+    cited only port-443 events). `record_keyed` replaces it and `record()` is gone; `record_keyed` never ticks
+    the sweep either.
+- `services/ws3-indexer/evidence_package.py`: every package states `missing_events`
+  (`{count, event_ids, by_alert, alerts_without_evidence, uncited_by_cap}`): events the chained alerts reference
+  that the package does not hold (aged out by retention, never stored, or not found), and alerts that cite no
+  event at all (`event_ids` absent, empty or not a list; review F3: those used to read as "complete").
+  `verify_evidence_package()` recomputes the field from the chained blocks, so an edited field fails.
+  `fengarde-verify` prints INCOMPLETE with the missing ids and the bare alerts; `--require-complete` makes either
+  exit 1. Events WS-4 left uncited because of its per-alert cap (`uncited_by_cap`, an upper bound: summed per
+  alert) are reported but do not fail it. The console's evidence view shows the same (DE/EN).
+- Tests: `test_design_a_event_ids.py` (real ids; one event per port with a dominant port; the cap counts distinct
+  values; the evidence window stays bounded), `test_window_pipeline.py` (both paths cite the same events; a
+  revert of the evidence write to `hit()` fails it, checked by mutation), `test_window.py` (deque == Redis fake),
+  `test_window_lua.py` (script dispatch), `test_window_redis_live.py` (real Lua on CI's Redis),
+  `test_evidence_package.py`, `tools/test_verify_evidence.py`.
+- The committed sample package and the demo's generated fixtures are regenerated; the sample is complete
+  (36 blocks, the 20 ASA events included).
+
+### Added (2026-12-03, roadmap S3b item c: TOTP required for admins in the hardened profile)
+
+- WS-3 `FENGARDE_REQUIRE_ADMIN_MFA` (off by default; the hardened override sets it). An admin without active TOTP
+  still logs in but gets an enrolment-only session: `/auth/me`, logout and own `/auth/mfa/{enable,verify}`. Every
+  other route answers 403 `mfa_setup_required`, including the nginx `auth_request` gates `/auth/check` and
+  `/auth/check-admin`. The second factor counts per session (`Session.mfa`, signed in the Redis backend): only a
+  login with a code, or the session that verified the enrolment, is a full admin session, and verify ends the
+  account's other sessions, so a password-only session opened before enrolment is never upgraded. A user-store
+  error fails closed. Login and `/auth/me` return `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other
+  roles and the machine key are unchanged (Known limits says the key has no second factor).
+- `/auth/mfa/enable` while TOTP is active: 409 unless the body has a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user, audited as `mfa_reset`); both end the target's other sessions.
+  Wrong codes at enable and verify lock out per account (429), in a namespace a correct password does not clear.
+  A user-store error while enable checks the TOTP state answers 503 and changes nothing. In the Redis backend,
+  marking a session as second-factor is one compare-and-set, so a session deleted meanwhile stays deleted. Run live
+  on fresh volumes (docs/hardened-profile.md): per-session gate, replace, reset and the Account page.
+- Console: such a session sees only the Account page, with a notice (EN/DE), stops polling the data routes, and
+  reloads into the console after verify. With TOTP active the Account page offers "Replace authenticator", which
+  asks for a current code.
+- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced, and is OPEN with RBAC on and
+  no enforcement (so `--strict` now fails for such setups). New mutation (10 in total).
+- Tests: `services/ws3-indexer/test_admin_mfa_required.py` (run_all_tests.sh). Docs: `docs/hardened-profile.md` (Start,
+  design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
+  rows `hardened-profile-config` and `hardened-profile-live` cite it.
+
+### Changed (2026-12-03, owner-only hardened.env from creation, roadmap S3b item f)
+
+- `tools/hardened_env.py`: `infra/hardened.env` is now owner-only from the moment it exists and the secrets are written through the handle that was checked. POSIX: `O_CREAT|O_EXCL` with mode 600, owner and mode checked on the descriptor before writing. Windows (mode bits are ignored there): `CreateFileW(CREATE_NEW)` with a protected DACL granting only the current user's SID, share mode 0, and the owner and DACL read back from the handle before writing (compared with the SID as Windows writes it, which is an alias such as `LA` for the built-in Administrator on GitHub's Windows runners; the owner must be that user, an Administrators-group owner is refused); no subprocess, so no console code page to decode. Afterwards the path must still name the written file (same device and inode), so a file swapped in by someone with write access to the folder is reported and left alone, and our copy is wiped. An existing file is refused, and any failure deletes the file and exits 1 instead of a traceback.
+- `tools/test_hardened_env.py` (gate tier fast): the access-list rules, the check before the first write (mutant M7), a swapped file, a refused access list, an API decode error and a write error, against a fake Win32 API; on Windows also the real API (folder name with non-ASCII characters, no second handle and no rename while writing); a refused file is removed only while the path still names it. 14 mutations caught. New CI job `env-file-acl-windows` runs it on `windows-latest`.
+- `docs/hardened-profile.md` Known limits: the line describes the creation-time restriction and what it does not cover.
+
+### Changed (2026-12-03, roadmap S2 follow-ups L3/L4: per-sender flow scope, ingest ids and rate buckets)
+
+- ws4: a flow record with no host (every Zeek record) from a token-authenticated sender is scoped by
+  (sensor, sender) instead of (sensor, peer ip), so a sensor whose address changes (gateway, DHCP, dual-homed) keeps
+  its flow links. Unauthenticated flows keep the old fallback (peer ip, then self-label). Review L3 of PR #245.
+  Upgrade note: such a flow's key changes with this release, so an incident that spans the upgrade does not
+  key-link on that flow.
+- ws1 HTTP ingest: under a per-sender token the idempotent `ingest_id` also hashes the sender, so another sender
+  with the same `X-Fengarde-Idempotency-Key` and record cannot produce it, and the per-source rate bucket is keyed by
+  (sender, label), so one sender cannot drain another's bucket by claiming its label. Shared-token and
+  unauthenticated ids and buckets are unchanged. Review L4 of PR #245. Upgrade note: for a request with both a
+  per-sender token and an idempotency key the `ingest_id` changes, so a batch partly accepted (429/503) before the
+  upgrade and resent after it is indexed twice for its accepted part; drain or finish in-flight retries before
+  upgrading.
+- Tests: `services/ws4-detection/test_causal_keys_alert.py` (L3), `services/ws1-collectors/test_http_json_sender_tokens.py`
+  section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
+  red. ADR-012 amendment S2 text updated (Proposed).
+
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
 ### Changed (2026-12-02, project site redesign, roadmap P1)
 
 - The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.

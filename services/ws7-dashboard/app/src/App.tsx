@@ -77,6 +77,8 @@ function Shell() {
   const incidents = data.incidents?.ok ? data.incidents.data.count : 0;
   const live = data.alerts?.ok === true;
   const isAdmin = rbac && session?.role === "admin";
+  // S3b: WS-3 refuses everything but MFA enrolment for this session, so show only the Account page.
+  const mfaSetup = rbac && session?.mfa_setup_required === true;
 
   type Item = [key: string, label: string, count?: number, alarm?: boolean];
   const operate: Item[] = [["sources", t.sources], ["inventory", t.inventory], ["operations", t.operations], ["audit", t.audit]];
@@ -145,7 +147,8 @@ function Shell() {
       </nav>
 
       <main>
-        {view === "alarms" ? <Alarms selected={sel} go={go} />
+        {mfaSetup || view === "account" ? <Account />
+          : view === "alarms" ? <Alarms selected={sel} go={go} />
           : view === "incidents" ? <Incidents selected={sel} go={go} />
           : view === "events" ? <Events />
           : view === "coverage" ? <Coverage />
@@ -154,7 +157,6 @@ function Shell() {
           : view === "operations" ? <Operations />
           : view === "audit" ? <Audit />
           : view === "settings" ? <Settings />
-          : view === "account" ? <Account />
           : <Overview go={go} />}
       </main>
     </div>
