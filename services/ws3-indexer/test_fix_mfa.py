@@ -13,10 +13,11 @@ Covers, against REAL code paths:
       acting user's own current password in the body -- a session cookie
       alone cannot touch MFA config -- and are rate-limited per username in
       their own namespace.
-  3c. wrong TOTP codes count toward the per-user lockout at /auth/login and
-      /auth/mfa/verify exactly like wrong passwords; the count is cleared only
-      after a valid code (never by a right password alone, so not by
-      /auth/mfa/enable); login and MFA count in separate limiter namespaces.
+  3c. wrong TOTP codes count toward the per-user lockout at /auth/login exactly
+      like wrong passwords, and at /auth/mfa/verify in the target's own code
+      bucket (S3b c: mfa-code:<target>, locked out with 429); each count is
+      cleared only after a valid code (never by a right password alone, so not
+      by /auth/mfa/enable); login and MFA count in separate limiter namespaces.
   4. backward compatibility: a user who never enabled TOTP logs in with
      password alone -- byte-for-byte the pre-E3 path.
 
@@ -439,11 +440,13 @@ def test_mfa_verify_wrong_codes_lock_out():
             c, _, _ = _request(port, "POST", "/auth/mfa/verify",
                                {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
             codes.append(c)
-        check(all(c == 401 for c in codes), f"every wrong-code mfa/verify must be 401, got {codes}")
+        # S3b (c): the first _LIMIT wrong codes are 401; from then on the target's code bucket is locked (429).
+        check(codes[:_LIMIT] == [401] * _LIMIT and all(c == 429 for c in codes[_LIMIT:]),
+              f"wrong-code mfa/verify must be 401 up to the limit, then 429 (locked), got {codes}")
         locked, _, _ = _request(port, "POST", "/auth/mfa/verify",
                                 {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret)},
                                 cookie=cookie, csrf=csrf)
-        check(locked == 401, f"after {_LIMIT * 5} wrong codes mfa/verify must be locked out, even for the right "
+        check(locked == 429, f"after {_LIMIT * 5} wrong codes mfa/verify must be locked out, even for the right "
                              f"password and code, got {locked}")
         check(not users.is_totp_enabled("alice"), "a locked-out mfa/verify must not activate MFA")
     finally:
@@ -475,8 +478,10 @@ def test_mfa_verify_success_clears_count():
         for _ in range(_LIMIT - 1):
             _request(port, "POST", "/auth/mfa/verify",
                      {"password": "pw-alice-1", "totp_code": "000000"}, cookie=cookie, csrf=csrf)
+        # S3b (c): MFA is active now, so re-provisioning needs a current code (the verify used this step).
         again, _, _ = _request(port, "POST", "/auth/mfa/enable",
-                               {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+                               {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret, at=time.time() + 30)},
+                               cookie=cookie, csrf=csrf)
         check(again == 200, f"the successful verify must have cleared the mfa count ({_LIMIT - 1} + {_LIMIT - 1} "
                             f"wrong codes would otherwise lock out), got {again}")
     finally:
@@ -518,10 +523,43 @@ def test_mfa_enable_does_not_clear_count_between_bad_codes():
                                     {"password": "pw-alice-1",
                                      "totp_code": mfa.generate_code(secret) if secret else "000000"},
                                     cookie=cookie, csrf=csrf)
-        check(locked_en == 401 and locked_ver == 401,
-              f"after {_LIMIT} wrong codes interleaved with successful enables, MFA re-auth must be locked out: "
-              f"enable {locked_en}, verify with the right code {locked_ver}")
+        # S3b (c): wrong codes count in the target's code bucket, not the re-auth password bucket, so enable
+        # (right password, nothing active to replace) still answers; verify stays locked (429).
+        check(locked_en == 200 and locked_ver == 429,
+              f"after {_LIMIT} wrong codes interleaved with successful enables, verify must stay locked: "
+              f"enable {locked_en} (200 expected), verify with the right code {locked_ver} (429 expected)")
         check(not users.is_totp_enabled("alice"), "a locked-out verify must not activate MFA")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_mfa_verify_valid_code_clears_reauth_password_count():
+    """Wrong codes count per target (S3b c), so the only thing that clears the acting user's re-auth
+    password count is a valid code at /auth/mfa/verify (a right password never does, #261)."""
+    store, users = _fresh()
+    srv, port = _serve(store, users)
+    try:
+        _, login_body, set_cookie = _request(port, "POST", "/auth/login",
+                                              {"username": "alice", "password": "pw-alice-1"})
+        cookie = _cookie_value(set_cookie)
+        csrf = login_body["csrf_token"]
+        for _ in range(_LIMIT - 1):
+            _request(port, "POST", "/auth/mfa/enable", {"password": "wrong"}, cookie=cookie, csrf=csrf)
+        c_en, en_body, _ = _request(port, "POST", "/auth/mfa/enable",
+                                    {"password": "pw-alice-1"}, cookie=cookie, csrf=csrf)
+        check(c_en == 200, f"{_LIMIT - 1} wrong re-auth passwords stay under the limit, got {c_en}")
+        secret = _secret_of(en_body)
+        ok, _, _ = _request(port, "POST", "/auth/mfa/verify",
+                            {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret)},
+                            cookie=cookie, csrf=csrf)
+        check(ok == 200, f"a valid code must activate, got {ok}")
+        for _ in range(_LIMIT - 1):
+            _request(port, "POST", "/auth/mfa/enable", {"password": "wrong"}, cookie=cookie, csrf=csrf)
+        again, _, _ = _request(port, "POST", "/auth/mfa/enable",
+                               {"password": "pw-alice-1", "totp_code": mfa.generate_code(secret, at=time.time() + 30)},
+                               cookie=cookie, csrf=csrf)
+        check(again == 200, f"the valid verify code must have cleared the re-auth count ({_LIMIT - 1} + "
+                            f"{_LIMIT - 1} wrong passwords would otherwise lock out), got {again}")
     finally:
         srv.shutdown(); srv.server_close()
 
@@ -642,6 +680,7 @@ def main():
     test_mfa_verify_wrong_codes_lock_out()
     test_mfa_verify_success_clears_count()
     test_mfa_enable_does_not_clear_count_between_bad_codes()
+    test_mfa_verify_valid_code_clears_reauth_password_count()
     test_login_and_mfa_limiter_namespaces_are_separate()
     test_login_backward_compatible_totp_never_enabled()
     test_totp_replay_is_rejected()
