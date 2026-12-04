@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - all 820 inclusion and 820 consistency proofs up to 40 leaves verify, and 20,566 tampered variants are rejected;
   - input validation, and that the module uses the standard library only.
 - A hand mutation check (11 mutants: hash prefixes, split point, proof orientation, size checks, the signed `store` field) was killed in full.
+- Review fixes (external review of #259):
+  - a hash, root, key id or proof element must be exactly the lowercase hex alphabet at full length; `bytes.fromhex` skips embedded whitespace, so a 64-character value containing a space used to pass and decode to 31 bytes;
+  - text fields with a lone surrogate are a `ValueError` with a clear message;
+  - the `raw_sha256` docstring says what is hashed: the text ws1 published after UTF-8 decoding with replacement and line-ending strip, not the bytes on the wire.
+  Each fix has a test, and reverting either validator fails it.
 
 ### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
 

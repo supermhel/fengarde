@@ -290,6 +290,22 @@ for bad_raw in BAD_RAW:
     check(raises(ValueError, s.raw_leaf_input, *bad_raw), f"raw_leaf_input rejects {bad_raw[:3]}")
 check(raises(ValueError, s.doc_leaf_input, "t", "incident", "x", H), "only event and alert documents get leaves")
 check(raises(ValueError, s.doc_leaf_input, "t", "event", "", H), "empty doc id rejected")
+# review 259-S1: bytes.fromhex skips whitespace, so a 64-character value with a space
+# decodes to 31 bytes; such a "hash" must never reach a sealed leaf or a checkpoint
+for bad_hex in ["0" * 60 + "  00", "00" * 31 + " 0", " " + "0" * 63, "0" * 63 + "\n", "0" * 64 + "\n",
+                "\t" + "0" * 63, "0" * 32 + "٠" * 32]:
+    check(raises(ValueError, s.raw_leaf_input, "t", "i", 1, bad_hex), f"hash with whitespace/non-ASCII rejected: {bad_hex!r}")
+    check(raises(ValueError, s.doc_leaf_input, "t", "event", "e", bad_hex), f"doc hash rejected: {bad_hex!r}")
+check(raises(ValueError, s.proof_from_hex, ["ab" * 31 + " a"]), "proof element with a space rejected")
+check(raises(ValueError, s.checkpoint_body, tenant_id="t", kind="regular", store="local", tree_size=1,
+             root_hash="ab" * 31 + "a ", time_ms=1, key_id="00" * 8), "checkpoint root with a space rejected")
+check(raises(ValueError, s.checkpoint_body, tenant_id="t", kind="regular", store="local", tree_size=1,
+             root_hash="ab" * 32, time_ms=1, key_id="00" * 7 + " 0"), "key id with a space rejected")
+# review 259-N4: a lone surrogate is a ValueError with a clear message, not UnicodeEncodeError
+check(raises(ValueError, s.raw_leaf_input, "\ud800", "i", 1, H), "tenant with a lone surrogate rejected")
+check(raises(ValueError, s.doc_leaf_input, "t", "event", "a\udfffb", H), "doc id with a lone surrogate rejected")
+check(raises(ValueError, s.raw_sha256, "x\ud800"), "raw text with a lone surrogate is a ValueError")
+check(isinstance(s.raw_leaf_input("t\U0001F600", "i", 1, H), bytes), "astral characters (valid UTF-8) still accepted")
 
 # --- 8. checkpoint body and key id ---------------------------------------------
 pk = bytes(range(32))
@@ -327,7 +343,7 @@ for node in ast.walk(tree):
         imported.update(a.name.split(".")[0] for a in node.names)
     elif isinstance(node, ast.ImportFrom):
         imported.add((node.module or "").split(".")[0])
-check(imported <= {"__future__", "hashlib", "json", "typing"}, f"stdlib-only imports (got {sorted(imported)})")
+check(imported <= {"__future__", "hashlib", "json", "re", "typing"}, f"stdlib-only imports (got {sorted(imported)})")
 calls = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
 check(not calls & {"open", "print", "input", "exec", "eval"}, f"no I/O or dynamic code ({sorted(calls & {'open', 'print'})})")
 
