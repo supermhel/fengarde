@@ -20,7 +20,12 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from shared.window import DequeWindowCounter, RedisWindowCounter  # noqa: E402
+from shared.window import (  # noqa: E402
+    _KEYED_READ_LUA,
+    _RECORD_KEYED_LUA,
+    DequeWindowCounter,
+    RedisWindowCounter,
+)
 
 FAILS: list[str] = []
 
@@ -81,8 +86,10 @@ class _FakePipe:
 class _FakeRedis:
     def __init__(self, version: str = "7.2.0"):
         self.store: dict = {}
+        self.hashes: dict = {}
         self.version = version
-        self.evals = 0
+        self.evals = 0          # the Redis < 6.2 distinct script only
+        self.keyed_evals = 0    # S11 keyed evidence scripts
 
     def pipeline(self):
         return _FakePipe(self.store)
@@ -90,7 +97,41 @@ class _FakeRedis:
     def info(self, section=None):
         return {"redis_version": self.version}
 
-    def eval(self, script, numkeys, key, member, score, trim_hi, ttl):
+    def eval(self, script, numkeys, *args):
+        if script == _RECORD_KEYED_LUA:
+            return self._record_keyed(*args)
+        if script == _KEYED_READ_LUA:
+            return self._keyed_read(*args)
+        return self._distinct(*args)
+
+    def zrange(self, key, lo, hi):
+        items = [m for m, _ in sorted(self.store.get(key, {}).items(), key=lambda kv: (kv[1], kv[0]))]
+        return items[lo:] if hi == -1 else items[lo:hi + 1]
+
+    def hmget(self, key, fields):
+        h = self.hashes.get(key, {})
+        return [h.get(f) for f in fields]
+
+    def _record_keyed(self, zkey, hkey, tag, score, trim_hi, ttl, member):
+        """shared.window._RECORD_KEYED_LUA in Python (the live test runs the real script)."""
+        self.keyed_evals += 1
+        z, h = self.store.setdefault(zkey, {}), self.hashes.setdefault(hkey, {})
+        if tag not in z or int(score) >= z[tag]:
+            z[tag] = int(score)
+            h[tag] = member
+        for t in [t for t, sc in z.items() if 0 <= sc <= int(trim_hi)]:
+            del z[t]
+            h.pop(t, None)
+        return len(z)
+
+    def _keyed_read(self, zkey, hkey, cap):
+        """shared.window._KEYED_READ_LUA in Python: {ZCARD, members of the oldest `cap` tags}."""
+        self.keyed_evals += 1
+        z, h = self.store.get(zkey, {}), self.hashes.get(hkey, {})
+        tags = [t for t, _ in sorted(z.items(), key=lambda kv: (kv[1], kv[0]))][: int(cap)]
+        return [len(z)] + [h[t] for t in tags if t in h]
+
+    def _distinct(self, key, member, score, trim_hi, ttl):
         """The Redis < 6.2 path (shared.window._DISTINCT_LUA), same semantics in Python."""
         self.evals += 1
         d = self.store.setdefault(key, {})
@@ -173,8 +214,40 @@ def run():
               f"{name}: out-of-order hit() sequence wrong, got {counts} (expected [1, 2, 3, 3, 3])")
 
 
+def run_keyed_parity():
+    """S11 review F1/F4: the keyed evidence window (one member per tag, newest event wins,
+    equal time -> later write, trimmed by time, capped read oldest-tag first) behaves the
+    same on the deque and on Redis (fake here; test_window_redis_live.py runs the real Lua)."""
+    import random
+    rng = random.Random(251)
+    base = 1_750_000_000_000
+    d, fake = DequeWindowCounter(), _FakeRedis()
+    r = RedisWindowCounter(fake)
+    for i in range(3000):
+        t = base + i * 50 + rng.randint(-4000, 0)          # shuffled arrival
+        tag = rng.choice([443, 80, 22] + list(range(1000, 1040)))
+        cd = d.record_keyed("ev", t, 60_000, tag, f"e{i}")
+        cr = r.record_keyed("ev", t, 60_000, tag, f"e{i}")
+        if cd != cr:
+            check(False, f"keyed count differs at op {i}: deque={cd} redis={cr}")
+            break
+        if i % 97 == 0:
+            dm, rm = d.keyed_members_capped("ev", 50), r.keyed_members_capped("ev", 50)
+            if set(dm[0]) != set(rm[0]) or dm[1] != rm[1]:
+                check(False, f"capped keyed read differs at op {i}: deque={dm} redis={rm}")
+                break
+    check(set(d.keyed_members("ev")) == set(r.keyed_members("ev")),
+          "full keyed members differ between deque and redis")
+    h = fake.hashes.get("ws4:win:kh:ev", {})
+    z = fake.store.get("ws4:win:k:ev", {})
+    check(set(h) == set(z), f"redis hash and zset must trim together: {len(h)} vs {len(z)}")
+    check(len(z) <= 43, f"redis keyed window bounded by the tag count (43), got {len(z)}")
+    check(fake.evals == 0 and fake.keyed_evals > 0, "keyed ops use their own script, never the distinct one")
+
+
 def main():
     run()
+    run_keyed_parity()
     if FAILS:
         print(f"[FAIL] window counters: {len(FAILS)} problem(s)")
         for f in FAILS:

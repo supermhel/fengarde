@@ -107,7 +107,8 @@ with actual per-user identity and roles:
   resource exists), session cookies (`HttpOnly`, `SameSite=Strict`, 8h TTL,
   in-memory — a restart logs everyone out, no persistence across replicas
   yet), and per-username login rate limiting (5 failures / 5 min lockout,
-  `services/shared/rbac.py::LoginRateLimiter`). First boot with an empty
+  `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
+  a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
   `FENGARDE_ADMIN_PASSWORD` (read once at first boot; unset it afterwards).
   The service never generates, logs, or stores a plaintext credential —
@@ -133,10 +134,19 @@ with actual per-user identity and roles:
   requires a valid `totp_code`. Both MFA-config routes require the ACTING
   user's own current password in the request body, even though a valid
   session cookie is already presented — a stolen session cookie alone cannot
-  disarm or re-provision an account's MFA, since re-provisioning
-  unconditionally resets `totp_active` to 0. Rate-limited per username in a
+  disarm or re-provision an account's MFA. While TOTP is active,
+  re-provisioning (which resets `totp_active` to 0 until the new code
+  verifies) needs a current code for one's own account, or an explicit
+  `"reset": true` by an admin for another account; both end the target's
+  other sessions. Wrong enrolment codes are locked out per account. Rate-limited per username in a
   namespace separate from login lockout, and every attempt (success or
-  failure) is written to the audit log below.
+  failure) is written to the audit log below. `FENGARDE_REQUIRE_ADMIN_MFA=true`
+  (set by the hardened profile) makes it mandatory for admins: an admin
+  without active TOTP gets a session that can only enrol, and every other
+  request, the nginx auth gates included, answers 403 until a code is verified.
+  The second factor is recorded per session (a login with a code, or the
+  session that verified the enrolment); a password-only session is never
+  upgraded, and verifying ends the account's other sessions.
 - **Admin audit log** (`services/ws3-indexer/audit.py`, always on when RBAC is
   enabled) — append-only JSONL, capacity-capped (oldest entries tail-trimmed,
   never rewritten in place), fail-open (a write failure is swallowed and
@@ -379,10 +389,15 @@ The following are **known** and **deferred** to later releases:
   but nothing forces either on, and the WS-3 triage API (§7) and WS-6 inventory
   API stay open by default like every other service unless an operator sets the
   relevant env var.
-- TLS between services and for external endpoints (see `docs/deployment.md` for
-  a reverse-proxy TLS example — documented, not built-in).
-- Hardened, production-grade OpenSearch security configuration (§1 — the
-  security plugin stays disabled; mitigation is the network boundary only).
+- TLS between services and for external endpoints in the **demo** profile (see
+  `docs/deployment.md` for a reverse-proxy TLS example). The hardened profile
+  has Caddy TLS at the edge and OpenSearch HTTPS + transport TLS with
+  FENGARDE's own CA, verified by every client (roadmap S3b d); the Redis bus
+  and the internal HTTP hops (nginx to WS-3, WS-3 to WS-6) stay plaintext inside
+  the compose network there too (docs/hardened-profile.md, "Known limits").
+- OpenSearch security in the **demo** profile (§1: the security plugin stays
+  disabled; mitigation is the network boundary only). The hardened profile turns
+  it on with its own users, its own certificates and `make rotate-hardened`.
 - Multi-replica / HA is opt-in, not the default deployment. Redis Sentinel
   failover (`make ha-up`) is built and live-kill-tested (automatic promotion,
   app-tier recovery with zero lost messages). 3-node OpenSearch HA ships in

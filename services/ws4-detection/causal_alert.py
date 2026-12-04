@@ -66,23 +66,44 @@ def _d(x: Any) -> dict:
     return x if isinstance(x, dict) else {}
 
 
-def _flow_scope(siem: dict, sensor: Any, host: Any) -> Optional[str]:
+def _flow_scope(siem: dict, sensor: Any, host: Any, bound_sender: str = "") -> Optional[str]:
     """Sensor ids like "suricata"/"zeek" are not unique per deployment, so a flow
-    scope is (sensor, qualifier) with qualifier = host, else siem.sender.ip,
-    else siem.sender.source. No qualifier: no flow key (fail closed). Encoded as
-    canonical JSON so the pair cannot be forged by a delimiter in either part."""
+    scope is (sensor, qualifier) with qualifier = host, else the authenticated
+    sender (``bound_sender``, ADR-012 S2), else siem.sender.ip, else
+    siem.sender.source. No qualifier: no flow key (fail closed). Encoded as
+    canonical JSON so the pair cannot be forged by a delimiter in either part.
+
+    A bound sender comes before the peer ip (review L3): the credential already names the sensor, so an authenticated
+    Zeek sensor whose address changes (gateway, DHCP, dual-homed) keeps its flow links. Unbound events keep the ip."""
     if not isinstance(sensor, str) or not sensor.strip():
         return None
     sender = _d(siem.get("sender"))
-    for q in (host, sender.get("ip"), sender.get("source")):
+    for q in (host, bound_sender, sender.get("ip"), sender.get("source")):
         if isinstance(q, str) and q.strip():
             return json.dumps([sensor.strip(), q.strip()], separators=(",", ":"))
+    return None
+
+
+def _agent_scope(siem: dict, sensor: Any, runtime: Any) -> Optional[str]:
+    """ADR-012 agent_session scope (S12): (runtime, qualifier). ``runtime`` is the agent id the mcp_agent
+    parser stamps; it is the agent's SELF-REPORTED name (a product name like "claude-code"), not an
+    instance, so two machines running the same agent would share it. The qualifier is siem.sender.ip, else
+    siem.sender.source, exactly as for a flow: it keeps two senders' sessions apart (uniqueness, not trust;
+    the key stays ``declared``). No qualifier: no agent key (fail closed). Only the mcp_agent parser's
+    scope counts (``sensor == "mcp_agent"``)."""
+    if sensor != "mcp_agent" or not isinstance(runtime, str) or not runtime.strip():
+        return None
+    sender = _d(siem.get("sender"))
+    for q in (sender.get("ip"), sender.get("source")):
+        if isinstance(q, str) and q.strip():
+            return json.dumps([runtime.strip(), q.strip()], separators=(",", ":"))
     return None
 
 
 def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
     """(ns, role, raw_value, scope) in a fixed order, so output is deterministic."""
     siem = _d(event.get("siem"))
+    sender, bound = sender_binding(event)
     scope = _d(siem.get("key_scope"))
     host, sensor = scope.get("host"), scope.get("sensor")
     actor = _d(event.get("actor"))
@@ -91,8 +112,10 @@ def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
         ("proc", "self", proc.get("uid"), host),
         ("proc", "parent", _d(proc.get("parent_process")).get("uid"), host),
         ("logon", "self", _d(actor.get("session")).get("uid"), host),
-        ("flow", "self", _d(event.get("connection_info")).get("uid"), _flow_scope(siem, sensor, host)),
-        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"), host),
+        ("flow", "self", _d(event.get("connection_info")).get("uid"), _flow_scope(siem, sensor, host, sender if bound else "")),
+        # ADR-012 agent_session: scope = (agent runtime WS-2's mcp_agent parser stamps, sender), never a host.
+        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"),
+         _agent_scope(siem, sensor, scope.get("runtime"))),
     ]
     return out
 
