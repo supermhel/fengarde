@@ -1398,13 +1398,14 @@ claims:
       cmd: python services/ws4-detection/test_causal_keys_alert.py
     - path: services/ws2-normalization/test_sender_stamp.py
       cmd: python services/ws2-normalization/test_sender_stamp.py
+    - path: tools/hardened_live_check.py
   note: >-
     Zero-infra, real ws1 listeners -> real WS-2 -> real ws4 key builder:
     behind one shared gateway address, two per-sender tokens give two
     distinct observed identities, the shared token and a spoofed UDP source
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
-    turn the test red. Not measured on a live stack. Client-certificate
-    identity (mTLS, syslog over TLS, proxy-verified cert) is not built.
+    turn the test red. Client-certificate identity (mTLS, syslog over TLS,
+    proxy-verified cert) is not built.
     S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
     by the sender, not the peer address (L3), and the idempotent ingest_id
     and the per-source rate bucket are per sender (L4); both are in the
@@ -1418,7 +1419,15 @@ claims:
     json-file, Fluent Bit, Winlogbeat) keeps its sender id. The signature
     covers the sender, ingest_id, tenant_id, received_at, source_type and the
     record, not the other meta fields. Proven in the cited tests, including a
-    WS-2 mutant that skips the check. Not measured on a live stack.
+    WS-2 mutant that skips the check. Live: the accept path runs on every PR
+    in the required CI job hardened-boot. The hardened profile requires
+    FENGARDE_SENDER_AUTH_KEY for ws1 and ws2-normalization
+    (infra/docker-compose.hardened.yml), the job issues two per-sender
+    tokens, and tools/hardened_live_check.py checks that a sender's event is
+    indexed with siem.sender.auth.id (so ws1 signed it and WS-2 verified it)
+    and that shared-token events carry none. Zero-infra only: the forgery
+    paths on the bus (unsigned, wrong key, moved signature) and the
+    observed/asserted grade of the resulting keys.
     The rule itself is ADR-012 amendment S2 (proposed 2026-12-02, owner
     decides); the README row (roadmap P2, 2026-12-04) says "ADR amendment
     proposed". Per-sender tokens in the hardened profile (#279; booted with

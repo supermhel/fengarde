@@ -14,6 +14,11 @@
 - **Truth pass 2026-12-04, the first status log entries.** Every PR merged from 2026-12-02 to 2026-12-04 (plus the
   Dependabot bumps, `hardened-boot` as a required check and roadmap decision 27) has a current-state row in its
   claim area's `docs/status/log/2026-12-04-truth-pass-*.md` entry (10 areas), each PROVEN with the gate test, CI job
-  or recorded run named, or marked ASSUMED (live rotation, ISM on a live cluster, a Sandbox capture, the post-tag
-  release verification, decision 27). `SSOT.md` section 1 is dated to the current main, gains one row pointing at
-  the entries, and the rows that said "not merged" for merged PRs now name the PR.
+  or recorded run named, or marked ASSUMED (live rotation and sender revocation, ISM deleting by age on a live
+  cluster, a Sandbox capture, the post-tag release verification, sender-auth forgery on a live bus). `SSOT.md`
+  section 1 is dated to the current main, gains one row pointing at the entries, and the rows that said "not
+  merged" for merged PRs now name the PR.
+- **Claim row `sender-identity-by-credential` (review N4 of #286):** it no longer says "not measured on a live
+  stack". The hardened profile requires `FENGARDE_SENDER_AUTH_KEY`, and the required CI job `hardened-boot` checks
+  that a per-sender token's event is indexed with `siem.sender.auth.id`, so the accept path runs live on every PR;
+  only the forgery paths on the bus and the observed/asserted grade are zero-infra.
