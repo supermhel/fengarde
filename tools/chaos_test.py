@@ -120,6 +120,13 @@ BASE_S = int(os.getenv("CHAOS_BASE_S", str(int(time.time()))))
 # wedging its `alerts` consumer group, not entity-state correctness under
 # kill (e.g. a merge landing mid-restart) -- that needs its own
 # entity_state()-diffing assertion, tracked as a separate gap.
+#
+# ws10-sealer (ADR-013 WP-2b, 2026-12-08) is excluded for now: it consumes
+# seal.leaves, which nothing produces until WS-3 does (WP-3), so these
+# scenarios never reach it and killing it would exercise nothing verify() can
+# observe. Its crash/restart paths are covered by
+# services/ws10-sealer/test_poison_restart.py. Revisit when WP-3 feeds it
+# (exclusion recorded in tools/check_lane_coverage.py BUS_EXCLUSIONS).
 COMPOSE_FILE = os.getenv("CHAOS_COMPOSE_FILE", "infra/docker-compose.yml")
 KILL_TARGETS = [
     "ws1-collectors", "ws2-normalization",
