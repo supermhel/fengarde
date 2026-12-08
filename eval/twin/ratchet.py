@@ -15,7 +15,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Iterable
-from collections.abc import Iterable
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -326,7 +325,94 @@ def _measure() -> tuple[dict, list[str], dict]:
     return ratchet_measure.measure_artifacts()
 
 
-def _baseline_doc(atoms: dict, fingerprint: str, retired: list[str] | None = None) -> dict:
+# ---------------------------------------------------------------- the baseline's stamp
+# The baseline's "fingerprint" block says which inputs the atoms were measured on ("true as of refresh"). It goes
+# stale whenever a fingerprinted input changes and no refresh follows, which is most PRs (services/**/*.py is an
+# input). A stale stamp does not change the verdict: the atoms do, and `check` re-measures them from artifacts that
+# must carry the CURRENT fingerprint. What it must never be is silent, so `check` names it on every run: the
+# changed input files (from the manifest the stamp keeps, no git needed) and, where git history is there, the
+# first commit after the refresh that changed one of them.
+
+def _input_digests() -> dict[str, str]:
+    from fingerprint import input_digests
+    return input_digests(ROOT)
+
+
+def _git_out(*args: str) -> str | None:
+    """stdout of a git command in ROOT, or None (no git, shallow history, unknown ref): output only, never a verdict."""
+    try:
+        proc = subprocess.run(["git", *args], cwd=ROOT, text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def _new_stamp(today: str) -> dict:
+    """What a refresh records next to the system fingerprint: the date, the commit it ran on and the manifest."""
+    return {"refreshed_at": today, "refreshed_on": _git_out("rev-parse", "--short=12", "HEAD"),
+            "inputs": _input_digests()}
+
+
+def stamp_status(block: dict | None, current_fp: str, current_inputs: dict[str, str]) -> dict:
+    """Compare the baseline's stamp with the current inputs. ``changed`` is None when the stamp has no manifest."""
+    block = block or {}
+    stamped = block.get("system_fingerprint")
+    out: dict[str, Any] = {"status": "current" if stamped == current_fp else "stale",
+                           "stamped": stamped, "current": current_fp,
+                           "refreshed_at": block.get("refreshed_at"), "refreshed_on": block.get("refreshed_on"),
+                           "changed": None, "stale_since": None}
+    manifest = block.get("inputs")
+    if isinstance(manifest, dict):
+        out["changed"] = {
+            "added": sorted(set(current_inputs) - set(manifest)),
+            "removed": sorted(set(manifest) - set(current_inputs)),
+            "modified": sorted(p for p in set(manifest) & set(current_inputs) if manifest[p] != current_inputs[p]),
+        }
+    return out
+
+
+def _stale_since(st: dict, current_inputs: dict[str, str]) -> str | None:
+    """First commit after the refresh that touched a changed input (any input, for a stamp with no manifest)."""
+    since = st.get("refreshed_on")
+    if not since and BASELINE_PATH.is_relative_to(ROOT):  # legacy stamp: fall back to the baseline's last commit
+        since = _git_out("log", "-1", "--format=%h", "--", BASELINE_PATH.relative_to(ROOT).as_posix())
+    if not since:
+        return None
+    ch = st.get("changed")
+    paths = sorted(set(ch["added"] + ch["removed"] + ch["modified"])) if ch else sorted(current_inputs)
+    if not paths:
+        return None
+    log = _git_out("log", "--reverse", "--format=%h %s", f"{since}..HEAD", "--", *paths)
+    return log.splitlines()[0] if log else None
+
+
+def _print_stamp(st: dict) -> None:
+    when = st.get("refreshed_at") or "date not recorded"
+    on = f" on {st['refreshed_on']}" if st.get("refreshed_on") else ""
+    stamped = (st.get("stamped") or "none")[:12]
+    if st["status"] == "current":
+        print(f"[OK] ratchet stamp current: baseline measured on inputs {stamped} (refreshed {when}{on})")
+        return
+    since = st.get("stale_since") or "unknown commit (no git history here)"
+    print(f"[STALE-STAMP] baseline measured on inputs {stamped} (refreshed {when}{on}); current inputs "
+          f"{st['current'][:12]}; stale since {since}")
+    ch = st.get("changed")
+    if ch is None:
+        print("  the baseline stamp has no input manifest (stamped before RATCHET-STAMP), so the changed files "
+              "cannot be listed")
+    else:
+        for kind in ("modified", "added", "removed"):
+            if ch[kind]:
+                shown = ", ".join(ch[kind][:8]) + (f" (+{len(ch[kind]) - 8} more)" if len(ch[kind]) > 8 else "")
+                print(f"  {len(ch[kind])} input file(s) {kind} since the refresh: {shown}")
+    print("  the verdict stays with the atoms, re-measured above on the current inputs; to re-stamp, run "
+          "`ratchet.py refresh --restamp --reason ...` on current artifacts")
+    print(f"::warning title=Ratchet stamp stale::baseline stamp {stamped} is not the current inputs "
+          f"{st['current'][:12]}; stale since {since}")
+
+
+def _baseline_doc(atoms: dict, fingerprint: str, retired: list[str] | None = None,
+                  stamp: dict | None = None) -> dict:
     return {
         "_comment": [
             "Frozen atom-level baseline; generated only by ratchet.py refresh --init.",
@@ -336,7 +422,7 @@ def _baseline_doc(atoms: dict, fingerprint: str, retired: list[str] | None = Non
         "schema": "fengarde-scenario-ratchet-v1",
         "seed": 7,
         "basis": "harness-measured",
-        "fingerprint": {"system_fingerprint": fingerprint},
+        "fingerprint": {"system_fingerprint": fingerprint, **(stamp or {})},
         "atoms": dict(sorted(atoms.items())),
         "retired": sorted(retired or []),
     }
@@ -406,8 +492,15 @@ def cmd_check(args: argparse.Namespace) -> int:
     baseline = baseline_doc.get("atoms") or {}
     waivers = _load_json(WAIVERS_PATH) if WAIVERS_PATH.exists() else {"waivers": []}
     result = compare(baseline, atoms, waivers, restrict=args.scope)
-    _write_json(REPORT_PATH, _report_for(atoms, baseline, result, meta["system_fingerprint"]))
+    current_inputs = _input_digests()
+    stamp = stamp_status(baseline_doc.get("fingerprint"), meta["system_fingerprint"], current_inputs)
+    if stamp["status"] == "stale":
+        stamp["stale_since"] = _stale_since(stamp, current_inputs)
+    report = _report_for(atoms, baseline, result, meta["system_fingerprint"])
+    report["stamp"] = stamp
+    _write_json(REPORT_PATH, report)
     _print_result(result, atoms, baseline)
+    _print_stamp(stamp)
     return 0 if not result.failures else 1
 
 
@@ -429,7 +522,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
         if BASELINE_PATH.exists():
             print("[FAIL] --init refuses to overwrite an existing baseline")
             return 1
-        _write_json(BASELINE_PATH, _baseline_doc(atoms, meta["system_fingerprint"]))
+        _write_json(BASELINE_PATH, _baseline_doc(atoms, meta["system_fingerprint"], stamp=_new_stamp(today)))
         _append_history({"date": today, "kind": "init", "reason": args.reason,
                          "added": sorted(atoms), "improved": [], "retired": [],
                          "lowered": [], "fingerprint": meta["system_fingerprint"]})
@@ -445,6 +538,8 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     baseline = dict(baseline_doc.get("atoms") or {})
     waivers = _load_json(WAIVERS_PATH) if WAIVERS_PATH.exists() else {"waivers": []}
     result = compare(baseline, atoms, waivers, today=today)
+    if getattr(args, "restamp", False):
+        return _restamp(args, baseline_doc, atoms, result, meta, today)
     lower_names = {item.split("=", 1)[0] for item in (args.lower or []) if "=" in item}
     retire_prefixes = [str(prefix) for prefix in (args.retire or [])]
     def is_retired(atom: str) -> bool:
@@ -489,17 +584,46 @@ def cmd_refresh(args: argparse.Namespace) -> int:
             changed.append(atom)
     if not changed and not retired and not lowered:
         print("[OK] nothing to refresh; baseline is already current")
+        if (baseline_doc.get("fingerprint") or {}).get("system_fingerprint") != meta["system_fingerprint"]:
+            print("[NOTICE] the baseline stamp is stale; `refresh --restamp --reason ...` re-stamps it")
         return 0
     for key in changed:
         if key in atoms and key not in {x["atom"] for x in lowered}:
             baseline[key] = atoms[key]
     all_retired = sorted(set(baseline_doc.get("retired") or []) | set(retired))
-    _write_json(BASELINE_PATH, _baseline_doc(baseline, meta["system_fingerprint"], all_retired))
+    _write_json(BASELINE_PATH, _baseline_doc(baseline, meta["system_fingerprint"], all_retired,
+                                             stamp=_new_stamp(today)))
     _append_history({"date": today, "kind": "refresh", "reason": args.reason,
                      "added": sorted(set(result.new)), "improved": sorted(set(result.improved)),
                      "retired": retired, "lowered": lowered,
                      "fingerprint": meta["system_fingerprint"]})
     print(f"[OK] refreshed {len(changed)} atom(s); history appended")
+    return 0
+
+
+def _restamp(args: argparse.Namespace, baseline_doc: dict, atoms: dict, result: CompareResult, meta: dict,
+             today: str) -> int:
+    """Re-stamp an unchanged baseline: every atom equal to the current measurement, so only the stamp moves."""
+    if args.retire or args.lower:
+        print("[FAIL] --restamp changes only the stamp; record --retire / --lower with a plain refresh")
+        return 1
+    if result.failures or result.waived:
+        # A waived regression keeps check green but its atom is NOT equal to the measurement, so a stamp
+        # saying "these atoms were measured on these inputs" would be false for it.
+        _print_result(result, atoms, baseline_doc.get("atoms") or {})
+        print("[FAIL] --restamp needs every atom equal to the current measurement (no failure, no open waived "
+              "regression); use a plain refresh first")
+        return 1
+    block = baseline_doc.get("fingerprint") or {}
+    if block.get("system_fingerprint") == meta["system_fingerprint"] and isinstance(block.get("inputs"), dict):
+        print("[OK] stamp already current; nothing to re-stamp")
+        return 0
+    _write_json(BASELINE_PATH, _baseline_doc(baseline_doc.get("atoms") or {}, meta["system_fingerprint"],
+                                             baseline_doc.get("retired") or [], stamp=_new_stamp(today)))
+    _append_history({"date": today, "kind": "restamp", "reason": args.reason, "added": [], "improved": [],
+                     "retired": [], "lowered": [], "fingerprint": meta["system_fingerprint"],
+                     "previous_fingerprint": block.get("system_fingerprint")})
+    print(f"[OK] re-stamped the baseline on inputs {meta['system_fingerprint'][:12]}; history appended")
     return 0
 
 
@@ -521,6 +645,19 @@ def guard_compare(base_doc: dict | None, head_doc: dict | None,
         return ["baseline file deleted"]
     if base_doc is None:
         return []
+    old_block, new_block = base_doc.get("fingerprint") or {}, head_doc.get("fingerprint") or {}
+    if new_block != old_block:
+        # Any edit of the stamp block (digest, manifest, refreshed_at/on) must come from refresh or
+        # refresh --restamp: an appended entry of that kind, naming the new stamp, with a real reason.
+        # Merely "history got longer" let a hand-written {"kind": "anything", "reason": ""} through.
+        new_stamp = new_block.get("system_fingerprint")
+        if not any(entry.get("kind") in {"init", "refresh", "restamp"}
+                   and entry.get("fingerprint") == new_stamp
+                   and len(str(entry.get("reason") or "")) >= 20
+                   for entry in head_history[len(base_history):]):
+            problems.append("baseline stamp changed without a matching ratchet history entry (an appended "
+                            "init/refresh/restamp entry naming the new stamp with a >=20 character reason; "
+                            "use refresh or refresh --restamp)")
     if head_doc.get("schema") != base_doc.get("schema") or head_doc.get("seed") != base_doc.get("seed"):
         problems.append("baseline schema or seed changed")
     if head_history[:len(base_history)] != base_history:
@@ -669,6 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     refresh.add_argument("--retire", action="append")
     refresh.add_argument("--lower", action="append")
     refresh.add_argument("--evidence")
+    refresh.add_argument("--restamp", action="store_true",
+                         help="re-stamp an unchanged baseline on the current inputs (every atom must be equal; refuses while a regression is open, "
+                              "waived or not)")
     refresh.set_defaults(func=cmd_refresh)
     guard = sub.add_parser("guard")
     guard.add_argument("--base", required=True)
