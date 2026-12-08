@@ -79,7 +79,7 @@ echo "Installing index templates ..."
 # Fail loudly instead: curl's exit status catches transport + HTTP >=400
 # (-f), and the response BODY is additionally grepped for OpenSearch's
 # "acknowledged":true so a 200-with-error-body can't slip through as success.
-for tmpl in events-common events-bank events-dc assets alerts reports incidents; do
+for tmpl in events-common events-bank events-dc assets alerts reports incidents entities incident-graphs; do
   echo " - template $tmpl"
   body=$(curl $AUTH -fsS -X PUT "$OS/_index_template/$tmpl" \
     -H 'Content-Type: application/json' \
