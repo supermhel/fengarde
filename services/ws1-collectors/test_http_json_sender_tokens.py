@@ -516,7 +516,15 @@ def main() -> int:
               f"S2-N1: every record routed to the overflow bucket is counted on /metrics, got {c.metrics()}")
         check(len(warned) == 1 and warned[0][1].get("sender") == "host-a" and TOK_A not in repr(warned),
               f"S2-N1: one log line when a sender first reaches the cap, naming the sender and no token, got {warned}")
+        # a batch of several records on an overflow label counts every record, not the batch (the bucket is empty
+        # here, so all five are rate-limited and still counted)
+        multi = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC) for _ in range(5)], [],
+                               idempotency_key=None, peer_ip="172.21.0.1", source_id="dev-many", sender_id="host-a")
+        check(multi["rate_limited"] == 5 and c.metrics()["http_sender_label_overflow"] == 35,
+              f"S2-N1: a 5-record batch on an overflow label adds 5 to the counter, got {multi} {c.metrics()}")
         check(passes("host-b", "dev-x") == 1, "S2-N1: another sender's labels are not affected by host-a's overflow")
+        check(c.metrics()["http_sender_label_overflow"] == 35,
+              "S2-N1: records on a label with its own bucket are not counted as overflow")
         check(passes("host-a", "dev-0") == 0, "S2-N1 control: a known label keeps its own (now empty) bucket")
         check(sum(passes(None, f"lab-{i}") for i in range(cap + 30)) == cap + 30,
               "S2-N1 control: shared-token labels are not capped (out of scope, unchanged)")
