@@ -47,7 +47,7 @@ Set-Content -LiteralPath $wsbPath -Value $wsb -Encoding UTF8
 '  Sysmon64.exe    SHA256 {0}  (Microsoft Authenticode signature: valid)' -f (Get-FileHash -LiteralPath "$staging\tools\Sysmon64.exe" -Algorithm SHA256).Hash
 '  fluent-bit.exe  SHA256 {0}' -f (Get-FileHash -LiteralPath "$staging\tools\fluent-bit\bin\fluent-bit.exe" -Algorithm SHA256).Hash
 "Output folder for this run: $output"
-'The sandbox shuts itself down about 3 to 5 minutes after it starts if every check passed. Do not close its window before DONE.txt exists in the output folder; INCOMPLETE.txt or ERROR.txt means it stays open on purpose.'
+'The sandbox shuts itself down if every check passed, usually after 5 to 10 minutes. Do not close its window before DONE.txt exists in the output folder; INCOMPLETE.txt or ERROR.txt means it stays open on purpose.'
 
 if ($NoLaunch) { "Not launching (-NoLaunch). Config: $wsbPath"; return }
 Start-Process -FilePath $wsbExe -ArgumentList "`"$wsbPath`""

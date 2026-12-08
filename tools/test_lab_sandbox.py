@@ -144,6 +144,23 @@ def test_inside_script():
     check(not re.search(r"Copy-Item[^\n]*records\.ndjson", joined), "the raw records file must not be copied out directly")
 
 
+def test_first_run_fixes():
+    """The first sandbox run wrote DONE.txt although notepad never started and every logon step had failed."""
+    s = "\n".join(code_lines(text(SB / "sandbox-capture.ps1")))
+    check('if ($threw) { Problem "step $id threw: $threw" } elseif ($code -ne 0 -and -not $expectNonzero) '
+          '{ Problem "step $id failed (exit $code)" }' in s, "a thrown or unexpectedly failed step must make the capture INCOMPLETE")
+    check("if ($threw -and $code -eq 0) { $code = -1 }" in s, "a step that threw must not be recorded with exit_code 0")
+    check(not re.search(r"net use(?!r)", s) and "notepad" not in s, "net use and notepad do not work in the sandbox")
+    for step in ("E02", "E03", "E04"):
+        line = next((ln for ln in s.splitlines() if ln.strip().startswith(f"Step 'FBLAB-{step}'")), "")
+        check("Invoke-Logon $labUser" in line, f"{step} must log on with Invoke-Logon")
+    check("-Credential $cred" in s, "E05 must start a process with explicit credentials (4648)")
+    check("$wanted = [ordered]@{ 'Security|4625' = 8; 'Security|4624' = 2; 'Security|4648' = 1 }" in s
+          and 'Problem "logon records for $labUser are missing' in s,
+          "the DONE gate must count logon records that name the lab account")
+    check('$ln.Contains("`"$labUser`"")' in s, "logon records must be matched on the lab account")
+
+
 def test_process_exit_auditing_and_churn():
     s = "\n".join(code_lines(text(SB / "sandbox-capture.ps1")))
     end_guid = "{0CCE922C-69AE-11D9-BED3-505054503030}"  # Process Termination
@@ -205,7 +222,7 @@ def test_readme():
     r = text(SB / "README.md").lower()
     for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
                  "scrub", "owner", "who runs it", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
-                 "no network", "incomplete.txt", "done.txt", "error.txt", "has not been run yet", "no committed scrubber"):
+                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "no committed scrubber"):
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
         check(need in r, f"README must mention {need!r}")
@@ -228,7 +245,8 @@ def test_powershell_parses() -> bool:
 
 
 def main() -> int:
-    for t in (test_wsb_template, test_inside_script, test_process_exit_auditing_and_churn, test_host_script_and_files, test_readme):
+    for t in (test_wsb_template, test_inside_script, test_first_run_fixes, test_process_exit_auditing_and_churn,
+              test_host_script_and_files, test_readme):
         t()
     parsed = test_powershell_parses()
     for n in NOTES:

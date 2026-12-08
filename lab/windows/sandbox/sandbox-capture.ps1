@@ -31,6 +31,7 @@ $guidUserAcc = '{0CCE9235-69AE-11D9-BED3-505054503030}'   # User Account Managem
 $guidGroup   = '{0CCE9237-69AE-11D9-BED3-505054503030}'   # Security Group Management
 $polKey      = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
 $redacted    = 'REDACTED-LAB-PASSWORD'
+$labUser     = 'fblabuser'
 
 # Guard: this changes the audit policy and creates a local user. It must never run on a real machine.
 if ($env:USERNAME -ne 'WDAGUtilityAccount' -or -not (Test-Path -LiteralPath $in) -or -not (Test-Path -LiteralPath $outD)) {
@@ -56,11 +57,14 @@ function Problem([string]$msg) { [void]$problems.Add($msg); Log "PROBLEM: $msg" 
 function Step([string]$id, [string]$phase, [string]$what, [scriptblock]$act, [bool]$expectNonzero = $false) {
   $t0 = (Get-Date).ToUniversalTime()
   $global:LASTEXITCODE = 0
-  try { & $act 2>&1 | Out-Null } catch { Log "step $id threw: $($_.Exception.Message)" }
+  $threw = $null
+  try { & $act 2>&1 | Out-Null } catch { $threw = $_.Exception.Message }
   $code = $global:LASTEXITCODE
+  if ($threw -and $code -eq 0) { $code = -1 }   # a step that threw never ran as scripted, whatever the last tool returned
   $t1 = (Get-Date).ToUniversalTime()
-  [void]$manifest.Add([ordered]@{ id = $id; phase = $phase; what = $what; start_utc = $t0.ToString('o'); end_utc = $t1.ToString('o'); exit_code = $code; nonzero_exit_expected = $expectNonzero })
-  Log "step $id ($phase) $what exit=$code"
+  [void]$manifest.Add([ordered]@{ id = $id; phase = $phase; what = $what; start_utc = $t0.ToString('o'); end_utc = $t1.ToString('o'); exit_code = $code; nonzero_exit_expected = $expectNonzero; error = $threw })
+  Log "step $id ($phase) $what exit=$code" | Out-Null
+  if ($threw) { Problem "step $id threw: $threw" } elseif ($code -ne 0 -and -not $expectNonzero) { Problem "step $id failed (exit $code)" }
   Start-Sleep -Milliseconds 700   # keep the steps apart in event time
 }
 
@@ -72,6 +76,14 @@ function Native([string]$label, [scriptblock]$cmd) {   # run a native tool, keep
   $global:LASTEXITCODE = 0
   & $cmd 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { Problem "$label failed (exit $LASTEXITCODE)" }
+}
+
+# Network logon (type 3) of the throwaway account against this machine's own account database; no SMB and no network.
+# The Win32 error becomes the step's exit code (1326: wrong password).
+function Invoke-Logon([string]$user, [string]$password) {
+  $token = [IntPtr]::Zero
+  if ([FbLab.Native]::LogonUser($user, '.', $password, 3, 0, [ref]$token)) { [void][FbLab.Native]::CloseHandle($token); $global:LASTEXITCODE = 0 }
+  else { $global:LASTEXITCODE = [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
 }
 
 # Starts short-lived cmd.exe processes one after another so that Windows hands out process ids again inside the
@@ -160,7 +172,7 @@ try {
 
   # ---- Phase A: benign background ----
   Step 'FBLAB-A01' 'A-benign' 'whoami, hostname, ipconfig via cmd' { cmd.exe /c 'echo FBLAB-A01 & whoami & hostname & ipconfig /all' }
-  Step 'FBLAB-A02' 'A-benign' 'start and stop notepad' { $p = Start-Process notepad.exe -PassThru; Start-Sleep 2; Stop-Process -Id $p.Id -Force }
+  Step 'FBLAB-A02' 'A-benign' 'start a long-running process and kill it' { $p = Start-Process ping.exe -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru; Start-Sleep 2; Stop-Process -Id $p.Id -Force }
   Step 'FBLAB-A03' 'A-benign' 'powershell date' { powershell.exe -NoProfile -Command '# FBLAB-A03 ; Get-Date' }
 
   # ---- Phase B: three-level process tree (parent/child via script files so the markers sit in the command lines) ----
@@ -195,17 +207,22 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   Edge 'powershell.exe (capture script)' 'FBLAB-D02-copy.exe' 'process started from a work path rather than System32'
 
   # ---- Phase E: local account and Security logons (4720, 4625, 4624, 4648) ----
+  # No SMB here: in the first sandbox run every `net use` against localhost failed with networking disabled.
+  Add-Type -Namespace FbLab -Name Native -MemberDefinition @'
+[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool LogonUser(string user, string domain, string password, int logonType, int provider, out System.IntPtr token);
+[DllImport("kernel32.dll")]
+public static extern bool CloseHandle(System.IntPtr handle);
+'@
   $pw = 'Lb-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '!A1'   # 14 chars: net user asks an interactive question above 14
-  Step 'FBLAB-E01' 'E-logon' 'create local user fblabuser (4720)' { net user fblabuser $pw /add }
-  Step 'FBLAB-E02' 'E-logon' 'two failed network logons (4625 x2)' {
-    net use \\localhost\IPC$ /user:fblabuser wrong-password-1
-    net use \\localhost\IPC$ /user:fblabuser wrong-password-2
-  } $true
-  Step 'FBLAB-E03' 'E-logon' 'successful network logon (4624, 4648)' { net use \\localhost\IPC$ /user:fblabuser $pw; net use \\localhost\IPC$ /delete }
-  Step 'FBLAB-E04' 'E-logon' 'six rapid failed logons (4625 x6, brute-force shape)' {
-    1..6 | ForEach-Object { net use \\localhost\IPC$ /user:fblabuser "wrong-burst-$_" }
-  } $true
-  Step 'FBLAB-E05' 'E-logon' 'success after the burst (4624)' { net use \\localhost\IPC$ /user:fblabuser $pw; net use \\localhost\IPC$ /delete }
+  Step 'FBLAB-E01' 'E-logon' 'create local user fblabuser (4720)' { net user $labUser $pw /add }
+  Step 'FBLAB-E02' 'E-logon' 'two failed network logons (4625 x2)' { Invoke-Logon $labUser 'wrong-password-1'; Invoke-Logon $labUser 'wrong-password-2' } $true
+  Step 'FBLAB-E03' 'E-logon' 'successful network logon (4624)' { Invoke-Logon $labUser $pw }
+  Step 'FBLAB-E04' 'E-logon' 'six rapid failed logons (4625 x6, brute-force shape)' { 1..6 | ForEach-Object { Invoke-Logon $labUser "wrong-burst-$_" } } $true
+  Step 'FBLAB-E05' 'E-logon' 'success after the burst: a process started as that user (4648, 4624)' {
+    $cred = New-Object System.Management.Automation.PSCredential($labUser, (ConvertTo-SecureString $pw -AsPlainText -Force))
+    Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList '/d /c rem FBLAB-E05' -Credential $cred -WorkingDirectory "$env:windir\System32" -PassThru | Wait-Process -Timeout 20
+  }
 
   # ---- Phase F: attack simulation, local and reversible in this sandbox (ATT&CK ids are labels, not claims) ----
   Step 'FBLAB-F01' 'F-attack' 'T1087 account and privilege discovery' { cmd.exe /c "echo FBLAB-F01 & net user & net localgroup $adm & whoami /priv" }
@@ -241,6 +258,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   $counts = [ordered]@{}
   $lineCount = 0
   $redactions = 0
+  $logons = @{ 'Security|4625' = 0; 'Security|4624' = 0; 'Security|4648' = 0 }   # records that name the lab account
   foreach ($k in @('records_security_4688', 'records_sysmon_1', 'records_cmd_4689')) { $churn[$k] = 0 }
   if (Test-Path $recFile) {
     $text = [IO.File]::ReadAllText($recFile, $utf8)
@@ -249,7 +267,8 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
       if (-not $ln.Trim()) { continue }
       $lineCount++
       $cm = [regex]::Match($ln, '"Channel"\s*:\s*"([^"]+)"'); $im = [regex]::Match($ln, '"EventID"\s*:\s*(\d+)')
-      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k]; Add-ChurnRecord $churn $k $ln $churnMarker }
+      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k]; Add-ChurnRecord $churn $k $ln $churnMarker
+        if ($logons.ContainsKey($k) -and $ln.Contains("`"$labUser`"")) { $logons[$k]++ } }
     }
     # only the redacted copy leaves the sandbox: the throwaway password is replaced wherever it appears
     [IO.File]::WriteAllText("$outD\records.ndjson", $text.Replace($pw, $redacted), $utf8)
@@ -261,6 +280,9 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   $missing = @()
   foreach ($r in $required) { if (-not $counts.Contains(('{0}|{1}' -f $r[0], $r[1]))) { $missing += ('{0} {1}' -f $r[0], $r[1]) } }
   foreach ($m in $missing) { Problem "no record for $m" }
+  # The sandbox writes logon records of its own, so an EventID being present says nothing about phase E.
+  $wanted = [ordered]@{ 'Security|4625' = 8; 'Security|4624' = 2; 'Security|4648' = 1 }
+  foreach ($k in $wanted.Keys) { if ($logons[$k] -lt $wanted[$k]) { Problem "logon records for $labUser are missing: $k = $($logons[$k]), needs $($wanted[$k])" } }
   if ($churn['spawned'] -lt $ChurnMinimum) { Problem "PID churn started only $([int]$churn['spawned']) processes (needs $ChurnMinimum)" }
   if ($churn['failed'] -gt 0) { Problem "PID churn: $($churn['failed']) process(es) failed to start or to exit" }
   if ($churn['reused_pids'] -lt 1) { Problem 'PID churn reused no process id' }
@@ -281,13 +303,14 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
     record_lines = $lineCount
     event_counts = $counts
     pid_churn = $churn
+    lab_user_logon_records = $logons
     required_missing = $missing
     password_redactions_in_output = $redactions
     problems = $problems
     note = 'Captured inside Windows Sandbox: computer name and WDAGUtilityAccount are throwaway, but records still get scrubbed and owner-reviewed before any commit. The records.ndjson here is Fluent Bit out_file text, not JSON lines.'
   } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$outD\environment.json"
 
-  [ordered]@{ sequence = $manifest; expected_edges = $edges; password = "the throwaway fblabuser password was replaced by $redacted in records.ndjson; the wrong-password strings in net use command lines are not secrets" } |
+  [ordered]@{ sequence = $manifest; expected_edges = $edges; password = "the throwaway fblabuser password was replaced by $redacted in records.ndjson; the scripted wrong-password strings are not secrets" } |
     ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 "$outD\sequence-manifest.json"
 
   $okRun = ($problems.Count -eq 0)
