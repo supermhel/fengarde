@@ -89,7 +89,7 @@ def real_repo_passes():
     code, out = run(check_counts.main, ROOT)
     assert code == 0, out
     # the site generates its counts (roadmap P1), so no site exception is registered any more
-    assert "KNOWN" not in out and "site    rules      58 == 58" in out, out
+    assert "KNOWN" not in out and "site    rules      60 == 60" in out, out
 
 
 @case
@@ -103,9 +103,9 @@ def copied_tree_passes():
 @case
 def readme_rule_count_mismatch_fails():
     t = make_tree()
-    edit(t, "README.md", "**Detection rules (58)**", "**Detection rules (57)**")
+    edit(t, "README.md", "**Detection rules (60)**", "**Detection rules (59)**")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "Detection rules (N)' says 57" in out, out
+    assert code == 1 and "Detection rules (N)' says 59" in out, out
 
 
 @case
@@ -113,15 +113,15 @@ def extra_rule_file_fails():
     t = make_tree()
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/zz_planted.yml")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "the repo has 59" in out, out
+    assert code == 1 and "the repo has 61" in out, out
 
 
 @case
 def stray_readme_count_fails():
     t = make_tree()
-    edit(t, "README.md", "Built for the European", "Ships 60 rules. Built for the European")
+    edit(t, "README.md", "Built for the European", "Ships 62 rules. Built for the European")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "'60 rules' mentioned" in out, out
+    assert code == 1 and "'62 rules' mentioned" in out, out
 
 
 @case
@@ -151,9 +151,9 @@ def readme_pattern_removed_fails():
 @case
 def parser_registry_drift_fails():
     t = make_tree()
-    edit(t, "services/ws2-normalization/parsers/__init__.py", ", ZeekJsonParser())", ")")
+    edit(t, "services/ws2-normalization/parsers/__init__.py", ", ZeekJsonParser(),", ", ")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "says 21 for parsers" in out, out
+    assert code == 1 and "says 22 for parsers" in out, out
 
 
 PLANTED_EXCEPTION = {"file": "site", "metrics": {"rules": 46}}
@@ -169,7 +169,7 @@ def site_page_typed_wrong_number_fails():
     t = make_tree()
     edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [50, 58], expected 58" in out, out
+    assert code == 1 and "site: rules mentions [50, 60], expected 60" in out, out
 
 
 @case
@@ -177,7 +177,7 @@ def site_german_typed_wrong_number_fails():
     t = make_tree()
     edit(t, "docs/rules/index.html", "</main>", "<p>57 Regeln</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [57, 58]" in out, out
+    assert code == 1 and "site: rules mentions [57, 60]" in out, out
 
 
 @case
@@ -186,7 +186,7 @@ def site_strings_typed_number_fails():
     t = make_tree()
     edit(t, "docs/site/strings.json", "{rules} Regeln, alle aufgelistet.", "57 Regeln, alle aufgelistet.")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [57, 58]" in out, out
+    assert code == 1 and "site: rules mentions [57, 60]" in out, out
 
 
 @case
@@ -194,7 +194,7 @@ def site_parser_number_fails():
     t = make_tree()
     edit(t, "docs/evaluators/index.html", "</main>", "<p>19 parsers</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: parsers mentions [19, 21]" in out, out
+    assert code == 1 and "site: parsers mentions [19, 22]" in out, out
 
 
 @case
@@ -203,7 +203,7 @@ def stale_site_exception_fails():
     t = make_tree()
     edit_register(t, plant_exception)
     code, out = run(check_counts.main, t)
-    assert code == 1 and "rules now matches the repo (58); remove the stale count_exception" in out, out
+    assert code == 1 and "rules now matches the repo (60); remove the stale count_exception" in out, out
 
 
 @case
@@ -212,15 +212,15 @@ def site_exception_pins_the_registered_number():
     edit_register(t, plant_exception)
     edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "expected 58 or the registered exception 46" in out, out
+    assert code == 1 and "expected 60 or the registered exception 46" in out, out
 
 
 @case
 def readme_try_it_row_must_match_site():
     t = make_tree()
-    edit(t, "README.md", "all 58 rules the repo ships today", "all 57 rules the repo ships today")
+    edit(t, "README.md", "all 60 rules the repo ships today", "all 59 rules the repo ships today")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "Try-it page row says 57 for page:rules, what the site shows has 58" in out, out
+    assert code == 1 and "Try-it page row says 59 for page:rules, what the site shows has 60" in out, out
 
 
 @case

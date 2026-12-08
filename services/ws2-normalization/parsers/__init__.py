@@ -33,6 +33,7 @@ from .mail_gateway import MailGatewayParser
 from .m365_audit import M365AuditParser
 from .suricata_eve import SuricataEveParser, looks_like_eve
 from .zeek_json import ZeekJsonParser
+from .siemens_netsyslog import SiemensNetSyslogParser
 from .plugins import discover_plugin_parsers
 
 _REGISTRY: dict[str, Parser] = {
@@ -42,13 +43,24 @@ _REGISTRY: dict[str, Parser] = {
               DbAuditParser(), McpAgentParser(), OpcUaAuditParser(), N8nAuditParser(),
               DnsQueryParser(), K8sAuditParser(), CefParser(), CloudTrailParser(),
               SysmonParser(), ModbusAnomalyParser(), InventoryDiffParser(),
-              MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser())
+              MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser(),
+              SiemensNetSyslogParser())
 }
 
 # Real Cisco ASA tag shape (mirrors cisco_asa.py's own _ASA_TAG): a bare "%ASA"
 # substring can appear inside attacker-controlled content (e.g. a crafted SSH
 # username) and must not be enough to route away from the real source parser.
 _ASA_TAG_RE = re.compile(r"%ASA-\d-\d+:")
+
+# Siemens SCALANCE / RUGGEDCOM (siemens_netsyslog.py): only shapes no other source writes are sniffed --
+# the SCALANCE firewall record ("ACCEPT(1) in:.. out:.. len:.. ... s-ip:"), the RUGGEDCOM "login failed,"
+# key='value' record and its "username:<u> usid:<n> started|stopped" session line. The generic
+# "<iface>: User <u> logged in." sentences are NOT sniffed (too plain to claim from generic_syslog);
+# they need source_type=siemens_netsyslog.
+_SIEMENS_SNIFF_RE = re.compile(
+    r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
+    r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
+    r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
@@ -194,6 +206,8 @@ def _sniff_text(raw: str) -> Optional[Parser]:
         return _REGISTRY["cisco_asa"]
     if "query[" in raw and " from " in raw:
         return _REGISTRY["dns_query"]
+    if _SIEMENS_SNIFF_RE.search(raw[:4096]):
+        return _REGISTRY["siemens_netsyslog"]
     return None
 
 

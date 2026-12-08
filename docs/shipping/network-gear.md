@@ -84,6 +84,20 @@ Samples: [sshd failure](samples/opnsense-sshd.syslog.txt) -> `linux_ssh`; [filte
 `generic_syslog`. Both are illustrative: the filterlog CSV follows the field order Netgate documents for pfSense IPv4/TCP,
 with documentation-range IPs and invented values; the sshd line is modelled on the repo's sshd fixtures. Neither is a capture.
 
+## Siemens SCALANCE / RUGGEDCOM network components
+
+These devices send their security events as plain syslog (SCALANCE: facility local0; RUGGEDCOM RX1400: auth,
+authpriv, daemon). Point the device's syslog client at a relay above, or at ws1 directly, and declare the source as
+`siemens_netsyslog` (HTTP ingest `source_type`, or a relay that tags it): the parser
+`services/ws2-normalization/parsers/siemens_netsyslog.py` reads the event messages listed in Siemens Industry Online
+Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components", V1.0, 12/2021). Over the
+plain `generic_syslog` path only three shapes are recognised by content (the SCALANCE firewall record, the RUGGEDCOM
+`login failed,` record and its session line); the plain SCALANCE sentences such as `Console: User <u> logged in.`
+stay generic events unless the source is declared. Keep the device's syslog hostname in the relayed line: the rule
+`ot_netdevice_failed_logon_burst` counts failures per device by that name. **Not verified:** no device was available;
+the parser and both rules are tested on synthetic lines written from the document's templates, and no recipe here was
+run against real Siemens hardware. What is mapped and what is dropped is listed in the parser's module docstring.
+
 ## Not covered
 
 - Firewall rule/connection semantics: `filterlog` is stored as a generic event; no detection rule reads its fields.
