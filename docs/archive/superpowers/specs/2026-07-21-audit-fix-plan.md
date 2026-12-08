@@ -43,15 +43,15 @@ remains the canonical status index and should be updated as items land.
   `purplesharp_valid_users_kerberos_xml` and 4 other Kerberos/DC sets dead-lettered
   events with `.src_endpoint.ip: '::ffff:10.0.1.15' does not match pattern`. Same on
   EVTX (`kerberos_pwd_spray_4771.evtx`, DC securitylog).
-- **Root cause:** [`services/shared/ocsf.py:36`](../../../services/shared/ocsf.py) `valid_ip()` accepted
+- **Root cause:** [`services/shared/ocsf.py:36`](../../../../services/shared/ocsf.py) `valid_ip()` accepted
   `::ffff:a.b.c.d` (via `ipaddress.ip_address`), but the OCSF schema `ip`
   pattern's IPv6 branch `^([0-9a-fA-F:]+:[0-9a-fA-F:]*)$` forbids the embedded
   dots, so `validate()` rejected the whole event and WS-2 dead-lettered it.
 - **Fix applied:** `valid_ip()` now normalizes via `addr.ipv4_mapped` — when the
   parsed address is IPv4-mapped IPv6, returns the plain IPv4 string; otherwise
   returns the address unchanged (real IPv6 unaffected). See
-  [`services/shared/ocsf.py`](../../../services/shared/ocsf.py).
-- **Tests added:** [`services/shared/test_ocsf.py`](../../../services/shared/test_ocsf.py)
+  [`services/shared/ocsf.py`](../../../../services/shared/ocsf.py).
+- **Tests added:** [`services/shared/test_ocsf.py`](../../../../services/shared/test_ocsf.py)
   (5 unit tests: mapped-IPv6→IPv4 normalization, plain-IPv4 passthrough, real-IPv6
   passthrough, invalid-input rejection unchanged, normalized output re-verified
   against Contract A's actual pattern), wired into `run_all_tests.sh`. Full suite:
@@ -86,7 +86,7 @@ remains the canonical status index and should be updated as items land.
   the initial audit — see P0-1's correction note above). This was a coverage gap,
   not a code defect (fail-closed is correct behavior for the existing rule).
 - **Fix applied — companion rule, not a group-key change to the existing rule:**
-  [`contracts/rules/common_bruteforce_sourceless.yml`](../../../contracts/rules/common_bruteforce_sourceless.yml).
+  [`contracts/rules/common_bruteforce_sourceless.yml`](../../../../contracts/rules/common_bruteforce_sourceless.yml).
   Groups on `src_endpoint.hostname` (the field `active_directory.py` populates from
   `WorkstationName` if present, else `Computer` — the target host), distinct-counts
   `actor.user.name`, threshold 5 within 120s. Chose the "fall back to target host"
@@ -100,7 +100,7 @@ remains the canonical status index and should be updated as items land.
   Passes both CI gates: `tools/validate_rules.py` (schema/mitre) and
   `tools/check_rule_producers.py` (anti-dormancy).
 - **Tests added:**
-  [`services/ws4-detection/test_p0_2_sourceless_bruteforce.py`](../../../services/ws4-detection/test_p0_2_sourceless_bruteforce.py)
+  [`services/ws4-detection/test_p0_2_sourceless_bruteforce.py`](../../../../services/ws4-detection/test_p0_2_sourceless_bruteforce.py)
   — fires on the real `active_directory.py` parser's output shape; proves (a) 5
   distinct accounts against one host fires, 4 does not, (b) one account repeated
   6x does NOT fire (distinct-count gate, not raw-count — that's the existing
@@ -128,7 +128,7 @@ remains the canonical status index and should be updated as items land.
 - **Evidence (before fix):** EVTX corpus — 1,116 of 1,226 Security records
   unparsed; the bulk of both corpora is `Microsoft-Windows-Sysmon/Operational`
   (process/network/registry), entirely unhandled.
-- **Fix applied:** [`services/ws2-normalization/parsers/sysmon.py`](../../../services/ws2-normalization/parsers/sysmon.py)
+- **Fix applied:** [`services/ws2-normalization/parsers/sysmon.py`](../../../../services/ws2-normalization/parsers/sysmon.py)
   — EventID 1 (ProcessCreate) → 1002 Kernel/Process; EventID 3 (NetworkConnect)
   → 4001 Network Activity (always activity 7/Accept — Sysmon only logs
   established connections); EventID 11 (FileCreate) → **1001 File System
@@ -142,7 +142,7 @@ remains the canonical status index and should be updated as items land.
   Security's, verified) so a sysmon-shaped payload without an explicit
   `source_type` doesn't silently fall through to `windows_eventlog`'s
   catch-all and dead-letter.
-- **Tests:** [`test_sysmon.py`](../../../services/ws2-normalization/parsers/test_sysmon.py)
+- **Tests:** [`test_sysmon.py`](../../../../services/ws2-normalization/parsers/test_sysmon.py)
   (7 tests: all 3 mapped event types validate against Contract A, unmapped
   EventID 13/9999 return None cleanly, malformed input never raises,
   out-of-range port dropped not crashed, content-sniff routing verified).
@@ -177,7 +177,7 @@ remains the canonical status index and should be updated as items land.
 - **Root cause:** `socketserver.UDPServer` = serial one-at-a-time dispatch; each
   handler did a blocking `bus.produce` RTT + a per-datagram `log.info` flush.
 - **Fix applied (all 4 layers):**
-  [`services/ws1-collectors/collectors/syslog_udp_server.py`](../../../services/ws1-collectors/collectors/syslog_udp_server.py)
+  [`services/ws1-collectors/collectors/syslog_udp_server.py`](../../../../services/ws1-collectors/collectors/syslog_udp_server.py)
   rewritten from `socketserver.UDPServer` to a raw socket with (1) a dedicated recv
   thread doing nothing but `recvfrom` + a non-blocking `queue.put` (never touches the
   bus, so it drains the kernel buffer as fast as the kernel can fill it) handing off
@@ -192,7 +192,7 @@ remains the canonical status index and should be updated as items land.
   where the worker pool itself is saturated — a third, distinct drop reason
   from token-bucket shedding and bus-produce failure.
 - **Tests:** all 18 pre-existing
-  [`services/ws1-collectors/test_syslog_udp.py`](../../../services/ws1-collectors/test_syslog_udp.py)
+  [`services/ws1-collectors/test_syslog_udp.py`](../../../../services/ws1-collectors/test_syslog_udp.py)
   tests pass unchanged against the rewrite (same public behavior contract:
   shedding, spool fallback, accounting invariants). `ws1-collectors/test_contract.py`
   also green.
@@ -224,7 +224,7 @@ remains the canonical status index and should be updated as items land.
 - **Root cause:** no `XTRIM`/`XDEL` for acked entries anywhere except the DLQ tool.
   The "no MAXLEN" audit rationale only justifies not dropping *unconsumed* entries;
   it does not justify retaining *acked* ones forever.
-- **Fix applied:** [`services/shared/bus.py`](../../../services/shared/bus.py)
+- **Fix applied:** [`services/shared/bus.py`](../../../../services/shared/bus.py)
   `_RedisBus.trim_acked(topic)` — computes a SAFE boundary as the minimum, across
   every consumer group currently registered on the stream, of (a) that group's
   smallest still-PENDING entry id if it has any, else (b) the id just past its
@@ -232,14 +232,14 @@ remains the canonical status index and should be updated as items land.
   an off-by-one caught live during verification, see below), then
   `XTRIM MINID <boundary>`. A topic with zero consumer groups is left untouched.
   `_MemoryBus.trim_acked` is a documented no-op (no PEL/retained history to trim).
-  Wired into a new [`services/shared/runner.py`](../../../services/shared/runner.py)
+  Wired into a new [`services/shared/runner.py`](../../../../services/shared/runner.py)
   `start_stream_reaper()` (mirrors `start_depth_watchdog`'s shape), called from
-  [`services/ws3-indexer/main.py`](../../../services/ws3-indexer/main.py) covering
+  [`services/ws3-indexer/main.py`](../../../../services/ws3-indexer/main.py) covering
   the full `bus-topics.md` topic list (any one service can run it — `trim_acked`
   queries Redis's global `XINFO GROUPS`/`XPENDING`, not caller-local state — so one
   reaper suffices; `.deadletter` topics excluded).
 - **Tests added:**
-  [`services/shared/test_bus_trim_acked.py`](../../../services/shared/test_bus_trim_acked.py)
+  [`services/shared/test_bus_trim_acked.py`](../../../../services/shared/test_bus_trim_acked.py)
   (live-Redis-required, cleanly SKIPs otherwise, same convention as
   `test_runner.py`): proves a topic with zero groups is never touched, a fully-acked
   topic trims to 0, and — the core safety property — a group with genuinely pending
@@ -272,16 +272,16 @@ remains the canonical status index and should be updated as items land.
   follow-up, this one was not. Two tenants whose ingest-less events share a
   content fingerprint (the `sha:` fallback) — or simply reuse the same
   `ingest_id` — got the SAME alert_id;
-  [`storage/opensearch.py:97`](../../../services/ws3-indexer/storage/opensearch.py) `_search_alert`
+  [`storage/opensearch.py:97`](../../../../services/ws3-indexer/storage/opensearch.py) `_search_alert`
   queries `alerts-*` by `_id` and returns the first hit → one tenant's alert
   shadows the other's under `find_alert`-by-id. Tenant-scoped indices don't save
   it (collision is on the lookup id, not physical location).
-- **Fix applied:** [`services/ws4-detection/engine.py`](../../../services/ws4-detection/engine.py)
+- **Fix applied:** [`services/ws4-detection/engine.py`](../../../../services/ws4-detection/engine.py)
   now returns `f"{self.id}:{tenant}:{ingest}"`, unconditionally including tenant
   (defaulting to `"default"`) — matching the stateful branch's own format exactly,
   no special-casing.
 - **Tests:** new
-  [`services/ws4-detection/test_p1_1_alert_key_tenant.py`](../../../services/ws4-detection/test_p1_1_alert_key_tenant.py)
+  [`services/ws4-detection/test_p1_1_alert_key_tenant.py`](../../../../services/ws4-detection/test_p1_1_alert_key_tenant.py)
   proves the actual bug is closed (two tenants reusing the same `ingest_id`, or
   sharing identical content with no `ingest_id`, now get distinct alert_ids),
   plus same-tenant idempotency and the no-tenant-key default-tenant fallback are
@@ -292,9 +292,9 @@ remains the canonical status index and should be updated as items land.
 
 ### P1-2 — 20–59 "light classifier" band routes nowhere `[LOW, correctness/doc]` — ✅ DONE 2026-07-22
 
-- **Evidence:** [`contracts/scoring.yaml:8`](../../../contracts/scoring.yaml) defines
+- **Evidence:** [`contracts/scoring.yaml:8`](../../../../contracts/scoring.yaml) defines
   `classifier_min: 20` and `sigma-convention.md:94` claims "20–59 → light
-  classifier (WS-5 layer 2)", but [`services/ws4-detection/main.py:129`](../../../services/ws4-detection/main.py)
+  classifier (WS-5 layer 2)", but [`services/ws4-detection/main.py:129`](../../../../services/ws4-detection/main.py)
   enqueues `ai.requests` only when `action == "llm"` (≥60). Scores 20–59 are
   indexed and never classified — the band is dead.
 - **Fix:** decide and align: either wire the 20–59 band to the WS-5 classifier
@@ -343,7 +343,7 @@ blind:** an earlier version used native `lag` (undelivered count) *or*
 different things (undelivered vs. delivered-but-unacked) and must be
 **summed**; using `lag` alone silently reported 0 backlog for a group that had
 read everything but acked nothing. Caught by
-[`services/shared/test_bus_lag.py`](../../../services/shared/test_bus_lag.py)'s
+[`services/shared/test_bus_lag.py`](../../../../services/shared/test_bus_lag.py)'s
 live-Redis "genuinely behind" case failing (`got 0`, expected ~30), fixed, and
 re-verified live. That test suite also proves the core fix live: a topic with
 500 lifetime entries, all consumed and acked, reports lag ≤5 (not 500) —
@@ -352,12 +352,12 @@ test updated for the renamed log kwarg (`depth=`→`backlog=`). Wired into
 `run_all_tests.sh`, CI's `redis-integration` job, and `make test-live`.
 
 **P1-3/P1-5/P1-6 tests:** `ALL TESTS PASS`, plus targeted proofs — window.py's
-fix: [`test_window_perf.py`](../../../services/ws4-detection/test_window_perf.py)
+fix: [`test_window_perf.py`](../../../../services/ws4-detection/test_window_perf.py)
 (20k unique-member hits into one group complete near-linearly — measured
 1.15M hits/sec sustained; a reintroduced O(n²) scan would take far longer at
 this n; also proves eviction correctness and idle-key sweep of the new
 `_live_members` structure). spool.py's fix:
-[`test_spool_perf.py`](../../../services/ws1-collectors/test_spool_perf.py)
+[`test_spool_perf.py`](../../../../services/ws1-collectors/test_spool_perf.py)
 (20k-entry drain stays fast; **the core safety property** — a concurrent
 `append()` completes in <1s while a deliberately-blocked `produce()` is in
 flight, proving the lock is genuinely released, not just faster; a
@@ -367,7 +367,7 @@ worker (P1-3): verified via full-suite + `tools/integration_e2e.py` pass
 worker is safe — no new test needed beyond the existing behavior suite,
 which is unaffected by the change).
 
-**P1-4 detail:** [`services/ws3-indexer/storage/opensearch.py`](../../../services/ws3-indexer/storage/opensearch.py)
+**P1-4 detail:** [`services/ws3-indexer/storage/opensearch.py`](../../../../services/ws3-indexer/storage/opensearch.py)
 rewritten from per-call `urllib.request.urlopen` to a persistent
 `http.client.HTTPConnection` kept open on `self` (one reconnect-and-retry on
 a stale/closed keep-alive, transparent to every existing caller — connection
@@ -389,7 +389,7 @@ win; this is also why the normalized.events/scored.events double-index
 isn't fixed here — it's a daemon-path phenomenon, and the safe half of this
 fix doesn't touch the daemon's per-message indexing at all.
 
-**Tests:** [`test_bulk_index.py`](../../../services/ws3-indexer/test_bulk_index.py)
+**Tests:** [`test_bulk_index.py`](../../../../services/ws3-indexer/test_bulk_index.py)
 (zero-infra, fake-connection: empty-batch no-op, NDJSON request shape,
 **partial-failure parsing** — the core correctness property, since `/_bulk`
 returns 200 even when some items failed — and a 503-level failure still
@@ -410,7 +410,7 @@ elsewhere in that file.
 **P1-8 detail:** `services/shared/bus.py` `_RedisBus.__init__` now reads
 `BUS_XREADGROUP_COUNT` (default 100, was hardcoded 10) for `consume()`'s
 `XREADGROUP count=`. **Tests:**
-[`test_bus_read_count.py`](../../../services/shared/test_bus_read_count.py)
+[`test_bus_read_count.py`](../../../../services/shared/test_bus_read_count.py)
 (live-Redis-required, same convention as the session's other `_RedisBus`
 tests): default value, env override, and the actual win — draining 250
 messages took **4 XREADGROUP calls at count=100 vs the ≥25 the old count=10

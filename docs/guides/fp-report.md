@@ -39,7 +39,7 @@ python tools/alert_fp_report.py --jsonl alerts.ndjson --out eval/real/out/fp-rep
 
 **Never commit live output.** A report built from real traffic contains raw
 source IPs; write it under the git-ignored `eval/real/out/` (never `docs/` and
-never `| tee docs/fp-report.md`). The sample below is the only committed report
+never `| tee docs/guides/fp-report.md`). The sample below is the only committed report
 and is SYNTHETIC.
 
 `--since`/`--until` (inclusive, strict zero-padded `YYYY-MM-DD`, UTC day;

@@ -38,7 +38,7 @@ contradict it. This ADR defines that, and what must be built to earn the word.
 
 | # | Owner's statement | Verdict | Evidence |
 |---|---|---|---|
-| 1 | No parser reads Sysmon `ProcessGuid`/`ParentProcessGuid` or any `LogonId`/`TargetLogonId`/`SubjectLogonId` | **Confirmed** | `grep -ri` for the six names over the worktree hits only: the two adapters' fixture text (`adapters/fluentbit_winevtlog.py:50,55,57`, `adapters/winlogbeat.py:69,72,106`), and `docs/handoff/blind-oracles/2026-10-14-phishing-bec-blind.yaml:237,241`. No file under `parsers/` reads any of them. |
+| 1 | No parser reads Sysmon `ProcessGuid`/`ParentProcessGuid` or any `LogonId`/`TargetLogonId`/`SubjectLogonId` | **Confirmed** | `grep -ri` for the six names over the worktree hits only: the two adapters' fixture text (`adapters/fluentbit_winevtlog.py:50,55,57`, `adapters/winlogbeat.py:69,72,106`), and `eval/twin/blind_oracles/2026-10-14-phishing-bec-blind.yaml:237,241`. No file under `parsers/` reads any of them. |
 | 2 | "Sysmon reads `ParentImage`/`ParentProcessId` only" | **Wrong in one name.** Sysmon reads `ParentImage` (`sysmon.py:286`), `ProcessId` (`:200`), `SourceProcessId` (`:203`), `Image`, `User`. `ParentProcessId` is NOT read; it appears only in the docstring example (`sysmon.py:85`) and test fixtures. Windows 4688 reads `NewProcessId` (`windows_eventlog.py:319`) and `ParentProcessName` (`:341`), not the creator `ProcessId`, not `ParentProcessId`, not any LogonId. |
 | 3 | `flow_id` is read only by `n8n_audit` | **Wrong.** `grep -rnw flow_id` over `*.py/*.md/*.json/*.yml/*.yaml` on this tree: **0 hits**. `n8n_audit.py:115` reads `workflowId`/`workflow_id` (an n8n workflow id, not a network flow id; the earlier grep matched the substring). On PR #152's branch (`origin/wp/1.5-zeek-suricata`, `34048eb`) `suricata_eve.py` reads `flow_id` for `alert` (`:92`) and `flow` (`:104`) records only, and `zeek_json.py` reads `uid` for conn (`:97`), dns (`:116`), notice (`:130`). The `unmapped.*` home means none of this is a top-level field. |
 | 4 | The OCSF contract has no process-parent/session fields | **Confirmed.** `contracts/ocsf-event.schema.json:68-92` has `actor.user{name,uid,domain}` and `actor.process{name,pid}` only; no `uid` on process, no `parent_process`, no `session`. (The schema root has `additionalProperties: true`, line 17, so extra keys validate today, which is exactly why they would be silently unversioned.) |
@@ -54,12 +54,12 @@ it is open and unmerged, so its facts are cited as "on #153"):
   of fluent-bit 2.0.6 (2023-01-17, computer name `EC2AMAZ-...`, an AWS Windows
   Server) transcribed from a ClickHouse blog post; no capture file is stored.
   #153 keeps it as a labelled hand transcription
-  (`docs/shipping/samples/windows-sysmon.fluentbit.json`, "not byte-verified").
+  (`docs/guides/shipping/samples/windows-sysmon.fluentbit.json`, "not byte-verified").
 - **A REAL Windows 11 capture does exist on #153, but not of a causal source.**
-  `docs/shipping/samples/windows-application.fluentbit.json` is a record captured
+  `docs/guides/shipping/samples/windows-application.fluentbit.json` is a record captured
   on Windows 11 with Fluent Bit 4.2.8 on 2026-11-05 (Application channel,
   EventRecordID 61384, Windows Error Reporting 1001, computer name scrubbed to
-  `WIN11-LAB`). `docs/shipping/windows.md` on #153 records the run: Application
+  `WIN11-LAB`). `docs/guides/shipping/windows.md` on #153 records the run: Application
   and System channels only, normal user. What it settles: with
   `Event_Data_As_Map true` the record is **not flat**: system fields sit at the top
   level and the named event data is nested under `EventData` (1,544 of 2,640
@@ -554,7 +554,7 @@ path to the stronger label.
 
 **Why the section 1 rule fails.** Section 1 made `siem.sender.ip` the identity "when ws1 is reached directly". Nothing
 checks that topology at run time, and the only measured deployment breaks it. B8
-(`docs/live-verification-2026-12-02.md` section 5) measured this on Docker Desktop with published ports: every
+(`docs/reports/live-verification-2026-12-02.md` section 5) measured this on Docker Desktop with published ports: every
 outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENGARDE_WS1_DIRECT=1` would make keys
 `observed` while one shared address vouches for every host. A UDP source address can be forged: B8 saw a forged
 `10.66.6.6` accepted as the peer inside the Docker network. A peer address is a routing fact, not an identity.

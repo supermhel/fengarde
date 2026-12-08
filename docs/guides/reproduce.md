@@ -23,7 +23,7 @@ On Windows, use `python` where this page says `python3`, and `make PYTHON=python
 
 Releases from **v0.11.3** on are signed keylessly with Sigstore cosign and carry SLSA provenance. The
 authoritative commands, the identity they pin and the scope notes are in
-[SECURITY.md, "Verifying release artifacts"](SECURITY.md#verifying-release-artifacts). In short, with
+[SECURITY.md, "Verifying release artifacts"](../../SECURITY.md#verifying-release-artifacts). In short, with
 [cosign](https://github.com/sigstore/cosign) v2 or later and the three files downloaded from the
 [release page](https://github.com/supermhel/fengarde/releases):
 
@@ -94,9 +94,9 @@ python3 tools/test_fengarde_demo.py
 
 ## 3. Check the claim register
 
-Every public claim in the README has a row in [CLAIMS.md](CLAIMS.md) with a status (PASS, FAIL,
+Every public claim in the README has a row in [CLAIMS.md](../CLAIMS.md) with a status (PASS, FAIL,
 INSUFFICIENT, NOT TESTED, AHEAD-OF-EVIDENCE), evidence and an exit condition. The source is
-[`docs/claims.yml`](docs/claims.yml).
+[`docs/claims.yml`](../claims.yml).
 
 ```sh
 python3 tools/claims.py --check     # every README claim has a row, quotes still match, evidence files exist
@@ -109,7 +109,7 @@ python3 tools/check_counts.py       # README and page counts match contracts/rul
 
 ## 4. Rerun the evaluation scorecard
 
-[`eval/SCORECARD.md`](eval/SCORECARD.md) is generated from the gate's own JSON artifacts, never typed in.
+[`eval/SCORECARD.md`](../../eval/SCORECARD.md) is generated from the gate's own JSON artifacts, never typed in.
 To regenerate it from scratch and compare with the committed card:
 
 ```sh
@@ -126,7 +126,7 @@ It takes several minutes and writes under `eval/*/out/` and `eval/twin/report.la
 ## 5. Rerun the causal-link gate
 
 FENGARDE calls a link between two alerts "causal" only under ADR-012
-([`docs/adr/012-causal-evidence-keys.md`](docs/adr/012-causal-evidence-keys.md)): a source-assigned key
+([`docs/design/adr/012-causal-evidence-keys.md`](../design/adr/012-causal-evidence-keys.md)): a source-assigned key
 (Sysmon process tree, Suricata/Zeek flow), observed scope, forward order. The gate grades the real
 pipeline on the keyed storylines and must be able to say no:
 
@@ -137,7 +137,7 @@ python3 eval/twin/test_causal_gate_wiring.py
 It checks that the graded links are the pipeline's own output, that the controls (key shuffle, key forge,
 mirror, swap, shift by one hour) hold on the real storylines, and that each control goes red on a planted
 mutant. The current numbers and their limits are in claim rows `causal-key-linked` and `why-evidence`
-in [CLAIMS.md](CLAIMS.md).
+in [CLAIMS.md](../CLAIMS.md).
 
 - **Shows:** on the synthetic keyed storylines, the links the pipeline calls causal are the ones the
   scenario author keyed, and order manipulations are caught.
@@ -151,10 +151,10 @@ fengarde-verify pkg.json
 fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
 ```
 
-[`tools/verify_evidence.py`](tools/verify_evidence.py) recomputes every block hash, every link, the chain
+[`tools/verify_evidence.py`](../../tools/verify_evidence.py) recomputes every block hash, every link, the chain
 head and the package id, with no stack and no network, and names the block that fails. Try it: change one
 character inside the `content` of any block in `pkg.json` and run it again; it fails and names that block.
-The test that does exactly this is [`tools/test_verify_evidence.py`](tools/test_verify_evidence.py). A
+The test that does exactly this is [`tools/test_verify_evidence.py`](../../tools/test_verify_evidence.py). A
 package from a running stack comes from `GET /incidents/{id}/evidence`.
 
 - **Shows:** the chained blocks (incident, alerts, events, graph) are consistent with their hash chain, so
@@ -171,12 +171,12 @@ Read these before you quote a result.
 
 - **Synthetic data.** The one-minute path, the twin storylines, the scorecard and the causal-link gate
   all run on data written by the project. No number on this page comes from real production traffic;
-  [SSOT.md](SSOT.md) says which fixtures are real captures and which are derived.
+  [SSOT.md](../../SSOT.md) says which fixtures are real captures and which are derived.
 - **Laptop-scale capacity.** Every throughput number was measured on one contended laptop (Intel
   i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. Nothing is extrapolated to other hardware; see
-  [`docs/sizing.md`](docs/sizing.md) and [`benchmark/loadtest.md`](benchmark/loadtest.md).
+  [`docs/guides/sizing.md`](sizing.md) and [`benchmark/loadtest.md`](../../benchmark/loadtest.md).
 - **Evidence is rebuilt, not sealed.** The evidence package is built from the store on each request and
   verified in the same call. It is not signed, not persisted and not anchored outside the store, and its
   top-level metadata is hashed by nothing. A verifier PASS therefore means "the blocks are consistent
@@ -195,5 +195,5 @@ Read these before you quote a result.
 A result that contradicts a claim, or confirms one, is worth an issue:
 [open one here](https://github.com/supermhel/fengarde/issues/new/choose) and name the claim row and the
 exact commands you ran. Say whether only you have run it: the maintainer then labels the issue
-`author-verified`, and the label comes off when someone else posts a rerun. A security problem goes to [SECURITY.md](SECURITY.md),
+`author-verified`, and the label comes off when someone else posts a rerun. A security problem goes to [SECURITY.md](../../SECURITY.md),
 never a public issue.

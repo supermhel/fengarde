@@ -33,7 +33,7 @@ with zero hits (`SSOT.md` §2, "Bus-only coupling" row).
   practice by the `_MemoryBus`/`_RedisBus` swap (ADR 001) requiring zero
   workstream code changes beyond the bus factory.
 - **Positive:** the contribution funnel this enables is real, not aspirational
-  — "add a parser without touching Docker" (`docs/adding-a-parser.md`) works
+  — "add a parser without touching Docker" (`docs/guides/adding-a-parser.md`) works
   because WS-2 has no compile-time or runtime dependency on WS-3/WS-4/etc.
   New parsers and rules are add-only changes to `services/ws2-normalization/parsers/`
   and `contracts/rules/`, never a cross-service edit.

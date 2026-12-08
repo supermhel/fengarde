@@ -209,7 +209,7 @@ def _test_ism_incidents_policy_attach(store: OpenSearchStore):
     check (which only exercises events-common-*) so a regression here can't
     hide behind that one passing. Live-verified manually against a real
     incident document produced end-to-end through the WS-8 pipeline before
-    this test was written (see docs/superpowers/specs/2026-08-18-ws8-
+    this test was written (see docs/archive/superpowers/specs/2026-08-18-ws8-
     correlation-build-plan.md); this codifies that as a repeatable check."""
     idx = f"incidents-livetest-{uuid.uuid4().hex[:8]}"
     store._request("PUT", f"/{idx}", {})

@@ -179,7 +179,7 @@ and adopt them as above.
 
 ## Design note: every SECURITY.md surface, and what the hardened profile does to it
 
-Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
+Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|

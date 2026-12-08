@@ -2,7 +2,7 @@
 
 Operator guidance for picking a deployment size and for how long events stay.
 Every capacity number here is a **measured** number from
-[`benchmark/loadtest.md`](../benchmark/loadtest.md) — running a live Docker
+[`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
 stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
 OpenSearch 512 MB heap). **Nothing here is extrapolated to other hardware or
 to SIEM scale.** If a number for your situation is not in this file, it has
@@ -84,7 +84,7 @@ above and nothing more:
 ## Retention (ISM policies)
 
 Retention is enforced by OpenSearch Index State Management policies in
-[`contracts/opensearch-mappings/`](../contracts/opensearch-mappings/), applied
+[`contracts/opensearch-mappings/`](../../contracts/opensearch-mappings/), applied
 by `infra/provision.sh` via `ism_template` index patterns (auto-attach to
 new daily indices). All policies are **age-based** — WS-3 writes daily
 date-suffixed indices directly (no write alias), so ES-style rollover does
@@ -135,7 +135,7 @@ lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 flat indices, and that entity lookups work across buckets. The 365-day delete
 itself is not exercised; a short-age test policy attached the same way
 (`ism_template`) deleted its index by age on a live cluster on 2026-12-08
-(`docs/live-checks-2026-12-08.md` section 2c). On your cluster, check
+(`docs/reports/live-checks-2026-12-08.md` section 2c). On your cluster, check
 `GET _plugins/_ism/explain/entities-*` after provisioning.
 
 ### Migrating the older flat indices
@@ -145,7 +145,7 @@ Installations that ran before S7b have flat `entities`, `entities-<tenant>`,
 automatically: records already there are still read and updated there, only ids
 seen for the first time go into day buckets, and **no policy matches the flat
 indices**, so they stay until you act. Options (option 2 was rehearsed for
-`entities` on a live hardened cluster on 2026-12-08, `docs/live-checks-2026-12-08.md`
+`entities` on a live hardened cluster on 2026-12-08, `docs/reports/live-checks-2026-12-08.md`
 section 2c; take a snapshot first):
 
 1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,

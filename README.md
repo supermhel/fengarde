@@ -52,7 +52,7 @@ laptop scale, not yet on server hardware, and the detection content is the
 58 rules this repo ships, not a vendor library of hundreds. Next for
 throughput: a re-measure on an idle host with the current rules, then a run on
 server hardware (see the "Next" line under [Performance](#performance) and row
-`perf-live` in [CLAIMS.md](CLAIMS.md)). Next for rules: more of them, each with a
+`perf-live` in [CLAIMS.md](docs/CLAIMS.md)). Next for rules: more of them, each with a
 sample log that makes it fire; CI already checks that every MITRE-tagged rule
 fires on its own sample (`eval/attack/fire_check.py`).
 
@@ -93,7 +93,7 @@ fires on its own sample (`eval/attack/fire_check.py`).
   summarizes it.
 
 > **OpenSearch, not Elastic:** no license asterisk on the storage engine
-> ([ADR 003](docs/adr/003-opensearch-not-elasticsearch.md)). Worth knowing, but
+> ([ADR 003](docs/design/adr/003-opensearch-not-elasticsearch.md)). Worth knowing, but
 > not a differentiator against Wazuh (its indexer is an OpenSearch fork too).
 
 ---
@@ -103,12 +103,12 @@ fires on its own sample (`eval/attack/fire_check.py`).
 | Way | Needs | What you get |
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
-| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 58 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/console-demo.md`](docs/console-demo.md) says exactly what is real). |
+| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 58 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
 | **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
-Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](TESTING.md) lists the paths and the
+Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](docs/guides/testing.md) lists the paths and the
 [run report](https://github.com/supermhel/fengarde/issues/new?template=run_report.yml) template asks for OS, Python,
 Docker or not, and what happened.
 
@@ -247,11 +247,11 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 | 8000 | `ws6-inventory` | Inventory API (IP/MAC history) |
 | 8080 | `ws7-dashboard` | FENGARDE alert console |
 | 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
-| 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/syslog-tcp.md](docs/syslog-tcp.md) |
+| 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/guides/syslog-tcp.md](docs/guides/syslog-tcp.md) |
 | 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
 | 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
 | 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
-| 8081 | `goatcounter` | Self-hosted visit counter for a self-served copy of the project page — opt-in, same profile; cookie-free, nothing leaves your network (set up once via `docker exec`, see `docs/deployment.md`) |
+| 8081 | `goatcounter` | Self-hosted visit counter for a self-served copy of the project page — opt-in, same profile; cookie-free, nothing leaves your network (set up once via `docker exec`, see `docs/guides/deployment.md`) |
 
 `make preflight` checks the published ports are free before you start.
 
@@ -295,12 +295,12 @@ scorecard — with units, methodology and the honest limits):
 **[`benchmark/`](benchmark/)**.
 
 Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table below has a row in
-**[CLAIMS.md](CLAIMS.md)** with its status, evidence and exit condition (generated from
+**[CLAIMS.md](docs/CLAIMS.md)** with its status, evidence and exit condition (generated from
 [`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
 without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
 not enforced row by row. To rerun the checks yourself (release signatures, the one-minute path, the
 register, the scorecard, the causal-link gate, the evidence verifier) and read the limits, see
-**[REPRODUCE.md](REPRODUCE.md)**.
+**[REPRODUCE.md](docs/guides/reproduce.md)**.
 
 Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
 and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
@@ -347,13 +347,13 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Multi-tenancy | ✅ Works | `tenant_id` end to end; per-tenant indices, rule enablement and fair consume ordering |
 | **Admin APIs** (console rebuild) | ✅ Works, opt-in (RBAC) | `/users`, `/webhooks` (redacted), `PUT /rules/{id}/enabled` (WS-4 picks it up on its next rule reload, every 5 s in the compose stack, no restart), `POST /inventory/assets`; admin only, CSRF, audited |
 | Versioned REST API | ✅ Works | OpenAPI 3.1 (`contracts/triage-api.yaml`), bare or `/api/v1/...`; spec-versus-code drift is CI-tested |
-| Outbound webhooks | ✅ Works, opt-in | HMAC-SHA256 signed; see [`docs/webhooks.md`](docs/webhooks.md) |
-| Parser and rule plugins | ✅ Works | Entry-point packages, no fork needed; see [`docs/plugin-development.md`](docs/plugin-development.md) |
-| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) | Proven live 2026-12-02 ([`docs/live-verification-2026-12-02.md`](docs/live-verification-2026-12-02.md) §4, `prom.mjs` 3/3 twice): the Operations panel lists the seven scrape targets, all up, with last-scrape age and per-target bus events/s. No CPU or memory: the services export no `process_*` metrics, so those columns stay hidden |
-| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR | No open surface in the configuration check (`tools/check_open_surfaces.py`). CI job `hardened-boot`, a required check, boots it on fresh volumes and checks it from outside (`tools/hardened_live_check.py`): OpenSearch security, console login over a Caddy TLS edge, HTTP ingest token. The profile also runs OpenSearch on FENGARDE's own TLS CA, makes admins enrol TOTP (wrong codes count toward the login lockout), signs Dashboards cookies with their own key, refuses volumes that hold demo data, and has `make rotate-hardened` for secret rotation (tested against a fake stack, live runs by hand). Secrets come from `tools/hardened_env.py`: an owner-only file on Linux and Windows, no value starting with `-`. Not in CI: Dashboards login, the Grafana guard, Docker Desktop on Windows (recorded hand runs in [docs/hardened-profile.md](docs/hardened-profile.md)) |
+| Outbound webhooks | ✅ Works, opt-in | HMAC-SHA256 signed; see [`docs/guides/webhooks.md`](docs/guides/webhooks.md) |
+| Parser and rule plugins | ✅ Works | Entry-point packages, no fork needed; see [`docs/guides/plugin-development.md`](docs/guides/plugin-development.md) |
+| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) | Proven live 2026-12-02 ([`docs/reports/live-verification-2026-12-02.md`](docs/reports/live-verification-2026-12-02.md) §4, `prom.mjs` 3/3 twice): the Operations panel lists the seven scrape targets, all up, with last-scrape age and per-target bus events/s. No CPU or memory: the services export no `process_*` metrics, so those columns stay hidden |
+| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR | No open surface in the configuration check (`tools/check_open_surfaces.py`). CI job `hardened-boot`, a required check, boots it on fresh volumes and checks it from outside (`tools/hardened_live_check.py`): OpenSearch security, console login over a Caddy TLS edge, HTTP ingest token. The profile also runs OpenSearch on FENGARDE's own TLS CA, makes admins enrol TOTP (wrong codes count toward the login lockout), signs Dashboards cookies with their own key, refuses volumes that hold demo data, and has `make rotate-hardened` for secret rotation (tested against a fake stack, live runs by hand). Secrets come from `tools/hardened_env.py`: an owner-only file on Linux and Windows, no value starting with `-`. Not in CI: Dashboards login, the Grafana guard, Docker Desktop on Windows (recorded hand runs in [docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)) |
 | **Per-sender ingest tokens in the hardened profile** | ✅ Works, opt-in; checked in CI on every PR | `tools/hardened_env.py --add-sender <id>` issues a token and `--revoke-sender <id>` removes it. Only a one-shot renderer container holds the tokens: it writes ws1's tokens file (owner-only, mounted read-only) and refuses a bad list, which also stops `make up-hardened`. CI job `hardened-boot` issues two senders and checks the running stack: the tokens file and its mode, no token in ws1's environment, a sender's token accepted with its sender id indexed, shared-token events without one. Not in CI yet: revoking a sender on a running stack, and rotation by `make rotate-hardened` |
 | Index retention (ISM) | ✅ Works (a decision for every index) | Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs, or listed as an exemption with its reason; a stale exemption fails the test (`tools/test_ism_coverage.py`, gate). Since S7b no index is exempt (next row) |
-| Date-bucketed entities and incident graphs (S7b) | ✅ Works; the delete itself not yet exercised | `entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies, so they no longer grow without bound. One id stays one document: a record is updated where it lives, and moved to today's bucket when its own bucket nears retention. Tested without infrastructure (`services/ws3-indexer/test_canonical_bucketing.py`) and in the live OpenSearch CI job (policies attach to the buckets, lookup across buckets). Not exercised yet: the ISM delete itself, and moving pre-S7b flat indices, which keep no policy (steps in [docs/sizing.md](docs/sizing.md)). Next: a CI run that ages a bucket past retention |
+| Date-bucketed entities and incident graphs (S7b) | ✅ Works; the delete itself not yet exercised | `entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies, so they no longer grow without bound. One id stays one document: a record is updated where it lives, and moved to today's bucket when its own bucket nears retention. Tested without infrastructure (`services/ws3-indexer/test_canonical_bucketing.py`) and in the live OpenSearch CI job (policies attach to the buckets, lookup across buckets). Not exercised yet: the ISM delete itself, and moving pre-S7b flat indices, which keep no policy (steps in [docs/guides/sizing.md](docs/guides/sizing.md)). Next: a CI run that ages a bucket past retention |
 
 **Validation**
 
@@ -369,7 +369,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | Capability | Status | Notes |
 |---|---|---|
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](CONTRIBUTING.md) |
-| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/syslog-tcp.md](docs/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
+| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/guides/syslog-tcp.md](docs/guides/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | Needed vocabulary sits behind a Siemens support login |
 
 > **No AI required.** The pipeline produces real alerts with zero infra and no LLM;
@@ -479,7 +479,7 @@ minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
 
 **Next:** re-measure the live stack on an idle host with the current rule set,
 with this table and the prose above in agreement (the exit of register row
-`perf-live` in [CLAIMS.md](CLAIMS.md)), then record a run on server hardware.
+`perf-live` in [CLAIMS.md](docs/CLAIMS.md)), then record a run on server hardware.
 
 ---
 
@@ -512,17 +512,17 @@ cd services/ws2-normalization && python test_contract.py
 ```
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the contribution workflow and
-**[docs/adding-a-parser.md](docs/adding-a-parser.md)** for a step-by-step walkthrough
+**[docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md)** for a step-by-step walkthrough
 (copy `linux_ssh.py`, make three small edits, verify). The parsers marked
 🚧 Planned above are the obvious first PRs — or propose a new detection rule via the
 [rule request template](.github/ISSUE_TEMPLATE/rule_request.md).
 
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Monitoring AI agents/MCP servers? See **[docs/agent-monitoring.md](docs/agent-monitoring.md)**.
+Monitoring AI agents/MCP servers? See **[docs/guides/agent-monitoring.md](docs/guides/agent-monitoring.md)**.
 
 Running FENGARDE for multiple customers as an MSSP? See
-**[docs/mssp-quickstart.md](docs/mssp-quickstart.md)** — and the
+**[docs/guides/mssp-quickstart.md](docs/guides/mssp-quickstart.md)** — and the
 **[partner registration](https://github.com/supermhel/fengarde/issues/new?template=mssp_partner_registration.md)**
 if you'd like to be listed.
 
@@ -535,7 +535,7 @@ and are **not** hardened for internet exposure. `make up` and the zero-infra
 paths are the **demo profile**: authentication off (`FENGARDE_API_KEY`, RBAC,
 Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything
 that is not a demo, use the **hardened profile** (`make up-hardened`,
-**[docs/hardened-profile.md](docs/hardened-profile.md)**): TLS at a Caddy edge,
+**[docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)**): TLS at a Caddy edge,
 console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
 The hardened profile has no open surface in the configuration check
 (`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice (results in

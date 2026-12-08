@@ -1,7 +1,7 @@
 """WS-8 timeline view: an incident's member alerts in time order, by tactic.
 
 WHY THIS EXISTS (owner decision 2026-10-14, option B of
-docs/proposals/2026-10-02-ws8-edge-time.md)
+docs/design/proposals/2026-10-02-ws8-edge-time.md)
     An incident.graph edge is evidenced by ONE alert, so it carries one instant
     and its direction comes from entity types, not from time: the graph cannot
     say "A happened before B". Analysts still need the attack's story in order.

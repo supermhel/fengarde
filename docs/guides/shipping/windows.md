@@ -74,7 +74,7 @@ The `http` output half (`Format json_lines`, `Header`, `Json_Date_Key false`, be
 ```ini fluent-bit-windows.conf
 # Fluent Bit (Windows) -> FENGARDE HTTP ingest. The [INPUT] section (Security, System, Sysmon) RAN as written on 2026-11-13 (Windows 11, administrator, Sysmon installed, Fluent Bit 4.2.8 and 5.1.5): real Security 4624/4625/4688/4720 and Sysmon 1/3/5/11 records were read.
 # NOT run as written: the [OUTPUT] http section (the lab wrote to a local file instead) and the 4798 [FILTER] below (verified only on a Linux fluent-bit 5.1.5 container with synthetic records; the Windows build's Lua filter was not exercised). System is chatty: expect most of its records to dead-letter as unmapped EventIDs.
-# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/deployment.md or keep it on a trusted segment.
+# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
 [SERVICE]
     Flush        5
 

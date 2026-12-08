@@ -6,7 +6,7 @@
 
 CI boots the profile on fresh volumes and runs this (job `hardened-boot` in .github/workflows/ci.yml),
 so the claim "the hardened profile boots" is checked on every pull request, not only by hand. It
-checks what the recorded hand runs checked (docs/hardened-profile.md, "Live runs"):
+checks what the recorded hand runs checked (docs/guides/hardened-profile.md, "Live runs"):
 
 - every service is running (healthy where it has a healthcheck) or a one-shot job exited 0, and the
   demo feeder is not part of the stack;
@@ -28,7 +28,7 @@ checks what the recorded hand runs checked (docs/hardened-profile.md, "Live runs
   value (docker inspect); the first sender's token gets 200 and its event is indexed with
   siem.sender.auth.id = that sender; shared-token events carry no sender id. With no sender listed
   this part says so and checks nothing. Revoking a sender needs a restart and is not checked here
-  (tools/test_sender_tokens_hardened.py; docs/hardened-profile.md, "Live runs").
+  (tools/test_sender_tokens_hardened.py; docs/guides/hardened-profile.md, "Live runs").
 
 No secret is printed or put on a command line: credentials reach curl through a config on stdin or
 a mode-600 temporary file. Exit 0 when every check passes, 1 otherwise, 2 when the stack is not up.

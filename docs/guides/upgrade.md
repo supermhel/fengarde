@@ -13,7 +13,7 @@ whatever the hosting style.
 > were **run live once, on 2026-11-19**, on **Windows Docker Desktop against a
 > single (non-HA) stack**: extract -> `backup.py` -> `restore.py` -> delete the
 > SQLite files from the volumes -> re-inject -> `up -d` -> log in as restored
-> users and read restored data (evidence: `docs/live-verification-2026-11-19.md`
+> users and read restored data (evidence: `docs/reports/live-verification-2026-11-19.md`
 > section 4, on branch `live-2026-11-19`; it lands with that integration). That
 > run found the Windows Git Bash defect and the persistence defects documented
 > below. **Still untested: a Linux host (the primary commands below were not the

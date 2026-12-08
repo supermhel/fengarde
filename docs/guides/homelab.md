@@ -172,11 +172,11 @@ change it, edit `min_index_age` in the matching JSON file and run
 editing and re-provisioning; per the OpenSearch ISM docs a changed policy does not move indices that are already managed
 (that needs a `change_policy` call), so expect it to apply to newly created daily indices. Redis is not trimmed by age; it
 only drops entries every consumer has acknowledged. OpenSearch protects its own disk with the standard allocation watermarks;
-this repo adds no disk guard for it (`docs/ops-lifecycle.md`).
+this repo adds no disk guard for it (`docs/guides/ops-lifecycle.md`).
 
 ## Sending your sources
 
-Recipes (config, parser, what each does and does not cover) live in `docs/shipping/` and land with
+Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/` and land with
 [PR #151](https://github.com/supermhel/fengarde/pull/151) (branch `wp/1.4-shipper-recipes`). **Until that PR merges the links
 below are dead on `main`.** Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
 [input-adapters.md](input-adapters.md).
@@ -248,7 +248,7 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml d
 - **Mock data on ws1 start.** By default `ws1-collectors` seeds 9 bundled mock raw events and 2 mock assets on every start
   (log line `seeded`); in a test run one became a fake `cisco_asa` deny (`203.0.113.5` -> `10.0.0.10:22`, country `RU`) and each
   restart added another copy. This override sets `WS1_SEED_MOCK=0` (log line `mock seed disabled`), so a homelab install gets
-  none. `WS1_SEED_MOCK` is documented in [services/ws1-collectors/INTERFACE.md](../services/ws1-collectors/INTERFACE.md); only
+  none. `WS1_SEED_MOCK` is documented in [services/ws1-collectors/INTERFACE.md](../../services/ws1-collectors/INTERFACE.md); only
   `0`/`false`/`no`/`off` disable the seed, and any other unrecognised value (`n`, `f`, `disable`) keeps it on and logs a warning.
   If you ran an earlier version of this override, filter the old ones out with `src_endpoint.ip: 203.0.113.5`.
   The demo feeder (`devkit-feeder`, fake SSH brute-force burst) is disabled by this override; `--profile demo` brings it back.

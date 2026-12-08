@@ -130,7 +130,7 @@ rule_sets:
       from: 4620.011
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
         to the password-spray set'
       to: 907.902
     - date: '2026-10-14'
@@ -138,7 +138,7 @@ rule_sets:
       from: 0.001389
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
         to the password-spray set'
       to: 0.005278
     - date: '2026-10-14'
@@ -146,7 +146,7 @@ rule_sets:
       from: 3
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
         to the password-spray set'
       to: 2
     params:

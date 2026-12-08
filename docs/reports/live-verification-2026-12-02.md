@@ -64,7 +64,7 @@ a pipe (`subprocess.Popen(..., stdout=PIPE)`) and read that pipe only after Comp
 lines filled the pipe buffer, Compose blocked on the write and stopped starting containers. The script hit its
 600 s limit and exited at 13:57:30Z (its log file's timestamp), which closed the pipe, and Compose started
 `ws3-indexer` and `provision` 0.6 s later. Runs 2 and 3 used a fixed script that reads Compose's output
-continuously, and neither stalled; neither did the fresh-clone run (`docs/fresh-clone-2026-12-02.md`, ws3 started
+continuously, and neither stalled; neither did the fresh-clone run (`docs/reports/fresh-clone-2026-12-02.md`, ws3 started
 the second OpenSearch turned healthy). Evidence: the script's code and these timestamps. Not reproduced on purpose.
 A user typing `make demo` in a terminal cannot hit this, because the terminal reads Compose's output.
 
@@ -190,7 +190,7 @@ Findings, per listener:
 
 ## 6. Lab demo re-recorded
 
-Procedure from `docs/console-demo.md` on the `fengarde-l1b` stack: `close_alarms.mjs` (closed 41), then
+Procedure from `docs/guides/console-demo.md` on the `fengarde-l1b` stack: `close_alarms.mjs` (closed 41), then
 `python tools/console_tour_traffic.py 127.0.0.1 5514 203.0.113.50` at 14:14:22Z (12 sshd, 48 DNS, 4 ASA, 2 CEF), then
 `record_fixtures.mjs 203.0.113.50` at 14:15:37Z: 2 alarms and 60 events from the attacker, 43 alerts, 100 events,
 1 incident, 3 assets, 14 reports. `npm ci` + `npm run build:demo`. The recorded incident report reads "Timeline of the

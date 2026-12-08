@@ -20,7 +20,7 @@ documentation-range addresses (RFC 5737). It is lab data, not a real attack, and
 (the **Demo** chip in the top bar).
 
 **Re-recorded 2026-12-02** on a fresh live stack at `main` `44254c39` (roadmap L1,
-`docs/live-verification-2026-12-02.md` section 6), so its incident reports come from the current template
+`docs/reports/live-verification-2026-12-02.md` section 6), so its incident reports come from the current template
 (`services/ws3-indexer/nis2_template.py`): the timeline is headed "Timeline of the incident" / "Zeitlicher Ablauf" and
 names each line's ADR-012 kind; "Causal timeline" / "Kausaler Ablauf" no longer appears. The earlier alarms in the
 recording are that stack's own history: the `make demo` feeder burst and the 40 scenarios of `make chaos`

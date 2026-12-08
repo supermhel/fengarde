@@ -3,10 +3,10 @@
 #
 # LOCAL-CA DEFAULT: `tls internal` makes Caddy issue self-signed certs from
 # its own internal CA, so the profile works with NO public DNS and NO ACME —
-# exactly the documented "tls internal" alternative in docs/deployment.md.
+# exactly the documented "tls internal" alternative in docs/guides/deployment.md.
 # Do NOT install this CA root certificate machine-wide on shared hosts
 # (`caddy trust`): export only root.crt and pin it per client
-# (curl --cacert); see docs/tls-profile.md.
+# (curl --cacert); see docs/guides/tls-profile.md.
 #
 # The site names are internal-only. From a host that cannot resolve them,
 # curl --resolve maps them (root.crt exported as ./fengarde-root.crt):
@@ -15,7 +15,7 @@
 #
 # For a PUBLIC hostname + Let's Encrypt (automated certs), drop the
 # `tls internal` line and use your real domain as the site name (the ACME
-# HTTP challenge then needs port 80 reachable) — per docs/deployment.md.
+# HTTP challenge then needs port 80 reachable) — per docs/guides/deployment.md.
 
 siem.internal {
 	# Local-CA self-signed by Caddy itself; no cert files to provision.
@@ -30,6 +30,6 @@ ingest.internal {
 	tls internal
 
 	# ws1's HTTP/JSON ingest (inner port 8554). The bearer-token check is
-	# ws1's own; TLS is the transport layer's job (docs/deployment.md).
+	# ws1's own; TLS is the transport layer's job (docs/guides/deployment.md).
 	reverse_proxy ws1-collectors:8554
 }

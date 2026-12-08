@@ -16,7 +16,7 @@ read in the 2026-11-06 worktree (`origin/main` `182a4ab`). Anything I did not
 run or open is marked **[UNVERIFIED]**. Items tagged **[MEASURED 2026-11-06]**
 were produced by running the real twin pipeline in-process (memory bus, seed 7,
 all 11 registered storylines). The scripts are in the repo under
-`docs/adr/011-measurements/` (manual aids, not tests, not run by CI; see the
+`docs/design/adr/011-measurements/` (manual aids, not tests, not run by CI; see the
 README there) and were re-run from the repo on 2026-11-07 at `39dd67c`: every
 number reproduced (section "Reproduction"). The method and full tables are in
 "Measurements (2026-11-06)" before the sign-off checklist. No service,
@@ -48,13 +48,13 @@ closing sentence).
    `eval/twin/oracle.yaml:89-97`). The twin authors its events in oracle order,
    so the clock cannot realise a forbidden direction; the findings doc says so
    in its "Limits of the new metric" section
-   (`docs/false-correlation-findings.md` section 4). It certifies harness and
+   (`docs/reports/false-correlation-findings.md` section 4). It certifies harness and
    clock agreement, not correlator quality.
 3. **The legacy join metrics do not read a clock.** Time-mirrored copies of
    three storylines score identically on `chain_fidelity` (0.6 / 0.5 / 0.5),
    `false_correlation_rate` (1.0), `directional_discrimination` (0.0) and
    `incident_count`; only `alert_order_ok` and `order_concordance` move
-   (`docs/proposals/2026-10-02-ws8-edge-time.md`, "The problem, measured";
+   (`docs/design/proposals/2026-10-02-ws8-edge-time.md`, "The problem, measured";
    re-statement in `eval/twin/causal_order.py:1-14`). **[VERIFIED
    2026-11-06]** `python eval/adversarial/order_controls.py` runs and prints
    "order controls can say yes and no": under `mirror` the order-aware columns
@@ -489,7 +489,7 @@ are weak exactly where a naive version would be weak:
   move any graph metric (proposal, table "What each option would let the
   harness claim").
 - **I. Change the README wording now and stop.** Cheapest and honest
-  (`docs/false-correlation-findings.md` section 4 suggests "typed entity
+  (`docs/reports/false-correlation-findings.md` section 4 suggests "typed entity
   graph"). Not chosen by the owner decision of 2026-11-05, but it remains the
   fallback if the criterion cannot be met at the minimum n.
 - **J. Clamped time on edges** (carry WS-4's window time). Rejected here: the
@@ -506,7 +506,7 @@ are weak exactly where a naive version would be weak:
 
 ## Measurements (2026-11-06)
 
-**Method.** Scripts in `docs/adr/011-measurements/` (nothing under `services/`,
+**Method.** Scripts in `docs/design/adr/011-measurements/` (nothing under `services/`,
 `contracts/` or `eval/` is edited), drive the real twin in-process: payloads ->
 real WS-2 parse -> real WS-4 rules -> real WS-8 `Correlator` on the memory bus,
 seed 7, all 11 registered storylines (`scenario_registry.ALL`), via
@@ -520,7 +520,7 @@ and returns the **unchanged** v2 graph; one around
 were asserted equal to the graphs the grader received. Scripts: `cap.py` (harness), `a1.py` (pair funnel), `a2.py` (predicate and
 controls; ~2.5 min), `a3.py` (payload), `a4.py` (no-regression; ~1 min),
 `a5.py` (env). Run from the repo root as
-`python docs/adr/011-measurements/aN.py`; `cap.py` puts the repo's `eval/twin`,
+`python docs/design/adr/011-measurements/aN.py`; `cap.py` puts the repo's `eval/twin`,
 `eval/adversarial`, `services` on `sys.path` itself. The controls reuse `eval/adversarial/order_controls.py` (`mirror_event_time`,
 `swap_adjacent_steps`, `pick_swap_pair`) and `mutate_generic` `timing/shift_1h`
 unchanged. `cloud_iam_abuse` promotes no incident (0 graphs), so it contributes
@@ -742,7 +742,7 @@ Honest reading:
 
 ## Reproduction
 
-The scripts in `docs/adr/011-measurements/` were re-run from the repo root on
+The scripts in `docs/design/adr/011-measurements/` were re-run from the repo root on
 2026-11-07 at commit `39dd67c` (`origin/main` `182a4ab` plus this ADR; `git diff
 27b54a3 HEAD -- services eval contracts` is empty, so the code under test is the
 code the 2026-11-06 numbers came from). Seed 7, 11 storylines, memory bus.
@@ -857,4 +857,4 @@ for `fengarde-sec` and the unaudited in-repo consumers; whether any payload
 shape reaches 0.5; every extrapolated storyline count; Redis, WS-3 index and
 dashboard behaviour with the larger payload; the `_ORDER_BLIND` entry count (not
 re-run); the `incident-graphs` index mapping. The measurement scripts are in
-`docs/adr/011-measurements/` and reproduce the numbers (see "Reproduction").
+`docs/design/adr/011-measurements/` and reproduce the numbers (see "Reproduction").

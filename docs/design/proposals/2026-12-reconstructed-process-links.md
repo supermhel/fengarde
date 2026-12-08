@@ -5,7 +5,7 @@ worked into the text below: ancestor linking (3.6, control in 6.3), a local B7 m
 an ETW producer-key check before the ETW parser (WP-R6b), R3 after S2's sender identity (3.1, WP table), the gate's
 host definition (6.4), and R1 started now. Section 9 records each answer. Still a design record: no file in
 `services/`, `contracts/`, `eval/` or the console changes because of this document. The accepted text moves into
-`docs/adr/012-causal-evidence-keys.md` as a dated amendment, and each work package below gets its own PR.
+`docs/design/adr/012-causal-evidence-keys.md` as a dated amendment, and each work package below gets its own PR.
 **Date:** 2026-12-02. **Amends, if accepted:** ADR-012 section 1 (vocabulary and namespace table), 2b (alert
 `causal_keys`), 2c (`links[]`), 3 (evaluation) and 4 (honest scope). ADR-010 / ADR-011 are unchanged.
 
@@ -286,7 +286,7 @@ both `lab/windows/run-lab.ps1` and the RD1 kit (`lab/windows/sandbox/sandbox-cap
 ### 5.2 Design (recommended)
 
 `services/ws4-detection/lineage.py`: a `LineageState` interface with `MemoryLineageState` and `RedisLineageState`,
-mirroring WS-8's `TrackState` (`docs/ws8-shared-correlator-state-design.md`). Every normalized 4688/4689/ETW
+mirroring WS-8's `TrackState` (`docs/design/ws8-shared-correlator-state.md`). Every normalized 4688/4689/ETW
 Start/End event updates it before rule evaluation. `make_alert` fills the alert's `lineage` field (3.6) from it;
 `build_causal_keys` is unchanged.
 Redis keys `ws4:lin:<tenant>:<host-hash>:<pid>` → small sorted list of `(start_ms, end_ms|null, image_hash,

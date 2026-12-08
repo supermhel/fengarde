@@ -21,7 +21,7 @@ Ship **Redis Streams** (XADD/XREADGROUP/XACK/XAUTOCLAIM/XPENDING) as the real
 backend, with an in-memory bus (`_MemoryBus`) as the zero-infra test/dev
 backend behind the same `Bus()` factory interface (`services/shared/bus.py`).
 **Kafka is not implemented.** A 2026-07-02 architecture review
-(`docs/superpowers/specs/2026-07-02-fengarde-architecture-review.md`, finding
+(`docs/archive/superpowers/specs/2026-07-02-fengarde-architecture-review.md`, finding
 R-A) found the codebase claiming "prod backend = Kafka (same API)" while no
 `_KafkaBus` existed anywhere — that claim was corrected, not the code changed
 to match it. The honest position: Redis Streams is *the* bus; Kafka is a

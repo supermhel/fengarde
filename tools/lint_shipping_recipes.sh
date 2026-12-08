@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# OPTIONAL config lint for docs/shipping/configs/. NOT part of the default gate.
+# OPTIONAL config lint for docs/guides/shipping/configs/. NOT part of the default gate.
 # A tool that is not installed is skipped (not failed); so are Windows-only (winevtlog) and journald configs on a non-matching OS.
 # Exit 1 only if an installed tool rejects a config; the tool's output stays visible on FAIL.
-# Flags verified 2026-11-05 against the official images (vector 0.61.0, fluent-bit 5.1.5, rsyslogd 8.2610.0, syslog-ng 4.12.0); see docs/shipping/README.md.
+# Flags verified 2026-11-05 against the official images (vector 0.61.0, fluent-bit 5.1.5, rsyslogd 8.2610.0, syslog-ng 4.12.0); see docs/guides/shipping/README.md.
 # Syntax lint only: fluent-bit --dry-run does NOT detect an unregistered parser name, vector validate cannot see missing env-var expansion.
 # Container form: docker run --rm -v <configs>:/c:ro <image> ... ; use --entrypoint rsyslogd / --entrypoint syslog-ng to get real exit codes from those images.
 set -u
-DIR="$(cd "$(dirname "$0")/.." && pwd)/docs/shipping/configs"
+DIR="$(cd "$(dirname "$0")/.." && pwd)/docs/guides/shipping/configs"
 export FENGARDE_INGEST_TOKEN="${FENGARDE_INGEST_TOKEN:-lint-placeholder}" COMPUTERNAME="${COMPUTERNAME:-lint-host}"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) OS=windows ;; Linux) OS=linux ;; *) OS=other ;; esac
 rc=0

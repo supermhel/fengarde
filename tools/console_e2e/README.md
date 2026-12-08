@@ -11,7 +11,7 @@ stack**, not mocks. It produced the screenshots, the recordings and the demo dat
 | `demo.mjs` | Checks the static demo build (`docs/console`): quiet start, replay, incident, evidence "Verified", recorded NIS2 report, local-only writes, reset, German, phone width, and the ADR-012 edge/link evidence panel (an entity edge in the lab recording; key links, hashed keys and "not causal because the scope is asserted" in the keyed scenario, EN and DE, by keyboard too). Needs `python -m http.server 8099 --directory docs`. |
 | `pages.mjs` | Checks the project site (`docs/`: landing, three audience pages, /claims, /reproduce, /demo, /rules): every page in EN and DE, light and dark at desktop and phone width, no overflow, no train-status words, no wording beyond the register (tamper-proof, immutable), the phone nav's scroll cue, the embedded console following the page theme, the counts and rule list generated from the repo, every claim row with its register status, the board and both replays, the evidence build flipping the board to "chain checked", four chapters play next to their claims with English and German captions, view tiles, architecture boxes that light on replay, old `demo/` links forwarding, no third-party requests. Same static server. What CI checks without a browser is `tools/build_site.py --check`. |
 | `shots.mjs` | Deliberate screenshot states of each view. `node shots.mjs <outDir>` |
-| `record_fixtures.mjs` | Records the demo's fixtures from the live stack (`src/demo/fixtures.json`). See `docs/console-demo.md`. |
+| `record_fixtures.mjs` | Records the demo's fixtures from the live stack (`src/demo/fixtures.json`). See `docs/guides/console-demo.md`. |
 | `tour.mjs` | Records the "attack to evidence" video: a real two-stage attack over UDP 5514 while recording. `node tour.mjs <outDir>` writes `fengarde-console-tour.{mp4,jpg,en.vtt,de.vtt}`. |
 | `chapter_access.mjs`, `chapter_triage.mjs`, `chapter_onboard.mjs` | The other recorded chapters: sign-in to settings, analyst triage with the NIS2 draft in German, connecting a device. `node chapter_<name>.mjs <outDir>` writes `fengarde-chapter-<name>.{mp4,jpg,en.vtt,de.vtt}`. Built on `tourlib.mjs` (frames from the browser's screencast, encoded by the system `ffmpeg` in real time; no extra binary is downloaded). |
 | `close_alarms.mjs` | Closes open high alarms so a recording starts from a quiet banner. |
@@ -34,7 +34,7 @@ FENGARDE_TEST_READONLY_USER=...   FENGARDE_TEST_READONLY_PASSWORD=...
 ```
 
 `make demo` starts with RBAC off, so on a fresh clone set this up first (the steps that worked in
-[`docs/fresh-clone-2026-12-02.md`](../../docs/fresh-clone-2026-12-02.md), snag 3):
+[`docs/reports/fresh-clone-2026-12-02.md`](../../docs/reports/fresh-clone-2026-12-02.md), snag 3):
 
 1. Add `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` and `FENGARDE_ADMIN_PASSWORD=<a strong password>` to
    `infra/.env` (gitignored).

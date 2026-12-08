@@ -1,6 +1,6 @@
 """shared/ocsf.py unit tests.
 
-P0-1 (audit fix plan, docs/superpowers/specs/2026-07-21-audit-fix-plan.md):
+P0-1 (audit fix plan, docs/archive/superpowers/specs/2026-07-21-audit-fix-plan.md):
 valid_ip() accepted IPv4-mapped-IPv6 addresses ("::ffff:a.b.c.d", the form
 Windows/Splunk-attack-range logs emit for locally-routed IPv4 traffic seen
 over a dual-stack socket) via ipaddress.ip_address(), but Contract A's `ip`

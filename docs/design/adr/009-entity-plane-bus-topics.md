@@ -101,7 +101,7 @@ MAC store, not an actor/IP/session resolver).
   will correctly flag it until it does.
 - **Phase 3**: `incident.graph` is the schema Phase 3 upgrades to a typed DAG
   via `version: 2`. No new contract is invented. **Upgraded 2026-09-02 by
-  ADR-010 (owner-ratified, roadmap §5.2)** — see `docs/adr/010-incident-graph-v2-typed-causal-dag.md`.
+  ADR-010 (owner-ratified, roadmap §5.2)** — see `docs/design/adr/010-incident-graph-v2-typed-causal-dag.md`.
 
 ## Status
 Accepted 2026-08-28 (owner Option-2 ratification). Implemented alongside

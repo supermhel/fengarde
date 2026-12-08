@@ -10,7 +10,7 @@
 # outside the compose network until RFC 5425 lands (WP-1.2 follow-up).
 #
 # Setup / run (full commands incl. exporting the root certificate:
-# docs/tls-profile.md):
+# docs/guides/tls-profile.md):
 #   cd infra
 #   docker compose -f docker-compose.yml -f docker-compose.tls.yml \
 #       --profile tls up -d
@@ -46,10 +46,10 @@
 # loopback by default like the base file's console publish. The console has no
 # login by default and /api/config.js hands the API key to a same-origin
 # request: do NOT set FENGARDE_TLS_BIND to a LAN address on an untrusted network
-# (docs/tls-profile.md).
+# (docs/guides/tls-profile.md).
 #
 # The local CA root KEY lives unencrypted in the caddy-data volume
-# (/data/caddy/pki/authorities/local/root.key): see docs/tls-profile.md before
+# (/data/caddy/pki/authorities/local/root.key): see docs/guides/tls-profile.md before
 # trusting that CA on any machine.
 
 services:

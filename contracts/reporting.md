@@ -122,7 +122,7 @@ stored by the most recent POST, regardless of which template produced it.
 carries its own inline "DRAFT — not legal advice" banner (top and bottom)
 plus an explicit NIS2-vs-DORA scope caveat (financial entities are
 typically governed by DORA Art. 19, a different regime, not NIS2) — see
-`docs/nis2-report-generator.md` and `contracts/nis2-de-schema.json` for the
+`docs/guides/nis2-report-generator.md` and `contracts/nis2-de-schema.json` for the
 full field-level schema and citations.
 
 ## Storage

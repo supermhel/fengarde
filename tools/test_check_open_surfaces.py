@@ -31,7 +31,7 @@ as a cross-check when the docker CLI is present, starting no container):
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
-The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
+The live boot of the hardened stack is NOT reproduced here (docs/guides/hardened-profile.md).
 
 Run: python tools/test_check_open_surfaces.py
 """

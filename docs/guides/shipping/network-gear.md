@@ -24,7 +24,7 @@ listener is plaintext and unauthenticated: firewall it. The IP `192.0.2.10` is a
 ```ini rsyslog-forward.conf
 # /etc/rsyslog.d/fengarde.conf  (Proxmox host or any Linux box) -- Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # "traditional" = LF-delimited, matches the FENGARDE TCP listener default (SYSLOG_TCP_FRAMING=newline).
-# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/shipping/README.md.
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 *.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp"
           TCP_Framing="traditional")
 ```
@@ -32,7 +32,7 @@ listener is plaintext and unauthenticated: firewall it. The IP `192.0.2.10` is a
 ```ini syslog-ng-forward.conf
 # syslog-ng on a Proxmox host or any Linux box -- Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # Observed (syslog-ng 4.12.0): network(transport("tcp")) sends LF-terminated frames, matching the FENGARDE default; no framing option needed.
-# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/shipping/README.md.
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 source s_local { system(); internal(); };
 destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")); };
 log { source(s_local); destination(d_fengarde); };
@@ -53,7 +53,7 @@ can send TCP directly; check yours.)
 # address="<relay LAN IP>" a datagram to that address was relayed and one to 127.0.0.1 was not (and the reverse with address="127.0.0.1").
 # rsyslog relays the host name from the datagram unchanged by default (no extra option needed).
 # "traditional" = LF-delimited, matches the FENGARDE TCP listener default (SYSLOG_TCP_FRAMING=newline).
-# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/shipping/README.md.
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 module(load="imudp")
 input(type="imudp" port="514")
 *.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp"
@@ -66,7 +66,7 @@ input(type="imudp" port="514")
 # inside the source's network() and firewall UDP 514 to the appliance IPs. Verified live (syslog-ng 4.12.0): with ip("<relay LAN IP>")
 # a datagram to that address was relayed and one to 127.0.0.1 was not (and the reverse with ip("127.0.0.1")).
 # Observed (syslog-ng 4.12.0): network(transport("tcp")) sends LF-terminated frames, matching the FENGARDE default; no framing option needed.
-# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/shipping/README.md.
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 options { keep-hostname(yes); };
 source s_gear { network(port(514) transport("udp")); };
 destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")); };

@@ -47,7 +47,7 @@ groups each get their own copy of every alert, per Redis Streams consumer-
 group semantics; WS-8 dying or lagging cannot block WS-3's indexing path.
 Reuses `services/shared/window.py`'s `RedisWindowCounter`/
 `DequeWindowCounter` primitive for per-entity sliding-window state (see
-`docs/adr/007-cross-alert-correlation-separate-service.md` and
+`docs/design/adr/007-cross-alert-correlation-separate-service.md` and
 `services/ws8-correlation/INTERFACE.md` for the design). Produces `incidents`, consumed only by WS-3. Full topic/
 payload/partition-key entries are in the table above.
 

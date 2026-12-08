@@ -48,7 +48,7 @@ exercised against a live cluster by `make test-live`
 **`tools/backup.py`** bundles host-only state into one checksummed `.tar.gz`:
 the RBAC DB, the WS-6 inventory/keystore SQLite, the WS-3 audit log, WS-1
 spool files, plugin rule dirs and `contracts/`. SQLite files use the
-`.backup()` API (safe against a live DB). See `docs/upgrade.md` for the full
+`.backup()` API (safe against a live DB). See `docs/guides/upgrade.md` for the full
 runbook, the Docker-volume extraction step (untested) and the explicit
 out-of-scope list (OpenSearch, Redis, GeoIP map).
 
@@ -85,7 +85,7 @@ a tiny one.
 
 It's wired into `services/ws1-collectors/collectors/spool.py`'s
 `BoundedSpool.append()`: the opt-in zero-loss syslog spool (`SYSLOG_SPOOL_
-PATH`, see `docs/agent-monitoring.md`'s sibling coverage in `SECURITY.md`
+PATH`, see `docs/guides/agent-monitoring.md`'s sibling coverage in `SECURITY.md`
 §8) now refuses to grow further once the underlying volume — not just the
 spool's own `max_bytes` cap — is critically low on free space. A generous
 `SYSLOG_SPOOL_MAX_BYTES` still shares its disk with the OpenSearch data

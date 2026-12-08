@@ -63,7 +63,7 @@
 ## Extensibility & ops
 - **Plugin rule packs** (M4.5): an installed Python package can add rule YAML via
   the `fengarde.rule_packs` entry-point group (`discover_rule_pack_dirs()`,
-  `docs/plugin-development.md`); a plugin rule whose id collides with an
+  `docs/guides/plugin-development.md`); a plugin rule whose id collides with an
   already-loaded one is skipped, never silently overrides a built-in rule.
 - **Opt-in rule hot-reload** (B4): `RULES_RELOAD_INTERVAL_S` (default `0` = off,
   byte-identical to no-hot-reload behavior) re-parses `contracts/rules/` +

@@ -1,6 +1,6 @@
 """MANUAL live driver (needs Docker; NOT part of CI, not a test): shipper containers -> host ws1 listeners (memory bus) -> the real WS-2 path.
 
-Usage: python docs/shipping/verification/e2e.py <recipe> [seconds]
+Usage: python docs/guides/shipping/verification/e2e.py <recipe> [seconds]
 recipe: fb-docker fb-n8n vec-n8n fb-dns vec-dns vec-docker fb-journald vec-journald rs-fwd rs-relay ng-fwd ng-relay
 Env: BIND (listener address, default 127.0.0.1), SP (scratch dir, default a temp dir), FULL=1 (print shipper logs),
 NMSG / GAP / RESTART (journald recipes), DNSFILE (dnsmasq input). The ingest token is generated per run and handed to the
@@ -9,9 +9,9 @@ container by variable NAME, never printed. See README.md in this directory.
 import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[4]  # docs/guides/shipping/verification/e2e.py -> repo root
 SP = Path(os.environ.get("SP") or tempfile.mkdtemp(prefix="fengarde-e2e-"))
-CFG = REPO / "docs/shipping/configs"
+CFG = REPO / "docs/guides/shipping/configs"
 sys.path.insert(0, str(REPO / "services" / "ws2-normalization"))
 sys.path.insert(0, str(REPO / "services"))
 sys.path.append(str(REPO / "services" / "ws1-collectors"))

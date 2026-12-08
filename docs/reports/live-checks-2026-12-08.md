@@ -1,7 +1,7 @@
 # Live checks, 2026-12-08
 
 Real compose stacks: Docker Desktop with engine 29.6.1 (WSL2 backend, 8 vCPU and about 7 GiB for Docker),
-Compose 5.1.4, Windows 11, Git Bash, the same laptop as `docs/live-verification-2026-12-02.md` (Intel i5-8365U).
+Compose 5.1.4, Windows 11, Git Bash, the same laptop as `docs/reports/live-verification-2026-12-02.md` (Intel i5-8365U).
 Code at `origin/main` = `e2f87ad3`. All times UTC. Everything below is copied from real command output, trimmed to
 the decisive lines; no secret value was printed or recorded. **The host was busy:** about 1.1 GB of its 15.3 GB RAM
 was free and other sessions ran test tiers on it during every run, which matters for the timings in section 1.
@@ -21,7 +21,7 @@ project's volumes were mounted. Every stack was stopped with `docker compose ...
 | 2a `make rotate-hardened` on a running hardened stack | **PASS**: 3 OpenSearch users and Redis new 200 / old refused | hardened-profile-live (note) |
 | 2b sender tokens on a running stack | **PASS** for revoke, and for rotation by revoke + add + restart; `make rotate-hardened` does not touch them | hardened-sender-tokens (note) |
 | 2c ISM delete by age, test policy | **PASS**: index deleted about 5 min after creation (3 min policy, 1 min job interval) | ops-ism-retention, ops-s7b-buckets (notes) |
-| 2c flat-to-bucketed migration rehearsal | **PASS with `op_type: create`**; the documented plain `_reindex` overwrote a record already in today's bucket (seeded by hand) | ops-s7b-buckets (note); `docs/sizing.md` corrected |
+| 2c flat-to-bucketed migration rehearsal | **PASS with `op_type: create`**; the documented plain `_reindex` overwrote a record already in today's bucket (seeded by hand) | ops-s7b-buckets (note); `docs/guides/sizing.md` corrected |
 
 ## 1. `make demo`: time to first alert
 
@@ -74,7 +74,7 @@ infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml --env-file <fi
 
 - **Boot:** `up -d` exit 0 after 268 s; all 20 services running-healthy or exited 0 after 284 s. This is the
   merged profile (volume guard, FENGARDE's own OpenSearch TLS, sender tokens) booted by hand, which the
-  2026-12-03 runs in `docs/hardened-profile.md` had not done.
+  2026-12-03 runs in `docs/guides/hardened-profile.md` had not done.
 - **`tools/hardened_live_check.py`:** every check passed: OpenSearch auth, closed host ports, Dashboards and
   inventory 401, the console over Caddy TLS with a Secure/HttpOnly/SameSite=Strict cookie, ingest 401/401/200
   and the event indexed, and both senders (tokens file `10001:999` mode `0400` with 2 lines, no token list in
@@ -118,7 +118,7 @@ From the env file as left by 2a:
    token 200; OpenSearch users and Redis unchanged.
 
 So revoking, and rotating by revoke + add + restart, work on a running stack. `make rotate-hardened` does not
-rotate sender tokens (2a: unchanged after the default rotation, as `docs/hardened-profile.md` "Known limits"
+rotate sender tokens (2a: unchanged after the default rotation, as `docs/guides/hardened-profile.md` "Known limits"
 says). The rotation as done here refuses the sender from the restart until its shipper has the new token. Path to
 yes: the `--rotate-sender <id>` described in "Known limits" (a second token for the same id, ws1 accepts up to 4,
 and `make rotate-hardened` dropping the old one once the shipper has switched).
@@ -158,7 +158,7 @@ on a `HEAD` request (curl waits for a body on `HEAD` without `-I`), so it record
 and the run repeated. This proves ISM runs on this cluster and deletes an index by age through a policy attached by
 `ism_template`, the same mechanism the shipped policies use. It does not prove the shipped policies' own ages.
 
-**Flat-to-bucketed migration (`docs/sizing.md`, option 2).** A pre-S7b install was simulated: a flat `entities`
+**Flat-to-bucketed migration (`docs/guides/sizing.md`, option 2).** A pre-S7b install was simulated: a flat `entities`
 index with 5 synthetic records (`flat-rehearsal-1..5`) and an older copy (`rehearsal_stale: true`) of a record
 that today's bucket `entities-2026.12.08` already held. No entity existed on this stack, so that record was seeded
 into the bucket directly; it and the synthetic records were removed afterwards.
@@ -173,7 +173,7 @@ into the bucket directly; it and the synthetic records were removed afterwards.
 - Flat index deleted; `docker compose start ws3-indexer`: healthy after 7 s; `entities-2026.12.08` carries ISM
   policy `entities-365d`.
 
-`docs/sizing.md` now gives the `op_type: create` form, a lookup of the flat ids across every day bucket
+`docs/guides/sizing.md` now gives the `op_type: create` form, a lookup of the flat ids across every day bucket
 (`entities-*.*.*`) before the reindex, deleting hits from the flat index since the bucket copy is the live one
 (that lookup was added after review and was not part of this run), and then the count check (created = source,
 no version conflict), and points here. Rehearsed for `entities` only; `incident-graphs` and the tenant variants use the same steps and were

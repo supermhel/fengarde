@@ -102,7 +102,7 @@ plc-gw-07  a81e...64 hex chars...
   ([hardened-profile.md](hardened-profile.md), "Per-sender ingest tokens").
 
 TLS is **not** terminated here. Put the endpoint behind the reverse proxy
-described in `docs/deployment.md` (Caddy) for transport encryption; the
+described in `docs/guides/deployment.md` (Caddy) for transport encryption; the
 deployment profile is WP-3.1.
 
 ## Idempotent redelivery
@@ -260,7 +260,7 @@ curl -X POST "http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog" \
 ```
 
 What each recipe does and does NOT cover, per source, is tracked in
-`docs/shipping/` (WP-1.4, forthcoming).
+`docs/guides/shipping/` (WP-1.4, forthcoming).
 
 ## Environment
 

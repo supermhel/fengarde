@@ -463,7 +463,7 @@ def main() -> int:
     #
     # Scope fix (2026-08-26): the check applies to BUILT-IN parsers only. A
     # third-party parser plugin registered via a `fengarde.parsers` entry
-    # point (docs/plugin-development.md) is not this repo's parser -- this
+    # point (docs/guides/plugin-development.md) is not this repo's parser -- this
     # gate cannot hold fixtures for packages it doesn't own, and failing the
     # repo's own CI because someone pip-installed a plugin would be a false
     # accusation. Built-ins are identified by their module (this package:

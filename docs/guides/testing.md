@@ -14,9 +14,9 @@ silence. Run reports count, failed ones included: they are the project's first m
 |---|---|---|---|---|
 | **One-minute path**: `pip install -e .` then `fengarde-demo` | Python 3.11+, a clone, a venv | seconds after install | 32 synthetic raw lines become OCSF events, two alerts, one incident, a hash-chained evidence package that is built and verified, and German and English NIS2 drafts. Real service code on an in-memory bus. | Real data (the input is synthetic), a real model (AI triage is the offline stub), scale, or anything about Docker. |
 | **`make e2e`** | Python 3.11+ | seconds | An SSH brute-force burst raises a real alert and replaying it adds no duplicate. | The other rules, the console, the live stack. |
-| **`make test`** (the full zero-infra gate) | Python 3.11+ plus the pinned packages in [`.github/ci-requirements/yaml-hypothesis-redis.txt`](.github/ci-requirements/yaml-hypothesis-redis.txt) (no Redis server needed) | long: it also runs the evaluation harness | Every contract and workstream test, the claim register check, the evaluation gates. This is what CI runs. | The live stack (Redis, OpenSearch, containers). |
+| **`make test`** (the full zero-infra gate) | Python 3.11+ plus the pinned packages in [`.github/ci-requirements/yaml-hypothesis-redis.txt`](../../.github/ci-requirements/yaml-hypothesis-redis.txt) (no Redis server needed) | long: it also runs the evaluation harness | Every contract and workstream test, the claim register check, the evaluation gates. This is what CI runs. | The live stack (Redis, OpenSearch, containers). |
 | **Full stack**: `make preflight` then `make demo` | Docker with 4 GB or more for containers; Linux, macOS, or Windows via WSL2 | minutes | The real pipeline in containers, the console at http://localhost:8080, a brute-force alert within about a minute. | Production fitness: this is laptop scale on synthetic traffic. |
-| **[Project page](https://supermhel.github.io/fengarde/)** | A browser | minutes | The console on a recording of a lab run. | Anything live: it is static. [`docs/console-demo.md`](docs/console-demo.md) says what is real. |
+| **[Project page](https://supermhel.github.io/fengarde/)** | A browser | minutes | The console on a recording of a lab run. | Anything live: it is static. [`docs/guides/console-demo.md`](console-demo.md) says what is real. |
 
 Commands, from a fresh clone:
 
@@ -55,18 +55,18 @@ Useful in every report:
 
 Please **do not paste secrets, customer logs, real IP addresses or user names**. Replace them with
 shape-preserving fakes (203.0.113.x, user `alice`). A security vulnerability is never a public issue:
-report it privately as described in [SECURITY.md](SECURITY.md).
+report it privately as described in [SECURITY.md](../../SECURITY.md).
 
-Every public claim has a row with its status and evidence in [CLAIMS.md](CLAIMS.md). If your result
+Every public claim has a row with its status and evidence in [CLAIMS.md](../CLAIMS.md). If your result
 contradicts a row, name the row; that is the fastest way to get a claim corrected. To check claims
 yourself (release signatures, the claim register, the scorecard, the causal-link gate, the offline
-evidence verifier `fengarde-verify`), follow [REPRODUCE.md](REPRODUCE.md).
+evidence verifier `fengarde-verify`), follow [REPRODUCE.md](reproduce.md).
 
 ## What happens to your report
 
 FENGARDE has a single maintainer today, so replies are best effort, not a service level. A report is
 read, labelled, and either answered, linked to a fix, or recorded as a known limit (in
-[SSOT.md](SSOT.md) or a claim row). A run report is not closed as "works for me": a failure on your
+[SSOT.md](../../SSOT.md) or a claim row). A run report is not closed as "works for me": a failure on your
 machine is a failure.
 
 ## For contributors: running the tests
@@ -83,4 +83,4 @@ python tools/check_counts.py                       # README counts match contrac
 
 New behaviour needs a test that would fail without it, and every `test_*.py` must be wired into
 `run_all_tests.sh` (`tools/check_test_wiring.py` enforces it). CI layout, tiers and the pull request
-rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
+rules are in [CONTRIBUTING.md](../../CONTRIBUTING.md).

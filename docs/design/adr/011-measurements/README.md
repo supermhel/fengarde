@@ -1,6 +1,6 @@
 # ADR 011 measurement aids
 
-Scripts behind the `[MEASURED]` numbers in `docs/adr/011-ws8-edge-time-direction.md`.
+Scripts behind the `[MEASURED]` numbers in `docs/design/adr/011-ws8-edge-time-direction.md`.
 They are **manual measurement aids**: not named `test_*`, not wired into
 `run_all_tests.sh` or CI, and they change no file in the repo. The four proposed
 `incident.graph` edge fields are computed inside the scripts only.
@@ -19,12 +19,12 @@ WS-4 and WS-8 code and put `eval/twin`, `eval/adversarial` and `services` on
 | `a5.py OUT.json` | edge dump; run once normally and once with `FENGARDE_WINDOW_TIME_SOURCE=event`, then compare the two files (`cmp`) | ~30 s each |
 
 ```sh
-python docs/adr/011-measurements/a1.py
-python docs/adr/011-measurements/a2.py
-python docs/adr/011-measurements/a3.py
-python docs/adr/011-measurements/a4.py
-python docs/adr/011-measurements/a5.py /tmp/default.json
-FENGARDE_WINDOW_TIME_SOURCE=event python docs/adr/011-measurements/a5.py /tmp/event.json
+python docs/design/adr/011-measurements/a1.py
+python docs/design/adr/011-measurements/a2.py
+python docs/design/adr/011-measurements/a3.py
+python docs/design/adr/011-measurements/a4.py
+python docs/design/adr/011-measurements/a5.py /tmp/default.json
+FENGARDE_WINDOW_TIME_SOURCE=event python docs/design/adr/011-measurements/a5.py /tmp/event.json
 cmp /tmp/default.json /tmp/event.json
 ```
 

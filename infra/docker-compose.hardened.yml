@@ -7,7 +7,7 @@
 #   (`make up-hardened` runs the check and then this command.)
 #
 # The base file alone (`make up`, `docker compose up`) is the DEMO profile: no login, OpenSearch
-# security off, Grafana admin/admin. This override closes those surfaces; docs/hardened-profile.md
+# security off, Grafana admin/admin. This override closes those surfaces; docs/guides/hardened-profile.md
 # lists every SECURITY.md surface and what happens to it here. Every required secret uses
 # `${VAR:?...}`, so compose refuses to render the stack when one is missing: fail closed, never a
 # silent demo fallback.
@@ -44,7 +44,7 @@ services:
       - grafana-data:/check/grafana-data:ro
     restart: "no"
 
-  # S3b (h): per-sender HTTP ingest tokens (docs/ingest-http.md, "Per-sender tokens"). The tokens
+  # S3b (h): per-sender HTTP ingest tokens (docs/guides/ingest-http.md, "Per-sender tokens"). The tokens
   # live in infra/hardened.env (owner-only; tools/hardened_env.py --add-sender) and reach ONLY this
   # one-shot service, which writes ws1's sender-tokens file into a named volume, owned by ws1's
   # user with mode 0400. ws1 mounts it read-only and never sees the tokens in its environment.
@@ -197,7 +197,7 @@ services:
     depends_on: *after-volume-guard
 
   ws3-indexer:
-    # prod gate: API key, RBAC store, first admin, Redis password (docs/secure-defaults.md). The
+    # prod gate: API key, RBAC store, first admin, Redis password (docs/guides/secure-defaults.md). The
     # RBAC store lives in the persistent ws3-indexer-data volume, so the console always asks for a
     # login and the triage API answers only to a session or the machine key.
     depends_on: *after-volume-guard

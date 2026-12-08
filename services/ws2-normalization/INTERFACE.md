@@ -22,7 +22,7 @@
   `entries: [{cidr, country}]` shape holding your own egress prefixes to change that (gap-hunt R4-129). Lookups scan the
   list (behind a bounded LRU), so it suits tens to thousands of prefixes, not a full GeoIP database.
 
-Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's (see `docs/shipping/windows.md`). Read per record; an invalid zone is ignored with one warning.
+Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's (see `docs/guides/shipping/windows.md`). Read per record; an invalid zone is ignored with one warning.
 
 ## Routing (`parsers/__init__.py::resolve`)
 - A registered `source_type` is authoritative: an explicit product label (e.g.
@@ -112,7 +112,7 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 Adding a source = new module + one registry line. `type_uid` always derived.
 A parser can also ship as an external, installable Python package via the
 `fengarde.parsers` entry-point group (M4.5, `discover_plugin_parsers()`,
-`docs/plugin-development.md`) — no fork of this repo required; a plugin whose
+`docs/guides/plugin-development.md`) — no fork of this repo required; a plugin whose
 `SOURCE_TYPE` collides with a built-in parser is skipped, the built-in wins.
 
 ## Adapters (WP-1.3, `adapters/`)

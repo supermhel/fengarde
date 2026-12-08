@@ -16,7 +16,7 @@ test needs no Docker. What must hold:
 - refused secrets (pepper, first console admin) and unknown names change nothing;
 - --dry-run, --no-restart, Grafana not running, a leftover .rotating file, OpenSearch down.
 
-The live rotation is in docs/hardened-profile.md.
+The live rotation is in docs/guides/hardened-profile.md.
 
 Run: python tools/test_rotate_hardened.py
 """

@@ -27,7 +27,7 @@ import claims  # noqa: E402
 SITE_PAGES = ["docs/index.html", "docs/evaluators/index.html", "docs/mittelstand/index.html",
               "docs/mssp/index.html", "docs/claims/index.html", "docs/reproduce/index.html",
               "docs/demo/index.html", "docs/rules/index.html"]
-COPY = ["README.md", "CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
+COPY = ["README.md", "docs/CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
         "services/ws2-normalization/parsers/__init__.py"]
 
 
@@ -349,9 +349,9 @@ def every_area_is_tallied_even_with_no_rows():
     assert sum(t["total"] for t in tally) == len(rows)
     for t in tally:
         assert t["total"] == sum(t[s] for s in claims.STATUSES), t
-    text = (ROOT / "CLAIMS.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "CLAIMS.md").read_text(encoding="utf-8")
     for t in tally:
-        assert f"| {t['title']} (`{t['slug']}`) | {t['total']} |" in text, f"area {t['slug']} missing from CLAIMS.md"
+        assert f"| {t['title']} (`{t['slug']}`) | {t['total']} |" in text, f"area {t['slug']} missing from docs/CLAIMS.md"
     # an area with no row still gets its line (planted: the real register may have none such)
     empty = areas + [{"slug": "planted-empty", "title": "Planted empty"}]
     assert "| Planted empty (`planted-empty`) | 0 | 0 | 0 | 0 | 0 | 0 |" in claims.render(rows, empty)

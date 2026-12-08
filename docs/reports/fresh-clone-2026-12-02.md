@@ -2,7 +2,7 @@
 
 The project page (`docs/index.html`, "Run it in ten minutes") tells a stranger to type six commands. This record
 types them exactly, in an empty folder, from a fresh `git clone` of `main` (`8a94ee1e`), and times each one. It
-follows the worktree-based L1 record (`docs/live-verification-2026-12-02.md`), whose timings came from an existing
+follows the worktree-based L1 record (`docs/reports/live-verification-2026-12-02.md`), whose timings came from an existing
 checkout with images already built.
 
 Machine: Windows 11, Git Bash, Docker Desktop 29.6.1 (WSL2), Intel i5-8365U, 15.3 GB RAM; git 2.55, node 22.14,
@@ -78,7 +78,7 @@ exactly as the page shows, the path stops at step 2 (`make`) on Windows and at `
 7. **The first preflight took about two minutes** (129 s; the repeat took 8 s; the cause of the difference was not
    isolated). Not wrong, just slow for a first command.
 8. **The project page still lists "Syslog over TCP/TLS and RFC 5424: Not implemented".** Plain TCP on 5515 ships
-   (`docs/syslog-tcp.md`). The page is being replaced in P1 (#232), so it was not edited here; the console's Sources
+   (`docs/guides/syslog-tcp.md`). The page is being replaced in P1 (#232), so it was not edited here; the console's Sources
    view is fixed in #242.
 
 What did **not** go wrong: `make demo` needed no `.env` and no token; Playwright needed no browser download; the

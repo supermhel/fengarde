@@ -21,7 +21,7 @@ json-file line, no Fluent Bit ``docker`` filter / no ``--log-opt tag`` source)
 has no identifier the header could honestly use: the adapter returns the
 payload UNCHANGED and it dead-letters with ws2's normal "set source_type"
 hint. The shipping recipe therefore points at Fluent Bit's ``tail`` +
-``docker`` filter (which adds both ids) — see docs/input-adapters.md.
+``docker`` filter (which adds both ids) — see docs/guides/input-adapters.md.
 
 ``time`` is evidence only: it never overrides ``meta.received_at`` (that would
 corrupt the Q12/clock-skew semantics) and rides along as ``meta.docker_time``.

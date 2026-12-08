@@ -44,7 +44,7 @@ HONEST FRAMING (read before quoting any number from here)
     actor->device, device->ip), never from time. On ``ai_to_ot`` the union graph
     is a single edge, so A is vacuous there and only O discriminates. Reading
     ``causal_order_fidelity`` as "causal reconstruction quality" would repeat the
-    ``chain_fidelity`` mistake; see docs/proposals/2026-10-02-ws8-edge-time.md
+    ``chain_fidelity`` mistake; see docs/design/proposals/2026-10-02-ws8-edge-time.md
     for what product evidence would be needed.
 
 EDGE SELECTION (correctness note)

@@ -7,7 +7,7 @@
 # purpose: test_oracle_crosscheck.py globs `eval/twin/oracle*.yaml` and would treat this
 # file as a real grading oracle.
 # Intended use: the triangulation recorded in
-# docs/handoff/2026-10-14-p4-blind-oracle-triangulation.md — comparison of what an
+# docs/archive/handoff/2026-10-14-p4-blind-oracle-triangulation.md — comparison of what an
 # independent author says SHOULD be detected against what this product declares it detects.
 schema_version: 1
 oracle_id: blind-phish-to-bec-8step-v1

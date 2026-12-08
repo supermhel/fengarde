@@ -9,7 +9,7 @@ it exists (POSIX: created with mode 600; Windows: created with a protected acces
 only the current user), checked on the open handle before anything is written, written through
 that same handle, and never overwritten: delete it yourself to start over, and remember that a fresh file does not
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
-(docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
+(docs/guides/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
 except the path.
 
 Per-sender ingest tokens (ADR-012 amendment S2, roadmap S3b h) live in the same file, in
@@ -90,7 +90,7 @@ def render() -> str:
         "# Optional: receive unauthenticated syslog UDP on a management-segment address (SECURITY.md section 5)",
         "# FENGARDE_SYSLOG_BIND=192.0.2.10",
         "# Only for volumes from a hardened run made before the volume guard existed; never for demo volumes",
-        "# (docs/hardened-profile.md, 'Volumes from another profile')",
+        "# (docs/guides/hardened-profile.md, 'Volumes from another profile')",
         "# FENGARDE_ADOPT_VOLUMES=hardened",
         "",
         "# Per-sender HTTP ingest tokens, <id>=<token>,... Manage them with",

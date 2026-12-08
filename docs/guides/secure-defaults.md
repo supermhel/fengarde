@@ -144,7 +144,7 @@ published on all interfaces and is plaintext by protocol; ws1 TCP syslog 5515
 and HTTP ingest 8554, the ws6 API, the console, Redis and OpenSearch are
 published on loopback only, and the ws3 triage API is not published at all.
 "Plaintext ports are not published" is therefore true only of the console and
-the ingest edge (loopback, TLS at the reverse proxy per `docs/deployment.md`),
+the ingest edge (loopback, TLS at the reverse proxy per `docs/guides/deployment.md`),
 not of syslog UDP. The prod gate adds no TLS. The opt-in `observability` profile publishes
 Prometheus on `127.0.0.1:9090`, Grafana on `127.0.0.1:3000` (admin password defaults to `admin`
 unless `GF_SECURITY_ADMIN_PASSWORD` is set; the prod gate does not check it) and GoatCounter on

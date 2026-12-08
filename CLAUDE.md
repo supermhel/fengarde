@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 FENGARDE — an open-source SIEM pipeline (Apache-2.0). Remote: https://github.com/supermhel/fengarde.git. Raw security logs are collected, normalized to OCSF, run through correlation rules, and indexed as alerts.
 
-**Read `SSOT.md` first for current status.** It is the canonical status/roadmap index; other docs (especially `docs/superpowers/specs/` and per-service `INTERFACE.md` files) may be historical, aspirational, or partially stale — SSOT.md says which is which. If a doc disagrees with SSOT.md, SSOT.md wins.
+**Read `SSOT.md` first for current status.** It is the canonical status/roadmap index; other docs (especially `docs/archive/superpowers/specs/` and per-service `INTERFACE.md` files) may be historical, aspirational, or partially stale — SSOT.md says which is which. If a doc disagrees with SSOT.md, SSOT.md wins.
 
 ## Commands
 
@@ -59,7 +59,7 @@ Key pieces:
 
 - `services/shared/bus.py` — the bus abstraction: Redis Streams (`BUS_BACKEND=redis`) in the stack, in-memory (`BUS_BACKEND=memory`) in all tests. Kafka is **not** implemented despite older docs.
 - `contracts/` — frozen Phase-0 contracts: OCSF event schema (`ocsf-event.schema.json`), bus topics, detection rules (`contracts/rules/*.yml`), scoring config, OpenSearch mappings. These are the schema source of truth; validate with `python tools/validate_contract.py`.
-- `services/ws2-normalization/parsers/` — one parser module per log source, registered in `parsers/__init__.py`. Adding a parser: copy `linux_ssh.py`, register it, add a sample to `test_contract.py` (walkthrough: `docs/adding-a-parser.md`).
+- `services/ws2-normalization/parsers/` — one parser module per log source, registered in `parsers/__init__.py`. Adding a parser: copy `linux_ssh.py`, register it, add a sample to `test_contract.py` (walkthrough: `docs/guides/adding-a-parser.md`).
 - `services/ws3-indexer/storage/` — storage adapter with `memory` and `opensearch` backends (`STORAGE_BACKEND` env).
 - `services/ws4-detection` — sliding-window correlation rules + scoring; deterministic `alert_id` makes indexing idempotent under at-least-once redelivery.
 - `services/ws5-ai` — LLM triage via `llm_adapter.py::make_llm()`: real Ollama if `OLLAMA_URL` is set, StubLLM fallback otherwise.

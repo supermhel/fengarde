@@ -90,7 +90,7 @@ CAMPAIGN ID (a persistable handle -- read this before storing one)
 NOT DONE HERE, deliberately: persisting a campaign id on the incident, emitting
 it on the bus, or indexing it. Each is a contract change (the `incidents` index
 is `dynamic: false`) that belongs to the owner -- see
-docs/proposals/2026-10-01-ws8-campaign-view.md.
+docs/design/proposals/2026-10-01-ws8-campaign-view.md.
 
 STDLIB ONLY. Pure and deterministic: order of the input does not change the
 result; the campaign id is derived from its smallest member incident id.

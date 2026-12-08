@@ -23,7 +23,7 @@ Local-CA default: the Caddyfile uses `tls internal`, so Caddy issues
 certs from its own internal CA. No public DNS, no ACME, no cert files to
 provision. (For a public domain: drop `tls internal` and use your real
 hostname as the site name — the ACME HTTP challenge then needs port 80 —
-exactly the documented Caddy approach in `docs/deployment.md`.)
+exactly the documented Caddy approach in `docs/guides/deployment.md`.)
 
 ## Run
 
@@ -98,7 +98,7 @@ upstream proxy by default), so a client cannot inject a fake hop through it.
   `meta.shipper_ip` is then the real client (normalised, so IPv6 case and
   zero-compression variants give one key), `meta.shipper_proxy_ip` is Caddy, and
   the unlabelled rate-limit/partition key is per client instead of one shared
-  bucket. See `docs/ingest-http.md`.
+  bucket. See `docs/guides/ingest-http.md`.
 - **Console (ws7 nginx -> ws3)**: `infra/caddy/nginx-real-ip.conf` is mounted
   by the profile only; nginx then sets `$remote_addr` to the client from
   `X-Forwarded-For`, so ws3's opt-in `RATE_LIMIT_TRUST_PROXY_HEADER=1`

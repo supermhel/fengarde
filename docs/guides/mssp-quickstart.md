@@ -32,7 +32,7 @@ proof trail if you want to check any of it yourself):
   `tools/test_multi_tenant_isolation.py`.
 - **Per-tenant rule enablement** — `contracts/tenants/<tenant_id>.yml` lists rule ids
   disabled for one tenant; every tenant gets the full global rule set unless you opt them
-  out of specific rules. See [contracts/tenants/README.md](../contracts/tenants/README.md).
+  out of specific rules. See [contracts/tenants/README.md](../../contracts/tenants/README.md).
 - **Per-tenant credentials on WS-6 (inventory)** — `services/ws6-inventory/manage_keys.py`
   provisions/revokes/lists scoped API keys per tenant, hashed at rest (HMAC-SHA256 keyed
   by a server-side pepper — scrypt was tried first and replaced; see `keystore.py`'s
@@ -45,12 +45,12 @@ proof trail if you want to check any of it yourself):
 - **Outbound webhooks per tenant** — `contracts/webhooks/<id>.yml` supports an optional
   `tenant_id` filter, so you can route one customer's alerts to their ticketing/SOAR
   system without touching another customer's config. HMAC-signed, see
-  [docs/webhooks.md](webhooks.md).
+  [docs/guides/webhooks.md](webhooks.md).
 - **A real plugin mechanism** if you need a source parser or rule pack specific to one
   vertical — a separate installable Python package via entry points, no fork required.
-  See [docs/plugin-development.md](plugin-development.md).
+  See [docs/guides/plugin-development.md](plugin-development.md).
 - **Backup/restore and schema migration** for the one persistent local datastore (the RBAC
-  DB) plus your `contracts/` customizations — see [docs/ops-lifecycle.md](ops-lifecycle.md).
+  DB) plus your `contracts/` customizations — see [docs/guides/ops-lifecycle.md](ops-lifecycle.md).
 
 ## Onboarding one new customer, end to end
 
@@ -70,7 +70,7 @@ proof trail if you want to check any of it yourself):
    `contracts/webhooks/acme-ticketing.yml` with `tenant_id: acme`, set the HMAC secret as
    an env var, restart `ws3-indexer`.
 6. Put TLS in front of the dashboard if they'll reach it remotely —
-   [docs/deployment.md](deployment.md) has a ready-to-use Caddy config.
+   [docs/guides/deployment.md](deployment.md) has a ready-to-use Caddy config.
 
 ## White-labeling — honest scope
 

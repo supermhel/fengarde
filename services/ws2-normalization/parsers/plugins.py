@@ -8,7 +8,7 @@ this repo by registering a ``fengarde.parsers`` entry point whose value is a
     [project.entry-points."fengarde.parsers"]
     my_source = "my_fengarde_plugin.parser:MySourceParser"
 
-See docs/plugin-development.md for a full worked example (parser + rule
+See docs/guides/plugin-development.md for a full worked example (parser + rule
 pack) and ``services/ws2-normalization/parsers/test_fixtures/`` for the
 example this module's own tests exercise via real ``importlib.metadata``
 ``EntryPoint`` objects (genuinely calling ``.load()`` -- real import +
@@ -52,7 +52,7 @@ def discover_plugin_parsers(existing_source_types,
     continue`` and no log line at all -- completely indistinguishable from
     "no plugin installed," unlike ws4-detection/plugins.py's sibling
     ``discover_rule_pack_dirs``, which already logged the equivalent case.
-    docs/plugin-development.md never disclosed the asymmetry either). A
+    docs/guides/plugin-development.md never disclosed the asymmetry either). A
     ``SOURCE_TYPE`` collision stays a silent skip -- that's an installed,
     WORKING plugin correctly deferring to a built-in/earlier plugin, not a
     broken one; nothing here needs an operator's attention."""

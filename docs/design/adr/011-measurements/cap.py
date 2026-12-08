@@ -2,7 +2,7 @@
 import copy, sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]  # docs/adr/011-measurements/cap.py -> repo root
+ROOT = Path(__file__).resolve().parents[4]  # docs/design/adr/011-measurements/cap.py -> repo root
 for p in (ROOT / "eval/adversarial", ROOT / "eval/twin", ROOT / "services"):
     sys.path.insert(0, str(p))
 import mutate_generic as mg  # noqa

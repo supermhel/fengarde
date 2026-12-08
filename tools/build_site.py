@@ -284,7 +284,7 @@ def block_footer(page: tuple) -> str:
         '    <div class="foot-row">',
         '      <p data-i18n-html="foot_p_html">x</p>',
         f'      <p class="foot-links">{site}<br><a href="{REPO}">GitHub</a> · <a href="{GH}/README.md">README</a> · '
-        f'<a href="{GH}/CLAIMS.md">CLAIMS.md</a> · <a href="{GH}/LICENSE" data-i18n="foot_license">x</a></p>',
+        f'<a href="{GH}/docs/CLAIMS.md">CLAIMS.md</a> · <a href="{GH}/LICENSE" data-i18n="foot_license">x</a></p>',
         "    </div>",
         "  </div>",
         "</footer>",

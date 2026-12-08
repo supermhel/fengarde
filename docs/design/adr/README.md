@@ -2,7 +2,7 @@
 
 Backfilled 2026-07-16 (M2, PLAN_C Tier 2.3) for the six standing decisions
 already made and shipped — these record reasoning that previously lived only
-in commit messages and `docs/superpowers/specs/`, not a retroactive
+in commit messages and `docs/archive/superpowers/specs/`, not a retroactive
 justification invented after the fact. Each ADR cites the code/doc that
 proves the decision is real, not aspirational. (Three ADRs below also cite
 a `docs/posts/` write-up as further public-facing rationale; those draft

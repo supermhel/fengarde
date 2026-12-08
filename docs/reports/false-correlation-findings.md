@@ -54,7 +54,7 @@ Confirmed independently three ways:
 Why the graph is NOT what this PR "fixes": the join is entity-sharing, and the
 per-entity tracks **never merge by ratified design** (ADR-009/010), each edge is
 evidenced by ONE alert, and edge direction comes from entity TYPE, never from
-time (documented in `docs/handoff/design-specs/step3_causal-order.json` § "Basis",
+time (documented in `docs/archive/handoff/design-specs/step3_causal-order.json` § "Basis",
 fact 3). The oracle's `allowed: false` pairs are anti-CAUSAL direction
 constraints, which this correlator cannot express. `oracle_consistency.py:110-151`
 records the whole class on the frozen `_ORDER_BLIND` waiver list (2026-10-02, SSOT
@@ -67,7 +67,7 @@ break the ratified invariant AND the frozen ratchet atoms
 ## 3. Metric side — `false_correlation_rate` is order-blind and saturated
 
 The metric never reads a clock. Proven by the repo's own time-mirror control:
-`eval/adversarial/order_controls.py` and `docs/handoff/design-specs/step3_causal-order.json`
+`eval/adversarial/order_controls.py` and `docs/archive/handoff/design-specs/step3_causal-order.json`
 measure that a time-mirrored copy of every storyline scores **identically** on
 `false_correlation_rate` (1.0), `chain_fidelity`, `directional_discrimination` (0.0)
 and `incident_count`; only `alert_order_ok` flips. `eval/twin/causal_order.py` exists
@@ -122,7 +122,7 @@ clock-graded, same-denominator counterpart is invisible to a card reader.
 |---|---|
 | graph joins both forbidden pairs | `report.py:28-38`, `report.py:925-939`, `oracle_consistency.py:124-125` (waiver entries), measured `[FORBIDDEN]` lines |
 | join is order-blind | `report.py:994-1004`, `eval/twin/causal_order.py:3-14` (module docstring), `eval/adversarial/order_controls.py:9` |
-| graph side is ratified/waived | `oracle_consistency.py:110-151` (`_ORDER_BLIND`, all dated 2026-10-02/03/14), scorecard blind-spot + LIMIT 3, `docs/handoff/design-specs/step3_causal-order.json` fact 3 |
+| graph side is ratified/waived | `oracle_consistency.py:110-151` (`_ORDER_BLIND`, all dated 2026-10-02/03/14), scorecard blind-spot + LIMIT 3, `docs/archive/handoff/design-specs/step3_causal-order.json` fact 3 |
 | oracle pairs | `eval/twin/oracle.yaml:89-97` |
 | time-aware counterpart measured 0.0 | this run: `report.latest.json` `causal_order_details.per_forbidden_pair` (both `realised: False`), `forbidden_order_realised_rate = 0.0` |
 | once-frozen baselines unchanged | `eval/twin/baseline_scenarios.json` atoms `scn/ai_to_ot/base/false_correlation_rate=1.0`, `chain_fidelity=0.6` (pinned); `baseline.json` sha256 asserted in `test_causal_order.py:363-364` |

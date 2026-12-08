@@ -22,7 +22,7 @@ against this parser**, so no config here turns n8n's native output into that sha
 
 ```toml vector-n8n.toml
 # Vector: JSON-lines file of n8n audit events -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
-# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/deployment.md or keep it on a trusted segment.
+# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
 # Vector 0.61 does NOT expand env-var references (dollar-brace) unless started with VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true (otherwise the literal text is sent as the token and ws1 answers 401).
 # Records MUST already be in the n8n_audit parser's shape (eventType, user, ...). See n8n.md.
 [sources.n8n]
@@ -57,7 +57,7 @@ request.headers = { "X-Fengarde-Shipper" = "vector", "X-Fengarde-Source" = "n8n-
 
 ```ini fluent-bit-n8n.conf
 # Fluent Bit: JSON-lines file of n8n audit events -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
-# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/deployment.md or keep it on a trusted segment.
+# WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
 # Records MUST already be in the n8n_audit parser's shape (eventType, user, ...). See n8n.md.
 # Outage handling (measured 2026-11-11, README 'Delivery guarantees'): Retry_Limit no_limits + filesystem storage + a tail DB. Create /var/lib/fluent-bit and make it writable by the Fluent Bit user first.
 [SERVICE]

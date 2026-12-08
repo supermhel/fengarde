@@ -36,7 +36,7 @@ Resolution conventions used throughout:
 | 11 | `wp/http-spool-drain` (#166) | `CHANGELOG.md`, `SSOT.md`, `run_all_tests.sh`, `infra/docker-compose.homelab.yml` (add/add) |
 | 12 | `wp/3.3-backup-restore` (#167) | `CHANGELOG.md`, `SSOT.md` |
 | 13 | `wp/3.4-sizing-retention` (#168) | `CHANGELOG.md`, `SSOT.md` |
-| 14 | `wp/4.4-gh3-reverify` (#169) | `CHANGELOG.md`, `SSOT.md`, `docs/gap-hunt-status.md` |
+| 14 | `wp/4.4-gh3-reverify` (#169) | `CHANGELOG.md`, `SSOT.md`, `docs/archive/gap-hunt-status.md` |
 | 15 | `wp/4.5-public-labelled-data` (#170) | `CHANGELOG.md`, `SSOT.md` |
 | 16 | `docs/ws8-edge-time-adr` (#176) | `CHANGELOG.md`, `SSOT.md` |
 | 17 | `docs/ws8-causal-evidence-adr-v2` (#177) | none |
@@ -85,7 +85,7 @@ Resolution conventions used throughout:
     - `CHANGELOG.md`/`SSOT.md`: spool-drain section/row on top.
 12. **#167**, 13. **#168**, 15. **#170**, 16. **#176**: `CHANGELOG.md`/`SSOT.md` only,
     incoming section/row on top.
-14. **#169** `docs/gap-hunt-status.md`, the open-tasks table: #165 rewrote the `GH-2` row
+14. **#169** `docs/archive/gap-hunt-status.md`, the open-tasks table: #165 rewrote the `GH-2` row
     (implemented on PR #165, option C) and #169 rewrote the `GH-3` row (closed as a sample,
     pointer to the WP-4.4 section) and also still carried the old `GH-2` row. Resolution: the
     #165 `GH-2` row plus the #169 `GH-3` row. `CHANGELOG.md`/`SSOT.md`: WP-4.4 on top.

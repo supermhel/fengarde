@@ -14,7 +14,7 @@ All times are UTC, 2026-11-19. Nothing here was patched in product code.
 | 1c `chaos` (kill every ws1..ws9 mid-replay) | **FAIL as run, caused by stale data in the persistent `os-data` volume, not by a product duplicate; re-scoped to this run: 40/40 PASS** (see 1c) |
 | 2 Tenant scoping through nginx :8080 + `live_nginx_check.py` | PASS |
 | 3 HTTP spool against real Redis (#166) | PASS (with a latency finding) |
-| 4 Backup/restore per `docs/upgrade.md` (#167) | PASS after working around 3 runbook defects on a Windows host |
+| 4 Backup/restore per `docs/guides/upgrade.md` (#167) | PASS after working around 3 runbook defects on a Windows host |
 | 5 `docker compose -f infra/docker-compose.yml down` (no `-v`) | done, twice; no volume deleted |
 
 ## Setup and deviations (read first)
@@ -194,12 +194,12 @@ Findings from this step (not patched):
 * **Latency with the bus down is about 3.4 s per event** (12 events: over 20 s, about 60 s to finish; 3 events: 10 s) because each
   `produce` waits for Redis name resolution to fail. A shipper with a normal 10-30 s timeout gives up on a large batch
   before the 202 arrives, although every event was already spooled. The first 12-event POST above is exactly that case: no
-  202 was observed, yet all 12 were spooled and later delivered. The idempotency-key requirement in `docs/ingest-http.md`
+  202 was observed, yet all 12 were spooled and later delivered. The idempotency-key requirement in `docs/guides/ingest-http.md`
   is what makes the shipper's retry safe; the doc could also say that batches during a bus outage are slow.
 * `http_spool_pending_events` read 14 while `http_events_spooled` was 15 (and 15 were then replayed). Gauge looks off by
   one while spooled; I did not chase the cause.
 
-## 4. Backup/restore following `docs/upgrade.md` (#167), 17:20Z-17:24Z
+## 4. Backup/restore following `docs/guides/upgrade.md` (#167), 17:20Z-17:24Z
 
 1. Stack stopped with plain `docker compose -f infra/docker-compose.yml down` (17:20:03Z; "Network infra_default
    Resource is still in use" only because the owner's profile-gated `siem-goatcounter` stays attached; harmless).
@@ -241,7 +241,7 @@ Findings from this step (not patched):
    Data presence is largely the OpenSearch volume surviving `down`; the restore itself is proven by the users, which exist
    only in the deleted-then-restored `rbac-live.sqlite`.
 
-### Runbook defects found (docs/upgrade.md and friends)
+### Runbook defects found (docs/guides/upgrade.md and friends)
 
 1. **The "Verification status: Docker-volume commands untested" banner is now partly outdated**, but the commands are not
    copy-paste safe on Windows Git Bash: `/src/.` is rewritten and `cp` fails, leaving empty staging dirs with only a
@@ -252,7 +252,7 @@ Findings from this step (not patched):
    (it runs `:memory:`), and the spool env vars are not passed through (3 below). The runbook says this for inventory only;
    an operator following it literally on the default compose has only `audit.jsonl` to back up.
 3. `infra/docker-compose.yml` does not pass `TENANT_ID` or `INGEST_HTTP_SPOOL_PATH` to ws1, so the HTTP ingest spool
-   (#166) and the tenant of HTTP-ingested events cannot be set without an overlay, although `docs/ingest-http.md` presents
+   (#166) and the tenant of HTTP-ingested events cannot be set without an overlay, although `docs/guides/ingest-http.md` presents
    both as plain env settings.
 4. `make preflight` / `make up` do not work from Windows Git Bash (`make` missing; `preflight.sh` rejects the OS and exits
    non-zero). `CLAUDE.md` says to override `PYTHON=python` on Windows but not that `make` itself is absent.

@@ -7,7 +7,7 @@
   default, `octet-counting` via `SYSLOG_TCP_FRAMING`; WP-1.2,
   `collectors/syslog_tcp_server.py`; TLS/RFC 5425 is the follow-up PR),
   **live HTTP/JSON over TCP** (`POST /v1/ingest`, default `127.0.0.1:8554`,
-  WP-1.1; see `docs/ingest-http.md`), plus mock SNMP/NetFlow sources (see
+  WP-1.1; see `docs/guides/ingest-http.md`), plus mock SNMP/NetFlow sources (see
   Mocks) — live SNMP/NetFlow transports are not yet wired.
 - Contracts: B (bus topics).
 
@@ -61,7 +61,7 @@
     spool (202) or 503 without a spool. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
-    contract detail and response precedence: `docs/ingest-http.md`.
+    contract detail and response precedence: `docs/guides/ingest-http.md`.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)
