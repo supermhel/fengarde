@@ -786,8 +786,28 @@ def test_wiring() -> None:
           "the check must run before compose up")
 
 
+def _seconds(value: object) -> float:
+    """Compose duration ("180s", "3m", "1m30s", "500ms") in seconds; 0 when absent."""
+    total, units = 0.0, {"h": 3600, "m": 60, "s": 1, "ms": 0.001, "us": 1e-6}
+    for num, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|us|h|m|s)", str(value or "")):
+        total += float(num) * units[unit]
+    return total
+
+
+def test_opensearch_start_period() -> None:
+    """A slow OpenSearch boot must not abort `up`: the healthcheck needs a start period of at least
+    180 s in both profiles (live run 2026-12-08: a 172 s JVM boot aborted the demo profile's `up`
+    with "dependency failed to start" when it had none)."""
+    check(_seconds("1m30s") == 90 and _seconds("500ms") == 0.5 and _seconds(None) == 0, "_seconds parser")
+    for profile, env in (("demo", {}), ("hardened", secrets_env())):
+        hc = yaml_cfg(profile, env)["services"]["opensearch"].get("healthcheck") or {}
+        check(_seconds(hc.get("start_period")) >= 180,
+              f"{profile}: opensearch healthcheck start_period {hc.get('start_period')!r} < 180s")
+
+
 if __name__ == "__main__":
-    for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
+    for fn in (test_opensearch_start_period, test_interpolation, test_demo, test_hardened, test_fail_closed,
+               test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
                test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring):
