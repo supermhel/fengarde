@@ -132,14 +132,19 @@ class HealthState:
     def __init__(self) -> None:
         self.bus_ok = True
         self.last_error = ""
+        self.last_error_class = ""
 
     def mark_ok(self) -> None:
         self.bus_ok = True
         self.last_error = ""
+        self.last_error_class = ""
 
     def mark_error(self, exc: BaseException) -> None:
+        # last_error keeps the detail for in-process use and the log (_throttled_print_exc prints the traceback);
+        # /health shows only last_error_class: an exception text can name the bus host and port (HEALTH-N2).
         self.bus_ok = False
         self.last_error = f"{type(exc).__name__}: {exc}"
+        self.last_error_class = type(exc).__name__
 
 
 class Metrics:
@@ -236,8 +241,10 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
             path = self.path.rstrip("/")
             if path in ("/health", ""):
                 if state is not None and not state.bus_ok:
+                    # HEALTH-N2: the error class only, never the exception text (it can name host:port).
+                    cls = state.last_error_class
                     return self._send(503, {"status": "degraded", "service": service_name,
-                                            "error": state.last_error or "bus unreachable"})
+                                            "error": f"bus unreachable ({cls})" if cls else "bus unreachable"})
                 if health_check is not None:
                     # The service's own liveness (e.g. ws1's ingest listeners). A handler exception is absorbed by the
                     # worker loop and never reached /health, so a dead listener read 200 (review M2b of PR #245).

@@ -462,6 +462,45 @@ def main() -> int:
     check((deep_out["accepted"], deep_out["skipped"]) == (2, 1) and len(deep_got) == 2
           and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a") for x in deep_got),
           f"integrity: a too-deep record is skipped and the other two are accepted and signed, got {deep_out}")
+    # S2 follow-up: the idempotency digest fails closed too. A record too deep to digest is skipped and counted,
+    # the rest of the batch goes on (shared token and per-sender token, both with an idempotency key)
+    for label, sender in (("shared token", None), ("per-sender token", "host-a")):
+        bus = Bus()
+        c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789", sender_tokens={"host-a": TOK_A},
+                              host="127.0.0.1", port=0)
+        dig_out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+                                 idempotency_key="batch-0001", peer_ip="172.21.0.1", sender_id=sender)
+        kept = [m.payload for m in bus.drain("raw.events")]
+        check((dig_out["accepted"], dig_out["skipped"]) == (2, 1) and len(kept) == 2
+              and any("cannot be digested" in e for e in dig_out["errors"]),
+              f"idempotency digest ({label}): a too-deep record is skipped and counted, the other two accepted, got {dig_out}")
+        check(c.events_malformed == 1, f"idempotency digest ({label}): the skip counts as malformed, "
+                                       f"got {c.events_malformed}")
+        again = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+                               idempotency_key="batch-0001", peer_ip="172.21.0.1", sender_id=sender)
+        replay = [m.payload["meta"]["ingest_id"] for m in bus.drain("raw.events")][len(kept):]  # drain keeps the stream
+        check(again["accepted"] == 2 and replay == [p["meta"]["ingest_id"] for p in kept],
+              f"idempotency digest ({label}): a redelivered batch gets the same ingest_ids for the kept records")
+
+    # S2-N1: one per-sender token rotating X-Fengarde-Source labels gets at most MAX_LABELS_PER_SENDER own buckets;
+    # further labels share one overflow bucket, so the sender's per-source rate is bounded
+    cap = mod.MAX_LABELS_PER_SENDER
+    c = HttpJsonCollector(Bus(), ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0,
+                          max_events_per_sec_per_source=1)
+
+    def passes(sender, source):
+        return c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC)], [], idempotency_key=None,
+                              peer_ip="172.21.0.1", source_id=source, sender_id=sender)["accepted"]
+
+    first = sum(passes("host-a", f"dev-{i}") for i in range(cap))
+    extra = sum(passes("host-a", f"dev-{i}") for i in range(cap, cap + 30))
+    check(first == cap and extra == 1,
+          f"S2-N1: {cap} labels get their own bucket, 30 more share one overflow bucket, got {first} + {extra}")
+    check(passes("host-b", "dev-x") == 1, "S2-N1: another sender's labels are not affected by host-a's overflow")
+    check(passes("host-a", "dev-0") == 0, "S2-N1 control: a known label keeps its own (now empty) bucket")
+    check(sum(passes(None, f"lab-{i}") for i in range(cap + 30)) == cap + 30,
+          "S2-N1 control: shared-token labels are not capped (out of scope, unchanged)")
     os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
     try:
         msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},

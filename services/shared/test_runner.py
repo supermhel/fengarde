@@ -416,6 +416,16 @@ def _test_health_degraded():
         except urllib.error.HTTPError as e:
             code = e.code
         check(code == 503, f"degraded /health should be 503, got {code}")
+        # HEALTH-N2: the body names the error class, never the exception text (it can carry host:port)
+        state.mark_error(ConnectionError("Error 111 connecting to redis:6379. Connection refused."))
+        body = ""
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")
+        check("ConnectionError" in body and "redis" not in body and "6379" not in body and "111" not in body,
+              f"degraded /health names the error class only, got {body!r}")
+        check("redis:6379" in state.last_error, "the full detail stays in HealthState.last_error for the log")
         # recovery -> 200 again
         state.mark_ok()
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
