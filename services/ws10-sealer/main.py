@@ -81,7 +81,7 @@ def key_file_problems(path: Path) -> list[str]:
     if not stat.S_ISREG(st.st_mode):
         return [f"the signing key {path} is not a regular file"]
     if os.name != "nt" and st.st_mode & 0o077:
-        return [f"the signing key {path} is readable or writable by group or others "
+        return [f"the signing key {path} has permission bits for group or others "
                 f"(mode {stat.S_IMODE(st.st_mode):04o}); it must be 0400 or 0600"]
     return []
 

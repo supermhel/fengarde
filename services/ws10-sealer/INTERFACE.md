@@ -71,8 +71,8 @@ id). The one-shot `ws10-seal-keygen` (the same image, no network) writes it once
 `/run/fengarde/seal-key/signing-key.pem` on the named volume `seal-key`, mode 0400, owned by uid 10001; the
 sealer mounts that volume read-only. `SEAL_KEY_FILE` names the file. `SEAL_TRUSTED_KEYS_FILE` (optional) lists
 retired public keys, one 64-hex-digit raw key per line, so checkpoints signed before a rotation still verify.
-In the prod profile the sealer refuses a key file that group or others can read or write. A KMS-held key is
-not built.
+In the prod profile the sealer refuses a key file with any permission for group or others (it must be 0400
+or 0600). A KMS-held key is not built.
 
 **Production allow-list (design note DN-7).** `main.check_production_keys` refuses to start unless every signer
 in the key map is an `Ed25519Signer` (not a subclass or look-alike), the verify function is

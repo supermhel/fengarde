@@ -8,7 +8,7 @@
     it refuses to start on it. An OS lock allows one writer per store.
   - The signing key is a file written once by the `ws10-seal-keygen` one-shot (mode 0400, uid 10001), mounted
     read-only; never env, never logged. Production allow-list: an `Ed25519Signer` and `TrustedKeys.verify` only.
-    In prod the sealer refuses OpenSearch settings and a group/other-readable key file.
+    In prod the sealer refuses OpenSearch settings and a key file with any group/other permission.
   - Compose: `ws10-seal-init`, `ws10-seal-keygen` and `ws10-sealer` in the base file, the hardened profile (volume
     guard checks `seal-log` and `seal-key`), the HA overlay and the homelab profile; Prometheus scrapes port 8010.
     The logs are on the named volume `seal-log`: local, not write-once (ADR-013 decision 2). No Helm chart exists.

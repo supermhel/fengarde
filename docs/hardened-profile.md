@@ -133,7 +133,7 @@ WS-3 does (ADR-013 WP-3), so it runs idle; see `services/ws10-sealer/INTERFACE.m
   or any container's environment and is never logged; keygen prints only its key id and public key.
   `ws10-seal-init` (busybox, no network) first gives both sealer volumes to uid 10001 with mode 0700.
 - **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
-  `OPENSEARCH*` variable in its environment, or with a key file that group or others can read.
+  `OPENSEARCH*` variable in its environment, or with a key file that has any permission for group or others.
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes
   made through OpenSearch, not by the host admin (ADR-013 decision 2, the owner's wording). Anyone with
   Docker access on the host can change the volume, the same as every other volume here.

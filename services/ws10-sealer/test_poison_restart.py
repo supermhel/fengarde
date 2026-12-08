@@ -17,7 +17,7 @@ Covers:
 - the DN-7 allow-list refuses a test signer, a foreign verify function, another
   TrustedKeys instance, and a signer whose key is not trusted;
 - keygen writes the key once (mode 0400 on POSIX), never overwrites it, never
-  prints it; `main` refuses a group/other-readable key file, OpenSearch
+  prints it; `main` refuses a key file with group/other bits, OpenSearch
   settings in prod, and a key file that is not an Ed25519 key (exit 2);
 - the tick loop survives a failing tick and stops on shutdown.
 
@@ -301,9 +301,9 @@ def main() -> None:
     if POSIX:
         loose = tmp / "loose.pem"
         loose.write_bytes(made.private_pem())
-        os.chmod(loose, 0o640)  # group-readable is enough to be refused
+        os.chmod(loose, 0o610)  # any group/other bit is refused (mode & 0o077); no read bit needed
         check(any("group or others" in x for x in ws10.key_file_problems(loose)),
-              "main refuses a key file readable by group or others")
+              "main refuses a key file with any permission bit for group or others")
     check(ws10.key_file_problems(tmp / "missing.pem") and "keygen" in ws10.key_file_problems(tmp / "missing.pem")[0],
           "a missing key file names the keygen one-shot")
     check(ws10.opensearch_env_problems({"OPENSEARCH_URL": "x", "REDIS_URL": "y"}) != []
