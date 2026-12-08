@@ -20,11 +20,13 @@ fixtures come from a clean lab VM.
 
 - Installs Sysmon with `sysmon-lab.xml`: EventIDs 1, 3 and 5 for everything,
   EventID 11 only for paths containing `fb-lab`. Lab only, not a production config.
-- Enables the Logon and Process Creation audit subcategories (addressed by GUID,
-  because their names are localized) and command-line logging for 4688.
+- Enables the Logon, Process Creation and Process Termination audit
+  subcategories (addressed by GUID, because their names are localized) and
+  command-line logging for 4688.
 - Creates a local user `fblabuser` with a random password, then generates two
   failed logons (4625), one successful logon (4624), a process start
-  (4688 + Sysmon 1), a network connection (Sysmon 3) and a file write (Sysmon 11).
+  (4688 + Sysmon 1) with its exit (4689 + Sysmon 5), a network connection
+  (Sysmon 3) and a file write (Sysmon 11).
 - Runs Fluent Bit with `fb-lab.conf` (channels Security, System and Sysmon),
   writing `C:\fb-lab\out\records.ndjson`.
 
@@ -57,5 +59,5 @@ From an elevated Windows PowerShell:
 ```
 
 The capture runs of 2026-11-13 used Fluent Bit 4.2.8 and 5.1.5 on Windows 11
-(de-DE); the `-Undo` restore logic above was added after those runs and has not
-been run on a VM yet.
+(de-DE); the `-Undo` restore logic above and the Process Termination auditing
+were added after those runs and have not been run on a VM yet.
