@@ -100,7 +100,47 @@ def test_invalidate_dir_clears_cache_for_that_dir_only():
               "invalidate_dir must NOT touch a different directory's cached allowlist")
 
 
+def _count_resolve(fn):
+    calls: list[str] = []
+    orig = Path.resolve
+
+    def counting(self, *a, **k):
+        calls.append(str(self))
+        return orig(self, *a, **k)
+    Path.resolve = counting  # type: ignore[method-assign]
+    try:
+        fn()
+    finally:
+        Path.resolve = orig  # type: ignore[method-assign]
+    return calls
+
+
+def test_cache_hit_on_absolute_dir_does_not_touch_the_filesystem():
+    """Perf 2026-12-08: load_allowlist runs on every `not_in` evaluation; a
+    cache hit must not call Path.resolve() (a filesystem syscall) each time.
+    Pre-fix: one resolve() per call."""
+    with tempfile.TemporaryDirectory() as d:
+        dabs = Path(d).resolve()
+        (dabs / "x.yml").write_text("entries:\n  - \"a\"\n", encoding="utf-8")
+        first = load_allowlist(dabs, "x")
+        calls = _count_resolve(lambda: [load_allowlist(dabs, "x") for _ in range(100)])
+        check(not calls, f"100 cache hits on an absolute dir called resolve() {len(calls)} times")
+        check(load_allowlist(dabs, "x") is first, "cache hit must return the cached object")
+        # invalidation still works with the memoised directory key
+        invalidate_dir(dabs)
+        check(load_allowlist(dabs, "x") is not first, "invalidate_dir must still drop the entry")
+
+
+def test_relative_dir_is_still_resolved_per_call():
+    """A relative directory's meaning depends on the working directory, so it
+    is NOT memoised: each call resolves it again."""
+    calls = _count_resolve(lambda: [load_allowlist(Path("no_such_rel_dir_xyz"), "x") for _ in range(3)])
+    check(len(calls) >= 3, f"a relative dir must be resolved on every call, got {len(calls)}")
+
+
 def run_all():
+    test_cache_hit_on_absolute_dir_does_not_touch_the_filesystem()
+    test_relative_dir_is_still_resolved_per_call()
     test_exact_match()
     test_cidr_match()
     test_non_cidr_entry_is_exact_only()

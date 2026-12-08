@@ -32,6 +32,29 @@ _log = get_logger("shared.allowlist")
 
 _ALLOWLIST_CACHE: dict[str, "Allowlist"] = {}
 
+# Absolute directory string -> its resolved form. ``Path.resolve()`` is a
+# filesystem call (``GetFinalPathNameByHandle`` on Windows, ``realpath`` on
+# POSIX). ``load_allowlist`` runs on EVERY `not_in` evaluation, so resolving
+# the directory there on each call put two syscalls per event in front of the
+# cache lookup for any rule with two `not_in` selections. That one rule
+# (common_large_outbound_flow) on the zero-infra realistic mix cost ~half of
+# the WS-4 stage time (perf note in benchmark/loadtest.md, 2026-12-08). Only
+# absolute paths are memoised: a relative path's meaning depends on the
+# working directory, so it is still resolved on every call.
+_RESOLVED_DIRS: dict[str, str] = {}
+
+
+def _resolved_dir(allowlists_dir) -> str:
+    raw = str(allowlists_dir)
+    hit = _RESOLVED_DIRS.get(raw)
+    if hit is not None:
+        return hit
+    p = Path(raw)
+    resolved = str(p.resolve())
+    if p.is_absolute():
+        _RESOLVED_DIRS[raw] = resolved
+    return resolved
+
 
 class Allowlist:
     """A loaded allowlist: exact-match strings plus optional CIDR ranges.
@@ -78,7 +101,7 @@ class Allowlist:
 
 def load_allowlist(allowlists_dir: Path, name: str) -> Allowlist:
     """Load (and cache) an allowlist by name from <allowlists_dir>/<name>.yml."""
-    cache_key = f"{Path(allowlists_dir).resolve()}::{name}"
+    cache_key = f"{_resolved_dir(allowlists_dir)}::{name}"
     if cache_key in _ALLOWLIST_CACHE:
         return _ALLOWLIST_CACHE[cache_key]
 
@@ -114,6 +137,6 @@ def invalidate_dir(allowlists_dir: Path) -> None:
     after an operator fixes the file on disk -- without it, a `not_in`
     suppression the operator just repaired would silently stay disabled
     (fail-open noise) instead of resuming."""
-    resolved_str = str(Path(allowlists_dir).resolve())
+    resolved_str = _resolved_dir(allowlists_dir)
     for key in [k for k in _ALLOWLIST_CACHE if k.startswith(resolved_str + "::")]:
         del _ALLOWLIST_CACHE[key]
