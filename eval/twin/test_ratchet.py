@@ -526,7 +526,7 @@ def test_restamp_refusals_and_forged_history() -> None:
     base = ratchet._baseline_doc(atoms, "fp-old")
     head = ratchet._baseline_doc(atoms, "fp-new", stamp={"refreshed_at": "2026-12-08", "inputs": {"a.py": "2"}})
     hist0 = [{"kind": "init", "reason": "first measurement after the full gate", "fingerprint": "fp-old"}]
-    waivers = {"waivers": []}
+    waivers: dict[str, list[dict]] = {"waivers": []}
     def stamp_problems(head_doc: dict, head_hist: list[dict]) -> list[str]:
         return [p for p in ratchet.guard_compare(base, head_doc, hist0, head_hist, waivers, today="2026-12-08")
                 if "stamp changed" in p]
