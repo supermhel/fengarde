@@ -10,7 +10,7 @@ description: >
   interval, and it doesn't group by destination (a host that regularly
   polls several unrelated legitimate services at similar cadences -- e.g. an
   NTP client plus a health-check agent -- can coincidentally look regular
-  too). See docs/archive/superpowers/specs/2026-07-21-periodicity-primitive.md for
+  too). See docs/superpowers/specs/2026-07-21-periodicity-primitive.md for
   the full design rationale and limitations. Tune max_cv tighter (lower) to
   reduce false positives at the cost of missing jittered beacons.
   Threshold 20, not 6 (owner decision Q15, 2026-10-14): with 6 events the
@@ -19,7 +19,7 @@ description: >
   estate; 20 events (19 intervals) is the minimum sample the independent
   review asked for. Cost, stated plainly: a beacon slower than one call per
   3 minutes can no longer reach 20 inside the hour and is not detected
-  (docs/archive/handoff/2026-10-14-q15-q16-measurements.md).
+  (docs/handoff/2026-10-14-q15-q16-measurements.md).
 level: medium
 logsource:
   category: network_activity
