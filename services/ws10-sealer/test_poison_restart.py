@@ -301,7 +301,7 @@ def main() -> None:
     if POSIX:
         loose = tmp / "loose.pem"
         loose.write_bytes(made.private_pem())
-        os.chmod(loose, 0o644)
+        os.chmod(loose, 0o640)  # group-readable is enough to be refused
         check(any("group or others" in x for x in ws10.key_file_problems(loose)),
               "main refuses a key file readable by group or others")
     check(ws10.key_file_problems(tmp / "missing.pem") and "keygen" in ws10.key_file_problems(tmp / "missing.pem")[0],
