@@ -10,13 +10,16 @@ personal machine's commands, user names or LAN addresses end up in it. (The one
 change to your machine is the one-time Windows Sandbox feature below, which needs
 an administrator and a reboot.)
 
-> **The owner runs this. Claude does not.** This folder was written and checked
-> statically (XML, PowerShell syntax, a lint test); it has not been run yet. The
-> first run is the test: expect to fix something. Unverified until then: that
-> SMB logons over loopback produce 4624, 4625 and 4648 with networking disabled, that
-> the logon command runs elevated, that Sysmon logs loopback connections, and that
-> notepad starts on your Windows build. The script checks for the promised records
-> itself and says so if one is missing (see below).
+> **Who runs it.** The owner switches Windows Sandbox on once (below). The capture
+> itself is started by the owner, or by a Claude session when the owner asks for
+> it. First run 2026-12-08 (sandbox build 26100, German locale): the logon command
+> ran elevated and Sysmon logged the loopback connection, but notepad did not start,
+> every `net use` against localhost failed, and the run still said `DONE.txt`
+> because the sandbox writes 4624, 4625 and 4648 of its own. After the fixes a
+> second run the same day passed with the lab account's own logon records. The
+> pairing of exit records came after that run: it was checked by replaying that
+> run's records, not by a new sandbox run. CI cannot run a sandbox: it checks this
+> folder statically and runs the counting and waiting functions on made-up lines.
 
 ## What goes in and what comes out
 
@@ -37,10 +40,15 @@ with start and end times and the expected parent/child and connection pairs),
 hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.txt`,
 `SHA256SUMS.txt` and one marker file:
 
-- `DONE.txt`: every check passed (audit policy and Sysmon install exit codes, a
-  non-empty `records.ndjson`, and at least one record for each of Security 4624,
-  4625, 4648, 4688, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11; the counts are in
-  `environment.json`). The sandbox then shuts down.
+- `DONE.txt`: every check passed (audit policy, log size and Sysmon install exit
+  codes, no scripted step threw or failed unexpectedly, a non-empty
+  `records.ndjson`, at least one record for each of Security
+  4624, 4625, 4648, 4688, 4689, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11, records
+  that name `fblabuser` (8 of 4625, 2 of 4624, 1 of 4648), and the
+  PID churn checks: at least 2000 processes, at least one reused process id, and
+  for every churn process its start record (4688, Sysmon 1) and its own exit record
+  (4689, paired by process id; Sysmon 5, paired by ProcessGuid); the counts are
+  in `environment.json`). The sandbox then shuts down.
 - `INCOMPLETE.txt`: a check failed; it lists what is missing. The sandbox stays
   open so you can read `C:\fb-lab\capture.log` inside it before closing.
 - `ERROR.txt`: the script stopped (for example Fluent Bit did not start or the
@@ -73,8 +81,10 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
 Double-click **`start-capture.cmd`**. It stages the inputs (refusing a Sysmon that
 is not Microsoft-signed), writes `fengarde-capture.generated.wsb` with the absolute
 paths of this folder, prints the hashes of the staged tools and starts Windows Sandbox. Only one sandbox can run at a time. The
-capture takes about 3 to 5 minutes (Fluent Bit start, 19 scripted steps, a
-flush wait) and the sandbox then shuts itself down if every check passed
+capture runs Fluent Bit, 21 scripted steps and a flush wait. The PID churn step
+alone may take up to 4 minutes and the wait for Fluent Bit to catch up up to 5
+more, so allow up to 15 minutes (the first two runs took about 5 to 7). The sandbox
+then shuts itself down if every check passed
 (`shutdown /a` inside it cancels that). Do not close the window before `DONE.txt`
 appears in the output folder. Closing the sandbox wipes everything that is not in the output folder.
 
@@ -85,16 +95,22 @@ command line, file name or manifest entry:
 
 | Phase | Steps | Records it should yield |
 |---|---|---|
-| A benign | `whoami`/`hostname`/`ipconfig`, notepad start and stop, a PowerShell date | Security 4688, Sysmon 1 and 5 |
+| A benign | `whoami`/`hostname`/`ipconfig`, a `ping` started and killed, a PowerShell date | Security 4688, Sysmon 1 and 5 |
 | B process tree | `cmd.exe` runs a `powershell.exe` script that runs `cmd.exe` (whoami, ping) | Sysmon 1 with `ProcessGuid` and `ParentProcessGuid` across three levels |
 | C network | one PowerShell process listens on `127.0.0.1:49321`, another connects | Sysmon 3 on both ends (loopback) |
 | D files | write a file, copy `whoami.exe` to a work path and run it, delete the file | Sysmon 11 (paths containing `fb-lab` only), Sysmon 1 from an unusual path |
-| E logons | create `fblabuser`, 2 failed then 1 successful network logon, a burst of 6 failures, a success | Security 4720, 4625, 4624, 4648 (4648 and the loopback SMB logons are unverified until the first run) |
+| E logons | create `fblabuser`, 2 failed then 1 successful network logon (`LogonUser`, no SMB), a burst of 6 failures, then a process started as that user | Security 4720, 4625 and 4624 with logon type 3, then 4648 and 4624 with logon type 2 |
 | F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
+| G PID churn | up to 4000 short-lived `cmd.exe` processes, one after another, for at most 4 minutes, then one marker process | Security 4688 and 4689, Sysmon 1 and 5, in bulk, with process ids handed out again |
 
 The ATT&CK ids are labels for the simulated action, not a claim that the sandbox was
 attacked. Sysmon 3 is loopback only because the sandbox has no network by design;
 real cross-host flows need a different capture.
+
+Process exits (4689) need the Process Termination audit subcategory, which the
+script enables next to Process Creation; it also raises the Security and Sysmon
+log sizes to 256 MB so the churn cannot wrap them. Both happen only inside the
+sandbox and are discarded with it.
 
 ## Before anything is committed
 
@@ -121,9 +137,10 @@ repo path (`output\` is git-ignored, but check). Keep the raw `output\` folder o
 - Needs a recent Sysmon: the lab config uses schema 4.90 (Sysmon 15 or newer).
 - One machine, one run: no ground truth beyond the manifest's own markers. It is a
   capture for parser and key-extraction checks, not a detection-quality dataset.
-- If a step fails inside the sandbox it is logged (`exit_code` in the manifest) and the
-  run continues. The two steps that fail on purpose (wrong passwords, E02 and E04)
-  carry `nonzero_exit_expected: true`; any other non-zero `exit_code` is a real
-  failure, so read `capture.log` before using a capture.
+- If a step fails inside the sandbox it is logged (`exit_code` and `error` in the
+  manifest), the run continues and ends with `INCOMPLETE.txt`. The two steps that fail
+  on purpose (wrong passwords, E02 and E04) carry `nonzero_exit_expected: true`.
+- The wrong and right logons come from one process on one machine: no remote source
+  address, and no SMB records.
 - `SHA256SUMS.txt` covers the other files in the output folder, not the marker file
   (`DONE.txt`, `INCOMPLETE.txt` or `ERROR.txt`) that is written after it.

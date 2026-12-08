@@ -658,6 +658,8 @@ jobs:
         run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
       - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
         run: python tools/test_sender_tokens_hardened.py
+      - name: Sandbox capture kit, runs its counting functions on Windows PowerShell 5.1
+        run: python tools/test_lab_sandbox.py
 
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
