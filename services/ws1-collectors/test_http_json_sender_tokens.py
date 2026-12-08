@@ -31,6 +31,8 @@ import http.client
 import json
 import os
 import sys
+import tempfile
+import types
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +45,8 @@ os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
 from shared.bus import Bus  # noqa: E402
 from shared import sender_auth  # noqa: E402
 from collectors import http_json_collector as mod  # noqa: E402
+from collectors import syslog_dispatch  # noqa: E402
+from collectors.spool import BoundedSpool  # noqa: E402
 from collectors.http_json_collector import HttpJsonCollector, parse_sender_tokens, validate_sender_tokens  # noqa: E402
 
 FAILS: list = []
@@ -283,8 +287,6 @@ def main() -> int:
     check(mod.MAX_SENDER_ID_LEN < mod.MIN_SENDER_TOKEN_LEN, "M1: an id can never be long enough to be a token")
 
     # 7. review M2: BOM file, missing file
-    import os  # noqa: PLC0415
-    import tempfile  # noqa: PLC0415
     with tempfile.TemporaryDirectory() as d:
         bom = os.path.join(d, "tokens.txt")
         with open(bom, "w", encoding="utf-8-sig") as fh:      # what PowerShell 5.1 -Encoding utf8 writes
@@ -462,6 +464,95 @@ def main() -> int:
     check((deep_out["accepted"], deep_out["skipped"]) == (2, 1) and len(deep_got) == 2
           and all(sender_auth.verified_sender_auth(KEY.encode(), x) == ("token", "host-a") for x in deep_got),
           f"integrity: a too-deep record is skipped and the other two are accepted and signed, got {deep_out}")
+    # S2 follow-up: the idempotency digest fails closed too. A record too deep to digest is skipped and counted,
+    # the rest of the batch goes on (shared token and per-sender token, both with an idempotency key)
+    for label, sender in (("shared token", None), ("per-sender token", "host-a")):
+        bus = Bus()
+        c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789", sender_tokens={"host-a": TOK_A},
+                              host="127.0.0.1", port=0)
+        dig_out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+                                 idempotency_key="batch-0001", peer_ip="172.21.0.1", sender_id=sender)
+        kept = [m.payload for m in bus.drain("raw.events")]
+        check((dig_out["accepted"], dig_out["skipped"]) == (2, 1) and len(kept) == 2
+              and any("cannot be digested" in e for e in dig_out["errors"]),
+              f"idempotency digest ({label}): a too-deep record is skipped and counted, the other two accepted, got {dig_out}")
+        check(c.events_malformed == 1, f"idempotency digest ({label}): the skip counts as malformed, "
+                                       f"got {c.events_malformed}")
+        again = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deep, json.loads(REC)], [],
+                               idempotency_key="batch-0001", peer_ip="172.21.0.1", sender_id=sender)
+        replay = [m.payload["meta"]["ingest_id"] for m in bus.drain("raw.events")][len(kept):]  # drain keeps the stream
+        check(again["accepted"] == 2 and replay == [p["meta"]["ingest_id"] for p in kept],
+              f"idempotency digest ({label}): a redelivered batch gets the same ingest_ids for the kept records")
+
+    # S2-N1: one per-sender token rotating X-Fengarde-Source labels gets at most MAX_LABELS_PER_SENDER own buckets;
+    # further labels share one overflow bucket, so the sender's per-source rate is bounded
+    cap = mod.MAX_LABELS_PER_SENDER
+    warned: list = []
+
+    class _Log:
+        def info(self, *_a, **_k):
+            pass
+
+        def warn(self, msg, **fields):
+            warned.append((msg, fields))
+
+    c = HttpJsonCollector(Bus(), ingest_token=SHARED + "-padding-0123456789",
+                          sender_tokens={"host-a": TOK_A, "host-b": TOK_B}, host="127.0.0.1", port=0,
+                          max_events_per_sec_per_source=1, logger=_Log())
+
+    def passes(sender, source):
+        return c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC)], [], idempotency_key=None,
+                              peer_ip="172.21.0.1", source_id=source, sender_id=sender)["accepted"]
+
+    # the token buckets read a frozen clock here, so no bucket refills while the test runs (no timing dependence)
+    real_time = syslog_dispatch.time
+    syslog_dispatch.time = types.SimpleNamespace(monotonic=lambda: 1000.0, time=real_time.time)  # type: ignore[assignment]
+    try:
+        first = sum(passes("host-a", f"dev-{i}") for i in range(cap))
+        extra = sum(passes("host-a", f"dev-{i}") for i in range(cap, cap + 30))
+        check(first == cap and extra == 1,
+              f"S2-N1: {cap} labels get their own bucket, 30 more share one overflow bucket, got {first} + {extra}")
+        check(c.metrics()["http_sender_label_overflow"] == 30,
+              f"S2-N1: every record routed to the overflow bucket is counted on /metrics, got {c.metrics()}")
+        check(len(warned) == 1 and warned[0][1].get("sender") == "host-a" and TOK_A not in repr(warned),
+              f"S2-N1: one log line when a sender first reaches the cap, naming the sender and no token, got {warned}")
+        check(passes("host-b", "dev-x") == 1, "S2-N1: another sender's labels are not affected by host-a's overflow")
+        check(passes("host-a", "dev-0") == 0, "S2-N1 control: a known label keeps its own (now empty) bucket")
+        check(sum(passes(None, f"lab-{i}") for i in range(cap + 30)) == cap + 30,
+              "S2-N1 control: shared-token labels are not capped (out of scope, unchanged)")
+    finally:
+        syslog_dispatch.time = real_time  # type: ignore[assignment]
+
+    # A record nested to the deepest depth the parser accepts passes the parse (and the digest), but the event that
+    # wraps it cannot be serialised by the bus. That is a bad record: skipped and counted as malformed, the rest of
+    # the batch accepted, no bus-down hold (nothing is spooled), with or without an idempotency key.
+    lo, hi = 1, 200_000
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        try:
+            json.loads('{"a":' * mid + "1" + "}" * mid)
+            lo = mid
+        except RecursionError:
+            hi = mid - 1
+    deepest = json.loads('{"a":' * lo + "1" + "}" * lo)
+    for idem in (None, "batch-deep-01"):
+        with tempfile.TemporaryDirectory() as td:
+            bus = Bus()
+            c = HttpJsonCollector(bus, ingest_token=SHARED + "-padding-0123456789", host="127.0.0.1", port=0,
+                                  spool=BoundedSpool(str(Path(td) / "s.jsonl")))
+            ser_out = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC), deepest, json.loads(REC)], [],
+                                     idempotency_key=idem, peer_ip="172.21.0.1")
+            check((ser_out["accepted"], ser_out["skipped"], ser_out["dropped"], ser_out["spooled"]) == (2, 1, 0, 0)
+                  and len(bus.drain("raw.events")) == 2,
+                  f"bad payload (depth {lo}, key {idem}): skipped, the other two accepted, nothing spooled, got {ser_out}")
+            check(c.events_malformed == 1 and c.events_dropped == 0,
+                  f"bad payload (key {idem}): counted as malformed, not dropped, got {c.metrics()}")
+            check(c._bus_down_until <= mod.time.monotonic(),
+                  f"bad payload (key {idem}): no bus-down hold starts")
+            nxt = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC)], [], idempotency_key=None,
+                                 peer_ip="172.21.0.1")
+            check(nxt["accepted"] == 1 and nxt["spooled"] == 0,
+                  f"bad payload (key {idem}): the next batch goes straight to the bus, got {nxt}")
     os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
     try:
         msg = error_text(lambda: HttpJsonCollector(Bus(), ingest_token=None, sender_tokens={"host-a": TOK_A},

@@ -149,7 +149,12 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   as `meta.shipper_proxy_ip`. A request from an untrusted peer can never spoof its address. The TLS profile sets this to Caddy's single fixed address (172.31.250.2), never to a whole private range: any other container on the compose network is then an ordinary client whose header is ignored. The forwarded IP is normalised (IPv6 case/compression, v4-mapped) before it becomes a key.
 - **Per-source cap.** `INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE` (default 0 = off) limits one source's share of the tenant
   ceiling (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). Under a per-sender token the bucket is keyed by (sender, label), so a sender
-  that claims another sender's label drains only its own bucket; with the shared token the label alone is the key. The older nested per-IP bucket ran at the same rate as the tenant bucket and
+  that claims another sender's label drains only its own bucket; with the shared token the label alone is the key.
+  One per-sender token gets its own bucket for at most 64 labels; further labels from that sender share one overflow
+  bucket, so rotating labels cannot multiply the sender's rate (at most 65 times the per-source cap). Labels are kept
+  until ws1 restarts: a sender with more than 64 devices behind one token shares the overflow bucket for the rest.
+  Records routed to an overflow bucket are counted in `http_sender_label_overflow` on `/metrics`, and ws1 logs one
+  line per sender when it first reaches the cap. The older nested per-IP bucket ran at the same rate as the tenant bucket and
   could never bind first, which is why a separate lower cap exists.
 
 ## Response codes (precedence)

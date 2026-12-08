@@ -114,6 +114,7 @@ def main():
     check(ev["siem"].get("sender", {}).get("auth") == {"method": "token", "id": "host-a"},
           f"integrity: a genuine signed sender_auth is copied, got {ev['siem'].get('sender')}")
     before = ws2.SENDER_AUTH_STATS["sender_auth_rejected"]
+    before_unkeyed = ws2.SENDER_AUTH_STATS["sender_auth_unkeyed"]
     forged = {
         "no signature (written onto the bus directly)": dict(good),
         "signed with another key": signed(good, key="another-key-that-is-long-enough-0123456"),
@@ -135,6 +136,8 @@ def main():
         check(ev["siem"].get("sender") == {"ip": "10.0.0.1"}, f"integrity: {label}: not copied, got {ev['siem'].get('sender')}")
     check(ws2.SENDER_AUTH_STATS["sender_auth_rejected"] - before == len(forged),
           "integrity: every dropped sender_auth is counted (sender_auth_rejected)")
+    check(ws2.SENDER_AUTH_STATS["sender_auth_unkeyed"] == before_unkeyed,
+          "counter split: with a usable key, a bad signature never counts as sender_auth_unkeyed")
     ev, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE.replace("admin", "root"), "meta": ok})
     check(ev is not None and "auth" not in ev["siem"].get("sender", {}),
           "integrity: a genuine meta replayed onto another record is not copied")
@@ -145,9 +148,18 @@ def main():
         else:
             os.environ["FENGARDE_SENDER_AUTH_KEY"] = value
         try:
+            rejected0 = ws2.SENDER_AUTH_STATS["sender_auth_rejected"]
+            unkeyed0 = ws2.SENDER_AUTH_STATS["sender_auth_unkeyed"]
             ev = run(signed(good, key=value or KEY) if value else ok)
             check(ev["siem"].get("sender") == {"ip": "10.0.0.1"},
                   f"integrity: ws2 key {label}: nothing is copied (fail closed), got {ev['siem'].get('sender')}")
+            check(ws2.SENDER_AUTH_STATS["sender_auth_unkeyed"] - unkeyed0 == 1
+                  and ws2.SENDER_AUTH_STATS["sender_auth_rejected"] == rejected0,
+                  f"counter split: ws2 key {label}: counted as sender_auth_unkeyed, not as sender_auth_rejected")
+            ev, _ = ws2.normalize_one({"source_type": "linux_ssh", "raw": LINE,
+                                       "meta": {"received_at": 1700000000, "ingest_id": "u0"}})
+            check(ws2.SENDER_AUTH_STATS["sender_auth_unkeyed"] - unkeyed0 == 1,
+                  f"counter split: ws2 key {label}: an event without sender_auth counts nothing")
         finally:
             os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
 

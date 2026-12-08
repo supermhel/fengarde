@@ -51,6 +51,17 @@ def fingerprint_files(root: Path = ROOT) -> list[Path]:
     return out
 
 
+def input_digests(root: Path = ROOT) -> dict[str, str]:
+    """Per-file manifest of the same inputs: relative path -> first 16 hex of sha256(LF-normalized bytes).
+
+    The ratchet baseline keeps it next to its stamp, so a stamp that no longer matches the current inputs can
+    name the files that changed since the refresh instead of only saying "different"."""
+    root = Path(root)
+    return {path.relative_to(root).as_posix():
+            hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+            for path in fingerprint_files(root)}
+
+
 def system_fingerprint(root: Path = ROOT) -> str:
     """Hash relative paths and LF-normalized bytes in a fixed sorted order."""
     root = Path(root)

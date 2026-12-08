@@ -125,6 +125,51 @@ top of the policy:
   bucket; the old copy disappears with its index. A record that gets no update
   in the last 35 days before its bucket expires is deleted with it.
 
+**Late and backfilled records.** The bucket name comes from the source's
+first-seen time, but ISM counts the 365 days from the day the bucket index was
+*created*. So how long a record that arrives late is kept depends on its age:
+
+| First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again) |
+|---|---|---|
+| more than 330 days ago (a backfill) | today's | 365 days after it arrived |
+| 330 days ago or less, its day's bucket already exists | that day's | that bucket's delete, 365 days after the bucket was created (its day, or later if it was first created late): as little as 35 days after it arrived |
+| 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 moves it to today's |
+
+An update keeps a record alive in every case: it is moved before its bucket is
+deleted (the rule above).
+
+**Why the bucket keeps the source time (S7b follow-up F6).** Bucketing these two
+families by WS-3's processing day instead would cap their bucket count at one
+per day of operation. It would not cap the cluster's: `events-*`, `alerts-*` and
+`incidents-*` are day-bucketed by source time too, with no floor, so a source
+that sends logs spread over N past days already creates up to N buckets in each
+of those families. Entities and graphs add two more buckets per such day. A
+floor on source time belongs in one rule for every family, not in these two
+alone; it is a follow-up, not built. Until then, watch the shard count after a
+replay or backfill (`GET _cat/shards?v`): each bucket is one primary shard and
+one replica (the index templates below).
+
+**Index templates (S7b follow-up F5).** `contracts/opensearch-mappings/entities.json`
+(`entities-*.*.*`) and `incident-graphs.json` (`incident-graphs-*.*.*`) give every new
+day bucket one shard, one replica and the same mapping (`dynamic: false`: the ids,
+tenant and times are mapped, the record body stays in `_source`), so buckets
+cannot drift apart. The patterns are the ISM ones, so a flat pre-S7b index
+(`entities`, `entities-{tenant}`) re-created later, by a rollback or a restore,
+does not take the template. The CI `opensearch-integration` lane proves this on
+a real cluster with the security plugin off. `infra/provision.sh` and `tools/migrate_opensearch.py`
+install them. A template applies only to indices created after it is installed:
+buckets made before keep the mapping OpenSearch guessed for them, and
+Dashboards may show a field as conflicting across old and new buckets.
+
+**Placement lookups (S7b follow-up F2).** WS-3 looks up where each id already
+lives once per batch: one `terms` search on `_id` over `entities*` (or
+`incident-graphs*`) per 500 ids that its 300-second cache does not know. That
+replaced one search per id. A 429 or 5xx answer is retried once in place; a
+second failure fails every uncached message of that family in the batch, so two
+versions of one id still fail together. Each search still fans out to every
+bucket's shards, so its cost grows with retention and tenants. It has not been
+measured under load.
+
 Limits: if you shorten the delete age below 330 days, lower
 `canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
 and only come back with their next update. Until the old index is gone,
