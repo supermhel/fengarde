@@ -12,7 +12,7 @@ upgrade step calls.
 **Honest scope:** this manages TEMPLATES only (every non-``ism-*`` ``*.json``
 in ``contracts/opensearch-mappings/`` -- as of 2026-08-18: ``events-bank``,
 ``events-common``, ``events-dc``, ``assets``, ``alerts``, ``reports``,
-``incidents``, auto-discovered by ``load_templates()``, not hand-listed
+``incidents``, and since S7b follow-up F5 ``entities`` and ``incident-graphs``; auto-discovered by ``load_templates()``, not hand-listed
 here). The ``ism-*.json`` files in the same directory are ISM *retention
 policies*
 (a different resource at ``_plugins/_ism/policies/<name>``, installed by

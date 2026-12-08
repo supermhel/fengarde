@@ -667,6 +667,47 @@ class OpenSearchStore(StorageAdapter):
         index = preferred_index(list(found))
         return index, found[index]
 
+    # Ids per locate_canonical search. With up to LOCATE_HITS_PER_ID copies each,
+    # one chunk stays within the default index.max_result_window (10,000).
+    LOCATE_CHUNK = 500
+    LOCATE_HITS_PER_ID = 20
+
+    def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
+        """One ``terms`` search on ``_id`` over ``{family}*`` per chunk of ids,
+        instead of one search per id (S7b follow-up F2). Not ``_msearch``: that
+        still runs one search per id, each fanning out to every day bucket's shards;
+        one ``terms`` search is one shard request per shard for the whole chunk.
+        ``_source`` is off: placement needs only the index names. Should a chunk
+        have more copies than the page holds (``hits.total`` above the hits
+        returned), that chunk falls back to per-id lookups rather than guess."""
+        if family not in ("entities", "incident-graphs"):
+            raise ValueError(f"not a canonical family: {family!r}")
+        wanted = list(dict.fromkeys(str(d) for d in doc_ids))
+        out: dict[str, str] = {}
+        for start in range(0, len(wanted), self.LOCATE_CHUNK):
+            chunk = wanted[start:start + self.LOCATE_CHUNK]
+            body = {"size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
+                    "track_total_hits": True, "query": {"terms": {"_id": chunk}}}
+            try:
+                result = self._request("POST", f"/{family}*/_search", body)
+            except urllib.error.HTTPError as exc:
+                if _read_error_is_index_missing(exc):
+                    continue
+                _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
+                raise
+            hits = result.get("hits", {}).get("hits", [])
+            total = result.get("hits", {}).get("total", {})
+            total_n = total.get("value") if isinstance(total, dict) else total
+            if isinstance(total_n, int) and total_n > len(hits):
+                out.update(super().locate_canonical(family, chunk))
+                continue
+            copies: dict[str, list[str]] = {}
+            for h in hits:
+                if isinstance(h.get("_id"), str) and isinstance(h.get("_index"), str):
+                    copies.setdefault(h["_id"], []).append(h["_index"])
+            out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
+        return out
+
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,
         2026-09-04). Wildcard covers both the flat default-tenant "entities"

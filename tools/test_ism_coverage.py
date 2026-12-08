@@ -77,6 +77,14 @@ def policy_patterns() -> dict[str, list[str]]:
     return out
 
 
+def hardened_indexer_patterns() -> list[str]:
+    """index_patterns of the fengarde_indexer role that hardened-entrypoint.sh writes into roles.yml."""
+    sh = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    block = sh.split("\nfengarde_indexer:\n  reserved: false\n  description:", 1)
+    m = re.search(r"index_patterns:\s*\[([^\]]*)\]", block[1]) if len(block) == 2 else None
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
+
+
 def installed_by_provision() -> set[str]:
     sh = (ROOT / "infra" / "provision.sh").read_text(encoding="utf-8")
     m = re.search(r"for pol in ([^;]+?); do", sh)
@@ -123,6 +131,35 @@ def main() -> int:
     check(all(template_for(n) != "unknown" for n in names if not n.startswith("reports-")),
           "a routed index has no template_for entry")
 
+    # S7b follow-up F5: every written index also gets exactly one index template (mapping +
+    # shard count), the one router.template_for names, and provision.sh installs every template file.
+    templates = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted(MAPPINGS.glob("*.json"))
+                 if not f.stem.startswith("ism-")}
+    for n in sorted(names):
+        hit = [t for t, tb in templates.items()
+               if any(fnmatch.fnmatchcase(n, g) for g in tb.get("index_patterns", []))]
+        check(len(hit) == 1, f"{n}: matched by index templates {hit}, expected exactly one")
+        if len(hit) == 1:
+            if not n.startswith("reports-"):
+                check(hit[0] == template_for(n), f"{n}: template {hit[0]} but router.template_for says {template_for(n)}")
+            settings = templates[hit[0]].get("template", {}).get("settings", {})
+            check(settings.get("number_of_shards") == 1, f"{hit[0]}: number_of_shards must be 1, got {settings}")
+    for n in LEGACY_FLAT:  # a template only applies at creation, but no flat name should start a new family
+        hit = [t for t, tb in templates.items() if n in tb.get("index_patterns", [])]
+        check(not hit, f"{n}: a flat pre-S7b index named literally by template {hit}")
+    tm = re.search(r"for tmpl in ([^;]+?); do", (ROOT / "infra" / "provision.sh").read_text(encoding="utf-8"))
+    tmpl_inst = set(tm.group(1).split()) if tm else set()
+    check(tmpl_inst == set(templates),
+          f"infra/provision.sh installs templates {sorted(tmpl_inst)} but template files are {sorted(templates)}")
+
+    # S7b follow-up F4: under the hardened profile WS-3 is fengarde_indexer, so every index it
+    # writes (and the flat pre-S7b ones it still reads and updates) must match a role pattern.
+    role_patterns = hardened_indexer_patterns()
+    check(bool(role_patterns), "no fengarde_indexer index_patterns found in infra/opensearch/hardened-entrypoint.sh")
+    for n in sorted(names) + list(LEGACY_FLAT):
+        check(any(fnmatch.fnmatchcase(n, g) for g in role_patterns),
+              f"{n}: WS-3 writes this index but the hardened fengarde_indexer role patterns {role_patterns} miss it")
+
     # the policies keep their documented lifetimes (a typo here silently changes retention)
     expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
                    "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400,
@@ -149,7 +186,8 @@ def main() -> int:
     print(f"[OK] ism coverage: {len(names)} written index names, "
           f"{sum(1 for v in covered_by.values() if v != 'EXEMPT')} covered by policy, "
           f"{sum(1 for v in covered_by.values() if v == 'EXEMPT')} exempt with reason; "
-          f"{len(inst)} policies installed by provision.sh")
+          f"{len(inst)} policies and {len(tmpl_inst)} index templates installed by provision.sh; "
+          f"hardened fengarde_indexer role covers every written and flat index")
     return 0
 
 

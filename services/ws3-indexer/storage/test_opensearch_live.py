@@ -313,6 +313,32 @@ def _test_one_record_across_buckets(store: OpenSearchStore):
         found = store.find_entity(old)
         check(found is not None and found[0] == today_bucket and found[1].get("marker") == "moved",
               f"a record in {old_bucket} must move to {today_bucket}, got {found}")
+
+        # S7b follow-up F2: the batch placement lookup (one terms search) gives the same
+        # answer as the per-id lookup, including the newest of two copies.
+        located = store.locate_canonical("entities", [eid, old, f"live-absent-{uuid.uuid4()}"])
+        check(located == {eid: first_bucket, old: today_bucket},
+              f"locate_canonical must match find_entity ({first_bucket}, {today_bucket}), got {located}")
+        canonical._LOCATORS.clear()
+        fresh = f"live-batch-{uuid.uuid4()}"
+        results = ws3.BatchIndexHandler(store).handle_batch(
+            [entity(eid, now - 1 * day_ms, "c"), entity(fresh, now - 3 * day_ms, "n")])
+        made.add(route(entity(fresh, now - 3 * day_ms, "n"))[0])
+        store._request("POST", f"/entities-{tenant}-*/_refresh")
+        check(results == [None, None], f"batch placement on a real cluster, got {results}")
+        found = store.find_entity(eid)
+        check(found is not None and found[0] == first_bucket and found[1].get("marker") == "c",
+              f"the batch path updates the record where it is ({first_bucket}), got {found}")
+
+        # S7b follow-up F5: a new bucket takes the entities template (one shard, strict
+        # top-level ids), not a guessed dynamic mapping.
+        settings = store._request("GET", f"/{first_bucket}/_settings").get(first_bucket, {})
+        shards = settings.get("settings", {}).get("index", {}).get("number_of_shards")
+        check(shards == "1", f"{first_bucket} must come from the entities template (1 shard), got {shards}")
+        mapping = store._request("GET", f"/{first_bucket}/_mapping").get(first_bucket, {})
+        props = mapping.get("mappings", {}).get("properties", {})
+        check(props.get("entity_id", {}).get("type") == "keyword" and props.get("first_seen_ms", {}).get("type") == "date",
+              f"{first_bucket} must carry the template mapping, got {props.get('entity_id')} {props.get('first_seen_ms')}")
     finally:
         for idx in made:
             try:
