@@ -56,9 +56,9 @@ chardet==7.7.0 \
     --hash=sha256:eb625c3ab2386ca7f3be9ac2b9b822f4c5b792595c8bb8100b3b6ea68120e92c \
     --hash=sha256:f8783b6e24a044ed9b53aa130ffafac4286aaf4a953f7843a3c1a261d7c77971 \
     --hash=sha256:feb66c96264e3e6a9ff0c7318ce0028800b6c18ad07c8000d2404a108d1ef767
-cyclonedx-bom==9.0.1 \
-    --hash=sha256:1647265d0d8471b561ed86d61eb8a99ae873b25736fbda754c5702daeac5ecb8 \
-    --hash=sha256:af0668d3a3e737fc06c5b37b674ca9ac74fd3453a09e62f379a9f0e1119ef86d
+cyclonedx-bom==9.0.2 \
+    --hash=sha256:0a5ef63f9e22fd68058fa775666cfd5c77b5764911e56f2094f6d0ffad81973d \
+    --hash=sha256:80db0bba11a2dcfdabd7383e374ad3b0aab9d359bb107ff12dd0e8da85bd2398
 cyclonedx-python-lib==11.12.0 \
     --hash=sha256:0e807521a921a5c3cb8ce1153f8a61d29eedfe76a46aac2796b7c6b573391a54 \
     --hash=sha256:16767c4039de90c04e9f03348f8f0ed4b8ff842eaa7eefcad3a95685f970dacf

@@ -69,6 +69,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      # Failed probes in the first 180 s do not count; a fast boot is still healthy on its first good
+      # probe. Without it, a JVM boot over ~100 s (172 s on a busy laptop, docs/live-checks-2026-12-08.md)
+      # turned unhealthy and `up` aborted with "dependency failed to start", so ws3 never started.
+      start_period: 180s
 
   dashboards:
     image: opensearchproject/opensearch-dashboards:2.13.0

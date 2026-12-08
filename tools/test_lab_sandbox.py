@@ -1,7 +1,8 @@
-"""RD1: static checks for the Windows Sandbox capture kit (lab/windows/sandbox/).
+"""RD1: checks for the Windows Sandbox capture kit (lab/windows/sandbox/).
 
-The kit is run by the owner on Windows; CI cannot run it. This pins what can be
-checked without a sandbox. Property checks (real structure): the .wsb template
+CI cannot run a sandbox. This pins what can be checked without one. Where PowerShell
+is installed, lab_sandbox_functions_check.ps1 runs the script's record counting,
+churn gate and drain wait on made-up lines. Property checks (real structure): the .wsb template
 parsed as XML keeps its isolation (no network or clipboard, exactly two mapped
 folders, the input one read-only, no host path baked in); the step ids are derived
 from the script and must be unique and match the count the README states; both
@@ -86,7 +87,7 @@ def test_inside_script():
     if g >= 0:
         check("throw" in code[g + 1], "the guard must throw on the next line")
         for change in (r"auditpol /set", r"\bnet user\b", r"-accepteula", r"Set-ItemProperty", r"schtasks /create",
-                       r"Start-Process -FilePath \$fbExe"):
+                       r"Start-Process -FilePath \$fbExe", r"wevtutil sl"):
             i = first_index(code, change)
             check(i < 0 or i > g, f"state change /{change}/ at code line {i} must come after the guard at {g}")
 
@@ -109,10 +110,10 @@ def test_inside_script():
     ips = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", joined))
     check(ips <= {"127.0.0.1"}, f"only loopback addresses are allowed in the script, found {sorted(ips)}")
 
-    # steps: derived, unique, phases A-F, count matches what the README states
-    steps = re.findall(r"^\s*Step '(FBLAB-[A-F]\d\d)'", s, re.M)
+    # steps: derived, unique, phases A-G, count matches what the README states
+    steps = re.findall(r"^\s*Step '(FBLAB-[A-G]\d\d)'", s, re.M)
     check(len(steps) == len(set(steps)), f"duplicate step ids: {steps}")
-    check({x[6] for x in steps} == set("ABCDEF"), f"phases present: {sorted({x[6] for x in steps})}")
+    check({x[6] for x in steps} == set("ABCDEFG"), f"phases present: {sorted({x[6] for x in steps})}")
     readme = text(SB / "README.md")
     m = re.search(r"(\d+) scripted steps", readme)
     stated = m.group(1) if m else None
@@ -120,9 +121,10 @@ def test_inside_script():
     for needle in ("sequence-manifest.json", "environment.json", "SHA256SUMS.txt", "expected_edges", "nonzero_exit_expected"):
         check(needle in joined, f"{needle} missing from the in-sandbox script")
 
-    # the promised records are checked: 11 (channel, id) pairs, each named in the README
+    # the promised records are checked: 12 (channel, id) pairs, each named in the README
     req = re.findall(r"@\(\$(?:secCh|sysCh), (\d+)\)", joined)
-    check(len(req) == 11, f"expected 11 required (channel, EventID) pairs, got {len(req)}")
+    check(len(req) == 12, f"expected 12 required (channel, EventID) pairs, got {len(req)}")
+    check("@($secCh, 4689)" in joined, "Security 4689 must be one of the promised records")
     for eid in set(req):
         check(eid in readme, f"README does not mention required EventID {eid}")
 
@@ -141,6 +143,53 @@ def test_inside_script():
     check(re.search(r"WriteAllText\(\"\$outD\\records\.ndjson\", \$text\.Replace\(\$pw, \$redacted\)", joined) is not None,
           "records.ndjson must leave the sandbox through the password redaction")
     check(not re.search(r"Copy-Item[^\n]*records\.ndjson", joined), "the raw records file must not be copied out directly")
+
+
+def test_first_run_fixes():
+    """The first sandbox run wrote DONE.txt although notepad never started and every logon step had failed."""
+    s = "\n".join(code_lines(text(SB / "sandbox-capture.ps1")))
+    check('if ($threw) { Problem "step $id threw: $threw" } elseif ($code -ne 0 -and -not $expectNonzero) '
+          '{ Problem "step $id failed (exit $code)" }' in s, "a thrown or unexpectedly failed step must make the capture INCOMPLETE")
+    check("if ($threw -and $code -eq 0) { $code = -1 }" in s, "a step that threw must not be recorded with exit_code 0")
+    check(not re.search(r"net use(?!r)", s) and "notepad" not in s, "net use and notepad do not work in the sandbox")
+    for step in ("E02", "E03", "E04"):
+        line = next((ln for ln in s.splitlines() if ln.strip().startswith(f"Step 'FBLAB-{step}'")), "")
+        check("Invoke-Logon $labUser" in line, f"{step} must log on with Invoke-Logon")
+    check("-Credential $cred" in s, "E05 must start a process with explicit credentials (4648)")
+    check("$wanted = [ordered]@{ 'Security|4625' = 8; 'Security|4624' = 2; 'Security|4648' = 1 }" in s
+          and 'Problem "logon records for $labUser are missing' in s,
+          "the DONE gate must count logon records that name the lab account")
+    check('$ln.Contains("`"$labUser`"")' in s, "logon records must be matched on the lab account")
+
+
+def test_process_exit_auditing_and_churn():
+    s = "\n".join(code_lines(text(SB / "sandbox-capture.ps1")))
+    end_guid = "{0CCE922C-69AE-11D9-BED3-505054503030}"  # Process Termination
+    check(f"$guidProcEnd = '{end_guid}'" in s, "sandbox script must name the Process Termination subcategory by GUID")
+    check(re.search(r"foreach \(\$g in @\(\$guidProcess, \$guidProcEnd\)\) \{[^\n]*auditpol /set /subcategory:\$g /success:enable", s)
+          is not None, "sandbox script must enable process creation and termination auditing")
+    # the churn is bounded by count and by time, releases each handle and shares the console
+    check(re.search(r"for \(\$i = 1; \$i -le \$count -and \$clock\.Elapsed\.TotalSeconds -lt \$maxSeconds; \$i\+\+\)", s)
+          is not None, "the churn loop must be bounded by count and by time")
+    for need in ("$p.Dispose()", "$psi.UseShellExecute = $false", "reused_pids", "rem $marker n$i"):
+        check(need in s, f"churn: {need!r} missing")
+    # the DONE gate covers the churn: every churn check reports a problem, and the drain wait comes before Fluent Bit stops
+    for need in (r"Get-ChurnProblem \$churn \$ChurnMinimum \| ForEach-Object \{ Problem \$_ \}",
+                 r"Add-ChurnRecord \$churn \$open \$k \$ln \$churnMarker", r"Problem \"Fluent Bit did not reach FBLAB-G02"):
+        check(re.search(need, s) is not None, f"churn check missing: {need}")
+    wait, stop = s.find("(Wait-Marker "), s.find("Stop-Process -Id $fb.Id")
+    check(0 <= wait < stop, "the wait for the post-churn marker must come before Fluent Bit is stopped")
+    order = [s.find(f"Step 'FBLAB-{x}'") for x in ("F05", "G01", "G02")]
+    check(0 <= order[0] < order[1] < order[2] < wait, "the churn runs after phase F, then the marker, then the wait")
+
+    lab = "\n".join(code_lines(text(SB.parent / "run-lab.ps1")))
+    check(f"$guidProcEnd = '{end_guid}'" in lab, "run-lab.ps1 must name the Process Termination subcategory by GUID")
+    check("auditpol /set /subcategory:$guidProcEnd /success:enable }" in lab, "run-lab.ps1 must enable process termination auditing")
+    check("auditpol /set /subcategory:$guidProcEnd /success:disable /failure:disable" in lab,
+          "run-lab.ps1 -Undo without a backup must switch process termination auditing off")
+    undo, backup = lab.find("if ($Undo) {"), lab.find("auditpol /backup")
+    enable = lab.find("/subcategory:$guidProcEnd /success:enable }")
+    check(0 <= undo < backup < enable, "run-lab.ps1 must back up the audit policy before it enables anything")
 
 
 def test_host_script_and_files():
@@ -173,8 +222,8 @@ def test_host_script_and_files():
 def test_readme():
     r = text(SB / "README.md").lower()
     for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
-                 "scrub", "owner", "claude does not", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
-                 "no network", "incomplete.txt", "done.txt", "error.txt", "has not been run yet", "no committed scrubber"):
+                 "scrub", "owner", "who runs it", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
+                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "no committed scrubber"):
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
         check(need in r, f"README must mention {need!r}")
@@ -187,7 +236,7 @@ def test_powershell_parses() -> bool:
     if not ps:
         NOTES.append("no PowerShell on this machine, .ps1 parse check SKIPPED")
         return False
-    for f in ("sandbox-capture.ps1", "New-SandboxCapture.ps1"):
+    for f in ("sandbox-capture.ps1", "New-SandboxCapture.ps1", "../run-lab.ps1"):
         path = str(SB / f).replace("'", "''")
         cmd = ("$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('" + path +
                "',[ref]$null,[ref]$e); if($e){ $e | ForEach-Object { $_.ToString() }; exit 1 } else { exit 0 }")
@@ -196,10 +245,26 @@ def test_powershell_parses() -> bool:
     return True
 
 
+def test_functions_run() -> bool:
+    """Execute the script's own functions (loaded from its syntax tree, so the sandbox-only body never runs)."""
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        NOTES.append("no PowerShell on this machine, function execution check SKIPPED")
+        return False
+    r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                        str(ROOT / "tools" / "lab_sandbox_functions_check.ps1"), str(SB / "sandbox-capture.ps1")],
+                       capture_output=True, text=True, timeout=120)
+    check(r.returncode == 0 and "functions ok" in r.stdout,
+          f"the capture functions failed (exit {r.returncode}): {r.stdout.strip()[:600]} {r.stderr.strip()[:600]}")
+    return True
+
+
 def main() -> int:
-    for t in (test_wsb_template, test_inside_script, test_host_script_and_files, test_readme):
+    for t in (test_wsb_template, test_inside_script, test_first_run_fixes, test_process_exit_auditing_and_churn,
+              test_host_script_and_files, test_readme):
         t()
     parsed = test_powershell_parses()
+    ran = test_functions_run()
     for n in NOTES:
         print("note:", n)
     if FAILS:
@@ -209,7 +274,9 @@ def main() -> int:
         return 1
     print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard before any change, elevation check, SID-resolved group, "
           "no network or host access, derived step ids match the README, DONE/shutdown only after checks, password redaction, "
-          "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)"))
+          "process-exit auditing and bounded PID churn, "
+          "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)")
+          + (", functions executed" if ran else " (functions not executed)"))
     return 0
 
 
