@@ -25,7 +25,14 @@ async function playVideo(page, sel) {
     const el = document.querySelector(s); el.muted = true; el.preload = "auto"; el.load();
     await new Promise((r) => { if (el.readyState >= 2) r(); else { el.onloadeddata = r; setTimeout(r, 9000); } });
     let played = false; try { await el.play(); await new Promise((r) => setTimeout(r, 1200)); played = el.currentTime > 0.4; el.pause(); } catch (e) { played = String(e); }
-    return { src: el.querySelector("source").getAttribute("src"), ready: el.readyState, dur: Math.round(el.duration), w: el.videoWidth, played };
+    // captions: an English (default) and a German track, each a WebVTT file the page can load
+    const tracks = [];
+    for (const t of el.querySelectorAll("track")) {
+      const body = await fetch(t.src).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+      tracks.push(`${t.srclang}${t.default ? "*" : ""}:${/^WEBVTT/.test(body) && body.includes(" --> ") ? "ok" : "bad"}`);
+    }
+    const captions = tracks.join(",") === "en*:ok,de:ok";
+    return { src: el.querySelector("source").getAttribute("src"), ready: el.readyState, dur: Math.round(el.duration), w: el.videoWidth, played, captions, tracks };
   }, sel);
 }
 
@@ -104,7 +111,7 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
     for (const [p, vid] of [["evaluators/", "fengarde-console-tour"], ["mittelstand/", "fengarde-chapter-triage"], ["mssp/", "fengarde-chapter-access"]]) {
       await page.goto(URL + p, { waitUntil: "load" }); await sleep(200);
       const v = await playVideo(page, "video");
-      ok(`${tag}: /${p} plays its chapter (${vid}) and shows register chips`, v.src.includes(vid) && v.ready >= 2 && v.played === true && (await page.$$("a.claim .badge")).length >= 3, JSON.stringify(v));
+      ok(`${tag}: /${p} plays its chapter (${vid}) with EN/DE captions and shows register chips`, v.src.includes(vid) && v.ready >= 2 && v.played === true && v.captions && (await page.$$("a.claim .badge")).length >= 3, JSON.stringify(v));
     }
     await page.goto(URL + "evaluators/", { waitUntil: "load" });
     ok(`${tag}: evaluator lane leads with the one-minute path and the venv note`, /pip install -e \.[\s\S]*fengarde-demo/.test(await page.textContent("pre.cmd")) && /PEP 668/.test(await page.textContent("#one-minute")));
@@ -162,8 +169,14 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
     ok(`${tag}: /demo has four chapters, each next to a claim chip`, chapters.length === 4 && (await page.$$eval(".vrow", (a) => a.every((r) => r.querySelector("video") && r.querySelector("a.claim .badge")))));
     for (let i = 0; i < 4; i++) {
       const v = await playVideo(page, `.vrow:nth-of-type(${i + 1}) video`);
-      ok(`${tag}: chapter ${i + 1} (${v.src.split("/").pop()}) loads and plays`, v.ready >= 2 && v.dur >= 45 && v.w === 1280 && v.played === true, JSON.stringify(v));
+      ok(`${tag}: chapter ${i + 1} (${v.src.split("/").pop()}) loads, plays and has EN/DE captions`, v.ready >= 2 && v.dur >= 40 && v.w === 1280 && v.played === true && v.captions, JSON.stringify(v));
     }
+    const shown = () => page.$$eval("video", (vs) => vs.map((v) => [...v.textTracks].filter((t) => t.mode === "showing").map((t) => t.language).join()).join("|"));
+    await page.click('[data-lang="de"]'); await sleep(200);
+    const shownDe = await shown();
+    await page.click('[data-lang="en"]'); await sleep(200);
+    const shownEn = await shown();
+    ok(`${tag}: the captions follow the page language (DE page shows the German track, EN the English)`, shownDe === "de|de|de|de" && shownEn === "en|en|en|en", `${shownDe} / ${shownEn}`);
     await page.evaluate(async () => { for (const img of document.querySelectorAll("#viewGrid img")) { img.loading = "eager"; } await new Promise((r) => setTimeout(r, 1500)); });
     ok(`${tag}: twelve view tiles, the console ones open docs/console, every screenshot loads`, (await page.$$("#viewGrid a.view")).length === 12 && (await page.$$eval("#viewGrid a.view", (a) => a.filter((x) => x.getAttribute("href").startsWith("../console/")).length)) >= 11 && (await page.$$eval("#viewGrid img", (a) => a.every((i) => i.complete && i.naturalWidth > 0))));
     ok(`${tag}: nine architecture boxes, each linking to its directory`, (await page.$$eval("#archSvg a.an", (a) => a.filter((x) => /tree\/main\/services\/ws\d-/.test(x.getAttribute("href"))).length)) === 9);

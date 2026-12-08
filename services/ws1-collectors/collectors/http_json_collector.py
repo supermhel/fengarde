@@ -33,6 +33,10 @@ reads ``FENGARDE_INGEST_SENDER_TOKENS_FILE``: one ``<sender_id> <token>`` per
 line). A request that presents such a token gets
 ``meta.sender_auth = {"method": "token", "id": <sender_id>}``; that marker,
 written only here, is the only thing WS-4 accepts for scope trust ``observed``.
+ws1 signs it (``meta.sender_auth_sig``, HMAC under ``FENGARDE_SENDER_AUTH_KEY``,
+``shared/sender_auth.py``) and WS-2 copies it only with a valid signature, so a
+producer that writes to the bus directly cannot set it. Per-sender tokens
+without a usable key are refused at construction.
 
 Idempotent redelivery: when the client sends an ``X-Fengarde-Idempotency-Key``
 header, ``ingest_id`` is derived (SHA-256 of key + line ordinal + canonical
@@ -83,6 +87,7 @@ from typing import Optional
 from urllib.parse import parse_qs
 
 from shared.envelope import stamp_meta
+from shared import sender_auth as _sender_auth
 from .spool import BoundedSpool
 from collections import OrderedDict
 
@@ -299,8 +304,17 @@ class HttpJsonCollector:
                  extra_source_types=(),
                  trusted_proxies=(),
                  sender_tokens=None,
+                 sender_auth_key: Optional[str] = None,
                  logger=None):
         sender_tokens = validate_sender_tokens(sender_tokens, ingest_token)
+        # ADR-012 S2 integrity: the key that signs meta.sender_auth (None -> FENGARDE_SENDER_AUTH_KEY). Without it
+        # WS-2 would drop every sender_auth, so per-sender tokens without a usable key are a configuration error.
+        self._sender_auth_key = _sender_auth.load_key(sender_auth_key)
+        if sender_tokens and self._sender_auth_key is None:
+            raise ValueError(
+                f"per-sender ingest tokens need {_sender_auth.ENV_KEY} (at least {_sender_auth.MIN_KEY_LEN} "
+                f"characters, {_sender_auth.MIN_KEY_DISTINCT} of them distinct, the same value in ws1 and "
+                "ws2-normalization) to sign meta.sender_auth")
         if not ingest_token and not sender_tokens and not (dev_loopback and _is_loopback(host)):
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
@@ -524,6 +538,8 @@ class HttpJsonCollector:
         ``sender_id`` is set ONLY by the auth check when the request presented a per-sender token (ADR-012 S2); it
         becomes ``meta.sender_auth``. Callers must never derive it from a header, the body or the peer address.
         """
+        if sender_id and self._sender_auth_key is None:
+            raise ValueError(f"a per-sender batch needs {_sender_auth.ENV_KEY} to sign meta.sender_auth")
         tenant_id = os.getenv("TENANT_ID", "default")
         # The device label when the sender gave one, else the TCP peer (behind a published Docker port or a relay every
         # sender shares one peer address). It keys the rate limit, the bus partition and the spool entry.
@@ -567,9 +583,21 @@ class HttpJsonCollector:
                     **({"shipper_proxy_ip": proxy_ip} if proxy_ip else {}),
                     **({"source": source_id} if source_id else {}),
                     **({"shipper": shipper_id} if shipper_id else {}),
-                    **({"sender_auth": {"method": SENDER_AUTH_TOKEN, "id": sender_id}} if sender_id else {}),
                 }),
             }
+            if sender_id:
+                # Signed after stamp_meta: the signature covers the tenant_id and received_at the event carries.
+                meta = event["meta"]
+                meta["sender_auth"] = {"method": SENDER_AUTH_TOKEN, "id": sender_id}
+                try:
+                    meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
+                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
+                except (TypeError, ValueError, RecursionError) as exc:
+                    # A record that cannot be signed (also one nested too deep to encode) is skipped like a malformed
+                    # one, never aborts the batch.
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} cannot be signed: {type(exc).__name__}")
+                    continue
             if (self._spool is not None
                     and time.monotonic() < self._bus_down_until):
                 # Bus known down: spool at once, no per-event client timeout.

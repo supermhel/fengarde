@@ -1,0 +1,29 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:11.780
+Die Anmeldeseite, auf Englisch und Deutsch, hell und dunkel.
+
+2
+00:00:11.780 --> 00:00:30.736
+Ein Analyst: keine Einstellungen, kein Formular für Geräte, keine Regelschalter. MFA-Einrichtung auf der Kontoseite.
+
+3
+00:00:30.736 --> 00:00:56.686
+Ein Admin: Einstellungen erscheinen. Nutzer anlegen, Rolle ändern, Konto deaktivieren.
+
+4
+00:00:56.686 --> 00:01:08.570
+Der Admin legt ein Gerät im Inventar an.
+
+5
+00:01:08.570 --> 00:01:14.247
+Eine Regel ausgeschaltet; WS-4 übernimmt den Schalter binnen Sekunden, ohne Neustart.
+
+6
+00:01:14.247 --> 00:01:18.697
+Jede dieser Aktionen steht im fortlaufend ergänzten Audit-Protokoll.
+
+7
+00:01:18.697 --> 00:01:28.680
+Und die Regel wieder an.
