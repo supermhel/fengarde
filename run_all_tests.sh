@@ -734,6 +734,10 @@ if command -v npm >/dev/null 2>&1; then
 else
   echo "FAIL: npm not found -- the console cannot be checked"; fail=1; FAILED="${FAILED} ${LAST_HEADER}"
 fi
+
+echo
+echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
+$PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 
 # == AI-to-OT twin (WP-1-A..F): PLC sim, attack chain, degradation rig, FPR ==
