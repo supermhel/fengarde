@@ -517,11 +517,16 @@ def main() -> int:
         check(len(warned) == 1 and warned[0][1].get("sender") == "host-a" and TOK_A not in repr(warned),
               f"S2-N1: one log line when a sender first reaches the cap, naming the sender and no token, got {warned}")
         # a batch of several records on an overflow label counts every record, not the batch (the bucket is empty
-        # here, so all five are rate-limited and still counted)
-        multi = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC) for _ in range(5)], [],
-                               idempotency_key=None, peer_ip="172.21.0.1", source_id="dev-many", sender_id="host-a")
-        check(multi["rate_limited"] == 5 and c.metrics()["http_sender_label_overflow"] == 35,
-              f"S2-N1: a 5-record batch on an overflow label adds 5 to the counter, got {multi} {c.metrics()}")
+        # here, so all five are rate-limited and still counted). Records skipped before the rate check (a parse
+        # error, a non-object, one the digest cannot encode) are never routed to a bucket and are not counted.
+        multi = c.handle_batch("windows_eventlog", "ndjson", [json.loads(REC) for _ in range(3)] + ["not-an-object", deep]
+                               + [json.loads(REC) for _ in range(2)], ["line 8: not JSON"],
+                               idempotency_key="batch-many", peer_ip="172.21.0.1", source_id="dev-many",
+                               sender_id="host-a")
+        check((multi["rate_limited"], multi["skipped"]) == (5, 3)
+              and c.metrics()["http_sender_label_overflow"] == 35,
+              f"S2-N1: a batch with 5 good records on an overflow label adds 5 to the counter (skipped records not "
+              f"counted), got {multi} {c.metrics()}")
         check(passes("host-b", "dev-x") == 1, "S2-N1: another sender's labels are not affected by host-a's overflow")
         check(c.metrics()["http_sender_label_overflow"] == 35,
               "S2-N1: records on a label with its own bucket are not counted as overflow")

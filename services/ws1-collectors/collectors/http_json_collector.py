@@ -584,7 +584,9 @@ class HttpJsonCollector:
                 all_errors.append(f"record {ordinal} cannot be digested: {type(exc).__name__}")
                 continue
             if overflow:
-                overflowed += 1  # every record that reaches the sender's overflow bucket, passed or rate-limited
+                # every record routed to the sender's overflow bucket, accepted or rate-limited (also by the tenant
+                # ceiling): it measures label-cap pressure
+                overflowed += 1
             if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
