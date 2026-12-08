@@ -491,10 +491,67 @@ def test_restamp_moves_only_the_stamp() -> None:
     _with_tmp_ratchet(body)
 
 
+def test_restamp_refusals_and_forged_history() -> None:
+    """Review of #297, findings 2-4: restamp refuses --retire/--lower and an open waived regression; the guard
+    rejects a stamp edit backed only by a hand-written history line, or by none for the other stamp fields."""
+    import datetime as _dt
+    atoms = {"scn/demo/base/tpr": 1.0}
+    reason = "re-stamp after a services-only change, atoms equal"
+
+    def body(tmp: Path) -> None:
+        ratchet._input_digests = lambda: {"a.py": "2"}
+        ratchet._write_json(ratchet.BASELINE_PATH, ratchet._baseline_doc(atoms, "fp-old"))
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-new"})
+        for extra in (["--retire", "scn/demo"], ["--lower", "scn/demo/base/tpr=1.0"]):
+            rc, out = _run(["refresh", "--restamp", "--reason", reason, *extra])
+            _check(f"restamp refuses {extra[0]}", rc == 1 and "changes only the stamp" in out, out)
+        today = _dt.date.fromisoformat(ratchet._today())
+        ratchet._write_json(ratchet.WAIVERS_PATH, {"waivers": [{
+            "id": "w1", "scope": "scn/demo/base/tpr", "floor": 0.4,
+            "opened": (today - _dt.timedelta(days=1)).isoformat(),
+            "expires": (today + _dt.timedelta(days=10)).isoformat(), "owner": "owner",
+            "reason": "temporary approved detector migration evidence",
+            "evidence": "https://github.com/supermhel/fengarde/issues/1"}]})
+        ratchet._measure = lambda: ({"scn/demo/base/tpr": 0.5}, [], {"system_fingerprint": "fp-new"})
+        rc, _ = _run(["check"])
+        _check("setup: the waived regression keeps check green", rc == 0)
+        before = ratchet._load_json(ratchet.BASELINE_PATH)
+        rc, out = _run(["refresh", "--restamp", "--reason", reason])
+        _check("PLANTED: restamp refuses while a waived regression is open (atom not equal to the measurement)",
+               rc == 1 and "open waived regression" in out
+               and ratchet._load_json(ratchet.BASELINE_PATH) == before, out)
+
+    _with_tmp_ratchet(body)
+
+    base = ratchet._baseline_doc(atoms, "fp-old")
+    head = ratchet._baseline_doc(atoms, "fp-new", stamp={"refreshed_at": "2026-12-08", "inputs": {"a.py": "2"}})
+    hist0 = [{"kind": "init", "reason": "first measurement after the full gate", "fingerprint": "fp-old"}]
+    waivers = {"waivers": []}
+    def stamp_problems(head_doc: dict, head_hist: list[dict]) -> list[str]:
+        return [p for p in ratchet.guard_compare(base, head_doc, hist0, head_hist, waivers, today="2026-12-08")
+                if "stamp changed" in p]
+    good = {"kind": "restamp", "reason": reason, "fingerprint": "fp-new"}
+    _check("the guard accepts a stamp change backed by a real restamp entry", not stamp_problems(head, hist0 + [good]))
+    _check("PLANTED forged history line {kind: anything, reason: ''} is rejected by the guard",
+           bool(stamp_problems(head, hist0 + [{"kind": "anything", "reason": ""}])))
+    _check("PLANTED restamp entry with a short reason is rejected",
+           bool(stamp_problems(head, hist0 + [{**good, "reason": "x"}])))
+    _check("PLANTED restamp entry naming another stamp is rejected",
+           bool(stamp_problems(head, hist0 + [{**good, "fingerprint": "fp-other"}])))
+    _check("an old entry already on the base does not justify a new stamp",
+           bool(stamp_problems(head, hist0 + [])))
+    for field, value in (("inputs", {"a.py": "forged"}), ("refreshed_at", "2099-01-01"), ("refreshed_on", "f00")):
+        edited = copy.deepcopy(base)
+        edited["fingerprint"][field] = value
+        _check(f"PLANTED hand-edit of fingerprint.{field} with no history entry is rejected",
+               bool(stamp_problems(edited, hist0)))
+
+
 def main() -> int:
     tests = [
         test_input_manifest_matches_the_fingerprint_inputs, test_stamp_status_names_what_changed,
         test_check_never_hides_a_stale_stamp, test_restamp_moves_only_the_stamp,
+        test_restamp_refusals_and_forged_history,
         test_atom_direction_and_masking, test_null_and_improvement, test_waiver_validation,
         test_fingerprint_is_stable_and_sensitive, test_direction_table_completeness,
         test_causal_links_atoms, test_causal_observed_atoms, test_causal_order_atoms, test_technique_mapping_controls,

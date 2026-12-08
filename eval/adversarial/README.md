@@ -172,8 +172,11 @@ without a refresh (most PRs: `services/**/*.py` is an input). A stale stamp does
 is never silent: `check` prints `[STALE-STAMP]` with the input files changed since the
 refresh (from the per-file manifest the stamp keeps) and the first commit after the refresh
 that changed one (where git history is present). `refresh --restamp --reason ...` re-stamps
-a baseline whose atoms all equal the current measurement; `guard` rejects a stamp change
-with no history entry.
+a baseline whose atoms all equal the current measurement (it refuses while a regression is
+open, waived or not); `guard` rejects any edit of the stamp block (digest, manifest,
+`refreshed_at`, `refreshed_on`) unless an appended `init`/`refresh`/`restamp` history entry
+names the new stamp with a reason of at least 20 characters. The warning is expected on most
+PRs between restamps; restamp at each release.
 
 `ratchet.py refresh --init` is the only baseline initializer; `refresh --reason ...`
 records improvements in append-only `ratchet_history.jsonl`. Dated waivers are capped

@@ -373,8 +373,9 @@ def stamp_status(block: dict | None, current_fp: str, current_inputs: dict[str, 
 
 def _stale_since(st: dict, current_inputs: dict[str, str]) -> str | None:
     """First commit after the refresh that touched a changed input (any input, for a stamp with no manifest)."""
-    since = st.get("refreshed_on") or _git_out("log", "-1", "--format=%h", "--",
-                                               BASELINE_PATH.relative_to(ROOT).as_posix())
+    since = st.get("refreshed_on")
+    if not since and BASELINE_PATH.is_relative_to(ROOT):  # legacy stamp: fall back to the baseline's last commit
+        since = _git_out("log", "-1", "--format=%h", "--", BASELINE_PATH.relative_to(ROOT).as_posix())
     if not since:
         return None
     ch = st.get("changed")
@@ -606,9 +607,12 @@ def _restamp(args: argparse.Namespace, baseline_doc: dict, atoms: dict, result: 
     if args.retire or args.lower:
         print("[FAIL] --restamp changes only the stamp; record --retire / --lower with a plain refresh")
         return 1
-    if result.failures:
+    if result.failures or result.waived:
+        # A waived regression keeps check green but its atom is NOT equal to the measurement, so a stamp
+        # saying "these atoms were measured on these inputs" would be false for it.
         _print_result(result, atoms, baseline_doc.get("atoms") or {})
-        print("[FAIL] --restamp needs every atom equal to the current measurement; use a plain refresh first")
+        print("[FAIL] --restamp needs every atom equal to the current measurement (no failure, no open waived "
+              "regression); use a plain refresh first")
         return 1
     block = baseline_doc.get("fingerprint") or {}
     if block.get("system_fingerprint") == meta["system_fingerprint"] and isinstance(block.get("inputs"), dict):
@@ -641,10 +645,19 @@ def guard_compare(base_doc: dict | None, head_doc: dict | None,
         return ["baseline file deleted"]
     if base_doc is None:
         return []
-    old_stamp = (base_doc.get("fingerprint") or {}).get("system_fingerprint")
-    new_stamp = (head_doc.get("fingerprint") or {}).get("system_fingerprint")
-    if new_stamp != old_stamp and len(head_history) <= len(base_history):
-        problems.append("baseline stamp changed without a ratchet history entry (use refresh or refresh --restamp)")
+    old_block, new_block = base_doc.get("fingerprint") or {}, head_doc.get("fingerprint") or {}
+    if new_block != old_block:
+        # Any edit of the stamp block (digest, manifest, refreshed_at/on) must come from refresh or
+        # refresh --restamp: an appended entry of that kind, naming the new stamp, with a real reason.
+        # Merely "history got longer" let a hand-written {"kind": "anything", "reason": ""} through.
+        new_stamp = new_block.get("system_fingerprint")
+        if not any(entry.get("kind") in {"init", "refresh", "restamp"}
+                   and entry.get("fingerprint") == new_stamp
+                   and len(str(entry.get("reason") or "")) >= 20
+                   for entry in head_history[len(base_history):]):
+            problems.append("baseline stamp changed without a matching ratchet history entry (an appended "
+                            "init/refresh/restamp entry naming the new stamp with a >=20 character reason; "
+                            "use refresh or refresh --restamp)")
     if head_doc.get("schema") != base_doc.get("schema") or head_doc.get("seed") != base_doc.get("seed"):
         problems.append("baseline schema or seed changed")
     if head_history[:len(base_history)] != base_history:
@@ -794,7 +807,8 @@ def main(argv: list[str] | None = None) -> int:
     refresh.add_argument("--lower", action="append")
     refresh.add_argument("--evidence")
     refresh.add_argument("--restamp", action="store_true",
-                         help="re-stamp an unchanged baseline on the current inputs (every atom must be equal)")
+                         help="re-stamp an unchanged baseline on the current inputs (every atom must be equal; refuses while a regression is open, "
+                              "waived or not)")
     refresh.set_defaults(func=cmd_refresh)
     guard = sub.add_parser("guard")
     guard.add_argument("--base", required=True)
