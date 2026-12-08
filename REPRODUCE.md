@@ -69,8 +69,8 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
   started no run for the v0.13.0 tag push. The release workflow now calls the check as its last job on a tag
   push, and on pull requests that edit either workflow `.github/workflows/verify-release-selftest.yml` makes the
   same call against the latest release; only the release job's own `needs:` and `if:` are untested until the next
-  tag. The pull-request run on #292 also passed against v0.13.0 on 2026-12-08:
-  [run 48037800959](https://github.com/supermhel/fengarde/actions/runs/48037800959).
+  tag. On #292 that self-test passed against v0.13.0 on 2026-12-08:
+  [run 48052586545](https://github.com/supermhel/fengarde/actions/runs/48052586545).
   GitHub keeps run logs for 90 days. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path

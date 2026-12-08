@@ -1004,8 +1004,10 @@ claims:
     its last job on a tag push (PR #292). verify-release-selftest.yml makes the same call
     (same uses, same job permissions, the latest release's tag as input) on PRs that edit
     either workflow, so the called path is checked before merge; only release.yml's own
-    needs/if on its verify job are ASSUMED until the next tag. The pull_request run on #292
-    passed against v0.13.0 (run 48037800959, 2026-12-08). The offline evidence-package
+    needs/if on its verify job are ASSUMED until the next tag. The self-test passed
+    against v0.13.0 on #292 (run 48052586545, 2026-12-08: Verified OK, configSource at
+    refs/tags/v0.13.0, 10 images, 4 negative controls rejected), as did the earlier
+    pull_request run on #292 (run 48037800959). The offline evidence-package
     verifier is a separate row (try-verify-evidence).
   exit: "The workflow fails against the latest release, the self-test fails on a PR, or the release.yml `verify` job fails or does not run after the next tag push."
 
