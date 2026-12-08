@@ -216,6 +216,9 @@ jobs:
   # fired (no run at all, not even a skipped one), so the check was started by hand (run 48035839289). A direct call
   # does not depend on that trigger. Tag pushes only: a workflow_dispatch re-run signs as refs/heads/main, which does
   # not verify as written (SECURITY.md); verify such a release by hand with verify-release.yml's workflow_dispatch.
+  # verify-release-selftest.yml makes the same call on PRs that edit either file; this job's `needs:` and `if:` are
+  # first tested by the next tag push. This job runs AFTER the release is published: a red `verify` means the
+  # published release must be investigated and, if the mismatch is real, yanked (SECURITY.md, "Checked in CI").
   # ---------------------------------------------------------------------
   verify:
     needs: [build-and-sign, provenance]

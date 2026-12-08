@@ -6,15 +6,16 @@
 #
 # When: as the last job of every Release run that a tag push started (release.yml job `verify` calls this file
 # through workflow_call, after the provenance is attached), by hand for any tag (workflow_dispatch; empty input =
-# the latest release), and on a PR that edits this file (against the latest release). A Release re-run by
-# workflow_dispatch does not call it: it signs as refs/heads/main, which SECURITY.md says does not verify as
-# written, and that is exactly what a manual run of this workflow would then report.
+# the latest release), and on a PR that edits this file, release.yml or verify-release-selftest.yml: that self-test
+# calls this file through workflow_call exactly as release.yml does (same permissions, the latest release's tag as
+# input). A Release re-run by workflow_dispatch does not call it: it signs as refs/heads/main, which SECURITY.md
+# says does not verify as written, and that is exactly what a manual run of this workflow would then report.
 #
 # Until v0.13.0 this file had a workflow_run trigger on the Release workflow instead. For the v0.13.0 tag push it
 # never fired (no run, not even a skipped one), although the file was on the default branch, the chain was one level
 # deep and there was no branch filter; GitHub's documentation names no rule that explains it. v0.13.0 was verified by
-# hand (run 48035839289, workflow_dispatch). The direct call replaces that trigger, and the first tag push after
-# this change is its first real test.
+# hand (run 48035839289, workflow_dispatch). The direct call replaces that trigger. The self-test covers the called
+# path on PRs; release.yml's own `needs:` and `if:` on its `verify` job are first tested by the next tag push.
 #
 # Every signature is pinned to this repository AND to the exact tag being verified: the tarball and image
 # certificates must name release.yml at refs/tags/<that tag>, and the SLSA provenance, whose certificate names the
@@ -32,17 +33,16 @@
 name: Verify release (cosign + SLSA)
 
 on:
-  # Called by release.yml (job `verify`) on a tag push, with that tag.
+  # Called by release.yml (job `verify`) on a tag push, with that tag, and by verify-release-selftest.yml on a PR
+  # that edits this file or release.yml, with the latest release's tag. The self-test replaces the pull_request
+  # trigger this file used to have, so a broken edit still shows up before it merges (the gap
+  # tools/verify_action_pins.py describes for workflows that never run on pull requests), now on the called path.
   workflow_call:
     inputs:
       tag:
-        description: "Release tag to verify (release.yml passes github.ref_name)"
+        description: "Release tag to verify (release.yml passes github.ref_name; the self-test passes the latest release)"
         required: true
         type: string
-  # A PR that edits this file runs it against the latest release, so a broken edit shows up before it merges
-  # (the gap tools/verify_action_pins.py describes for workflows that never run on pull requests).
-  pull_request:
-    paths: [".github/workflows/verify-release.yml"]
   workflow_dispatch:
     inputs:
       tag:
@@ -68,7 +68,7 @@ jobs:
         id: tag
         env:
           # Passed via env, never interpolated into the script: a tag name is untrusted text.
-          # workflow_call (release.yml) and workflow_dispatch both set inputs.tag; a pull_request run leaves it empty.
+          # workflow_call (release.yml, the self-test) always sets inputs.tag; workflow_dispatch may leave it empty.
           INPUT_TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |

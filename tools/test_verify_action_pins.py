@@ -130,7 +130,18 @@ def test_every_workflow_on_disk_is_scanned():
     repo already hit in eval/attack/fire_check.py."""
     refs = v.scan()
     files = {p.name for p, *_ in refs}
-    on_disk = {p.name for p in v.WORKFLOWS.glob("*.yml")}
+
+    def only_local_uses(path):
+        # A workflow whose every `uses:` is a local reusable workflow (./...) has nothing to
+        # pin, so scan() rightly returns no reference for it (e.g. verify-release-selftest.yml,
+        # which only calls ./.github/workflows/verify-release.yml). It still needs at least one
+        # `uses:`; a file with none, or with any external one, must show up in scan().
+        uses = [line.split("uses:", 1)[1].strip()
+                for line in path.read_text().splitlines()
+                if line.strip().startswith(("uses:", "- uses:"))]
+        return bool(uses) and all(u.startswith("./") for u in uses)
+
+    on_disk = {p.name for p in v.WORKFLOWS.glob("*.yml") if not only_local_uses(p)}
     check(len(refs) > 0, "scan() found no action references at all")
     check(files == on_disk,
           f"scan() covered {sorted(files)} but {sorted(on_disk)} exist on disk "

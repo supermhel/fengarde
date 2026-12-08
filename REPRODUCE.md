@@ -67,8 +67,10 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 
   It was started by hand because the automatic trigger did not fire: the `workflow_run` trigger then in place
   started no run for the v0.13.0 tag push. The release workflow now calls the check as its last job on a tag
-  push; that path is untested until the next tag. v0.12.0 was verified with the same checks on 2026-12-02 by
-  [run 46941517887](https://github.com/supermhel/fengarde/actions/runs/46941517887), a pull-request run.
+  push, and on pull requests that edit either workflow `.github/workflows/verify-release-selftest.yml` makes the
+  same call against the latest release; only the release job's own `needs:` and `if:` are untested until the next
+  tag. The pull-request run on #292 also passed against v0.13.0 on 2026-12-08:
+  [run 48037800959](https://github.com/supermhel/fengarde/actions/runs/48037800959).
   GitHub keeps run logs for 90 days. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path

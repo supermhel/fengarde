@@ -580,7 +580,8 @@ review, the CI gate, and the threat boundary documented above. See
 
 **Checked in CI.** `.github/workflows/verify-release.yml` runs steps 1 to 3 above, with the identities pinned to
 the exact tag as shown. It runs as the last job of a Release run started by a tag push (release.yml job `verify`
-calls it), on demand for any tag (`workflow_dispatch`), and on a PR that edits it (against the latest release).
+calls it), on demand for any tag (`workflow_dispatch`), and on a PR that edits it or release.yml: there
+`verify-release-selftest.yml` calls it the same way release.yml does, against the latest release.
 It downloads the tarball, its
 bundle and the provenance file, verifies both, compares the provenance's `configSource`, verifies the signature of
 every service image (the list is every `services/*/Dockerfile` in the verified tarball), and checks that each
@@ -589,7 +590,10 @@ repository or another tag must be rejected. Any mismatch fails the run; the run 
 The record for the latest release is the manual run cited in REPRODUCE.md (v0.13.0, 2026-12-08, run
 48035839289, negative controls included). Until v0.13.0 the post-release run was meant to start from a
 `workflow_run` trigger, but for the v0.13.0 tag push that trigger never fired, so the check was started by hand.
-The direct call from release.yml replaces it, and it is untested until the next tag push.
+The direct call from release.yml replaces it. The self-test runs the called workflow on PRs; release.yml's own
+`needs:` and `if:` on its `verify` job are untested until the next tag push. That job runs after the release is
+published, so a red `verify` means the published release must be investigated and, if the mismatch is real,
+yanked.
 
 ---
 
