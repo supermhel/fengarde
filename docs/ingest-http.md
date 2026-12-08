@@ -28,7 +28,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   `413`. A malformed line never aborts the batch: it is counted in `skipped`
   with its error in `errors` (first 20).
 * Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
-  same token-bucket machinery as the syslog listener, keyed by client IP) →
+  same token-bucket machinery as the syslog listener, keyed by device label or
+  client IP; under a per-sender token by sender and label) →
   `429` when any record was shed.
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
@@ -60,6 +61,46 @@ request → `401`. For local development only, an explicit loopback-only switch
 (`FENGARDE_INGEST_DEV_LOOPBACK=1`) allows a missing token while bound to
 loopback.
 
+### Per-sender tokens (ADR-012 amendment S2)
+
+The shared token says "some holder of the token", not which sender, and the
+TCP peer address is a routing fact (behind Docker Desktop's published ports
+every sender arrives as the gateway). To let causal keys reach scope trust
+`observed`, give each shipper its own token in a file and point
+`FENGARDE_INGEST_SENDER_TOKENS_FILE` at it:
+
+```text
+# <sender_id> <token>     one per line; # comments and blank lines are ignored
+wks-jdoe   3f9c...64 hex chars...
+plc-gw-07  a81e...64 hex chars...
+```
+
+- **sender id:** 1-31 characters of `[A-Za-z0-9._:@-]`. **token:** 32-512 printable ASCII characters, no
+  spaces (generate with `openssl rand -hex 32`). The length rule makes a line written in the wrong order fail
+  instead of turning the id into the bearer token.
+- A request with `Authorization: Bearer <that token>` gets `meta.sender_auth = {method: "token", id}`.
+  The token, not the address or `X-Fengarde-Source`, names the sender. The shared token keeps working, but
+  it never names a sender.
+- **Signing key (required with this file):** set `FENGARDE_SENDER_AUTH_KEY` to the same secret, at least 32
+  characters with at least 8 distinct ones (`openssl rand -hex 32`), in ws1 **and** ws2-normalization. ws1 signs each `meta.sender_auth`
+  (`meta.sender_auth_sig`, HMAC-SHA256 over the sender and the record) and ws2 copies the sender id only with
+  a valid signature, so a process that writes the bus directly cannot name a sender. Without the key ws1
+  exits with status 2; ws2 without it (or with another value) keeps every key `asserted`. Rotate it in both
+  services together; events signed with the old key and still queued then read `asserted`. The signature covers
+  the sender, ingest_id, tenant_id, received_at, source_type and the record, not the other meta fields.
+  ADR-012, "Integrity on the bus".
+- **Rotation:** up to 4 lines per sender id. Add the new token, switch the shipper, delete the old line,
+  restart ws1. The sender's keys stay the same throughout. **Revocation:** delete the line and restart.
+- **Refused:** a missing file, a short, non-ASCII, duplicated or shared-equal token, a malformed line
+  (including one written as `<token> <id>`), or no usable `FENGARDE_SENDER_AUTH_KEY`. The log names the line number (never a value) and ws1 exits with
+  status 2, so the orchestrator restarts or flags it; it does not stay up without its authenticated path. The
+  file may carry a UTF-8 byte-order mark.
+- Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate
+  identity (mTLS, syslog over TLS, a cert verified by a trusted proxy).
+- **Hardened profile:** `python tools/hardened_env.py --add-sender <id>` issues the token and
+  `make up-hardened` installs it; the file is rendered for ws1 by a one-shot service
+  ([hardened-profile.md](hardened-profile.md), "Per-sender ingest tokens").
+
 TLS is **not** terminated here. Put the endpoint behind the reverse proxy
 described in `docs/deployment.md` (Caddy) for transport encryption; the
 deployment profile is WP-3.1.
@@ -71,7 +112,15 @@ Add an `X-Fengarde-Idempotency-Key` header to make redelivery idempotent:
 resending the same batch with the same key produces the same `ingest_id`s
 (downstream dedup by member just works). Without the key, every record gets a
 fresh uuid4 — identical records are NOT collapsed (see the FIX-21 note in
-`syslog_udp_server.py`). Redelivery must preserve line order.
+`syslog_udp_server.py`). Redelivery must preserve line order. A request with a
+per-sender token also hashes that sender into the id, so another sender who
+knows your key and the exact record cannot produce your `ingest_id` (and a
+sender's ids change if it switches between the shared token and its own token).
+**Upgrade note (2026-12-03):** for a request with both a per-sender token and
+`X-Fengarde-Idempotency-Key`, the `ingest_id` changes with this release. A batch
+that was partly accepted (429/503) before the upgrade and resent after it is
+indexed twice for its accepted part, so let shippers drain or finish in-flight
+retries before upgrading ws1.
 
 **Retrying a 429 or 503 without the key duplicates events.** Those responses can come back after part of the batch was
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
@@ -99,7 +148,8 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   address becomes `meta.shipper_ip`, the rate-limit/partition key (when unlabelled) and the spool key; the proxy hop is kept
   as `meta.shipper_proxy_ip`. A request from an untrusted peer can never spoof its address. The TLS profile sets this to Caddy's single fixed address (172.31.250.2), never to a whole private range: any other container on the compose network is then an ordinary client whose header is ignored. The forwarded IP is normalised (IPv6 case/compression, v4-mapped) before it becomes a key.
 - **Per-source cap.** `INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE` (default 0 = off) limits one source's share of the tenant
-  ceiling (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). The older nested per-IP bucket ran at the same rate as the tenant bucket and
+  ceiling (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). Under a per-sender token the bucket is keyed by (sender, label), so a sender
+  that claims another sender's label drains only its own bucket; with the shared token the label alone is the key. The older nested per-IP bucket ran at the same rate as the tenant bucket and
   could never bind first, which is why a separate lower cap exists.
 
 ## Response codes (precedence)

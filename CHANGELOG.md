@@ -7,6 +7,503 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
+_Headline: a hardened profile that CI boots and checks live on every PR; sender identity by credential,
+with per-sender tokens and a signed sender id (ws1 -> WS-2); the evidence-sealing library and sealer
+core (library and core only, not wired into the pipeline); retention for every WS-3 index (policies
+installed; deletion not yet exercised); and outsider tooling to check the project without trusting it.
+Every entry below says how it is proven and what it does not cover._
+
+- **Proven live in CI:** the hardened profile, per-sender tokens and the signed sender id on the accept
+  path. CI job `hardened-boot` issues two senders, indexes an event with `siem.sender.auth.id` (for
+  example run 47371641427 on #283's head) and finds shared-token events unstamped. The refusal of
+  forged or moved sender ids is proven zero-infra only (`test_sender_stamp.py`,
+  `test_sender_trust_s2.py`).
+- **Not wired:** ADR-013 sealing (`services/shared/sealing.py`, `services/ws10-sealer/`) has no bus
+  topic, no `main.py`, no Dockerfile and no compose entry. Claim row `evidence-tamper-evident` stays
+  NOT TESTED.
+- **Synthetic:** the causal-key numbers (twin, seed 7) are synthetic, not a field measurement.
+- **Measured, did not pass:**
+  - **AI triage (#249):** with llama3.1:8b it got 7 and 9 of 54 in two runs, and called 35 and 38 of
+    the 44 attacks benign. Register rows `why-ai-quality` and `cap-ai-triage` stay FAIL.
+  - **`make demo` (#250):** the first alert came 78 s and 85 s after `compose up`, against the README's
+    30-60 s. Row `try-make-demo` stays FAIL. #255 corrected the third run's stall, which was caused by
+    the timing script, but the row is unchanged.
+
+### Also in this release (no entry at merge time)
+
+- #249: AI triage eval run with llama3.1:8b, recorded as FAIL against the bar.
+- #250: L1 live-stack proof on 2026-12-02 (`cap-chaos` PASS, `try-make-demo` FAIL); #255 corrected the
+  third-run stall (it was the timing script).
+- #252: fresh-clone run. The README's full path took about 18 minutes, not ten; the stack part alone
+  took 8.9 minutes. It also fixed the check and tour bugs it found.
+- #253: README Prometheus panel row moved to Works.
+- #254: LLM eval runs record git HEAD, a dirty flag and argv.
+- #244: ADR-013 (evidence sealing at ingest) accepted.
+- #240: lab demo scenario re-recorded on a live stack.
+- #263: CI capacity envelope on a GitHub runner (S4; runner numbers, not server hardware).
+- #219: README causal claim qualified per ADR-012.
+
+### Upgrade notes
+
+- **From v0.12.0 (no hardened profile at that tag):** `infra/docker-compose.hardened.yml` is new in
+  this release, so for a v0.12.0 install the hardened profile is a fresh setup, not an upgrade. Write
+  the secrets with `python tools/hardened_env.py --write` and start with `make up-hardened` on fresh
+  volumes or under a new compose project. The volume guard refuses the demo-profile volumes a v0.12.0
+  stack left behind. **Do not set `FENGARDE_ADOPT_VOLUMES=hardened` for them:** adopting demo data
+  defeats the guard. The three bullets marked "main between releases", and step 5, apply only to
+  installs that ran the hardened profile from `main` before this tag.
+- **Breaks (main between releases; existing `infra/hardened.env`):** the profile now requires
+  `FENGARDE_SENDER_AUTH_KEY` (passed to ws1 and ws2-normalization only, required even with no senders)
+  and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (S3b a). A file written before these changes refuses to
+  render, and `tools/hardened_env.py` never overwrites it. Append the missing lines, for example
+  `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env` (the same form works
+  for the cookie key). `FENGARDE_INGEST_SENDER_TOKENS` is optional: empty means shared-token ingest
+  only. Add senders with `python tools/hardened_env.py --add-sender <id>`. `make check-surfaces` names
+  anything still missing.
+- **Breaks (per-sender tokens outside the hardened profile):** an install that sets
+  `FENGARDE_INGEST_SENDER_TOKENS_FILE` must also set `FENGARDE_SENDER_AUTH_KEY` (at least 32
+  characters, 8 of them distinct, the same value in ws1 and ws2-normalization). Without it ws1 exits
+  with status 2. If the key is missing or different in WS-2, keys stay `asserted`. Installs without
+  per-sender tokens need nothing.
+- **Breaks (main between releases; hardened volumes from before the volume guard):** the guard refuses
+  data volumes it did not mark. For volumes from a hardened run made before S3b, start once with
+  `FENGARDE_ADOPT_VOLUMES=hardened` (command line only). Demo-marked volumes are never adopted.
+- **Changed (main between releases; secrets starting with `-`):** generated secrets now start with a letter or digit. An
+  existing env file whose Dashboards password starts with `-` keeps Dashboards from starting, and
+  `check_open_surfaces --strict` reports it as OPEN `dashboards-password-option`. Fix it on a running
+  stack with
+  `python tools/rotate_hardened.py --env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD`.
+  On a stack that never started, write a fresh file with `tools/hardened_env.py --write`.
+- **Changed (keys and ids):**
+  - a host-less flow from a token-authenticated sender is now keyed by sender, so an incident that spans
+    the upgrade does not key-link on such a flow;
+  - under a per-sender token with an idempotency key the `ingest_id` changes, so drain or finish
+    in-flight retries before upgrading, or the accepted part of a batch resent afterwards is indexed
+    twice;
+  - `FENGARDE_WS1_DIRECT` is retired: it is ignored and a warning is logged.
+- **Migrates (manual, optional, S7b index layout):** new `entities` and `incident-graphs` ids go into
+  day buckets (`entities-<YYYY.MM.DD>`) under a 365-day ISM policy. The existing flat `entities[-<tenant>]`
+  and `incident-graphs[-<tenant>]` indices are still read and updated, but no policy matches them, so
+  they never expire. `docs/sizing.md` ("Migrating the older flat indices") gives three options: leave
+  them, reindex them into today's bucket, or delete them. Take a snapshot first; the reindex and delete
+  steps have not been rehearsed on a live cluster.
+- **New dependency (contributors):** `services/ws10-sealer` needs `cryptography==51.0.0` (with
+  `cffi==2.1.1` and `pycparser==3.12`, hash-pinned in `services/ws10-sealer/requirements.txt`). The gate
+  runs its tests, so install that file before `make test`. No running service uses it: ws10 has no
+  Dockerfile and is not in compose.
+- **New required check (contributors):** `hardened-boot` is now one of the 9 required status checks
+  in branch protection on `main`, so every PR must boot the hardened profile and pass the live check.
+- **Steps:**
+  1. Back up (`tools/backup.py`, `docs/upgrade.md`).
+  2. Finish in-flight HTTP ingest retries.
+  3. Stop the stack with `docker compose ... down`. Never use `-v` or `make down`.
+  4. `git checkout v0.13.0`.
+  5. Hardened profile, main between releases only: update `infra/hardened.env` as above and run
+     `make check-surfaces`. From v0.12.0, follow the first bullet instead.
+  6. Start with `make up-hardened`, or `docker compose ... up -d --build`.
+  7. Hardened profile only: check with
+     `python tools/hardened_live_check.py --env-file infra/hardened.env`.
+- **Rollback:** stop with `down` (no `-v`), check out v0.12.0 and start. v0.12.0's compose files ignore
+  the extra env lines. v0.12.0 looks entities and graphs up by wildcard (`entities*`,
+  `incident-graphs*`), so it still finds day-bucketed records, but it writes updates to the flat index.
+  An id updated after a rollback can therefore end up in two indices. This was not tested; restore
+  from the backup for a clean rollback.
+
+### Added
+
+- Hardened profile: per-sender HTTP ingest tokens (roadmap S3b item h). `tools/hardened_env.py --add-sender <id>`
+  issues a token into `infra/hardened.env` and prints the id only; `--revoke-sender <id>` removes it. Both rewrite
+  the env file owner-only. A one-shot `ingest-sender-tokens` service is the only container that receives the
+  tokens; it has no network, checks every pair first (the tool's id and token rules, a subset of ws1's; no id or
+  token twice) and on a bad list exits 1 without touching the file; compose then does not start ws1, so
+  `check_open_surfaces --strict` (run by `make up-hardened` before compose) applies the same rules and reports a bad
+  list as OPEN `sender-tokens`. It writes ws1's tokens file (uid 10001, mode 0400) into a named volume that ws1 mounts read-only, and `make up-hardened`
+  re-renders it and restarts ws1 when the list changed. `tools/test_sender_tokens_hardened.py` (gate and the
+  Windows env-file job) checks that no other container gets a token, also through `docker compose config`, the add
+  and revoke rules, that tool, renderer, strict check and ws1 agree on the rules, and runs the renderer with `sh` on
+  good and bad lists. Live run by hand on 2026-12-04
+  (`docs/hardened-profile.md`): sender token 200 with `siem.sender.auth.id` indexed, revoked token 401, shared
+  token unaffected. CI job `hardened-boot` now issues two senders and `tools/hardened_live_check.py` checks them on
+  the running stack: tokens file `10001:999` `0400` with one line per sender, no token list in ws1's environment,
+  only the renderer holds a token (`docker inspect`), the sender's token 200 with `siem.sender.auth.id` indexed,
+  shared-token events without one (`tools/test_hardened_live_check.py` proves each of these checks can fail). Not
+  covered yet: revoking on a running stack in CI, and rotation by `make rotate-hardened`.
+
+### Changed
+
+- **Changelog entries are now fragments.** A PR adds `changelog.d/<pr-or-branch>.<type>.md` and no longer edits
+  `CHANGELOG.md`, so merges stop putting every other open PR into conflict. `tools/changelog.py --check` runs in the
+  gate, `--build <version>` folds the fragments into `CHANGELOG.md` at release time, and the CI job
+  `changelog-guard` (part of the required `contract-tests` check) fails a PR that edits `CHANGELOG.md` unless it is
+  a release PR. PRs numbered up to #272 are only warned; PRs opened after #257 merges use `changelog.d/`. See
+  `changelog.d/README.md`.
+- README hero and intro follow positioning decision (d) (roadmap P2): FENGARDE's own category
+  leads ("Security evidence pipeline for IT, OT and AI agents"), and "SIEM" is the comparison
+  anchor ("An open-source SIEM alternative that keeps going after the alert"). A new intro
+  paragraph says what it shares with a SIEM and where it falls short today: throughput measured
+  at laptop scale only, and the repo's own 58 rules. Each limit names its next step, and the
+  Performance section gets a "Next" line; the hero nav links "Try it". Two new
+  register rows in `docs/claims.yml`: `hero-siem-anchor` (PASS, manual: the SIEM job, not scale or
+  breadth; the pipeline core runs in the gate, OpenSearch and the console in the L1 live run) and `intro-limits`. The `siem.*` contract fields and `siem-*` container
+  names are not renamed. `SSOT.md` describes the repo the same way. Two docstrings that still
+  said "46 rules" in the present tense now say "every rule" or "most rules"; dated measurements
+  on the 46-rule build keep their number. Proven by `claims.py --check`, `check_counts.py`,
+  `test_claims.py`, `build_site.py --check` and `run_all_tests.sh`.
+- README "What is real" covers the features merged since 2026-12-02, each backed by a register row
+  (now 74): sender identity by credential (S2, row `sender-identity-by-credential`), the signed
+  sender id (#283, `sender-auth-signed`), per-sender ingest tokens in the hardened profile (#279,
+  `hardened-sender-tokens`, checked by CI job `hardened-boot`), day-bucketed entities and incident
+  graphs with 365-day ISM policies (S7b #260, `ops-s7b-buckets`; the delete itself not yet
+  exercised), the ADR-013 sealing library and sealer core (#259/#264, `sealing-core`, claimed as
+  core only: nothing in the pipeline calls it yet, and `evidence-tamper-evident` stays NOT
+  TESTED), agent
+  session links (S12, `cap-agent-session`), the hardened profile (S3/S3b, `hardened-profile-config`,
+  booted by the required CI job `hardened-boot`), ISM retention for every WS-3 index (S7,
+  `ops-ism-retention`) and the release signature and provenance check (`release-verify`, green
+  against v0.12.0). The Performance section adds the CI runner envelope (S4, `perf-ci-envelope`),
+  labelled as runner numbers, not server hardware. Review fixes on #286: `hero-siem-anchor` is
+  `manual`, because OpenSearch and the console are proven by the L1 live run and not the gate; the
+  limits paragraph and Performance name their next steps; the hero nav links "Try it"; NIS2 is
+  spelled out at first use.
+- ADR-012 S2: ws1 now signs `meta.sender_auth` (`meta.sender_auth_sig`, HMAC-SHA256 under the new
+  `FENGARDE_SENDER_AUTH_KEY`, `services/shared/sender_auth.py`) and WS-2 copies the sender id only with a
+  valid signature. Before, WS-2 accepted any `meta.sender_auth` it read from `raw.events`, whoever wrote it.
+  The signature covers the sender and the record it was stamped on (ingest_id, tenant_id, received_at,
+  source_type, raw record), not the other meta fields (shipper_ip, source, shipper, trace_id and the like).
+  WS-2 checks it on the payload as received, before a shipper adapter rewrites the record; a missing,
+  malformed or wrong one is dropped and counted (`sender_auth_rejected` on WS-2's `/metrics`). A record ws1
+  cannot sign is skipped like a malformed one, and the rest of the batch is accepted. Design note: ADR-012
+  "Integrity on the bus" (signing chosen over Redis ACLs alone).
+- Hardened profile: `tools/hardened_env.py` generates `FENGARDE_SENDER_AUTH_KEY` (48 characters, letter
+  or digit first) and `infra/docker-compose.hardened.yml` requires it (`:?`) for ws1 and
+  ws2-normalization only. `make rotate-hardened` rotates it only on request
+  (`ROTATE_ARGS="--only FENGARDE_SENDER_AUTH_KEY"`): events signed with the old key and still queued then
+  read `asserted`.
+- **Upgrade notes:** an install that uses `FENGARDE_INGEST_SENDER_TOKENS_FILE` must set
+  `FENGARDE_SENDER_AUTH_KEY` (at least 32 characters, 8 of them distinct, the same value in ws1 and ws2-normalization; the base
+  compose file passes it to both). Without it ws1 exits with status 2 at start; with the key missing or
+  different in WS-2, evidence keys stay `asserted`. Installs without per-sender tokens need nothing.
+  **Hardened profile:** it now requires `FENGARDE_SENDER_AUTH_KEY` (also with an empty sender list), so an
+  existing `infra/hardened.env` refuses to render until you add the line (`hardened_env.py` never
+  overwrites), for example `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env`.
+- `tools/check_open_surfaces.py`: new row `sender-auth-integrity` says which of these refusals a
+  configuration triggers (never prints the key); per-sender tokens without the key in ws1, or without
+  the same key in ws2-normalization, are OPEN, so `make up-hardened` stops first.
+- Tests: `services/ws2-normalization/test_sender_stamp.py` (14 forged variants dropped and counted, a
+  genuine value copied, also in each shipper shape an adapter rewrites, no key or a short key copies nothing), `services/ws1-collectors/test_http_json_sender_tokens.py`
+  (section 10: the signature verifies for that record only and survives the spool's JSON round trip; a
+  lone-surrogate record or a signing failure skips one record, never the batch; no key
+  refuses per-sender tokens, and the real daemon exits with status 2), `tools/test_sender_trust_s2.py` (f):
+  real ws1 -> WS-2 -> ws4, bus-written and moved values give `asserted` keys, with a WS-2 mutant that skips
+  the check, `tools/test_check_open_surfaces.py` (the row's cases, the hardened profile with per-sender
+  tokens reads CLOSED, the key reaches ws1 and ws2 only), `tools/test_rotate_hardened.py` (rotated
+  only with `--only`). Not measured on a live stack.
+- WS-3: `entities` and `incident-graphs` are now day-bucketed by first-seen time and have 365-day ISM policies
+  (S7b); until now they were flat and grew without bound. One id stays one document: an existing record is updated
+  where it lives, and is moved to today's bucket when its own bucket nears retention; a new id whose first-seen time
+  is already that old (a backfill) starts in today's bucket. When the placement lookup fails for a message, every
+  later message for the same id in that batch is left unacked too, so the redelivered older version cannot overwrite
+  a newer one. Existing flat indices are not moved and get no policy; see the migration note in `docs/sizing.md`.
+  Proven zero-infra
+  (`test_canonical_bucketing.py`, `test_ism_coverage.py`) and in the live OpenSearch CI lane (patterns, lookup across
+  buckets); the delete itself and the migration steps were not exercised.
+
+### Fixed
+
+- CI tool locks (`.github/ci-requirements/`): restored the environment markers Dependabot relocks had dropped
+  (`librt` in `quality.txt`; the `typing-extensions` pin for Python below 3.13 in `cyclonedx.txt`). New offline
+  gate check `tools/check_lock_markers.py` fails a lock whose markers differ from the recorded uv output.
+- **Hardened secrets never start with `-`.** `tools/hardened_env.py` drew every character from letters, digits,
+  `-` and `_`, so about one value in 64 started with `-`. OpenSearch Dashboards' image entrypoint passes
+  `OPENSEARCH_PASSWORD` as `--opensearch.password=<value>`, its CLI splits that into two arguments and refuses a value
+  starting with `-` (`Extra serve options "--opensearch.password" must have a value`, exit 64), so Dashboards did not
+  start; CI job `hardened-boot` failed this way on #266. Reproduced with the 2.13.0 image and a forced leading-dash
+  password; the same value without the dash parses. The first character is now a letter or digit; length, alphabet
+  and the four character classes are unchanged, and `tools/rotate_hardened.py` uses the same generator.
+  `tools/test_hardened_env.py` renders 2000 env files and checks every value (the old generator fails it).
+- **Older env files are caught before compose.** `check_open_surfaces --strict` (run by `make up-hardened`) reports
+  a Dashboards password starting with `-` as OPEN `dashboards-password-option`, naming the fix: on a running stack
+  `python tools/rotate_hardened.py --env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD`, on a stack
+  that never started a fresh `tools/hardened_env.py --write`. Tested as mutation 36 in
+  `tools/test_check_open_surfaces.py`, and the rotation of such a value in `tools/test_rotate_hardened.py` (fake
+  stack). Only this secret is checked: it is the one known to break. Redis also gets its password on a command line
+  (`--requirepass "$REDIS_PASSWORD"`), and `redis:7-alpine` takes a value starting with `-` there (tried by hand:
+  an authenticated PING answers); the others reach their services through the environment or files.
+
+### Added (2026-12-03, roadmap S1 / ADR-013 WP-2a: ws10-sealer core, no bus wiring, not deployed)
+
+- `services/ws10-sealer/` (`log_store.py`, `sealer.py`, `INTERFACE.md`): the core of the sealer service that ADR-013 decision 1 makes the only holder of the signing key.
+  - Each tenant gets its own log in a local append-only directory.
+  - Checkpoints are cut every 60 s or every 10,000 new leaves, and only when there are new leaves.
+  - Signing goes through a key map: one deployment key today, with a per-tenant `key_id` possible later.
+  - The clock is passed in, never read.
+- `services/ws10-sealer/ed25519_signer.py`: the production signer, `Ed25519Signer`, and `TrustedKeys` for verification, through PyCA `cryptography` 51.0.0 (with `cffi` and `pycparser`, hash-pinned in `services/ws10-sealer/requirements.txt` and the gate's CI lock; `sbom.json` regenerated). It passes RFC 8032 test vector 1, and a Sealer runs on it without the test flag. `TrustedKeys` refuses the published small-order public-key encodings, non-canonical encodings (y >= p), and a second key under an existing key id. The owner's sign-off on the `cryptography` dependency is tracked by the roadmap.
+- Constructing a `Sealer` opens and verifies every tenant log under its root, and refuses to start if any one fails. Each stored checkpoint is re-checked: canonical body, tenant, signature, store kind, order, and root against the stored leaves. Leaves recovered without a covering checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries are listed.
+- `tick` checkpoints each tenant on its own and returns a `TickResult` (the checkpoints written, and each failing tenant's error), so one failing tenant does not stop the others or hide checkpoints already written.
+- `write_checkpoint` runs the same checks before writing, so a checkpoint the next start would refuse is never written.
+- A write that fails part-way (a full disk, an I/O error) is undone by truncating to the last good size; if that fails too, the log refuses further writes until it is reopened and re-verified. Before every append the file size must match the in-memory tree. Any failed fsync (`TenantLog.sync()`, which runs before every checkpoint), and any failure after data has reached a file, poisons the log too: a later fsync can report success over pages the kernel dropped, so nothing is signed over them.
+- Crash repair runs only after verification. A torn leaf or checkpoint tail is moved to a `*.torn-<ns>` file, not deleted. An unterminated last line that is a complete, correctly signed checkpoint is kept. Every repair is listed in `TenantLog.repairs`.
+- Tenant ids with control characters are refused, and the tenant file is read and written as bytes. New files and directories are fsynced into their parent directory on POSIX.
+- The store signs `"store": "local"`, refuses a checkpoint that names any other store, and carries the owner's warning word for word: "local, not write-once: detects changes made through OpenSearch, not by the host admin".
+- `insecure_test_signer.py` holds `InsecureTestSigner`, labelled **test only, not a signature** (an HMAC). `Sealer` refuses a signer marked test-only unless `allow_test_signer=True` is passed, which only tests do; the check runs at construction and again at signing time. It is a deny-list on that marker; WP-2b's `main.py` adds the production allow-list.
+- Not yet:
+  - no `main.py`, Dockerfile, compose or helm entry;
+  - no bus topic in or out (WP-2b);
+  - one process per store root is assumed; the lock lands in WP-2b.
+
+  Nothing in the pipeline uses it. The claim row `evidence-tamper-evident` stays NOT TESTED.
+- `services/ws10-sealer/test_sealer_core.py` and `test_ed25519_signer.py` (run_all_tests.sh; ws10 added to the CI mypy loop). They cover:
+  - the test-signer guard: refused by default, refused for a truthy non-bool flag, refused for another class marked `test_only`, refused when hidden in the per-tenant map or swapped in after startup, and no checkpoint written;
+  - append, checkpoint and reopen; the checkpoint policy;
+  - startup: every log opened at construction, a tampered log of a quiet tenant stops the sealer, recovered leaves checkpointed by the next tick;
+  - a full disk mid-append and mid-checkpoint (undone, then a retry reopens cleanly), an undo that fails (the log refuses further writes), and a file that changed size underneath the log;
+  - a failed fsync of the leaves, of a checkpoint line or of a new file's directory entry: the log is poisoned, a retry is refused, and the reopen keeps whatever is on disk and valid;
+  - one poisoned tenant in the middle of a tick: the others are checkpointed and returned, its error reported;
+  - write-time validation (an untrusted key, time going back, a wrong root, an object-lock label);
+  - crash repair (quarantined torn bytes, a kept whole checkpoint, an unterminated checkpoint with a bad signature quarantined, nothing changed before a refusal);
+  - tamper cases refused at startup (a changed leaf, a root changed with or without re-signing, an unknown key, an object-lock label with or without re-signing, reordering, time or size going back alone, another tenant's directory (also for a `TenantLog` opened directly) or checkpoint, an upper-case tenant directory, truncation, garbage, non-canonical and non-object lines);
+  - the documented local-store limit (a host-admin rollback still opens cleanly);
+  - proofs from a reopened log against the stored checkpoints;
+  - all 14 small-order encodings refused; every one the library accepts is confirmed small-order with the library itself (the identity signature verifies under it).
+- Hand mutation checks: 20 mutants on the first version, 19 killed (the survivor is equivalent). After the external review, 14 more mutants, one per review fix, all killed; after the second review, 10 more, all killed.
+
+### Added (2026-12-03, roadmap S1 / ADR-013 WP-1: evidence-sealing hash and Merkle library, library + tests only)
+
+- `services/shared/sealing.py`: the pure, standard-library primitives ADR-013 (evidence sealing at ingest, accepted 2026-12-03) builds on. It covers raw and document leaf encodings (scheme-tagged canonical JSON arrays, so a raw leaf never equals a document leaf and field boundaries are unambiguous). It also has an append-only `MerkleLog` with RFC 9162 tree hashing, inclusion and consistency proofs (generation and verification), the exact bytes of a checkpoint body (tenant, kind, store, size, root, time, key id), `key_id`, and the owner's exact wording for the local-store warning and the backfill label.
+- Not wired into any service yet. Nothing signs, stores or publishes a checkpoint, and no evidence package changes. The claim row `evidence-tamper-evident` stays NOT TESTED until ADR-013 WP-4.
+- `services/shared/test_sealing.py` (run_all_tests.sh, and the shared coverage tier) checks:
+  - the Certificate Transparency reference roots for the standard eight test leaves;
+  - parity with a naive implementation of the RFC's recursive definitions up to 70 leaves;
+  - all 820 inclusion and 820 consistency proofs up to 40 leaves verify, and 20,566 tampered variants are rejected;
+  - input validation, and that the module uses the standard library only.
+- A hand mutation check (11 mutants: hash prefixes, split point, proof orientation, size checks, the signed `store` field) was killed in full.
+- Review fixes (external review of #259):
+  - a hash, root, key id or proof element must be exactly the lowercase hex alphabet at full length; `bytes.fromhex` skips embedded whitespace, so a 64-character value containing a space used to pass and decode to 31 bytes;
+  - text fields with a lone surrogate are a `ValueError` with a clear message;
+  - the `raw_sha256` docstring says what is hashed: the text ws1 published after UTF-8 decoding with replacement and line-ending strip, not the bytes on the wire.
+  Each fix has a test, and reverting either validator fails it.
+
+### Added (2026-12-03, roadmap S12: ADR-012 agent_session key scope)
+
+- `services/ws2-normalization/parsers/mcp_agent.py`: stamps `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` when the record's MCP session id passes `canon_agent_session` and an agent id string (at most 128 chars) is present. Before this the parser stamped no scope, so WS-4 dropped every agent key and no `agent_session` link could form. No agent id, no key (a bare session id is not unique across agent runtimes); `unmapped.mcp.session_id` is unchanged.
+- `services/ws4-detection/causal_alert.py`: the `agent` key's scope is canonical JSON `[siem.key_scope.runtime, siem.sender ip or source]` (ADR-012: "tenant + agent runtime"; the runtime is the agent's self-reported name, so the sender keeps two machines apart), only for `key_scope.sensor == "mcp_agent"`, never the host; no sender, no agent key. Agent keys stay `declared`. Contract A gains the additive `siem.key_scope.runtime`.
+- Test `tools/test_agent_session_keys.py` (gate): raw MCP records through the real WS-2 -> WS-4 -> WS-8 code put one `declared` agent key on each alert and form an `agent_session` link that `evidence_kind.link_verdict` and `causal_path_label` grade `key-linked`, declared by the agent, never `causal` (also with the link forced to `observed`/`forward`); controls: another agent runtime with the same session id, a second session, or no agent id give no link. Removing the parser stamp fails 12 checks. Parser and ws4 unit tests added.
+- `fixtures-ai-ot.json` regenerated: its three MCP alarms now share one agent key and each incident carries one `agent_session` link (key-linked, declared by the agent); `docs/console-demo.md` says so.
+- On top of the twin logon fix below, keyed coverage on the twin (seed 7) moves from 144 to 161 of 297 attack alerts (0.4848 -> 0.5421) and keyed_linkable from 126 to 143 (0.4242 -> 0.4815): source `mcp_agent` and family `agent` 17/17, 0 `scope_missing`, unkeyed 136; the pooled causal gate is unchanged (agent links are never graded). `eval/SCORECARD.md` regenerated on the merged tree, the improved ratchet atoms recorded with one `eval/twin/ratchet.py refresh --reason`, B4 texts in README, `docs/claims.yml` / `CLAIMS.md`, ADR-012 and SSOT.md updated, and the wiring test's producer-id source set admits `mcp_agent`.
+- Review fixes (PR #266): the agent key's scope is qualified by the sender, so two hosts with one agent name and session string never link (negative tests in `test_causal_keys_alert.py` and `tools/test_agent_session_keys.py`); `eval/twin/causal_links.py` excludes declared links (`DECLARED_BASES`: agent_session, or trust `declared`) from grading, so an agent_session basis can never become claimable and an unauthored agent link is no false positive (`eval/twin/test_causal_links.py` (e), with a mutation); the scorecard's no_keys blind spot names ai_to_ot and supply_chain_ci, whose 17 MCP alerts carry a declared agent key (the linkable headline row lands with #268). The twin's MCP records (ai_to_ot, supply_chain_ci and its decoy) now carry `meta.shipper_ip` as every real ws1 HTTP record does, since the agent scope needs a sender; `fixtures-ai-ot.json` regenerated (new agent key value, same links). `eval/llm_triage/build_labelled_set.py` projects `siem.sender` out of the model-visible payload (`POST_SNAPSHOT_FIELDS`), so the frozen labelled set and every committed model run stay byte-identical.
+- With S2 merged (review SF4/N4): `tools/test_sender_trust_s2.py` gains an agent_session case through the real ws1 listener (one gateway address, one runtime, one session: the victim's per-sender token reproduces its agent key, a shared-token or other-token forger gets a different one; every agent key stays `declared`) and a mutant that hashes agent keys without the sender binding, which turns it red; `tools/test_agent_session_keys.py` drops the retired `FENGARDE_WS1_DIRECT` loop and adds the same two forgers at link level (no `agent_session` link).
+
+### Fixed (2026-12-03, third review of #262: rotation state always reported)
+
+- `tools/rotate_hardened.py` E6: a second Ctrl-C pressed while the failure line printed escaped without undo or report; that line now prints inside the protected undo loop (the unchecked services are reported as `STATE UNCERTAIN`, exit 3), and Ctrl-C is ignored while the final report prints. E7: replacing the env file after every change was checked could fail (a Windows file lock) or be interrupted and escape as a traceback; it now prints `STATE: the services use the NEW values`, keeps `.rotating` (which holds them) and exits 3; interrupted just after the replace it says the containers were not recreated (exit 4); with environment-only keys a failed replace changes nothing (exit 1).
+- `tools/test_rotate_hardened.py`: one test per case (Ctrl-C during the failure line, a denied and an interrupted replace, Ctrl-C right after it, environment-only keys); six mutations caught. `docs/hardened-profile.md` and the claim row now say exactly this.
+
+### Fixed (2026-12-03, re-review of #262: `make rotate-hardened` on any error)
+
+- `tools/rotate_hardened.py`: Ctrl-C and unexpected errors (an `OSError` from docker, a `ValueError` in a check) after a change now run the undos like a failed check does, instead of escaping with the services on the new values. An error inside one undo is reported for that service and the other undos still run; a second Ctrl-C stops the undos and reports every unchecked service as `STATE UNCERTAIN` (exit 3, `.rotating` kept). The leftover-file message no longer suggests deleting `.rotating` before finding which value logs in. A failed restart after a complete rotation now exits 4, so exit 1 means only "rolled back and checked".
+- `tools/test_rotate_hardened.py`: cases for an `OSError` and Ctrl-C after the PATCH, a `ValueError` in the Grafana check, an error inside the Grafana undo (OpenSearch still undone), a second Ctrl-C, exit 4, and `git check-ignore` for `infra/hardened.env.rotating`. Six mutations caught.
+- `docs/hardened-profile.md`: the rollback paragraph names the uncertain cases, and the undo is documented to converge on the env file's values (a hand-changed OpenSearch password ends on the file's value; a drifted Grafana password is reported as uncertain).
+
+### Added (2026-12-03, roadmap S3b items d and e: OpenSearch TLS on FENGARDE's own certificates, `make rotate-hardened`)
+
+- Hardened profile: a one-shot `opensearch-certs` job (`infra/opensearch/hardened-certs.sh`, the OpenSearch image's JDK keytool) creates a FENGARDE CA, a node certificate (`CN=opensearch`) and an admin client certificate on first boot, and re-issues the leaves on a later start when they are missing, the CA changed, or they expire within 30 days. OpenSearch HTTP and transport TLS use them (`infra/opensearch/opensearch.hardened.yml`, demo installer off); HTTP is no longer plain. The CA key stays in a volume only the job mounts; clients get only `ca.pem`. Dashboards, provisioning and WS-3 verify the chain and host name (`OPENSEARCH_CA_FILE` in `services/ws3-indexer/storage/opensearch.py`, `cacert` in `infra/provision.sh`).
+- `make rotate-hardened` (`tools/rotate_hardened.py`): changes the three OpenSearch passwords through the security API with the admin certificate (reserved users included), the Grafana admin password through the Grafana API, and the Redis and Dashboards cookie values; checks each new password by logging in, then replaces the env file and recreates the containers. If a step fails, the tool undoes the changes made so far. Each undo is registered before its change is sent, so a failed check or a lost answer is undone too. Each undo is checked by logging in with the old value. "Rolled back" (exit 1) is printed only when every undo was checked. Otherwise it prints `STATE UNCERTAIN`, keeps `<env>.rotating` (the only copy of the new values) and exits 3. These paths are tested with a fake stack only. Before any change, it refuses a fixed container name that another compose project already uses, if the restart would recreate that container; the names come from `docker compose config`. It also refuses `--no-restart` while the OpenSearch admin password rotates. API key and ingest token only with `--only`; the user-store pepper and the console admin password are refused. No value on a command line or in the output. `infra/hardened.env.rotating` is git-ignored.
+- Tests: `services/ws3-indexer/test_opensearch_tls.py` (right CA passes; rogue CA, host name mismatch and system store refused), `tools/test_rotate_hardened.py` (including review cases R1-R3: PATCH applied then login 503, PATCH applied with its answer lost, Grafana PUT applied then its check failing), and 7 more mutations in `tools/test_check_open_surfaces.py` (rows `opensearch-transport-certs`, `opensearch-http-tls`, `opensearch-tls-keys`). The certificate script runs there with a stub keytool: only `ca.pem` reaches the public volume, keytool's errors are shown, and a half-replaced set of TLS files (`set.sha256` marks a complete one) is re-issued. Every compose file is checked for keys repeated in one mapping. Run by hand on 2026-12-03 (docs/hardened-profile.md "Live runs"); one failed restart there led to a clearer message. Known limits now: other internal traffic (Redis, nginx to WS-3, WS-3 to WS-6) is still plain, one OpenSearch node only.
+
+### Added (2026-12-03, CI boots the hardened profile, roadmap S3b item g)
+
+- `tools/hardened_live_check.py`: checks a running hardened stack from outside, with no secret on a command line
+  (curl reads credentials on stdin or a mode-600 file, quoted so a `"` or `\` in a password still logs in; a control
+  character is refused). It checks services healthy and no demo feeder; compose refusing to render without
+  `FENGARDE_ADMIN_PASSWORD` or `FENGARDE_INGEST_TOKEN`; OpenSearch 401 for anonymous and the demo credentials, 200 for
+  the three FENGARDE users, WS-3 as `fengarde_indexer`; host ports closed, Dashboards and inventory 401; the console
+  over Caddy TLS (trusted only with Caddy's root, 401 anonymous and for a wrong password, admin login with a Secure,
+  HttpOnly, SameSite=Strict cookie); HTTP ingest 401/401/200 and the ingested event indexed in `events-*`. Exit 0, 1
+  (a check failed) or 2 (stack not up).
+- CI job `hardened-boot` (ubuntu-latest, every PR): generates the run's secrets with `tools/hardened_env.py`, runs the
+  strict open-surface check, boots the profile on fresh volumes and runs the live check. Every generated value is
+  masked in the log before the failure step can dump service logs; checkout keeps no credentials. `tools/test_hardened_live_check.py`
+  (gate, and the job's first step) drives it against a fake stack: a healthy stack passes, each of 15 regressions fails
+  with its check named, a stack that is not up exits 2, and the ingest probe is a record the real `windows_eventlog`
+  parser accepts (an EventID that parser does not map is dead-lettered by WS-2 after a 200 from WS-1).
+- Docs: `docs/hardened-profile.md` ("Live check", Known limits: what CI does not cover), README hardened-profile line,
+  claim row `hardened-profile-live` now `live-ci`.
+
+### Fixed (2026-12-02, roadmap S11: alerts cite real events, and evidence packages say what is missing)
+
+- **Root cause** of the demo package's 20 unresolved event ids for the port-scan alert: a distinct-count rule's
+  window stores the counted distinct VALUES (dst ports), and WS-4 cited those values as the alert's `event_ids`
+  (`"20"`, `"27"`, ...), so no event could be joined to the alert. The events were stored; the ids were wrong.
+  A distinct-count alert now cites **one real event per distinct value** (that value's newest event, by ingest
+  id), oldest value first, up to the per-alert cap of 50; `event_ids_omitted` counts the distinct values past the
+  cap. Repeats of an already-cited value are not stored, so they are neither cited nor counted. An event without
+  an ingest id is not cited (nothing is fabricated).
+- **How:** a new keyed window primitive in `services/shared/window.py`, `record_keyed(key, now, window, tag,
+  member)`: one member per tag, bounded like the distinct window (deque: compacted to about 2x the tag count;
+  Redis: a zset tag -> time plus a hash tag -> member, trimmed together by one Lua script, `_RECORD_KEYED_LUA`;
+  `hit_many` op `"keyed"`). WS-4 writes it as `<window>#ev` on both the batched and the unbatched path.
+- **Two earlier versions on this branch, found and fixed before merge:**
+  - The first version (5292eb05) wrote ingest ids into a plain count window through `hit()`. Each distinct event
+    then ticked the deque counter's idle-key sweep twice, so sweeps ran on different (under shuffled arrival:
+    late-stamped) hits. The eval ratchet caught it: **12 regressions** in `delivery/shuffle_arrival` (port scan
+    T1046 in it_intrusion, AD brute force T1110 in flow_suricata_c2_exfil). d1c3eeda moved the write to a
+    sweep-neutral `record()`.
+  - Review of PR #251 (F1/F4): that count window kept every event (a 24 h credential-stuffing burst of 50k
+    logins from one IP: 50,000 entries against 38 distinct values, each late event re-sorting all of them), and
+    it cited the oldest 50, which could all carry one value (60 denies to port 443, then 15 new ports: the alert
+    cited only port-443 events). `record_keyed` replaces it and `record()` is gone; `record_keyed` never ticks
+    the sweep either.
+- `services/ws3-indexer/evidence_package.py`: every package states `missing_events`
+  (`{count, event_ids, by_alert, alerts_without_evidence, uncited_by_cap}`): events the chained alerts reference
+  that the package does not hold (aged out by retention, never stored, or not found), and alerts that cite no
+  event at all (`event_ids` absent, empty or not a list; review F3: those used to read as "complete").
+  `verify_evidence_package()` recomputes the field from the chained blocks, so an edited field fails.
+  `fengarde-verify` prints INCOMPLETE with the missing ids and the bare alerts; `--require-complete` makes either
+  exit 1. Events WS-4 left uncited because of its per-alert cap (`uncited_by_cap`, an upper bound: summed per
+  alert) are reported but do not fail it. The console's evidence view shows the same (DE/EN).
+- Tests: `test_design_a_event_ids.py` (real ids; one event per port with a dominant port; the cap counts distinct
+  values; the evidence window stays bounded), `test_window_pipeline.py` (both paths cite the same events; a
+  revert of the evidence write to `hit()` fails it, checked by mutation), `test_window.py` (deque == Redis fake),
+  `test_window_lua.py` (script dispatch), `test_window_redis_live.py` (real Lua on CI's Redis),
+  `test_evidence_package.py`, `tools/test_verify_evidence.py`.
+- The committed sample package and the demo's generated fixtures are regenerated; the sample is complete
+  (36 blocks, the 20 ASA events included).
+
+### Added (2026-12-03, roadmap S3b item c: TOTP required for admins in the hardened profile)
+
+- WS-3 `FENGARDE_REQUIRE_ADMIN_MFA` (off by default; the hardened override sets it). An admin without active TOTP
+  still logs in but gets an enrolment-only session: `/auth/me`, logout and own `/auth/mfa/{enable,verify}`. Every
+  other route answers 403 `mfa_setup_required`, including the nginx `auth_request` gates `/auth/check` and
+  `/auth/check-admin`. The second factor counts per session (`Session.mfa`, signed in the Redis backend): only a
+  login with a code, or the session that verified the enrolment, is a full admin session, and verify ends the
+  account's other sessions, so a password-only session opened before enrolment is never upgraded. A user-store
+  error fails closed. Login and `/auth/me` return `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other
+  roles and the machine key are unchanged (Known limits says the key has no second factor).
+- `/auth/mfa/enable` while TOTP is active: 409 unless the body has a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user, audited as `mfa_reset`); both end the target's other sessions.
+  Wrong codes at enable and verify lock out per account (429), in a namespace a correct password does not clear.
+  A user-store error while enable checks the TOTP state answers 503 and changes nothing. In the Redis backend,
+  marking a session as second-factor is one compare-and-set, so a session deleted meanwhile stays deleted. Run live
+  on fresh volumes (docs/hardened-profile.md): per-session gate, replace, reset and the Account page.
+- Console: such a session sees only the Account page, with a notice (EN/DE), stops polling the data routes, and
+  reloads into the console after verify. With TOTP active the Account page offers "Replace authenticator", which
+  asks for a current code.
+- `tools/check_open_surfaces.py`: `console-mfa` moves from LIMIT to CLOSED when enforced, and is OPEN with RBAC on and
+  no enforcement (so `--strict` now fails for such setups). New mutation (10 in total).
+- Tests: `services/ws3-indexer/test_admin_mfa_required.py` (run_all_tests.sh). Docs: `docs/hardened-profile.md` (Start,
+  design row, Known limits, live run of 2026-12-03), SECURITY.md, ws3 INTERFACE.md, OpenAPI `SessionIdentity`. Claim
+  rows `hardened-profile-config` and `hardened-profile-live` cite it.
+
+### Changed (2026-12-03, owner-only hardened.env from creation, roadmap S3b item f)
+
+- `tools/hardened_env.py`: `infra/hardened.env` is now owner-only from the moment it exists and the secrets are written through the handle that was checked. POSIX: `O_CREAT|O_EXCL` with mode 600, owner and mode checked on the descriptor before writing. Windows (mode bits are ignored there): `CreateFileW(CREATE_NEW)` with a protected DACL granting only the current user's SID, share mode 0, and the owner and DACL read back from the handle before writing (compared with the SID as Windows writes it, which is an alias such as `LA` for the built-in Administrator on GitHub's Windows runners; the owner must be that user, an Administrators-group owner is refused); no subprocess, so no console code page to decode. Afterwards the path must still name the written file (same device and inode), so a file swapped in by someone with write access to the folder is reported and left alone, and our copy is wiped. An existing file is refused, and any failure deletes the file and exits 1 instead of a traceback.
+- `tools/test_hardened_env.py` (gate tier fast): the access-list rules, the check before the first write (mutant M7), a swapped file, a refused access list, an API decode error and a write error, against a fake Win32 API; on Windows also the real API (folder name with non-ASCII characters, no second handle and no rename while writing); a refused file is removed only while the path still names it. 14 mutations caught. New CI job `env-file-acl-windows` runs it on `windows-latest`.
+- `docs/hardened-profile.md` Known limits: the line describes the creation-time restriction and what it does not cover.
+
+### Changed (2026-12-03, roadmap S2 follow-ups L3/L4: per-sender flow scope, ingest ids and rate buckets)
+
+- ws4: a flow record with no host (every Zeek record) from a token-authenticated sender is scoped by
+  (sensor, sender) instead of (sensor, peer ip), so a sensor whose address changes (gateway, DHCP, dual-homed) keeps
+  its flow links. Unauthenticated flows keep the old fallback (peer ip, then self-label). Review L3 of PR #245.
+  Upgrade note: such a flow's key changes with this release, so an incident that spans the upgrade does not
+  key-link on that flow.
+- ws1 HTTP ingest: under a per-sender token the idempotent `ingest_id` also hashes the sender, so another sender
+  with the same `X-Fengarde-Idempotency-Key` and record cannot produce it, and the per-source rate bucket is keyed by
+  (sender, label), so one sender cannot drain another's bucket by claiming its label. Shared-token and
+  unauthenticated ids and buckets are unchanged. Review L4 of PR #245. Upgrade note: for a request with both a
+  per-sender token and an idempotency key the `ingest_id` changes, so a batch partly accepted (429/503) before the
+  upgrade and resent after it is indexed twice for its accepted part; drain or finish in-flight retries before
+  upgrading.
+- Tests: `services/ws4-detection/test_causal_keys_alert.py` (L3), `services/ws1-collectors/test_http_json_sender_tokens.py`
+  section 9 (L4, including two identical records in one batch); seven mutants restoring the old behaviour turn them
+  red. ADR-012 amendment S2 text updated (Proposed).
+
+### Fixed (2026-12-03, ws3 login lockout counts TOTP failures)
+
+- `/auth/login` clears the per-user failure count only after the whole login passed (password and, when active,
+  TOTP), so wrong TOTP codes now reach the 5-failure lockout like wrong passwords. `/auth/mfa/verify` counts a
+  wrong code against the same MFA re-auth bucket and clears it only after a valid code (a successful
+  `/auth/mfa/enable` no longer clears it). Login and MFA re-auth count under separate limiter keys. Tests:
+  `services/ws3-indexer/test_fix_mfa.py` section 3c.
+
+### Fixed (2026-12-03, ws1 /health reports a dead ingest listener)
+
+- ws1 `/health` stayed 200 while the syslog UDP listener was down (for example after a failed bind): the liveness
+  handler raised, but the runner absorbs handler exceptions and `/health` read bus reachability only. `serve()` now
+  takes an optional `health_check`; ws1 passes `listener_health_check`, so `/health` answers 503 `degraded` with the
+  reason while a required listener is not running: syslog UDP (also when its receive or a worker thread died; the
+  running flag alone stayed set), syslog TCP (a failed bind or construction is kept as a failed listener instead of
+  "not configured"), HTTP/JSON when requested by a token or dev loopback (a failed construction, for example an
+  unusable spool path, is kept as a failed listener too; with neither set it is not configured). Other services are
+  unchanged (no check passed). Follow-up from review M2b of PR #245.
+- Tests: `services/ws1-collectors/test_main_health_metrics.py` (the check, `serve()` 503 with a 200 positive control
+  and a no-check control that still reads 200, a broken check answers 503 without the exception message, the real
+  daemon with a failed UDP, TCP or HTTP bind or a failed HTTP construction (token or dev loopback) answering 503 while a bound one answers
+  200 and an unrequested HTTP listener stays not configured, a real UDP server whose receive thread crashes turning
+  `/health` 503, a dead worker thread reading down); fourteen mutants restoring the old gaps (including `main()`
+  wiring only some listeners, and a reason that quotes the exception) turn it red.
+
+### Changed (2026-12-02, project site redesign, roadmap P1)
+
+- The GitHub Pages site (`docs/`) is now a small multi-page site: landing page (headline "security evidence pipeline", DE "Nachweis-Pipeline für IT-Sicherheit"; SIEM only as the comparison anchor), three audience pages (`/evaluators`, `/mittelstand`, `/mssp`), `/claims` (rendered from `docs/claims.yml`, register statuses PASS / FAIL / INSUFFICIENT / NOT TESTED / AHEAD-OF-EVIDENCE instead of the old train-status words), `/reproduce`, `/demo` (four chapters next to the claims they prove, view tiles, architecture boxes lit by a replay) and `/rules`. Same identity (Archivo + JetBrains Mono, self-hosted), light and dark, Star button kept, no third-party requests.
+- `tools/build_site.py` generates every count (rules, parsers, views, claim tallies), the rule list, the claims page and the shared header/footer from the repo; German and English come from one file (`docs/site/strings.json`). `--check` (in `run_all_tests.sh`, tested by `tools/test_build_site.py`, 13 cases) fails on a stale page, a key missing in either language, a placeholder mismatch, an unknown key or claim id, a third-party load or a link to a repo file that does not exist. `/reproduce` links REPRODUCE.md and runs `fengarde-verify` as a step; TESTING.md stays marked "coming" until it exists.
+- The console build moved from `docs/demo/` to `docs/console/` (`npm run build:demo`); old `demo/#/...` and `demo/?scenario=...` links forward. `tools/check_counts.py` checks the whole site; the `page-rule-count` FAIL exception (46/45/19) is gone and that row is PASS. `tools/console_e2e/pages.mjs` covers every page in both languages, light and dark at desktop and phone width.
+- Wording held to the register (review of PR #232): the evidence package text now says the chain is rebuilt per request and unsigned, so only a copy edited without recomputing it fails (`evidence-tamper-evident` is NOT TESTED); the German audit log is "nur anhängend" (append-only), not "unveränderlich". `/reproduce`'s coming items name their target path and `build_site.py --check` fails once that path exists. The evaluator page and README add `apt install python3-venv` for Debian/Ubuntu. The embedded console follows the page's light/dark theme; the phone nav fades its right edge while links are off-screen.
+- Fresh-clone fixes from `docs/fresh-clone-2026-12-02.md`: the live-stack steps (`/mittelstand`, `/reproduce`) drop the separate `make preflight` (`make demo` runs it), say that `make demo` stays in the foreground (second terminal, or `make up` detached), state the measured 534 s from clone to first alert instead of a promise, and link the README's Windows-without-`make` recipes; that list gains the `make demo` recipe. Syslog text matches claim row `notdone-syslog` (plaintext TCP 5515 ships, TLS planned). `tools/console_e2e/README.md` lists the RBAC and test-account setup `check.mjs` needs. The page checks' default static-server port moved from 8099 to 8737, because `services/shared/test_runner.py` binds health ports counting up from 8099. `docs/console` rebuilt (includes #242's Sources text).
+
+### Added (2026-12-03, roadmap S3b items a and b: Dashboards cookie key, volume guard)
+
+- Hardened Dashboards signs its session cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (new in
+  `tools/hardened_env.py`, 48 characters, required with `:?`) instead of the plugin's published default key. The new
+  `infra/opensearch/opensearch_dashboards.hardened.yml` is mounted and reads the value from the environment; Dashboards
+  refuses to start without it.
+- `hardened-volume-guard` (busybox, `infra/hardened-volume-guard.sh`): a one-shot service that refuses to start the
+  hardened profile on data volumes it did not create (`make up` shares the compose project). Every service that mounts
+  a named volume waits for it. Fresh volumes get the marker `hardened` in `hardened-profile-state`; the base file's new
+  one-shot `demo-profile-mark` writes `demo` there on every demo start, so hardened -> demo -> hardened is refused.
+  The state volume is declared in the base file, so `make down` deletes it with the data.
+  `FENGARDE_ADOPT_VOLUMES=hardened` (one start, command line only) adopts volumes from a hardened run made before the
+  guard; it never adopts demo-marked volumes. Live, the refusal was run on pre-guard hardened volumes and on volumes
+  a demo start marked; demo data files were refused on temp directories.
+- `tools/check_open_surfaces.py`: `dashboards-cookie-password` moves from LIMIT to CLOSED and parses the mounted file;
+  new row `volumes-from-demo`, which pins the guard's entrypoint, script and mounts, follows every named-volume
+  service's dependencies, and opens when `FENGARDE_ADOPT_VOLUMES` is set. The hardened profile now has 3 LIMIT lines.
+  Tests: 18 new mutations (27 in total; an optional `required: false` wait on the guard or the mark counts as none), and the guard script runs on temp directories, including the demo-mark
+  sequence and an empty or unknown marker (refused, even with adoption).
+- Docs: `docs/hardened-profile.md` gains "Volumes from another profile", updated Known limits and the live run of
+  2026-12-03. Claim rows `hardened-profile-config` and `hardened-profile-live` cite the new checks.
+
+### Fixed (2026-12-03, twin Windows logon ids, B4 follow-up)
+
+- The twin's Windows 4624 / 4672 records now carry `TargetLogonId` / `SubjectLogonId` (`eval/twin/scenario_kit.logon_id`), as real Windows records do; before, 18 alerts counted as `source_emits_no_key` because of twin data, not the source (#234 review K1). Contract test: `eval/twin/test_keyed_coverage.py` (f), with a mutant that strips the ids.
+- **Measured (seed 7, SYNTHETIC):** 144 of 297 attack alerts (0.4848) carry keys, 126 of them (0.4242) a key ws8 can link (`keyed_linkable`: proc / flow / agent); the 18 more are the twin's Windows 4624 (17) and 4672 (1) records, which now carry the TargetLogonId / SubjectLogonId real Windows records carry, so the parser maps a logon key that ws4 puts on the alert but ws8 cannot link (no logon basis). By source: `windows_eventlog` 18/51 (linkable 0), Sysmon 61/69, Suricata 34/34, Zeek 31/31, every other source 0; by rule family `common` 94/166 (linkable 76), `win` 50/77. Unkeyed 153: 95 `source_emits_no_key` (sources with no producer id: Active Directory 4625, syslog, ASA, DNS, CloudTrail, OPC UA, Modbus, vSphere, ...), 37 `no_producer_key_on_record` (33 Windows record types the parser maps no key for, 4104 / 1102 / 7045 / 4728 / 4732 / 4726 / 5136, which moved here from `source_emits_no_key` because the source now keys other records; and the 4 twin Sysmon EID 3 records without ProcessGuid), 17 `scope_missing` (mcp_agent), 4 `pid_only`, 0 `key_not_on_alert`. In the four flow storylines each lateral 4624 is now logged and shipped by the host it happened on (its own `meta.ip` / `meta.shipper_ip`, one per target host, no longer the source workstation's), so at observed scope its logon key carries that host's per-sender token identity and is `observed` like every other graded key (scope check holds at both scopes). No twin storyline has a real 4624 / 4672 session pair: all 47 twin 4624 / 4672 records at seed 7 carry distinct logon ids and neither 4672 shares a host with a 4624 of its storyline, so no two logon keys are ever co-held. Causal links, precision, recall, direction accuracy and the order controls are unchanged. One control number moved, by RNG noise: the `key_shuffle` negative control's gate-seed precision went 0.125 -> 0.1333 (recall 0.0984). The new logon key groups draw from the seeded shuffle before the process groups (`logon` sorts before `proc`); with logon held out of the draw it is 0.125 again and only `pdf_exploit_lateral` moves (1/8 -> 1/5), reproduced by `eval/twin/test_key_shuffle_rng_shift.py`. It still collapses at <= 0.25 x baseline and 19 of 20 sweep seeds collapse as before. The sweep worsts (precision 0.2745 -> 0.26, recall 0.2295 -> 0.2131) moved only because the worst seed changed, not because the control got stronger.
+- Ratchet: recorded with `ratchet.py refresh --reason` (coverage value, `common` / `windows_eventlog` keyed and `source_emits_no_key` moved with the 18 logon keys; the linkable count is unchanged; the key-shuffle sweep worsts moved by the RNG reshuffle above). Two drops were accepted with `--lower`, each with its own evidence and reason in the history entry: `causal/coverage/unkeyed/no_producer_key_on_record` 4 -> 37 (evidence `eval/twin/test_keyed_coverage.py`; reclassification: the Windows source now keys some records, so its unkeyed record types are no longer a source property; no key was lost) and `causal/(observed/)key_shuffle/precision` 0.125 -> 0.1333 (evidence `eval/twin/test_key_shuffle_rng_shift.py`; RNG-stream reshuffle, still collapses at <= 0.25).
+- Evasion floor: the `common_lateral_movement` reference burst is built from twin 4624 records, so their new `TargetLogonId` changed its measurement-input fingerprint. Refreshed with `evasion_cost.py --seed 7 --update-floor` (no `--allow-lower`): only the fingerprint line in `eval/adversarial/evasion_floor.yaml` changed; every measured cost value is identical.
+
+### Changed (2026-12-02, roadmap S2: ADR-012 sender identity by credential, Proposed, owner decides)
+
+- A causal key is `observed` only when ws1 verified a per-sender credential: `causal_alert.sender_binding` accepts
+  `siem.sender.auth = {method, id}` with method `token` and hashes `[method, id]` as the sender. A peer address
+  (Docker Desktop gateway, NAT, proxy, spoofed UDP source) and the shared `FENGARDE_INGEST_TOKEN` never give
+  `observed`. `FENGARDE_WS1_DIRECT` is retired: it changes no key; ws4 logs a warning when it is set. No compose
+  file on main set it, so the shipped default (`asserted` everywhere) is unchanged. Evidence: B8,
+  `docs/live-verification-2026-12-02.md` section 5.
+- ws1 HTTP ingest: optional per-sender tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, `<sender_id> <token>` per
+  line, up to 4 tokens per id for rotation, constant-time comparison). Tokens are 32-512 printable ASCII and ids at
+  most 31 characters, so a swapped line fails; errors name the line, never a value. A missing or invalid file, or a
+  listener that does not start, makes ws1 exit with status 2 (it does not stay up looking healthy). Such a request gets `meta.sender_auth`; WS-2 copies it from `meta` only to
+  `siem.sender.auth` (schema + `bus-topics.md` updated, additive).
+- Twin: the observed pass gives each shipper its own token identity instead of `FENGARDE_WS1_DIRECT=1`. Same gate,
+  seed and thresholds; numbers unchanged (61/61 gradable links, `key_shuffle` precision 0.125 / recall 0.0984, verdict pass). The
+  scope negatives now run with the retired flag SET and include a shared gateway ip (must stay asserted; was an
+  ungraded operator-error row) and the same gateway with per-sender tokens (must be observed, forger links 0).
+- Tests: `tools/test_sender_trust_s2.py` (real ws1 -> WS-2 -> ws4, spoofed UDP / gateway HTTP / per-sender tokens,
+  four mutants incl. the pre-S2 rule), `services/ws1-collectors/test_http_json_sender_tokens.py`.
+- Not built: client-certificate identity (mTLS on ws1, syslog over TLS, proxy-verified cert); ws4 rejects those
+  methods until a listener verifies them (next PR). ADR-012 gains section "Amendment S2" (Proposed).
+
 ### Added (2026-12-02, Windows Sandbox capture kit, roadmap RD1, lab files + one static lint test)
 
 - `lab/windows/sandbox/`: `start-capture.cmd` (double-click) stages this repo's lab configs plus the Sysmon and Fluent Bit binaries the owner places under `tools\` (git-ignored, hashes printed, nothing is downloaded), writes a `.wsb` from `fengarde-capture.wsb.template` and starts Windows Sandbox with no network, clipboard, audio, video, printer or GPU, one read-only input mapping and one empty per-run read-write output folder. `sandbox-capture.ps1` (refuses to run outside the sandbox user) installs Sysmon, starts Fluent Bit and plays 19 marked steps: benign processes, a cmd -> powershell -> cmd process tree, a loopback connection between two processes, file writes, local account and logon activity (4720, 4625 x8, 4624, 4648), and a local attack simulation (discovery, encoded PowerShell, add to Administrators, scheduled task, account removal); it exports `records.ndjson`, `sequence-manifest.json` (steps, times, expected parent/child and connection pairs), `environment.json` and `SHA256SUMS.txt`, checks that the promised records exist (`DONE.txt` only when they do, otherwise `INCOMPLETE.txt` and the sandbox stays open), replaces the throwaway password in the output copy, then shuts down so everything else is wiped. The Administrators group name is resolved from its SID so the capture also works on a German Windows. README covers enabling the Windows Sandbox feature once (admin), the one double-click start, and that outputs are scrubbed and owner-reviewed before any commit. Not yet run: the owner runs it.
@@ -15,7 +512,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (2026-12-02, ISM retention coverage test and sizing correction, roadmap S7, test + docs only)
 
 - `tools/test_ism_coverage.py` (run_all_tests.sh tier fast): derives every index name WS-3 can write (`router.route()` for events of all three sectors, alerts, incidents, incident graphs and entities, default and a named tenant, plus the report index) and requires each to be matched by exactly one `ism_template` pattern of `contracts/opensearch-mappings/ism-*.json`, or to be listed in an explicit exemption with a reason. It also checks that `infra/provision.sh` installs exactly the policy files that exist, that a new `router.template_for` family is covered by the samples, that a stale exemption fails, and that the six policies keep their documented delete ages (90, 90, 400, 365, 365, 365 days).
-- `incident-graphs*` and `entities*` stay exempt on purpose: they are flat indices with one canonical document per id, updated in place, and ISM can only delete a whole index by age, so a 365-day policy would delete live graphs and entities a year after the index was created. They need date-bucketing by `first_seen` first (roadmap S7b).
+- `incident-graphs*` and `entities*` were exempt when S7 landed: they were flat indices with one canonical document per id, updated in place, and ISM can only delete a whole index by age, so a 365-day policy would have deleted live graphs and entities a year after the index was created. S7b (`changelog.d/wp-s7b-date-bucket-graphs.changed.md`) date-buckets them by first-seen time and gives them 365-day policies, and the exemption is gone; only the pre-S7b flat `entities` / `incident-graphs` indices stay without a policy.
 
 ### Fixed (2026-12-02, docs/sizing.md retention note)
 
@@ -3481,7 +3978,8 @@ Full Docker stack (Docker Desktop 4.80.0 / engine 29.6.1): a real UDP syslog pac
 
 - **Apache-2.0 license** — permissive license; use in commercial products, fork freely.
 
-[Unreleased]: https://github.com/supermhel/fengarde/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/supermhel/fengarde/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/supermhel/fengarde/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/supermhel/fengarde/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/supermhel/fengarde/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/supermhel/fengarde/compare/v0.11.1...v0.11.2

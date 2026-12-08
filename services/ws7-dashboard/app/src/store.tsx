@@ -81,11 +81,14 @@ export function ConsoleProvider({ session, rbac, setSession, children }: {
     inflight.current = false;
   }, [range, tenant, session, opsAllowed]);
 
+  // S3b: an enrolment-only admin session gets 403 on every data route; do not poll until it verifies.
+  const enrolling = session?.mfa_setup_required === true;
   useEffect(() => {
+    if (enrolling) return;
     refresh();
     const id = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
     return () => clearInterval(id);
-  }, [refresh]);
+  }, [refresh, enrolling]);
 
   // Demo build: the replay adapter ticks whenever something new becomes visible.
   useEffect(() => {

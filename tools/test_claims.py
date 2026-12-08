@@ -24,7 +24,10 @@ sys.path.insert(0, str(HERE))
 import check_counts  # noqa: E402
 import claims  # noqa: E402
 
-COPY = ["README.md", "CLAIMS.md", "docs/claims.yml", "docs/index.html",
+SITE_PAGES = ["docs/index.html", "docs/evaluators/index.html", "docs/mittelstand/index.html",
+              "docs/mssp/index.html", "docs/claims/index.html", "docs/reproduce/index.html",
+              "docs/demo/index.html", "docs/rules/index.html"]
+COPY = ["README.md", "CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
         "services/ws2-normalization/parsers/__init__.py"]
 
 
@@ -85,7 +88,8 @@ def real_repo_passes():
     assert code == 0, out
     code, out = run(check_counts.main, ROOT)
     assert code == 0, out
-    assert "KNOWN (claims row 'page-rule-count')" in out, out
+    # the site generates its counts (roadmap P1), so no site exception is registered any more
+    assert "KNOWN" not in out and "site    rules      58 == 58" in out, out
 
 
 @case
@@ -152,35 +156,81 @@ def parser_registry_drift_fails():
     assert code == 1 and "says 21 for parsers" in out, out
 
 
-@case
-def page_other_wrong_number_fails():
-    t = make_tree()
-    edit(t, "docs/index.html", "46 rules, all listed.", "50 rules, all listed.")
-    code, out = run(check_counts.main, t)
-    assert code == 1 and "docs/index.html: rules mentions [46, 50]" in out, out
+PLANTED_EXCEPTION = {"file": "site", "metrics": {"rules": 46}}
+
+
+def plant_exception(rows) -> None:
+    row = next(r for r in rows if r["status"] != "PASS")
+    row["count_exception"] = dict(PLANTED_EXCEPTION)
 
 
 @case
-def page_fixed_with_stale_exception_fails():
+def site_page_typed_wrong_number_fails():
     t = make_tree()
-    p = t / "docs/index.html"
-    text = p.read_text(encoding="utf-8")
-    for old, new in [("46 rules", "58 rules"), ("46 Regeln", "58 Regeln"), ('["46", ', '["58", ')]:
-        text = text.replace(old, new)
-    p.write_text(text, encoding="utf-8")
+    edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1, out
-    assert "rules now matches the repo (58); remove the stale count_exception" in out, out
-    # ... and the README Try-it row ("46 of the 58") no longer matches the page.
-    assert "says 46 for page:rules" in out, out
+    assert code == 1 and "site: rules mentions [50, 58], expected 58" in out, out
 
 
 @case
-def page_without_exception_fails():
+def site_german_typed_wrong_number_fails():
     t = make_tree()
-    edit_register(t, lambda rows: [r.pop("count_exception", None) for r in rows])
+    edit(t, "docs/rules/index.html", "</main>", "<p>57 Regeln</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "rules mentions [46], expected 58" in out, out
+    assert code == 1 and "site: rules mentions [57, 58]" in out, out
+
+
+@case
+def site_strings_typed_number_fails():
+    # strings.json must carry {rules}, not a number that goes stale when a rule is added
+    t = make_tree()
+    edit(t, "docs/site/strings.json", "{rules} Regeln, alle aufgelistet.", "57 Regeln, alle aufgelistet.")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "site: rules mentions [57, 58]" in out, out
+
+
+@case
+def site_parser_number_fails():
+    t = make_tree()
+    edit(t, "docs/evaluators/index.html", "</main>", "<p>19 parsers</p></main>")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "site: parsers mentions [19, 21]" in out, out
+
+
+@case
+def stale_site_exception_fails():
+    # an exception registered while the site already shows the true count must be removed
+    t = make_tree()
+    edit_register(t, plant_exception)
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "rules now matches the repo (58); remove the stale count_exception" in out, out
+
+
+@case
+def site_exception_pins_the_registered_number():
+    t = make_tree()
+    edit_register(t, plant_exception)
+    edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "expected 58 or the registered exception 46" in out, out
+
+
+@case
+def readme_try_it_row_must_match_site():
+    t = make_tree()
+    edit(t, "README.md", "all 58 rules the repo ships today", "all 57 rules the repo ships today")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "Try-it page row says 57 for page:rules, what the site shows has 58" in out, out
+
+
+@case
+def site_without_pages_fails():
+    t = make_tree()
+    for rel in SITE_PAGES:
+        (t / rel).unlink()
+    (t / "docs/site/strings.json").unlink()
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "no pages with data-page= found" in out, out
 
 
 # ------------------------------------------------------------ claim register
@@ -244,9 +294,67 @@ def duplicate_id_fails():
 @case
 def exception_on_pass_row_fails():
     t = make_tree()
+    edit_register(t, plant_exception)
     edit_register(t, lambda rows: [r.update(status="PASS") for r in rows if r.get("count_exception")])
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "cannot be PASS" in out, out
+
+
+def edit_areas(root: Path, mutate) -> None:
+    p = root / "docs" / "claims.yml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    mutate(data)
+    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+# ------------------------------------------------------- areas (SSOT split M1)
+@case
+def missing_area_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].pop("area"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "missing 'area'" in out, out
+
+
+@case
+def unknown_area_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows[0].update(area="kafka"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "area 'kafka' is not a slug in the top-level 'areas' list" in out, out
+
+
+@case
+def missing_areas_list_fails():
+    t = make_tree()
+    edit_areas(t, lambda data: data.pop("areas"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "needs an 'areas' list" in out, out
+
+
+@case
+def duplicate_or_untitled_area_fails():
+    t = make_tree()
+    edit_areas(t, lambda data: data["areas"].extend([dict(data["areas"][0]), {"slug": "Bad Slug", "title": ""}]))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "duplicate slug" in out and "must be a lowercase slug" in out and "missing 'title'" in out, out
+
+
+@case
+def every_area_is_tallied_even_with_no_rows():
+    rows, areas = claims.load(ROOT), claims.load_areas(ROOT)
+    assert len(areas) == 22, len(areas)
+    tally = claims.area_tally(rows, areas)
+    assert [t["slug"] for t in tally] == [a["slug"] for a in areas]
+    assert sum(t["total"] for t in tally) == len(rows)
+    for t in tally:
+        assert t["total"] == sum(t[s] for s in claims.STATUSES), t
+    text = (ROOT / "CLAIMS.md").read_text(encoding="utf-8")
+    for t in tally:
+        assert f"| {t['title']} (`{t['slug']}`) | {t['total']} |" in text, f"area {t['slug']} missing from CLAIMS.md"
+    # an area with no row still gets its line (planted: the real register may have none such)
+    empty = areas + [{"slug": "planted-empty", "title": "Planted empty"}]
+    assert "| Planted empty (`planted-empty`) | 0 | 0 | 0 | 0 | 0 | 0 |" in claims.render(rows, empty)
 
 
 @case

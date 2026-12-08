@@ -1,0 +1,29 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:11.780
+The sign-in page, in English and German, light and dark.
+
+2
+00:00:11.780 --> 00:00:30.736
+An analyst: no Settings, no add-device form, no rule switches. MFA enrolment is on the account page.
+
+3
+00:00:30.736 --> 00:00:56.686
+An admin: Settings appears. Add a user, change the role, disable the account.
+
+4
+00:00:56.686 --> 00:01:08.570
+The admin adds a device to the inventory.
+
+5
+00:01:08.570 --> 00:01:14.247
+A rule switched off; WS-4 picks up the switch within seconds, no restart.
+
+6
+00:01:14.247 --> 00:01:18.697
+Every one of these actions is in the append-only audit trail.
+
+7
+00:01:18.697 --> 00:01:28.680
+And the rule back on.

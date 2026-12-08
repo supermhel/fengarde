@@ -1,0 +1,27 @@
+# OpenSearch Dashboards configuration for the FENGARDE hardened profile (roadmap S3b, item a).
+#
+# Mounted by infra/docker-compose.hardened.yml over the image's own opensearch_dashboards.yml.
+# It is the image's 2.13.0 default minus the demo credentials, plus the cookie password: the
+# security plugin signs and encrypts session cookies with opensearch_security.cookie.password,
+# and the image leaves it at the plugin's built-in default, a key anyone can read in the source.
+#
+# The value is not in this file. Dashboards replaces ${VAR} references in its configuration with
+# the environment variable and refuses to start when the variable is missing ("Unknown
+# environment variable referenced in config"), so a missing secret fails closed. The compose
+# override sets FENGARDE_DASHBOARDS_COOKIE_PASSWORD from OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD
+# in infra/hardened.env (tools/hardened_env.py: 48 characters; the plugin needs 32 or more).
+#
+# opensearch.hosts, opensearch.username and opensearch.password come from the container's
+# OPENSEARCH_HOSTS / OPENSEARCH_USERNAME / OPENSEARCH_PASSWORD (the image's entrypoint passes
+# them as command-line settings), so the compose files stay the one place that sets them.
+
+server.host: '0.0.0.0'
+opensearch.requestHeadersWhitelist: [authorization, securitytenant]
+
+opensearch_security.multitenancy.enabled: true
+opensearch_security.multitenancy.tenants.preferred: [Private, Global]
+opensearch_security.readonly_mode.roles: [kibana_read_only]
+# Dashboards is served on 127.0.0.1:5601 over plain HTTP (not behind Caddy), so a Secure cookie
+# would never be sent back and login would loop.
+opensearch_security.cookie.secure: false
+opensearch_security.cookie.password: "${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}"

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- GEN:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="ev_title">For technical evaluators · FENGARDE</title>
+<meta name="description" data-i18n-attr="content:ev_desc" content="Clone, pip install, fengarde-demo: raw lines to an incident, a checked hash-chained evidence package and NIS2 drafts in about a minute, no Docker.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="For technical evaluators · FENGARDE">
+<meta property="og:description" content="Clone, pip install, fengarde-demo: raw lines to an incident, a checked hash-chained evidence package and NIS2 drafts in about a minute, no Docker.">
+<meta property="og:url" content="https://supermhel.github.io/fengarde/evaluators/">
+<meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://supermhel.github.io/fengarde/evaluators/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site/site.css">
+<script>(function(){var t;try{t=localStorage.getItem('fg.site.theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<!-- /GEN:head -->
+</head>
+<body data-page="evaluators">
+<!-- GEN:header -->
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <nav class="nav" data-i18n-attr="aria-label:nav_label" aria-label="Pages">
+      <a href="../evaluators/" data-i18n="nav_eval" aria-current="page">Evaluate</a>
+      <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a>
+      <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="../claims/" data-i18n="nav_claims">Claims</a>
+      <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a>
+      <a href="../demo/" data-i18n="nav_demo">Demo</a>
+      <a href="../rules/" data-i18n="nav_rules">Rules</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
+    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="Switch between light and dark"><svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="Language"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>
+  </div>
+</header>
+<!-- /GEN:header -->
+
+<main id="main">
+  <section class="wrap page-hero">
+    <h1 class="cond" data-i18n="ev_h">One minute to an incident.</h1>
+    <p class="lede" data-i18n="ev_lede">No Docker, no Redis, no OpenSearch. One command runs synthetic raw lines through the real normalization, detection, correlation and indexing code, builds the incident&#x27;s evidence package, checks it, and prints NIS2 drafts in German and English. AI triage is the labelled offline stub.</p>
+  </section>
+
+  <section class="wrap" id="one-minute" style="padding-top:34px">
+    <div class="split">
+      <div>
+<pre class="cmd"><span class="p">$</span> git clone https://github.com/supermhel/fengarde.git
+<span class="p">$</span> cd fengarde
+<span class="p">$</span> python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+<span class="p">$</span> pip install -e .
+<span class="p">$</span> fengarde-demo</pre>
+        <p class="note" data-i18n-html="ev_venv_html">Needs Python 3.11 or newer. Debian, Ubuntu and Homebrew Python refuse a system-wide <code>pip install</code> (PEP 668), so create a venv first, as above. On stock Debian and Ubuntu, <code>python3 -m venv</code> itself needs <code>sudo apt install python3-venv</code> first. On Windows: <code>python -m venv .venv</code>, then <code>.venv\Scripts\activate</code>.</p>
+      </div>
+      <div>
+        <h2 class="cond" style="font-size:28px;margin:0 0 14px" data-i18n="ev_see_h">What you will see</h2>
+        <ul class="ticks">
+          <li data-i18n="ev_see1">32 synthetic log lines, written by the script: a Cisco ASA port scan and an SSH brute force from one address, normalized to OCSF.</li>
+          <li data-i18n="ev_see2">Two alerts from the shipped rules, then one incident with two MITRE tactics (credential access and discovery).</li>
+          <li data-i18n="ev_see3">The evidence package built and checked in the same run. It is a hash chain over the incident&#x27;s alerts, events and graph, rebuilt from the store on each request and not signed: a copy edited without recomputing the chain fails the check, but it does not show that the stored data was not changed (register row evidence-tamper-evident, below).</li>
+          <li data-i18n="ev_see4">A German and an English NIS2 draft. Facts the system cannot know stay explicit placeholders.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="proven">
+    <div class="sec-head">
+      <h2 class="big cond" data-i18n="ev_claims_h">What is proven, and what is not</h2>
+      <p data-i18n="ev_claims_p">The rows this page leans on, straight from the register.</p>
+    </div>
+    <div class="chips">
+      <a class="claim" data-claim="try-one-minute" href="../claims/#try-one-minute"><span class="badge s-pass">PASS</span><span class="ct"><code>pip install -e .</code> (in a venv) then <code>fengarde-demo</code>: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker.</span><span class="cid">try-one-minute</span></a>
+      <a class="claim" data-claim="hero" href="../claims/#hero"><span class="badge s-pass">PASS</span><span class="ct">Security evidence pipeline for IT, OT and AI agents: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification.</span><span class="cid">hero</span></a>
+      <a class="claim" data-claim="cap-evidence-package" href="../claims/#cap-evidence-package"><span class="badge s-pass">PASS</span><span class="ct">Evidence package: Merkle hash chain over an incident&#x27;s alerts, events and graph; the route verifies before serving (409 on failure).</span><span class="cid">cap-evidence-package</span></a>
+      <a class="claim" data-claim="evidence-tamper-evident" href="../claims/#evidence-tamper-evident"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store).</span><span class="cid">evidence-tamper-evident</span></a>
+      <a class="claim" data-claim="cap-anti-dormancy" href="../claims/#cap-anti-dormancy"><span class="badge s-pass">PASS</span><span class="ct">CI proves every rule is satisfiable by a real parser&#x27;s output and that declared thresholds are enforced.</span><span class="cid">cap-anti-dormancy</span></a>
+      <a class="claim" data-claim="why-ai-quality" href="../claims/#why-ai-quality"><span class="badge s-fail">FAIL</span><span class="ct">AI triage verdict quality clears the stated bar (eval/llm_triage/README.md, The bar).</span><span class="cid">why-ai-quality</span></a>
+    </div>
+  </section>
+
+  <section class="block wrap" id="causal">
+    <div class="split">
+      <div>
+        <h2 class="big cond" data-i18n="ev_causal_h">Where FENGARDE says causal</h2>
+        <p class="lede" style="margin-top:18px" data-i18n-html="ev_causal_p_html">Only where <a href='https://github.com/supermhel/fengarde/blob/main/docs/adr/012-causal-evidence-keys.md'>ADR-012</a> allows it: key-linked links on Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, at observed scope (the collector reached directly), measured on synthetic, builder-authored data. Keyed coverage is about 42% of attack alerts (126 of 297). Every other edge in an incident graph is entity- or time-linked and labelled that way. No real capture has been graded yet.</p>
+      </div>
+      <div class="chips">
+        <a class="claim" data-claim="causal-key-linked" href="../claims/#causal-key-linked"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct">Key-linked causal links only on Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, with the sender identified by its own ingest token (ADR-012 S2), synthetic data only; keyed coverage 161 of 297 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal).</span><span class="cid">causal-key-linked</span></a>
+        <a class="claim" data-claim="causal-real-capture" href="../claims/#causal-real-capture"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture.</span><span class="cid">causal-real-capture</span></a>
+        <a class="claim" data-claim="intro-pipeline" href="../claims/#intro-pipeline"><span class="badge s-pass">PASS</span><span class="ct">Logs are ... grouped into incidents with a typed graph and a hash-chained evidence package.</span><span class="cid">intro-pipeline</span></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="recording">
+    <div class="sec-head"><h2 class="big cond" data-i18n="ev_video_h">Attack to evidence, recorded</h2></div>
+    <div class="vrow">
+      <div class="video-frame">
+        <video controls preload="none" playsinline poster="../video/fengarde-console-tour.jpg" data-i18n-attr="aria-label:ch1_t" aria-label="Attack to evidence">
+          <source src="../video/fengarde-console-tour.mp4" type="video/mp4">
+          <track kind="captions" srclang="en" label="English" default src="../video/fengarde-console-tour.en.vtt">
+          <track kind="captions" srclang="de" label="Deutsch" src="../video/fengarde-console-tour.de.vtt">
+          <a href="../video/fengarde-console-tour.mp4">MP4</a>
+        </video>
+        <div class="vfoot">1:42 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+      </div>
+      <div class="vtext">
+        <h3 class="cond"><span data-i18n="ch1_t">Attack to evidence</span></h3>
+        <p data-i18n="ch1_p">A real SSH brute force and a DNS burst go in over UDP 5514 at about 0:15: quiet banner, alarm, incident, and the evidence package built and checked.</p>
+        <span class="tiny" data-i18n="dm_proves">Shows</span>
+        <div class="chips"><a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="next">
+    <div class="sec-head"><h2 class="big cond" data-i18n="ev_next_h">Go deeper</h2></div>
+    <div class="cta">
+      <a class="btn primary" href="../reproduce/" data-i18n="ev_next_repro">Re-run the checks</a>
+      <a class="btn" href="../rules/" data-i18n="ev_next_rules">Every rule</a>
+      <a class="btn" href="../claims/" data-i18n="ev_next_claims">Every claim</a>
+      <a class="btn" href="../demo/#architecture" data-i18n="ev_next_arch">Architecture and recordings</a>
+      <a class="btn" href="https://github.com/supermhel/fengarde" data-i18n="star_cta">Star FENGARDE on GitHub</a>
+    </div>
+  </section>
+</main>
+
+<!-- GEN:footer -->
+<footer class="foot">
+  <div class="wrap">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <div class="foot-row">
+      <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+    </div>
+  </div>
+</footer>
+<!-- /GEN:footer -->
+<script src="../site/data.js"></script>
+<script src="../site/site.js"></script>
+</body>
+</html>

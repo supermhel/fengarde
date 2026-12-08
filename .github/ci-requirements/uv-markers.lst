@@ -1,0 +1,13 @@
+# Environment markers in the uv locks next to this file: <lock> <package> <marker>.
+# Written by `python tools/check_lock_markers.py --relock`; do not edit by hand.
+cyclonedx.txt typing-extensions python_full_version < '3.13'
+mutmut.txt colorama sys_platform == 'win32'
+mutmut.txt libcst python_full_version < '3.14'
+mutmut.txt libcst python_full_version >= '3.14'
+mutmut.txt mutmut python_full_version < '3.14'
+mutmut.txt mutmut python_full_version >= '3.14'
+mutmut.txt pyyaml-ft python_full_version >= '3.13'
+pip-audit.txt typing-extensions python_full_version < '3.13'
+quality.txt librt platform_python_implementation != 'PyPy'
+yaml-hypothesis-redis.txt cffi platform_python_implementation != 'PyPy'
+yaml-hypothesis-redis.txt pycparser implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'

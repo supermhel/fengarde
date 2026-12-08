@@ -52,9 +52,11 @@ CAUSAL LINKS (ADR-012 W3b) -- ANOTHER SEPARATE section, never pooled into a pass
     ``fail``. A ``fail`` or a failing ``key_drop`` / ``key_collide`` control blocks the lane; ``insufficient_n``
     does not (it is the honest "no claim"), but the ratchet's ``causal/gate_pass`` atom pins it. All of this is
     SYNTHETIC, builder-authored telemetry.
-    W3c: the same gate is run AGAIN at scope trust ``observed`` (``FENGARDE_WS1_DIRECT=1`` and ``siem.sender.ip``
-    in the key hash) under ``causal_links.observed``, with ``key_forge`` on the real storylines and the scope
-    negatives (flag unset / no sender / one-ip proxy must never read observed); the asserted pass is unchanged.
+    W3c: the same gate is run AGAIN at scope trust ``observed`` (ADR-012 S2: each shipper authenticated by its own
+    ingest token, ``siem.sender.auth``, whose identity is in the key hash) under ``causal_links.observed``, with
+    ``key_forge`` on the real storylines and the scope negatives (no authenticated sender / no sender / one shared
+    gateway ip never read observed, even with the retired FENGARDE_WS1_DIRECT=1; per-sender tokens behind the gateway
+    read observed and stop a forger); the asserted pass is unchanged.
     B3: both passes also run the ADR-012 s.3 ORDER controls (``link_order_controls.py``: ``mirror`` / ``swap`` /
     ``shift_1h`` on the alert times, keys untouched); a control that does not do what the ADR table says blocks
     the lane, like a failing key control.
@@ -392,7 +394,7 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
     runs = {s.name: reg.run(s, seed) for s in sdefs}
     oracles = {s.name: reg.load_oracle(s) for s in sdefs}
     per = {n: report.grade_causal_links(n, runs[n], oracles[n]) for n in runs}
-    # W3c: the SAME gate, seed and thresholds at scope trust ``observed`` (FENGARDE_WS1_DIRECT=1 + siem.sender.ip).
+    # W3c/S2: the SAME gate, seed and thresholds at scope trust ``observed`` (one per-sender token per shipper).
     per_obs = {n: report.grade_causal_links(n, runs[n], oracles[n], scope="observed") for n in runs}
     negatives = {n: report.scope_negative_controls(n, runs[n], oracles[n], reg.run(
                  reg.get(n), seed, payload_source=_proxy_source(reg.get(n), report.PROXY_SHIPPER_IP)))
@@ -405,9 +407,9 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
         "scenarios": per,
         "pooled": report.causal_links_pooled(per),
         "observed": {
-            "note": "the same gate (causal_links.gate), seed and thresholds with FENGARDE_WS1_DIRECT=1 and every "
-                    "record carrying siem.sender.ip: observed here means the pipeline was CONFIGURED with ws1 "
-                    "directly reachable, not that any real deployment has been shown to be",
+            "note": "the same gate (causal_links.gate), seed and thresholds with a per-sender token marker "
+                    "(siem.sender.auth, ADR-012 S2) injected by the harness for every twin shipper, no ws1 "
+                    "listener involved: not evidence that any real deployment issues tokens",
             "scenarios": per_obs,
             "pooled": report.causal_links_pooled(per_obs, scope="observed"),
             "negative_controls": {"proxy_shipper_ip": report.PROXY_SHIPPER_IP, "scenarios": negatives,
@@ -634,7 +636,7 @@ def main(argv: list | None = None) -> int:
 
     ob = result["causal_links"]["observed"]
     ob_p = ob["pooled"]["gate"]["pooled"]
-    print(f"  OBSERVED (FENGARDE_WS1_DIRECT=1, siem.sender.ip in the hash) gradable={ob_p['n_gradable']} per_basis="
+    print(f"  OBSERVED (per-sender token identity in the hash, ADR-012 S2) gradable={ob_p['n_gradable']} per_basis="
           f"{ {b: x['gradable'] for b, x in sorted(ob_p['per_basis'].items())} } precision={ob_p['precision']['value']} "
           f"recall={ob_p['recall']['value']} direction={ob_p['direction_accuracy']['value']} VERDICT "
           f"{ob['pooled']['gate']['verdict']}; trust on keys {ob['pooled']['trust']['keys']} links "

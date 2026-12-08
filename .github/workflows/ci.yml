@@ -295,8 +295,25 @@ jobs:
   # REQUIRED CHECK (branch protection name unchanged). Green only if every tier that should have run did:
   # the eval tiers must be success when the PR touched eval paths and skipped otherwise, full-gate must be
   # success on non-PR runs and skipped on PRs. A skipped/cancelled/failed tier anywhere else is red.
+  # PRs add a file in changelog.d/ and leave CHANGELOG.md alone (every PR editing the same spot put all other
+  # open PRs into conflict). The one exception is a release PR; see changelog.d/README.md.
+  changelog-guard:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: CHANGELOG.md is edited only by a release PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 tools/changelog.py --guard --base "$BASE_SHA" --head "$HEAD_SHA" --pr "$PR_NUMBER"
+
   contract-tests:
-    needs: [changes, fast-gate, eval-twin, eval-layers, eval-matrix, eval-report, eval-gates, full-gate, one-minute-path]
+    needs: [changes, fast-gate, eval-twin, eval-layers, eval-matrix, eval-report, eval-gates, full-gate, one-minute-path, changelog-guard]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -313,6 +330,7 @@ jobs:
           R_GATES: ${{ needs.eval-gates.result }}
           R_FULL: ${{ needs.full-gate.result }}
           R_ONEMIN: ${{ needs.one-minute-path.result }}
+          R_CHANGELOG: ${{ needs.changelog-guard.result }}
         run: |
           fail=0
           check() {
@@ -323,7 +341,7 @@ jobs:
             false) eval_want=skipped ;;
             *) echo "FAIL: changes.outputs.eval is '$RUN_EVAL', expected true or false"; fail=1; eval_want=success ;;
           esac
-          if [ "$EVENT" = "pull_request" ]; then full_want=skipped; else full_want=success; fi
+          if [ "$EVENT" = "pull_request" ]; then full_want=skipped; guard_want=success; else full_want=success; guard_want=skipped; fi
           check changes "$R_CHANGES" success
           check fast-gate "$R_FAST" success
           check eval-twin "$R_TWIN" "$eval_want"
@@ -333,6 +351,7 @@ jobs:
           check eval-gates "$R_GATES" "$eval_want"
           check full-gate "$R_FULL" "$full_want"
           check one-minute-path "$R_ONEMIN" success
+          check changelog-guard "$R_CHANGELOG" "$guard_want"
           exit "$fail"
 
   # Phase 6 integrity is deliberately separate from the long zero-infra
@@ -622,6 +641,24 @@ jobs:
         if: always()
         run: docker compose -f infra/docker-compose.yml down -v
 
+  # Roadmap S3b item f: on Windows, tools/hardened_env.py creates infra/hardened.env through the Win32
+  # API with an access list that grants only the current user. The Linux gate runs that logic against a
+  # fake API; this job runs the real one (no Docker, stdlib only).
+  env-file-acl-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Owner-only env file, real Win32 path
+        run: python tools/test_hardened_env.py
+      - name: Install PyYAML (pinned, hash-checked; the sender-token test imports check_open_surfaces)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
+        run: python tools/test_sender_tokens_hardened.py
+
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
   console:
@@ -661,7 +698,7 @@ jobs:
         run: |
           for ws in services/ws1-collectors services/ws2-normalization services/ws3-indexer \
                     services/ws4-detection services/ws5-ai services/ws6-inventory \
-                    services/ws8-correlation services/ws9-resolver services/shared tools \
+                    services/ws8-correlation services/ws9-resolver services/ws10-sealer services/shared tools \
                     eval/twin; do
             mypy "$ws" --explicit-package-bases --ignore-missing-imports
           done
@@ -778,6 +815,76 @@ jobs:
       - name: Teardown
         if: always()
         run: docker compose -f infra/docker-compose.yml down -v
+
+  # Roadmap S3b item g: the hardened profile (docs/hardened-profile.md) had been booted only by hand.
+  # This job boots it on fresh volumes with secrets generated for the run, as an operator would
+  # (hardened_env.py, the strict open-surface check, compose up), then checks it from outside with
+  # tools/hardened_live_check.py: OpenSearch auth, closed host ports, the console and ingest over
+  # Caddy TLS, and an ingested event indexed by WS-3 as fengarde_indexer. Nothing prints a secret.
+  hardened-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The three files of the hardened profile (Makefile HARDENED_COMPOSE), ':'-separated as compose reads them.
+      COMPOSE_FILE: infra/docker-compose.yml:infra/docker-compose.tls.yml:infra/docker-compose.hardened.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: The live check can fail (fake stack, each regression named)
+        run: python tools/test_hardened_live_check.py
+      - name: OpenSearch needs vm.max_map_count >= 262144
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Generate the run's secrets (owner-only file, never printed)
+        run: python tools/hardened_env.py --write infra/hardened.env
+      - name: Issue two per-sender ingest tokens (S3b h; the live check uses them)
+        run: |
+          python tools/hardened_env.py --add-sender ci-fw-01
+          python tools/hardened_env.py --add-sender ci-fw-02
+      - name: Mask every generated value in the log (the failure step dumps service logs)
+        run: |
+          while IFS='=' read -r key value; do
+            case "$key" in ''|'#'*) continue ;; esac
+            [ -n "$value" ] && echo "::add-mask::$value"
+            # The sender list is "<id>=<token>,...": each token is masked on its own too.
+            if [ "$key" = FENGARDE_INGEST_SENDER_TOKENS ] && [ -n "$value" ]; then
+              IFS=',' read -ra pairs <<< "$value"
+              for pair in "${pairs[@]}"; do echo "::add-mask::${pair#*=}"; done
+            fi
+          done < infra/hardened.env
+      - name: Open-surface check, strict (as make up-hardened runs it)
+        run: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
+      - name: Boot the hardened profile on fresh volumes
+        run: docker compose --env-file infra/hardened.env up -d --build
+      - name: Wait for the stack to report healthy
+        # Same wait as container-smoke; OpenSearch's first boot with the security plugin takes minutes.
+        run: |
+          expected=$(docker compose --env-file infra/hardened.env config --services | wc -l)
+          for _ in $(seq 1 120); do
+            total=$(docker compose --env-file infra/hardened.env ps -a --services | wc -l)
+            ready=$(docker compose --env-file infra/hardened.env ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' \
+                    | awk -F'|' '($2=="running" && $3!="starting" && $3!="unhealthy") || ($2=="exited" && $4=="0") {c++} END{print c+0}')
+            if [ "$total" -eq "$expected" ] && [ "$ready" -eq "$expected" ]; then
+              echo "stack running ($ready/$expected)"; exit 0
+            fi
+            sleep 5
+          done
+          echo "stack did not reach healthy within 10 minutes"
+          docker compose --env-file infra/hardened.env ps -a
+          exit 1
+      - name: Check the running stack from outside
+        run: python tools/hardened_live_check.py --env-file infra/hardened.env
+      - name: Dump service logs on failure
+        if: failure()
+        run: docker compose --env-file infra/hardened.env logs --tail=200
+      - name: Teardown
+        if: always()
+        run: docker compose --env-file infra/hardened.env down -v
 
   docker-build:
     runs-on: ubuntu-latest

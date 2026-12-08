@@ -39,6 +39,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hardened_env  # noqa: E402  (the per-sender token rules, shared with the renderer)
+
 ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra"
 PROFILES = {
@@ -50,6 +53,34 @@ LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
          "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
 GRAFANA_GUARD = "refusing to start Grafana"
+# S3b d: FENGARDE's own OpenSearch TLS (infra/opensearch/hardened-certs.sh, opensearch.hardened.yml).
+OS_CONF = INFRA / "opensearch" / "opensearch.hardened.yml"
+OS_CONF_TARGET = "/usr/share/opensearch/config/opensearch.yml"
+OS_CERTS_SERVICE = "opensearch-certs"
+# volume -> the only services allowed to mount it (the CA key, then the node and admin keys)
+OS_KEY_VOLUMES = {"opensearch-tls-ca": {"opensearch-certs"}, "opensearch-tls": {"opensearch-certs", "opensearch"}}
+OS_CA_VOLUME = "opensearch-ca"
+# S3b (a): the mounted Dashboards configuration and the line in it that reads the cookie password.
+DASHBOARDS_CONF = "/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml"
+COOKIE_KEY = "opensearch_security.cookie.password"
+COOKIE_REF = "${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}"
+COOKIE_LINE = f'{COOKIE_KEY}: "{COOKIE_REF}"'
+COOKIE_MIN = 32  # the security plugin refuses a shorter cookie password
+# ADR-012 S2: ws1 signs meta.sender_auth with this key and ws2 copies a sender id only with a valid signature
+# (services/shared/sender_auth.py, which treats a key under 32 characters as no key).
+SENDER_AUTH_KEY = "FENGARDE_SENDER_AUTH_KEY"
+SENDER_AUTH_KEY_MIN = 32
+SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
+# S3b (b): named volumes that hold data, and the one-shot guard that must approve them first.
+VOLUME_GUARD = "hardened-volume-guard"
+GUARD_SCRIPT = "hardened-volume-guard.sh"
+GUARD_ENTRYPOINT = ["sh", "/hardened-volume-guard.sh"]
+DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data")
+# The shared state volume and the base file's one-shot that marks it "demo" on every demo start.
+STATE_VOLUME = "hardened-profile-state"
+DEMO_MARK = "demo-profile-mark"
+DEMO_MARK_ENTRYPOINT = ["sh", "-c", "echo demo > /state/fengarde-profile"]
+SENDER_RENDERER = "ingest-sender-tokens"
 # Why each known service may publish a port, and which surface row decides whether it is safe.
 # A published port of a service not listed here is OPEN: nobody recorded a reason for it.
 PORT_REASONS = {
@@ -182,6 +213,16 @@ def _env_map(value: object) -> dict[str, str]:
     return out
 
 
+def _deps_map(value: object) -> dict[str, dict]:
+    """depends_on as {service: {condition: ...}}: compose accepts a list or a map."""
+    if isinstance(value, dict):
+        return {str(k): dict(v) if isinstance(v, dict) else {"condition": "service_started"}
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return {str(k): {"condition": "service_started"} for k in value}
+    return {}
+
+
 def _untag(node: object) -> object:
     if isinstance(node, _Tag):
         return None if node.kind == "reset" else _untag(node.value)
@@ -199,6 +240,10 @@ def _merge(base: object, over: object, key: str = "") -> object:
         merged = _env_map(base)
         merged.update(_env_map(_untag(over)))
         return merged
+    if key == "depends_on":
+        deps = _deps_map(base)
+        deps.update(_deps_map(_untag(over)))
+        return deps
     if isinstance(base, dict) and isinstance(over, dict):
         out = dict(base)
         for k, v in over.items():
@@ -309,6 +354,132 @@ def _env(cfg: dict, service: str) -> dict[str, str]:
     return _env_map((cfg["services"].get(service) or {}).get("environment"))
 
 
+def _mounts(svc: dict) -> list[dict]:
+    """volumes as [{type, source, target, ro}]; bind sources resolved against infra/ like compose does."""
+    out = []
+    for spec in svc.get("volumes") or []:
+        if isinstance(spec, dict):
+            out.append({"type": spec.get("type", "volume"), "source": str(spec.get("source", "")),
+                        "target": str(spec.get("target", "")), "ro": bool(spec.get("read_only"))})
+            continue
+        parts = str(spec).split(":")
+        if len(parts) < 2:
+            continue
+        source, target = parts[0], parts[1]
+        ro = len(parts) > 2 and "ro" in parts[2].split(",")
+        if source.startswith((".", "/", "~")):
+            out.append({"type": "bind", "source": str((INFRA / source).resolve()), "target": target, "ro": ro})
+        else:
+            out.append({"type": "volume", "source": source, "target": target, "ro": ro})
+    return out
+
+
+def _is_volume(mount: dict, name: str) -> bool:
+    """docker compose config prefixes named volumes with the project name (infra_opensearch-tls)."""
+    src = mount["source"]
+    return mount["type"] == "volume" and (src == name or src.endswith("_" + name))
+
+
+def _os_conf(svc: dict) -> dict:
+    """FENGARDE's opensearch.yml when the service mounts it, else {} (the image's own, or the demo's)."""
+    for m in _mounts(svc):
+        if m["target"] == OS_CONF_TARGET and m["type"] == "bind" and Path(m["source"]).name == OS_CONF.name:
+            loaded = yaml.safe_load(OS_CONF.read_text(encoding="utf-8"))
+            return loaded if isinstance(loaded, dict) else {}
+    return {}
+
+
+def _os_clients(cfg: dict) -> list[str]:
+    """Why each OpenSearch client in the stack would not verify FENGARDE's certificate ([] = all do)."""
+    svcs = cfg["services"]
+    bad = []
+    for name in ("ws3-indexer", "provision"):
+        if name not in svcs:
+            continue
+        env = _env(cfg, name)
+        if not env.get("OPENSEARCH_URL", "").startswith("https://"):
+            bad.append(f"{name}: OPENSEARCH_URL is not https")
+        elif not env.get("OPENSEARCH_CA_FILE"):
+            bad.append(f"{name}: no OPENSEARCH_CA_FILE")
+        elif not any(_is_volume(m, OS_CA_VOLUME) for m in _mounts(svcs[name])):
+            bad.append(f"{name}: does not mount the {OS_CA_VOLUME} volume")
+    if "dashboards" in svcs:
+        env = _env(cfg, "dashboards")
+        if "http://" in env.get("OPENSEARCH_HOSTS", "") or "https://" not in env.get("OPENSEARCH_HOSTS", ""):
+            bad.append("dashboards: OPENSEARCH_HOSTS is not https")
+        if env.get("OPENSEARCH_SSL_VERIFICATIONMODE", "") != "full":
+            bad.append("dashboards: OPENSEARCH_SSL_VERIFICATIONMODE is not full")
+        if not env.get("OPENSEARCH_SSL_CERTIFICATEAUTHORITIES") or not any(
+                _is_volume(m, OS_CA_VOLUME) for m in _mounts(svcs["dashboards"])):
+            bad.append("dashboards: no FENGARDE CA (OPENSEARCH_SSL_CERTIFICATEAUTHORITIES + the volume)")
+    return bad
+
+
+def _volume_name(source: str) -> str:
+    """docker compose config prefixes named volumes with the project name (infra_os-data)."""
+    for name in (*DATA_VOLUMES, STATE_VOLUME):
+        if source == name or source.endswith("_" + name):
+            return name
+    return source
+
+
+def _same_file(a: str, b: Path) -> bool:
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def _waits_for(svcs: dict, name: str, target: str) -> bool:
+    """True when `name` cannot start before `target` completed successfully: a direct dependency
+    with that condition, or any dependency (of any condition) that itself waits for it."""
+    seen: set[str] = set()
+    todo = [name]
+    while todo:
+        cur = todo.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        for dep, cond in _deps(svcs.get(cur) or {}).items():
+            if dep == target:
+                if cond == "service_completed_successfully":
+                    return True
+            elif dep in svcs:
+                todo.append(dep)
+    return False
+
+
+def _guard_problems(guard: dict) -> list[str]:
+    """What is wrong with the volume guard's own wiring: entrypoint, script, mounts."""
+    out = []
+    if guard.get("entrypoint") != GUARD_ENTRYPOINT:
+        out.append("entrypoint is not " + " ".join(GUARD_ENTRYPOINT))
+    mounts = _mounts(guard)
+    if not any(m["type"] == "bind" and m["target"] == "/" + GUARD_SCRIPT and _same_file(m["source"], INFRA / GUARD_SCRIPT)
+               for m in mounts):
+        out.append(f"/{GUARD_SCRIPT} is not infra/{GUARD_SCRIPT}")
+    wrong = [v for v in DATA_VOLUMES
+             if not any(m["type"] == "volume" and _volume_name(m["source"]) == v and m["target"] == f"/check/{v}"
+                        and m["ro"] for m in mounts)]
+    if wrong:
+        out.append("does not check " + ", ".join(wrong) + " (each read-only at /check/<volume>)")
+    if not any(m["type"] == "volume" and _volume_name(m["source"]) == STATE_VOLUME and m["target"] == "/state"
+               and not m["ro"] for m in mounts):
+        out.append(f"{STATE_VOLUME} is not its writable /state")
+    return out
+
+
+def _demo_mark_ok(svc: dict | None) -> bool:
+    if not svc or svc.get("entrypoint") != DEMO_MARK_ENTRYPOINT:
+        return False
+    return any(m["type"] == "volume" and _volume_name(m["source"]) == STATE_VOLUME and m["target"] == "/state"
+               for m in _mounts(svc))
+
+
+def _deps(svc: dict) -> dict[str, str]:
+    """{dependency: condition}, leaving out `required: false` ones: compose starts the service
+    without them, so they order nothing."""
+    return {k: v.get("condition", "service_started") for k, v in _deps_map(svc.get("depends_on")).items()
+            if v.get("required", True) not in (False, "false")}
+
+
 def _entrypoint_text(svc: dict) -> str:
     ep = svc.get("entrypoint")
     return " ".join(ep) if isinstance(ep, list) else str(ep or "")
@@ -378,29 +549,100 @@ def evaluate(cfg: dict) -> list[Finding]:
         else:
             add("OPEN", "opensearch-security", "1",
                 "security plugin on but the image's demo users (published passwords) are not replaced")
-        if os_env.get("plugins.security.ssl.http.enabled", "").lower() == "false":
-            add("LIMIT", "opensearch-http-plaintext", "1",
-                "OpenSearch HTTP is plaintext inside the compose network (basic auth, no TLS); TLS is at the Caddy edge")
-        add("LIMIT", "opensearch-transport-certs", "1",
-            "transport TLS uses the image's demo certificates: acceptable for one node, replace for a cluster")
+        # S3b d: TLS on HTTP and transport with FENGARDE's own certificates, verified by every client.
+        os_conf = _os_conf(os_svc)
+        demo_installer = os_env.get("DISABLE_INSTALL_DEMO_CONFIG", "").lower() != "true"
+        certs = svcs.get(OS_CERTS_SERVICE) or {}
+        own = (not demo_installer and "hardened-certs" in _entrypoint_text(certs)
+               and _deps(os_svc).get(OS_CERTS_SERVICE) == "service_completed_successfully"
+               and all(str(os_conf.get(f"plugins.security.ssl.{layer}.keystore_filepath", "")).startswith("fengarde-tls/")
+                       for layer in ("http", "transport")))
+        if demo_installer:
+            add("OPEN", "opensearch-transport-certs", "1",
+                "the image's demo installer runs: transport and HTTP TLS use demo certificates whose private keys "
+                "ship with the plugin")
+        elif own:
+            add("CLOSED", "opensearch-transport-certs", "1",
+                "transport TLS with FENGARDE's own CA and node certificate (opensearch-certs, before OpenSearch)")
+        else:
+            add("OPEN", "opensearch-transport-certs", "1",
+                "demo installer off but FENGARDE's certificates are not wired (opensearch-certs service, "
+                "dependency, or opensearch.hardened.yml keystores missing)")
+        if os_env.get("plugins.security.ssl.http.enabled", "").lower() == "false" or (
+                own and os_conf.get("plugins.security.ssl.http.enabled") is not True):
+            add("OPEN", "opensearch-http-tls", "1",
+                "OpenSearch HTTP is plaintext inside the compose network: credentials and events travel in clear")
+        elif not own:
+            add("OPEN", "opensearch-http-tls", "1", "OpenSearch HTTP TLS does not use FENGARDE's own certificates")
+        else:
+            bad = _os_clients(cfg)
+            if bad:
+                add("OPEN", "opensearch-http-tls", "1",
+                    "OpenSearch serves HTTPS but a client does not verify it: " + "; ".join(bad))
+            else:
+                add("CLOSED", "opensearch-http-tls", "1",
+                    "HTTPS with FENGARDE's own CA; WS-3, provision and Dashboards verify the certificate "
+                    "and host name")
+        key_holders = {vol: sorted(n for n, svc in svcs.items() if any(_is_volume(m, vol) for m in _mounts(svc)))
+                   for vol in OS_KEY_VOLUMES}
+        extra = {vol: [n for n in names if n not in OS_KEY_VOLUMES[vol]] for vol, names in key_holders.items()}
+        if own and not any(extra.values()):
+            add("CLOSED", "opensearch-tls-keys", "1",
+                "CA key only in opensearch-certs; node and admin keys only in opensearch-certs and opensearch")
+        elif own:
+            add("OPEN", "opensearch-tls-keys", "1", "TLS private keys mounted into other services: "
+                + "; ".join(f"{vol}: {', '.join(names)}" for vol, names in extra.items() if names))
     dash = svcs.get("dashboards")
     if dash:
         dash_env = _env(cfg, "dashboards")
         pub = [_where(p) for p in _ports(dash)]
+        # The image's entrypoint passes OPENSEARCH_PASSWORD as --opensearch.password=<value>; the Dashboards CLI
+        # splits that in two and refuses a value starting with '-' ("must have a value"), so Dashboards does not
+        # start. tools/hardened_env.py no longer generates such values; env files written before may hold one.
+        if dash_env.get("OPENSEARCH_PASSWORD", "").startswith("-"):
+            add("OPEN", "dashboards-password-option", "1",
+                "the Dashboards server password (OPENSEARCH_DASHBOARDS_PASSWORD) starts with '-': Dashboards takes it "
+                "for a command-line option and does not start. Running stack: python tools/rotate_hardened.py "
+                "--env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD (OpenSearch must be up). Never "
+                "started: delete infra/hardened.env and run tools/hardened_env.py --write again")
+        elif dash_env.get("OPENSEARCH_PASSWORD"):
+            add("CLOSED", "dashboards-password-option", "1",
+                "the Dashboards server password does not start with '-' (its CLI would take it for an option)")
         if dash_env.get("DISABLE_SECURITY_DASHBOARDS_PLUGIN", "").lower() == "true":
             add("OPEN", "dashboards-security", "1", "OpenSearch Dashboards without login"
                 + (f" on {', '.join(pub)}" if pub else ""))
         else:
             add("CLOSED", "dashboards-security", "1", "OpenSearch Dashboards security plugin on (login page)")
-            add("LIMIT", "dashboards-cookie-password", "1",
-                "Dashboards session cookies use the plugin's default cookie password (opensearch_security.cookie.password not set)")
+            conf = next((m for m in _mounts(dash) if m["target"] == DASHBOARDS_CONF and m["type"] == "bind"), None)
+            try:
+                conf_doc = yaml.safe_load(Path(conf["source"]).read_text(encoding="utf-8")) if conf else None
+            except (OSError, yaml.YAMLError):
+                conf_doc = None
+            # parsed, not a text search: a commented-out line or a later duplicate key must not pass
+            cookie_ref = conf_doc.get(COOKIE_KEY) if isinstance(conf_doc, dict) else None
+            cookie = dash_env.get("FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "")
+            if cookie_ref != COOKIE_REF:
+                add("OPEN", "dashboards-cookie-password", "1",
+                    "Dashboards session cookies are signed with the plugin's default cookie password (a published key): "
+                    "mount a configuration that sets opensearch_security.cookie.password")
+            elif len(cookie) < COOKIE_MIN:
+                add("OPEN", "dashboards-cookie-password", "1",
+                    f"FENGARDE_DASHBOARDS_COOKIE_PASSWORD is shorter than {COOKIE_MIN} characters: Dashboards refuses it")
+            else:
+                add("CLOSED", "dashboards-cookie-password", "1",
+                    "session-cookie password set from OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD (mounted opensearch_dashboards.yml)")
 
     # 4. console login, triage API, prod gate
     ws3 = _env(cfg, "ws3-indexer")
     rbac, key = ws3.get("FENGARDE_RBAC_DB", ""), ws3.get("FENGARDE_API_KEY", "")
     if rbac:
         add("CLOSED", "console-login", "2", f"RBAC on (FENGARDE_RBAC_DB={rbac}): the console asks for a login")
-        add("LIMIT", "console-mfa", "2", "TOTP MFA is per-user opt-in; nothing forces an admin to enable it")
+        if ws3.get("FENGARDE_REQUIRE_ADMIN_MFA", "").strip().lower() in ("1", "true", "yes"):
+            add("CLOSED", "console-mfa", "2",
+                "TOTP required for admins: an admin without it can only enrol (FENGARDE_REQUIRE_ADMIN_MFA)")
+        else:
+            add("OPEN", "console-mfa", "2",
+                "admins may sign in with a password alone: TOTP is per-user opt-in (set FENGARDE_REQUIRE_ADMIN_MFA=true)")
         if ws3.get("FENGARDE_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"):
             add("CLOSED", "session-cookie-secure", "2", "session cookie carries Secure (HTTPS only)")
         elif "caddy" in svcs:
@@ -449,6 +691,34 @@ def evaluate(cfg: dict) -> list[Finding]:
         else:
             add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
 
+    # 5c. ADR-012 S2: who can make a sender id (and so an "observed" evidence key). The code fails closed in every
+    # configuration (ws1 refuses per-sender tokens without the key, ws2 copies nothing without a valid signature), so
+    # this row reports which of those refusals the configuration triggers. Per-sender tokens without the key in ws1
+    # (ws1 would exit) or without the same key in ws2 (the authenticated path would be silently dead) are OPEN, so
+    # --strict (make up-hardened) refuses first. Never prints the key.
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        k1 = ws1.get(SENDER_AUTH_KEY, "").strip()
+        k2 = _env(cfg, "ws2-normalization").get(SENDER_AUTH_KEY, "").strip() if "ws2-normalization" in svcs else ""
+        base = "a sender id written onto the bus without ws1's signature is ignored"
+        if not ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip():
+            add("CLOSED", "sender-auth-integrity", "2",
+                f"no per-sender ingest tokens: every evidence key stays asserted; {base}")
+        elif len(k1) < SENDER_AUTH_KEY_MIN or len(set(k1)) < SENDER_AUTH_KEY_MIN_DISTINCT:
+            # Not a way in (ws1 refuses), but the authenticated ingest path would be dead: --strict stops it here.
+            add("OPEN", "sender-auth-integrity", "2",
+                f"per-sender ingest tokens set but {SENDER_AUTH_KEY} is missing, under {SENDER_AUTH_KEY_MIN} "
+                f"characters or under {SENDER_AUTH_KEY_MIN_DISTINCT} distinct ones: ws1 WILL EXIT at start (status 2); "
+                "set it for ws1 and ws2-normalization")
+        elif k2 != k1:
+            # Not a way in either (ws2 copies nothing), but every per-sender id would be dropped: --strict stops it.
+            add("OPEN", "sender-auth-integrity", "2",
+                f"per-sender ingest tokens set but ws2-normalization has no {SENDER_AUTH_KEY} or another value: "
+                "ws2 WILL COPY NO sender id, every evidence key stays asserted; set the same value for both")
+        else:
+            add("CLOSED", "sender-auth-integrity", "2",
+                f"per-sender ingest tokens: ws1 signs each sender id and ws2 checks it ({SENDER_AUTH_KEY}); {base}")
+
     # 6. TLS at the edge
     ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]
     if "caddy" in svcs and not ws7_pub:
@@ -473,6 +743,55 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("OPEN", "grafana-default-credential", "1", "Grafana admin/admin")
         else:
             add("CLOSED", "grafana-default-credential", "1", "Grafana admin password set by the operator")
+
+    # 7b. volumes from another profile (S3b): the demo uses the same compose project and volumes
+    hardened = os_env.get("DISABLE_SECURITY_PLUGIN", "").lower() != "true"
+    guard = svcs.get(VOLUME_GUARD)
+    holders = sorted(n for n, s in svcs.items() if n not in (VOLUME_GUARD, DEMO_MARK)
+                     and any(m["type"] == "volume" for m in _mounts(s)))
+    mark = svcs.get(DEMO_MARK)
+    if guard:
+        problems = _guard_problems(guard)
+        early = [n for n in holders if not _waits_for(svcs, n, VOLUME_GUARD)]
+        if early:
+            problems.append("can start before it: " + ", ".join(early))
+        if mark and mark.get("entrypoint") != ["true"]:
+            problems.append(f"{DEMO_MARK} is not a no-op here, so it would mark these volumes as demo volumes")
+        if _env(cfg, VOLUME_GUARD).get("FENGARDE_ADOPT_VOLUMES", ""):
+            problems.append("FENGARDE_ADOPT_VOLUMES is set: it is for one adopting start, passed on the command "
+                            "line; remove it from the env file")
+        if problems:
+            add("OPEN", "volumes-from-demo", "1", "volume guard incomplete: " + "; ".join(problems))
+        else:
+            add("CLOSED", "volumes-from-demo", "1",
+                "a one-shot guard refuses volumes that hold data the hardened profile did not create, and volumes "
+                "a demo start marked; every service with a named volume waits for it (" + ", ".join(holders) + ")")
+    elif hardened:
+        add("OPEN", "volumes-from-demo", "1",
+            "no volume guard: a hardened start on volumes a demo run filled keeps its data and Grafana's admin password")
+    else:
+        early = [n for n in holders if not _waits_for(svcs, n, DEMO_MARK)]
+        if not _demo_mark_ok(mark) or early:
+            add("OPEN", "volumes-from-demo", "1", "the demo does not mark its volumes before it writes to them ("
+                + (", ".join(early) if early else DEMO_MARK + " missing or changed")
+                + "), so the hardened profile's guard could approve them later")
+        else:
+            add("INFO", "volumes-from-demo", "1",
+                "demo profile: its volumes are the hardened profile's too; every demo start marks them, so the hardened "
+                "profile refuses them afterwards; 'make down' deletes them (-v)")
+
+    # 7c. per-sender ingest tokens (S3b h). The renderer refuses a bad list with exit 1, and compose then never
+    # starts ws1 (it already stopped a running ws1 to restart it): HTTP and syslog ingest are down. Checking the list
+    # here, with the renderer's rules, stops `make up-hardened` before compose touches ws1.
+    if SENDER_RENDERER in svcs:
+        value = _env(cfg, SENDER_RENDERER).get(hardened_env.SENDERS_VAR, "")
+        try:
+            senders = hardened_env.parse_senders(value)
+        except ValueError as exc:  # names a position, never a value
+            add("OPEN", "sender-tokens", "5", f"{exc}: the renderer would refuse the list and ws1 would not start "
+                "(HTTP and syslog ingest down); fix it with tools/hardened_env.py")
+        else:
+            add("CLOSED", "sender-tokens", "5", f"{len(senders)} per-sender ingest token(s), list valid for the renderer")
 
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")

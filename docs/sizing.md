@@ -41,6 +41,16 @@ need for 250 events/s on an idle 8-core server?") is **not measured** — size
 from the nearest measured point and leave headroom, or measure it yourself
 with `tools/fengarde_loadtest_live.py` on your host.
 
+### CI runner envelope (not server hardware)
+
+On standard GitHub-hosted runners (4 vCPU, ~15 GiB; loadtest section 8), WS-2 x2 +
+WS-4 x3: run 1 (AMD EPYC 7763) held its whole 100-800 events/s ramp; run 2 (Xeon
+6975P-C) held through 1,200 events/s and fell behind at 1,600 (WS-4 first, the
+runner's CPU full). A 12-minute soak at 500 events/s held on both, with the WS-8
+correlation backlog flat. These are CI runner numbers,
+not a server envelope; re-run them on your own host with the workflow
+`.github/workflows/capacity-envelope.yml` or the commands in loadtest section 2.
+
 ### What was measured about the machine
 
 From loadtest.md's own limits section — everything below applies to the rows
@@ -88,24 +98,63 @@ not apply.
 | `alerts-*` (incl. tenant-scoped `alerts-<tenant>-*`) | `ism-alerts-365d.json` | hot → **delete at 365d** |
 | `incidents-*` | `ism-incidents-365d.json` | hot → **delete at 365d** (matches the alerts lifetime: an incident is only as substantiable as the member alerts it cites) |
 | `reports-*` | `ism-reports-365d.json` | hot → **delete at 365d** (matches alerts; a NIS2/compliance report must not outlive the alert it cites) |
+| `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated are moved first (below) |
+| `incident-graphs-*.*.*` (incident graphs, incl. tenant ones) | `ism-incident-graphs-365d.json` | hot → **delete at 365d**; same rule |
 
 `force_merge` + `read_only` (warm state) shrink storage and stop writes to
 aged indices; deletion is a hard delete of the whole index at the stated age.
 Indices not matched by any pattern keep no ISM policy — retention does not
-apply to them and they grow without bound. Two WS-3 indices are in that state
-on purpose, and `tools/test_ism_coverage.py` (in the gate) fails if WS-3 starts
-writing any other index without a policy:
+apply to them and they grow without bound. `tools/test_ism_coverage.py` (in the
+gate) fails if WS-3 starts writing an index without a policy. `assets*` is not
+covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
+SQLite), so the `assets` index template in `infra/provision.sh` is currently
+unused. Experiment and development indices also keep no policy.
 
-| Index | Why it has no policy | What bounds it |
-|---|---|---|
-| `incident-graphs*` (incident graphs, `router.py`) | Flat index, one canonical document per incident id, updated in place. ISM can only delete a whole index by `min_index_age`, so a 365d policy would delete every live graph one year after the index was created. | Nothing yet: unbounded until the routing is bucketed by `first_seen` like `incidents-*` (roadmap S7b). |
-| `entities*` (entity records, WS-9 output) | Same: one canonical document per entity id, merged in place. | Nothing yet (S7b). |
+### Entities and incident graphs (day-bucketed since S7b)
 
-Do not count these two as bounded when sizing disk; delete them yourself if
-you need the space. `assets*` is not on this list: WS-3 never writes an
-`assets` index (WS-6 keeps the inventory in SQLite), so the `assets` index
-template in `infra/provision.sh` is currently unused. Experiment and
-development indices also keep no policy.
+These two are **one document per id, updated in place**, so they need a rule on
+top of the policy:
+
+- A new id goes into the day bucket of its first-seen time (`first_seen_ms` of
+  the entity; the oldest edge of the graph; today if neither is usable).
+- Later versions are written where the record already is (`canonical.py` looks
+  the id up), even if the producer now reports another first-seen time.
+- Because ISM deletes a whole index, a record updated while its bucket is more
+  than 330 days old is written into **today's** bucket, and so is a new id whose
+  first-seen bucket is already that old (a backfill). Reads prefer the newest
+  bucket; the old copy disappears with its index. A record that gets no update
+  in the last 35 days before its bucket expires is deleted with it.
+
+Limits: if you shorten the delete age below 330 days, lower
+`canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
+and only come back with their next update. Until the old index is gone,
+OpenSearch Dashboards can show both copies of a moved record. One bucket per day
+and tenant adds shards; count them on a small cluster. The live OpenSearch CI
+lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
+(`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
+flat indices, and that entity lookups work across buckets. The 365-day delete
+itself is not exercised; on your cluster, check
+`GET _plugins/_ism/explain/entities-*` after provisioning.
+
+### Migrating the older flat indices
+
+Installations that ran before S7b have flat `entities`, `entities-<tenant>`,
+`incident-graphs` and `incident-graphs-<tenant>` indices. Nothing is moved
+automatically: records already there are still read and updated there, only ids
+seen for the first time go into day buckets, and **no policy matches the flat
+indices**, so they stay until you act. Options (the reindex and delete steps
+have not been rehearsed on a live cluster; take a snapshot first):
+
+1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,
+   not with updates.
+2. **Move them under retention:** stop `ws3-indexer`, `POST _reindex` from
+   `entities` to `entities-<today as YYYY.MM.DD>` (same for the other three
+   names, keeping the tenant part), check the document counts match, delete the
+   flat index, start `ws3-indexer`. The policy counts from the new index's
+   creation, so the copied records get a full year.
+3. **Delete them.** An entity is stored again at its next update, with only the
+   history WS-9 still holds. A graph of an incident that gets no further update
+   is gone for good.
 
 ## Storage estimate (events/sec to bytes — measured anchor only)
 

@@ -8,9 +8,23 @@
 # infra/docker-compose.ha.yml overlay; dashboard auth is infra/docker-compose.auth.yml.
 
 services:
+  # S3b (b): the demo and the hardened profile share this compose project and its named volumes.
+  # Every demo start first writes "demo" into the shared state volume; the data services below
+  # wait for it. The hardened profile's volume guard (infra/hardened-volume-guard.sh) refuses to
+  # start on volumes with that mark, so a demo run on hardened volumes is never approved later.
+  # The hardened override turns this service into a no-op.
+  demo-profile-mark:
+    image: busybox:1.36
+    container_name: siem-demo-profile-mark
+    volumes:
+      - hardened-profile-state:/state
+    entrypoint: ["sh", "-c", "echo demo > /state/fengarde-profile"]
+    restart: "no"
+
   redis:
     image: redis:7-alpine
     container_name: siem-bus
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     ports: ["127.0.0.1:6379:6379"]
     # v0.4 Track S3: REDIS_PASSWORD is opt-in. Unset (default) = no auth, same
     # as before. Set it to require AUTH on the bus (:6379 is the spine --
@@ -38,6 +52,7 @@ services:
   opensearch:
     image: opensearchproject/opensearch:2.13.0
     container_name: siem-store
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     environment:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
@@ -86,6 +101,7 @@ services:
   ws1-spool-init:
     image: busybox:1.36
     container_name: siem-ws1-spool-init
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     volumes:
       - ws1-spool:/var/lib/fengarde/spool
     entrypoint: ["chown", "10001:999", "/var/lib/fengarde/spool"]
@@ -101,6 +117,7 @@ services:
   ws3-indexer-init:
     image: busybox:1.36
     container_name: siem-ws3-indexer-init
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     volumes:
       - ws3-indexer-data:/app/ws3-indexer/data
       - tenants-config:/app/contracts/tenants
@@ -126,6 +143,10 @@ services:
       # start the listener without it (loopback-only dev: set
       # FENGARDE_INGEST_DEV_LOOPBACK=1 instead of a token).
       - FENGARDE_INGEST_TOKEN=${FENGARDE_INGEST_TOKEN:-}
+      # ADR-012 S2: per-sender ingest tokens (FENGARDE_INGEST_SENDER_TOKENS_FILE) need this key, at least
+      # 32 characters and the SAME value in ws2-normalization: ws1 signs meta.sender_auth with it and ws2
+      # copies the sender id only with a valid signature. Unset = no per-sender tokens (keys stay asserted).
+      - FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}
       # Bind ALL container interfaces; the loopback restriction that keeps this
       # endpoint host-local is the HOST-side publish above (127.0.0.1:8554:8554),
       # the same pattern as redis/opensearch (they bind 0.0.0.0 in-container and
@@ -176,7 +197,8 @@ services:
   ws2-normalization:
     build: { context: .., dockerfile: services/ws2-normalization/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0"]
+    # FENGARDE_SENDER_AUTH_KEY: the key ws1 signs meta.sender_auth with (ADR-012 S2); without it ws2 copies no sender id.
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}"]
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
@@ -458,6 +480,7 @@ services:
   goatcounter:
     image: arp242/goatcounter:2.7.0
     container_name: siem-goatcounter
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     profiles: [observability]
     ports: ["127.0.0.1:8081:8081"]
     environment:
@@ -467,6 +490,12 @@ services:
     restart: unless-stopped
 
 volumes:
+  # Which profile last started on these volumes (see demo-profile-mark). Declared here so that
+  # `make down` (down -v on this file) deletes it together with the data.
+  hardened-profile-state:
+  # The hardened profile's rendered per-sender ingest tokens (docker-compose.hardened.yml,
+  # ingest-sender-tokens); unused by the demo, declared here so `make down` deletes it too.
+  ingest-sender-tokens:
   redis-data:
   os-data:
   inventory-data:

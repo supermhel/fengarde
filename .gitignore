@@ -132,5 +132,7 @@ eval/real/latest.md
 # eval/real/out/ is also where WP-2.3 tools/alert_fp_report.py --out writes
 # live-traffic FP-tuning reports (raw source IPs, never commit).
 
-# S3 hardened profile secrets (tools/hardened_env.py)
+# S3 hardened profile secrets (tools/hardened_env.py); .rotating holds every new value while
+# tools/rotate_hardened.py runs, and is kept when it cannot tell which values are live.
 infra/hardened.env
+infra/hardened.env.rotating

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- GEN:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="ms_title">For MSSPs · FENGARDE</title>
+<meta name="description" data-i18n-attr="content:ms_desc" content="Tenants end to end, roles, MFA and an append-only audit log, a versioned OpenAPI 3.1 API and HMAC-signed webhooks, self-hosted.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="For MSSPs · FENGARDE">
+<meta property="og:description" content="Tenants end to end, roles, MFA and an append-only audit log, a versioned OpenAPI 3.1 API and HMAC-signed webhooks, self-hosted.">
+<meta property="og:url" content="https://supermhel.github.io/fengarde/mssp/">
+<meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://supermhel.github.io/fengarde/mssp/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z' fill='%234f46e5'/%3E%3Cpath d='M8.5 12.2 11 14.6l4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site/site.css">
+<script>(function(){var t;try{t=localStorage.getItem('fg.site.theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<!-- /GEN:head -->
+</head>
+<body data-page="mssp">
+<!-- GEN:header -->
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <nav class="nav" data-i18n-attr="aria-label:nav_label" aria-label="Pages">
+      <a href="../evaluators/" data-i18n="nav_eval">Evaluate</a>
+      <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a>
+      <a href="../mssp/" data-i18n="nav_mssp" aria-current="page">MSSPs</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="../claims/" data-i18n="nav_claims">Claims</a>
+      <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a>
+      <a href="../demo/" data-i18n="nav_demo">Demo</a>
+      <a href="../rules/" data-i18n="nav_rules">Rules</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
+    <button class="icon-btn" id="themeBtn" type="button" data-i18n-attr="aria-label:theme_aria" aria-label="Switch between light and dark"><svg class="th-ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <span class="seg" role="group" data-i18n-attr="aria-label:lang_aria" aria-label="Language"><button type="button" data-lang="de" aria-pressed="false">DE</button><button type="button" data-lang="en" aria-pressed="true">EN</button></span>
+  </div>
+</header>
+<!-- /GEN:header -->
+
+<main id="main">
+  <section class="wrap page-hero">
+    <h1 class="cond" data-i18n="ms_h">One stack, many clients.</h1>
+    <p class="lede" data-i18n="ms_lede">tenant_id runs end to end: per-tenant indices and rule switches, fair consume ordering so one flooding tenant cannot starve another, roles scoped to tenants, MFA and an append-only audit log. Integrate through a versioned OpenAPI 3.1 API and HMAC-signed webhooks.</p>
+  </section>
+
+  <section class="wrap" style="padding-top:40px">
+    <div class="rows">
+      <div class="row">
+        <h3 class="cond" data-i18n="ms_p1_t">Tenants</h3>
+        <div><p data-i18n="ms_p1_p">Per-tenant indices and rule enablement; an admin switches a rule off for one client and detection honours it within seconds, no restart.</p>
+          <div class="chips"><a class="claim" data-claim="cap-tenancy" href="../claims/#cap-tenancy"><span class="badge s-pass">PASS</span><span class="ct">Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering.</span><span class="cid">cap-tenancy</span></a></div></div>
+      </div>
+      <div class="row">
+        <h3 class="cond" data-i18n="ms_p2_t">Access</h3>
+        <div><p data-i18n="ms_p2_p">Opt-in sign-in with per-user roles, tenant scoping, CSRF protection, TOTP and an append-only audit log. Sessions can live in Redis for several replicas; every row is HMAC-signed.</p>
+          <div class="chips">
+            <a class="claim" data-claim="cap-auth" href="../claims/#cap-auth"><span class="badge s-pass">PASS</span><span class="ct">Opt-in auth, RBAC, MFA/TOTP, append-only audit log.</span><span class="cid">cap-auth</span></a>
+            <a class="claim" data-claim="cap-sessions" href="../claims/#cap-sessions"><span class="badge s-pass">PASS</span><span class="ct">Redis-backed sessions, every row HMAC-signed.</span><span class="cid">cap-sessions</span></a>
+          </div></div>
+      </div>
+      <div class="row">
+        <h3 class="cond" data-i18n="ms_p3_t">Integrate</h3>
+        <div><p data-i18n="ms_p3_p">A versioned REST API with an OpenAPI 3.1 spec that CI checks against the code, HMAC-SHA256 signed webhooks on their own consumer group, and parser or rule packs as pip packages, no fork.</p>
+          <div class="chips">
+            <a class="claim" data-claim="cap-rest-api" href="../claims/#cap-rest-api"><span class="badge s-pass">PASS</span><span class="ct">Versioned REST API, OpenAPI 3.1; spec-versus-code drift is CI-tested.</span><span class="cid">cap-rest-api</span></a>
+            <a class="claim" data-claim="cap-webhooks" href="../claims/#cap-webhooks"><span class="badge s-pass">PASS</span><span class="ct">Outbound webhooks, HMAC-SHA256 signed.</span><span class="cid">cap-webhooks</span></a>
+            <a class="claim" data-claim="cap-plugins" href="../claims/#cap-plugins"><span class="badge s-pass">PASS</span><span class="ct">Parser and rule plugins via entry-point packages.</span><span class="cid">cap-plugins</span></a>
+          </div></div>
+      </div>
+      <div class="row">
+        <h3 class="cond" data-i18n="ms_p4_t">Scale, stated honestly</h3>
+        <div><p data-i18n="ms_p4_p">An opt-in HA profile (Redis Sentinel, 3-node OpenSearch) is kill-tested. Throughput so far is laptop-scale, on the order of 100 events per second on the live stack, not SIEM-scale.</p>
+          <div class="chips">
+            <a class="claim" data-claim="cap-ha" href="../claims/#cap-ha"><span class="badge s-pass">PASS</span><span class="ct">HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested.</span><span class="cid">cap-ha</span></a>
+            <a class="claim" data-claim="perf-live" href="../claims/#perf-live"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct">Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale.</span><span class="cid">perf-live</span></a>
+          </div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="recording">
+    <div class="sec-head"><h2 class="big cond" data-i18n="ms_video_h">Sign-in, roles and the audit trail, recorded</h2></div>
+    <div class="vrow">
+      <div class="video-frame">
+        <video controls preload="none" playsinline poster="../video/fengarde-chapter-access.jpg" data-i18n-attr="aria-label:ch2_t" aria-label="Sign-in to settings">
+          <source src="../video/fengarde-chapter-access.mp4" type="video/mp4">
+          <track kind="captions" srclang="en" label="English" default src="../video/fengarde-chapter-access.en.vtt">
+          <track kind="captions" srclang="de" label="Deutsch" src="../video/fengarde-chapter-access.de.vtt">
+          <a href="../video/fengarde-chapter-access.mp4">MP4</a>
+        </video>
+        <div class="vfoot">1:28 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+      </div>
+      <div class="vtext">
+        <h3 class="cond"><span data-i18n="ch2_t">Sign-in to settings</span></h3>
+        <p data-i18n="ch2_p">What an analyst can and cannot see, then an admin adds a user, a device and a rule switch, and finds each action in the audit trail.</p>
+        <span class="tiny" data-i18n="dm_proves">Shows</span>
+        <div class="chips"><a class="claim" data-claim="cap-admin-api" href="../claims/#cap-admin-api"><span class="badge s-pass">PASS</span><span class="ct">Admin APIs (/users, /webhooks, rule enable, inventory assets): admin only, CSRF, audited.</span><span class="cid">cap-admin-api</span></a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="next">
+    <div class="sec-head"><h2 class="big cond" data-i18n="ms_links_h">Next steps</h2></div>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/supermhel/fengarde/blob/main/docs/mssp-quickstart.md" data-i18n="ms_link_quick">MSSP quickstart</a>
+      <a class="btn" href="https://github.com/supermhel/fengarde/blob/main/docs/sizing.md" data-i18n="ms_link_size">Sizing</a>
+      <a class="btn" href="https://github.com/supermhel/fengarde/issues/new?template=mssp_partner_registration.md" data-i18n="ms_link_partner">Register as a partner</a>
+      <a class="btn" href="https://github.com/supermhel/fengarde" data-i18n="star_cta">Star FENGARDE on GitHub</a>
+    </div>
+  </section>
+</main>
+
+<!-- GEN:footer -->
+<footer class="foot">
+  <div class="wrap">
+    <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
+    <div class="foot-row">
+      <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+    </div>
+  </div>
+</footer>
+<!-- /GEN:footer -->
+<script src="../site/data.js"></script>
+<script src="../site/site.js"></script>
+</body>
+</html>

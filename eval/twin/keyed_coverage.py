@@ -15,17 +15,18 @@ claim can name where keys come from and why the rest has none:
                                  ADR-012 s.1 says a PID without a start time is not causal-grade (Security 4688,
                                  or a synthetic Sysmon record the twin builds without ProcessGuid)
       scope_missing              a key value is present but its scope (``siem.key_scope`` host / sensor qualifier)
-                                 is not, so ws4 emits no key (on the twin: the mcp_agent parser stamps no key scope,
-                                 the ADR-012 agent_session scope is not implemented). Checked before weak_value: a
-                                 value with no scope is scope_missing whatever its shape
+                                 is not, so ws4 emits no key (an MCP record with no agent id, or an agent key with
+                                 no sender to qualify the runtime: the ADR-012 agent_session scope, S12). Checked
+                                 before weak_value: a value with no scope is scope_missing whatever its shape
       weak_value                 value and scope are present but the shared canonicaliser drops the value
                                  (``0``, ``0x0``, ``-``, a non-GUID process id, ...)
       no_producer_key_on_record  the record carries no producer key at all, while OTHER records of the same source
                                  in the same corpus do (e.g. a Sysmon record type without a GUID field)
       source_emits_no_key        CORPUS-relative: no record of this source in THIS corpus carried a key. That covers
-                                 sources with no producer id (syslog, ASA, DNS, CloudTrail, OPC UA, ...) AND twin
-                                 records authored without a field the parser would key (twin Windows 4624 / 4672 lack
-                                 TargetLogonId / SubjectLogonId, which the parser maps to a logon key when present).
+                                 sources with no producer id (syslog, ASA, DNS, CloudTrail, OPC UA, ...) AND records
+                                 authored without a field the parser would key (until 2026-12-03 the twin's Windows
+                                 4624 / 4672 lacked TargetLogonId / SubjectLogonId; with them, the other Windows
+                                 record types moved to no_producer_key_on_record).
                                  A parser regression that dropped e.g. ProcessGuid from every record of a source would
                                  also land here; the per-source keyed ratchet atom still goes red on it
       key_not_on_alert           ws4's candidates hash to a key, yet the alert carries none: a defect in the alert

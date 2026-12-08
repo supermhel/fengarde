@@ -18,6 +18,7 @@ sys.path.insert(0, str(SERVICES))
 
 from router import route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from canonical import canonical_base, place  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
@@ -34,10 +35,9 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # trimming them (see _ALL_BUS_TOPICS below) -- no consumer, no
           # storage, no read route. entity.updates/incident.graph are
           # "current state" documents (each republish carries the full
-          # latest snapshot, not a delta), so route() indexes them under a
-          # flat, non-date-suffixed index keyed by entity_id/incident_id --
-          # a plain last-write-wins overwrite is correct, same as `incidents`
-          # itself already re-emitting in place as it grows.
+          # latest snapshot, not a delta): one document per id, overwritten
+          # in place (last write wins), day-bucketed by first-seen when first
+          # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
 
 
@@ -107,11 +107,26 @@ class BatchIndexHandler:
         alerts: dict = {}     # (index, doc_id) -> [positions, last payload]
         fallback: list = []   # (positions, index, doc_id, payload) -> per-doc CAS path
         alerts_bulk = callable(getattr(self.store, "mget_versioned", None))
+        # (index family without the day bucket, doc_id) whose placement lookup failed
+        # in this batch. Every LATER message for that id fails too: writing it now
+        # would let the failed (older) message, once redelivered, overwrite the newer
+        # version. Keyed without the bucket because two versions of one id can propose
+        # different day buckets (their first-seen times differ).
+        lookup_failed: dict = {}
         for i, payload in enumerate(payloads):
             try:
                 index, doc_id = route(payload)
             except ValueError:
                 continue  # unroutable -> drop (success)
+            id_key = (canonical_base(index) or index, doc_id)
+            if id_key in lookup_failed:
+                results[i] = lookup_failed[id_key]
+                continue
+            try:
+                index = place(self.store, index, doc_id)
+            except Exception as exc:  # noqa: BLE001 - lookup failed: leave this message unacked
+                results[i] = lookup_failed[id_key] = exc
+                continue
             if not self.create_only and "alert_id" in payload:
                 if alerts_bulk:
                     g = alerts.setdefault((index, doc_id), [[], None])
@@ -380,6 +395,7 @@ def index_doc(store, doc: dict, *, create_only: bool = False, strict: bool = Fal
     (the triage API) has since set.
     """
     index, doc_id = route(doc)
+    index = place(store, index, doc_id)
     if create_only:
         return store.index_if_absent(index, doc_id, doc)
     if "alert_id" in doc:
@@ -423,6 +439,7 @@ def run(bus, store) -> dict:
             except ValueError:
                 stats["unroutable"] += 1
                 continue
+            routed_index = place(store, routed_index, doc_id)
             payload = msg.payload
             # Gap-hunt finding (2026-08-23): the batch bulk_index path used
             # to bypass _index_alert_preserving_triage entirely, sending

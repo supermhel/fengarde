@@ -1,0 +1,37 @@
+{
+  "policy": {
+    "description": "FENGARDE retention: WS-9 entity records, day-bucketed by first-seen, delete 365 days after index creation. A record updated while its bucket is older than 330 days is written into the current bucket first (WS-3 canonical.py). The pattern needs the two dots of a day suffix so that it never matches the older flat entities and entities-{tenant} indices.",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_index_age": "365d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": [
+          "entities-*.*.*"
+        ],
+        "priority": 100
+      }
+    ]
+  }
+}

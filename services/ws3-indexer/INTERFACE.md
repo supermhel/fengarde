@@ -16,9 +16,13 @@
   and rejected — never normalized — before it reaches an index name).
 - The other families (`router.py` `route()`): `incidents-YYYY.MM.DD` /
   `incidents-{tenant}-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
-  and two flat, non-date-suffixed stores, `entities` / `entities-{tenant}`
-  (WS-9 `entity.updates`) and `incident-graphs` / `incident-graphs-{tenant}`
-  (WS-8 `incident.graph`). Generated reports (alert and incident) are written
+  and two one-document-per-id stores, `entities[-{tenant}]-YYYY.MM.DD`
+  (WS-9 `entity.updates`) and `incident-graphs[-{tenant}]-YYYY.MM.DD`
+  (WS-8 `incident.graph`), bucketed by first-seen when an id is new; an existing
+  record is updated where it lives, including the flat pre-S7b indices, and is
+  moved to today's bucket when its own nears retention; a new id whose
+  first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
+  `docs/sizing.md`). Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
 
@@ -81,6 +85,19 @@
   per-user TOTP) — both require the acting user's own current password in
   the body (session cookie alone is not sufficient to touch MFA config),
   rate-limited separately from login lockout, every outcome audited.
+  `FENGARDE_REQUIRE_ADMIN_MFA=true` (S3b, set by the hardened profile) makes
+  TOTP mandatory for admins: an admin without active TOTP still logs in, but
+  that session reaches only `/auth/me`, `/auth/logout` and these two routes
+  (own account); everything else, `/auth/check` and `/auth/check-admin`
+  included, answers 403 `{"error": "mfa_setup_required"}` until the code is
+  verified. The second factor is per session: only a login with a code, or
+  the session that verified the enrolment, becomes a full admin session;
+  verify ends the account's other sessions. While TOTP is active, `enable`
+  answers 409 unless the body carries a current `totp_code` (own account) or
+  `"reset": true` (an admin resetting another user); wrong codes at enable
+  and verify lock out per account (429). Login and `/auth/me` return
+  `mfa_setup_required`; `/auth/me` also returns `mfa_active`. Other roles and
+  the machine key are not affected.
 - `GET /audit` (E1, 2026-08-06, admin-only) — recent entries from the
   append-only, capacity-capped, fail-open audit log
   (`services/ws3-indexer/audit.py`); records login/triage/report events.
