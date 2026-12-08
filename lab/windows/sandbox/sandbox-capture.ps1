@@ -100,7 +100,7 @@ function Invoke-PidChurn([string]$marker, [int]$count, [int]$maxSeconds) {
     $psi.Arguments = "/d /c rem $marker n$i"
     try { $p = [Diagnostics.Process]::Start($psi) } catch { $failed++; continue }
     [void]$seen.Add($p.Id); $spawned++
-    if (-not $p.WaitForExit(10000)) { $p.Kill(); $failed++ }
+    if (-not $p.WaitForExit(10000)) { try { $p.Kill() } catch { }; $failed++ }   # it may exit just before Kill
     $p.Dispose()
   }
   [ordered]@{ marker = $marker; requested = $count; max_seconds = $maxSeconds; spawned = $spawned; failed = $failed
@@ -128,13 +128,33 @@ function Wait-Marker([string]$path, [string]$marker, [string[]]$channels, [int]$
   }
 }
 
-# Counts the churn's own records: process starts by their command line, process exits (no command line) by image name,
-# so the exit count also includes the few other cmd.exe processes of the script and is a lower bound check.
-function Add-ChurnRecord($churn, [string]$key, [string]$line, [string]$marker) {
-  if ($key -eq 'Security|4689') { if ($line -match '\\cmd\.exe"') { $churn['records_cmd_4689']++ }; return }
-  if (-not $line.Contains("rem $marker n")) { return }
-  if ($key -eq 'Security|4688') { $churn['records_security_4688']++ }
-  if ($key -eq 'Microsoft-Windows-Sysmon/Operational|1') { $churn['records_sysmon_1']++ }
+# Counts the churn's own records. A start is recognised by its command line. An exit carries none, so it is paired with
+# a start that is still open: 4689 by process id with the churn's 4688 NewProcessId, Sysmon 5 by ProcessGuid. The
+# records file keeps each channel's order, so a process id that is handed out again shows up as a new 4688 first.
+function Add-ChurnRecord($churn, [hashtable]$open, [string]$key, [string]$line, [string]$marker) {
+  $own = $line.Contains("rem $marker n")
+  if ($key -eq 'Security|4688' -and $line -cmatch '"NewProcessId"\s*:\s*"(0x[0-9a-fA-F]+)"') {
+    if ($own) { $churn['records_security_4688']++; $open[$Matches[1]] = $true } else { $open.Remove($Matches[1]) }
+  }
+  elseif ($key -eq 'Security|4689' -and $line -cmatch '"ProcessId"\s*:\s*"(0x[0-9a-fA-F]+)"' -and $open.ContainsKey($Matches[1])) {
+    $churn['records_security_4689']++; $open.Remove($Matches[1])
+  }
+  elseif ($key -eq 'Microsoft-Windows-Sysmon/Operational|1' -and $own -and $line -cmatch '"ProcessGuid"\s*:\s*"(\{[0-9a-fA-F-]+\})"') {
+    $churn['records_sysmon_1']++; $open[$Matches[1]] = $true
+  }
+  elseif ($key -eq 'Microsoft-Windows-Sysmon/Operational|5' -and $line -cmatch '"ProcessGuid"\s*:\s*"(\{[0-9a-fA-F-]+\})"' -and $open.ContainsKey($Matches[1])) {
+    $churn['records_sysmon_5']++; $open.Remove($Matches[1])
+  }
+}
+
+# What makes phase G unusable, one line each. Every churn process needs its start and its exit in both channels.
+function Get-ChurnProblem($churn, [int]$minimum) {
+  if ($churn['spawned'] -lt $minimum) { "PID churn started only $([int]$churn['spawned']) processes (needs $minimum)" }
+  if ($churn['failed'] -gt 0) { "PID churn: $($churn['failed']) process(es) failed to start or to exit" }
+  if ($churn['reused_pids'] -lt 1) { 'PID churn reused no process id' }
+  foreach ($k in @('records_security_4688', 'records_security_4689', 'records_sysmon_1', 'records_sysmon_5')) {
+    if ($churn[$k] -lt $churn['spawned']) { "PID churn records are missing: $k = $([int]$churn[$k]) for $($churn['spawned']) processes" }
+  }
 }
 
 try {
@@ -243,7 +263,7 @@ public static extern bool CloseHandle(System.IntPtr handle);
     foreach ($k in $r.Keys) { $churn[$k] = $r[$k] }
   }
   Log "churn: $($churn['spawned']) processes in $($churn['seconds']) s, $($churn['reused_pids']) reused process ids"
-  Edge 'powershell.exe (capture script)' 'FBLAB-G01 cmd.exe processes' 'many share a ProcessId with an earlier one; only ProcessGuid or the start time tells them apart'
+  Edge 'powershell.exe (capture script)' 'FBLAB-G01 cmd.exe processes' 'some share a ProcessId with an earlier one; only ProcessGuid or the start time tells them apart'
   Step 'FBLAB-G02' 'G-pid-churn' 'one marker process after the churn (the drain wait looks for it)' { cmd.exe /c 'echo FBLAB-G02' }
 
   # ---- finish: let Fluent Bit pick everything up, then check what was captured ----
@@ -259,7 +279,8 @@ public static extern bool CloseHandle(System.IntPtr handle);
   $lineCount = 0
   $redactions = 0
   $logons = @{ 'Security|4625' = 0; 'Security|4624' = 0; 'Security|4648' = 0 }   # records that name the lab account
-  foreach ($k in @('records_security_4688', 'records_sysmon_1', 'records_cmd_4689')) { $churn[$k] = 0 }
+  foreach ($k in @('records_security_4688', 'records_security_4689', 'records_sysmon_1', 'records_sysmon_5')) { $churn[$k] = 0 }
+  $open = @{}   # churn processes whose exit record has not been read yet
   if (Test-Path $recFile) {
     $text = [IO.File]::ReadAllText($recFile, $utf8)
     $redactions = ([regex]::Matches($text, [regex]::Escape($pw))).Count
@@ -267,7 +288,7 @@ public static extern bool CloseHandle(System.IntPtr handle);
       if (-not $ln.Trim()) { continue }
       $lineCount++
       $cm = [regex]::Match($ln, '"Channel"\s*:\s*"([^"]+)"'); $im = [regex]::Match($ln, '"EventID"\s*:\s*(\d+)')
-      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k]; Add-ChurnRecord $churn $k $ln $churnMarker
+      if ($cm.Success -and $im.Success) { $k = '{0}|{1}' -f $cm.Groups[1].Value, $im.Groups[1].Value; $counts[$k] = 1 + [int]$counts[$k]; Add-ChurnRecord $churn $open $k $ln $churnMarker
         if ($logons.ContainsKey($k) -and $ln.Contains("`"$labUser`"")) { $logons[$k]++ } }
     }
     # only the redacted copy leaves the sandbox: the throwaway password is replaced wherever it appears
@@ -283,12 +304,7 @@ public static extern bool CloseHandle(System.IntPtr handle);
   # The sandbox writes logon records of its own, so an EventID being present says nothing about phase E.
   $wanted = [ordered]@{ 'Security|4625' = 8; 'Security|4624' = 2; 'Security|4648' = 1 }
   foreach ($k in $wanted.Keys) { if ($logons[$k] -lt $wanted[$k]) { Problem "logon records for $labUser are missing: $k = $($logons[$k]), needs $($wanted[$k])" } }
-  if ($churn['spawned'] -lt $ChurnMinimum) { Problem "PID churn started only $([int]$churn['spawned']) processes (needs $ChurnMinimum)" }
-  if ($churn['failed'] -gt 0) { Problem "PID churn: $($churn['failed']) process(es) failed to start or to exit" }
-  if ($churn['reused_pids'] -lt 1) { Problem 'PID churn reused no process id' }
-  foreach ($k in @('records_security_4688', 'records_sysmon_1', 'records_cmd_4689')) {
-    if ($churn[$k] -lt $churn['spawned']) { Problem "PID churn records are missing: $k = $($churn[$k]) for $($churn['spawned']) processes" }
-  }
+  Get-ChurnProblem $churn $ChurnMinimum | ForEach-Object { Problem $_ }
 
   $sysVer = (Get-Item $sysmonExe).VersionInfo.FileVersion
   $fbVer = (& $fbExe --version 2>&1 | Select-Object -First 1)

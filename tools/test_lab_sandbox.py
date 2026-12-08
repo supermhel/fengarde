@@ -1,7 +1,8 @@
-"""RD1: static checks for the Windows Sandbox capture kit (lab/windows/sandbox/).
+"""RD1: checks for the Windows Sandbox capture kit (lab/windows/sandbox/).
 
-The kit is run by the owner on Windows; CI cannot run it. This pins what can be
-checked without a sandbox. Property checks (real structure): the .wsb template
+CI cannot run a sandbox. This pins what can be checked without one. Where PowerShell
+is installed, lab_sandbox_functions_check.ps1 runs the script's record counting,
+churn gate and drain wait on made-up lines. Property checks (real structure): the .wsb template
 parsed as XML keeps its isolation (no network or clipboard, exactly two mapped
 folders, the input one read-only, no host path baked in); the step ids are derived
 from the script and must be unique and match the count the README states; both
@@ -173,8 +174,8 @@ def test_process_exit_auditing_and_churn():
     for need in ("$p.Dispose()", "$psi.UseShellExecute = $false", "reused_pids", "rem $marker n$i"):
         check(need in s, f"churn: {need!r} missing")
     # the DONE gate covers the churn: every churn check reports a problem, and the drain wait comes before Fluent Bit stops
-    for need in (r"Problem \"PID churn started only", r"Problem 'PID churn reused no process id'",
-                 r"Problem \"PID churn records are missing", r"Problem \"Fluent Bit did not reach FBLAB-G02"):
+    for need in (r"Get-ChurnProblem \$churn \$ChurnMinimum \| ForEach-Object \{ Problem \$_ \}",
+                 r"Add-ChurnRecord \$churn \$open \$k \$ln \$churnMarker", r"Problem \"Fluent Bit did not reach FBLAB-G02"):
         check(re.search(need, s) is not None, f"churn check missing: {need}")
     wait, stop = s.find("(Wait-Marker "), s.find("Stop-Process -Id $fb.Id")
     check(0 <= wait < stop, "the wait for the post-churn marker must come before Fluent Bit is stopped")
@@ -244,11 +245,26 @@ def test_powershell_parses() -> bool:
     return True
 
 
+def test_functions_run() -> bool:
+    """Execute the script's own functions (loaded from its syntax tree, so the sandbox-only body never runs)."""
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        NOTES.append("no PowerShell on this machine, function execution check SKIPPED")
+        return False
+    r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                        str(ROOT / "tools" / "lab_sandbox_functions_check.ps1"), str(SB / "sandbox-capture.ps1")],
+                       capture_output=True, text=True, timeout=120)
+    check(r.returncode == 0 and "functions ok" in r.stdout,
+          f"the capture functions failed (exit {r.returncode}): {r.stdout.strip()[:600]} {r.stderr.strip()[:600]}")
+    return True
+
+
 def main() -> int:
     for t in (test_wsb_template, test_inside_script, test_first_run_fixes, test_process_exit_auditing_and_churn,
               test_host_script_and_files, test_readme):
         t()
     parsed = test_powershell_parses()
+    ran = test_functions_run()
     for n in NOTES:
         print("note:", n)
     if FAILS:
@@ -259,7 +275,8 @@ def main() -> int:
     print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard before any change, elevation check, SID-resolved group, "
           "no network or host access, derived step ids match the README, DONE/shutdown only after checks, password redaction, "
           "process-exit auditing and bounded PID churn, "
-          "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)"))
+          "host script free of state changes, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)")
+          + (", functions executed" if ran else " (functions not executed)"))
     return 0
 
 

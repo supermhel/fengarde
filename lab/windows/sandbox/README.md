@@ -16,8 +16,10 @@ an administrator and a reboot.)
 > ran elevated and Sysmon logged the loopback connection, but notepad did not start,
 > every `net use` against localhost failed, and the run still said `DONE.txt`
 > because the sandbox writes 4624, 4625 and 4648 of its own. After the fixes a
-> second run the same day passed with the lab account's own logon records. CI
-> cannot run a sandbox, so it checks this folder statically.
+> second run the same day passed with the lab account's own logon records. The
+> pairing of exit records came after that run: it was checked by replaying that
+> run's records, not by a new sandbox run. CI cannot run a sandbox: it checks this
+> folder statically and runs the counting and waiting functions on made-up lines.
 
 ## What goes in and what comes out
 
@@ -44,7 +46,8 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
   4624, 4625, 4648, 4688, 4689, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11, records
   that name `fblabuser` (8 of 4625, 2 of 4624, 1 of 4648), and the
   PID churn checks: at least 2000 processes, at least one reused process id, and
-  no fewer process-start and process-exit records than processes; the counts are
+  for every churn process its start record (4688, Sysmon 1) and its own exit record
+  (4689, paired by process id; Sysmon 5, paired by ProcessGuid); the counts are
   in `environment.json`). The sandbox then shuts down.
 - `INCOMPLETE.txt`: a check failed; it lists what is missing. The sandbox stays
   open so you can read `C:\fb-lab\capture.log` inside it before closing.
