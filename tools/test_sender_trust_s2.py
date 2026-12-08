@@ -334,22 +334,23 @@ def main() -> int:
            must in got, str(got))
     _check("(d) the real ws4 key_hash is restored", ca.key_hash is orig_kh)
 
-    # (f) MUTATION: WS-2 copies meta.sender_auth without checking ws1's signature (the pre-integrity behaviour)
-    orig_verify = ws2.verified_sender_auth
+    # (f) MUTATION: WS-2 copies meta.sender_auth without checking ws1's signature, with or without a key (the
+    # pre-integrity behaviour). The whole check is replaced: the no-key guard sits in front of the signature check.
+    orig_check = ws2._check_sender_auth
 
-    def unverified(_key, payload):
+    def unverified(payload):
         a = ((payload or {}).get("meta") or {}).get("sender_auth")
         return (a.get("method"), a.get("id")) if isinstance(a, dict) else None
 
-    ws2.verified_sender_auth = unverified
+    ws2._check_sender_auth = unverified
     try:
         mutated = {**inp, **bus_forgeries(inp["auth_a_payload"])}
         got = [n for n, ok in claims(mutated).items() if not ok]
     finally:
-        ws2.verified_sender_auth = orig_verify
+        ws2._check_sender_auth = orig_check
     _check("(f) MUTATION WS-2 copies sender_auth unverified: every (f) claim goes red",
            sum(n.startswith("(f)") for n in got) == 3, str(got))
-    _check("(f) the real WS-2 check is restored", ws2.verified_sender_auth is orig_verify)
+    _check("(f) the real WS-2 check is restored", ws2._check_sender_auth is orig_check)
 
     print()
     if FAILS:
