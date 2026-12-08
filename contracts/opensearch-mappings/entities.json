@@ -1,0 +1,21 @@
+{
+  "index_patterns": ["entities-*.*.*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
+    "mappings": {
+      "_meta": {
+        "mapping_version": 1,
+        "_comment": "WS-9 entity.updates, one document per entity_id in day buckets entities[-{tenant}]-YYYY.MM.DD (S7b, canonical.py), 1-year retention via ism-entities-365d.json. S7b follow-up F5: without a template every new day bucket guessed its own dynamic mapping and took the default shard count. dynamic:false keeps attributes (free-form) in _source only, so no bucket can map a field differently from the next. The pattern is the ISM one (entities-*.*.*, day buckets only), so a flat pre-S7b index (entities[-tenant]) re-created later never takes this template. WS-3 reads these documents by _id only (find_entity, locate_canonical); the fields below are mapped for operators querying in Dashboards."
+      },
+      "dynamic": "false",
+      "properties": {
+        "entity_id": { "type": "keyword" },
+        "entity_type": { "type": "keyword" },
+        "tenant_id": { "type": "keyword" },
+        "entity_value": { "type": "keyword" },
+        "first_seen_ms": { "type": "date", "format": "epoch_millis" },
+        "last_seen_ms": { "type": "date", "format": "epoch_millis" }
+      }
+    }
+  }
+}

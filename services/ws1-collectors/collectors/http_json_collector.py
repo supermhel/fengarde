@@ -100,6 +100,9 @@ DEFAULT_MAX_EVENTS_PER_SEC = 2000         # per-source, same shape as syslog
 DEFAULT_MAX_CONCURRENT = 16               # ThreadingHTTPServer thread guard
 _READ_CHUNK = 64 * 1024
 DEFAULT_MAX_SOURCES = 4096                # bound on the per-source bucket map (LRU)
+# S2-N1: labels (X-Fengarde-Source) with their own per-source bucket under ONE per-sender token. Further labels from
+# that sender share one overflow bucket, so rotating labels cannot multiply the sender's per-source rate without bound.
+MAX_LABELS_PER_SENDER = 64
 # After a bus-unavailable produce failure, how long (seconds) ingest requests skip the bus and
 # spool directly (only when a spool is configured). Bounds both the per-batch stall and the extra
 # time live events keep going to the spool after the bus returns (the drain loop replays them).
@@ -349,6 +352,10 @@ class HttpJsonCollector:
         self._source_rate = max(0.0, float(max_events_per_sec_per_source))
         self._source_buckets: "OrderedDict[str, _TokenBucket]" = OrderedDict()
         self._source_lock = threading.Lock()
+        # S2-N1: the labels each per-sender token has used, first come first kept (never evicted, so rotating labels
+        # cannot recycle slots); bounded by the senders in the tokens file x MAX_LABELS_PER_SENDER.
+        self._sender_labels: dict[str, set[str]] = {}
+        self._label_cap_logged: set[str] = set()
         self._spool = spool
         self._spool_drain_interval_s = float(spool_drain_interval_s)
         # Own stop event for the drain loop: it is the loop's sleep primitive.
@@ -375,6 +382,7 @@ class HttpJsonCollector:
         self.events_rate_limited = 0
         self.events_spooled = 0
         self.events_dropped = 0
+        self.sender_label_overflow = 0   # records routed to a sender's overflow rate bucket (S2-N1)
         self.body_over_cap = 0
         self.requests_ok = 0
         self.requests_accepted = 0     # 202
@@ -547,8 +555,7 @@ class HttpJsonCollector:
         # Review L4: under a per-sender token the per-source bucket is keyed by (sender, label). The label is
         # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
         # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
-        rate_key = (json.dumps([SENDER_AUTH_TOKEN, sender_id, source_id or ""], separators=(",", ":"))
-                    if sender_id else key)
+        rate_key = self._sender_rate_key(sender_id, source_id or "") if sender_id else key
         accepted = skipped = dropped = spooled = rate_limited = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
@@ -557,18 +564,25 @@ class HttpJsonCollector:
                 skipped += 1
                 all_errors.append(f"record {ordinal} is not a JSON object")
                 continue
-            if idempotency_key is not None and sender_id:
-                # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
-                # in its own domain, so no shared-token key/record can produce it either.
-                ingest_id = _deterministic_ingest_id("sender-v1", json.dumps(
-                    [SENDER_AUTH_TOKEN, sender_id, idempotency_key, ordinal, _canonical_json(record), source_type],
-                    separators=(",", ":")))
-            elif idempotency_key is not None:
-                ingest_id = _deterministic_ingest_id(
-                    idempotency_key, str(ordinal), _canonical_json(record),
-                    source_type)
-            else:
-                ingest_id = str(uuid.uuid4())
+            try:
+                if idempotency_key is not None and sender_id:
+                    # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
+                    # in its own domain, so no shared-token key/record can produce it either.
+                    ingest_id = _deterministic_ingest_id("sender-v1", json.dumps(
+                        [SENDER_AUTH_TOKEN, sender_id, idempotency_key, ordinal, _canonical_json(record), source_type],
+                        separators=(",", ":")))
+                elif idempotency_key is not None:
+                    ingest_id = _deterministic_ingest_id(
+                        idempotency_key, str(ordinal), _canonical_json(record),
+                        source_type)
+                else:
+                    ingest_id = str(uuid.uuid4())
+            except (TypeError, ValueError, RecursionError) as exc:
+                # A record the idempotency digest cannot encode (for example one nested too deep) is skipped like a
+                # malformed one, never aborts the batch (same rule as the sender_auth signature below).
+                skipped += 1
+                all_errors.append(f"record {ordinal} cannot be digested: {type(exc).__name__}")
+                continue
             if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
@@ -609,9 +623,16 @@ class HttpJsonCollector:
             try:
                 self.bus.produce(self.topic, key=key, payload=event)
                 accepted += 1
+            except RecursionError as exc:
+                # The payload cannot be serialised at all (a record nested close to the parse limit: the event wraps
+                # it one level deeper). That says nothing about availability: treat it as a bad record, skip and count
+                # it as malformed, no bus-down hold and no spool (the spool writes the same JSON and would fail too).
+                skipped += 1
+                all_errors.append(f"record {ordinal} cannot be serialised: {type(exc).__name__}")
             except Exception as exc:
-                # A payload the bus refuses (TypeError/ValueError) says nothing about
-                # availability; anything else (connection refused, timeout) does.
+                # A payload the bus refuses (TypeError/ValueError) says nothing about availability and is spooled
+                # (the drain dead-letters it if the bus keeps refusing); anything else (connection refused,
+                # timeout) means the bus is unavailable.
                 if (self._spool is not None
                         and not isinstance(exc, (TypeError, ValueError))):
                     self._bus_down_until = time.monotonic() + self._bus_down_hold_s
@@ -633,6 +654,25 @@ class HttpJsonCollector:
             "rate_limited": rate_limited,
             "errors": all_errors,
         }
+
+    def _sender_rate_key(self, sender_id: str, label: str) -> str:
+        """Per-source bucket key under a per-sender token: (sender, label) for the sender's first
+        MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical JSON arrays: the
+        overflow key has one more element, so it never equals a (sender, label) key."""
+        if self._source_rate > 0:
+            with self._source_lock:
+                labels = self._sender_labels.setdefault(sender_id, set())
+                if label not in labels:
+                    if len(labels) >= MAX_LABELS_PER_SENDER:
+                        self.sender_label_overflow += 1
+                        if sender_id not in self._label_cap_logged:
+                            self._label_cap_logged.add(sender_id)
+                            if self.log is not None:
+                                self.log.warn("http ingest: sender reached the per-sender label cap; further labels "
+                                              "share one rate bucket", sender=sender_id, cap=MAX_LABELS_PER_SENDER)
+                        return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":"))
+                    labels.add(label)
+        return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":"))
 
     def _take_source(self, key: str) -> bool:
         """Per-source token bucket (LRU-bounded map); always True when no per-source rate is configured."""
@@ -676,6 +716,7 @@ class HttpJsonCollector:
             "http_events_rate_limited": self.events_rate_limited,
             "http_events_spooled": self.events_spooled,
             "http_events_dropped": self.events_dropped,
+            "http_sender_label_overflow": self.sender_label_overflow,
             "http_body_over_cap": self.body_over_cap,
             "http_requests_ok": self.requests_ok,
             "http_requests_202": self.requests_accepted,

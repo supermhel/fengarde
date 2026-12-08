@@ -252,11 +252,31 @@ def test_cache():
     check(canonical.place(real, "alerts-2025.06.15", "r") == "alerts-2025.06.15", "other families untouched")
 
 
+def test_source_time_spread():
+    """S7b follow-up F6, as documented in docs/guides/sizing.md: the bucket keeps the source's
+    first-seen day, so a replay spread over N past days makes N buckets; only first-seen
+    times older than REHOME_AFTER_DAYS (a backfill) collapse into today's bucket."""
+    canonical._LOCATORS.clear()
+    limit = canonical.REHOME_AFTER_DAYS
+    store = BulkStore()
+    recent = [entity(ms(d), eid=f"r{d}") for d in range(1, 6)]
+    old = [entity(ms(limit + d), eid=f"o{d}") for d in range(1, 6)]
+    results = ws3.BatchIndexHandler(store).handle_batch(recent + old + [graph(ms(3), iid="g3"), graph(ms(4), iid="g4")])
+    check(results == [None] * 12, f"spread batch results {results}")
+    buckets = sorted(i for i in store._indices if i.startswith("entities"))
+    check(buckets == sorted([f"entities-{day(d)}" for d in range(1, 6)] + [f"entities-{day(0)}"]),
+          f"one bucket per recent source day, every backfilled id in today's: {buckets}")
+    check(sorted(store._indices[f"entities-{day(0)}"]) == [f"o{d}" for d in range(1, 6)],
+          "the backfilled ids are the ones in today's bucket")
+    check(sorted(i for i in store._indices if i.startswith("incident-graphs")) ==
+          [f"incident-graphs-{day(4)}", f"incident-graphs-{day(3)}"], "graphs follow their oldest edge's day")
+
+
 def run() -> int:
     with mock.patch.object(router, "datetime", _FrozenDatetime), \
             mock.patch.object(canonical, "datetime", _FrozenDatetime):
         for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
-                  test_batch_and_run_paths, test_rehome, test_cache):
+                  test_batch_and_run_paths, test_rehome, test_cache, test_source_time_spread):
             t()
     if FAILS:
         print(f"[FAIL] canonical bucketing: {len(FAILS)} problem(s)")
@@ -265,7 +285,7 @@ def run() -> int:
         return 1
     print("[OK] canonical bucketing: day buckets from first-seen, one document per id (restart, legacy flat index, "
           "tenants, batch, run), lookup failure retries and fails later messages of the same id, move out of an "
-          "expiring bucket (existing and backfilled new ids), bounded expiring cache, pinned clock")
+          "expiring bucket (existing and backfilled new ids), bounded expiring cache, source-time spread (F6), pinned clock")
     return 0
 
 

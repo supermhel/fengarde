@@ -184,7 +184,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
-| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
+| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-graphs*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
 | 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
@@ -290,6 +290,31 @@ old-and-new key window, so events ws1 signed with the old key that are still que
 `asserted`, and ws1 and ws2 are recreated by one `up -d` but not at the same instant. It refuses `FENGARDE_API_KEY_PEPPER` and `FENGARDE_ADMIN_PASSWORD`. No value is
 printed or put on a command line. Pass `-p NAME` if the stack runs under its own compose project
 name.
+
+## Upgrading the `fengarde_indexer` role (S7b follow-up F4)
+
+Before S7b follow-up F4 the role's index patterns lacked `incident-graphs*` (`incidents*` does not
+match it), so under this profile WS-3 could neither write incident graphs nor look them up, and
+those messages were redelivered until the dead-letter cap. `hardened-entrypoint.sh` now writes the
+pattern, but only on the first boot of an empty OpenSearch volume: an install made before keeps
+the old role in the security index. Add the pattern there with the super-admin certificate, from
+the repository root (the keystore password is read inside the container, never on a command line):
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env exec -T opensearch bash -c '
+T=/usr/share/opensearch/config/fengarde-tls
+{ printf "cert = \"%s:%s\"\ncert-type = \"P12\"\ncacert = \"%s\"\n" "$T/admin.p12" "$(cat "$T/tls.pass")" "$T/ca.pem"; } |
+curl -s -K - -X PATCH https://localhost:9200/_plugins/_security/api/roles/fengarde_indexer \
+  -H "Content-Type: application/json" \
+  -d "[{\"op\":\"add\",\"path\":\"/index_permissions/0/index_patterns/-\",\"value\":\"incident-graphs*\"}]"'
+```
+
+The `add` appends `incident-graphs*` to the first permission block and keeps every pattern already
+there, including any an operator added. Run it once: a second run appends a duplicate (harmless).
+The answer should say `"status":"OK"`. This step has not been rehearsed on a live cluster.
+`tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
+system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
 
 ## Known limits (the check prints them as LIMIT)
 

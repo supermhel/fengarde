@@ -1132,7 +1132,10 @@ claims:
     starting in today's bucket, and a failed placement lookup leaving later messages for
     the same id unacked so an older redelivery cannot overwrite a newer one. Live
     OpenSearch CI: the two-dot policy patterns attach to day buckets (default and tenant)
-    and the lookup finds a record across buckets. Not exercised: the ISM delete itself
+    and the lookup finds a record across buckets. S7b follow-ups (PR #293), proven in live CI
+    with the security plugin off: new day buckets take the entities / incident-graphs index
+    templates and the batched locate_canonical lookup matches find_entity; the hardened
+    fengarde_indexer role and its upgrade PATCH stay unproven live. Not exercised: the ISM delete itself
     and migrating pre-S7b flat indices, which keep no policy (migration note in
     docs/guides/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
