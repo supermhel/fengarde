@@ -97,6 +97,22 @@ class StorageAdapter(abc.ABC):
         :meth:`find_entity` above.
         """
 
+    def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
+        """Where each of ``doc_ids`` is stored in ``family`` (``"entities"`` or
+        ``"incident-graphs"``): ``{doc_id: index}`` with the copy
+        ``canonical.preferred_index`` picks, ids stored nowhere left out. WS-3's
+        batch path places a whole batch with one call per family (S7b follow-up F2).
+        Raises if any lookup fails, so a batch never acts on a partial answer. This
+        default asks ``find_entity`` / ``find_incident_graph`` per id; the
+        OpenSearch store overrides it with one search."""
+        find = self.find_entity if family == "entities" else self.find_incident_graph
+        out: dict[str, str] = {}
+        for doc_id in dict.fromkeys(doc_ids):
+            found = find(doc_id)
+            if found is not None:
+                out[doc_id] = found[0]
+        return out
+
     @abc.abstractmethod
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:
         """Locate an incident doc by ``incident_id`` across ``incidents*``
