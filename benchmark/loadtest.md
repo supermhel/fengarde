@@ -749,7 +749,24 @@ statement about server hardware follows from this section;** the server envelope
 **Not the `perf-zero-infra` claim measure.** Every number below comes from a
 busy laptop (host CPU 57-100% during the runs) and only the WS-4 stage was run.
 Section 1's 46-rule table stays the recorded result, and `perf-zero-infra`
-stays INSUFFICIENT until the full harness runs on an idle host.
+stays INSUFFICIENT until the full harness runs on an idle host. Other test
+gates were running on the same host. The result is therefore given in relative
+terms: work counts, each rule's share of WS-4 time, and throughput ratios
+between builds run alternately in the same round. Absolute events/s appear
+only as context, each next to the host load it was measured under.
+
+**Result in relative terms.**
+
+* Before the fix, `common_large_outbound_flow` took 48% of WS-4 rule-evaluation
+  time (7.5 of 15.5 s per 20,000 events, per-rule timing). The eight Windows
+  process-launch rules took another 22%. After the fix, `common_large_outbound_flow`
+  takes about 1% (32 of 2,783 ms) and the eight rules take 24% (674 of 2,783 ms).
+* `Path.resolve()` calls fell from 15,682 to 0, and selection matches fell
+  from 823,680 to 408,160 (counts from the table below; they do not depend on
+  host load).
+* Stage throughput, fixed build against `main` in the same alternated round:
+  3.7x, 4.1x and 4.1x at 77-87% host CPU, and 4.5-9.1x at 99-100%. Against the
+  46-rule build: 0.43x, 0.66x and 0.65x at 77-87%, and 0.61-0.67x at 99-100%.
 
 **What was seen.** A contended full run on `main` (`bb2e5223`, 58 rules)
 showed WS-4 realistic at 779 / 828 / 921 events/s, against section 1's 4,553.
