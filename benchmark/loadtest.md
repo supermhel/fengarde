@@ -761,12 +761,15 @@ only as context, each next to the host load it was measured under.
   time (7.5 of 15.5 s per 20,000 events, per-rule timing). The eight Windows
   process-launch rules took another 22%. After the fix, `common_large_outbound_flow`
   takes about 1% (32 of 2,783 ms) and the eight rules take 24% (674 of 2,783 ms).
-* `Path.resolve()` calls fell from 15,682 to 0, and selection matches fell
-  from 823,680 to 408,160 (counts from the table below; they do not depend on
-  host load).
+* `Path.resolve()` calls in the stage loop fell from 7,841 to 1 (15,682 to
+  2 `GetFinalPathNameByHandle` syscalls on Windows). Selection matches
+  fell from 823,680 to 408,160. These counts come from the table below and do
+  not depend on host load.
 * Stage throughput, fixed build against `main` in the same alternated round:
-  3.7x, 4.1x and 4.1x at 77-87% host CPU, and 4.5-9.1x at 99-100%. Against the
-  46-rule build: 0.43x, 0.66x and 0.65x at 77-87%, and 0.61-0.67x at 99-100%.
+  3.7x, 4.1x and 4.1x at 57-87% host CPU, and 4.5-9.1x at 99-100%. Against the
+  46-rule build: 0.43x, 0.66x and 0.65x at 57-87%, and 0.61-0.67x at 99-100%.
+  The 57-87% range is four CPU samples, one before the first round and one
+  after each round. The same range is given for the throughput table below.
 
 **What was seen.** A contended full run on `main` (`bb2e5223`, 58 rules)
 showed WS-4 realistic at 779 / 828 / 921 events/s, against section 1's 4,553.
@@ -798,18 +801,27 @@ and 4,320 ssh):
    candidates for 60% of this mix, at 25-60 µs each per syslog line. Fix: the
    condition is compiled once at load time into a closure tree with the same
    grammar (`_compile_condition`). It short-circuits, and selections are
-   matched lazily, at most once per event. Selections are pure (no state, no
-   side effects), so verdicts cannot change. A condition that does not compile
-   keeps the parser path, with the same warn-once and fail-closed behaviour.
+   matched lazily, at most once per event. Selections hold no state that
+   affects a verdict, so the verdicts do not change. A condition that does not
+   compile keeps the parser path, with the same warn-once and fail-closed
+   behaviour. Two side effects of a skipped selection no longer happen:
 
-Work counts per 20,000 realistic events. These come from cProfile call counts,
-so host load does not affect them:
+   * An exception it would have raised.
+   * The one-time log of a broken allowlist. That log now appears only once a
+     `not_in` selection on that allowlist is actually reached.
 
-| Build | Rules | Rule evaluations | Selection matches | `Path.resolve()` calls |
+   A `RecursionError` raised while a compiled condition is evaluated now fails
+   closed with the same warning.
+
+Work counts per 20,000 realistic events. These come from cProfile call counts
+and a counting wrapper around `Path.resolve`, so host load does not affect
+them:
+
+| Build | Rules | Rule evaluations | Selection matches | `Path.resolve()` calls in the stage loop |
 |---|---|---|---|---|
-| 46-rule baseline (`d473c3d9`) | 46 | 145,520 | 153,360 | 0 |
-| `main` before the fix (`429965cf`) | 58 | 251,360 | 823,680 | 15,682 (from 7,840 `load_allowlist` calls) |
-| this fix | 58 | 251,360 | 408,160 | 0 |
+| 46-rule baseline (`d473c3d9`) | 46 | 145,520 | 153,360 | 1 |
+| `main` before the fix (`429965cf`) | 58 | 251,360 | 823,680 | 7,841: one per `load_allowlist` call (7,840), each making two `nt._getfinalpathname` syscalls (cProfile counted 15,682) |
+| this fix | 58 | 251,360 | 408,160 | 1 (once, then memoised) |
 
 **Stage throughput before and after.** The three builds ran alternately, three
 rounds, `python tools/fengarde_loadtest.py --worker stage-ws4 --n 20000 --profile realistic`.

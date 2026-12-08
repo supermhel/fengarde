@@ -136,7 +136,19 @@ def invalidate_dir(allowlists_dir: Path) -> None:
     so a broken allowlist (``ok=False``, cached) doesn't stay cached forever
     after an operator fixes the file on disk -- without it, a `not_in`
     suppression the operator just repaired would silently stay disabled
-    (fail-open noise) instead of resuming."""
-    resolved_str = _resolved_dir(allowlists_dir)
-    for key in [k for k in _ALLOWLIST_CACHE if k.startswith(resolved_str + "::")]:
-        del _ALLOWLIST_CACHE[key]
+    (fail-open noise) instead of resuming.
+
+    It also refreshes the memoised resolution of ``allowlists_dir``: a
+    symlink/junction re-pointed since the last load must not keep its old
+    target, or the next load through it would cache the NEW target's content
+    under the OLD target's key (review of #302). Keys under both the old and
+    the new resolved form are dropped."""
+    raw = str(allowlists_dir)
+    old = _RESOLVED_DIRS.pop(raw, None)
+    new = _resolved_dir(allowlists_dir)  # resolves again, re-memoises
+    prefixes = tuple({p + "::" for p in (old, new) if p is not None})
+    # list(): the hot-reload thread runs this while consumer threads insert
+    # into the cache; iterating the live dict could raise "dictionary changed
+    # size during iteration", and pop() tolerates a concurrent delete.
+    for key in [k for k in list(_ALLOWLIST_CACHE) if k.startswith(prefixes)]:
+        _ALLOWLIST_CACHE.pop(key, None)

@@ -76,7 +76,9 @@ def test_every_shipped_rule_compiles_and_matches_the_parser():
             FAILS.append(f"{r.id}: shipped rule condition did not compile (slow parser path)")
             continue
         names = _names(r._condition_tokens)
-        check(len(names) <= 14, f"{r.id}: {len(names)} names, truth table too large for this test")
+        if len(names) > 14:
+            FAILS.append(f"{r.id}: {len(names)} names, truth table too large for this test")
+            continue  # never walk 2^n assignments for an oversized rule
         for bits in itertools.product((False, True), repeat=len(names)):
             values = dict(zip(names, bits))
             if bool(fn(values)) != _parser_verdict(r._condition_tokens, values):

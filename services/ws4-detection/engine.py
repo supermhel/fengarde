@@ -1237,10 +1237,14 @@ def _parse_atom(tokens, i, values):
 # _compile_condition turns the same token list, by the same grammar, into a
 # closure tree ONCE at load time. Evaluating it short-circuits (`a and b`
 # never matches b when a is false) and matches each selection lazily, at most
-# once per event (_LazySelections). Selections are pure -- no state, no side
-# effects -- so skipping one changes no verdict, only the work. A condition
-# that does not compile (any error the parser would raise) leaves the rule on
-# the parser path, so its warn-once + fail-closed behaviour is unchanged.
+# once per event (_LazySelections). Selections hold no state that affects a
+# verdict, so skipping one changes no verdict, only the work. What a skipped
+# selection no longer does: raise its own exception, or emit a broken
+# allowlist's one-time load log (that now happens when a `not_in` on it is
+# first reached). A RecursionError while evaluating a compiled condition fails
+# closed with the condition warn-once. A condition that does not compile (any
+# error the parser would raise) leaves the rule on the parser path, so its
+# warn-once + fail-closed behaviour is unchanged.
 
 def _compile_or(tokens, i):
     fn, i = _compile_and(tokens, i)

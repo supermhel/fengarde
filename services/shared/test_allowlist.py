@@ -9,6 +9,7 @@ Run: python services/shared/test_allowlist.py
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -138,7 +139,101 @@ def test_relative_dir_is_still_resolved_per_call():
     check(len(calls) >= 3, f"a relative dir must be resolved on every call, got {len(calls)}")
 
 
+def _make_dir_link(link: Path, target: Path) -> bool:
+    """Directory symlink, else a Windows junction. False when neither can be
+    created here (unprivileged Windows without junction support)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    try:
+        import _winapi  # Windows only
+        _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
+        return True
+    except (ImportError, AttributeError, OSError):
+        return False
+
+
+def _remove_dir_link(link: Path) -> None:
+    try:
+        os.unlink(link)
+    except OSError:
+        os.rmdir(link)  # a junction is removed as a directory
+
+
+def test_invalidate_dir_follows_a_repointed_link():
+    """Review of #302: link -> t1 is loaded, re-pointed to t2, then
+    invalidate_dir(link). The next load through the link must see t2, and a
+    direct load of t1 must still see t1 (pre-fix: invalidate_dir reused the
+    memoised t1 resolution, so t2's content got cached under t1's key)."""
+    with tempfile.TemporaryDirectory() as base:
+        root = Path(base).resolve()
+        t1, t2, link = root / "t1", root / "t2", root / "link"
+        t1.mkdir()
+        t2.mkdir()
+        (t1 / "x.yml").write_text("entries:\n  - \"from_t1\"\n", encoding="utf-8")
+        (t2 / "x.yml").write_text("entries:\n  - \"from_t2\"\n", encoding="utf-8")
+        if not _make_dir_link(link, t1):
+            print("  [SKIP] repointed-link case: neither a symlink nor a junction can be created here")
+            return
+        try:
+            check(load_allowlist(link, "x").matches("from_t1"), "link -> t1 must load t1's entries")
+            _remove_dir_link(link)
+            if not _make_dir_link(link, t2):
+                print("  [SKIP] repointed-link case: could not re-point the link")
+                return
+            invalidate_dir(link)
+            via_link = load_allowlist(link, "x")
+            check(via_link.matches("from_t2") and not via_link.matches("from_t1"),
+                  "after re-point + invalidate_dir, the link must load t2's entries")
+            direct_t1 = load_allowlist(t1, "x")
+            check(direct_t1.matches("from_t1") and not direct_t1.matches("from_t2"),
+                  "a direct load of t1 must return t1's entries, not t2's cached under t1's key")
+        finally:
+            if link.exists() or link.is_symlink():
+                _remove_dir_link(link)
+
+
+def test_invalidate_dir_survives_concurrent_inserts():
+    """invalidate_dir must not iterate the live cache dict: the hot-reload
+    thread runs it while consumer threads insert. BEST EFFORT, not a
+    deterministic guard: the race depends on thread scheduling and did not
+    show against the pre-fix code in a local run; it catches a regression
+    only when the interleaving happens. The fix (list() snapshot) is by
+    construction."""
+    import threading
+    with tempfile.TemporaryDirectory() as d:
+        dabs = Path(d).resolve()
+        for i in range(50):
+            (dabs / f"a{i}.yml").write_text("entries: []\n", encoding="utf-8")
+        errors: list[BaseException] = []
+        stop = threading.Event()
+
+        def inserter():
+            i = 0
+            while not stop.is_set():
+                load_allowlist(dabs, f"a{i % 50}")
+                i += 1
+
+        th = threading.Thread(target=inserter)
+        th.start()
+        try:
+            for _ in range(300):
+                try:
+                    invalidate_dir(dabs)
+                except RuntimeError as exc:
+                    errors.append(exc)
+                    break
+        finally:
+            stop.set()
+            th.join()
+        check(not errors, f"invalidate_dir raced with inserts: {errors[:1]}")
+
+
 def run_all():
+    test_invalidate_dir_follows_a_repointed_link()
+    test_invalidate_dir_survives_concurrent_inserts()
     test_cache_hit_on_absolute_dir_does_not_touch_the_filesystem()
     test_relative_dir_is_still_resolved_per_call()
     test_exact_match()
