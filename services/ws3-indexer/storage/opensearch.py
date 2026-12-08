@@ -688,13 +688,9 @@ class OpenSearchStore(StorageAdapter):
             chunk = wanted[start:start + self.LOCATE_CHUNK]
             body = {"size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
                     "track_total_hits": True, "query": {"terms": {"_id": chunk}}}
-            try:
-                result = self._request("POST", f"/{family}*/_search", body)
-            except urllib.error.HTTPError as exc:
-                if _read_error_is_index_missing(exc):
-                    continue
-                _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
-                raise
+            result = self._locate_search(family, body)
+            if result is None:  # no index of this family yet
+                continue
             hits = result.get("hits", {}).get("hits", [])
             total = result.get("hits", {}).get("total", {})
             total_n = total.get("value") if isinstance(total, dict) else total
@@ -707,6 +703,30 @@ class OpenSearchStore(StorageAdapter):
                     copies.setdefault(h["_id"], []).append(h["_index"])
             out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
         return out
+
+    # HTTP statuses on which one locate search is repeated in place before the batch's
+    # family fails (review of #293, finding 2). Connection-level failures are already
+    # retried by _request (every node, twice); a 4xx other than 429 would fail again.
+    LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+    def _locate_search(self, family: str, body: dict) -> dict | None:
+        """One locate_canonical search, repeated once in place on a transient HTTP
+        status. A failure on the second try still raises, and place_many then
+        fails every uncached message of the family together (F1); results of
+        earlier chunks are dropped with it, because a partial answer would make a
+        missing id look new. None when no index of the family exists yet."""
+        for attempt in (0, 1):
+            try:
+                return self._request("POST", f"/{family}*/_search", body)
+            except urllib.error.HTTPError as exc:
+                if _read_error_is_index_missing(exc):
+                    return None
+                if attempt == 0 and exc.code in self.LOCATE_RETRY_STATUSES:
+                    _log_rw_warn("opensearch locate %s: HTTP %s, retrying once", family, exc.code)
+                    continue
+                _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,

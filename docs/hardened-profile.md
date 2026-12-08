@@ -307,12 +307,14 @@ T=/usr/share/opensearch/config/fengarde-tls
 { printf "cert = \"%s:%s\"\ncert-type = \"P12\"\ncacert = \"%s\"\n" "$T/admin.p12" "$(cat "$T/tls.pass")" "$T/ca.pem"; } |
 curl -s -K - -X PATCH https://localhost:9200/_plugins/_security/api/roles/fengarde_indexer \
   -H "Content-Type: application/json" \
-  -d "[{\"op\":\"replace\",\"path\":\"/index_permissions/0/index_patterns\",\"value\":[\"events*\",\"alerts*\",\"incidents*\",\"incident-graphs*\",\"reports*\",\"entities*\",\"assets*\"]}]"'
+  -d "[{\"op\":\"add\",\"path\":\"/index_permissions/0/index_patterns/-\",\"value\":\"incident-graphs*\"}]"'
 ```
 
+The `add` appends `incident-graphs*` to the first permission block and keeps every pattern already
+there, including any an operator added. Run it once: a second run appends a duplicate (harmless).
 The answer should say `"status":"OK"`. This step has not been rehearsed on a live cluster.
-`tools/test_ism_coverage.py` (in the gate) fails when an index WS-3 writes matches none of the
-role's patterns.
+`tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
+system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
 
 ## Known limits (the check prints them as LIMIT)
 

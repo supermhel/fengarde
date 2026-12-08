@@ -260,6 +260,14 @@ def _test_ism_record_buckets_attach(store: OpenSearchStore):
             check(attached == want, f"{idx} must auto-attach {want}, got {attached!r}")
         for idx in flat:
             check(_policy_of(store, idx) is None, f"flat index {idx} must stay unmanaged, got {_policy_of(store, idx)!r}")
+        # The index templates use the same two-dot patterns (review of #293, finding 4): a day bucket
+        # takes the template's dynamic:false mapping, a flat tenant index created later does not.
+        for idx in [*flat, *bucketed]:
+            dyn = store._request("GET", f"/{idx}/_mapping").get(idx, {}).get("mappings", {}).get("dynamic")
+            if idx in bucketed:
+                check(dyn == "false", f"day bucket {idx} must take its index template (dynamic false), got {dyn!r}")
+            else:
+                check(dyn != "false", f"flat index {idx} must not take the day-bucket template, got dynamic {dyn!r}")
     finally:
         for idx in made:
             try:

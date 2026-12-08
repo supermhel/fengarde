@@ -191,17 +191,62 @@ def test_opensearch_errors():
     def busy(_m, _p, _b):
         raise _http_error(503, b"busy")
 
+    store = _store(busy)
     try:
-        _store(busy).locate_canonical("entities", ["e1"])
+        store.locate_canonical("entities", ["e1"])
         check(False, "a failed search raises (the batch leaves those messages unacked)")
     except urllib.error.HTTPError:
         pass
+    check(len(store._request.calls) == 2, f"a 503 is tried twice before it fails: {len(store._request.calls)}")
+
+    def bad(_m, _p, _b):
+        raise _http_error(400, b"parse")
+
+    store = _store(bad)
+    try:
+        store.locate_canonical("entities", ["e1"])
+        check(False, "a 400 raises")
+    except urllib.error.HTTPError:
+        pass
+    check(len(store._request.calls) == 1, f"a 400 is not retried: {len(store._request.calls)}")
+
+
+def test_opensearch_transient_failure_retried_in_place():
+    """Review of #293, finding 2: one 503 (or 429) on a chunk is retried once in place, so a blip does not
+    fail every uncached message of the family, and earlier chunks' results are kept."""
+    ids = [f"e{n}" for n in range(1200)]
+    failed: list = []
+
+    def reply(_m, _p, body):
+        terms = body["query"]["terms"]["_id"]
+        if "e600" in terms and not failed:  # the second chunk fails once
+            failed.append(1)
+            raise _http_error(503, b"busy")
+        hits = [{"_id": d, "_index": "entities-2026.01.02"} for d in ("e3", "e600", "e1100") if d in terms]
+        return {"hits": {"total": {"value": len(hits), "relation": "eq"}, "hits": hits}}
+
+    store = _store(reply)
+    got = store.locate_canonical("entities", ids)
+    check(got == {d: "entities-2026.01.02" for d in ("e3", "e600", "e1100")}, f"every chunk located: {got}")
+    check(len(store._request.calls) == 4, f"3 chunks + 1 retry: {len(store._request.calls)}")
+
+    for code in (429, 502):
+        seen: list = []
+
+        def once(_m, _p, _b, code=code, seen=seen):
+            if not seen:
+                seen.append(1)
+                raise _http_error(code, b"x")
+            return {"hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}
+
+        check(_store(once).locate_canonical("entities", ["e1"]) == {}, f"HTTP {code} is retried once")
 
 
 def run() -> int:
     for t in (test_batch_makes_one_lookup_per_family, test_failed_lookup_fails_the_family_only,
               test_place_many_without_locate, test_opensearch_wire_format,
-              test_opensearch_truncated_page_falls_back, test_opensearch_errors):
+              test_opensearch_truncated_page_falls_back, test_opensearch_errors,
+              test_opensearch_transient_failure_retried_in_place):
         t()
     if FAILS:
         print(f"[FAIL] canonical locate: {len(FAILS)} problem(s)")
@@ -210,7 +255,7 @@ def run() -> int:
         return 1
     print("[OK] canonical locate (S7b F2): one placement lookup per family per batch, cache hits skip it, a failed "
           "lookup fails its family only, OpenSearch: one terms search per 500 ids, no _source, truncated page falls "
-          "back per id, missing index is empty, other errors raise")
+          "back per id, missing index is empty, one transient 429/5xx is retried in place, other errors raise")
     return 0
 
 

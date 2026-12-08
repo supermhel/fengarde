@@ -5,4 +5,6 @@
   existing install has to add the pattern through the security REST API (`docs/hardened-profile.md`,
   "Upgrading the `fengarde_indexer` role"; that step has not been rehearsed live). `tools/test_ism_coverage.py`
   now fails when an index WS-3 writes, or a flat pre-S7b index it still reads, matches none of the role's
-  patterns. It was shown failing with the new pattern removed. Not checked against a live hardened stack.
+  patterns, and it pins the role's pattern list (no catch-all, no system index). It was shown failing with the
+  new pattern removed and with the patterns widened to `*`. The upgrade adds the pattern with a JSON-patch `add`,
+  so patterns an operator added stay. Not checked against a live hardened stack.

@@ -43,6 +43,9 @@ EXEMPT: dict[str, str] = {}
 LEGACY_FLAT = ("incident-graphs", "incident-graphs-acme", "incident-graphs-acme-corp", "entities", "entities-acme",
                "entities-acme-corp")
 
+# The hardened fengarde_indexer role's index_patterns (infra/opensearch/hardened-entrypoint.sh), pinned.
+ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*"]
+
 FAILS: list[str] = []
 
 
@@ -144,9 +147,15 @@ def main() -> int:
                 check(hit[0] == template_for(n), f"{n}: template {hit[0]} but router.template_for says {template_for(n)}")
             settings = templates[hit[0]].get("template", {}).get("settings", {})
             check(settings.get("number_of_shards") == 1, f"{hit[0]}: number_of_shards must be 1, got {settings}")
-    for n in LEGACY_FLAT:  # a template only applies at creation, but no flat name should start a new family
-        hit = [t for t, tb in templates.items() if n in tb.get("index_patterns", [])]
-        check(not hit, f"{n}: a flat pre-S7b index named literally by template {hit}")
+    # A template applies only at creation, but a flat tenant index re-created later (rollback, restore) must
+    # not take a day-bucket template: the patterns are the ISM two-dot ones (review of #293, finding 4).
+    for n in LEGACY_FLAT:
+        hit = [t for t, tb in templates.items() if any(fnmatch.fnmatchcase(n, g) for g in tb.get("index_patterns", []))]
+        check(not hit, f"{n}: a flat pre-S7b index matched by index template {hit}")
+    for fam in ("entities", "incident-graphs"):
+        check(templates.get(fam, {}).get("index_patterns") == policies.get(f"{fam}-365d"),
+              f"{fam}: index template patterns {templates.get(fam, {}).get('index_patterns')} differ from the ISM "
+              f"patterns {policies.get(f'{fam}-365d')}")
     tm = re.search(r"for tmpl in ([^;]+?); do", (ROOT / "infra" / "provision.sh").read_text(encoding="utf-8"))
     tmpl_inst = set(tm.group(1).split()) if tm else set()
     check(tmpl_inst == set(templates),
@@ -159,6 +168,18 @@ def main() -> int:
     for n in sorted(names) + list(LEGACY_FLAT):
         check(any(fnmatch.fnmatchcase(n, g) for g in role_patterns),
               f"{n}: WS-3 writes this index but the hardened fengarde_indexer role patterns {role_patterns} miss it")
+    # ...and the role is pinned, so it cannot be widened silently (review of #293, finding 1): the exact list,
+    # no catch-all, no system index (.opendistro_security, .plugins-*), and every pattern names something WS-3
+    # writes or reads, or an index a contract template creates (`assets`, provisioned from assets.json).
+    check(role_patterns == ROLE_PATTERNS,
+          f"fengarde_indexer index_patterns changed: {role_patterns}, pinned {ROLE_PATTERNS}; "
+          f"update ROLE_PATTERNS only with a reason")
+    template_names = {g for tb in templates.values() for g in tb.get("index_patterns", []) if "*" not in g}
+    for g in role_patterns:
+        check(g.strip("*") != "" and not g.startswith("."),
+              f"fengarde_indexer pattern {g!r} is a catch-all or a system index")
+        check(any(fnmatch.fnmatchcase(n, g) for n in sorted(names) + list(LEGACY_FLAT) + sorted(template_names)),
+              f"fengarde_indexer pattern {g!r} matches no index WS-3 writes or reads, nor a template's index")
 
     # the policies keep their documented lifetimes (a typo here silently changes retention)
     expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
@@ -187,7 +208,8 @@ def main() -> int:
           f"{sum(1 for v in covered_by.values() if v != 'EXEMPT')} covered by policy, "
           f"{sum(1 for v in covered_by.values() if v == 'EXEMPT')} exempt with reason; "
           f"{len(inst)} policies and {len(tmpl_inst)} index templates installed by provision.sh; "
-          f"hardened fengarde_indexer role covers every written and flat index")
+          f"hardened fengarde_indexer role pinned and covers every written and flat index; "
+          f"record-family templates use the ISM two-dot patterns")
     return 0
 
 
