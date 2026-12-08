@@ -981,7 +981,7 @@ claims:
 
 - id: release-verify
   area: supply-chain
-  claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.12.0."
+  claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.13.0 (a manual run; the automatic run after a tag push is not yet proven)."
   source: README.md
   readme: "Release signature and provenance check"
   quote: "verifies a published release as a consumer would"
@@ -995,13 +995,17 @@ claims:
   note: >-
     PR #247. Runs SECURITY.md's verification steps against what the release published
     (source tarball and bundle, SLSA provenance, every image on GHCR; the image list is
-    every services/*/Dockerfile in the verified tarball). Runs on PRs that edit the
-    workflow, against the latest release: green against v0.12.0 (latest runs read
-    2026-12-04). The trigger after a tagged release is configured but has not fired
-    yet, because no tag has been cut since the workflow merged; the next release (v0.13.0)
-    is its first post-release run. The offline evidence-package verifier is a separate
-    row (try-verify-evidence).
-  exit: "The workflow fails against the latest release, or the first post-release run after the next tag fails."
+    every services/*/Dockerfile in the verified tarball). v0.13.0: green in run
+    48035839289 (workflow_dispatch, started by hand on 2026-12-08, with tarball and
+    provenance Verified OK, configSource at refs/tags/v0.13.0, 10 images matched to the
+    provenance, and 4 negative controls rejected). It was started by hand because the
+    workflow_run trigger meant to start it after the Release run never fired for the v0.13.0
+    tag push (no run at all). release.yml now calls the workflow directly as its last job
+    on a tag push; that path is ASSUMED until the next tag. Also runs on PRs that edit the
+    workflow, against the latest release (green against v0.12.0 on 2026-12-02, run
+    46941517887). The offline evidence-package verifier is a separate row
+    (try-verify-evidence).
+  exit: "The workflow fails against the latest release, or the release.yml `verify` job fails or does not run after the next tag push."
 
 - id: perf-ci-envelope
   area: performance

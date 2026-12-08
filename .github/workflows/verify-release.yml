@@ -4,11 +4,17 @@
 # actually published: the source tarball and its bundle, the SLSA provenance file, and every service image on
 # GHCR. It fails on any mismatch. REPRODUCE.md cites this workflow's runs as the record of who checked a release.
 #
-# When: after every Release run that a tag push started (workflow_run, so the assets and the provenance are
-# already uploaded), by hand for any tag (workflow_dispatch; empty input = the latest release), and on a PR that
-# edits this file (against the latest release). A Release
-# re-run by workflow_dispatch is skipped on purpose: it signs as refs/heads/main, which SECURITY.md says does not
-# verify as written, and that is exactly what a manual run of this workflow would then report.
+# When: as the last job of every Release run that a tag push started (release.yml job `verify` calls this file
+# through workflow_call, after the provenance is attached), by hand for any tag (workflow_dispatch; empty input =
+# the latest release), and on a PR that edits this file (against the latest release). A Release re-run by
+# workflow_dispatch does not call it: it signs as refs/heads/main, which SECURITY.md says does not verify as
+# written, and that is exactly what a manual run of this workflow would then report.
+#
+# Until v0.13.0 this file had a workflow_run trigger on the Release workflow instead. For the v0.13.0 tag push it
+# never fired (no run, not even a skipped one), although the file was on the default branch, the chain was one level
+# deep and there was no branch filter; GitHub's documentation names no rule that explains it. v0.13.0 was verified by
+# hand (run 48035839289, workflow_dispatch). The direct call replaces that trigger, and the first tag push after
+# this change is its first real test.
 #
 # Every signature is pinned to this repository AND to the exact tag being verified: the tarball and image
 # certificates must name release.yml at refs/tags/<that tag>, and the SLSA provenance, whose certificate names the
@@ -26,9 +32,13 @@
 name: Verify release (cosign + SLSA)
 
 on:
-  workflow_run:
-    workflows: ["Release (cosign signing + SLSA provenance)"]
-    types: [completed]
+  # Called by release.yml (job `verify`) on a tag push, with that tag.
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to verify (release.yml passes github.ref_name)"
+        required: true
+        type: string
   # A PR that edits this file runs it against the latest release, so a broken edit shows up before it merges
   # (the gap tools/verify_action_pins.py describes for workflows that never run on pull requests).
   pull_request:
@@ -36,7 +46,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to verify, e.g. v0.12.0 (empty = latest release; v0.11.2 and older do not verify as written)"
+        description: "Release tag to verify, e.g. v0.13.0 (empty = latest release; v0.11.2 and older do not verify as written)"
         required: false
         type: string
 
@@ -45,10 +55,6 @@ permissions:
 
 jobs:
   verify:
-    # workflow_run: only a successful Release started by a tag push (see the header).
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
       contents: read    # download the release assets
@@ -62,14 +68,12 @@ jobs:
         id: tag
         env:
           # Passed via env, never interpolated into the script: a tag name is untrusted text.
+          # workflow_call (release.yml) and workflow_dispatch both set inputs.tag; a pull_request run leaves it empty.
           INPUT_TAG: ${{ inputs.tag }}
-          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
-            TAG="$RUN_TAG"
-          elif [ -n "$INPUT_TAG" ]; then
+          if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           else
             TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
