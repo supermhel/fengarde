@@ -555,8 +555,8 @@ class HttpJsonCollector:
         # Review L4: under a per-sender token the per-source bucket is keyed by (sender, label). The label is
         # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
         # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
-        rate_key = self._sender_rate_key(sender_id, source_id or "") if sender_id else key
-        accepted = skipped = dropped = spooled = rate_limited = 0
+        rate_key, overflow = self._sender_rate_key(sender_id, source_id or "") if sender_id else (key, False)
+        accepted = skipped = dropped = spooled = rate_limited = overflowed = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
         for ordinal, record in enumerate(records):
@@ -583,6 +583,10 @@ class HttpJsonCollector:
                 skipped += 1
                 all_errors.append(f"record {ordinal} cannot be digested: {type(exc).__name__}")
                 continue
+            if overflow:
+                # every record routed to the sender's overflow bucket, accepted or rate-limited (also by the tenant
+                # ceiling): it measures label-cap pressure
+                overflowed += 1
             if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
@@ -646,6 +650,7 @@ class HttpJsonCollector:
             self.events_rate_limited += rate_limited
             self.events_spooled += spooled
             self.events_dropped += dropped
+            self.sender_label_overflow += overflowed
         return {
             "accepted": accepted,
             "skipped": skipped,
@@ -655,24 +660,23 @@ class HttpJsonCollector:
             "errors": all_errors,
         }
 
-    def _sender_rate_key(self, sender_id: str, label: str) -> str:
-        """Per-source bucket key under a per-sender token: (sender, label) for the sender's first
-        MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical JSON arrays: the
-        overflow key has one more element, so it never equals a (sender, label) key."""
+    def _sender_rate_key(self, sender_id: str, label: str) -> "tuple[str, bool]":
+        """Per-source bucket key under a per-sender token, and whether it is the overflow key: (sender, label) for the
+        sender's first MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical
+        JSON arrays: the overflow key has one more element, so it never equals a (sender, label) key."""
         if self._source_rate > 0:
             with self._source_lock:
                 labels = self._sender_labels.setdefault(sender_id, set())
                 if label not in labels:
                     if len(labels) >= MAX_LABELS_PER_SENDER:
-                        self.sender_label_overflow += 1
                         if sender_id not in self._label_cap_logged:
                             self._label_cap_logged.add(sender_id)
                             if self.log is not None:
                                 self.log.warn("http ingest: sender reached the per-sender label cap; further labels "
                                               "share one rate bucket", sender=sender_id, cap=MAX_LABELS_PER_SENDER)
-                        return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":"))
+                        return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":")), True
                     labels.add(label)
-        return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":"))
+        return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":")), False
 
     def _take_source(self, key: str) -> bool:
         """Per-source token bucket (LRU-bounded map); always True when no per-source rate is configured."""
