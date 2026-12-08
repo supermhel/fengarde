@@ -150,17 +150,23 @@ section 2c; take a snapshot first):
 
 1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,
    not with updates.
-2. **Move them under retention:** stop `ws3-indexer`, then
-   `POST _reindex` with `{"conflicts": "proceed", "source": {"index": "entities"},
-   "dest": {"index": "entities-<today as YYYY.MM.DD>", "op_type": "create"}}`
-   (same for the other three names, keeping the tenant part). `op_type: create`
-   matters when today's bucket already exists: a plain `_reindex` overwrote a
-   newer record WS-3 had written there with the older flat copy in the
-   rehearsal; with `create` the bucket's record is kept and counted as a
-   version conflict. Check that `created` plus `version_conflicts` equals the
-   flat index's document count and `failures` is empty, delete the flat index,
-   start `ws3-indexer`. The policy counts from the bucket's creation, so the
-   copied records get a full year from then.
+2. **Move them under retention:** stop `ws3-indexer`. First look the flat
+   index's ids up in every day bucket (`POST entities-*.*.*/_search` with a
+   `terms` query on `_id`, in batches): WS-3 keeps updating a flat record where
+   it is, so normally there is no hit, but an id written into a bucket by hand
+   (or by an earlier, partial migration) would otherwise end up in two places.
+   For each hit the bucket copy is the live one: delete that id from the flat
+   index. Then `POST _reindex` with `{"conflicts": "proceed", "source": {"index":
+   "entities"}, "dest": {"index": "entities-<today as YYYY.MM.DD>", "op_type":
+   "create"}}` (same for the other three names, keeping the tenant part), and
+   check that `created` equals the flat index's document count, with
+   `version_conflicts` 0 and `failures` empty. `op_type: create` is the safe
+   default either way: in the rehearsal a plain `_reindex` overwrote a record
+   already in today's bucket (seeded by hand there) with the older flat copy;
+   with `create` the bucket's record was kept and counted as a version conflict.
+   Delete the flat index, start `ws3-indexer`. The policy counts from the
+   bucket's creation, so the copied records get a full year from then. The
+   bucket lookup step was not part of the rehearsal.
 3. **Delete them.** An entity is stored again at its next update, with only the
    history WS-9 still holds. A graph of an incident that gets no further update
    is gone for good.

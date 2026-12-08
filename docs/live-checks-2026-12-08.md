@@ -21,7 +21,7 @@ project's volumes were mounted. Every stack was stopped with `docker compose ...
 | 2a `make rotate-hardened` on a running hardened stack | **PASS**: 3 OpenSearch users and Redis new 200 / old refused | hardened-profile-live (note) |
 | 2b sender tokens on a running stack | **PASS** for revoke, and for rotation by revoke + add + restart; `make rotate-hardened` does not touch them | hardened-sender-tokens (note) |
 | 2c ISM delete by age, test policy | **PASS**: index deleted about 5 min after creation (3 min policy, 1 min job interval) | ops-ism-retention, ops-s7b-buckets (notes) |
-| 2c flat-to-bucketed migration rehearsal | **PASS with `op_type: create`**; the documented plain `_reindex` overwrote a newer record | ops-s7b-buckets (note); `docs/sizing.md` corrected |
+| 2c flat-to-bucketed migration rehearsal | **PASS with `op_type: create`**; the documented plain `_reindex` overwrote a record already in today's bucket (seeded by hand) | ops-s7b-buckets (note); `docs/sizing.md` corrected |
 
 ## 1. `make demo`: time to first alert
 
@@ -164,16 +164,19 @@ that today's bucket `entities-2026.12.08` already held. No entity existed on thi
 into the bucket directly; it and the synthetic records were removed afterwards.
 
 - **The documented plain `_reindex`**, run into a scratch copy of the bucket: created 5, **updated 1**: the older
-  flat copy overwrote the bucket's newer record. An id can be in both places when WS-3 wrote it into today's bucket
-  (a new id or a moved record) while an old copy remained in the flat index.
+  flat copy overwrote the record already in today's bucket (seeded by hand in the rehearsal). WS-3 itself keeps
+  updating a flat record in the flat index, so an id in both places comes from writes outside WS-3 (as here) or an
+  earlier, partial migration; `op_type: create` is the safe default either way.
 - **With `"op_type": "create"` and `"conflicts": "proceed"`**, on the real bucket after `docker compose stop
   ws3-indexer`: total 6, created 5, version conflicts 1, failures 0; the bucket went from 1 to 6 documents;
   created + conflicts = 6 = the flat index's count; every synthetic id present; the bucket's own record kept.
 - Flat index deleted; `docker compose start ws3-indexer`: healthy after 7 s; `entities-2026.12.08` carries ISM
   policy `entities-365d`.
 
-`docs/sizing.md` now gives the `op_type: create` form and the count check (created + conflicts = source) and
-points here. Rehearsed for `entities` only; `incident-graphs` and the tenant variants use the same steps and were
+`docs/sizing.md` now gives the `op_type: create` form, a lookup of the flat ids across every day bucket
+(`entities-*.*.*`) before the reindex, deleting hits from the flat index since the bucket copy is the live one
+(that lookup was added after review and was not part of this run), and then the count check (created = source,
+no version conflict), and points here. Rehearsed for `entities` only; `incident-graphs` and the tenant variants use the same steps and were
 not run. No snapshot was taken (fresh test volumes).
 
 ## Leftover volumes

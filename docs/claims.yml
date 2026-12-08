@@ -1136,7 +1136,7 @@ claims:
     and migrating pre-S7b flat indices, which keep no policy (migration note in
     docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
-    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that newer record with the older flat copy, so docs/sizing.md now gives the op_type create form. Not run: incident-graphs and tenant flat indices, the 365-day age itself.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run). Not run: incident-graphs and tenant flat indices, the 365-day age itself.
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core

@@ -3,13 +3,12 @@ date: 2026-12-08
 area: [demo]
 prs: []
 claims: [try-make-demo]
-supersedes: 2026-12-04-truth-pass-demo
 ---
 # Live checks 2026-12-08: `make demo` on a busy host, and the OpenSearch start period
 
 Recorded run: `docs/live-checks-2026-12-08.md` section 1, main `e2f87ad3`, three compose projects on fresh
 volumes, images built, host busy (about 1.1 GB of 15.3 GB RAM free). It adds to the #250 row of
-`2026-12-04-truth-pass-demo`; every row of that entry stands as written there.
+`2026-12-04-truth-pass-demo` and corrects none of that entry's rows.
 
 | PR | On main now | Evidence | Level |
 |---|---|---|---|

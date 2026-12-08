@@ -22,3 +22,18 @@ A post-rotation `hardened_live_check.py` reported one FAIL ("shared-token events
 run's comparison helper had sent sender-token events with the hostname the check uses for shared-token events.
 That is a test-harness artifact, not a product defect (section 2a). Not covered: Grafana rotation, the rollback
 paths on a live stack (fake stack only).
+
+Rows of `2026-12-04-truth-pass-hardened-access` that this entry does not correct stand as recorded there:
+
+| PR | On main now | Evidence | Level |
+|---|---|---|---|
+| #238 (S3) | `make up-hardened`: OpenSearch security plugin on with FENGARDE's own users, console and Dashboards login on, `FENGARDE_PROFILE=prod`, Caddy TLS, Redis unpublished, every core secret `${VAR:?}`; `tools/check_open_surfaces.py --strict` gates the start | as in the superseded entry | PROVEN |
+| #256 (S3b a+b) | Dashboards signs cookies with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD`; `hardened-volume-guard` refuses data volumes it did not create (hardened -> demo -> hardened is refused) | as in the superseded entry | PROVEN |
+| #258 (S3b c) | `FENGARDE_REQUIRE_ADMIN_MFA` (set by the hardened override): an admin without active TOTP gets an enrolment-only session until TOTP is verified | as in the superseded entry | PROVEN |
+| #261 | Wrong TOTP codes count toward the 5-failure login lockout; `/auth/mfa/verify` clears its bucket only after a valid code | as in the superseded entry | PROVEN |
+| #262 (S3b d+e) | OpenSearch TLS on certificates the one-shot `opensearch-certs` job creates (FENGARDE CA, node and admin certificates); `make rotate-hardened` rotates the OpenSearch, Grafana, Redis and Dashboards secrets and undoes a failed step | as in the superseded entry | PROVEN (TLS, rotation logic) |
+| #265 (S3b f) | `infra/hardened.env` is owner-only from creation: POSIX mode 600 checked on the descriptor, the Windows access list set when the file is created | as in the superseded entry | PROVEN |
+| #269 (S3b g) | CI job `hardened-boot` boots the profile on fresh volumes with generated secrets and runs `tools/hardened_live_check.py` (auth, closed ports, TLS console, ingest 401/401/200) | as in the superseded entry | PROVEN |
+| #281 | No generated secret starts with `-` (Dashboards refused such a password, which failed `hardened-boot`); `check_open_surfaces --strict` reports an old env file with one as OPEN `dashboards-password-option` | as in the superseded entry | PROVEN |
+| #279 (S3b h) | Per-sender HTTP ingest tokens in the hardened profile: `tools/hardened_env.py --add-sender` / `--revoke-sender`; only the networkless one-shot `ingest-sender-tokens` service receives the tokens and writes ws1's tokens file (`10001`, mode `0400`) into a volume ws1 mounts read-only; `check_open_surfaces --strict` reports a bad list as OPEN `sender-tokens` | as in the superseded entry | PROVEN |
+| #283 (hardened part) | The hardened profile requires `FENGARDE_SENDER_AUTH_KEY` (`:?`) for ws1 and ws2-normalization only; `tools/hardened_env.py` generates it; `make rotate-hardened` rotates it only with `--only`; `check_open_surfaces` row `sender-auth-integrity` is OPEN for tokens without the same key in both | as in the superseded entry | PROVEN |
