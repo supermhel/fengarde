@@ -474,6 +474,7 @@ claims:
     - path: docs/fresh-clone-2026-12-02.md
     - path: docs/live-verification-2026-12-02.md
     - path: Makefile
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -490,6 +491,7 @@ claims:
     534 s from `git clone` to the first alert, counting both preflights that the
     page's `make preflight` + `make demo` run (129 s and 8 s; the repeat measured
     separately). On Windows `make` does not exist, so both commands fail as typed.
+    Re-measured 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
   exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -969,6 +971,7 @@ claims:
       cmd: python tools/test_ism_coverage.py
     - path: infra/provision.sh
     - path: docs/sizing.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     Roadmap S7, ISM retention (PR #236); not the S7/PROFINET parser (row notdone-s7).
     Zero-infra: derives the index names WS-3 can write from router.route() for every
@@ -977,6 +980,7 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
@@ -1089,6 +1093,7 @@ claims:
       cmd: python tools/test_hardened_live_check.py
     - path: infra/hardened-sender-tokens.sh
     - path: docs/hardened-profile.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     PR #279 (roadmap S3b item h). Gate: test_sender_tokens_hardened.py checks that no
     other container gets a token (also through docker compose config), the add and
@@ -1100,6 +1105,7 @@ claims:
     test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
     showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
     rotate-hardened; those two are the path to covering the whole lifecycle in CI.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI.
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
@@ -1120,6 +1126,7 @@ claims:
     - path: contracts/opensearch-mappings/ism-entities-365d.json
     - path: contracts/opensearch-mappings/ism-incident-graphs-365d.json
     - path: docs/sizing.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     PR #260 (roadmap S7b). Zero-infra: placement, the move near retention, a backfill
     starting in today's bucket, and a failed placement lookup leaving later messages for
@@ -1129,6 +1136,7 @@ claims:
     and migrating pre-S7b flat indices, which keep no policy (migration note in
     docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run). Not run: incident-graphs and tenant flat indices, the 365-day age itself.
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core
@@ -1649,6 +1657,7 @@ claims:
     - path: tools/test_hardened_live_check.py
       cmd: python tools/test_hardened_live_check.py
     - path: docs/hardened-profile.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
     tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
@@ -1687,4 +1696,5 @@ claims:
     failed on a name clash with another project's container, the tool exited 1, and the message was improved. Review-fix
     run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
     password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2, fresh volumes): the merged profile (volume guard, own OpenSearch TLS, sender tokens) booted in 284 s and passed tools/hardened_live_check.py; `make rotate-hardened` (default set, Grafana not running) exit 0 after 146 s, each OpenSearch user new 200 / old 401, Redis old refused.
   exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."
