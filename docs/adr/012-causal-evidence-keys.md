@@ -640,7 +640,8 @@ name any sender and get `observed` keys. Decision: ws1 signs, WS-2 verifies (opt
   when the signature is 64 lowercase hex characters and matches in constant time; a missing, malformed, wrong,
   truncated or moved signature drops it and counts it (`sender_auth_rejected` on WS-2's `/metrics`). A WS-2 without a
   usable key copies nothing and counts the drop apart (`sender_auth_unkeyed`), so a misconfiguration does not look
-  like forgery attempts. A record ws1 cannot sign, or cannot digest for an idempotency key (for example one nested
+  like forgery attempts. A ws1/WS-2 key mismatch still counts as `sender_auth_rejected`: if every per-sender event is
+  rejected, compare the two keys first. A record ws1 cannot sign, or cannot digest for an idempotency key (for example one nested
   too deep), is skipped like a malformed one; the rest of the batch is accepted. Code:
   `services/shared/sender_auth.py`.
 - *Key.* At least 32 characters with at least 8 distinct ones, the same value in ws1 and WS-2, nowhere else (the base compose file passes it to

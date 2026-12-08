@@ -57,9 +57,9 @@
     never set it. Body cap → 413,
     per-source rate limit (reuses the syslog tenant/source token buckets; keyed by
     (sender, label) under a per-sender token, at most 64 labels per sender, the
-    rest share one overflow bucket) → 429,
+    rest share one overflow bucket, counted in `http_sender_label_overflow`) → 429,
     malformed records counted in `skipped` (never abort the batch; also a record
-    the idempotency digest cannot encode), bus down →
+    that cannot be serialised for the digest or the bus), bus down →
     spool (202) or 503 without a spool. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full

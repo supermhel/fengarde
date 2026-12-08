@@ -63,8 +63,9 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   the same value as ws1's (`shared/sender_auth.py`; checked on the payload as
   received, before a shipper adapter rewrites it; drops are counted on `/metrics`:
   `sender_auth_rejected` when WS-2 has a usable key and the signature is missing,
-  malformed or wrong, `sender_auth_unkeyed` when WS-2 has no usable key, so
-  nothing is copied), and only when both
+  malformed or wrong (also when ws1 signs with a different key: if every
+  per-sender event is rejected, compare the two keys first), `sender_auth_unkeyed`
+  when WS-2 has no usable key, so nothing is copied), and only when both
   parts are strings of at most 128 characters, never truncated). Any `siem.sender` a parser
   put on the event is DROPPED first, so meta is the only source. Sender fields in
   the record body are ignored; `source` is a self-label for display, never an

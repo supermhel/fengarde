@@ -355,6 +355,7 @@ class HttpJsonCollector:
         # S2-N1: the labels each per-sender token has used, first come first kept (never evicted, so rotating labels
         # cannot recycle slots); bounded by the senders in the tokens file x MAX_LABELS_PER_SENDER.
         self._sender_labels: dict[str, set[str]] = {}
+        self._label_cap_logged: set[str] = set()
         self._spool = spool
         self._spool_drain_interval_s = float(spool_drain_interval_s)
         # Own stop event for the drain loop: it is the loop's sleep primitive.
@@ -381,6 +382,7 @@ class HttpJsonCollector:
         self.events_rate_limited = 0
         self.events_spooled = 0
         self.events_dropped = 0
+        self.sender_label_overflow = 0   # records routed to a sender's overflow rate bucket (S2-N1)
         self.body_over_cap = 0
         self.requests_ok = 0
         self.requests_accepted = 0     # 202
@@ -621,9 +623,16 @@ class HttpJsonCollector:
             try:
                 self.bus.produce(self.topic, key=key, payload=event)
                 accepted += 1
+            except RecursionError as exc:
+                # The payload cannot be serialised at all (a record nested close to the parse limit: the event wraps
+                # it one level deeper). That says nothing about availability: treat it as a bad record, skip and count
+                # it as malformed, no bus-down hold and no spool (the spool writes the same JSON and would fail too).
+                skipped += 1
+                all_errors.append(f"record {ordinal} cannot be serialised: {type(exc).__name__}")
             except Exception as exc:
-                # A payload the bus refuses (TypeError/ValueError) says nothing about
-                # availability; anything else (connection refused, timeout) does.
+                # A payload the bus refuses (TypeError/ValueError) says nothing about availability and is spooled
+                # (the drain dead-letters it if the bus keeps refusing); anything else (connection refused,
+                # timeout) means the bus is unavailable.
                 if (self._spool is not None
                         and not isinstance(exc, (TypeError, ValueError))):
                     self._bus_down_until = time.monotonic() + self._bus_down_hold_s
@@ -655,6 +664,12 @@ class HttpJsonCollector:
                 labels = self._sender_labels.setdefault(sender_id, set())
                 if label not in labels:
                     if len(labels) >= MAX_LABELS_PER_SENDER:
+                        self.sender_label_overflow += 1
+                        if sender_id not in self._label_cap_logged:
+                            self._label_cap_logged.add(sender_id)
+                            if self.log is not None:
+                                self.log.warn("http ingest: sender reached the per-sender label cap; further labels "
+                                              "share one rate bucket", sender=sender_id, cap=MAX_LABELS_PER_SENDER)
                         return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":"))
                     labels.add(label)
         return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":"))
@@ -701,6 +716,7 @@ class HttpJsonCollector:
             "http_events_rate_limited": self.events_rate_limited,
             "http_events_spooled": self.events_spooled,
             "http_events_dropped": self.events_dropped,
+            "http_sender_label_overflow": self.sender_label_overflow,
             "http_body_over_cap": self.body_over_cap,
             "http_requests_ok": self.requests_ok,
             "http_requests_202": self.requests_accepted,

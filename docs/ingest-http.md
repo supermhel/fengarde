@@ -152,7 +152,9 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   that claims another sender's label drains only its own bucket; with the shared token the label alone is the key.
   One per-sender token gets its own bucket for at most 64 labels; further labels from that sender share one overflow
   bucket, so rotating labels cannot multiply the sender's rate (at most 65 times the per-source cap). Labels are kept
-  until ws1 restarts: a sender with more than 64 devices behind one token shares the overflow bucket for the rest. The older nested per-IP bucket ran at the same rate as the tenant bucket and
+  until ws1 restarts: a sender with more than 64 devices behind one token shares the overflow bucket for the rest.
+  Records routed to an overflow bucket are counted in `http_sender_label_overflow` on `/metrics`, and ws1 logs one
+  line per sender when it first reaches the cap. The older nested per-IP bucket ran at the same rate as the tenant bucket and
   could never bind first, which is why a separate lower cap exists.
 
 ## Response codes (precedence)
