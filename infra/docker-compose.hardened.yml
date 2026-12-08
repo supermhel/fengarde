@@ -42,6 +42,8 @@ services:
       - ws3-indexer-data:/check/ws3-indexer-data:ro
       - inventory-data:/check/inventory-data:ro
       - grafana-data:/check/grafana-data:ro
+      - seal-log:/check/seal-log:ro
+      - seal-key:/check/seal-key:ro
     restart: "no"
 
   # S3b (h): per-sender HTTP ingest tokens (docs/ingest-http.md, "Per-sender tokens"). The tokens
@@ -244,6 +246,19 @@ services:
     environment: *prod-env
 
   ws9-resolver:
+    environment: *prod-env
+
+  # WS-10 (ADR-013 WP-2b). The keygen one-shot writes the signing key (mode 0400, uid 10001) into
+  # seal-key; the sealer mounts it read-only. The prod gate in ws10 refuses OpenSearch settings in
+  # its environment (it has no OpenSearch access) and a key file readable by group or others.
+  ws10-seal-init:
+    depends_on: *after-volume-guard
+
+  ws10-seal-keygen:
+    depends_on: *after-volume-guard
+
+  ws10-sealer:
+    depends_on: *after-volume-guard
     environment: *prod-env
 
   # Opt-in observability profile. Grafana keeps its admin password in its own database after the

@@ -1125,10 +1125,10 @@ claims:
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer core (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested; nothing in the pipeline calls them yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested: on the memory bus a seal.leaves message goes in and a signed seal.checkpoints message comes out; in the stack it runs idle because nothing publishes seal.leaves yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
-  quote: "Nothing in the pipeline calls them yet: no running service and no bus topic"
+  quote: "nothing publishes `seal.leaves` until ws3 does, so it runs idle there, and evidence packages do not cite checkpoints yet"
   status: PASS
   runs_in: gate
   evidence:
@@ -1138,19 +1138,30 @@ claims:
       cmd: python services/ws10-sealer/test_sealer_core.py
     - path: services/ws10-sealer/test_ed25519_signer.py
       cmd: python services/ws10-sealer/test_ed25519_signer.py
+    - path: services/ws10-sealer/test_service_e2e.py
+      cmd: python services/ws10-sealer/test_service_e2e.py
+    - path: services/ws10-sealer/test_poison_restart.py
+      cmd: python services/ws10-sealer/test_poison_restart.py
     - path: services/ws10-sealer/INTERFACE.md
     - path: docs/adr/013-evidence-sealing.md
   note: >-
-    PRs #259 (WP-1, library) and #264 (WP-2a, sealer core). The library matches the
-    Certificate Transparency reference roots, a naive RFC implementation up to 70 leaves,
-    and verifies all inclusion and consistency proofs up to 40 leaves while rejecting
-    20,566 tampered variants. The core refuses to start on a tampered log, undoes or
-    poisons a failed write, quarantines torn tails, and passes RFC 8032 test vector 1.
-    Claimed at its real level: a library and a core, not a running service. The store is
-    local, not write-once. The evidence package is unchanged, so row
-    evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-2b (the sealer as a
-    service on the bus), WP-3 (ws3 publishes leaves), WP-4 (sealed package and
-    fengarde-verify v2), which moves evidence-tamper-evident for sealed blocks.
+    PRs #259 (WP-1, library), #264 (WP-2a, sealer core) and WP-2b (the service). The
+    library matches the Certificate Transparency reference roots, a naive RFC
+    implementation up to 70 leaves, and verifies all inclusion and consistency proofs up to
+    40 leaves while rejecting 20,566 tampered variants. The core refuses to start on a
+    tampered log, undoes or poisons a failed write, quarantines torn tails, and passes RFC
+    8032 test vector 1. The service test checks a checkpoint the way a verifier would: the
+    signature from the message fields and the public key, an inclusion proof built from
+    leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
+    restart test covers a failed fsync (not acked, reopened), a changed log (fatal), one
+    writer per store and the production signer allow-list. The compose wiring (demo and
+    hardened profile) is checked by the hardened-boot CI job: the sealer must come up
+    healthy, its key file 0400 and owned by its user, with no OpenSearch setting and no key
+    material in any container's configuration. Not proven: sealing of pipeline data, since
+    nothing publishes seal.leaves before WP-3. The store is local, not write-once.
+    Evidence packages are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path
+    to that claim: WP-3 (ws3 publishes leaves), WP-4 (sealed package and fengarde-verify
+    v2), which moves evidence-tamper-evident for sealed blocks.
   exit: "Any cited test fails, or a README row claims sealing of the pipeline before WP-4 lands."
 
 # ------------------------------------------------------------ What is real: not done

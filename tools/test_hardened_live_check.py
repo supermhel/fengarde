@@ -77,6 +77,10 @@ class FakeStack:
         self.sender_stamped = True
         self.shared_stamped = False
         self.docs: list[tuple[str, dict]] = []     # (dst_endpoint.hostname, _source)
+        # ADR-013 WP-2b: the sealer
+        self.seal_key = hlc.SEAL_KEY_OWNER
+        self.seal_os_env = False
+        self.key_in_config: str | None = None     # a service whose configuration holds a PEM
 
     def senders(self) -> dict[str, str]:
         value = self.env.get(hardened_env.SENDERS_VAR, "")
@@ -98,15 +102,22 @@ class FakeStack:
 
         if args[:2] == ["docker", "inspect"]:
             inspected: list[dict] = []
-            for svc in ("opensearch", "ws1-collectors", hlc.RENDERER, "caddy"):
+            for svc in ("opensearch", "ws1-collectors", hlc.RENDERER, "caddy", hlc.SEALER):
                 env = [f"{hardened_env.SENDERS_VAR}={self.env.get(hardened_env.SENDERS_VAR, '')}"] \
                     if svc in self.token_holders else ["PATH=/usr/bin"]
+                if svc == self.key_in_config:
+                    env.append("SEAL_KEY=-----BEGIN PRIVATE KEY-----MC4CAQ-----END PRIVATE KEY-----")
                 inspected.append({"Name": f"/siem-{svc}", "Config": {"Env": env,
                                                                "Labels": {"com.docker.compose.service": svc}}})
             return done(json.dumps(inspected))
         if args[:2] == ["docker", "compose"]:
             if "ps" in args and "-q" in args:
                 return done("c1\nc2\nc3\nc4\n")
+            if "exec" in args and hlc.SEALER in args:
+                if "stat" in args:
+                    return done(self.seal_key + "\n")
+                if "python" in args:
+                    return done(rc=1 if self.seal_os_env else 0)
             if "exec" in args and hlc.WS1 in args:
                 if "stat" in args:
                     return done(self.sender_file + "\n")
@@ -217,6 +228,7 @@ def run_case(label: str, arrange=None, edit_env=None, senders: tuple[str, ...] =
         c.console()
         c.ingest(scheme)
         c.senders(scheme)
+        c.sealer()
         rc = 1 if c.fails else 0
     flat = " ".join(" ".join(a) for a in stack.argv)
     leaked = [k for k, v in env.items() if v and v in flat]
@@ -261,6 +273,13 @@ REGRESSIONS = [
     ("the sender's token refused", "sender_ingest", "401", "token: 200"),
     ("the sender's event indexed without its id", "sender_stamped", False, "siem.sender.auth.id"),
     ("a shared-token event stamped with a sender", "shared_stamped", True, "shared-token events carry no sender id"),
+    # ADR-013 WP-2b: the sealer
+    ("the signing key readable by others", "seal_key", "10001 444", "owned by 10001, mode 0400"),
+    ("the signing key owned by root", "seal_key", "0 400", "owned by 10001, mode 0400"),
+    ("the signing key missing", "seal_key", "", "owned by 10001, mode 0400"),
+    ("OpenSearch settings in the sealer", "seal_os_env", True, "no OpenSearch setting"),
+    ("the key in the sealer's environment", "key_in_config", hlc.SEALER, "none holds key material"),
+    ("the key in another container", "key_in_config", "caddy", "none holds key material"),
 ]
 
 

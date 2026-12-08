@@ -122,6 +122,25 @@ prints the sender id only. Give the shipper that token as its `Authorization: Be
   good list (ws1's own loader reads the result) and on each bad class (skipped where no POSIX `sh`
   exists).
 
+### Evidence sealer (ADR-013 WP-2b)
+
+`ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. Nothing publishes `seal.leaves` until
+WS-3 does (ADR-013 WP-3), so it runs idle; see `services/ws10-sealer/INTERFACE.md`.
+
+- **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
+  network) writes `signing-key.pem` into the named volume `seal-key`, mode 0400, owned by uid 10001, and
+  never overwrites one that exists. The sealer mounts that volume read-only. The key is never in the env file
+  or any container's environment and is never logged; keygen prints only its key id and public key.
+  `ws10-seal-init` (busybox, no network) first gives both sealer volumes to uid 10001 with mode 0700.
+- **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
+  `OPENSEARCH*` variable in its environment, or with a key file that group or others can read.
+- **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes
+  made through OpenSearch, not by the host admin (ADR-013 decision 2, the owner's wording). Anyone with
+  Docker access on the host can change the volume, the same as every other volume here.
+- Both volumes are checked by the volume guard below (`seal-log/.lock`, `seal-key/signing-key.pem`).
+  `tools/hardened_live_check.py` checks the key file's owner and mode, that the sealer's environment has no
+  OpenSearch setting, and that no container's configuration holds key material.
+
 ### Volumes from another profile
 
 `make up` (demo) and `make up-hardened` use the same compose project, so they share the named
@@ -131,11 +150,12 @@ file afterwards), and the demo inventory and audit trail.
 
 A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
 first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
-OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter) or
-through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the whole dependency
-chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data` and `grafana-data`
-read-only and looks for the files each service writes on its first start (`nodes`, `dump.rdb` or
-`appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`). A shared volume,
+OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter, the sealer
+and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the
+whole dependency chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data`,
+`grafana-data`, `seal-log` and `seal-key` read-only and looks for the files each service writes on its first
+start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
+`.lock`, `signing-key.pem`; the last two from the code, not yet checked on a live volume). A shared volume,
 `hardened-profile-state`, holds one marker file:
 
 - marker `hardened`: the volumes were approved before, the stack starts;
@@ -339,7 +359,7 @@ name.
   volumes, so the next hardened start refuses them. Use a separate compose project for demos on a
   host with a hardened install.
 - **Without a marker, the volume guard checks for known data files only.** It recognises the
-  first-start files listed in "Volumes from another profile", in those five volumes. A volume
+  first-start files listed in "Volumes from another profile", in those seven volumes. A volume
   holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
   passes as fresh. Any demo start writes the `demo` marker, so this matters only when
   `hardened-profile-state` was deleted separately.

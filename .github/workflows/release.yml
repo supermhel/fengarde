@@ -126,7 +126,7 @@ jobs:
           # services in infra/docker-compose.yml).
           services="devkit-feeder ws1-collectors ws2-normalization ws3-indexer \
                     ws4-detection ws5-ai ws6-inventory ws7-dashboard ws8-correlation \
-                    ws9-resolver"
+                    ws9-resolver ws10-sealer"
           # Start the subject list with the source tarball.
           tarhex=$(sha256sum "dist/fengarde-${REF}.tar.gz"); tarhex=${tarhex%% *}
           subjects="${tarhex}  fengarde-${REF}.tar.gz"$'\n'
