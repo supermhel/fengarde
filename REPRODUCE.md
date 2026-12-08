@@ -6,7 +6,8 @@ an account, a key or the maintainer.
 
 > **Snapshot, 2026-12-02.** Written against `main` at `c73bc968`. Latest release then: **v0.12.0**
 > (2026-11-19), with release assets `fengarde-v0.12.0.tar.gz`, `.tar.gz.bundle` and `.tar.gz.intoto.jsonl`.
-> Numbers quoted below are from that snapshot; the commands give you today's.
+> Numbers quoted below are from that snapshot; the commands give you today's. Section 1 was updated on
+> 2026-12-08 for **v0.13.0** (2026-12-08), which has the same three asset names with `v0.13.0`.
 
 Before you start: Python 3.11 or newer and a clone.
 
@@ -27,7 +28,7 @@ authoritative commands, the identity they pin and the scope notes are in
 [release page](https://github.com/supermhel/fengarde/releases):
 
 ```sh
-V=v0.12.0
+V=v0.13.0
 # the source tarball and its signature bundle
 cosign verify-blob --bundle fengarde-$V.tar.gz.bundle \
   --certificate-identity "https://github.com/supermhel/fengarde/.github/workflows/release.yml@refs/tags/$V" \
@@ -52,16 +53,25 @@ and how to compare an image digest with the provenance subjects. With cosign 2.4
 - **A pass shows** the file you downloaded is byte for byte what this repository's release workflow built and
   signed for that tag.
 - **It does not show** that the code is correct or free of vulnerabilities.
-- **Who checked it:** CI. v0.12.0 was verified on 2026-12-02 by
-  [run 46941517887](https://github.com/supermhel/fengarde/actions/runs/46941517887), a pull-request run of the
+- **Who checked it:** CI, started by hand. v0.13.0 was verified on 2026-12-08 by
+  [run 48035839289](https://github.com/supermhel/fengarde/actions/runs/48035839289), a manual
+  (`workflow_dispatch`) run of the
   [Verify release workflow](https://github.com/supermhel/fengarde/actions/workflows/verify-release.yml)
-  (`.github/workflows/verify-release.yml`; cosign v3.1.4), with the commands above pinned to v0.12.0: tarball
-  bundle and SLSA provenance `Verified OK`; the provenance's `configSource` names this repository at
-  `refs/tags/v0.12.0` and `.github/workflows/release.yml`; all 10 service images verified, each digest found in the
-  provenance; and four negative controls (the provenance or the tarball checked against another repository or
-  another tag) rejected with cosign's identity-mismatch error. The workflow is set to run after every release pushed
-  as a tag, from the next tag on (the trigger is new), and on demand. GitHub keeps run logs for 90 days. v0.11.0 to
-  v0.11.2 do not verify as written (scope note in SECURITY.md).
+  (`.github/workflows/verify-release.yml`; cosign v3.1.5), with the commands above pinned to v0.13.0:
+  - tarball bundle and SLSA provenance `Verified OK`;
+  - the provenance's `configSource` names this repository at `refs/tags/v0.13.0` and
+    `.github/workflows/release.yml`;
+  - all 10 service images verified, each digest found in the provenance;
+  - four negative controls (the provenance or the tarball checked against another repository or another tag)
+    rejected with cosign's identity-mismatch error.
+
+  It was started by hand because the automatic trigger did not fire: the `workflow_run` trigger then in place
+  started no run for the v0.13.0 tag push. The release workflow now calls the check as its last job on a tag
+  push, and on pull requests that edit either workflow `.github/workflows/verify-release-selftest.yml` makes the
+  same call against the latest release; only the release job's own `needs:` and `if:` are untested until the next
+  tag. On #292 that self-test passed against v0.13.0 on 2026-12-08:
+  [run 48052586545](https://github.com/supermhel/fengarde/actions/runs/48052586545).
+  GitHub keeps run logs for 90 days. v0.11.0 to v0.11.2 do not verify as written (scope note in SECURITY.md).
 
 ## 2. Rerun the one-minute path
 
