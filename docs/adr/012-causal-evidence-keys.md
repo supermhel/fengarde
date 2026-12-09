@@ -689,6 +689,77 @@ the machine. Rotation limits the window. A producer that writes `raw.events` dir
 **Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
 address.
 
+## Amendment S13 (accepted 2026-12-02 in PR #243, implemented 2026-12-09): reconstructed process links
+
+Design: `docs/proposals/2026-12-reconstructed-process-links.md` (owner answers in its section 9). This section records
+what the amendment changes in this ADR and what the implementation does and does not do.
+
+**Vocabulary.** A fifth label, terminal and never upgradable: entity-linked < time-ordered < **reconstructed** <
+key-linked < causal (German "rekonstruiert"). A reconstructed process link is built by FENGARDE from host + PID +
+process start time when the source assigns no process id (Windows Security 4688 / 4689 without Sysmon). It is shown,
+graded and labelled, and it is **never causal**, at any scope trust.
+
+**Path rule (amends condition 3).** A path that contains a reconstructed hop is labelled `reconstructed`, whatever the
+other hops are; `ws8.causal_path_label` returns it after the entity-linked check. A producer-key link (`process_tree`)
+beats a reconstructed one on the same hop.
+
+**Implementation (branch `wp/s13-reconstructed-build`).**
+
+- ws2 (`windows_eventlog.py`): 4688 maps `ProcessId` / `ParentProcessName` to `actor.process.parent_process`; 4689 is
+  mapped (Process Activity, activity 3, "Process exited"); both stamp `siem.lineage = {family: win_security, op, host,
+  pid, ts_ms, image, ppid?, parent_image?}` (contract `ocsf-event.schema.json`) only when host, PID (0 < pid < 2^32) and
+  time parse. No `type_uid` or class is hand-set; no causal key is stamped.
+- ws4 (`lineage.py`, `LineageTracker`): per (tenant, sender, bound, host, family) state of process lifetimes. The
+  one-hop lookup of proposal 3.3: latest start at or before the child; hard rejects for an exit before the child (1 s
+  tolerance, graded down), a `ParentProcessName` mismatch, a tombstone, a cold host (60 s after the tracker first sees
+  it), a parent start never seen (never a bare-PID guess), a clock-step epoch boundary and a pid whose holder changed
+  before the child. Grades `lifetime_tracked` / `lifetime_untracked` (no exit telemetry within 15 min, missed-exit
+  rate above 1 %, exit within the tolerance, or exit unknown); the weakest hop names the chain. Ancestor walk at most
+  8 hops, never past a failed hop. Identity `rproc` = `shared.causal_keys.rproc_hash` (namespace `rproc`, sender in the
+  hash, NOT a `causal_keys` entry; the 6-key cap is untouched). The alert carries `lineage = {family, self,
+  ancestors: [{h, hops, grade}], trust}`.
+- ws8: an alert links to its **nearest alerted ancestor** in the same incident (proposal 3.6), basis
+  `process_reconstructed` with `hops` and `grade`; a hit held by another incident is suppressed and counted
+  (`ws8_reconstructed_links_cross_incident_suppressed_total`); an `rproc` smuggled into `causal_keys` is dropped.
+- ws3 / ws7: the NIS2 draft and the console edge view (B5) label the link `reconstructed` / `rekonstruiert` with its
+  grade and "via N unalerted processes"; `evidence_kind.link_verdict` and `evidence.ts` return kind `reconstructed`,
+  never declared, never causal.
+- Eval (`eval/twin/reconstructed_links.py`, section `reconstructed_links` of `scenario_matrix.latest.json`, ratchet
+  `reconstructed/...`, scorecard rows): a SYNTHETIC 4688 / 4689 estate (4 hosts, 2 with exit auditing, a 160-value PID
+  pool reused many times, six 4688 attack storylines per host) through the real ws2 -> ws4 -> ws8, graded against the
+  builder's process tree, with every proposal 6.3 control. `eval/twin/causal_links.py` excludes the basis
+  (`reconstructed_excluded`), so a reconstructed link can never enter a `causal/...` metric.
+
+**Measured 2026-12-09 (seed 7, synthetic, builder-authored).** Gate per family / grade (proposal 6.4): `win_security /
+lifetime_tracked` precision 1.0, Wilson lower bound 0.997, n 1453, 2 hosts; `win_security / lifetime_untracked` 1.0,
+0.997, n 1468, 2 hosts; both `pass`. Recall 0.990 (misses: the cold-host guard), coverage 0.987; nearest-alerted-
+ancestor links 48 / 48 (hop 1: 16, hop 2: 8, hop 3+: 24; small n). Gating controls all hold: `mirror` (127 links left
+of 2921, precision 0), `swap`, `shift_1h`, `pid_shuffle` (precision 0.074), `pid_compress` (legitimate reuse from 64
+values: 1.0), `drop_exits` (every link untracked, precision delta 0), `drop_parent_starts` (recall against the
+baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at observed scope (0 cross-stream links),
+`ancestor_chain` a-d, the B3 alert-level order controls and `never_causal`.
+
+**Honest limits (each with its path to yes).**
+
+1. Synthetic only. No real capture has been graded: the proposal 6.1 Sysmon-paired grading is NOT TESTED (claims row
+   `reconstructed-real-capture`). The local B7 slices are 61 s long and carry no 4689, so the cold-host guard rejects
+   nearly every start (Step 0, measured locally, nothing committed). Path: an RD1 capture of at least 15 minutes with
+   Sysmon 1 + 4688 + 4689 on 2 machines and a PID-churn phase.
+2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
+   clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
+3. A lost parent start whose PID and image match an older process with no exit record links to that older process
+   (only ever `lifetime_untracked`; 10 wrong of 1924 links with 20 % of starts dropped). Without 4689 the tracker cannot
+   know the old process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon.
+4. Two live holders of one PID (impossible on a real host, `pid_compress_overlap`, reported) drop untracked precision
+   to 0.941.
+5. Scope asserted: without a per-sender token two streams under one host name share one tracker (10 cross-stream
+   links in `cross_host` at asserted scope). Path: S2 per-sender tokens (observed scope: 0).
+6. Memory backend only: lineage is off when `FENGARDE_WS4_REPLICAS` > 1 or `FENGARDE_LINEAGE` is falsy (owner answer
+   6). Path: a Redis-backed tracker state, not built.
+7. `arrival_jitter`, OpTC scale (proposal 6.2, owner: later) and ETW / DCStart snapshots (proposal 3.5) are not built.
+8. The parent is the parent of record: PPID spoofing changes what 4688 and Sysmon both report (shared limit with
+   `process_tree`).
+
 ## Open questions
 
 1. Should `links` also appear on the `incidents` payload? Proposed no (that
@@ -748,6 +819,9 @@ may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal 
 **Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
 retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
 No code, contract, schema or eval file is changed by this document.
+**Amendment S13 (accepted 2026-12-02, PR #243; implemented 2026-12-09):** the `reconstructed` tier for Windows
+4688 / 4689 process links, never causal. See "Amendment S13" above for what is built, the synthetic grade and the
+limits.
 
 **Review status.** An independent Opus review of 2026-11-06 found six issues;
 each was checked against the files and all six were real. Fixed in this

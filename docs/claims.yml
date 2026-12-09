@@ -1538,6 +1538,57 @@ claims:
   note: "No real capture exists in the repo; every keyed storyline is builder-authored."
   exit: "A real capture is labelled and graded through the same gate."
 
+- id: reconstructed-synthetic
+  area: causal-keys
+  claim: >-
+    Reconstructed process links (Windows Security 4688 / 4689 without Sysmon: host, PID and start time,
+    ADR-012 S13) pass the proposal 6.4 gate on a SYNTHETIC builder-authored estate, per grade:
+    lifetime_tracked and lifetime_untracked each precision 1.0 (Wilson 95 % lower bound 0.997) on
+    1453 and 1468 links from 2 hosts, with every gating control of proposal 6.3 holding. They are
+    labelled "reconstructed" and are never causal.
+  source: "eval/SCORECARD.md (reconstructed rows); not stated in the README"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/twin/reconstructed_links.py
+    - path: eval/twin/test_reconstructed_links.py
+      cmd: python eval/twin/test_reconstructed_links.py
+    - path: eval/adversarial/scenario_matrix.py
+      cmd: python eval/adversarial/scenario_matrix.py --seed 7
+    - path: services/ws4-detection/test_lineage.py
+      cmd: python services/ws4-detection/test_lineage.py
+    - path: services/ws8-correlation/test_reconstructed_links.py
+      cmd: python services/ws8-correlation/test_reconstructed_links.py
+    - path: docs/proposals/2026-12-reconstructed-process-links.md
+  note: >-
+    A SYNTHETIC grade of the tracker (ws4 lineage.py) and the linker (ws8), not a real-capture grade: four
+    builder-authored hosts (two with 4689 exit auditing, two without), a 160-value PID pool reused many
+    times, benign trees and six 4688 attack storylines per host; truth is the builder's process tree and
+    never reaches the system under test. Recall 0.99 and coverage 0.99 (the misses are the 60 s cold-host
+    guard); nearest-alerted-ancestor links 48 of 48 (n small, per-hop intervals wide). Measured limits,
+    reported not gated: delivery jitter (holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02,
+    because reordering reads as clock steps); two live holders of one PID (impossible on a real host)
+    drop the untracked precision to 0.941; without a per-sender token two streams under one host name share
+    a tracker (10 cross-stream links); a lost parent start whose PID and image match an older process with
+    no exit record links to that process (lifetime_untracked only; 10 wrong of 1924 under 20 % dropped
+    starts). Memory backend only: lineage is off with more than one ws4 replica (the Redis backend is not
+    built). The local B7 lab slices (61 s each, no 4689) gave no usable grade: the cold-host guard rejected
+    nearly every start (Step 0, measured locally, not in the repo).
+  exit: "The gate fails or a gating control stops holding in the scenario_matrix lane, or a reconstructed link is ever labelled causal."
+- id: reconstructed-real-capture
+  area: causal-keys
+  claim: "Reconstructed process links hold on a real Windows capture, graded against Sysmon ProcessGuid on the same hosts (proposal 6.1)."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/proposals/2026-12-reconstructed-process-links.md
+  note: >-
+    Needs an RD1 / B7-style capture with Sysmon 1 and Security 4688 (and 4689) on at least 2 machines, at
+    least 300 gradable links per grade, longer than the 60 s cold-host guard, with a PID-churn phase. The
+    local B7 slices are 61 s long with no 4689, so they cannot grade the tier.
+  exit: "A real capture is paired with Sysmon (proposal 6.1) and graded through the same gate (n >= 300, >= 2 hosts, Wilson lower bound >= 0.95 per grade and family)."
+
 - id: evidence-tamper-evident
   area: evidence
   claim: "The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store)."
