@@ -121,6 +121,12 @@ RATCHET_ATOMS: dict[str, str] = {
     # B3: the ADR-012 s.3 order controls on the causal links (both scopes).
     "causal_order_controls": "causal/order/",
     "causal_observed_order_controls": "causal/observed/order/",
+    # ADR-012 S13: the reconstructed process link twin (its own namespace; never under causal/).
+    "reconstructed_gate": "reconstructed/gate/",
+    "reconstructed_precision": "reconstructed/gate/",
+    "reconstructed_recall": "reconstructed/recall",
+    "reconstructed_ancestors": "reconstructed/ancestors/",
+    "reconstructed_controls_hold": "reconstructed/controls/",
 }
 
 #: The card itself.
@@ -274,7 +280,7 @@ ARTIFACTS: tuple[ArtifactSpec, ...] = (
         producer="python eval/adversarial/scenario_matrix.py --seed 7",
         kind="dict",
         required_keys=("seed", "basis", "scenario_list", "inputs_fingerprint",
-                       "scenarios", "pooled", "metric_controls", "causal_links"),
+                       "scenarios", "pooled", "metric_controls", "causal_links", "reconstructed_links"),
         seed_path="seed",
         basis_path="basis",
         note="Per-storyline mutation lane; the only source of per-storyline baselines.",
@@ -439,6 +445,24 @@ CONTROLS: dict[str, ControlRef] = {
         "eval/adversarial/test_layer_a.py",
         "def _test_sensitivity",
         "the lane moves BOTH ways: evasion red / survivor green"),
+    "reconstructed_gate": ControlRef(
+        "eval/twin/test_reconstructed_links.py",
+        "(c) NEGATIVE: controls not holding is a FAIL, never a pass",
+        "the reconstructed-link gate says no: n < 300, one host or a host above 60 % stay insufficient_n; a "
+        "Wilson lower bound below 0.95 or a failing control is a fail"),
+    "reconstructed_never_causal": ControlRef(
+        "eval/twin/test_reconstructed_links.py",
+        "tier_leak mutant: a ws8 that maps rproc to process_tree turns never_causal red",
+        "a ws8 that labels a reconstructed link process_tree (causal-eligible) turns the never_causal check red"),
+    "reconstructed_ancestors": ControlRef(
+        "eval/twin/test_reconstructed_links.py",
+        "farther-ancestor mutant: a link to the 2-hop ancestor turns ancestor_chain (d) red",
+        "a linker that links the farther alerted ancestor, or a tracker that skips a failed hop, turns "
+        "ancestor_chain (d) / (a) red"),
+    "reconstructed_shuffle": ControlRef(
+        "eval/twin/test_reconstructed_links.py",
+        "(e) NEGATIVE: pid_shuffle collapses precision",
+        "permuting PIDs among a host's processes collapses the reconstructed precision (the key_shuffle analogue)"),
     "causal_gate": ControlRef(
         "eval/twin/test_causal_links.py",
         "(c) NEGATIVE: enough n but no key_shuffle result is a FAIL, not a pass",
@@ -613,6 +637,31 @@ def _corpus(d: dict, field: str) -> Any:
         cases = d["per_case"]
         return f"{sum(1 for c in cases if not c.get('missed'))}/{len(cases)}"
     return d.get(field)
+
+
+RL_BLIND_TEXT = ("SYNTHETIC builder-authored Windows Security 4688/4689 estate (eval/twin/reconstructed_links.py): four hosts, two with exit auditing (4689) and two without, a 160-value PID pool reused many times, benign background trees and six 4688 attack storylines per host. Truth is the builder's process tree; the system under test (ws2 -> ws4 lineage tracker -> ws8) never sees it. A pass is a synthetic grade of the tracker and linker, NOT a real-capture grade: the proposal 6.1 Sysmon-paired RD1 / B7 grading has not run (claims register: NOT TESTED). A reconstructed link is never causal.")
+
+
+def _rl(d: dict, field: str) -> Any:
+    """scenario_matrix.reconstructed_links -- ADR-012 S13 (global section, one synthetic estate)."""
+    rl = d["reconstructed_links"]
+    cells = rl["gate"]["cells"]
+    if field == "verdict":
+        return {k: v["verdict"] for k, v in sorted(cells.items())}
+    if field == "precision":
+        return {k: f"{v['precision']} [{v['precision_lb']}] (n {v['n']}, hosts {v['hosts']})"
+                for k, v in sorted(cells.items())}
+    if field == "recall":
+        t = rl["tracker"]
+        return f"recall {t['recall']['value']} ({t['recall']['k']}/{t['recall']['n']}), coverage {t['coverage']['value']}"
+    if field == "ancestors":
+        a = rl["ancestors"]
+        hop = {b: f"{v['value']} ({v['k']}/{v['n']})" for b, v in sorted(a["by_hop"].items())}
+        return {"precision": a["precision"]["value"], "recall": a["recall"]["value"], **{f"hop {b}": v for b, v in hop.items()}}
+    if field == "controls":
+        return {"failed": ",".join(rl["controls_failed"]) or "none",
+                "arrival_jitter_holds_at_s": rl["controls"]["arrival_jitter"]["holds_at_s"]}
+    raise KeyError(field)
 
 
 def _cl(d: dict, field: str, observed: bool = False) -> Any:
@@ -1450,6 +1499,73 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "order", observed=True),
         control_key="order_controls",
         blind_spot=("OBSERVED scope: the same order controls on the observed-scope alerts. ADR-012 s.3 order controls (B3): the alert times are rewritten BEFORE ws8 (keys untouched) and the real ws8 re-run. mirror (t -> lo + hi - t) must keep every key link and collapse direction accuracy; swap (the two steps of one truth link exchange start times, a process_tree link where the storyline has one) must lower it and raise the conflict count; shift_1h (+1 h) must change nothing. Direction is correct matched links / matched links. Under swap a network_flow chain re-links its neighbours by time, so precision and recall also move there (the link, not only its direction, follows the clock in a symmetric group of 3+). Alert level, not raw-event level: ws4's windows are not re-run. Only process_tree links carry a key-carried direction: a network_flow link always runs earlier -> later, so mirror and swap flip it by construction and it is never conflict. On the 4 flow-only storylines mirror and swap therefore pass by construction (a ws8 that ignored time would still pass there); only the 5 storylines with process_tree links (40 links, order_testable_storylines) can fail them. shift_1h is a positive control; its demonstrated failure is a harness mutant (a frozen processing clock), not a product mutant."),
+    ),
+)
+
+METRICS += (
+    # ---- ADR-012 S13: reconstructed process links (scenario_matrix.latest.json["reconstructed_links"]).
+    MetricSpec(
+        key="reconstructed_gate",
+        label="reconstructed link gate verdict per family/grade (ADR-012 S13, synthetic)",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _rl(d, "verdict"),
+        control_key="reconstructed_gate",
+        blind_spot=(RL_BLIND_TEXT + " Gate per (family, grade): n >= 300 emitted links from >= 2 hosts, no host "
+                    "above 60 %, precision Wilson 95 % lower bound >= 0.95, every gating control of proposal 6.3 "
+                    "holding."),
+    ),
+    MetricSpec(
+        key="reconstructed_precision",
+        label="reconstructed link precision per family/grade [Wilson lower bound] (n, hosts)",
+        direction="higher_better",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _rl(d, "precision"),
+        control_key="reconstructed_shuffle",
+        blind_spot=(RL_BLIND_TEXT + " Tracker level: the 1-hop parent ws4 reconstructs for every 4688 child against "
+                    "the real parent. lifetime_untracked links come mostly from the two hosts without 4689."),
+    ),
+    MetricSpec(
+        key="reconstructed_recall",
+        label="reconstructed link recall and coverage (tracker level, pooled)",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _rl(d, "recall"),
+        control_key=None,
+        blind_spot=("Recall = correct links / children whose real parent's 4688 is in the stream; coverage = "
+                    "children with a link / all children. The misses are the 60 s cold-host guard after the first "
+                    "record of a host (proposal 4.4). Reported, no gate (proposal 6.4)."),
+    ),
+    MetricSpec(
+        key="reconstructed_ancestors",
+        label="reconstructed nearest-alerted-ancestor links (ws8): precision by hop bucket, recall",
+        direction="info",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _rl(d, "ancestors"),
+        control_key="reconstructed_ancestors",
+        blind_spot=("ws8 links an alert to its nearest alerted ancestor in the same incident (proposal 3.6), at most "
+                    "8 hops. Small n (a few dozen links over 24 storylines), so the per-hop intervals are wide; "
+                    "printed, not gated (proposal 6.4)."),
+    ),
+    MetricSpec(
+        key="reconstructed_controls_hold",
+        label="reconstructed link controls (proposal 6.3): failed gating controls, jitter it holds at",
+        direction="flag",
+        source="scenario_matrix",
+        scope="global",
+        extract=lambda d, s: _rl(d, "controls"),
+        control_key="reconstructed_never_causal",
+        blind_spot=("mirror, swap, shift_1h, pid_shuffle, pid_compress (legitimate reuse from 64 values), "
+                    "drop_exits, drop_parent_starts, state_loss, clock_step, cross_host (observed scope), "
+                    "ancestor_chain a-d, the B3 alert-level order controls and never_causal. Reported, not gated: "
+                    "arrival_jitter (holds_at names the largest delivery jitter that keeps the precision bar), "
+                    "pid_compress_overlap (two live holders of one PID, no real host does this) and the "
+                    "asserted-scope cross_host count (without a per-sender token two streams under one host name "
+                    "share a tracker)."),
     ),
 )
 

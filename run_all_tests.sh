@@ -150,6 +150,9 @@ echo
 echo "== ADR-012 hop condition: a path through an entity edge or a tactic label is never causal, 8-hop cap, every-hop rule mutation-tested on the real ws8 =="; LAST_HEADER="== ADR-012 hop condition =="
 $PY services/ws8-correlation/test_causal_hops.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="; LAST_HEADER="== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="
+$PY services/ws8-correlation/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="; LAST_HEADER="== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="
 $PY services/ws8-correlation/test_correlator_new_hunt.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -394,6 +397,9 @@ echo
 echo "== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="; LAST_HEADER="== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="
 $PY services/ws4-detection/test_causal_keys_alert.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="; LAST_HEADER="== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="
+$PY services/ws4-detection/test_lineage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="; LAST_HEADER="== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="
 $PY services/ws4-detection/test_group_canonical.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -475,6 +481,9 @@ echo
 echo "== ws2 parsers: generic syslog + windows event log (v0.2) =="; LAST_HEADER="== ws2 parsers: generic syslog + windows event log (v0.2) =="
 $PY services/ws2-normalization/parsers/test_generic_syslog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/parsers/test_windows_eventlog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="; LAST_HEADER="== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="
+$PY services/ws2-normalization/test_lineage_fields.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="; LAST_HEADER="== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="
 $PY services/ws2-normalization/parsers/test_active_directory.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -767,6 +776,9 @@ $PY eval/twin/test_causal_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="; LAST_HEADER="== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="
 $PY eval/twin/test_key_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="; LAST_HEADER="== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="
+$PY eval/twin/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 order controls on causal links (mirror/swap/shift_1h through the real ws8; a ws8 ignoring time and a frozen clock each turn a control red) =="; LAST_HEADER="== twin: ADR-012 order controls on causal links =="
 $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

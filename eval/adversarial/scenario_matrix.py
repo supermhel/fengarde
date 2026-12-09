@@ -419,6 +419,14 @@ def run_causal_links(seed: int = 7, scenarios: list | None = None) -> dict:
 
 
 
+def run_reconstructed_links(seed: int = 7) -> dict:
+    """ADR-012 S13: the reconstructed process link twin (eval/twin/reconstructed_links.py). SYNTHETIC 4688/4689
+    storylines with PID churn on four hosts, graded per grade and family against the builder's process tree, with
+    the proposal 6.3 controls. A SEPARATE section like ``causal_links``: never folded into ``causal_links`` (a
+    reconstructed link is never causal) and never counted in a mutation pass rate."""
+    import reconstructed_links  # noqa: PLC0415  (loads ws2/ws4 under unique module names; keep it off import)
+    return reconstructed_links.measure(seed)
+
 
 def _proxy_source(sdef, ip: str):
     """A ``payload_source`` for ``sdef`` with every record's ``meta.shipper_ip`` rewritten to one proxy address."""
@@ -470,6 +478,16 @@ def _selfcheck(result: dict) -> bool:
                 ok = False
             if not obs["negative_controls"]["ok"]:
                 print("[FAIL] causal_links scope negative controls (flag unset / no sender / proxy) did not hold")
+                ok = False
+    if "reconstructed_links" in result:
+        rl = result["reconstructed_links"]
+        for name in rl["controls_failed"]:
+            print(f"[FAIL] reconstructed_links control {name} did not behave as stated: "
+                  f"{ {k: v for k, v in rl['controls'][name].items() if k != 'runs'} }")
+            ok = False
+        for cell, v in rl["gate"]["cells"].items():
+            if v["verdict"] == "fail":
+                print(f"[FAIL] reconstructed_links gate {cell} is fail: {v['failures']}")
                 ok = False
     if "metric_controls" in result:
         import order_controls  # noqa: PLC0415
@@ -642,6 +660,14 @@ def main(argv: list | None = None) -> int:
           f"{ob['pooled']['gate']['verdict']}; trust on keys {ob['pooled']['trust']['keys']} links "
           f"{ob['pooled']['trust']['links']}; controls {ob['pooled']['controls']}; scope negatives ok="
           f"{ob['negative_controls']['ok']}")
+
+    if not args.scenario:  # the S13 twin is its own estate, not a registered storyline: full runs only
+        import reconstructed_links  # noqa: PLC0415
+        result["reconstructed_links"] = run_reconstructed_links(args.seed)
+        print("
+reconstructed_links (ADR-012 S13; SYNTHETIC builder-authored 4688/4689 estate; never causal, never "
+              "pooled above):")
+        print("  " + reconstructed_links.summary_line(result["reconstructed_links"]))
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
