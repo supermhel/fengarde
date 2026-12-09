@@ -87,16 +87,32 @@ with documentation-range IPs and invented values; the sshd line is modelled on t
 ## Siemens SCALANCE / RUGGEDCOM network components
 
 These devices send their security events as plain syslog (SCALANCE: facility local0; RUGGEDCOM RX1400: auth,
-authpriv, daemon). Point the device's syslog client at a relay above, or at ws1 directly, and declare the source as
-`siemens_netsyslog` (HTTP ingest `source_type`, or a relay that tags it): the parser
-`services/ws2-normalization/parsers/siemens_netsyslog.py` reads the event messages listed in Siemens Industry Online
-Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components", V1.0, 12/2021). Over the
-plain `generic_syslog` path only three shapes are recognised by content (the SCALANCE firewall record, the RUGGEDCOM
-`login failed,` record and its session line); the plain SCALANCE sentences such as `Console: User <u> logged in.`
-stay generic events unless the source is declared. Keep the device's syslog hostname in the relayed line: the rule
-`ot_netdevice_failed_logon_burst` counts failures per device by that name. **Not verified:** no device was available;
-the parser and both rules are tested on synthetic lines written from the document's templates, and no recipe here was
-run against real Siemens hardware. What is mapped and what is dropped is listed in the parser's module docstring.
+authpriv, daemon). Point the device's syslog client at ws1's syslog listener (UDP 5514 / TCP 5515) directly, or at
+one of the rsyslog / syslog-ng relays above. Keep two things intact on the way:
+
+- **the facility** (SCALANCE: local0). A relay that rewrites the PRI, or a device configured to log on another
+  facility, turns the SCALANCE sentences into generic events;
+- **the device's hostname** in the line (syslog-ng `keep-hostname(yes)`, as in the relay above). The rule
+  `ot_netdevice_failed_logon_burst` counts failures per device by that name, and a line without one is not counted.
+
+ws1 labels every syslog line `generic_syslog`; WS-2 then routes a Siemens line to the parser
+`services/ws2-normalization/parsers/siemens_netsyslog.py` by its content. The SCALANCE firewall record, the RUGGEDCOM
+`login failed,` record and its session line have shapes no other source writes, so a full parse is enough. A plain
+SCALANCE sentence such as `Console: User <u> logged in.` is claimed only if all three hold: the parser fully parses
+it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
+Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
+Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
+V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
+handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
+
+HTTP ingest does not accept `source_type=siemens_netsyslog`: it takes JSON objects only, and this parser reads a text
+line. A device on a facility other than local0, or one that writes another interface word, cannot be declared
+yet. **Planned, not built:** a per-listener (per-port) `source_type` declaration in ws1, so a port dedicated to
+network gear can name the parser outright.
+
+**Not verified:** no device was available. The parser, the routing and both rules are tested on synthetic lines
+written from the document's templates, and no recipe here was run against real Siemens hardware. What is mapped and
+what is dropped is listed in the parser's module docstring.
 
 ## Not covered
 

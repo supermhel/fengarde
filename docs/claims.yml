@@ -522,7 +522,7 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so)."
+  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
@@ -553,7 +553,7 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so)."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
