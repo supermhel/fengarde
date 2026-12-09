@@ -135,6 +135,18 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 - At most `INGEST_HTTP_MAX_CONCURRENT` connections are served at once (default 16); further connections get 503 immediately.
 - `source_type` must be a built-in parser. Parser plugins register their own types inside ws2, which ws1 cannot see: list
   them in `INGEST_HTTP_EXTRA_SOURCE_TYPES` (comma-separated).
+- **Text lines (`generic_syslog`, `linux_ssh`, `cisco_asa`, `dns_query`, `cef`).** These parsers read one syslog line, not
+  a JSON object. Send each line as a JSON string, or as an object with a string `message`, `raw` or `line` (the first one
+  present is used; a trailing CR/LF is stripped). journald (`MESSAGE`) and Docker (`log`) records pass through unchanged
+  for WS-2's adapters ([input-adapters.md](input-adapters.md)). If any record has no usable line, the whole request is
+  refused with 422 and nothing of it is produced; `errors` names the record positions. (Before this, such a batch was
+  accepted and every record dead-lettered in WS-2.) A line the declared parser does not model is normalized as a generic
+  syslog event, not dead-lettered (`declared_text_fallback` on WS-2's `/metrics`).
+
+  ```sh
+  printf '%s\n' '{"message":"<38>Dec  9 10:00:00 bastion01 sshd[4242]: Failed password for invalid user admin from 198.51.100.7 port 51000 ssh2"}' |
+    curl -s -X POST 'http://127.0.0.1:8554/v1/ingest?source_type=linux_ssh' -H "Authorization: Bearer $FENGARDE_INGEST_TOKEN" --data-binary @-
+  ```
 - **Device identity.** Send `X-Fengarde-Source: <device>` (or `?source=`; 1-128 characters of `[A-Za-z0-9._:@-]`) to label where
   a batch came from. The label keys the bus partition, the spool entry and the per-source rate limit, and is stored as
   `meta.source` (the TCP peer is always kept as `meta.shipper_ip`). Without it the TCP peer is used; behind a published Docker
@@ -164,6 +176,7 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 | 200 | processed; body carries counts | `{accepted, skipped, errors}` |
 | 202 | bus down, all records spooled | + `spooled`, `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
+| 422 | text-line source_type and a record with no text line (nothing of the request is produced) | `error`, `errors` (record positions) |
 | 401 | missing/wrong bearer token | `error` |
 | 403 | dev switch used from a non-loopback peer | `error` |
 | 404 | wrong path | `error` |

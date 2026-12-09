@@ -45,6 +45,12 @@ _REGISTRY: dict[str, Parser] = {
               MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser())
 }
 
+#: Built-in parsers that read ``raw`` as one text line (``Parser.TEXT_LINE``). ws1 keeps a frozen copy
+#: (services/ws1-collectors/collectors/text_line_types.py) for its per-port declaration allowlist and its HTTP
+#: text-line unwrap; test_port_source_type.py fails when the two differ. Taken before plugins are added: a plugin
+#: is never declarable on a ws1 port (ws1 cannot see it), but its own TEXT_LINE still enables the fallback below.
+TEXT_LINE_SOURCE_TYPES: frozenset = frozenset(st for st, p in _REGISTRY.items() if p.TEXT_LINE)
+
 # Real Cisco ASA tag shape (mirrors cisco_asa.py's own _ASA_TAG): a bare "%ASA"
 # substring can appear inside attacker-controlled content (e.g. a crafted SSH
 # username) and must not be enough to route away from the real source parser.
@@ -249,6 +255,36 @@ def resolve(raw_payload: dict) -> Optional[Parser]:
     if rec is None:
         return None
     return _resolve_structured(rec)
+
+
+def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[Parser]:
+    """The parser for a text line whose DECLARED type's parser returned None, or None (-> dead-letter as before).
+
+    A declared text-line type (a ws1 port declared for it, or an HTTP batch with that source_type) is authoritative
+    for routing, but a source can still carry a line its parser does not model: a relay mixes another product's
+    lines into the port, or a firmware message the parser does not map. Such a line is still a syslog line, so it
+    gets exactly what an unidentified line gets (``generic_syslog`` semantics): the content sniff, then the
+    ``generic_syslog`` catch-all. Only when every one of these holds:
+
+    * ``source_type`` is a registered text-line type other than ``generic_syslog`` and ``declined`` is its parser
+      (not a sniffed one: a ``generic_syslog`` line already had the sniff);
+    * ``raw`` is a string that is not JSON-object-shaped.
+
+    The declined parser is not tried again. The caller counts the fallback (``declared_text_fallback``)."""
+    st = raw_payload.get("source_type", "") or ""
+    if st == "generic_syslog" or _REGISTRY.get(st) is not declined or not getattr(declined, "TEXT_LINE", False):
+        return None
+    raw = raw_payload.get("raw")
+    if not isinstance(raw, str) or raw.lstrip().startswith("{"):
+        return None
+    candidate = _sniff_text(raw)
+    if candidate is not None and candidate is not declined:
+        try:
+            if candidate.parse(raw_payload) is not None:
+                return candidate
+        except Exception:  # noqa: BLE001 -- hostile line must not escape the fallback
+            pass
+    return _REGISTRY["generic_syslog"]
 
 
 def known_sources() -> list[str]:

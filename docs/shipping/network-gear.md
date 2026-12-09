@@ -84,6 +84,50 @@ Samples: [sshd failure](samples/opnsense-sshd.syslog.txt) -> `linux_ssh`; [filte
 `generic_syslog`. Both are illustrative: the filterlog CSV follows the field order Netgate documents for pfSense IPv4/TCP,
 with documentation-range IPs and invented values; the sshd line is modelled on the repo's sshd fixtures. Neither is a capture.
 
+## One port per product (declared source type)
+
+The main ports label every line `generic_syslog` and WS-2 picks the parser from the line's content. That works when a
+line carries a product marker (`sshd[`, `%ASA-`, `CEF:`, dnsmasq `query[`). When it does not, or when you want the
+product fixed by configuration rather than guessed, give that product a port of its own and declare what arrives there:
+
+```sh
+# ws1 environment: every line on 5516/udp is cisco_asa, every frame on 5517/tcp is linux_ssh
+SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
+```
+
+- **By port, not by sender address.** Behind a relay (this page's rsyslog/syslog-ng relays, a NAT, a published Docker
+  port) every line arrives from the relay's address, so the port is the only thing that still says which product sent
+  it. On the relay, route each appliance to its own FENGARDE port, for example in rsyslog:
+
+  ```text
+  # rsyslog relay: lines from the ASA (198.51.100.1, a placeholder) go to the declared port, the rest to 5515
+  if $fromhost-ip == "198.51.100.1" then {
+      action(type="omfwd" Target="192.0.2.10" Port="5516" Protocol="udp")
+      stop
+  }
+  *.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp" TCP_Framing="traditional")
+  ```
+
+  This snippet is illustrative: it was not linted or run like the configs above.
+- **Publish the port.** The compose file publishes only 5514/udp, 5515/tcp and 8554; add the extra port to the
+  `ws1-collectors` `ports:` list (for example `"5516:5516/udp"`) and to your firewall. UDP extra ports bind
+  `SYSLOG_UDP_HOST`, TCP ones `SYSLOG_TCP_HOST` and use `SYSLOG_TCP_FRAMING` and the other TCP limits.
+- **What can be declared:** text-line parsers only (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`).
+  A typo, a JSON parser, a repeated port or a port ws1 already uses is refused at startup: ws1 logs it and `/health`
+  answers 503 until it is fixed, as it does when an extra port cannot bind.
+- **Lines the declared parser does not model** (another product mixed in by the relay, a firmware message the parser
+  does not map) are not lost: WS-2 handles them as an unidentified syslog line (content sniff, then `generic_syslog`),
+  marks them `unmapped.declared_source_type` and counts them in `declared_text_fallback`.
+- **Shared limits.** The extra ports share the main listener's rate limits (per tenant, then per sender address), spool
+  and counters; `/metrics` adds `syslog_declared_events_produced_<type>`.
+- **Siemens SCALANCE / RUGGEDCOM:** `siemens_netsyslog` is not declarable yet; it joins the list when its parser
+  (PR #304) is on main. Its plain SCALANCE sentences carry no marker a safe content sniff can claim, which is the case
+  this feature exists for.
+
+Proven zero-infra by `services/ws1-collectors/test_port_source_type.py` (env grammar, stamping on real UDP/TCP sockets,
+shared dispatcher, `/health`, the WS-2 fallback, and a line on an extra port reaching the declared parser through
+WS-2). Not run against a live stack or a real appliance.
+
 ## Not covered
 
 - Firewall rule/connection semantics: `filterlog` is stored as a generic event; no detection rule reads its fields.

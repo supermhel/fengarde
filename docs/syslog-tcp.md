@@ -118,3 +118,4 @@ TLS profile (WP-3.1) covers the HTTP endpoint in the meantime.
 | `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket (shared dispatch) |
 | `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down |
 | `SYSLOG_TCP_SPOOL_MAX_BYTES` | spool default | spool cap |
+| `SYSLOG_EXTRA_LISTENERS` | unset | extra UDP/TCP ports with a declared text-line `source_type`, e.g. `5516/udp=cisco_asa,5517/tcp=linux_ssh` ([network-gear.md](shipping/network-gear.md#one-port-per-product-declared-source-type)) |

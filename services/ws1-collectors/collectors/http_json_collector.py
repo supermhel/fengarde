@@ -19,6 +19,21 @@ path (``{source_type, raw, meta}``, partition key = the request's peer IP):
 parser's own key convention (EventID, TimeCreated, ...) -- input ADAPTERS
 for real shipper shapes are WP-1.3's job, not this listener's.
 
+Text-line source types (``TEXT_LINE_SOURCE_TYPES``: ``generic_syslog``,
+``linux_ssh``, ``cisco_asa``, ``dns_query``, ``cef``) are the exception: their
+parsers read ``raw`` as ONE string, so a JSON object there dead-lettered every
+record after a 202. For these types the record's text line becomes ``raw``:
+
+  * a bare JSON string record (``"<38>Jan  1 ... sshd[1]: ..."``) is the line;
+  * an object with a string ``message``, ``raw`` or ``line`` (first found, in
+    that order; trailing CR/LF stripped) is unwrapped to that string;
+  * an object in a shape WS-2's shipper adapters own (journald ``MESSAGE``,
+    Docker ``log``) is passed through unchanged, as before: the adapter turns
+    it into the line;
+  * anything else (no usable line) makes the whole request a 422 and nothing
+    of it is produced, so a misconfigured shipper fails loudly instead of
+    filling the dead-letter topic.
+
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
 (``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
@@ -56,6 +71,7 @@ Limits and failure modes (all counted; a malformed record never aborts the
 batch):
   * body > INGEST_HTTP_MAX_BODY_BYTES  -> 413, refused before parsing
   * unknown source_type / format       -> 400
+  * text-line type, a record with no line -> 422, nothing produced
   * malformed JSON line/element        -> counted in ``skipped``, batch continues
   * per-source rate limit (reuses the syslog path's TenantTokenBuckets,
     keyed by the device label or client IP; under a per-sender token by
@@ -92,6 +108,7 @@ from .spool import BoundedSpool
 from collections import OrderedDict
 
 from .syslog_udp_server import TenantTokenBuckets, _TokenBucket
+from .text_line_types import TEXT_LINE_SOURCE_TYPES
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8554
@@ -146,6 +163,46 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
 })
 
 FORMATS = ("ndjson", "json-array")
+
+#: Object fields that carry the text line of a text-line record, tried in this order (Vector and most shippers
+#: use ``message``; ``raw`` and ``line`` are the plain spellings).
+TEXT_LINE_FIELDS = ("message", "raw", "line")
+
+
+def _adapter_shaped(record: dict) -> bool:
+    """A shipper shape WS-2's adapters turn into the line themselves (journald ``MESSAGE``, Docker ``log``).
+
+    Mirrors the keys ``services/ws2-normalization/adapters/{fluentbit_journald,docker_json}.py`` read; passing such
+    a record through unchanged keeps today's behaviour for those shippers (test_port_source_type.py runs each
+    adapter fixture through this edge)."""
+    return isinstance(record.get("MESSAGE"), str) or isinstance(record.get("log"), str)
+
+
+def text_line_raw(record):
+    """``raw`` for one record of a text-line source type, or None when the record carries no usable line.
+
+    A string record is the line; an object yields its first string ``message``/``raw``/``line`` (trailing CR/LF
+    stripped), or itself when it is adapter-shaped. Blank lines count as no line."""
+    if isinstance(record, str):
+        line = record.rstrip("\r\n")
+        return line if line.strip() else None
+    if not isinstance(record, dict):
+        return None
+    if _adapter_shaped(record):
+        return record
+    for field in TEXT_LINE_FIELDS:
+        value = record.get(field)
+        if isinstance(value, str):
+            line = value.rstrip("\r\n")
+            return line if line.strip() else None
+    return None
+
+
+def text_line_errors(records: list) -> list:
+    """One message per record that has no usable text line (empty when the batch is fine). Names positions only."""
+    fields = "/".join(TEXT_LINE_FIELDS)
+    return [f"record {i} has no text line (a JSON string, or an object with a string {fields})"
+            for i, r in enumerate(records) if text_line_raw(r) is None]
 
 
 def _deterministic_ingest_id(*parts: str) -> str:
@@ -388,6 +445,7 @@ class HttpJsonCollector:
         self.requests_accepted = 0     # 202
         self.requests_limited = 0      # 429
         self.requests_rejected = 0      # 4xx
+        self.text_line_rejected = 0     # text-line records without a line (their requests got 422)
         self.requests_failed = 0       # 503
 
         self._server: Optional[_HttpIngestServer] = None
@@ -556,14 +614,25 @@ class HttpJsonCollector:
         # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
         # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
         rate_key, overflow = self._sender_rate_key(sender_id, source_id or "") if sender_id else (key, False)
+        text_line = source_type in TEXT_LINE_SOURCE_TYPES
         accepted = skipped = dropped = spooled = rate_limited = overflowed = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
         for ordinal, record in enumerate(records):
-            if not isinstance(record, dict):
+            if text_line:
+                # Text-line parsers read raw as ONE string (see the module docstring). The HTTP handler already
+                # refused a batch with a line-less record (422); a direct caller gets it counted and skipped.
+                raw_value = text_line_raw(record)
+                if raw_value is None:
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} has no text line")
+                    continue
+            elif not isinstance(record, dict):
                 skipped += 1
                 all_errors.append(f"record {ordinal} is not a JSON object")
                 continue
+            else:
+                raw_value = record
             try:
                 if idempotency_key is not None and sender_id:
                     # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
@@ -592,7 +661,7 @@ class HttpJsonCollector:
                 continue
             event = {
                 "source_type": source_type,
-                "raw": record,
+                "raw": raw_value,
                 "meta": stamp_meta({
                     "received_at": int(time.time()),
                     "ingest_id": ingest_id,
@@ -609,7 +678,7 @@ class HttpJsonCollector:
                 meta["sender_auth"] = {"method": SENDER_AUTH_TOKEN, "id": sender_id}
                 try:
                     meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
-                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
+                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, raw_value)
                 except (TypeError, ValueError, RecursionError) as exc:
                     # A record that cannot be signed (also one nested too deep to encode) is skipped like a malformed
                     # one, never aborts the batch.
@@ -727,6 +796,7 @@ class HttpJsonCollector:
             "http_requests_429": self.requests_limited,
             "http_requests_4xx": self.requests_rejected,
             "http_requests_503": self.requests_failed,
+            "http_text_line_rejected": self.text_line_rejected,
             **self._spool_metrics(),
         }
 
@@ -898,6 +968,18 @@ class _IngestHandler(BaseHTTPRequestHandler):
             c.bump("requests_rejected")
             self._send_json(400, {"error": str(exc)})
             return
+
+        # Text-line types: every record must carry its line, else the request is refused whole (422, nothing
+        # produced): a shipper sending the wrong shape would otherwise get 200/202 and a dead-letter per record.
+        if source_type in TEXT_LINE_SOURCE_TYPES:
+            line_errors = text_line_errors(records)
+            if line_errors:
+                c.bump("requests_rejected")
+                c.bump("text_line_rejected", len(line_errors))
+                self._send_json(422, {"error": f"source_type {source_type!r} takes one text line per record; "
+                                               f"{len(line_errors)} record(s) carry none, nothing was accepted",
+                                      "errors": line_errors[:20]})
+                return
 
         idem_key = self.headers.get("X-Fengarde-Idempotency-Key") or None
         client_ip, proxy_ip = resolve_client_ip(

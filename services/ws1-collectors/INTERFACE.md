@@ -36,6 +36,32 @@
     peers. Dispatch, rate limiting (token buckets) and the spool fallback
     (`SYSLOG_TCP_SPOOL_PATH`) are the shared `SyslogDispatcher` used by UDP.
     TLS (RFC 5425) is the follow-up PR.
+  - **Extra syslog listeners with a declared `source_type`**
+    (`collectors/extra_listeners.py`, `SYSLOG_EXTRA_LISTENERS`): optional
+    extra UDP/TCP ports, each declared for one text-line parser, e.g.
+    `SYSLOG_EXTRA_LISTENERS="5516/udp=cisco_asa,5517/tcp=linux_ssh"`. Every
+    line on such a port is produced with `source_type=<declared>` instead of
+    `generic_syslog`; record shape, `meta` and partition key (peer IP) are
+    otherwise the same as the main ports. Mapping is by port, never by peer
+    IP: behind a relay every line has the relay's address. Only text-line
+    types are declarable (`collectors/text_line_types.py`:
+    `cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`; equal to
+    ws2's `parsers.TEXT_LINE_SOURCE_TYPES`, cross-checked by
+    `test_port_source_type.py`). Grammar `PORT/PROTO=SOURCE_TYPE`, comma
+    separated, at most 16; an empty entry, a bad port or protocol, a
+    non-text type, a repeated `PORT/PROTO` or a port the main listeners,
+    the HTTP ingest or the health endpoint use is refused. A refused spec or
+    a failed bind is logged and makes `/health` answer 503 (`extra syslog
+    listener <PORT/PROTO> is not running`). The extra listeners share the
+    main UDP listener's dispatcher (token buckets, spool, counters,
+    per-source metrics; only the owner drains the spool); UDP host/worker
+    knobs and TCP host/framing/limit knobs are the main ones'. `/metrics`
+    adds `syslog_extra_listeners`, `syslog_extra_listeners_running` and
+    `syslog_declared_events_produced_<type>`. WS-2 treats the declared type
+    as authoritative, and a line its parser declines falls back to the
+    unidentified-syslog path instead of dead-lettering (see
+    `services/ws2-normalization/INTERFACE.md` → Routing). Recipe:
+    `docs/shipping/network-gear.md` → "One port per product".
   - **HTTP/JSON ingest specifics** (`collectors/http_json_collector.py`):
     `POST /v1/ingest?source_type=<registered parser>` with an NDJSON body
     (default) or a JSON array (`format=json-array`). `source_type` comes from
@@ -45,7 +71,15 @@
     unknown → 400. Each record becomes
     `{source_type, raw: <the record>, meta: {received_at, ingest_id, format,
     trace_id, tenant_id}}` — `raw` is the wire record (the parser's own key
-    convention), `meta.format` is `ndjson`/`json-array`. Bearer token
+    convention), `meta.format` is `ndjson`/`json-array`. **Text-line types**
+    (`collectors/text_line_types.py`) are the exception, because their parsers
+    read `raw` as one string: a bare JSON string record, or the first string
+    `message` / `raw` / `line` of an object (trailing CR/LF stripped), becomes
+    `raw`; journald (`MESSAGE`) and Docker (`log`) shaped objects pass through
+    unchanged for WS-2's adapters; a record with no usable line makes the whole
+    request a 422 with nothing produced (`http_text_line_rejected` counts the
+    records). Before this, such a batch got 200/202 and every record
+    dead-lettered in WS-2. Bearer token
     (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Optional per-sender
     tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
     per line; one id on several lines = rotation): a request presenting one

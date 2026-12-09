@@ -39,6 +39,18 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   A syslog-header-wrapped CEF record (`<134>Oct 11 22:14:15 relay01 CEF:0|...`)
   is unwrapped (`generic_syslog._unwrap_syslog_message`) and parsed by `cef`
   (test_syslog_udp_routing.py test_3b).
+- **Declared text-line type, line declined:** when the payload's `source_type`
+  is a text-line type other than `generic_syslog` (`Parser.TEXT_LINE`, the set
+  `parsers.TEXT_LINE_SOURCE_TYPES`: `cef`, `cisco_asa`, `dns_query`,
+  `linux_ssh`), `raw` is a non-JSON string and that parser returns None, the
+  line is not dead-lettered: `parsers.resolve_declined` gives it what an
+  unidentified syslog line gets (the content sniff, the declined parser
+  excluded, then `generic_syslog`). The event carries
+  `unmapped.declared_source_type` and `/metrics` counts it in
+  `declared_text_fallback`. Typical sources: a ws1 port declared for one
+  product (`SYSLOG_EXTRA_LISTENERS`) that a relay also feeds other lines, or an
+  HTTP batch of text lines. A raising parser, JSON-shaped `raw` and structured
+  types dead-letter exactly as before (`test_port_source_type.py`).
 - Missing/unknown `source_type`: the same text sniff with `generic_syslog` as the
   catch-all; structured (JSON/dict) payloads go through the field/value sniff,
   and an ambiguous payload returns None → dead-letter.

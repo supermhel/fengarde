@@ -21,7 +21,7 @@ from shared.bus import Bus  # noqa: E402
 from shared.ocsf import validate  # noqa: E402
 from shared.sanitize import strip_ansi_and_control  # noqa: E402
 from shared.sender_auth import load_key as _sender_auth_key, verified_sender_auth  # noqa: E402
-from parsers import resolve  # noqa: E402
+from parsers import resolve, resolve_declined  # noqa: E402
 from adapters import adapt_record  # noqa: E402
 from parsers.timeutil import to_epoch_ms  # noqa: E402
 from enrichment import enrich  # noqa: E402
@@ -186,6 +186,22 @@ def normalize_one(raw_payload: dict):
     except Exception as exc:  # noqa: BLE001
         return None, [f"parser {type(parser).__name__} raised: {type(exc).__name__}: {exc}"]
     if event is None:
+        # A declared text-line type whose parser declines this line: handle it as an unidentified syslog line
+        # (content sniff, then generic_syslog) instead of dead-lettering it. Counted, and the declared type is kept
+        # on the event (unmapped.declared_source_type) so an analyst can see what the source was declared as.
+        fallback = resolve_declined(raw_payload, parser)
+        if fallback is not None:
+            try:
+                event = fallback.parse(raw_payload)
+            except Exception as exc:  # noqa: BLE001
+                return None, [f"parser {type(fallback).__name__} raised: {type(exc).__name__}: {exc}"]
+            if event is not None:
+                DECLARED_TEXT_STATS["declared_text_fallback"] += 1
+                unmapped = event.get("unmapped")
+                if not isinstance(unmapped, dict):
+                    unmapped = event["unmapped"] = {}
+                unmapped["declared_source_type"] = raw_payload.get("source_type")
+    if event is None:
         return None, ["parser returned None"]
     event = _sanitize_free_text(event)
     _stamp_clock_skew(event, raw_payload)
@@ -210,6 +226,10 @@ def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
     if abs(skew) > _CLOCK_SKEW_FLAG_MS:
         siem["clock_skew_ms"] = skew
 
+
+#: Lines of a declared text-line type that its parser declined and the fallback (``parsers.resolve_declined``)
+#: normalized instead of dead-lettering. Read by the daemon's /metrics; one worker thread writes it.
+DECLARED_TEXT_STATS = {"declared_text_fallback": 0}
 
 #: ADR-012: cap on a copied ws1 sender value (a self-label can be arbitrarily long).
 _SENDER_MAX_LEN = 128
@@ -432,7 +452,7 @@ def main():
         serve({"raw.events": ("cg-normalize", handler)},
               health_port=int(os.getenv("PORT", "8002")),
               service_name="ws2-normalization", shutdown=shutdown,
-              metrics_provider=lambda: {**daemon_stats, **SENDER_AUTH_STATS})
+              metrics_provider=lambda: {**daemon_stats, **SENDER_AUTH_STATS, **DECLARED_TEXT_STATS})
     finally:
         if watchdog is not None:
             watchdog.join(timeout=5)
