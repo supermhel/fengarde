@@ -420,26 +420,50 @@ class Rotation:
             how = (f"OpenSearch user {OS_USERS[k]}, security API" if k in OS_USERS
                    else "Grafana admin, Grafana API" if k == GRAFANA else "environment, applied on restart")
             self.out(f"{'would rotate' if dry_run else 'rotate'} {k} ({how})")
-        if dry_run:
+        if dry_run:  # a held lock refuses the real run, so it refuses the dry run too
+            held = hardened_env.locked_message(self.env_file)
+            if held:
+                self.out(f"rotate_hardened: {held}. Nothing done.")
+                return 2
             return 0
-        try:
-            with hardened_env.env_lock(self.env_file):
-                return self._apply(keys, env, running, restart)
-        except hardened_env.EnvLocked as exc:
-            self.out(f"rotate_hardened: {exc}. Nothing done.")
-            return 2
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(hardened_env.env_lock(self.env_file))
+            except hardened_env.EnvLocked as exc:
+                self.out(f"rotate_hardened: {exc}. Nothing done.")
+                return 2
+            except OSError as exc:  # the lock file could not be created (no permission, no such directory)
+                self.out(f"rotate_hardened: cannot create the lock next to {self.env_file}: {type(exc).__name__}: "
+                         f"{exc}. Nothing done.")
+                return 2
+            return self._apply(keys, env, running, restart)
+        return 2  # not reached: ExitStack never swallows an exception here (mypy wants a return)
 
     def _apply(self, keys: list[str], env: dict[str, str], running: set[str], restart: bool) -> int:
         """Change, check and store the planned keys. Runs under the env-file lock, so a sender change made
         meanwhile is either refused or already in the file read here, never dropped by the replace below."""
         text = self.env_file.read_text(encoding="utf-8")
         if any(read_env(text).get(k) != env[k] for k in keys):
-            self.out(f"rotate_hardened: {self.env_file} changed while this run was planning. Nothing done; run again.")
+            self.out(f"rotate_hardened: a key this run rotates changed while this run was planning ({self.env_file}; "
+                     "changes to other keys are kept). Nothing done; run again.")
             return 2
         new = {k: new_value(k) for k in keys}
-        fd = os.open(self.staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(replace_values(text, new))
+        # Another rotation may have ended with STATE UNCERTAIN (keeping its .rotating file) after this run's
+        # first check: O_EXCL keeps that file, and this run stops with a message instead of a traceback.
+        try:
+            fd = os.open(self.staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            self.out(f"rotate_hardened: {self.staged} appeared while this run was planning (another rotation kept "
+                     "it); run again for the steps to resolve it. Nothing done.")
+            return 2
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(replace_values(text, new))
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                self.staged.unlink()
+            self.out(f"rotate_hardened: cannot write {self.staged}: {type(exc).__name__}. Nothing done.")
+            return 2
 
         # Each undo is registered BEFORE its request goes out: a change can be applied even when its
         # answer is lost or its check fails, and the undo is safe either way (it checks first).

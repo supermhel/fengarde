@@ -103,8 +103,9 @@ the id twice, newest last). A second `--rotate-sender` for the same id is refuse
 --rotate-sender fw-01"` runs the same refusal checks and changes nothing. Every run that rewrites
 the env file (these, the default rotation and the `hardened_env.py` sender options) holds
 `infra/hardened.env.lock` while it reads, changes and replaces it, so two runs cannot drop each
-other's change: the second is refused and changes nothing. A run killed outright leaves the lock
-behind; delete it once no run is active. Tested with a fake stack (`tools/test_rotate_hardened.py`)
+other's change: the second is refused and changes nothing, and its message names the holder's PID
+and start time. A run removes only its own lock. A run killed outright leaves the lock behind;
+delete it once that PID is no longer running. Tested with a fake stack (`tools/test_rotate_hardened.py`)
 and with the renderer and ws1's own loader (`tools/test_sender_tokens_hardened.py`, including ids
 that start with another id, such as `dc1` and `dc10`); not yet run on a live stack.
 

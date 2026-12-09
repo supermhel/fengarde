@@ -453,6 +453,50 @@ def test_rotate_and_finish() -> None:
         rc, out = run(["--rotate-sender", "gw@site:2", "--env-file", str(path)])
         check(rc == 1 and ".lock exists" in out and path.read_text(encoding="utf-8") == snap,
               f"a held lock refuses the change: rc={rc} {out[:120]!r}")
+        # Re-review R3: check_only sees the held lock (and a leftover .new) like the real run.
+        r = he.edit_senders(path, rotate="gw@site:2", check_only=True)
+        check((r.code, r.changed) == (1, False) and ".lock exists" in r.message,
+              f"check_only with a held lock: exit 1 like the real run: {r.message[:120]!r}")
+        (Path(tmp) / "hardened.env.lock").unlink()
+        (Path(tmp) / "hardened.env.new").write_text("", encoding="utf-8")
+        r = he.edit_senders(path, rotate="gw@site:2", check_only=True)
+        real = he.edit_senders(path, rotate="gw@site:2")
+        check((r.code, r.changed) == (real.code, real.changed) == (1, False) and ".new exists" in r.message
+              and path.read_text(encoding="utf-8") == snap, f"check_only with a leftover .new: like the real run: {r.message[:120]!r}")
+        (Path(tmp) / "hardened.env.new").unlink()
+
+
+def test_env_lock_releases_only_its_own() -> None:
+    """Re-review R1/R2: the lock names its holder (PID, start time) and a run removes only its own lock."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hardened.env"
+        path.write_text("", encoding="utf-8")
+        lock = he.lock_path(path)
+        with he.env_lock(path):
+            mine = lock.read_text(encoding="utf-8")
+            check(re.fullmatch(rf"pid={os.getpid()} started=\S+ token=[0-9a-f]{{16}}\n", mine) is not None,
+                  f"the lock holds pid, start time and a random token: {mine!r}")
+            msg = he.locked_message(path) or ""
+            check(f"held by pid {os.getpid()} since " in msg, f"the refusal names the holder: {msg[:140]!r}")
+            try:
+                with he.env_lock(path):
+                    pass
+                second = "entered"
+            except he.EnvLocked as exc:
+                second = str(exc)
+            check(second != "entered" and lock.read_text(encoding="utf-8") == mine,
+                  "a second run is refused and leaves the first run's lock in place")
+            # The operator deletes the live lock by hand; another run takes a new one before this run ends.
+            lock.unlink()
+            other = "pid=99999 started=2026-12-09T16:00:00+0100 token=fedcba9876543210\n"
+            lock.write_text(other, encoding="utf-8")
+        check(lock.exists() and lock.read_text(encoding="utf-8") == other,
+              "leaving the block does not remove another run's lock")
+        lock.unlink()
+        with he.env_lock(path):
+            pass
+        check(not lock.exists(), "leaving the block removes this run's own lock")
+        check(he.locked_message(path) is None, "no lock: no refusal")
 
 
 def test_refusals_change_nothing() -> None:
@@ -502,7 +546,7 @@ def test_old_env_file_without_the_variable() -> None:
 if __name__ == "__main__":
     for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_renderer_runs,
                test_strict_check_refuses_what_the_renderer_refuses, test_rules_agree_with_ws1,
-               test_add_and_revoke, test_rotate_and_finish,
+               test_add_and_revoke, test_rotate_and_finish, test_env_lock_releases_only_its_own,
                test_refusals_change_nothing, test_old_env_file_without_the_variable):
         fn()
     if FAILS:

@@ -42,6 +42,7 @@ import re
 import secrets
 import string
 import sys
+import time
 from pathlib import Path
 from typing import Iterator, NamedTuple, Protocol
 
@@ -151,20 +152,47 @@ def env_lock(path: Path) -> Iterator[None]:
     """Hold `<path>.lock` (created with O_EXCL) while a run reads, changes and replaces the env file, so two
     runs (a sender change and `make rotate-hardened`, or two sender changes) cannot interleave and drop each
     other's change. Raises EnvLocked when the lock exists. A run that is killed outright leaves the lock
-    behind; the message says to delete it once no run is active."""
-    lock = path.with_name(path.name + ".lock")
+    behind; the message names the holder's PID and start time, so the operator can check that no run is
+    active before deleting it.
+
+    The lock holds a line unique to this run (PID, start time, random token). The release removes the file
+    only while it still holds that line: if the lock was deleted by hand and another run took a new one, this
+    run leaves the other run's lock alone."""
+    lock = lock_path(path)
     try:
         fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     except FileExistsError:
-        raise EnvLocked(f"{lock} exists: another run is changing {path.name}. Wait for it to finish; if no run is "
-                        "active (one was killed), delete the .lock file and run again") from None
+        raise EnvLocked(locked_message(path) or f"{lock} was held by another run; run again") from None
+    mine = (f"pid={os.getpid()} started={time.strftime('%Y-%m-%dT%H:%M:%S%z')} "
+            f"token={secrets.token_hex(8)}\n")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(f"{os.getpid()}\n")
+            fh.write(mine)
         yield
     finally:
         with contextlib.suppress(OSError):
-            lock.unlink()
+            if lock.read_text(encoding="utf-8") == mine:
+                lock.unlink()
+
+
+def lock_path(path: Path) -> Path:
+    return path.with_name(path.name + ".lock")
+
+
+def locked_message(path: Path) -> str | None:
+    """The refusal for a held lock, naming its holder (PID and start time), or None when no lock is held."""
+    lock = lock_path(path)
+    try:
+        held = lock.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        held = ""
+    fields = dict(f.split("=", 1) for f in held.split() if "=" in f)
+    who = (f"held by pid {fields['pid']} since {fields.get('started', '?')}" if fields.get("pid", "").isdigit()
+           else "holder unknown")
+    return (f"{lock} exists ({who}): another run is changing {path.name}. Wait for it to finish; if that process "
+            "is no longer running (it was killed), delete the .lock file and run again")
 
 
 class SenderChange(NamedTuple):
@@ -189,12 +217,20 @@ def edit_senders(path: Path, add: str | None = None, revoke: str | None = None, 
     rotate: append a second token for a registered sender; the old one keeps working, so its shipper can
     switch before anything is refused. finish: keep only that sender's newest token (the old ones stop
     authenticating once ws1 restarts). A sender with a rotation in progress cannot be rotated again.
-    check_only: run every refusal check and stop before writing (a dry run refuses what the real run refuses)."""
+    check_only: run every refusal check and stop before writing (a dry run refuses what the real run refuses,
+    a held lock and a leftover .new included; only a failing write cannot be foreseen)."""
     sid = add or revoke or rotate or finish or ""
     if not SENDER_ID.fullmatch(sid):
         return SenderChange(2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -", False)
-    if check_only:
-        return _edit_senders(path, sid, add, revoke, rotate, finish, True)
+    if check_only:  # the same refusals as a real run, in the same order: lock, content, leftover .new
+        held = locked_message(path)
+        if held:
+            return SenderChange(1, f"{held}; nothing changed", False)
+        r = _edit_senders(path, sid, add, revoke, rotate, finish, True)
+        tmp = path.with_name(path.name + ".new")
+        if r.changed and tmp.exists():
+            return SenderChange(1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again", False)
+        return r
     try:
         with env_lock(path):
             return _edit_senders(path, sid, add, revoke, rotate, finish, False)

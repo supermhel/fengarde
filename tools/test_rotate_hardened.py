@@ -26,10 +26,12 @@ Run: python tools/test_rotate_hardened.py
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -671,15 +673,26 @@ def test_env_file_lock() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = sender_setup(Path(tmp))
         lock = path.with_name(path.name + ".lock")
-        lock.write_text("12345\n", encoding="utf-8")
+        held = "pid=4242 started=2026-12-09T15:00:00+0100 token=0123456789abcdef\n"
+        lock.write_text(held, encoding="utf-8")
+        holder = "held by pid 4242 since 2026-12-09T15:00:00+0100"
         before = path.read_text(encoding="utf-8")
         check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 2
-              and any(".lock exists" in ln for ln in lines), f"sender rotation while locked: exit 2: {lines[-1:]}")
-        check(rot.execute(None, dry_run=False, restart=True) == 2 and any(".lock exists" in ln for ln in lines[-1:]),
-              f"default rotation while locked: exit 2: {lines[-1:]}")
+              and any(".lock exists" in ln and holder in ln for ln in lines),
+              f"sender rotation while locked: exit 2, names the holder's PID and start time: {lines[-1:]}")
+        check(rot.execute(None, dry_run=False, restart=True) == 2 and any(holder in ln for ln in lines[-1:]),
+              f"default rotation while locked: exit 2, names the holder: {lines[-1:]}")
         check(path.read_text(encoding="utf-8") == before and not stack.restarts and stack.patches == 0
               and not rot.staged.exists(), "while locked: env file, services and .rotating untouched")
-        check(rot.execute(None, dry_run=True, restart=True) == 0, "a dry run does not need the lock")
+        # Re-review R3: a dry run sees the held lock and exits like the real run.
+        lines.clear()
+        check(rot.execute(None, dry_run=True, restart=True) == 2 and any(holder in ln for ln in lines),
+              f"default dry run while locked: exit 2 like the real run, names the holder: {lines[-1:]}")
+        lines.clear()
+        check(rot.execute_sender("fw-01", finish=False, dry_run=True, restart=True) == 2
+              and any(holder in ln for ln in lines) and not any(ln.startswith("would") for ln in lines),
+              f"sender dry run while locked: exit 2 like the real run: {lines}")
+        check(lock.read_text(encoding="utf-8") == held, "a refused run leaves the holder's lock untouched")
         code, msg = hardened_env.change_senders(path, rotate="fw-01")
         check(code == 1 and ".lock exists" in msg and path.read_text(encoding="utf-8") == before,
               f"hardened_env --rotate-sender while locked: exit 1, nothing changed: {msg}")
@@ -704,6 +717,45 @@ def test_env_file_lock() -> None:
               and any("changed while this run was planning" in ln for ln in lines) and stack.patches == 0
               and not rot.staged.exists() and not path.with_name(path.name + ".lock").exists(),
               f"env file changed after planning: exit 2, nothing done, lock released: {lines[-1:]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        # Re-review R4 (ii): another rotation keeps its .rotating file after this run's first check.
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        listed = rot.running
+        kept = "kept by another rotation\n"
+
+        def keep_then_list() -> set[str]:
+            rot.staged.write_text(kept, encoding="utf-8")
+            return listed()
+        rot.running = keep_then_list  # type: ignore[method-assign]
+        before = path.read_text(encoding="utf-8")
+        try:
+            code = rot.execute(None, dry_run=False, restart=True)
+        except Exception as exc:  # noqa: BLE001 - the finding: a traceback instead of a message
+            code = f"traceback {type(exc).__name__}"  # type: ignore[assignment]
+        check(code == 2 and any("appeared while this run was planning" in ln for ln in lines)
+              and rot.staged.read_text(encoding="utf-8") == kept and path.read_text(encoding="utf-8") == before
+              and stack.patches == 0 and not path.with_name(path.name + ".lock").exists(),
+              f".rotating appearing after planning: exit 2, message, that file kept, lock released: {code} {lines[-1:]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        # Re-review R4 (i): the lock cannot be created (no permission): a message, not a traceback.
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        real_lock = hardened_env.env_lock
+
+        @contextlib.contextmanager
+        def denied(p: Path) -> Iterator[None]:
+            raise PermissionError(13, "Permission denied")
+            yield  # pragma: no cover - makes this a generator
+        hardened_env.env_lock = denied  # type: ignore[assignment]
+        try:
+            try:
+                code = rot.execute(None, dry_run=False, restart=True)
+            except Exception as exc:  # noqa: BLE001
+                code = f"traceback {type(exc).__name__}"  # type: ignore[assignment]
+        finally:
+            hardened_env.env_lock = real_lock
+        check(code == 2 and any("cannot create the lock" in ln and "Nothing done" in ln for ln in lines)
+              and stack.patches == 0 and not rot.staged.exists(),
+              f"lock not creatable: exit 2 with a message, nothing done: {code} {lines[-1:]}")
 
 
 def test_admin_script() -> None:
