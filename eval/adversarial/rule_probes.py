@@ -243,16 +243,20 @@ def _common_refused_connection_scan() -> Probe:
 def _ot_netdevice_failed_logon_burst() -> Probe:
     # 2026-12-08 (branch wp/siemens-netsyslog): five failed web logons on ONE Siemens SCALANCE device in 20 s
     # (threshold 5 / 300 s, group_by unmapped.siemens.device = the syslog HOSTNAME). Synthetic line written from
-    # the message template in Siemens doc 109805218 V1.0 with RFC 5737 / made-up values; the key kind is the device.
+    # the message template in Siemens doc 109805218 V1.0 with documentation addresses / made-up values; the key kind
+    # is the device. Labelled generic_syslog, as the ws1 syslog listener stamps every line, so the burst goes through
+    # WS-2's claim-checked SCALANCE routing (local0, documented interface word) exactly as live traffic does.
     def build(i, t):
-        return "siemens_netsyslog", (f"<131>Dec  8 10:00:{i:02d} sw-probe-0 WBM: User guess{i:02d} "
-                                     f"failed to log in from 203.0.113.66.")
+        return "generic_syslog", (f"<131>Dec  8 10:00:{i:02d} sw-probe-0 WBM: User guess{i:02d} "
+                                  f"failed to log in from 203.0.113.66.")
 
     def set_device(p, j):
         p["raw"] = p["raw"].replace(" sw-probe-0 ", f" sw-probe-{j + 1} ", 1)
         return True
-    return Probe("ot_netdevice_failed_logon_burst", "netdevice_guessing", "siemens_netsyslog", 5, 4_000, build,
-                 {"net_device": set_device})
+    return Probe("ot_netdevice_failed_logon_burst", "netdevice_guessing", "generic_syslog", 5, 4_000, build,
+                 {"net_device": set_device},
+                 reachability_basis="ws1 syslog-listener label; WS-2 routes the line to siemens_netsyslog by its "
+                                    "claim-checked sniff")
 
 
 _FACTORIES = (_agent_tool_call_burst, _bank_mass_card_read, _common_beaconing, _common_ids_high_severity_alert,

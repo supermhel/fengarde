@@ -166,12 +166,17 @@ def row_of(results: dict, dataset_suffix: str, label: str | None = None) -> dict
     return hits[0]
 
 
-# Every rule tagged in the T1110 family, so the reduced set has none left for a T1110.001 label.
-def reduced_rules_dir(dst: Path, drop_prefixes=("common_bruteforce", "common_password_spray",
-                                                "ot_netdevice_failed_logon_burst")) -> Path:
+def reduced_rules_dir(dst: Path, label: str = "T1110.001") -> Path:
+    """Copy contracts/rules without every rule that covers ``label`` at exact or family level, so the reduced set
+    has no rule left for it. The drop list is derived from the rules' mitre.technique tags with the runner's own
+    ``rules_in_family`` (siblings such as T1110.004 do not match and stay), not from file names, so the next rule
+    tagged in that family is dropped too."""
+    index = TM.load_rule_index(RULES)
+    covering = {index[rid]["file"] for rid in TM.rules_in_family(label, index)}
+    assert covering, f"no rule covers {label}: the negative control would prove nothing"
     dst.mkdir(parents=True, exist_ok=True)
     for f in RULES.glob("*.yml"):
-        if not f.name.startswith(drop_prefixes):
+        if f.name not in covering:
             shutil.copy(f, dst / f.name)
     return dst
 
