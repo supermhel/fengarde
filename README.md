@@ -25,9 +25,11 @@ An open-source SIEM alternative that keeps going after the alert: raw logs to an
 
 <p align="center"><a href="https://supermhel.github.io/fengarde/"><img src="docs/img/console-overview.png" alt="The FENGARDE console, Overview" width="860"></a></p>
 
-> Badges reflect the latest real run on `main`, not a promise. Scorecard's
-> remaining findings are accepted, documented trade-offs, not gaps; see
-> [SSOT.md](SSOT.md) §1.
+> Badges reflect the latest real run on `main`, not a promise. Every Scorecard
+> check below 10, and every gap against OpenSSF Baseline levels 1 and 2 (neither
+> is fully met yet), is listed with its path to yes in
+> [docs/security/openssf-baseline-gap.md](docs/security/openssf-baseline-gap.md)
+> (dated snapshot).
 
 **FENGARDE connects security telemetry across IT, AI and OT to show what
 happened, who or what acted, what was affected, how the events relate, and
