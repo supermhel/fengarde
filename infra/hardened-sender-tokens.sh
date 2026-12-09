@@ -52,13 +52,13 @@ for pair in ${FENGARDE_INGEST_SENDER_TOKENS:-}; do
     '' | *[!A-Za-z0-9_-]*) fail "$n" "$tok_rule" ;;
   esac
   { [ "${#tok}" -ge 32 ] && [ "${#tok}" -le 512 ]; } || fail "$n" "$tok_rule"
-  # How often this id is already listed: strip up to each earlier "<nl><id>"; what is left still starts with the
-  # newline that ended that entry, so the next match also needs a whole entry.
+  # How often this id is already listed: cut through each earlier whole entry "<nl><id><nl>" and put the newline
+  # back, so the next match is again a whole entry (an id that only starts with this one, dc10 for dc1, never counts).
   c=0
   rest=$ids
   while :; do
     case "$rest" in
-      *"$nl$sid$nl"*) c=$((c + 1)); rest=${rest#*"$nl$sid"} ;;
+      *"$nl$sid$nl"*) c=$((c + 1)); rest=$nl${rest#*"$nl$sid$nl"} ;;
       *) break ;;
     esac
   done

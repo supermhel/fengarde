@@ -29,11 +29,16 @@ is empty; change console passwords in the console).
 Per-sender ingest tokens (FENGARDE_INGEST_SENDER_TOKENS) rotate in two runs, one sender at a time, because the
 shipper holds the token: --rotate-sender <id> adds a second token for that sender and keeps the old one, so the
 sender is never refused; give the shipper the new token (the last `<id>=` pair in the env file), then
---finish-sender <id> drops the old one. Each run changes only the env file (through hardened_env.change_senders,
+--finish-sender <id> drops the old one. Each run changes only the env file (through hardened_env.edit_senders,
 owner-only and atomic) and then runs `up -d` of the running services, which re-runs the ingest-sender-tokens
 renderer and restarts ws1-collectors (ws1 depends on it with restart: true). No service API is involved, so there
 is nothing to undo: a refusal changes nothing (exit 2), and a failed restart exits 4 with the env file already
-changed. These modes take no other secret in the same run.
+changed. These modes take no other secret in the same run. --dry-run runs the same refusal checks.
+
+Every run that writes the env file (these modes, the default rotation, hardened_env.py --add/--revoke/--rotate/
+--finish-sender) holds <env-file>.lock while it reads, changes and replaces the file, so two runs cannot drop each
+other's change; the second one is refused and changes nothing. A run killed outright leaves the lock; delete it
+once no run is active.
 
 Order, so that a failure either leaves the services on their old values, checked, or says plainly
 that it cannot tell:
@@ -335,15 +340,15 @@ class Rotation:
         except (ValueError, StepFailed) as exc:
             self.out(f"rotate_hardened: {exc}. Nothing done.")
             return 2
-        if dry_run:
+        # A dry run runs the same refusal checks as the real run and stops before writing.
+        r = hardened_env.edit_senders(self.env_file, rotate=None if finish else sender,
+                                      finish=sender if finish else None, check_only=dry_run)
+        if r.changed and dry_run:
             self.out(f"would {verb} sender {sender} ({held} token(s) now; environment, applied on restart)")
             return 0
-        code, msg = hardened_env.change_senders(self.env_file, rotate=None if finish else sender,
-                                                finish=sender if finish else None)
-        changed = code == 0 and not msg.endswith("nothing changed")
-        self.out(f"rotate_hardened: {msg.split('. Apply:')[0]}" + ("" if changed else ". Nothing done."))
-        if not changed:
-            return 0 if code == 0 else 2
+        self.out(f"rotate_hardened: {r.message.split('. Apply:')[0]}" + ("" if r.changed else ". Nothing done."))
+        if not r.changed:
+            return 0 if r.code == 0 else 2
         cmd = ["up", "-d", *sorted(running)]
         if not restart:
             self.out("not restarted (--no-restart): run "
@@ -417,7 +422,20 @@ class Rotation:
             self.out(f"{'would rotate' if dry_run else 'rotate'} {k} ({how})")
         if dry_run:
             return 0
+        try:
+            with hardened_env.env_lock(self.env_file):
+                return self._apply(keys, env, running, restart)
+        except hardened_env.EnvLocked as exc:
+            self.out(f"rotate_hardened: {exc}. Nothing done.")
+            return 2
 
+    def _apply(self, keys: list[str], env: dict[str, str], running: set[str], restart: bool) -> int:
+        """Change, check and store the planned keys. Runs under the env-file lock, so a sender change made
+        meanwhile is either refused or already in the file read here, never dropped by the replace below."""
+        text = self.env_file.read_text(encoding="utf-8")
+        if any(read_env(text).get(k) != env[k] for k in keys):
+            self.out(f"rotate_hardened: {self.env_file} changed while this run was planning. Nothing done; run again.")
+            return 2
         new = {k: new_value(k) for k in keys}
         fd = os.open(self.staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:

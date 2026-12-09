@@ -171,6 +171,27 @@ BAD = {
 }
 
 
+def numbered(ids: list[str]) -> str:
+    """A sender list with one distinct valid token per pair."""
+    return ",".join(f"{k}={T1[:-3]}{i:03d}" for i, k in enumerate(ids))
+
+
+DC = ["dc10", "dc11", "dc12"]
+# Good lists in which some ids start with another id: (label, ids in order, distinct senders).
+PREFIX_LISTS = [
+    ("dc1 rotating after dc10..dc12", DC + ["dc1", "dc1"], 4),
+    ("dc1 rotating before dc10..dc12", ["dc1", "dc1"] + DC, 4),
+    ("dc1 four times after dc10..dc12", DC + ["dc1"] * 4, 4),
+    ("dc1 interleaved with dc10..dc12", ["dc10", "dc1", "dc11", "dc1", "dc12", "dc1"], 4),
+    ("ab then a twice", ["ab", "a", "a"], 2),
+    ("fw-010 four times, then fw-01 four times", ["fw-010"] * 4 + ["fw-01"] * 4, 2),
+]
+PREFIX_TOO_MANY = [
+    ("dc1 five times after dc10..dc12", DC + ["dc1"] * 5),
+    ("a five times", ["a"] * 5),
+]
+
+
 def test_renderer_runs() -> None:
     sh = shutil.which("sh")
     if not sh:
@@ -216,6 +237,25 @@ def test_renderer_runs() -> None:
         check(loaded == {"fw-01": (T1, T2)}, f"ws1 accepts both tokens of a rotating sender: {loaded}")
         four = ",".join(f"fw-01={T1[:-2]}{i:02d}" for i in range(4))
         check(render_with(sh, out, shim, four).returncode == 0, "an id with 4 tokens (ws1's limit) is accepted")
+        # Ids that start with the rotating id (dc10 for dc1) are other senders: the per-id count ignores them
+        # (review of #307: the renderer refused dc10,dc11,dc12,dc1,dc1 and left ws1 down).
+        for label, ids, senders in PREFIX_LISTS:
+            value = numbered(ids)
+            r = render_with(sh, out, shim, value)
+            check(r.returncode == 0 and f"wrote {senders} sender(s), {len(ids)} token(s)" in r.stdout,
+                  f"prefix ids, {label}: accepted, {senders} senders: rc={r.returncode} {(r.stdout + r.stderr)[:200]!r}")
+            check(r.returncode == 0 and tool_accepts(value) and len(he.parse_senders(value)) == senders,
+                  f"prefix ids, {label}: the tool accepts it too and counts {senders} senders")
+            try:
+                loaded = ws1.load_sender_tokens(str(tokens))
+            except (OSError, ValueError) as exc:
+                loaded = {"error": str(exc)}
+            check({k: len(v) for k, v in loaded.items()} == {k: ids.count(k) for k in ids},
+                  f"prefix ids, {label}: ws1 loads each sender's own tokens: {loaded if 'error' in loaded else ''}")
+        for label, ids in PREFIX_TOO_MANY:
+            r = render_with(sh, out, shim, numbered(ids))
+            check(r.returncode == 1 and f"pair #{len(ids)}" in r.stdout + r.stderr and not tool_accepts(numbered(ids)),
+                  f"prefix ids, {label}: renderer and tool both refuse, at pair #{len(ids)}: rc={r.returncode}")
         r = render_with(sh, out, shim, f"fw-01={T1},gw@site:2={T2}")
         good = tokens.read_bytes()
         for label, value in BAD.items():
@@ -248,6 +288,12 @@ def test_strict_check_refuses_what_the_renderer_refuses() -> None:
     check(f.get("sender-tokens") is not None and f["sender-tokens"].status == "CLOSED",
           f"a valid list is CLOSED sender-tokens: {f.get('sender-tokens')}")
     check(f["sender-tokens"].detail.startswith("2 "), f"it counts the senders: {f['sender-tokens'].detail}")
+    for label, ids, senders in PREFIX_LISTS:  # good lists: the strict check passes what the renderer passes
+        ok = {**env, he.SENDERS_VAR: numbered(ids)}
+        g = {x.surface: x for x in cos.evaluate(cos.render("hardened", ok, observability=True, renderer="yaml"))}
+        check(g["sender-tokens"].status == "CLOSED"
+              and g["sender-tokens"].detail.startswith(f"{senders} sender(s), {len(ids)} per-sender ingest token(s)"),
+              f"strict check, prefix ids, {label}: CLOSED, counts senders and tokens: {g['sender-tokens'].detail}")
     for label, value in BAD.items():
         bad = {**env, he.SENDERS_VAR: value}
         g = {x.surface: x for x in cos.evaluate(cos.render("hardened", bad, observability=True, renderer="yaml"))}
@@ -394,6 +440,19 @@ def test_rotate_and_finish() -> None:
         rc, _ = run(["--revoke-sender", "fw-01", "--env-file", str(path)])
         check(rc == 0 and all(k != "fw-01" for k, _ in pairs_in(path)), "revoke removes every token of a rotating sender")
         check(not (Path(tmp) / "hardened.env.new").exists(), "no staging file is left behind")
+        check(not (Path(tmp) / "hardened.env.lock").exists(), "no lock is left behind")
+        # check_only runs the same refusals and writes nothing; `changed` says whether a real run would write.
+        snap = path.read_text(encoding="utf-8")
+        for kw, want in ((dict(rotate="gw@site:2"), (0, True)), (dict(rotate="nobody"), (1, False)),
+                         (dict(finish="gw@site:2"), (0, False)), (dict(add="gw@site:2"), (1, False)),
+                         (dict(revoke="gw@site:2"), (0, True)), (dict(revoke="nobody"), (0, False))):
+            r = he.edit_senders(path, check_only=True, **kw)
+            check((r.code, r.changed) == want and path.read_text(encoding="utf-8") == snap,
+                  f"check_only {kw}: {(r.code, r.changed)} == {want}, file unchanged: {r.message}")
+        (Path(tmp) / "hardened.env.lock").write_text("1\n", encoding="utf-8")
+        rc, out = run(["--rotate-sender", "gw@site:2", "--env-file", str(path)])
+        check(rc == 1 and ".lock exists" in out and path.read_text(encoding="utf-8") == snap,
+              f"a held lock refuses the change: rc={rc} {out[:120]!r}")
 
 
 def test_refusals_change_nothing() -> None:

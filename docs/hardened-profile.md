@@ -99,9 +99,14 @@ Each run changes only the env file (owner-only, one rename, like `--add-sender`)
 in progress both tokens authenticate as `fw-01` (ws1 accepts up to 4 per sender; the env file lists
 the id twice, newest last). A second `--rotate-sender` for the same id is refused until
 `--finish-sender`. Without a running stack, `tools/hardened_env.py --rotate-sender` /
-`--finish-sender` change the file and `make up-hardened` applies it. Tested with a fake stack
-(`tools/test_rotate_hardened.py`) and with the renderer and ws1's own loader
-(`tools/test_sender_tokens_hardened.py`); not yet run on a live stack.
+`--finish-sender` change the file and `make up-hardened` applies it. `ROTATE_ARGS="--dry-run
+--rotate-sender fw-01"` runs the same refusal checks and changes nothing. Every run that rewrites
+the env file (these, the default rotation and the `hardened_env.py` sender options) holds
+`infra/hardened.env.lock` while it reads, changes and replaces it, so two runs cannot drop each
+other's change: the second is refused and changes nothing. A run killed outright leaves the lock
+behind; delete it once no run is active. Tested with a fake stack (`tools/test_rotate_hardened.py`)
+and with the renderer and ws1's own loader (`tools/test_sender_tokens_hardened.py`, including ids
+that start with another id, such as `dc1` and `dc10`); not yet run on a live stack.
 
 The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
 prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for

@@ -633,6 +633,79 @@ def test_sender_rotation_refusals() -> None:
     check(code == 2, f"--rotate-sender with --only is refused by the argument parser (exit 2), got {code}")
 
 
+def test_sender_dry_run_matches_the_real_run() -> None:
+    """Review of #307, finding 2: a dry run refuses what the real run refuses, with the same exit code."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        before = path.read_text(encoding="utf-8")
+        for label, sender, finish, want, said in (
+                ("rotate an unknown sender", "nobody", False, 2, "not registered"),
+                ("finish a sender with one token", "fw-01", True, 0, "nothing changed"),
+                ("finish an unknown sender", "nobody", True, 2, "not registered")):
+            lines.clear()
+            dry = rot.execute_sender(sender, finish=finish, dry_run=True, restart=True)
+            dry_said = list(lines)
+            lines.clear()
+            real = rot.execute_sender(sender, finish=finish, dry_run=False, restart=True)
+            check(dry == real == want and any(said in ln for ln in dry_said)
+                  and not any(ln.startswith("would") for ln in dry_said),
+                  f"dry run, {label}: exit {want} like the real run ({dry}/{real}): {dry_said}")
+            check(path.read_text(encoding="utf-8") == before and not stack.restarts, f"dry run, {label}: nothing done")
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 0, "rotate fw-01")
+        rotating = path.read_text(encoding="utf-8")
+        lines.clear()
+        check(rot.execute_sender("fw-01", finish=False, dry_run=True, restart=True) == 2
+              and any("in progress" in ln for ln in lines) and not any(ln.startswith("would") for ln in lines),
+              f"dry run of a second rotation in progress: exit 2 like the real run: {lines}")
+        lines.clear()
+        check(rot.execute_sender("fw-01", finish=True, dry_run=True, restart=True) == 0
+              and any(ln.startswith("would finish the rotation of sender fw-01") for ln in lines)
+              and path.read_text(encoding="utf-8") == rotating and len(stack.restarts) == 1,
+              f"dry run of a finish that would change the file: says so, changes nothing: {lines}")
+        no_leak(stack, lines, [SENDER_A, SENDER_B], "sender dry run")
+
+
+def test_env_file_lock() -> None:
+    """Review of #307, finding 3: every run that rewrites the env file holds <env-file>.lock, so two runs cannot
+    drop each other's change."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        lock = path.with_name(path.name + ".lock")
+        lock.write_text("12345\n", encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 2
+              and any(".lock exists" in ln for ln in lines), f"sender rotation while locked: exit 2: {lines[-1:]}")
+        check(rot.execute(None, dry_run=False, restart=True) == 2 and any(".lock exists" in ln for ln in lines[-1:]),
+              f"default rotation while locked: exit 2: {lines[-1:]}")
+        check(path.read_text(encoding="utf-8") == before and not stack.restarts and stack.patches == 0
+              and not rot.staged.exists(), "while locked: env file, services and .rotating untouched")
+        check(rot.execute(None, dry_run=True, restart=True) == 0, "a dry run does not need the lock")
+        code, msg = hardened_env.change_senders(path, rotate="fw-01")
+        check(code == 1 and ".lock exists" in msg and path.read_text(encoding="utf-8") == before,
+              f"hardened_env --rotate-sender while locked: exit 1, nothing changed: {msg}")
+        lock.unlink()
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 0 and not lock.exists(),
+              "after a sender rotation the lock is released")
+        check(rot.execute(None, dry_run=False, restart=True) == 0 and not lock.exists(),
+              f"after a default rotation the lock is released: {lines[-2:]}")
+        check(len([k for k, _ in sender_pairs(path) if k == "fw-01"]) == 2,
+              "the default rotation kept the sender rotation made before it")
+    with tempfile.TemporaryDirectory() as tmp:
+        # A change between planning and the lock (here: a hand edit of a key being rotated) is refused.
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        planned = rot.running
+
+        def edit_then_list() -> set[str]:
+            path.write_text(path.read_text(encoding="utf-8").replace(env["REDIS_PASSWORD"], "Changed-meanwhile-0123456789"),
+                            encoding="utf-8")
+            return planned()
+        rot.running = edit_then_list  # type: ignore[method-assign]
+        check(rot.execute(None, dry_run=False, restart=True) == 2
+              and any("changed while this run was planning" in ln for ln in lines) and stack.patches == 0
+              and not rot.staged.exists() and not path.with_name(path.name + ".lock").exists(),
+              f"env file changed after planning: exit 2, nothing done, lock released: {lines[-1:]}")
+
+
 def test_admin_script() -> None:
     script = rh.ADMIN_CURL
     check('"$(cat "$T/tls.pass")"' in script and "| curl -s -K -" in script,
@@ -647,7 +720,8 @@ if __name__ == "__main__":
                test_review_r1_login_503,
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_sender_rotation,
-               test_sender_rotation_refusals, test_admin_script):
+               test_sender_rotation_refusals, test_sender_dry_run_matches_the_real_run, test_env_file_lock,
+               test_admin_script):
         fn()
     if FAILS:
         print("[FAIL] rotate_hardened:", *FAILS, sep="\n  - ")
@@ -657,5 +731,6 @@ if __name__ == "__main__":
           "registered first and checked (R1-R3), else STATE UNCERTAIN with .rotating kept; name clashes and "
           "--no-restart with the admin password refused; refused and unknown names change nothing; a leading-dash "
           "Dashboards password is replaced by a safe one; per-sender tokens rotate in two runs (old kept, then "
-          "dropped) with one restart each and refusals changing nothing; no value on "
+          "dropped) with one restart each, refusals changing nothing and dry runs refusing the same; every writer holds "
+          "the env-file lock; no value on "
           "a command line or in the output")

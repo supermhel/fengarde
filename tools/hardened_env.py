@@ -36,13 +36,14 @@ requires.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import secrets
 import string
 import sys
 from pathlib import Path
-from typing import Protocol
+from typing import Iterator, NamedTuple, Protocol
 
 ALPHABET = string.ascii_letters + string.digits + "-_"
 # A value must not look like a command-line option (see the module docstring).
@@ -141,40 +142,98 @@ def parse_senders(value: str) -> dict[str, str]:
     return dict(parse_sender_pairs(value))
 
 
+class EnvLocked(Exception):
+    """Another run holds the env file's lock."""
+
+
+@contextlib.contextmanager
+def env_lock(path: Path) -> Iterator[None]:
+    """Hold `<path>.lock` (created with O_EXCL) while a run reads, changes and replaces the env file, so two
+    runs (a sender change and `make rotate-hardened`, or two sender changes) cannot interleave and drop each
+    other's change. Raises EnvLocked when the lock exists. A run that is killed outright leaves the lock
+    behind; the message says to delete it once no run is active."""
+    lock = path.with_name(path.name + ".lock")
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileExistsError:
+        raise EnvLocked(f"{lock} exists: another run is changing {path.name}. Wait for it to finish; if no run is "
+                        "active (one was killed), delete the .lock file and run again") from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"{os.getpid()}\n")
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            lock.unlink()
+
+
+class SenderChange(NamedTuple):
+    code: int       # exit code: 0 done or nothing to do, 1 refused or failed, 2 bad id
+    message: str    # names the sender id and the file, never a token
+    changed: bool   # the env file was changed (with check_only: a real run would change it)
+
+
 def change_senders(path: Path, add: str | None = None, revoke: str | None = None, rotate: str | None = None,
                    finish: str | None = None) -> tuple[int, str]:
-    """Add, revoke, rotate or finish rotating one sender in the env file at `path`. Returns (exit code,
-    message); the message names the sender id and the file, never a token. The new content goes to
+    """edit_senders, as (exit code, message)."""
+    r = edit_senders(path, add=add, revoke=revoke, rotate=rotate, finish=finish)
+    return r.code, r.message
+
+
+def edit_senders(path: Path, add: str | None = None, revoke: str | None = None, rotate: str | None = None,
+                 finish: str | None = None, check_only: bool = False) -> SenderChange:
+    """Add, revoke, rotate or finish rotating one sender in the env file at `path`. The new content goes to
     `<path>.new` through write_owner_only and then replaces `path` atomically, so the file is owner-only at
-    every moment.
+    every moment; the read, change and replace run under env_lock.
 
     rotate: append a second token for a registered sender; the old one keeps working, so its shipper can
     switch before anything is refused. finish: keep only that sender's newest token (the old ones stop
-    authenticating once ws1 restarts). A sender with a rotation in progress cannot be rotated again."""
+    authenticating once ws1 restarts). A sender with a rotation in progress cannot be rotated again.
+    check_only: run every refusal check and stop before writing (a dry run refuses what the real run refuses)."""
     sid = add or revoke or rotate or finish or ""
     if not SENDER_ID.fullmatch(sid):
-        return 2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -"
+        return SenderChange(2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -", False)
+    if check_only:
+        return _edit_senders(path, sid, add, revoke, rotate, finish, True)
+    try:
+        with env_lock(path):
+            return _edit_senders(path, sid, add, revoke, rotate, finish, False)
+    except EnvLocked as exc:
+        return SenderChange(1, f"{exc}; nothing changed", False)
+    except OSError as exc:  # the lock file could not be created (no such directory, no permission)
+        return SenderChange(1, f"cannot lock {path}: {type(exc).__name__}; nothing changed", False)
+
+
+def _edit_senders(path: Path, sid: str, add: str | None, revoke: str | None, rotate: str | None,
+                  finish: str | None, check_only: bool) -> SenderChange:
+    def no(code: int, message: str) -> SenderChange:
+        return SenderChange(code, message, False)
+
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
-        return 1, f"cannot read {path}: {type(exc).__name__} (create it with --write)"
+        return no(1, f"cannot read {path}: {type(exc).__name__} (create it with --write)")
     idx = [i for i, line in enumerate(lines) if line.startswith(SENDERS_VAR + "=")]
     if len(idx) > 1:
-        return 1, f"{path} sets {SENDERS_VAR} more than once; fix it by hand first"
+        return no(1, f"{path} sets {SENDERS_VAR} more than once; fix it by hand first")
     try:
         pairs = parse_sender_pairs(lines[idx[0]].split("=", 1)[1] if idx else "")
     except ValueError as exc:
-        return 1, f"{path}: {exc}"
+        return no(1, f"{path}: {exc}")
     held = sum(1 for k, _ in pairs if k == sid)
+    verb = "add" if add else "revoke" if revoke else "rotate" if rotate else "finish the rotation of"
     if add or rotate:
         if add and held:
-            return 1, (f"sender {add} is already registered; nothing changed (rotate its token with "
-                       "--rotate-sender, or revoke it first)")
+            return no(1, f"sender {add} is already registered; nothing changed (rotate its token with "
+                         "--rotate-sender, or revoke it first)")
         if rotate and not held:
-            return 1, f"sender {rotate} is not registered; nothing changed (issue its first token with --add-sender)"
+            return no(1, f"sender {rotate} is not registered; nothing changed (issue its first token with "
+                         "--add-sender)")
         if rotate and held > 1:
-            return 1, (f"sender {rotate} already has a rotation in progress ({held} tokens); nothing changed. Finish "
-                       "it first with --finish-sender once its shipper uses the newest token")
+            return no(1, f"sender {rotate} already has a rotation in progress ({held} tokens); nothing changed. "
+                         "Finish it first with --finish-sender once its shipper uses the newest token")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
         shared = next((line.split("=", 1)[1] for line in lines if line.startswith("FENGARDE_INGEST_TOKEN=")), "")
         taken = {t for _, t in pairs} | {shared}
         token = make_secret(SENDER_TOKEN_LENGTH, False)
@@ -187,13 +246,17 @@ def change_senders(path: Path, add: str | None = None, revoke: str | None = None
             pairs.append((sid, token))
     elif revoke:
         if not held:
-            return 0, f"sender {revoke} is not registered; nothing changed"
+            return no(0, f"sender {revoke} is not registered; nothing changed")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
         pairs = [p for p in pairs if p[0] != revoke]
     else:
         if not held:
-            return 1, f"sender {finish} is not registered; nothing changed"
+            return no(1, f"sender {finish} is not registered; nothing changed")
         if held == 1:
-            return 0, f"sender {finish} has one token, no rotation in progress; nothing changed"
+            return no(0, f"sender {finish} has one token, no rotation in progress; nothing changed")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
         newest = [p for p in pairs if p[0] == finish][-1]
         pairs = [p for p in pairs if p[0] != finish or p == newest]
     new_line = f"{SENDERS_VAR}=" + ",".join(f"{k}={v}" for k, v in pairs)
@@ -205,24 +268,24 @@ def change_senders(path: Path, add: str | None = None, revoke: str | None = None
     try:
         problem = write_owner_only(tmp, "\n".join(lines) + "\n")
     except FileExistsError:
-        return 1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again"
+        return no(1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again")
     except Exception as exc:  # noqa: BLE001 - any failure: nothing changed, never a traceback
         problem = f"{type(exc).__name__}: {exc}"
     if problem:
-        return 1, f"{path} not changed: {problem}"
+        return no(1, f"{path} not changed: {problem}")
     try:
         os.replace(tmp, path)
     except OSError as exc:
         _discard_path(tmp)
-        return 1, f"{path} not changed: {type(exc).__name__}: {exc}"
-    verb = "added" if add else "revoked" if revoke else "rotated" if rotate else "finished the rotation of"
+        return no(1, f"{path} not changed: {type(exc).__name__}: {exc}")
+    done = "added" if add else "revoked" if revoke else "rotated" if rotate else "finished the rotation of"
     where = (f"its token is in {path} ({SENDERS_VAR}, after '{add}=')" if add
              else f"its new token is in {path} ({SENDERS_VAR}, the last '{rotate}=' pair); the old one keeps "
                   "working until --finish-sender" if rotate
              else f"only its newest token is left in {path}; the old one stops authenticating once ws1 restarts"
              if finish else "its token no longer authenticates once ws1 restarts")
-    return 0, (f"{verb} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens file "
-               "and restarts ws1-collectors)")
+    return SenderChange(0, f"{done} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens "
+                           "file and restarts ws1-collectors)", True)
 
 
 def _discard_path(path: Path) -> None:
