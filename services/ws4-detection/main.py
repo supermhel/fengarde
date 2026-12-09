@@ -53,6 +53,10 @@ OT_POINTS_DIR = _CONTRACTS / "ot-points"  # Phase 5, 2026-09-04
 
 
 class Detector:
+    # ADR-012 S13 class defaults: a Detector built without __init__ (tests use __new__) has lineage OFF.
+    lineage = None
+    lineage_status = "lineage tracker not initialised"
+
     def __init__(self, tenants_dir: Path | None = None,
                  rules_dir: Path | None = None,
                  allowlists_dir: Path | None = None,
@@ -878,10 +882,11 @@ def main():
     # see start_depth_watchdog's docstring for why internal topics aren't trimmed).
     log = get_logger("ws4-detection")
     from causal_alert import ws1_direct_is_set  # noqa: E402
-    if detector.lineage is not None:
-        log.info(f"reconstructed process lineage (ADR-012 S13): {detector.lineage_status}")
+    _lin_status = getattr(detector, "lineage_status", "lineage tracker not initialised")
+    if getattr(detector, "lineage", None) is not None:
+        log.info(f"reconstructed process lineage (ADR-012 S13): {_lin_status}")
     else:
-        log.warn(f"reconstructed process lineage (ADR-012 S13) is OFF: {detector.lineage_status}")
+        log.warn(f"reconstructed process lineage (ADR-012 S13) is OFF: {_lin_status}")
     if ws1_direct_is_set():
         # ADR-012 S2: the flag used to turn keys "observed" on the peer ip alone; a gateway/NAT address vouches for
         # nobody, so it is retired. Say so instead of silently ignoring an operator's setting.

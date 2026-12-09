@@ -664,8 +664,8 @@ def main(argv: list | None = None) -> int:
     if not args.scenario:  # the S13 twin is its own estate, not a registered storyline: full runs only
         import reconstructed_links  # noqa: PLC0415
         result["reconstructed_links"] = run_reconstructed_links(args.seed)
-        print("
-reconstructed_links (ADR-012 S13; SYNTHETIC builder-authored 4688/4689 estate; never causal, never "
+        print()
+        print("reconstructed_links (ADR-012 S13; SYNTHETIC builder-authored 4688/4689 estate; never causal, never "
               "pooled above):")
         print("  " + reconstructed_links.summary_line(result["reconstructed_links"]))
 

@@ -3,15 +3,15 @@ window.FG = {
  "counts": {
   "ahead": 0,
   "ai_rules": 5,
-  "claims": 74,
+  "claims": 76,
   "experimental": 5,
   "fail": 3,
   "insufficient": 6,
   "mitre": 55,
-  "not_tested": 5,
+  "not_tested": 6,
   "ot_rules": 8,
   "parsers": 21,
-  "pass": 60,
+  "pass": 61,
   "rules": 58,
   "stable": 53,
   "views": 11
