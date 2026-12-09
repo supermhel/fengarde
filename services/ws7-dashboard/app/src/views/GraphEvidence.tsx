@@ -12,7 +12,18 @@ export type Picked = { type: "edge"; index: number } | { type: "link"; index: nu
 const shortId = (s: string) => (s.length > 22 ? `${s.slice(0, 21)}…` : s);
 
 function KindTag({ kind }: { kind: Kind }) {
-  return <span className={`kind-tag k-${kind}`}>{kind}</span>;
+  const { lang } = useConsole();
+  // ADR-012 S13: the reconstructed chip is always written out (never colour only) and never styled like causal.
+  return <span className={`kind-tag k-${kind}`} data-kind={kind}>{G[lang].kindName[kind] ?? kind}</span>;
+}
+
+/** S13 sub-line of a reconstructed link: "(ungraded)", the lifetime grade, and "via N unalerted processes". */
+function ReconstructedNote({ l }: { l: GraphLink }) {
+  const { lang } = useConsole();
+  const g = G[lang];
+  const parts = [g.ungraded, g.grades[l.grade ?? ""] ?? g.grades.lifetime_untracked];
+  if (typeof l.hops === "number" && l.hops > 1) parts.push(g.viaUnalerted(l.hops - 1));
+  return <span className="muted recon-note"> · {parts.join(" · ")}</span>;
 }
 
 export function LinksTable({ links, truncated, picked, onPick }: {
@@ -35,7 +46,7 @@ export function LinksTable({ links, truncated, picked, onPick }: {
                   aria-label={`${g.bases[l.basis] || l.basis}: ${l.from_event_id} → ${l.to_event_id}, ${v.kind}`}
                   onClick={() => onPick(i)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }}>
-                  <td><KindTag kind={v.kind} />{v.declared && <span className="muted"> · {g.declared}</span>}</td>
+                  <td><KindTag kind={v.kind} />{v.declared && <span className="muted"> · {g.declared}</span>}{v.kind === "reconstructed" && <ReconstructedNote l={l} />}</td>
                   <td>{g.bases[l.basis] || l.basis}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{shortId(l.from_event_id)} → {shortId(l.to_event_id)}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{l.order}</td>
@@ -112,6 +123,7 @@ export function EvidenceDetail({ picked, edges, links, nodes, onClose }: {
         <dt>{g.kind}</dt>
         <dd><KindTag kind={v.kind} />{v.declared && <b className="declared"> · {g.declared}</b>} <span className="muted">{g.kindGloss[v.kind]}</span></dd>
         <dt>{g.basis}</dt><dd>{g.bases[l.basis] || l.basis}</dd>
+        {v.kind === "reconstructed" && <><dt>{g.grade}</dt><dd><ReconstructedNote l={l} /></dd></>}
         <dt>{g.from}</dt><dd className="mono">{l.from_event_id}{l.from_alert_ids?.length ? <span className="muted"> · {g.alerts}: {l.from_alert_ids.map(shortId).join(", ")}</span> : null}</dd>
         <dt>{g.to}</dt><dd className="mono">{l.to_event_id}{l.to_alert_ids?.length ? <span className="muted"> · {g.alerts}: {l.to_alert_ids.map(shortId).join(", ")}</span> : null}</dd>
         <dt>{g.keys}</dt>

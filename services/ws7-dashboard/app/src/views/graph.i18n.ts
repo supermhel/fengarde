@@ -14,12 +14,21 @@ const en = {
   kindGloss: {
     "entity-linked": "shared actor, IP or device in one alert",
     "time-ordered": "event-time intervals ordered, no key",
+    reconstructed: "FENGARDE rebuilt this parent-to-child link from host, process ID and start time. The log source carries no process ID that is unique by itself. Not causal.",
     "key-linked": "a shared key joins both alerts, but not every causal condition holds",
     causal: "shared key, order not contradicted, every hop keyed, sender observed",
   } as Record<Kind, string>,
   declared: "declared by the agent",
+  kindName: { reconstructed: "reconstructed" } as Partial<Record<Kind, string>>,
   basis: "Basis",
-  bases: { process_tree: "process tree", network_flow: "network flow", logon_session: "logon session", agent_session: "agent session", entity: "entity" } as Record<string, string>,
+  bases: { process_tree: "process tree", network_flow: "network flow", logon_session: "logon session", agent_session: "agent session", process_reconstructed: "reconstructed process link", entity: "entity" } as Record<string, string>,
+  grade: "Parent lifetime",
+  grades: {
+    lifetime_tracked: "parent lifetime tracked",
+    lifetime_untracked: "parent lifetime not tracked (no process-exit events from this host)",
+  } as Record<string, string>,
+  viaUnalerted: (n: number) => `via ${n} unalerted process${n === 1 ? "" : "es"}`,
+  ungraded: "(ungraded)",
   edgeKind: "Edge kind",
   from: "From",
   to: "To",
@@ -62,6 +71,8 @@ const en = {
     pathEntityHop: "a hop on the path is an entity edge.",
     pathHopNotCausal: "a hop on the path is not causal itself.",
     pathTooLong: "the path is longer than 8 hops.",
+    reconstructedByFengarde: "it is reconstructed by FENGARDE from host, process ID and start time, not a key the log source assigned.",
+    lifetimeUntracked: "the parent's lifetime is not tracked (no process-exit events from this host).",
   } as Record<Reason, string>,
 };
 
@@ -76,12 +87,21 @@ const de: typeof en = {
   kindGloss: {
     "entity-linked": "gemeinsamer Akteur, IP oder Gerät in einem Alarm",
     "time-ordered": "Ereigniszeit-Intervalle geordnet, kein Schlüssel",
+    reconstructed: "FENGARDE hat diese Eltern-Kind-Verknüpfung aus Host, Prozess-ID und Startzeit nachgebaut. Die Logquelle liefert keine eindeutige Prozess-ID. Nicht kausal.",
     "key-linked": "ein gemeinsamer Schlüssel verbindet beide Alarme, aber nicht jede Kausalbedingung ist erfüllt",
     causal: "gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über einen Schlüssel verknüpft, Absender beobachtet",
   },
   declared: "vom Agenten deklariert",
+  kindName: { reconstructed: "rekonstruiert" },
   basis: "Grundlage",
-  bases: { process_tree: "Prozessbaum", network_flow: "Netzwerkfluss", logon_session: "Anmeldesitzung", agent_session: "Agentensitzung", entity: "Entität" },
+  bases: { process_tree: "Prozessbaum", network_flow: "Netzwerkfluss", logon_session: "Anmeldesitzung", agent_session: "Agentensitzung", process_reconstructed: "rekonstruierte Prozessverknüpfung", entity: "Entität" },
+  grade: "Lebensdauer des Elternprozesses",
+  grades: {
+    lifetime_tracked: "Lebensdauer des Elternprozesses verfolgt",
+    lifetime_untracked: "Lebensdauer des Elternprozesses nicht verfolgt (keine Prozessende-Ereignisse von diesem Host)",
+  },
+  viaUnalerted: (n: number) => `über ${n} ${n === 1 ? "Prozess" : "Prozesse"} ohne Alarm`,
+  ungraded: "(nicht bewertet)",
   edgeKind: "Kantenart",
   from: "Von",
   to: "Nach",
@@ -124,6 +144,8 @@ const de: typeof en = {
     pathEntityHop: "ein Schritt auf dem Pfad eine Entitätskante ist.",
     pathHopNotCausal: "ein Schritt auf dem Pfad selbst nicht kausal ist.",
     pathTooLong: "der Pfad länger als 8 Schritte ist.",
+    reconstructedByFengarde: "sie von FENGARDE aus Host, Prozess-ID und Startzeit rekonstruiert ist, nicht über einen Schlüssel der Logquelle.",
+    lifetimeUntracked: "die Lebensdauer des Elternprozesses nicht verfolgt ist (keine Prozessende-Ereignisse von diesem Host).",
   },
 };
 
