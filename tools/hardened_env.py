@@ -157,7 +157,9 @@ def env_lock(path: Path) -> Iterator[None]:
 
     The lock holds a line unique to this run (PID, start time, random token). The release removes the file
     only while it still holds that line: if the lock was deleted by hand and another run took a new one, this
-    run leaves the other run's lock alone."""
+    run leaves the other run's lock alone, except in the instant between that check and the removal (only a
+    manual delete at that very moment can cause it). A run whose line could not be written removes the file
+    anyway: O_EXCL made it this run's own."""
     lock = lock_path(path)
     try:
         fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -165,13 +167,15 @@ def env_lock(path: Path) -> Iterator[None]:
         raise EnvLocked(locked_message(path) or f"{lock} was held by another run; run again") from None
     mine = (f"pid={os.getpid()} started={time.strftime('%Y-%m-%dT%H:%M:%S%z')} "
             f"token={secrets.token_hex(8)}\n")
+    written = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(mine)
+        written = True
         yield
     finally:
         with contextlib.suppress(OSError):
-            if lock.read_text(encoding="utf-8") == mine:
+            if not written or lock.read_text(encoding="utf-8") == mine:
                 lock.unlink()
 
 

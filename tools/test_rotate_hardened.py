@@ -673,7 +673,7 @@ def test_env_file_lock() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env, path, stack, rot, lines = sender_setup(Path(tmp))
         lock = path.with_name(path.name + ".lock")
-        held = "pid=4242 started=2026-12-09T15:00:00+0100 token=0123456789abcdef\n"
+        held = "pid=4242 started=2026-12-09T15:00:00+0100 token=" + "a" * 16 + "\n"  # low entropy: no secret-scanner hit
         lock.write_text(held, encoding="utf-8")
         holder = "held by pid 4242 since 2026-12-09T15:00:00+0100"
         before = path.read_text(encoding="utf-8")

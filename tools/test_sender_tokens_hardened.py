@@ -488,7 +488,7 @@ def test_env_lock_releases_only_its_own() -> None:
                   "a second run is refused and leaves the first run's lock in place")
             # The operator deletes the live lock by hand; another run takes a new one before this run ends.
             lock.unlink()
-            other = "pid=99999 started=2026-12-09T16:00:00+0100 token=fedcba9876543210\n"
+            other = "pid=99999 started=2026-12-09T16:00:00+0100 token=" + "b" * 16 + "\n"  # low entropy: no secret-scanner hit
             lock.write_text(other, encoding="utf-8")
         check(lock.exists() and lock.read_text(encoding="utf-8") == other,
               "leaving the block does not remove another run's lock")
@@ -497,6 +497,36 @@ def test_env_lock_releases_only_its_own() -> None:
             pass
         check(not lock.exists(), "leaving the block removes this run's own lock")
         check(he.locked_message(path) is None, "no lock: no refusal")
+        # Re-check N1: the PID line cannot be written. O_EXCL made the file this run's own, so it goes too.
+        real_fdopen = os.fdopen
+
+        class FailingWrite:
+            def __init__(self, fd: int, *a: object, **k: object) -> None:
+                self.fh = real_fdopen(fd, "w", encoding="utf-8")  # closed on exit, so Windows can unlink
+
+            def __enter__(self) -> "FailingWrite":
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                self.fh.close()
+
+            def write(self, text: str) -> int:
+                raise OSError(28, "No space left on device")
+        he.os.fdopen = FailingWrite  # type: ignore[assignment]
+        try:
+            try:
+                with he.env_lock(path):
+                    pass
+                raised = "nothing"
+            except OSError as exc:
+                raised = type(exc).__name__
+            r = he.edit_senders(path, add="fw-01")
+        finally:
+            he.os.fdopen = real_fdopen
+        check(raised == "OSError" and not lock.exists(), f"a failed PID-line write raises and removes its own lock: {raised}")
+        check((r.code, r.changed) == (1, False) and "cannot lock" in r.message and not lock.exists()
+              and he.SENDERS_VAR not in path.read_text(encoding="utf-8"),
+              f"edit_senders after a failed PID-line write: exit 1, nothing changed, no lock left: {r.message[:100]!r}")
 
 
 def test_refusals_change_nothing() -> None:
