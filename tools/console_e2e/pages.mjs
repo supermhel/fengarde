@@ -103,7 +103,7 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
     const rp = await page.evaluate(() => {
       const coming = [...document.querySelectorAll("#coming li")].map((li) => li.getAttribute("data-coming"));
       const hrefs = [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"));
-      return { coming, linked: coming.filter((p) => p && hrefs.some((h) => h.includes("/main/" + p))), reproduce: hrefs.some((h) => h.endsWith("/main/docs/guides/reproduce.md")) && hrefs.some((h) => h.endsWith("/main/TESTING.md")), verify: !!document.querySelector("#verify a.claim .badge") };
+      return { coming, linked: coming.filter((p) => p && hrefs.some((h) => h.includes("/main/" + p))), reproduce: hrefs.some((h) => h.endsWith("/main/docs/guides/reproduce.md")) && hrefs.some((h) => h.endsWith("/main/docs/guides/testing.md")), verify: !!document.querySelector("#verify a.claim .badge") };
     });
     ok(`${tag}: /reproduce: any coming item names its path and is not linked; merged docs/guides/reproduce.md, docs/guides/testing.md and the verifier step are`, rp.coming.every(Boolean) && rp.linked.length === 0 && rp.reproduce && rp.verify, JSON.stringify(rp));
 
