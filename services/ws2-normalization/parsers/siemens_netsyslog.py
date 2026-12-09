@@ -4,7 +4,7 @@ Source of the message vocabulary: Siemens Industry Online Support, entry 1098052
 Events - SCALANCE & RUGGEDCOM Network components", V1.0, 12/2021. That document lists, per IEC 62443-3-3
 requirement, the message templates the devices write. The regular expressions below are this project's
 own, written from those templates; no table or text of the document is reproduced here, and every test
-line is synthetic (RFC 5737 addresses, made-up users). No line in this repository was captured from a
+line is synthetic (documentation and reserved addresses, made-up users). No line in this repository was captured from a
 real device: what is proven is "the parser reads lines shaped like the documented templates", not
 "the parser reads every firmware's real output".
 
@@ -51,6 +51,14 @@ Deliberately not mapped (``None``):
   messages: no class in contracts/ocsf-classes.md fits them without stretching it. Path to yes: map them
   when a class (or a project-local activity) is agreed for each, with its own test.
 
+Routing. ``source_type=siemens_netsyslog`` is taken as given. On the ``generic_syslog`` path (what the ws1 syslog
+listener stamps on every line) WS-2 hands a line to this parser only when the parser fully parses it (see
+``parsers/__init__.py``); a plain SCALANCE sentence ("<iface>: User <u> ...") is claimed there only if, in addition,
+its PRI facility is local0 (when the line carries a PRI) and its interface word is one of ``SCALANCE_PREFIXES``
+(``claimable_from_generic``). Anything else stays a generic event.
+
+Framing: RFC 3164, RFC 5424 (one or more structured-data elements, or ``-``) and header-less lines.
+
 Device identity: the syslog HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device``, and for
 authentication / account events also to ``dst_endpoint`` (the device is the target of the logon). The
 SCALANCE-family rule pack groups on ``unmapped.siemens.device``; a line with no hostname cannot be attributed
@@ -78,9 +86,12 @@ _NET = 4001
 _MAX_LINE = 4096
 
 _PRI = re.compile(r"<(?P<pri>\d{1,3})>")
-# RFC 5424: "1 2026-12-08T10:00:00Z host app procid msgid [sd] msg" (sd may be "-")
+# RFC 5424: "1 2026-12-08T10:00:00Z host app procid msgid [sd][sd]... msg" (sd may be "-"). An SD element is
+# "[id param="value" ...]"; a quoted value may hold "]" and backslash escapes, so it is matched as a unit.
+_SD_ELEMENT = r'\[(?:[^\]\\"]|\\.|"(?:[^"\\]|\\.){0,1024}"){0,2048}\]'
 _RFC5424 = re.compile(
-    r"1\s+\S{10,40}\s+(?P<host>\S{1,255})\s+\S{1,48}\s+\S{1,128}\s+\S{1,32}\s+(?:-|\[.*?\])\s?(?P<msg>.*)",
+    r"1\s+\S{10,40}\s+(?P<host>\S{1,255})\s+\S{1,48}\s+\S{1,128}\s+\S{1,32}\s+(?:-|(?:" + _SD_ELEMENT
+    + r"){1,32})\s?(?P<msg>.*)",
     re.S)
 # RFC 3164: "Mmm dd hh:mm:ss host msg"
 _RFC3164 = re.compile(
@@ -133,6 +144,13 @@ _SCALANCE = [
      _ACCT, 4, "Success", SEV_MEDIUM),
 ]
 _SCALANCE_PREFIX = re.compile(_PREFIX)
+
+# The interface / protocol words the documented SCALANCE templates are written with (the document's examples:
+# local "Console"; network "WBM", "UDP", "TCP", "Telnet", "SSH", "Console", "PNIO", "PB", "OPC"). An explicit
+# source_type=siemens_netsyslog accepts any prefix; on the generic_syslog path a sentence is claimed only with one of
+# these words, so an application line shaped like "Worker: User u logged in." is not taken for a switch.
+SCALANCE_PREFIXES = frozenset({"Console", "WBM", "UDP", "TCP", "Telnet", "SSH", "PNIO", "PB", "OPC"})
+_LOCAL0 = 16  # syslog facility local0: the SCALANCE templates are documented on it
 
 _MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 _FIREWALL = re.compile(
@@ -250,6 +268,22 @@ class SiemensNetSyslogParser(Parser):
             # already holds the acting user ("changed own password" changes the actor's own account)
             event["unmapped"]["target_user"] = {"name": target or user}
         return event
+
+
+def claimable_from_generic(event: dict) -> bool:
+    """May a line that arrived as ``generic_syslog`` be handed to this parser, given the event it parsed to?
+
+    The firewall record and the RUGGEDCOM lines have shapes no other source writes (that is what the registry sniffs
+    for), so a full parse is enough. A plain SCALANCE sentence is short and generic-looking, so it is claimed only
+    if the line's PRI facility (when it has one) is local0 AND its interface word is a documented one.
+    """
+    siemens = (event.get("unmapped") or {}).get("siemens") or {}
+    if siemens.get("family") != "scalance" or str(siemens.get("event", "")).startswith("firewall_"):
+        return True
+    facility = siemens.get("facility")
+    if facility is not None and facility != _LOCAL0:
+        return False
+    return (siemens.get("interface") or siemens.get("protocol")) in SCALANCE_PREFIXES
 
 
 # ---- framing ------------------------------------------------------------------------------------

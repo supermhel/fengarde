@@ -33,7 +33,7 @@ from .mail_gateway import MailGatewayParser
 from .m365_audit import M365AuditParser
 from .suricata_eve import SuricataEveParser, looks_like_eve
 from .zeek_json import ZeekJsonParser
-from .siemens_netsyslog import SiemensNetSyslogParser
+from .siemens_netsyslog import SCALANCE_PREFIXES, SiemensNetSyslogParser, claimable_from_generic
 from .plugins import discover_plugin_parsers
 
 _REGISTRY: dict[str, Parser] = {
@@ -54,13 +54,17 @@ _ASA_TAG_RE = re.compile(r"%ASA-\d-\d+:")
 
 # Siemens SCALANCE / RUGGEDCOM (siemens_netsyslog.py): only shapes no other source writes are sniffed --
 # the SCALANCE firewall record ("ACCEPT(1) in:.. out:.. len:.. ... s-ip:"), the RUGGEDCOM "login failed,"
-# key='value' record and its "username:<u> usid:<n> started|stopped" session line. The generic
-# "<iface>: User <u> logged in." sentences are NOT sniffed (too plain to claim from generic_syslog);
-# they need source_type=siemens_netsyslog.
+# key='value' record and its "username:<u> usid:<n> started|stopped" session line. The plain
+# "<iface>: User <u> logged in." sentences are too generic for this sniff; they go through the stricter
+# _SCALANCE_SENTENCE_RE + claimable_from_generic check below (documented interface word, facility local0).
 _SIEMENS_SNIFF_RE = re.compile(
     r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
     r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
     r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
+# Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
+# "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
+_SCALANCE_SENTENCE_RE = re.compile(
+    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES)) + r"):\s+(?:Default user|User)\s")
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
@@ -230,6 +234,21 @@ def _claiming_text_parser(raw_payload: dict, raw: str) -> Optional[Parser]:
     return candidate if claimed else None
 
 
+def _claimed_scalance_sentence(raw_payload: dict, raw: str) -> Optional[Parser]:
+    """siemens_netsyslog for a plain SCALANCE sentence, only if ALL hold: the Siemens parser fully parses the
+    line; its PRI facility, when it has one, is local0; its interface word is a documented SCALANCE one
+    (claimable_from_generic). Otherwise None, and the line stays generic_syslog."""
+    if not _SCALANCE_SENTENCE_RE.search(raw[:4096]):
+        return None
+    candidate = _REGISTRY["siemens_netsyslog"]
+    try:
+        event = candidate.parse(raw_payload)
+        claimed = event is not None and claimable_from_generic(event)
+    except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
+        claimed = False
+    return candidate if claimed else None
+
+
 def resolve(raw_payload: dict) -> Optional[Parser]:
     """Pick a parser for a raw.events payload.
 
@@ -253,12 +272,14 @@ def resolve(raw_payload: dict) -> Optional[Parser]:
     if parser is not None:
         if st == "generic_syslog" and isinstance(raw, str) \
                 and not raw.lstrip().startswith("{"):
-            return _claiming_text_parser(raw_payload, raw) or parser
+            return (_claiming_text_parser(raw_payload, raw)
+                    or _claimed_scalance_sentence(raw_payload, raw) or parser)
         return parser
     # Text-line sources (raw is a syslog string, not JSON).
     if isinstance(raw, str) and not raw.lstrip().startswith("{"):
         # catch-all syslog is now reachable
-        return _sniff_text(raw) or _REGISTRY["generic_syslog"]
+        return (_sniff_text(raw) or _claimed_scalance_sentence(raw_payload, raw)
+                or _REGISTRY["generic_syslog"])
     rec = _as_record(raw)
     if rec is None:
         return None

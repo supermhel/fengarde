@@ -2,7 +2,7 @@
 
 Every line here is SYNTHETIC: written by this project from the message templates in Siemens Industry Online
 Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components", V1.0, 12/2021),
-with RFC 5737 addresses, made-up users and made-up hostnames. None was captured from a device, so these tests
+with documentation and reserved addresses, made-up users and made-up hostnames. None was captured from a device, so these tests
 prove the parser reads the documented shapes, not that it reads every firmware's real output.
 
 Run with:
@@ -233,9 +233,30 @@ class TestHonestNone(unittest.TestCase):
             RC + "login failed, reason='x', user='" + "', " * 1500,
             HDR + "WBM: User " + "a " * 1900 + "logged in from",
             "ACCEPT(1) in: out: len:1 " + "s-ip:" * 700,
+            "<131>1 2026-12-08T10:00:00Z h - - - " + '[a x="' * 670,      # structured-data floods
+            "<131>1 2026-12-08T10:00:00Z h - - - " + '[a x="1"]' * 31 + "[" + "b" * 3700,
         ):
             _parse(line)
         self.assertLess(time.perf_counter() - t0, 2.0)
+
+
+class TestRfc5424(_Base):
+
+    def test_no_structured_data(self):
+        ev = self.assertEvent("<131>1 2026-12-08T10:00:00Z sw-cell3 - - - - WBM: User mallory failed to log in "
+                              "from 203.0.113.66.", 3002, 4, "Failure", user="mallory", ip="203.0.113.66")
+        self.assertEqual(ev["unmapped"]["siemens"]["device"], "sw-cell3")
+
+    def test_several_structured_data_elements(self):
+        for sd in ('[origin ip="192.0.2.8"][meta sequenceId="7"]',
+                   '[a x="1"][b y="has ] inside"][c z="esc \\" quote"]'):
+            ev = self.assertEvent(f"<131>1 2026-12-08T10:00:00Z sw-cell3 - - - {sd} WBM: User mallory failed to "
+                                  "log in from 203.0.113.66.", 3002, 4, "Failure", user="mallory",
+                                  ip="203.0.113.66")
+            self.assertEqual(ev["unmapped"]["siemens"]["device"], "sw-cell3", sd)
+
+    def test_unterminated_structured_data_is_not_an_event(self):
+        self.assertIsNone(_parse('<131>1 2026-12-08T10:00:00Z sw-cell3 - - - [a x="1" WBM: User m failed to log in.'))
 
 
 class TestRouting(unittest.TestCase):
@@ -255,10 +276,40 @@ class TestRouting(unittest.TestCase):
         ):
             self.assertEqual(_routed(line), "siemens_netsyslog", line)
 
-    def test_plain_sentences_stay_on_generic_syslog(self):
-        """'<iface>: User <u> logged in.' is too plain to take from generic_syslog by content."""
+    def test_plain_sentences_are_claimed_on_local0_with_a_documented_interface(self):
+        """The ws1 syslog listener stamps every line generic_syslog; a SCALANCE sentence on local0 with a documented
+        interface word, which the parser fully parses, goes to siemens_netsyslog."""
         for line in (HDR + "Console: User opsadmin logged in.",
-                     HDR + "WBM: User mallory failed to log in from 203.0.113.66."):
+                     HDR + "Console: Default user admin logged in.",
+                     "<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from 203.0.113.66.",
+                     HDR + "SSH: Default user admin logged in from 198.51.100.7.",
+                     HDR + "Telnet: User opsadmin changed password of user tech4.",
+                     HDR + "WBM: User opsadmin created user-account svc7.",
+                     "Console: User opsadmin logged in."):  # no PRI: the facility test does not apply
+            self.assertEqual(_routed(line), "siemens_netsyslog", line)
+        for source_type in ("generic_syslog", "unknown_label"):
+            self.assertEqual(_routed(HDR + "PNIO: User opsadmin has logged in from 192.0.2.40.", source_type),
+                             "siemens_netsyslog")
+
+    def test_generic_app_line_on_another_facility_stays_generic(self):
+        for line in ("<14>Dec  8 10:00:00 app01 Console: User bob logged in.",       # user.info
+                     "<86>Dec  8 10:00:00 app01 Console: User bob logged in.",       # authpriv.info
+                     "<38>Dec  8 10:00:00 sw-cell3 WBM: User bob failed to log in from 203.0.113.66."):  # auth
+            self.assertEqual(_routed(line), "generic_syslog", line)
+
+    def test_unknown_interface_word_stays_generic(self):
+        for line in (HDR + "Worker: User bob logged in.",
+                     HDR + "webapp: User bob failed to log in from 203.0.113.66.",
+                     HDR + "console: User bob logged in.",                           # case matters
+                     HDR + "CLI: Default user admin logged in."):
+            self.assertEqual(_routed(line), "generic_syslog", line)
+        # the same word with an explicit source type is still parsed: the list only gates content routing
+        self.assertEqual(_routed(HDR + "Worker: User bob logged in.", "siemens_netsyslog"), "siemens_netsyslog")
+        self.assertIsNotNone(_parse(HDR + "Worker: User bob logged in."))
+
+    def test_sentence_the_parser_rejects_stays_generic(self):
+        for line in (HDR + "WBM: User bob logged in from somewhere.",
+                     HDR + "Console: User bob did something else."):
             self.assertEqual(_routed(line), "generic_syslog", line)
 
     def test_sniff_needs_the_parser_to_claim_the_line(self):
