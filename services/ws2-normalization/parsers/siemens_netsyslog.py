@@ -13,11 +13,11 @@ Covered (everything else returns ``None``, so WS-2 dead-letters it instead of gu
 SCALANCE (XB/XC/XF/XP/XR, XM/XR-500, M-800, S615, SC-600, W700/W1700; syslog facility local0):
 
     <iface>: User <u> logged in.                     -> 3002 Authentication, 1 Logon
-    <iface>: Default user <u> logged in.             -> 3002/1, unmapped.siemens.default_credential = true
+    <iface>: Default user <u> logged in.             -> 3002/1, unmapped.siemens.default_account = true
     <iface>: User <u> failed to log in.              -> 3002/4 Failure
     <iface>: User <u> logged out.                    -> 3002/2 Logoff
     <proto>: User <u> has logged in from <ip>.       -> 3002/1 (network)
-    <proto>: Default user <u> logged in from <ip>.   -> 3002/1, default_credential = true
+    <proto>: Default user <u> logged in from <ip>.   -> 3002/1, default_account = true
     <proto>: User <u> failed to log in from <ip>.    -> 3002/4
     <proto>: User <u> [has ]logged out from <ip>.    -> 3002/2
     <proto>: User <u> changed own password.          -> 3003 Account Change, 3 Password Change
@@ -26,6 +26,10 @@ SCALANCE (XB/XC/XF/XP/XR, XM/XR-500, M-800, S615, SC-600, W700/W1700; syslog fac
     <proto>: User <u> deleted user-account <t>.      -> 3003/4 Delete
     ACCEPT|REJECT|DROP(n) in:.. out:.. len:.. s-mac:.. d-mac:.. s-ip:.. d-ip:.. proto:sp->dp
                                                      -> 4001 Network Activity, 7 Accept / 6 Deny
+
+``default_account = true`` means the device reported that its default (built-in) account logged in. The document
+calls this a hint that the default setup may be unchanged; it does not say the message stops once the default
+password is changed, so the field does not claim the factory password still works.
 
 RUGGEDCOM RX1400 (facilities auth / authpriv / daemon):
 
@@ -233,7 +237,7 @@ class SiemensNetSyslogParser(Parser):
             if hit.get(key):
                 siemens[key] = hit[key]
         if hit["event"].startswith("default_user_logon"):
-            siemens["default_credential"] = True
+            siemens["default_account"] = True
         event["unmapped"] = {"siemens": siemens}
 
         if cls == _NET:

@@ -339,7 +339,7 @@ FIXTURES: dict[str, list[dict]] = {
                  "CreationTime": "2026-07-20T10:00:01Z"}, "meta": {}},
     ],
     # Synthetic lines written from the templates in Siemens doc 109805218 V1.0 (no device capture):
-    # RFC 5737 addresses, made-up users and hostnames.
+    # documentation addresses, made-up users and hostnames.
     "siemens_netsyslog": [
         {"raw": "<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from 203.0.113.66.",
          "meta": {}},

@@ -103,7 +103,7 @@ class TestSiemensSyslogEndToEnd(unittest.TestCase):
         self.assertEqual(families, ["ruggedcom", "scalance"])
         for e in siemens:
             self.assertEqual(e["type_uid"], e["class_uid"] * 100 + e["activity_id"])
-        default = [e for e in siemens if e["unmapped"]["siemens"].get("default_credential")]
+        default = [e for e in siemens if e["unmapped"]["siemens"].get("default_account")]
         self.assertEqual(len(default), 1)
         self.assertEqual(default[0]["unmapped"]["siemens"]["device"], "sw-cell3")
 

@@ -1,7 +1,7 @@
 """ot_netdevice_failed_logon_burst + ot_netdevice_default_credential_logon fire on siemens_netsyslog output.
 
 Loads the REAL rule YAML and feeds it events produced by the REAL siemens_netsyslog parser. The syslog lines
-are SYNTHETIC (written from the templates in Siemens doc 109805218 V1.0; RFC 5737 addresses, made-up users and
+are SYNTHETIC (written from the templates in Siemens doc 109805218 V1.0; documentation addresses, made-up users and
 hostnames), so this proves rule-versus-parser agreement on the documented shapes, not behaviour on a capture.
 Zero infra (in-process window).
 

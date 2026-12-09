@@ -63,11 +63,11 @@ class TestScalanceAuthentication(_Base):
                          ("scalance", "logon_local", "Console", "sw-cell3"))
         self.assertEqual(s["facility"], 16)  # local0
         self.assertEqual(ev["dst_endpoint"], {"hostname": "sw-cell3"})
-        self.assertNotIn("default_credential", s)
+        self.assertNotIn("default_account", s)
 
     def test_local_default_user_logon(self):
         ev = self.assertEvent(HDR + "Console: Default user admin logged in.", 3002, 1, "Success", "admin")
-        self.assertIs(ev["unmapped"]["siemens"]["default_credential"], True)
+        self.assertIs(ev["unmapped"]["siemens"]["default_account"], True)
         self.assertEqual(ev["severity_id"], 3)  # MEDIUM: a success, but on a factory account
 
     def test_local_failed_logon(self):
@@ -85,7 +85,7 @@ class TestScalanceAuthentication(_Base):
     def test_network_default_user_logon(self):
         ev = self.assertEvent(HDR + "WBM: Default user admin logged in from 198.51.100.7.", 3002, 1, "Success",
                               "admin", "198.51.100.7")
-        self.assertIs(ev["unmapped"]["siemens"]["default_credential"], True)
+        self.assertIs(ev["unmapped"]["siemens"]["default_account"], True)
 
     def test_network_failed_logon(self):
         self.assertEvent(HDR + "WBM: User mallory failed to log in from 203.0.113.66.", 3002, 4, "Failure",
