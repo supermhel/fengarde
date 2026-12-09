@@ -30,6 +30,7 @@ from shared.envelope import valid_tenant_id  # noqa: E402
 import engine as _engine  # noqa: E402
 from engine import evidence_window_key, load_rules  # noqa: E402
 from causal_alert import build_causal_keys  # noqa: E402
+from lineage import LineageTracker, lineage_enabled  # noqa: E402
 from shared.window import DequeWindowCounter  # noqa: E402
 from scoring import Scorer  # noqa: E402
 from tenants import tenant_of, load_disabled_rules, load_enabled_rules  # noqa: E402
@@ -147,6 +148,10 @@ class Detector:
         # same lock means a reader can never observe a half-swapped rule set.
         self.rules, self._by_class_uid = self._load()
         self._rules_lock = threading.RLock()
+        # ADR-012 S13: the lineage tracker behind the RECONSTRUCTED process-link tier (lineage.py). Per-process
+        # state, so it is off when the operator declares more than one WS-4 replica (lineage_enabled).
+        _on, self.lineage_status = lineage_enabled()
+        self.lineage = LineageTracker() if _on else None
 
     def record_fire(self, rule_id: str, ts: float | None = None) -> None:
         """Record that ``rule_id`` fired, for the rule-health Prometheus surface."""
@@ -219,6 +224,10 @@ class Detector:
             "detection_time_clamped_total": _engine.CLAMP_STATS["time_clamped"],
             "detection_rule_reload_failed_total": self.stats["reload_failed"],
         })
+        if self.lineage is not None:
+            lm = self.lineage.metrics()
+            out.update({f"lineage_{k}": v for k, v in lm.items() if isinstance(v, int)})
+            out.update({f"lineage_reject_{k}_total": v for k, v in lm["rejects"].items()})
         return out
 
     def _load(self, strict_empty: bool = False):
@@ -292,8 +301,17 @@ class Detector:
             self._by_class_uid = new_by_class_uid
         return True
 
+    def alert_lineage(self, event: dict):
+        """ADR-012 S13: the alert ``lineage`` field for this trigger event (None when the tracker is off or the
+        event is not a process start). Read-only; call after ``process(event)``."""
+        return self.lineage.alert_lineage(event) if self.lineage is not None else None
+
     def process(self, event: dict):
         """Return (scored_event, matched_rules, action)."""
+        if self.lineage is not None and isinstance(event, dict):
+            # ADR-012 S13: every process start / exit updates the lineage state BEFORE rule evaluation, so an
+            # alert on this very event can already name its own process and its verified ancestors.
+            self.lineage.observe(event)
         if self._force_linear_scan:
             # Measurement-only path (see __init__ docstring): every rule,
             # no bucket index -- the pre-B1 linear scan.
@@ -508,10 +526,11 @@ class Detector:
         bus.produce("scored.events", key=key, payload=event)
         self.stats["scored"] += 1
         n_alerts = n_ai = n_clf = 0
+        lineage = self.alert_lineage(event) if matched else None
         for rule in matched:
             # R4-28: `(event.get("siem") or {})` so a defensive read never raises
             # on a siem:null envelope (process() normalizes it to a dict anyway).
-            alert = make_alert(event, rule, (event.get("siem") or {})["score"])
+            alert = make_alert(event, rule, (event.get("siem") or {})["score"], lineage=lineage)
             bus.produce("alerts", key=alert["alert_id"], payload=alert)
             self.record_fire(rule.id)
             self.stats["alerts"] += 1
@@ -661,7 +680,7 @@ def start_rule_reload_watcher(detector: "Detector", shutdown, interval_s: float,
     return t
 
 
-def make_alert(event, rule, score):
+def make_alert(event, rule, score, lineage=None):
     # Review finding (2026-08-27): contributing_event_ids_with_omitted returns
     # the omitted count SEPARATELY from the ids list -- see engine.py's
     # Rule.contributing_event_ids docstring for why an in-band sentinel
@@ -726,6 +745,10 @@ def make_alert(event, rule, score):
     causal_keys = build_causal_keys(event)
     if causal_keys:
         alert["causal_keys"] = causal_keys
+    # ADR-012 S13: the RECONSTRUCTED process chain (Detector.alert_lineage), a separate field that is never part of
+    # causal_keys, never counts toward its 6-key cap and never feeds the causal gate. Omitted when absent.
+    if isinstance(lineage, dict) and lineage.get("self"):
+        alert["lineage"] = lineage
     if event_ids_omitted:
         # Only present when the _MAX_CONTRIBUTING_IDS cap actually bit (same
         # "omitted when absent" convention this alert doc already uses for
@@ -855,6 +878,10 @@ def main():
     # see start_depth_watchdog's docstring for why internal topics aren't trimmed).
     log = get_logger("ws4-detection")
     from causal_alert import ws1_direct_is_set  # noqa: E402
+    if detector.lineage is not None:
+        log.info(f"reconstructed process lineage (ADR-012 S13): {detector.lineage_status}")
+    else:
+        log.warn(f"reconstructed process lineage (ADR-012 S13) is OFF: {detector.lineage_status}")
     if ws1_direct_is_set():
         # ADR-012 S2: the flag used to turn keys "observed" on the peer ip alone; a gateway/NAT address vouches for
         # nobody, so it is retired. Say so instead of silently ignoring an operator's setting.
