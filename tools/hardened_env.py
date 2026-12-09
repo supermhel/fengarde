@@ -3,6 +3,8 @@
     python tools/hardened_env.py --write infra/hardened.env
     python tools/hardened_env.py --add-sender <id>       # per-sender HTTP ingest token (S3b h)
     python tools/hardened_env.py --revoke-sender <id>
+    python tools/hardened_env.py --rotate-sender <id>    # a second token; the old one keeps working
+    python tools/hardened_env.py --finish-sender <id>    # drop the old token once the shipper switched
 
 Every value comes from `secrets` (the OS random source). The file is owner-only from the moment
 it exists (POSIX: created with mode 600; Windows: created with a protected access list that grants
@@ -16,7 +18,11 @@ Per-sender ingest tokens (ADR-012 amendment S2, roadmap S3b h) live in the same 
 FENGARDE_INGEST_SENDER_TOKENS as `<id>=<token>` pairs separated by commas. --add-sender and
 --revoke-sender rewrite the file: a new owner-only file is written next to it (the same checks
 as --write) and then atomically replaces it. They print the sender id, never a token: the
-shipper's token is read from the file. Compose passes the variable only to the one-shot
+shipper's token is read from the file. --rotate-sender adds a second token for a registered sender
+(the same id listed twice, newest last; ws1 accepts up to 4 per sender), so the shipper can switch
+while the old token still works, and --finish-sender then keeps only the newest. `make
+rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` does the same and restarts the running stack.
+Compose passes the variable only to the one-shot
 `ingest-sender-tokens` service, which writes it into ws1's read-only sender-tokens file.
 
 Character set: letters, digits, '-' and '_' only, so a value is safe in an env file, in a
@@ -49,6 +55,8 @@ SENDERS_VAR = "FENGARDE_INGEST_SENDER_TOKENS"
 SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")
 SENDER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
 SENDER_TOKEN_LENGTH = 48
+# ws1's own limit (http_json_collector.MAX_TOKENS_PER_SENDER): one id may hold this many tokens at once.
+MAX_TOKENS_PER_SENDER = 4
 
 # name -> (length, needs all four character classes, comment)
 SECRETS = {
@@ -101,28 +109,49 @@ def render() -> str:
     return "\n".join(lines)
 
 
-def parse_senders(value: str) -> dict[str, str]:
-    """`id=token,id=token` -> {id: token}. Raises ValueError naming the pair's position, never a value.
-    Empty pairs are skipped; nothing is trimmed, because the renderer does not trim either."""
-    out: dict[str, str] = {}
+def parse_sender_pairs(value: str) -> list[tuple[str, str]]:
+    """`id=token,id=token` -> [(id, token), ...] in list order. Raises ValueError naming the pair's position,
+    never a value. Empty pairs are skipped; nothing is trimmed, because the renderer does not trim either.
+
+    One id may be listed up to MAX_TOKENS_PER_SENDER times (ws1's own limit): that is a token rotation in
+    progress (`--rotate-sender`), and every listed token authenticates as that one sender. Within one id the
+    list order is the age order: the last token is the newest. A token may appear only once in the list."""
+    out: list[tuple[str, str]] = []
+    count: dict[str, int] = {}
+    tokens: set[str] = set()
     for i, pair in enumerate((p for p in value.split(",") if p), 1):
         sid, sep, token = pair.partition("=")
         if not sep or not SENDER_ID.fullmatch(sid) or not SENDER_TOKEN.fullmatch(token):
             raise ValueError(f"{SENDERS_VAR} pair #{i} is not <id>=<token> (id: 1-31 of A-Z a-z 0-9 . _ : @ -; "
                              "token: 32-512 of A-Z a-z 0-9 _ -)")
-        if sid in out:
-            raise ValueError(f"{SENDERS_VAR} pair #{i}: the sender id is listed twice")
-        if token in out.values():
+        count[sid] = count.get(sid, 0) + 1
+        if count[sid] > MAX_TOKENS_PER_SENDER:
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the sender id is listed more than {MAX_TOKENS_PER_SENDER} "
+                             f"times (ws1 accepts at most {MAX_TOKENS_PER_SENDER} tokens per sender)")
+        if token in tokens:
             raise ValueError(f"{SENDERS_VAR} pair #{i}: the token is listed twice (it must name exactly one sender)")
-        out[sid] = token
+        tokens.add(token)
+        out.append((sid, token))
     return out
 
 
-def change_senders(path: Path, add: str | None = None, revoke: str | None = None) -> tuple[int, str]:
-    """Add or revoke one sender in the env file at `path`. Returns (exit code, message); the message names
-    the sender id and the file, never a token. The new content goes to `<path>.new` through
-    write_owner_only and then replaces `path` atomically, so the file is owner-only at every moment."""
-    sid = add or revoke or ""
+def parse_senders(value: str) -> dict[str, str]:
+    """`id=token,...` -> {id: its newest token}, checked as parse_sender_pairs checks it (which see for
+    every token of an id while a rotation is in progress)."""
+    return dict(parse_sender_pairs(value))
+
+
+def change_senders(path: Path, add: str | None = None, revoke: str | None = None, rotate: str | None = None,
+                   finish: str | None = None) -> tuple[int, str]:
+    """Add, revoke, rotate or finish rotating one sender in the env file at `path`. Returns (exit code,
+    message); the message names the sender id and the file, never a token. The new content goes to
+    `<path>.new` through write_owner_only and then replaces `path` atomically, so the file is owner-only at
+    every moment.
+
+    rotate: append a second token for a registered sender; the old one keeps working, so its shipper can
+    switch before anything is refused. finish: keep only that sender's newest token (the old ones stop
+    authenticating once ws1 restarts). A sender with a rotation in progress cannot be rotated again."""
+    sid = add or revoke or rotate or finish or ""
     if not SENDER_ID.fullmatch(sid):
         return 2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -"
     try:
@@ -133,23 +162,41 @@ def change_senders(path: Path, add: str | None = None, revoke: str | None = None
     if len(idx) > 1:
         return 1, f"{path} sets {SENDERS_VAR} more than once; fix it by hand first"
     try:
-        senders = parse_senders(lines[idx[0]].split("=", 1)[1] if idx else "")
+        pairs = parse_sender_pairs(lines[idx[0]].split("=", 1)[1] if idx else "")
     except ValueError as exc:
         return 1, f"{path}: {exc}"
-    if add:
-        if add in senders:
-            return 1, f"sender {add} is already registered; nothing changed (revoke it first to issue a new token)"
+    held = sum(1 for k, _ in pairs if k == sid)
+    if add or rotate:
+        if add and held:
+            return 1, (f"sender {add} is already registered; nothing changed (rotate its token with "
+                       "--rotate-sender, or revoke it first)")
+        if rotate and not held:
+            return 1, f"sender {rotate} is not registered; nothing changed (issue its first token with --add-sender)"
+        if rotate and held > 1:
+            return 1, (f"sender {rotate} already has a rotation in progress ({held} tokens); nothing changed. Finish "
+                       "it first with --finish-sender once its shipper uses the newest token")
         shared = next((line.split("=", 1)[1] for line in lines if line.startswith("FENGARDE_INGEST_TOKEN=")), "")
-        taken = set(senders.values()) | {shared}
+        taken = {t for _, t in pairs} | {shared}
         token = make_secret(SENDER_TOKEN_LENGTH, False)
         while token in taken:
             token = make_secret(SENDER_TOKEN_LENGTH, False)
-        senders[add] = token
-    elif revoke not in senders:
-        return 0, f"sender {revoke} is not registered; nothing changed"
+        if rotate:  # right after the sender's current token: the newest stays last for this id
+            at = max(i for i, (k, _) in enumerate(pairs) if k == sid) + 1
+            pairs.insert(at, (sid, token))
+        else:
+            pairs.append((sid, token))
+    elif revoke:
+        if not held:
+            return 0, f"sender {revoke} is not registered; nothing changed"
+        pairs = [p for p in pairs if p[0] != revoke]
     else:
-        del senders[revoke]
-    new_line = f"{SENDERS_VAR}=" + ",".join(f"{k}={v}" for k, v in senders.items())
+        if not held:
+            return 1, f"sender {finish} is not registered; nothing changed"
+        if held == 1:
+            return 0, f"sender {finish} has one token, no rotation in progress; nothing changed"
+        newest = [p for p in pairs if p[0] == finish][-1]
+        pairs = [p for p in pairs if p[0] != finish or p == newest]
+    new_line = f"{SENDERS_VAR}=" + ",".join(f"{k}={v}" for k, v in pairs)
     if idx:
         lines[idx[0]] = new_line
     else:
@@ -168,9 +215,12 @@ def change_senders(path: Path, add: str | None = None, revoke: str | None = None
     except OSError as exc:
         _discard_path(tmp)
         return 1, f"{path} not changed: {type(exc).__name__}: {exc}"
-    verb = "added" if add else "revoked"
+    verb = "added" if add else "revoked" if revoke else "rotated" if rotate else "finished the rotation of"
     where = (f"its token is in {path} ({SENDERS_VAR}, after '{add}=')" if add
-             else "its token no longer authenticates once ws1 restarts")
+             else f"its new token is in {path} ({SENDERS_VAR}, the last '{rotate}=' pair); the old one keeps "
+                  "working until --finish-sender" if rotate
+             else f"only its newest token is left in {path}; the old one stops authenticating once ws1 restarts"
+             if finish else "its token no longer authenticates once ws1 restarts")
     return 0, (f"{verb} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens file "
                "and restarts ws1-collectors)")
 
@@ -409,11 +459,14 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument("--write", type=Path, metavar="FILE", help="file to create (refuses to overwrite)")
     what.add_argument("--add-sender", metavar="ID", help="issue a per-sender HTTP ingest token")
     what.add_argument("--revoke-sender", metavar="ID", help="remove a sender's token")
+    what.add_argument("--rotate-sender", metavar="ID", help="add a second token for a sender (the old one stays)")
+    what.add_argument("--finish-sender", metavar="ID", help="keep only a sender's newest token")
     ap.add_argument("--env-file", type=Path, default=Path("infra/hardened.env"),
-                    help="env file for --add-sender / --revoke-sender (default: infra/hardened.env)")
+                    help="env file for the sender options (default: infra/hardened.env)")
     args = ap.parse_args(argv)
     if args.write is None:
-        rc, msg = change_senders(args.env_file, add=args.add_sender, revoke=args.revoke_sender)
+        rc, msg = change_senders(args.env_file, add=args.add_sender, revoke=args.revoke_sender,
+                                 rotate=args.rotate_sender, finish=args.finish_sender)
         print(f"hardened_env: {msg}", file=sys.stderr if rc else sys.stdout)
         return rc
     path: Path = args.write

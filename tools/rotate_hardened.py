@@ -3,6 +3,8 @@
     make rotate-hardened                                                   # the default set
     python tools/rotate_hardened.py --env-file infra/hardened.env --dry-run
     python tools/rotate_hardened.py --env-file infra/hardened.env --only FENGARDE_INGEST_TOKEN
+    make rotate-hardened ROTATE_ARGS="--rotate-sender fw-01"               # per-sender token, step 1
+    make rotate-hardened ROTATE_ARGS="--finish-sender fw-01"               # step 2, once the shipper switched
 
 Some secrets are stored by a service after its first start, so a new value in infra/hardened.env
 alone changes nothing there; this tool changes them in the service first, then in the file:
@@ -23,6 +25,15 @@ read "asserted" (no "observed" key) once WS-2 holds the new one, and ws1 and ws2
 `up -d` but not at the same instant. Never rotated here: FENGARDE_API_KEY_PEPPER
 (stored WS-6 key hashes depend on it) and FENGARDE_ADMIN_PASSWORD (used only while the RBAC store
 is empty; change console passwords in the console).
+
+Per-sender ingest tokens (FENGARDE_INGEST_SENDER_TOKENS) rotate in two runs, one sender at a time, because the
+shipper holds the token: --rotate-sender <id> adds a second token for that sender and keeps the old one, so the
+sender is never refused; give the shipper the new token (the last `<id>=` pair in the env file), then
+--finish-sender <id> drops the old one. Each run changes only the env file (through hardened_env.change_senders,
+owner-only and atomic) and then runs `up -d` of the running services, which re-runs the ingest-sender-tokens
+renderer and restarts ws1-collectors (ws1 depends on it with restart: true). No service API is involved, so there
+is nothing to undo: a refusal changes nothing (exit 2), and a failed restart exits 4 with the env file already
+changed. These modes take no other secret in the same run.
 
 Order, so that a failure either leaves the services on their old values, checked, or says plainly
 that it cannot tell:
@@ -299,6 +310,55 @@ class Rotation:
                 bad.append(f"{name} (compose project {owner!r})" if owner else f"{name} (not from compose)")
         return sorted(bad)
 
+    # ---- per-sender tokens (two runs: rotate, then finish)
+    def execute_sender(self, sender: str, finish: bool, dry_run: bool, restart: bool) -> int:
+        verb = "finish the rotation of" if finish else "rotate"
+        if not hardened_env.SENDER_ID.fullmatch(sender):
+            self.out("rotate_hardened: the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -. Nothing done.")
+            return 2
+        if self.staged.exists():
+            self.out(f"rotate_hardened: {self.staged} exists from an interrupted rotation; resolve it first (run "
+                     "without --rotate-sender for the steps). Nothing done.")
+            return 2
+        try:
+            pairs = hardened_env.parse_sender_pairs(read_env(self.env_file.read_text(encoding="utf-8"))
+                                                    .get(hardened_env.SENDERS_VAR, ""))
+            held = sum(1 for k, _ in pairs if k == sender)
+            running = self.running()
+            if "ws1-collectors" not in running:
+                raise ValueError("ws1-collectors is not running: change the env file with tools/hardened_env.py "
+                                 f"--{'finish' if finish else 'rotate'}-sender and start the stack with make up-hardened")
+            bad = self.clashes(running)
+            if bad:
+                raise ValueError("container name(s) already used outside this compose project, so the restart "
+                                 f"would fail with services stopped: {', '.join(bad)}. Remove or rename them first")
+        except (ValueError, StepFailed) as exc:
+            self.out(f"rotate_hardened: {exc}. Nothing done.")
+            return 2
+        if dry_run:
+            self.out(f"would {verb} sender {sender} ({held} token(s) now; environment, applied on restart)")
+            return 0
+        code, msg = hardened_env.change_senders(self.env_file, rotate=None if finish else sender,
+                                                finish=sender if finish else None)
+        changed = code == 0 and not msg.endswith("nothing changed")
+        self.out(f"rotate_hardened: {msg.split('. Apply:')[0]}" + ("" if changed else ". Nothing done."))
+        if not changed:
+            return 0 if code == 0 else 2
+        cmd = ["up", "-d", *sorted(running)]
+        if not restart:
+            self.out("not restarted (--no-restart): run "
+                     f"`{' '.join(self.compose + ['--env-file', str(self.env_file)] + cmd)}` to apply")
+            return 0
+        code, _ = self._compose(*cmd)
+        if code != 0:
+            self.out("rotate_hardened: the env file is changed, but `docker compose up -d` failed and services may be "
+                     "stopped. Fix the error above, then run: "
+                     + " ".join(self.compose + ["--env-file", str(self.env_file)] + cmd))
+            return 4
+        self.out("containers recreated: the sender-tokens file is re-rendered and ws1 restarted"
+                 + ("" if finish else f"; give the new token to {sender}'s shipper, then run --finish-sender {sender}"))
+        return 0
+
     # ---- the rotation
     def plan(self, only: list[str] | None, env: dict[str, str], running: set[str]) -> list[str]:
         if only:
@@ -459,13 +519,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--env-file", type=Path, default=ROOT / "infra" / "hardened.env")
     ap.add_argument("--project-name", "-p", default=os.environ.get("COMPOSE_PROJECT_NAME"),
                     help="compose project name, if the stack was started with one")
-    ap.add_argument("--only", default="", help="comma-separated secret names to rotate instead of the default set")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--only", default="", help="comma-separated secret names to rotate instead of the default set")
+    what.add_argument("--rotate-sender", metavar="ID", help="add a second ingest token for this sender (step 1)")
+    what.add_argument("--finish-sender", metavar="ID", help="drop this sender's old ingest token (step 2)")
     ap.add_argument("--dry-run", action="store_true", help="list what would rotate; change nothing")
     ap.add_argument("--no-restart", action="store_true", help="do not run `docker compose up -d` afterwards")
     args = ap.parse_args(argv)
     if not args.env_file.is_file():
         print(f"rotate_hardened: {args.env_file} not found", file=sys.stderr)
         return 2
+    sender = args.rotate_sender or args.finish_sender
+    if sender:
+        return Rotation(args.env_file, args.project_name).execute_sender(
+            sender, finish=bool(args.finish_sender), dry_run=args.dry_run, restart=not args.no_restart)
     only = [k.strip() for k in args.only.split(",") if k.strip()] or None
     return Rotation(args.env_file, args.project_name).execute(only, args.dry_run, not args.no_restart)
 

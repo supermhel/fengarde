@@ -14,7 +14,11 @@ test needs no Docker. What must hold:
 - a fixed container_name that another compose project uses stops the tool before any change;
 - --no-restart is refused while the OpenSearch admin password rotates;
 - refused secrets (pepper, first console admin) and unknown names change nothing;
-- --dry-run, --no-restart, Grafana not running, a leftover .rotating file, OpenSearch down.
+- --dry-run, --no-restart, Grafana not running, a leftover .rotating file, OpenSearch down;
+- per-sender tokens (--rotate-sender, then --finish-sender): only that sender's tokens change in the env
+  file (old kept, new added; then only the newest kept), followed by one `up -d` of the running services;
+  ws1 not running, an unknown or invalid id, a rotation already in progress or a name clash change nothing
+  (exit 2); a failed restart exits 4; no token on a command line or in the output.
 
 The live rotation is in docs/hardened-profile.md.
 
@@ -545,6 +549,90 @@ def test_container_name_clash() -> None:
         check(rot.execute(None, dry_run=False, restart=True) == 0, f"a name up -d does not touch is fine: {lines}")
 
 
+SENDER_A = "Test-only-sender-token-fw01-0123456789abcdefABCDEF"
+SENDER_B = "Test-only-sender-token-gw02-0123456789abcdefABCDEF"
+
+
+def sender_setup(tmp: Path, running: set[str] | None = None):
+    env = fake_env()
+    env[hardened_env.SENDERS_VAR] = f"fw-01={SENDER_A},gw-02={SENDER_B}"
+    path = tmp / "hardened.env"
+    path.write_text(env_text(env), encoding="utf-8")
+    stack = FakeStack(env, running if running is not None else {"opensearch", "redis", "ws1-collectors", "ws3-indexer"})
+    lines: list[str] = []
+    return env, path, stack, rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append), lines
+
+
+def sender_pairs(path: Path) -> list[tuple[str, str]]:
+    return hardened_env.parse_sender_pairs(rh.read_env(path.read_text(encoding="utf-8"))[hardened_env.SENDERS_VAR])
+
+
+def test_sender_rotation() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 0, f"--rotate-sender: {lines}")
+        pairs = sender_pairs(path)
+        fw = [t for k, t in pairs if k == "fw-01"]
+        check(len(fw) == 2 and fw[0] == SENDER_A and fw[1] != SENDER_A, "rotate: old token kept, new one added")
+        check(("gw-02", SENDER_B) in pairs, "rotate: the other sender is unchanged")
+        new = rh.read_env(path.read_text(encoding="utf-8"))
+        check([k for k in env if new[k] != env[k]] == [hardened_env.SENDERS_VAR], "rotate: no other key changes")
+        check(stack.patches == 0 and len(stack.restarts) == 1
+              and stack.restarts[0][-6:] == ["up", "-d", *sorted(stack.running)],
+              f"rotate: no API call, one up -d of the running services: {stack.restarts}")
+        check(any("--finish-sender fw-01" in ln for ln in lines), f"rotate names the next step: {lines}")
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 2
+              and sender_pairs(path) == pairs and len(stack.restarts) == 1, "a second rotation in progress: exit 2, nothing done")
+        check(rot.execute_sender("fw-01", finish=True, dry_run=False, restart=True) == 0, f"--finish-sender: {lines}")
+        check(sender_pairs(path) == [("fw-01", fw[1]), ("gw-02", SENDER_B)] and len(stack.restarts) == 2,
+              "finish: only the newest token of fw-01 is left, then one more restart")
+        check(rot.execute_sender("fw-01", finish=True, dry_run=False, restart=True) == 0 and len(stack.restarts) == 2,
+              "finishing again: exit 0, no restart")
+        no_leak(stack, lines, [SENDER_A, SENDER_B, fw[1]], "sender rotation")
+        if os.name == "posix":
+            check((path.stat().st_mode & 0o777) == 0o600, "env file stays mode 600")
+
+
+def test_sender_rotation_refusals() -> None:
+    for label, running, sender, arrange in (
+            ("ws1 not running", {"opensearch", "redis"}, "fw-01", None),
+            ("unknown sender", None, "nobody", None),
+            ("invalid id", None, "bad id", None),
+            ("name clash", None, "fw-01", lambda s: s.containers.__setitem__("siem-ws3-indexer-init", "infra"))):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, path, stack, rot, lines = sender_setup(Path(tmp), running)
+            if arrange:
+                arrange(stack)
+            before = path.read_text(encoding="utf-8")
+            check(rot.execute_sender(sender, finish=False, dry_run=False, restart=True) == 2, f"{label}: exit 2 ({lines})")
+            check(path.read_text(encoding="utf-8") == before and not stack.restarts, f"{label}: nothing done")
+            no_leak(stack, lines, [SENDER_A, SENDER_B], label)
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        before = path.read_text(encoding="utf-8")
+        check(rot.execute_sender("fw-01", finish=False, dry_run=True, restart=True) == 0
+              and path.read_text(encoding="utf-8") == before and not stack.restarts
+              and any(ln.startswith("would rotate sender fw-01") for ln in lines), f"dry run changes nothing: {lines}")
+        stack.fail_up = True
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=True) == 4, "a failed restart exits 4")
+        check(len([k for k, _ in sender_pairs(path) if k == "fw-01"]) == 2
+              and any("services may be stopped" in ln and " up -d " in ln for ln in lines),
+              f"a failed restart: env file changed, the command to run is given: {lines[-1:]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = sender_setup(Path(tmp))
+        check(rot.execute_sender("fw-01", finish=False, dry_run=False, restart=False) == 0 and not stack.restarts
+              and any("up -d" in ln for ln in lines), "--no-restart: env file changed, the command is printed")
+    import contextlib
+    import io
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            rh.main(["--env-file", __file__, "--only", "REDIS_PASSWORD", "--rotate-sender", "fw-01"])
+        code = None
+    except SystemExit as exc:
+        code = exc.code
+    check(code == 2, f"--rotate-sender with --only is refused by the argument parser (exit 2), got {code}")
+
+
 def test_admin_script() -> None:
     script = rh.ADMIN_CURL
     check('"$(cat "$T/tls.pass")"' in script and "| curl -s -K -" in script,
@@ -558,7 +646,8 @@ if __name__ == "__main__":
                test_opensearch_failure, test_only_and_refusals, test_fixes_a_leading_dash_value, test_preconditions,
                test_review_r1_login_503,
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
-               test_rotating_file_ignored, test_container_name_clash, test_admin_script):
+               test_rotating_file_ignored, test_container_name_clash, test_sender_rotation,
+               test_sender_rotation_refusals, test_admin_script):
         fn()
     if FAILS:
         print("[FAIL] rotate_hardened:", *FAILS, sep="\n  - ")
@@ -567,5 +656,6 @@ if __name__ == "__main__":
           "password checked by login, then the env file and a restart; failures roll back with each undo "
           "registered first and checked (R1-R3), else STATE UNCERTAIN with .rotating kept; name clashes and "
           "--no-restart with the admin password refused; refused and unknown names change nothing; a leading-dash "
-          "Dashboards password is replaced by a safe one; no value on "
+          "Dashboards password is replaced by a safe one; per-sender tokens rotate in two runs (old kept, then "
+          "dropped) with one restart each and refusals changing nothing; no value on "
           "a command line or in the output")
