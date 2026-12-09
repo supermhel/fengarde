@@ -138,9 +138,16 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
     "active_directory", "cef", "cisco_asa", "cloudtrail", "db_audit",
     "dns_query", "generic_syslog", "inventory_diff", "k8s_audit", "linux_ssh",
     "m365_audit", "mail_gateway", "mcp_agent", "modbus_anomaly", "n8n_audit",
-    "opcua_audit", "siemens_netsyslog", "suricata_eve", "sysmon", "vmware_vsphere",
-    "windows_eventlog", "zeek_json",
+    "opcua_audit", "suricata_eve", "sysmon", "vmware_vsphere", "windows_eventlog",
+    "zeek_json",
 })
+
+#: ws2 parsers deliberately NOT accepted over HTTP. siemens_netsyslog reads a plain syslog text line, but HTTP ingest
+#: only takes JSON objects and hands the object itself to WS-2 as ``raw``, so every such record would be accepted
+#: here and dead-lettered there (PR #304 review). Those devices ship over the syslog listeners instead, where WS-2
+#: routes their lines by a claim-checked content sniff. The drift check in test_http_json_ingest.py subtracts this
+#: set from the ws2 registry before comparing.
+NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"siemens_netsyslog"})
 
 FORMATS = ("ndjson", "json-array")
 
