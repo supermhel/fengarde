@@ -240,9 +240,25 @@ def _common_refused_connection_scan() -> Probe:
     return Probe("common_refused_connection_scan", "refused_scan", "zeek_json", 15, 2_000, build, {"ip": set_ip})
 
 
+def _ot_netdevice_failed_logon_burst() -> Probe:
+    # 2026-12-08 (branch wp/siemens-netsyslog): five failed web logons on ONE Siemens SCALANCE device in 20 s
+    # (threshold 5 / 300 s, group_by unmapped.siemens.device = the syslog HOSTNAME). Synthetic line written from
+    # the message template in Siemens doc 109805218 V1.0 with RFC 5737 / made-up values; the key kind is the device.
+    def build(i, t):
+        return "siemens_netsyslog", (f"<131>Dec  8 10:00:{i:02d} sw-probe-0 WBM: User guess{i:02d} "
+                                     f"failed to log in from 203.0.113.66.")
+
+    def set_device(p, j):
+        p["raw"] = p["raw"].replace(" sw-probe-0 ", f" sw-probe-{j + 1} ", 1)
+        return True
+    return Probe("ot_netdevice_failed_logon_burst", "netdevice_guessing", "siemens_netsyslog", 5, 4_000, build,
+                 {"net_device": set_device})
+
+
 _FACTORIES = (_agent_tool_call_burst, _bank_mass_card_read, _common_beaconing, _common_ids_high_severity_alert,
               _common_bruteforce_sourceless, _common_impossible_travel, _common_refused_connection_scan, _common_password_spray,
-              _common_password_spray_by_source, _common_port_sweep, _common_rapid_account_lifecycle, _ot_new_engineering_connection)
+              _common_password_spray_by_source, _common_port_sweep, _common_rapid_account_lifecycle, _ot_new_engineering_connection,
+              _ot_netdevice_failed_logon_burst)
 
 
 def all_probes() -> dict:

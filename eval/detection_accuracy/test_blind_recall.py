@@ -166,7 +166,9 @@ def row_of(results: dict, dataset_suffix: str, label: str | None = None) -> dict
     return hits[0]
 
 
-def reduced_rules_dir(dst: Path, drop_prefixes=("common_bruteforce", "common_password_spray")) -> Path:
+# Every rule tagged in the T1110 family, so the reduced set has none left for a T1110.001 label.
+def reduced_rules_dir(dst: Path, drop_prefixes=("common_bruteforce", "common_password_spray",
+                                                "ot_netdevice_failed_logon_burst")) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
     for f in RULES.glob("*.yml"):
         if not f.name.startswith(drop_prefixes):
