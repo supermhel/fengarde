@@ -747,9 +747,13 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    Sysmon 1 + 4688 + 4689 on 2 machines and a PID-churn phase.
 2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
    clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
-3. A lost parent start whose PID and image match an older process with no exit record links to that older process
-   (only ever `lifetime_untracked`; 10 wrong of 1924 links with 20 % of starts dropped). Without 4689 the tracker cannot
-   know the old process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon.
+3. A lost parent start whose PID and image match an older process with no exit record links to that older process.
+   On a host without 4689 that link is graded `lifetime_untracked` (10 wrong of 1924 links with 20 % of starts
+   dropped). On a host WITH 4689 it needs the old process's exit to be lost too (or delivered after the child), and it
+   is then graded `lifetime_tracked`: the tracker cannot tell a lost exit from a live process (review of PR #311,
+   probes R2b / R5; not measured by a twin control yet). Without an exit record the tracker cannot know the old
+   process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon, and a
+   `drop_exits_and_starts` control that measures the tracked-grade case.
 4. Two live holders of one PID (impossible on a real host, `pid_compress_overlap`, reported) drop untracked precision
    to 0.941.
 5. Scope asserted: without a per-sender token two streams under one host name share one tracker (10 cross-stream
@@ -759,6 +763,21 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 7. `arrival_jitter`, OpTC scale (proposal 6.2, owner: later) and ETW / DCStart snapshots (proposal 3.5) are not built.
 8. The parent is the parent of record: PPID spoofing changes what 4688 and Sysmon both report (shared limit with
    `process_tree`).
+9. Capacity (review of PR #311, B1). Eviction at `HOST_CAP` and at `MAX_HOSTS` uses lazy heaps, O(log n) per record:
+   the earlier full scan cost 15.7 ms per start at 8 192 lifetimes. Memory is bounded by `MAX_LIFETIMES` over all
+   hosts (default 250 000, `FENGARDE_LINEAGE_MAX_LIFETIMES`): past it, whole least-recently-touched hosts are
+   dropped and come back cold. A host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after
+   about 8 192 starts and then holds about the last 8 192. The numbers are in ws4 `INTERFACE.md`. The 10-second prune
+   pass is still a scan of one host's PIDs, about once per 10 s of event time per host. Path: measure on an RD1 /
+   OpTC-scale capture.
+10. Replay (review of PR #311, S1 / N3). A redelivered record changes nothing: it is dropped before the clock check,
+   against the held state and a bounded set of recent record identities (32 768). A UNIQUE record more than 1 s late
+   still opens a clock epoch (limit 2). After a ws4 restart the tracker is cold, so a redelivered trigger re-emits
+   its deterministic `alert_id` with a different (usually empty) `lineage`; ws8 keeps the first copy it saw.
+11. Grading gaps (review of PR #311, N1 / N2). A child 4688 without `ParentProcessName` (pre-Windows 10 / Server
+   2016 builds) skips the reuse name check, so that hop is graded `lifetime_untracked`. ws8 links to the nearest
+   alerted ancestor that is still a live member of the incident: an ancestor that was alerted but has aged out of
+   the window or the member cap is skipped, so the hop count can pass over an alerted process.
 
 ## Open questions
 

@@ -8,4 +8,6 @@
   WS-4 replica. Proven by `test_lineage_fields.py`, `test_lineage.py`, `test_reconstructed_links.py` (ws8 and twin)
   and the `reconstructed_links` section of the scenario matrix: on a SYNTHETIC 4-host estate both grades pass the
   gate (precision 1.0, Wilson lower bound 0.997, n 1453 and 1468, 2 hosts each) with every control holding. Not
-  graded on a real capture (claims row `reconstructed-real-capture`, NOT TESTED).
+  graded on a real capture (claims row `reconstructed-real-capture`, NOT TESTED). Memory is bounded: at most
+  8 192 lifetimes per host and 250 000 in all (`FENGARDE_LINEAGE_MAX_LIFETIMES`, about 0.75 KB each), with O(log n)
+  eviction; a redelivered record changes nothing.

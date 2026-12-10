@@ -1570,8 +1570,9 @@ claims:
     because reordering reads as clock steps); two live holders of one PID (impossible on a real host)
     drop the untracked precision to 0.941; without a per-sender token two streams under one host name share
     a tracker (10 cross-stream links); a lost parent start whose PID and image match an older process with
-    no exit record links to that process (lifetime_untracked only; 10 wrong of 1924 under 20 % dropped
-    starts). Memory backend only: lineage is off with more than one ws4 replica (the Redis backend is not
+    no exit record links to that process (on a host without 4689 graded lifetime_untracked, 10 wrong of
+    1924 under 20 % dropped starts; on a host with 4689 only when the old exit is lost too, and then graded
+    lifetime_tracked, not yet measured by a control). Memory backend only: lineage is off with more than one ws4 replica (the Redis backend is not
     built). The local B7 lab slices (61 s each, no 4689) gave no usable grade: the cold-host guard rejected
     nearly every start (Step 0, measured locally, not in the repo).
   exit: "The gate fails or a gating control stops holding in the scenario_matrix lane, or a reconstructed link is ever labelled causal."
