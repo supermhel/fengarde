@@ -772,8 +772,17 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    `FENGARDE_LINEAGE_MAX_LIFETIMES`) with lifetimes: past it, whole least-recently-touched hosts are dropped and come
    back cold. Trade-off: a tombstone is never dropped alone before `HORIZON`, because it may be what blocks a false
    link, so the cap costs recall instead: a host that sustains more than about 45 new PIDs per second past
-   `HOST_CAP` (32 768 tombstones within the 15-minute horizon) is dropped and is blind for 60 s each time.
-   Measured ceiling at the default caps: 138 MiB (tracemalloc; the numbers and shapes are in ws4 `INTERFACE.md`). A
+   `HOST_CAP` (32 768 tombstones within the 15-minute horizon) is dropped each time. A dropped host (at `TOMB_CAP`,
+   `MAX_HOSTS` or `MAX_LIFETIMES`) loses every lifetime it held: it is cold for 60 s, and after that a child of any
+   process started before the drop still never links, because no start for its parent is held (rule 6); only
+   processes started after the drop can be parents again. Hosts are evicted least recently touched first by ARRIVAL
+   order, never by the sender's clock (re-review of PR #311, S4: one token sending records dated ten years ahead
+   filled `MAX_HOSTS` with hosts that were never evicted, and a victim host's links went from all to none, for good).
+   A host whose first record is future-dated is cold from its first real record, not until that date (N16). Memory
+   (S5): images are held as 128-bit digests, so a lifetime costs the same with any path length, and a host's tables
+   are rebuilt once it holds less than a quarter of its peak. Highest measured at the default caps, with the inputs
+   named in ws4 `INTERFACE.md`: 177.6 MiB (tracemalloc). This is a measurement, not a proven bound: strings in the host
+   key (tenant, sender, host name) are held per host and per redelivery identity. A
    host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after about 8 192 starts and then
    holds about the last 8 192. The 10-second prune pass scans one host's PIDs and its tombstones (at most `HOST_CAP`
    + `TOMB_CAP` entries), about once per 10 s of event time per host. Path: measure on an RD1 / OpTC-scale capture.
