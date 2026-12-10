@@ -125,6 +125,51 @@ top of the policy:
   bucket; the old copy disappears with its index. A record that gets no update
   in the last 35 days before its bucket expires is deleted with it.
 
+**Late and backfilled records.** The bucket name comes from the source's
+first-seen time, but ISM counts the 365 days from the day the bucket index was
+*created*. So how long a record that arrives late is kept depends on its age:
+
+| First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again) |
+|---|---|---|
+| more than 330 days ago (a backfill) | today's | 365 days after it arrived |
+| 330 days ago or less, its day's bucket already exists | that day's | that bucket's delete, 365 days after the bucket was created (its day, or later if it was first created late): as little as 35 days after it arrived |
+| 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 moves it to today's |
+
+An update keeps a record alive in every case: it is moved before its bucket is
+deleted (the rule above).
+
+**Why the bucket keeps the source time (S7b follow-up F6).** Bucketing these two
+families by WS-3's processing day instead would cap their bucket count at one
+per day of operation. It would not cap the cluster's: `events-*`, `alerts-*` and
+`incidents-*` are day-bucketed by source time too, with no floor, so a source
+that sends logs spread over N past days already creates up to N buckets in each
+of those families. Entities and graphs add two more buckets per such day. A
+floor on source time belongs in one rule for every family, not in these two
+alone; it is a follow-up, not built. Until then, watch the shard count after a
+replay or backfill (`GET _cat/shards?v`): each bucket is one primary shard and
+one replica (the index templates below).
+
+**Index templates (S7b follow-up F5).** `contracts/opensearch-mappings/entities.json`
+(`entities-*.*.*`) and `incident-graphs.json` (`incident-graphs-*.*.*`) give every new
+day bucket one shard, one replica and the same mapping (`dynamic: false`: the ids,
+tenant and times are mapped, the record body stays in `_source`), so buckets
+cannot drift apart. The patterns are the ISM ones, so a flat pre-S7b index
+(`entities`, `entities-{tenant}`) re-created later, by a rollback or a restore,
+does not take the template. The CI `opensearch-integration` lane proves this on
+a real cluster with the security plugin off. `infra/provision.sh` and `tools/migrate_opensearch.py`
+install them. A template applies only to indices created after it is installed:
+buckets made before keep the mapping OpenSearch guessed for them, and
+Dashboards may show a field as conflicting across old and new buckets.
+
+**Placement lookups (S7b follow-up F2).** WS-3 looks up where each id already
+lives once per batch: one `terms` search on `_id` over `entities*` (or
+`incident-graphs*`) per 500 ids that its 300-second cache does not know. That
+replaced one search per id. A 429 or 5xx answer is retried once in place; a
+second failure fails every uncached message of that family in the batch, so two
+versions of one id still fail together. Each search still fans out to every
+bucket's shards, so its cost grows with retention and tenants. It has not been
+measured under load.
+
 Limits: if you shorten the delete age below 330 days, lower
 `canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
 and only come back with their next update. Until the old index is gone,
@@ -133,7 +178,9 @@ and tenant adds shards; count them on a small cluster. The live OpenSearch CI
 lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 (`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
 flat indices, and that entity lookups work across buckets. The 365-day delete
-itself is not exercised; on your cluster, check
+itself is not exercised; a short-age test policy attached the same way
+(`ism_template`) deleted its index by age on a live cluster on 2026-12-08
+(`docs/live-checks-2026-12-08.md` section 2c). On your cluster, check
 `GET _plugins/_ism/explain/entities-*` after provisioning.
 
 ### Migrating the older flat indices
@@ -142,16 +189,29 @@ Installations that ran before S7b have flat `entities`, `entities-<tenant>`,
 `incident-graphs` and `incident-graphs-<tenant>` indices. Nothing is moved
 automatically: records already there are still read and updated there, only ids
 seen for the first time go into day buckets, and **no policy matches the flat
-indices**, so they stay until you act. Options (the reindex and delete steps
-have not been rehearsed on a live cluster; take a snapshot first):
+indices**, so they stay until you act. Options (option 2 was rehearsed for
+`entities` on a live hardened cluster on 2026-12-08, `docs/live-checks-2026-12-08.md`
+section 2c; take a snapshot first):
 
 1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,
    not with updates.
-2. **Move them under retention:** stop `ws3-indexer`, `POST _reindex` from
-   `entities` to `entities-<today as YYYY.MM.DD>` (same for the other three
-   names, keeping the tenant part), check the document counts match, delete the
-   flat index, start `ws3-indexer`. The policy counts from the new index's
-   creation, so the copied records get a full year.
+2. **Move them under retention:** stop `ws3-indexer`. First look the flat
+   index's ids up in every day bucket (`POST entities-*.*.*/_search` with a
+   `terms` query on `_id`, in batches): WS-3 keeps updating a flat record where
+   it is, so normally there is no hit, but an id written into a bucket by hand
+   (or by an earlier, partial migration) would otherwise end up in two places.
+   For each hit the bucket copy is the live one: delete that id from the flat
+   index. Then `POST _reindex` with `{"conflicts": "proceed", "source": {"index":
+   "entities"}, "dest": {"index": "entities-<today as YYYY.MM.DD>", "op_type":
+   "create"}}` (same for the other three names, keeping the tenant part), and
+   check that `created` equals the flat index's document count, with
+   `version_conflicts` 0 and `failures` empty. `op_type: create` is the safe
+   default either way: in the rehearsal a plain `_reindex` overwrote a record
+   already in today's bucket (seeded by hand there) with the older flat copy;
+   with `create` the bucket's record was kept and counted as a version conflict.
+   Delete the flat index, start `ws3-indexer`. The policy counts from the
+   bucket's creation, so the copied records get a full year from then. The
+   bucket lookup step was not part of the rehearsal.
 3. **Delete them.** An entity is stored again at its next update, with only the
    history WS-9 still holds. A graph of an incident that gets no further update
    is gone for good.

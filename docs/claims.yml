@@ -372,7 +372,7 @@ claims:
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
+  quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
@@ -477,6 +477,7 @@ claims:
     - path: docs/fresh-clone-2026-12-02.md
     - path: docs/live-verification-2026-12-02.md
     - path: Makefile
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -493,6 +494,7 @@ claims:
     534 s from `git clone` to the first alert, counting both preflights that the
     page's `make preflight` + `make demo` run (129 s and 8 s; the repeat measured
     separately). On Windows `make` does not exist, so both commands fail as typed.
+    Re-measured 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
   exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -512,10 +514,10 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "21 parsers, all to OCSF 1.10.0 with the FENGARDE profile deviations listed in contracts/ocsf-classes.md."
+  claim: "22 parsers, all to OCSF 1.10.0 with the FENGARDE profile deviations listed in contracts/ocsf-classes.md."
   source: README.md
-  readme: "Parsers (21)"
-  quote: "| **Parsers (21)** | ✅ Works |"
+  readme: "Parsers (22)"
+  quote: "| **Parsers (22)** | ✅ Works |"
   status: PASS
   runs_in: gate
   evidence:
@@ -525,7 +527,7 @@ claims:
     - path: tools/check_counts.py
     - path: tools/test_ocsf_profile.py
       cmd: python tools/test_ocsf_profile.py
-  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile."
+  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
   exit: "A parser stops producing valid OCSF, emits an undeclared class/activity pair, or the count drifts."
 
 - id: cap-live-syslog
@@ -545,10 +547,10 @@ claims:
 
 - id: cap-rules
   area: detection
-  claim: "58 detection rules (53 stable, 5 experimental); 55 carry a MITRE tag."
+  claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
   source: README.md
-  readme: "Detection rules (58)"
-  quote: "| **Detection rules (58)** | ✅ Works (53 stable; 5 experimental"
+  readme: "Detection rules (60)"
+  quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
   status: PASS
   runs_in: gate
   evidence:
@@ -556,7 +558,7 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon and Suricata/Zeek rules rest on authored fixtures, not a real sensor capture (the README says so)."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
@@ -974,6 +976,7 @@ claims:
       cmd: python tools/test_ism_coverage.py
     - path: infra/provision.sh
     - path: docs/sizing.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     Roadmap S7, ISM retention (PR #236); not the S7/PROFINET parser (row notdone-s7).
     Zero-infra: derives the index names WS-3 can write from router.route() for every
@@ -982,6 +985,7 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
@@ -1094,17 +1098,19 @@ claims:
       cmd: python tools/test_hardened_live_check.py
     - path: infra/hardened-sender-tokens.sh
     - path: docs/hardened-profile.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     PR #279 (roadmap S3b item h). Gate: test_sender_tokens_hardened.py checks that no
     other container gets a token (also through docker compose config), the add and
     revoke rules, that tool, renderer, strict check and ws1 agree on the rules, and runs
     the renderer with sh on good and bad lists. Live CI: hardened-boot issues two senders;
-    hardened_live_check.py checks the tokens file 10001:999 0400 with one line per sender,
+    hardened_live_check.py checks the tokens file 10001:999 0400 with one line per token,
     no token list in ws1's environment, only the renderer holds a token, the sender's
     token 200 with siem.sender.auth.id indexed, shared-token events without one; and
     test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
     showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
     rotate-hardened; those two are the path to covering the whole lifecycle in CI.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py), not yet run live.
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
@@ -1125,23 +1131,28 @@ claims:
     - path: contracts/opensearch-mappings/ism-entities-365d.json
     - path: contracts/opensearch-mappings/ism-incident-graphs-365d.json
     - path: docs/sizing.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     PR #260 (roadmap S7b). Zero-infra: placement, the move near retention, a backfill
     starting in today's bucket, and a failed placement lookup leaving later messages for
     the same id unacked so an older redelivery cannot overwrite a newer one. Live
     OpenSearch CI: the two-dot policy patterns attach to day buckets (default and tenant)
-    and the lookup finds a record across buckets. Not exercised: the ISM delete itself
+    and the lookup finds a record across buckets. S7b follow-ups (PR #293), proven in live CI
+    with the security plugin off: new day buckets take the entities / incident-graphs index
+    templates and the batched locate_canonical lookup matches find_entity; the hardened
+    fengarde_indexer role and its upgrade PATCH stay unproven live. Not exercised: the ISM delete itself
     and migrating pre-S7b flat indices, which keep no policy (migration note in
     docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run). Not run: incident-graphs and tenant flat indices, the 365-day age itself.
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer core (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested; nothing in the pipeline calls them yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested: on the memory bus a seal.leaves message goes in and a signed seal.checkpoints message comes out; in the stack it runs idle because nothing publishes seal.leaves yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
-  quote: "Nothing in the pipeline calls them yet: no running service and no bus topic"
+  quote: "nothing publishes `seal.leaves` until ws3 does, so it runs idle there, and evidence packages do not cite checkpoints yet"
   status: PASS
   runs_in: gate
   evidence:
@@ -1151,19 +1162,33 @@ claims:
       cmd: python services/ws10-sealer/test_sealer_core.py
     - path: services/ws10-sealer/test_ed25519_signer.py
       cmd: python services/ws10-sealer/test_ed25519_signer.py
+    - path: services/ws10-sealer/test_service_e2e.py
+      cmd: python services/ws10-sealer/test_service_e2e.py
+    - path: services/ws10-sealer/test_poison_restart.py
+      cmd: python services/ws10-sealer/test_poison_restart.py
     - path: services/ws10-sealer/INTERFACE.md
     - path: docs/adr/013-evidence-sealing.md
   note: >-
-    PRs #259 (WP-1, library) and #264 (WP-2a, sealer core). The library matches the
-    Certificate Transparency reference roots, a naive RFC implementation up to 70 leaves,
-    and verifies all inclusion and consistency proofs up to 40 leaves while rejecting
-    20,566 tampered variants. The core refuses to start on a tampered log, undoes or
-    poisons a failed write, quarantines torn tails, and passes RFC 8032 test vector 1.
-    Claimed at its real level: a library and a core, not a running service. The store is
-    local, not write-once. The evidence package is unchanged, so row
-    evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-2b (the sealer as a
-    service on the bus), WP-3 (ws3 publishes leaves), WP-4 (sealed package and
-    fengarde-verify v2), which moves evidence-tamper-evident for sealed blocks.
+    PRs #259 (WP-1, library), #264 (WP-2a, sealer core) and WP-2b (the service). The
+    library matches the Certificate Transparency reference roots, a naive RFC
+    implementation up to 70 leaves, and verifies all inclusion and consistency proofs up to
+    40 leaves while rejecting 20,566 tampered variants. The core refuses to start on a
+    tampered log, undoes or poisons a failed write, quarantines torn tails, and passes RFC
+    8032 test vector 1. The service test checks a checkpoint the way a verifier would: the
+    signature from the message fields and the public key, an inclusion proof built from
+    leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
+    restart test covers a failed fsync (not acked, the unsynced leaf cut from leaves.bin,
+    reopened, and the redelivery appended and fsynced again before its receipt), a failed
+    cut-back (fatal, and a HALT file refuses the next start), a changed
+    log (fatal), checkpoints published in order across restarts, one writer per store and
+    the production signer allow-list. The compose wiring (demo and
+    hardened profile) is checked by the hardened-boot CI job: the sealer must come up
+    healthy, its key file 0400 and owned by its user, with no OpenSearch setting and no key
+    material in any container's configuration. Not proven: sealing of pipeline data, since
+    nothing publishes seal.leaves before WP-3. The store is local, not write-once.
+    Evidence packages are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path
+    to that claim: WP-3 (ws3 publishes leaves), WP-4 (sealed package and fengarde-verify
+    v2), which moves evidence-tamper-evident for sealed blocks.
   exit: "Any cited test fails, or a README row claims sealing of the pipeline before WP-4 lands."
 
 # ------------------------------------------------------------ What is real: not done
@@ -1205,6 +1230,14 @@ claims:
   runs_in: none
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
+  note: >-
+    2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
+    a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
+    user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
+    the message text), so each plant defines its own vocabulary and there is no fixed vendor list to parse.
+    The Siemens network components (SCALANCE, RUGGEDCOM RX1400) do publish a fixed security-event list
+    (doc 109805218 V1.0); the siemens_netsyslog parser covers those instead, tested on synthetic lines only
+    (row cap-parsers). This row stays NOT TESTED: no S7/PROFINET parser exists.
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
@@ -1257,7 +1290,7 @@ claims:
     the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
     nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the
     full corpus 2026-12-02 (run 46898645052, splunk 263,261 + EVTX 2,082
-    supported records): 6 of 58 rules are graded on real data (5 with real
+    supported records): on that 58-rule build, 6 are graded on real data (5 with real
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
@@ -1300,7 +1333,7 @@ claims:
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
   source: README.md
   readme: "Performance: zero-infra"
-  quote: "not re-measured on the 58-rule set"
+  quote: "not re-measured on the 60-rule set"
   status: INSUFFICIENT
   runs_in: manual
   evidence:
@@ -1308,7 +1341,7 @@ claims:
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules.
+    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
     D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
     The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
   exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
@@ -1654,6 +1687,7 @@ claims:
     - path: tools/test_hardened_live_check.py
       cmd: python tools/test_hardened_live_check.py
     - path: docs/hardened-profile.md
+    - path: docs/live-checks-2026-12-08.md
   note: >-
     CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
     tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
@@ -1692,4 +1726,5 @@ claims:
     failed on a name clash with another project's container, the tool exited 1, and the message was improved. Review-fix
     run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
     password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2, fresh volumes): the merged profile (volume guard, own OpenSearch TLS, sender tokens) booted in 284 s and passed tools/hardened_live_check.py; `make rotate-hardened` (default set, Grafana not running) exit 0 after 146 s, each OpenSearch user new 200 / old 401, Redis old refused.
   exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."

@@ -10,7 +10,7 @@ import os
 import sys
 import time as _time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
@@ -214,21 +214,31 @@ def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
 #: ADR-012: cap on a copied ws1 sender value (a self-label can be arbitrarily long).
 _SENDER_MAX_LEN = 128
 
-#: ADR-012 S2 integrity: meta.sender_auth values dropped because the ws1 signature was missing or wrong (or WS-2
-#: has no FENGARDE_SENDER_AUTH_KEY). Read by the daemon's /metrics; plain int, one worker thread writes it.
-SENDER_AUTH_STATS = {"sender_auth_rejected": 0}
+#: ADR-012 S2 integrity: meta.sender_auth values dropped, by reason. ``sender_auth_rejected``: WS-2 holds a usable
+#: FENGARDE_SENDER_AUTH_KEY and the ws1 signature is missing, malformed or wrong (a forgery attempt, a moved value or
+#: a ws1 with another key). ``sender_auth_unkeyed``: WS-2 has no usable key, so nothing can be checked (a
+#: misconfiguration: every genuine per-sender event lands here). Read by the daemon's /metrics; plain ints, one worker
+#: thread writes them.
+SENDER_AUTH_STATS = {"sender_auth_rejected": 0, "sender_auth_unkeyed": 0}
+
+#: ``_check_sender_auth``'s verdict when WS-2 has no usable key (distinct from None = present but not valid).
+_UNKEYED: Any = object()
 
 #: ``_stamp_sender``'s default: verify ``raw_payload`` itself (callers that already checked pass the verdict).
 _CHECK_HERE: Any = object()
 
 
-def _check_sender_auth(raw_payload: Any) -> Optional[tuple]:
-    """``(method, id)`` when ``meta.sender_auth`` carries ws1's valid signature over this payload as received,
-    else None (also when there is no ``sender_auth`` at all)."""
+def _check_sender_auth(raw_payload: Any) -> Any:
+    """``(method, id)`` when ``meta.sender_auth`` carries ws1's valid signature over this payload as received;
+    ``_UNKEYED`` when there is a ``sender_auth`` but WS-2 has no usable key; else None (no ``sender_auth`` at all, or
+    one whose signature is missing, malformed or wrong)."""
     meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
     if not isinstance(meta, dict) or "sender_auth" not in meta:
         return None
-    return verified_sender_auth(_sender_auth_key(), raw_payload)
+    key = _sender_auth_key()
+    if key is None:
+        return _UNKEYED
+    return verified_sender_auth(key, raw_payload)
 
 
 def _stamp_sender(event: dict, raw_payload: dict, sender_auth: Any = _CHECK_HERE) -> None:
@@ -270,7 +280,9 @@ def _stamp_sender(event: dict, raw_payload: dict, sender_auth: Any = _CHECK_HERE
                 sender[dst_key] = v
     if "sender_auth" in meta:
         verified = _check_sender_auth(raw_payload) if sender_auth is _CHECK_HERE else sender_auth
-        if verified is None:
+        if verified is _UNKEYED:
+            SENDER_AUTH_STATS["sender_auth_unkeyed"] += 1
+        elif verified is None:
             SENDER_AUTH_STATS["sender_auth_rejected"] += 1
         else:
             method, sid = (strip_ansi_and_control(v).strip() for v in verified)

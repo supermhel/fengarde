@@ -786,8 +786,35 @@ def test_wiring() -> None:
           "the check must run before compose up")
 
 
+_DURATION = re.compile(r"(?:\d*\.?\d+(?:ns|us|µs|ms|h|m|s))+")
+_UNITS = {"h": 3600, "m": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9}
+
+
+def _seconds(value: object) -> float:
+    """Compose duration ("180s", "3m", "1m30s", "500ms") in seconds; 0 when absent or not a whole
+    duration string (so "180" or "3 minutes" never pass by accident)."""
+    text = str(value or "")
+    if not _DURATION.fullmatch(text):
+        return 0.0
+    return sum(float(num) * _UNITS[unit] for num, unit in re.findall(r"(\d*\.?\d+)(ns|us|µs|ms|h|m|s)", text))
+
+
+def test_opensearch_start_period() -> None:
+    """A slow OpenSearch boot must not abort `up`: the effective (merged) healthcheck start period is at
+    least 180 s in the demo profile (live run 2026-12-08: a 172 s JVM boot aborted `up` with "dependency
+    failed to start" when it had none) and at least 300 s in the hardened profile, whose first boot also
+    initialises the security index (its own override, not the demo value it would otherwise inherit)."""
+    check(_seconds("1m30s") == 90 and _seconds("500ms") == 0.5 and _seconds(None) == 0
+          and _seconds("180") == 0 and _seconds("3 minutes") == 0 and _seconds("1.5m") == 90, "_seconds parser")
+    for profile, env, want in (("demo", {}, 180), ("hardened", secrets_env(), 300)):
+        hc = yaml_cfg(profile, env)["services"]["opensearch"].get("healthcheck") or {}
+        check(_seconds(hc.get("start_period")) >= want,
+              f"{profile}: effective opensearch healthcheck start_period {hc.get('start_period')!r} < {want}s")
+
+
 if __name__ == "__main__":
-    for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
+    for fn in (test_opensearch_start_period, test_interpolation, test_demo, test_hardened, test_fail_closed,
+               test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
                test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring):

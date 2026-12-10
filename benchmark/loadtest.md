@@ -24,7 +24,8 @@ end. Sections: 1 zero-infra, 2 original live runs, 3 bulk writes, 4 WS-4
 profile, alert batching and replicas, 5 window-op round trips and alert evidence,
 6 per-event window batching and WS-2 vs Redis, 7 the 300-800 events/s run and
 500 events/s soak (contended host), 8 the CI runner envelope (GitHub-hosted
-runner, not server hardware).
+runner, not server hardware), 9 the WS-4 realistic-stage regression from 46 to 58
+rules, its cause and fix (contended host, a finding, not the claim result).
 
 ## Machine
 
@@ -90,6 +91,10 @@ Limits: only three log sources are generated, so the `class_uid` prefilter
 skips most of the 46 rules for most events; a mix heavy in Windows/Sysmon
 events would exercise more rules. Wall-clock timing on a shared laptop is noisy
 (the brackets above are real run-to-run spread).
+
+These numbers are for the 46-rule build. With 58 rules, WS-4 realistic first
+regressed and was then partly recovered. Section 9 gives the cause, the fix and
+the per-rule cost. It is a contended-host finding, not a re-measure of this table.
 
 ## 2. Live stack (Redis streams + OpenSearch): `tools/fengarde_loadtest_live.py`
 
@@ -738,6 +743,149 @@ counts rose during the soak (93,723 in run 1, 112,661 in run 2), which section 7
 the 409 conflicts of idempotent alert re-writes, not checked again here. **No
 statement about server hardware follows from this section;** the server envelope
 (`perf-live` in `docs/claims.yml`) stays open.
+
+## 9. WS-4 realistic-stage regression, 46 -> 58 rules: cause and fix (2026-12-08, CONTENDED host: a finding, not the claim result)
+
+**Not the `perf-zero-infra` claim measure.** Every number below comes from a
+busy laptop (host CPU 57-100% during the runs) and only the WS-4 stage was run.
+Section 1's 46-rule table stays the recorded result, and `perf-zero-infra`
+stays INSUFFICIENT until the full harness runs on an idle host. Other test
+gates were running on the same host. The result is therefore given in relative
+terms: work counts, each rule's share of WS-4 time, and throughput ratios
+between builds run alternately in the same round. Absolute events/s appear
+only as context, each next to the host load it was measured under.
+
+**Result in relative terms.**
+
+* Before the fix, `common_large_outbound_flow` took 48% of WS-4 rule-evaluation
+  time (7.5 of 15.5 s per 20,000 events, per-rule timing). The eight Windows
+  process-launch rules took another 22%. After the fix, `common_large_outbound_flow`
+  takes about 1% (32 of 2,783 ms) and the eight rules take 24% (674 of 2,783 ms).
+* `Path.resolve()` calls in the stage loop fell from 7,841 to 1 (15,682 to
+  2 `GetFinalPathNameByHandle` syscalls on Windows). Selection matches
+  fell from 823,680 to 408,160. These counts come from the table below and do
+  not depend on host load.
+* Stage throughput, fixed build against `main` in the same alternated round:
+  3.7x, 4.1x and 4.1x at 57-87% host CPU, and 4.5-9.1x at 99-100%. Against the
+  46-rule build: 0.43x, 0.66x and 0.65x at 57-87%, and 0.61-0.67x at 99-100%.
+  The 57-87% range is four CPU samples, one before the first round and one
+  after each round. The same range is given for the throughput table below.
+
+**What was seen.** A contended full run on `main` (`bb2e5223`, 58 rules)
+showed WS-4 realistic at 779 / 828 / 921 events/s, against section 1's 4,553.
+WS-2 got faster in the same run, so host contention alone does not explain it.
+
+**Cause, found with cProfile and per-rule timing** (`stage-ws4` code path,
+realistic mix, 20,000 events, of which 11,760 are generic syslog, 3,920 ASA
+and 4,320 ssh):
+
+1. **A filesystem call per `not_in` check (a defect).**
+   `shared.allowlist.load_allowlist` built its cache key with
+   `Path(allowlists_dir).resolve()` on every call, so every cache hit cost one
+   `realpath` / `GetFinalPathNameByHandle` syscall. `load_allowlist` runs on every
+   `not_in` evaluation. `common_large_outbound_flow` (added 2026-11-20) has two
+   `not_in` selections, and every ASA network event reached them because all
+   selections were matched before the condition was looked at (cause 2). It
+   cost 1.9 ms per call against 5-150 µs for every other rule, which is about
+   half of the stage time on this host. Syscall cost grows with host load,
+   which is why the slowdown varied so much between runs. Fix: the resolved
+   form of an absolute directory is memoised (`_resolved_dir`). A relative
+   directory is still resolved on every call, because its meaning depends on
+   the working directory.
+2. **Eager selections plus a per-event re-parse (an inefficiency that the
+   new rules made expensive).** `Rule._eval_condition` matched every selection,
+   then re-walked the condition tokens with the recursive-descent parser on
+   every event. Generic syslog normalizes to class 1002 / activity 1, the same
+   class and activity the eight Windows process-launch rules key on (added
+   2026-11-21, 8-10 selections and 15-25 tokens each). So all eight are
+   candidates for 60% of this mix, at 25-60 µs each per syslog line. Fix: the
+   condition is compiled once at load time into a closure tree with the same
+   grammar (`_compile_condition`). It short-circuits, and selections are
+   matched lazily, at most once per event. Selections hold no state that
+   affects a verdict, so the verdicts do not change. A condition that does not
+   compile keeps the parser path, with the same warn-once and fail-closed
+   behaviour. Two side effects of a skipped selection no longer happen:
+
+   * An exception it would have raised.
+   * The one-time log of a broken allowlist. That log now appears only once a
+     `not_in` selection on that allowlist is actually reached.
+
+   A `RecursionError` raised while a compiled condition is evaluated now fails
+   closed with the same warning.
+
+Work counts per 20,000 realistic events. These come from cProfile call counts
+and a counting wrapper around `Path.resolve`, so host load does not affect
+them:
+
+| Build | Rules | Rule evaluations | Selection matches | `Path.resolve()` calls in the stage loop |
+|---|---|---|---|---|
+| 46-rule baseline (`d473c3d9`) | 46 | 145,520 | 153,360 | 1 |
+| `main` before the fix (`429965cf`) | 58 | 251,360 | 823,680 | 7,841: one per `load_allowlist` call (7,840), each making two `nt._getfinalpathname` syscalls (cProfile counted 15,682) |
+| this fix | 58 | 251,360 | 408,160 | 1 (once, then memoised) |
+
+**Stage throughput before and after.** The three builds ran alternately, three
+rounds, `python tools/fengarde_loadtest.py --worker stage-ws4 --n 20000 --profile realistic`.
+Host CPU was 57-87%:
+
+| Build | events/s | p50 ms | p95 ms | alerts |
+|---|---|---|---|---|
+| 46-rule baseline (`d473c3d9`) | 6,641-10,101 | 0.045-0.060 | 0.27-0.42 | 250 |
+| `main` before the fix | 1,055-1,195 | 0.30-0.32 | 3.5-3.8 | 250 |
+| this fix | 4,342-4,418 | 0.14 | 0.52-0.54 | 250 |
+
+In an earlier alternated set at 99-100% host CPU, the three builds measured
+4,493-5,535, 338-688 and 3,013-3,377 events/s. On alert-heavy, one round at a
+host mean of about 66%, they measured 327, 227 and 615 events/s, with 26,537
+alert messages in each build. The alert counts are identical across builds
+in every run.
+
+**What remains is the cost of the new rules, not a defect.** After the fix,
+the stage is about 0.65x the 46-rule build on the same host. The 12 rules added
+since then take 765 of 2,783 ms of rule evaluation per 20,000 events (median of
+3 passes, host CPU about 61%):
+
+| Rule (added since the baseline) | Class bucket | Candidate evaluations / 20,000 | µs per evaluation |
+|---|---|---|---|
+| win_lsass_dump_cmdline | 1002 | 11,760 | 10.6 |
+| win_event_log_cleared_cmdline | 1002 | 11,760 | 9.9 |
+| win_shadow_copy_deleted | 1002 | 11,760 | 8.8 |
+| win_local_account_created | 1002 | 11,760 | 6.8 |
+| win_powershell_encoded_command | 1002 | 11,760 | 6.5 |
+| win_certutil_download | 1002 | 11,760 | 5.3 |
+| win_service_created_cmdline | 1002 | 11,760 | 4.8 |
+| win_scheduled_task_created | 1002 | 11,760 | 4.6 |
+| common_refused_connection_scan | 4001 | 3,920 | 10.4 |
+| common_large_outbound_flow | 4001 | 3,920 | 8.1 (1,918 before the fix) |
+| common_ids_high_severity_alert | 4001 | 3,920 | 4.8 |
+| ot_write_unlisted_source | 4001 | 0 (`default_enabled: false`, nobody opted in) | n/a |
+
+The stateful rules that were already there (brute force, spray, port scan,
+39-55 µs per evaluation) still take most of the rule time. They also carry
+window features added after 2026-10-28, for example the S11 keyed evidence
+window. The window pipeline (`FENGARDE_WINDOW_PIPELINE`) makes no material
+difference in zero-infra: three alternated pairs gave 5,417-6,475 events/s with
+it on and 4,799-6,316 with it off.
+
+**Path to a higher number (not done here).** The prefilter buckets rules by
+`class_uid` only. A second key, for example "the rule requires
+`unmapped.process_launch`", would drop the eight process-launch rules from
+every generic-syslog line. Re-measuring the full harness on an idle host
+closes `perf-zero-infra`.
+
+**Guards.** `services/ws4-detection/test_detect_hot_path.py` counts work, not
+time:
+
+* Every shipped rule must compile.
+* The compiled closure must give the parser's verdict on every truth
+  assignment of the rule's selections.
+* A false first conjunct must stop evaluation.
+* 200 `not_in` evaluations must call `Path.resolve()` zero times.
+
+`services/shared/test_allowlist.py` checks that a cache hit does not resolve.
+Run against `main` before the fix, the resolve guards fail
+(`resolved ... 200 times in 200 evaluations`, `called resolve() 100 times`).
+With compilation disabled, the short-circuit guards fail (4 selections matched
+where 1 is expected).
 
 ## What this does and does not show
 

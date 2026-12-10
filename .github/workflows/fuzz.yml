@@ -43,7 +43,8 @@ jobs:
                  generic_syslog, dns_query, cef, sysmon, active_directory,
                  opcua_audit, n8n_audit, mcp_agent,
                  k8s_audit, cloudtrail, modbus_anomaly, inventory_diff,
-                 mail_gateway, m365_audit, suricata_eve, zeek_json]
+                 mail_gateway, m365_audit, suricata_eve, zeek_json,
+                 siemens_netsyslog]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
