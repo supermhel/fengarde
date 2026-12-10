@@ -41,9 +41,10 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   re-reads and re-verifies it. If the reopen finds a log that no longer
   verifies, `on_fatal` is called: `main.py` stops the service, which then
   refuses to start until an operator looks (startup verifies every log). A
-  failed fsync whose cut-back fails too is fatal as well, but a restart cannot
-  tell it apart: it fsyncs and keeps whatever `leaves.bin` holds. A reopen that
-  fails with an I/O error is logged and retried by the tenant's next message.
+  failed fsync whose cut-back fails too is fatal as well, without a reopen;
+  the log store then writes the tenant's `HALT` file, so every later start
+  refuses that log until an operator removes it. A reopen that fails with an
+  I/O error is logged and retried by the tenant's next message.
 
 The Sealer is not thread-safe; one lock serialises the consume thread and the
 tick thread.
@@ -68,7 +69,7 @@ TOPIC_RECEIPTS = "seal.receipts"
 TOPIC_CHECKPOINTS = "seal.checkpoints"
 DEADLETTER = f"{TOPIC_IN}.deadletter"
 RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 leaves per message
-DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 100 bytes per entry in memory
+DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
 
 _log = get_logger("ws10-sealer")
 

@@ -61,9 +61,14 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 - **A poisoned log** fails that tenant's messages (unacked, so they are redelivered) and is reopened at once,
   which re-reads and re-verifies it. If the reopen finds a log that no longer verifies, the service stops (exit
   3) and refuses to start again until an operator looks, because startup verifies every log. A failed fsync
-  whose cut-back fails too also stops the service, without a reopen; a restart cannot tell that case apart and
-  fsyncs and keeps whatever `leaves.bin` holds, so the operator checks the error first. A reopen that fails
-  with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message.
+  whose cut-back fails too also stops the service, without a reopen, and writes a `HALT` file with the reason
+  into the tenant's directory (fsynced): every later start refuses that log (exit 2), because the kernel
+  reports a failed write once and the fsync at open would then succeed over the lost pages. A reopen that
+  fails with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message.
+- **What the cut-back cannot do.** It only removes leaves past the last successful fsync. Damage to leaves
+  that were already fsynced (a torn durable block) is not repaired: if a checkpoint covers them, the reopen
+  fails verification and the service stops (fail closed); leaves after the last checkpoint have no signed
+  root to be checked against until the next checkpoint is cut over them.
 - **Fail closed, never dead-letter a valid leaf.** The shared runner normally dead-letters a message after 5
   failed deliveries, and `tools/dlq_peek.py --requeue` cannot replay a `seal.leaves.deadletter` entry (it
   re-produces the dead-letter wrapper, which fails validation). So `main.py` passes `MAX_REDELIVERIES`
@@ -72,11 +77,15 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 
 **Operations.** Exit 3 means the service stopped on an integrity failure or a failed cut-back; the log line
 `fatal: stopping the sealer` names the tenant and the reason. Compose restarts it (`restart: unless-stopped`):
-a log that no longer verifies then refuses each start (exit 2) until an operator restores or moves it aside;
-after a failed cut-back, check the disk and the tenant's `leaves.bin` before letting it run.
+a log that no longer verifies then refuses each start (exit 2) until an operator restores or moves it aside.
+After a failed cut-back the tenant's directory holds `HALT` (the reason inside), and each start refuses with
+`tenant ... is halted`. Check the disk, cut `leaves.bin` to a multiple of 32 bytes no longer than the leaves
+the error says were fsynced, then delete `HALT`; the next start re-verifies the log. If the error says
+writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
+ws10-sealer`) and do the same check before starting it again.
 
 **Capacity.** Every leaf hash of every tenant is held in memory: the Merkle tree costs about 150 bytes per
-leaf, and the dedupe map about 140 bytes per remembered leaf (up to `SEAL_DEDUPE_WINDOW`, so about 14 MB per
+leaf, and the dedupe map about 200 bytes per remembered leaf (up to `SEAL_DEDUPE_WINDOW`, so about 19 MiB per
 active tenant at the default). Measured with `tracemalloc` on 200,000 leaves (2026-12-10). In the homelab
 profile's 256 MiB limit that is roughly 1.3 million leaves in total for one tenant, less per extra tenant.
 `/metrics` reports `leaves_total` (all tenants) so the bound can be watched. Tiles on disk (below) lift it.

@@ -6,7 +6,9 @@
     receipts published once the leaves are durable, invalid messages to `seal.leaves.deadletter` and acked.
   - A failed fsync cuts `leaves.bin` back to its fsynced leaves before the log is reopened and re-verified, so
     the redelivery is appended and fsynced again before its receipt; opening a log fsyncs it. A log that no
-    longer verifies stops the service (exit 3), and it refuses to start on it. Valid leaves are never
+    longer verifies stops the service (exit 3), and it refuses to start on it. If the cut-back fails too, the
+    service stops and a `HALT` file refuses that tenant's log at every start until an operator removes it.
+    Valid leaves are never
     dead-lettered for a disk failure: they stay unacked until the log works. An OS lock allows one writer
     per store.
   - Checkpoints are published in order per tenant, none skipped after a failed publish; a `published` file

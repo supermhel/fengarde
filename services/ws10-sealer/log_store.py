@@ -32,7 +32,12 @@ A failed fsync of `leaves.bin` also cuts it back to `durable_size`, the leaves
 the last successful fsync covered, and fsyncs that cut. Otherwise a reopen
 would read the unsynced leaves back from the page cache, where they can sit
 although their write to disk failed, and treat them as stored. If the cut
-fails too, `cut_back_failed` says why and only an operator can continue.
+fails too, `cut_back_failed` says why, and a `HALT` file with the reason is
+written (fsynced, with its directory) into the tenant's directory: every later
+open of the log refuses it until an operator removes `HALT`, because once the
+kernel has reported the error, the fsync at open would succeed over the same
+lost pages. If writing `HALT` fails as well, the message says so and nothing on
+disk stops a restart: the operator has to check before starting the sealer.
 Opening a log fsyncs `leaves.bin`, so every leaf an open log holds is
 `durable_size` (an fsync that fails at open refuses the log).
 Before each write the file size must equal what the in-memory tree expects.
@@ -73,6 +78,7 @@ LEAVES = "leaves.bin"
 CHECKPOINTS = "checkpoints.jsonl"
 TENANT_FILE = "tenant"
 PUBLISHED = "published"
+HALT = "HALT"
 TENANT_DIR_HEX = 32                      # sha256(tenant)[:32]: 128 bits, collision-free in practice
 _TENANT_DIR_RE = re.compile("[0-9a-f]{%d}" % TENANT_DIR_HEX)
 
@@ -199,6 +205,15 @@ class TenantLog:
                 f.write(self._tenant_raw)
                 _fsync(f)
             _fsync_dir(self.dir)
+        halt = self.dir / HALT
+        if halt.exists():
+            try:
+                reason = halt.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError as exc:
+                reason = f"unreadable ({exc!r})"
+            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
+                                    f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
+                                    f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
 
         # 1. read, without changing anything
         leaves_path = self.dir / LEAVES
@@ -384,7 +399,8 @@ class TenantLog:
         redelivery appends them again. Every checkpoint covers only durable
         leaves (`write_checkpoint` syncs first), so the cut never touches a
         signed leaf. If the cut fails, `cut_back_failed` says why: what is on
-        disk is then unknown, and the log must not be reopened automatically."""
+        disk is then unknown, and the log must not be reopened automatically,
+        so `HALT` is written to refuse every later open (see `_write_halt`)."""
         keep = self.durable_size * sealing.HASH_SIZE
         try:
             with open(self.dir / LEAVES, "r+b") as f:
@@ -394,10 +410,27 @@ class TenantLog:
         except OSError as exc:
             self.cut_back_failed = (f"tenant {self.tenant_id!r}: after a failed fsync, cutting {LEAVES} back to "
                                     f"its {self.durable_size} fsynced leaves failed too ({exc!r})")
+            self.cut_back_failed = f"{self.cut_back_failed}; {self._write_halt(self.cut_back_failed)}"
             self._poisoned = f"{self._poisoned}; {self.cut_back_failed}"
             return
         self._poisoned = (f"{self._poisoned}; {LEAVES} was cut back to its {self.durable_size} fsynced leaves "
                           f"({self.size - self.durable_size} unsynced leaves removed)")
+
+    def _write_halt(self, reason: str) -> str:
+        """Persist the refusal after a failed cut-back: `HALT` with the reason,
+        fsynced, then the directory. The in-memory `cut_back_failed` dies with
+        the process, and a restart's fsync at open would succeed (the kernel
+        reports a failed write once), so only a file stops the next start.
+        Returns a note for the error message."""
+        try:
+            with open(self.dir / HALT, "wb") as f:
+                f.write(reason.encode("utf-8") + b"\n")
+                _fsync(f)
+            _fsync_dir(self.dir)
+        except OSError as exc:
+            return (f"writing {HALT} failed too ({exc!r}), so it may not survive a restart: an operator must check "
+                    f"the disk and {LEAVES} before the sealer starts again")
+        return f"{HALT} written: the log refuses to open until an operator removes it"
 
     # --- the publish watermark (a hint, not evidence) ---------------------------
     def read_published(self) -> int | None:

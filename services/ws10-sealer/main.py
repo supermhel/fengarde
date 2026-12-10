@@ -21,7 +21,9 @@ Startup, in this order; any failure refuses to start:
 Then a timer thread runs `SealerService.tick()` every `SEAL_TICK_S` seconds,
 and the shared runner consumes `seal.leaves`. A log that no longer verifies
 after a failed write stops the service (exit 3); it then refuses to start
-until an operator looks.
+until an operator looks, because startup verifies every log. A failed fsync
+whose cut-back fails too also exits 3 and leaves a `HALT` file in the tenant's
+directory, which refuses every start (exit 2) until an operator removes it.
 
 The store is local and not write-once (ADR-013 decision 2): it detects
 changes made through OpenSearch, not by the host admin.

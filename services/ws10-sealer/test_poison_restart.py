@@ -415,6 +415,21 @@ def main() -> None:
           f"a cut-back that fails is fatal and the log is not reopened ({c.fatal})")
     check(unread(c.bus, svc.TOPIC_RECEIPTS)[1:] == [], "and no receipt goes out for the unsynced leaf")
     c.stop()
+    halt = log_store.tenant_dir(tmp / "store-cut", "acme") / log_store.HALT
+    check(halt.exists(), "the failed cut-back left HALT in the tenant's directory")
+    try:
+        lock, _ = ws10.open_sealer(tmp / "store-cut", c.keys)
+        lock.release()
+        refused = None
+    except ws10.StartupRefused as exc:
+        refused = str(exc)
+    check(refused is not None and "is halted" in refused,
+          f"a restart refuses the tenant although the fsync at open would now succeed, so nothing is deduped, "
+          f"receipted or signed over the leaf whose write failed ({refused})")
+    halt.unlink()                                   # the operator's step, after checking the disk
+    c = Proc(tmp / "store-cut", signer, now)
+    check(c.sealer.tenant("acme").size == 1, "once the operator removes HALT, the log opens with its fsynced leaf")
+    c.stop()
 
     # --- 12. N1: a duplicate of the oldest remembered leaf plus a new one, window full
     n1 = Proc(tmp / "store-n1", signer, now, dedupe_window=2)
@@ -502,7 +517,8 @@ def main() -> None:
             print("  -", f)
         sys.exit(1)
     print("[OK] ws10 poison/restart: failed fsync -> not acked, no receipt, cut back, reopened, redelivery "
-          "appended and fsynced again; failed cut-back fatal; tick poison reopened; reopen I/O error contained; "
+          "appended and fsynced again; failed cut-back fatal, HALT refuses restarts; tick poison reopened; "
+          "reopen I/O error contained; "
           "changed log on reopen -> fatal, nothing acked; checkpoints in order, watermark across restarts; "
           "evicted duplicate in a batch; fsync at open; fail closed; one writer per store; DN-7 allow-list; "
           "keygen once, 0400, never printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives")

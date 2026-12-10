@@ -1173,7 +1173,8 @@ claims:
     signature from the message fields and the public key, an inclusion proof built from
     leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
     restart test covers a failed fsync (not acked, the unsynced leaf cut from leaves.bin,
-    reopened, and the redelivery appended and fsynced again before its receipt), a changed
+    reopened, and the redelivery appended and fsynced again before its receipt), a failed
+    cut-back (fatal, and a HALT file refuses the next start), a changed
     log (fatal), checkpoints published in order across restarts, one writer per store and
     the production signer allow-list. The compose wiring (demo and
     hardened profile) is checked by the hardened-boot CI job: the sealer must come up

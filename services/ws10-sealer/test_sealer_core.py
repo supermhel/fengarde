@@ -576,6 +576,13 @@ with tempfile.TemporaryDirectory() as td:
         os.fsync = real_fsync
     check(msg is not None and fg.tenant("t1").cut_back_failed is not None and "cutting" in msg,
           f"a cut that fails too is reported in cut_back_failed ({msg})")
+    check(msg is not None and "HALT written" in msg and (d / log_store.HALT).exists()
+          and "cutting" in (d / log_store.HALT).read_text(encoding="utf-8"),
+          f"a failed cut-back persists the refusal: HALT, with the reason, in the tenant's directory ({msg})")
+    halted = raises(log_store.LogIntegrityError, fresh, base)
+    check(halted is not None and "is halted" in halted and "cutting" in halted and "remove HALT" in halted,
+          f"a fresh open refuses the halted log, although its fsync at open would now succeed ({halted})")
+    (d / log_store.HALT).unlink()                  # the operator's step
     os.fsync = fsync_failing_on(1)                 # the fsync a log gets at open
     try:
         msg = raises(log_store.LogIntegrityError, fresh, base)
@@ -583,6 +590,16 @@ with tempfile.TemporaryDirectory() as td:
         os.fsync = real_fsync
     check(msg is not None and "at open failed" in msg,
           f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
+    fg = fresh(base)
+    fg.append("t1", leaves(1, 2), T0)
+    os.fsync = fsync_failing_on(1, 2, 3)           # the sync, the fsync of the cut, then the fsync of HALT
+    try:
+        msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and "writing HALT failed too" in msg and "operator must check" in msg,
+          f"if HALT cannot be made durable either, the error says the operator has to check ({msg})")
+    (d / log_store.HALT).unlink(missing_ok=True)
     (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:64])   # drop the unsynced leaf for what follows
 
     fg = fresh(base)
