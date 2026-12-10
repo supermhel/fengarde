@@ -46,7 +46,11 @@ limit). BOUNDS (5.3): exited lifetimes older than HORIZON (event time) are prune
 MAX_HOSTS hosts and MAX_LIFETIMES lifetimes in all (``FENGARDE_LINEAGE_MAX_LIFETIMES``), evicted per (host, pid) unit
 (least recently active first) or per host (least recently touched first), always behind a tombstone or by making the
 host cold again. Both evictions use lazy heaps: O(log n) per record, never a scan of every pid or host. Evicting the
-newer start alone could turn a reuse into a false link, so it is never done. Capacity: ``INTERFACE.md``.
+newer start alone could turn a reuse into a false link, so it is never done. TOMBSTONES are bounded too (review S3 on
+PR #311): a host holding more than TOMB_CAP tombstones is dropped whole and comes back cold (a tombstone is never
+dropped alone before HORIZON, since it may be what blocks a false link), and every tombstone counts against
+MAX_LIFETIMES like a lifetime, so the memory guard sees them. A host whose records all carry one timestamp never
+prunes (pruning follows event time); the caps, not pruning, bound it. Capacity: ``INTERFACE.md``.
 
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
 to a lifetime the other replica already saw closed: a false link, not only a miss. ``lineage_enabled`` therefore
@@ -70,7 +74,8 @@ HORIZON_MS = 15 * 60 * 1_000   # exited lifetimes kept this long (event time); e
 LAG_GUARD_MS = 60_000          # a host is cold for this long after the tracker first sees it
 HOST_CAP = 8_192               # lifetimes per host
 MAX_HOSTS = 10_000             # hosts per tracker
-MAX_LIFETIMES = 250_000        # lifetimes per tracker, all hosts (memory guard; ~0.4 KB each, see INTERFACE.md)
+TOMB_CAP = 4 * HOST_CAP        # tombstones per host; past it the host is dropped and comes back cold
+MAX_LIFETIMES = 250_000        # lifetimes + tombstones per tracker, all hosts (memory guard; measured in INTERFACE.md)
 SEEN_CAP = 32_768              # recent record identities kept to drop at-least-once redeliveries
 MISSED_EXIT_RATE = 0.01        # above this per-host rate, every link on the host is lifetime_untracked
 MAX_HOPS = 8                   # ADR-012 path cap
@@ -160,21 +165,24 @@ class LineageTracker:
 
     def __init__(self, *, eps_ms: int = EPS_MS, horizon_ms: int = HORIZON_MS, lag_guard_ms: int = LAG_GUARD_MS,
                  host_cap: int = HOST_CAP, max_hosts: int = MAX_HOSTS, missed_exit_rate: float = MISSED_EXIT_RATE,
-                 max_hops: int = MAX_HOPS, max_lifetimes: Optional[int] = None, seen_cap: int = SEEN_CAP):
+                 max_hops: int = MAX_HOPS, max_lifetimes: Optional[int] = None, seen_cap: int = SEEN_CAP,
+                 tomb_cap: int = TOMB_CAP):
         self.eps_ms, self.horizon_ms, self.lag_guard_ms = eps_ms, horizon_ms, lag_guard_ms
         self.host_cap, self.max_hosts, self.missed_exit_rate = host_cap, max_hosts, missed_exit_rate
         self.max_hops = max_hops
         self.max_lifetimes = (max_lifetimes if max_lifetimes is not None
                               else _env_int(os.environ, "FENGARDE_LINEAGE_MAX_LIFETIMES", MAX_LIFETIMES, 1))
-        self.seen_cap = seen_cap
+        self.seen_cap, self.tomb_cap = seen_cap, tomb_cap
         self._hosts: dict[tuple, _Host] = {}
         self._host_heap: list[tuple[int, int, tuple]] = []   # lazy (touched, token, key): least recently touched host
         self._tok = 0
         self._lifetimes = 0                                  # lifetimes held over all hosts
+        self._tombs = 0                                      # tombstones held over all hosts
         self._seen: dict[tuple, None] = {}                   # insertion-ordered recent record identities
         self.stats = {"observed_start": 0, "observed_exit": 0, "missed_exit_total": 0, "clock_step_total": 0,
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
-                      "evicted_hosts_lifetime_cap_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
+                      "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
+                      "pruned_lifetimes_total": 0, "redelivered_total": 0,
                       "chains_emitted": 0}
         self.reject_counts: dict[str, int] = {}
 
@@ -221,14 +229,28 @@ class LineageTracker:
             if k == keep:
                 spared = (t, tok, k)
                 continue
-            self._lifetimes -= hh.size
-            del self._hosts[k]
+            self._drop_host(k)
             if spared is not None:
                 heapq.heappush(self._host_heap, spared)
             return True
         if spared is not None:
             heapq.heappush(self._host_heap, spared)
         return False
+
+    def _drop_host(self, k: tuple) -> None:
+        """Forget host ``k`` whole (lifetimes and tombstones). If it returns it is cold again (warm_since)."""
+        hh = self._hosts.pop(k)
+        self._lifetimes -= hh.size
+        self._tombs -= len(hh.tomb)
+
+    def _tombstone(self, h: _Host, pid: int, t: int) -> None:
+        """Block lookups of ``pid`` at or before ``t``; counts a new entry against the memory guard."""
+        old = h.tomb.get(pid)
+        if old is None:
+            self._tombs += 1
+            h.tomb[pid] = t
+        elif t > old:
+            h.tomb[pid] = t
 
     def _host(self, key: tuple, ts: int) -> _Host:
         h = self._hosts.get(key)
@@ -258,8 +280,8 @@ class LineageTracker:
         return False
 
     def observe(self, event: dict) -> None:
-        """Update the state from one normalized event (call BEFORE rule evaluation). Idempotent per record: a
-        redelivered record changes nothing (``redelivered_total`` counts it)."""
+        """Update the state from one normalized event (call BEFORE rule evaluation). A redelivered record is
+        dropped (``redelivered_total``) when it matches the held state or a recent record identity (ADR-012 limit 10)."""
         fact = self._fact(event)
         if fact is None:
             return
@@ -287,8 +309,14 @@ class LineageTracker:
         if h.max_ts - h.last_prune >= 10_000:
             h.last_prune = h.max_ts
             self._prune(h)
-        # Memory guard: past MAX_LIFETIMES over all hosts, whole least-recently-touched hosts go (never this one).
-        while self._lifetimes > self.max_lifetimes and self._evict_lru_host(keep=key):
+        # Tombstone cap (review S3): a host past TOMB_CAP is dropped whole and comes back cold. Dropping one tombstone
+        # alone could unblock a false link; dropping the host cannot (nothing it held links, and it is cold again).
+        if len(h.tomb) > self.tomb_cap:
+            self._drop_host(key)
+            self.stats["evicted_hosts_tomb_cap_total"] += 1
+        # Memory guard: past MAX_LIFETIMES (lifetimes + tombstones) over all hosts, whole least-recently-touched hosts
+        # go (never this one; this one is bounded by HOST_CAP and TOMB_CAP).
+        while self._lifetimes + self._tombs > self.max_lifetimes and self._evict_lru_host(keep=key):
             self.stats["evicted_hosts_lifetime_cap_total"] += 1
 
     def _bucket(self, h: _Host, ts: int) -> list:
@@ -336,7 +364,7 @@ class LineageTracker:
             # by then (end unknown before this exit) and nothing up to this exit is known: block the pid.
             if lf.end_unknown is None or lf.end_unknown > f["ts"]:
                 lf.end_unknown = f["ts"]
-            h.tomb[f["pid"]] = max(h.tomb.get(f["pid"], 0), f["ts"])
+            self._tombstone(h, f["pid"], f["ts"])
             self.stats["reuse_tombstone_total"] += 1
             self._touch_pid(h, f["pid"])
             return
@@ -362,7 +390,7 @@ class LineageTracker:
         lives = h.procs[pid]
         dropped, h.procs[pid] = lives[:upto], lives[upto:]
         known = max(max(lf.start, lf.end or 0, lf.end_unknown or 0) for lf in dropped)
-        h.tomb[pid] = max(h.tomb.get(pid, 0), known)
+        self._tombstone(h, pid, known)
         h.size -= len(dropped)
         self._lifetimes -= len(dropped)
         if not h.procs[pid]:
@@ -382,8 +410,10 @@ class LineageTracker:
             if k:
                 self.stats["pruned_lifetimes_total"] += k
                 self._drop_prefix(h, pid, k)
+        # O(len(h.tomb)) every 10 s of event time; bounded by TOMB_CAP (review N14).
         for pid in [p for p, t in h.tomb.items() if t < cutoff and p not in h.procs]:
             del h.tomb[pid]  # nothing older than the horizon is ever looked up again
+            self._tombs -= 1
 
     def _cap(self, h: _Host) -> None:
         """Past HOST_CAP, drop whole pid units, least recently active first (ties: lower pid), behind a tombstone.
@@ -493,5 +523,5 @@ class LineageTracker:
 
     def metrics(self) -> dict:
         return {**self.stats, "hosts": len(self._hosts),
-                "lifetimes": self._lifetimes,
+                "lifetimes": self._lifetimes, "tombstones": self._tombs,
                 "rejects": dict(sorted(self.reject_counts.items()))}

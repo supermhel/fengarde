@@ -64,6 +64,8 @@ def consistent(tr) -> str:
     """'' when the tracker's counters and eviction indexes agree with its state, else what disagrees."""
     if tr._lifetimes != sum(h.size for h in tr._hosts.values()):
         return f"total {tr._lifetimes} != sum of hosts"
+    if tr._tombs != sum(len(h.tomb) for h in tr._hosts.values()):
+        return f"tombstones {tr._tombs} != sum of hosts"
     for key, h in tr._hosts.items():
         if h.size != sum(len(v) for v in h.procs.values()):
             return f"{key}: size {h.size} != lifetimes held"
@@ -219,6 +221,65 @@ def review_311_cases() -> None:
     check(chain(tr, named) == [(h_of(tr, par), 1, "lifetime_tracked")], f"named parent: tracked {chain(tr, named)}")
     check(chain(tr, bare) == [(h_of(tr, par), 1, "lifetime_untracked")],
           f"no ParentProcessName: linked, lifetime_untracked {chain(tr, bare)}")
+
+
+def review_311_delta_cases() -> None:
+    """Delta review of PR #311: S3 / N15 (tombstones were unbounded: every pid unit evicted at HOST_CAP left one,
+    and only HORIZON in event time removed them, so a stream with one frozen ts_ms never pruned any)."""
+    # --- S3: same-ts unique-pid churn without 4689 (review probe E). Old code: tombstones grew with every record --
+    tr = L.LineageTracker(host_cap=50, tomb_cap=200, max_lifetimes=10 ** 9)
+    warm(tr)
+    worst, bad = 0, ""
+    for pid in range(1, 5001):
+        tr.observe(ev("start", 10_000 + pid, T0))          # every start carries the same ts_ms
+        worst = max(worst, max((len(h.tomb) for h in tr._hosts.values()), default=0))
+        if pid % 250 == 0:
+            bad = bad or consistent(tr)
+    check(worst <= 200, f"tombstones per host stay at most TOMB_CAP under same-ts churn: peak {worst}")
+    check(tr.stats["pruned_lifetimes_total"] == 0, "the frozen clock never prunes: the cap, not pruning, bounds it")
+    check(tr.stats["evicted_hosts_tomb_cap_total"] >= 15, f"the host was dropped at the cap: {tr.stats}")
+    check(bad == "" and consistent(tr) == "", f"counters consistent under churn: {bad or consistent(tr)}")
+    check(tr.metrics()["tombstones"] == sum(len(h.tomb) for h in tr._hosts.values()), "metrics count tombstones")
+
+    # --- S3: a host dropped at TOMB_CAP comes back COLD: nothing links until LAG_GUARD has passed -----------------
+    tr = L.LineageTracker(host_cap=2, tomb_cap=3, max_lifetimes=10 ** 9)
+    warm(tr)
+    for pid in range(1, 6):                                 # 5 starts at cap 2 -> 4 evictions -> 4 tombstones > 3
+        tr.observe(ev("start", pid, T0 + pid * 10))
+    check(tr.stats["evicted_hosts_tomb_cap_total"] == 1 and not tr._hosts, f"host dropped at the cap: {tr.stats}")
+    par = ev("start", 100, T0 + 1 * S, image=r"c:\w\svc.exe")
+    kid = ev("start", 200, T0 + 2 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+    tr.observe(par)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("host_cold", 0) >= 1,
+          f"after the drop the host is cold: {chain(tr, kid)} {tr.reject_counts}")
+
+    # --- S3: tombstones count against MAX_LIFETIMES; the guard holds lifetimes + tombstones over all hosts --------
+    tr = L.LineageTracker(host_cap=20, tomb_cap=100, max_lifetimes=300)
+    worst = 0
+    for i in range(6000):
+        tr.observe(ev("start", 50_000 + i, T0, host=f"SRV-{i % 12}"))
+        m = tr.metrics()
+        worst = max(worst, m["lifetimes"] + m["tombstones"])
+    check(worst <= 300, f"lifetimes + tombstones never pass MAX_LIFETIMES: peak {worst}")
+    check(tr.stats["evicted_hosts_lifetime_cap_total"] > 0, f"the guard evicted hosts for tombstones: {tr.stats}")
+    check(consistent(tr) == "", f"consistent after the guard: {consistent(tr)}")
+
+    # --- N15: a tombstone blocks the lookup it stands for, and pruning removes it and its count ------------------
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("start", 100, T0, image=r"c:\w\svc.exe"))
+    tr.observe(ev("exit", 100, T0 + 5 * S, image=r"c:\w\other.exe"))   # reuse signal: a different process exited
+    check(tr.metrics()["tombstones"] == 1, f"the reuse signal left one tombstone: {tr.metrics()}")
+    kid = ev("start", 200, T0 + 4 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("tombstone", 0) >= 1,
+          f"the tombstone blocks the link: {chain(tr, kid)} {tr.reject_counts}")
+    tr.observe(ev("exit", 100, T0 + 6 * S, image=r"c:\w\other.exe"))   # same pid again: no second entry
+    check(tr.metrics()["tombstones"] == 1, "a second signal for the pid updates its entry, never adds one")
+    tr.observe(ev("start", 300, T0 + L.HORIZON_MS + 30 * S))           # past HORIZON (+ the 10 s prune step)
+    check(tr.metrics()["tombstones"] == 0 and consistent(tr) == "",
+          f"pruned past HORIZON and uncounted: {tr.metrics()} {consistent(tr)}")
 
 
 def main() -> int:
@@ -431,6 +492,7 @@ def main() -> int:
           "exit record for another image than the held one: unseen reuse, pid blocked")
 
     review_311_cases()
+    review_311_delta_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
