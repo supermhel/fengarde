@@ -147,6 +147,10 @@ def open_sealer(store: Path, keys: KeyMap) -> tuple[StoreLock, Sealer]:
     except log_store.LogIntegrityError as exc:
         lock.release()
         raise StartupRefused(f"a stored log does not verify; not starting ({exc})") from None
+    except OSError as exc:
+        # an I/O error while reading the store (e.g. EIO checking for HALT) refuses, exit 2, like a bad log
+        lock.release()
+        raise StartupRefused(f"reading the store failed; not starting ({exc!r})") from None
     except BaseException:
         lock.release()
         raise

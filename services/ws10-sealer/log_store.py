@@ -142,8 +142,9 @@ def _fsync(f) -> None:
 
 
 def _fsync_dir(path: Path) -> None:
-    """Make a new directory entry durable (POSIX). On Windows NTFS journals the
-    metadata, and a directory cannot be opened for fsync."""
+    """Make a new directory entry durable (POSIX). Skipped on Windows, where a
+    directory cannot be opened for fsync: Windows is for development only, and
+    there the durability of a new entry (`HALT` included) is not guaranteed."""
     if os.name == "nt":
         return
     fd = os.open(path, os.O_RDONLY)

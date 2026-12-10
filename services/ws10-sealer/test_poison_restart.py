@@ -508,6 +508,24 @@ def main() -> None:
     check(refused is not None and "at open failed" in refused,
           f"a log whose fsync fails at open is refused: leaves a dead process appended are fsynced before use "
           f"({refused})")
+    real_exists = Path.exists
+
+    def eio_on_halt(self: Path, *a: Any, **kw: Any) -> bool:
+        if self.name == log_store.HALT:
+            raise OSError(5, "Input/output error")
+        return real_exists(self, *a, **kw)
+
+    with mock.patch.object(Path, "exists", eio_on_halt):
+        try:
+            lock, _ = ws10.open_sealer(pub, KeyMap(signer, ws10.load_trusted(signer).verify))
+            lock.release()
+            refused = None
+        except ws10.StartupRefused as exc:
+            refused = str(exc)
+    check(refused is not None and "reading the store failed" in refused,
+          f"an I/O error while checking for HALT refuses to start (StartupRefused, exit 2), no traceback ({refused})")
+    lock, _ = ws10.open_sealer(pub, KeyMap(signer, ws10.load_trusted(signer).verify))
+    lock.release()                                  # the refusal released the store lock
     check(ws10.MAX_REDELIVERIES == sys.maxsize,
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
@@ -520,7 +538,8 @@ def main() -> None:
           "appended and fsynced again; failed cut-back fatal, HALT refuses restarts; tick poison reopened; "
           "reopen I/O error contained; "
           "changed log on reopen -> fatal, nothing acked; checkpoints in order, watermark across restarts; "
-          "evicted duplicate in a batch; fsync at open; fail closed; one writer per store; DN-7 allow-list; "
+          "evicted duplicate in a batch; fsync at open; I/O error at startup refused; fail closed; "
+          "one writer per store; DN-7 allow-list; "
           "keygen once, 0400, never printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives")
 
 

@@ -134,7 +134,8 @@ opt-ins (WP-7) close that gap. The service logs this warning at startup and repo
 In compose the logs live on the named volume `seal-log` (`SEAL_STORE_DIR=/var/lib/fengarde/seal`), separate from
 the key's volume. A named volume is exactly as safe as the host: the warning above applies to it word for word.
 
-New files and directories are fsynced into their parent directory on POSIX (NTFS journals that metadata).
+New files and directories are fsynced into their parent directory on POSIX. Windows is for development only:
+a directory cannot be fsynced there, so the durability of a new file (`HALT` included) is not guaranteed.
 One writer per store root: `StoreLock` refuses a second.
 
 ## Configuration
