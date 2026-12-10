@@ -257,8 +257,8 @@ def resolve(raw_payload: dict) -> Optional[Parser]:
     return _resolve_structured(rec)
 
 
-def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[Parser]:
-    """The parser for a text line whose DECLARED type's parser returned None, or None (-> dead-letter as before).
+def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[tuple]:
+    """``(parser, event)`` for a text line whose DECLARED type's parser returned None, or None (-> dead-letter as before).
 
     A declared text-line type (a ws1 port declared for it, or an HTTP batch with that source_type) is authoritative
     for routing, but a source can still carry a line its parser does not model: a relay mixes another product's
@@ -270,7 +270,9 @@ def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[Parser]:
       (not a sniffed one: a ``generic_syslog`` line already had the sniff);
     * ``raw`` is a string that is not JSON-object-shaped.
 
-    The declined parser is not tried again. The caller counts the fallback (``declared_text_fallback``)."""
+    The declined parser is not tried again. ``event`` is the sniffed parser's result when it parsed the line (so the
+    caller does not parse it twice), else None and the caller runs ``parser`` (``generic_syslog``) itself. The caller
+    counts the fallback (``declared_text_fallback``)."""
     st = raw_payload.get("source_type", "") or ""
     if st == "generic_syslog" or _REGISTRY.get(st) is not declined or not getattr(declined, "TEXT_LINE", False):
         return None
@@ -280,11 +282,12 @@ def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[Parser]:
     candidate = _sniff_text(raw)
     if candidate is not None and candidate is not declined:
         try:
-            if candidate.parse(raw_payload) is not None:
-                return candidate
+            event = candidate.parse(raw_payload)
+            if event is not None:
+                return candidate, event
         except Exception:  # noqa: BLE001 -- hostile line must not escape the fallback
             pass
-    return _REGISTRY["generic_syslog"]
+    return _REGISTRY["generic_syslog"], None
 
 
 def known_sources() -> list[str]:

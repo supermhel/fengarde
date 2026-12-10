@@ -25,11 +25,19 @@ parsers read ``raw`` as ONE string, so a JSON object there dead-lettered every
 record after a 202. For these types the record's text line becomes ``raw``:
 
   * a bare JSON string record (``"<38>Jan  1 ... sshd[1]: ..."``) is the line;
-  * an object with a string ``message``, ``raw`` or ``line`` (first found, in
-    that order; trailing CR/LF stripped) is unwrapped to that string;
-  * an object in a shape WS-2's shipper adapters own (journald ``MESSAGE``,
-    Docker ``log``) is passed through unchanged, as before: the adapter turns
-    it into the line;
+  * an object WS-2's shipper adapters WILL rewrite (a full journald or Docker
+    json-file record, for ``generic_syslog``/``linux_ssh``; ``adapter_mirror``
+    holds a drift-tested copy of their rules) is passed through unchanged, as
+    before: the adapter builds the line and its header;
+  * any other object is unwrapped to its first string ``message``, ``raw`` or
+    ``line`` (in that order; trailing CR/LF stripped). Its other fields are
+    dropped: the device identity goes in ``X-Fengarde-Source``;
+  * a journald (``MESSAGE``) or Docker (``log``) object the adapters would NOT
+    rewrite (no valid ``_HOSTNAME``, no container id/name or time, or a type
+    outside ``generic_syslog``/``linux_ssh``) is refused: its text has no
+    syslog header, so no text parser could read it;
+  * a line must be ONE line of at most 64 KiB (UTF-8), the TCP/UDP frame cap:
+    an embedded line feed or a longer line is refused, not split or cut;
   * anything else (no usable line) makes the whole request a 422 and nothing
     of it is produced, so a misconfigured shipper fails loudly instead of
     filling the dead-letter topic.
@@ -108,6 +116,7 @@ from .spool import BoundedSpool
 from collections import OrderedDict
 
 from .syslog_udp_server import TenantTokenBuckets, _TokenBucket
+from .adapter_mirror import ws2_adapts
 from .text_line_types import TEXT_LINE_SOURCE_TYPES
 
 DEFAULT_HOST = "127.0.0.1"
@@ -168,41 +177,78 @@ FORMATS = ("ndjson", "json-array")
 #: use ``message``; ``raw`` and ``line`` are the plain spellings).
 TEXT_LINE_FIELDS = ("message", "raw", "line")
 
+#: journald / Docker keys: their text is a bare message with no syslog header, usable only through WS-2's adapters.
+ADAPTER_ONLY_FIELDS = ("MESSAGE", "log")
 
-def _adapter_shaped(record: dict) -> bool:
-    """A shipper shape WS-2's adapters turn into the line themselves (journald ``MESSAGE``, Docker ``log``).
+#: Longest text line, in UTF-8 bytes: the same 64 KiB the syslog TCP/UDP listeners take per frame (#309 review, N1).
+MAX_TEXT_LINE_BYTES = 64 * 1024
 
-    Mirrors the keys ``services/ws2-normalization/adapters/{fluentbit_journald,docker_json}.py`` read; passing such
-    a record through unchanged keeps today's behaviour for those shippers (test_port_source_type.py runs each
-    adapter fixture through this edge)."""
-    return isinstance(record.get("MESSAGE"), str) or isinstance(record.get("log"), str)
+#: At most this many per-record errors are built for a 422 (the rest are only counted, #309 review N2).
+MAX_REPORTED_ERRORS = 20
+
+_NO_LINE = "has no text line (a JSON string, or an object with a string " + "/".join(TEXT_LINE_FIELDS) + ")"
+_NOT_ADAPTABLE = ("is a journald/Docker record WS-2's adapters cannot rewrite (journald needs a valid _HOSTNAME, Docker a "
+                  "container id or name and a time, both only for generic_syslog/linux_ssh); send the syslog line in "
+                  "message/raw/line instead")
 
 
-def text_line_raw(record):
-    """``raw`` for one record of a text-line source type, or None when the record carries no usable line.
+def _too_long(text: str) -> bool:
+    return len(text) > MAX_TEXT_LINE_BYTES or len(text.encode("utf-8", "surrogatepass")) > MAX_TEXT_LINE_BYTES
 
-    A string record is the line; an object yields its first string ``message``/``raw``/``line`` (trailing CR/LF
-    stripped), or itself when it is adapter-shaped. Blank lines count as no line."""
+
+def _one_line(value: str) -> tuple:
+    line = value.rstrip("\r\n")
+    if not line.strip():
+        return None, "has a blank line"
+    if "\n" in line:
+        return None, "holds more than one line (embedded line feed); send one line per record"
+    if _too_long(line):
+        return None, f"has a line longer than {MAX_TEXT_LINE_BYTES} bytes"
+    return line, None
+
+
+def text_line_record(record, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(raw, None)`` for one record of a text-line source type, or ``(None, reason)`` when it carries no usable line.
+
+    A string record is the line. An object WS-2's adapters will rewrite (``adapter_mirror.ws2_adapts``) is passed
+    through as itself; any other object yields its first string field of ``TEXT_LINE_FIELDS``, and one with only a
+    journald/Docker text field (``ADAPTER_ONLY_FIELDS``) is refused, since that text has no syslog header. A line must
+    be one non-blank line of at most ``MAX_TEXT_LINE_BYTES`` (trailing CR/LF stripped)."""
     if isinstance(record, str):
-        line = record.rstrip("\r\n")
-        return line if line.strip() else None
+        return _one_line(record)
     if not isinstance(record, dict):
-        return None
-    if _adapter_shaped(record):
-        return record
+        return None, _NO_LINE
+    adapted = ws2_adapts(record, source_type, shipper)
+    if adapted is not None:
+        if _too_long(record[adapted]):
+            return None, f"has a {adapted} longer than {MAX_TEXT_LINE_BYTES} bytes"
+        return record, None
     for field in TEXT_LINE_FIELDS:
         value = record.get(field)
         if isinstance(value, str):
-            line = value.rstrip("\r\n")
-            return line if line.strip() else None
-    return None
+            return _one_line(value)
+    if any(isinstance(record.get(f), str) for f in ADAPTER_ONLY_FIELDS):
+        return None, _NOT_ADAPTABLE
+    return None, _NO_LINE
 
 
-def text_line_errors(records: list) -> list:
-    """One message per record that has no usable text line (empty when the batch is fine). Names positions only."""
-    fields = "/".join(TEXT_LINE_FIELDS)
-    return [f"record {i} has no text line (a JSON string, or an object with a string {fields})"
-            for i, r in enumerate(records) if text_line_raw(r) is None]
+def text_line_raw(record, source_type: str = "generic_syslog", shipper: Optional[str] = None):
+    """``raw`` for one record of a text-line source type, or None (see ``text_line_record``)."""
+    return text_line_record(record, source_type, shipper)[0]
+
+
+def text_line_errors(records: list, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(errors, bad)``: messages for the first ``MAX_REPORTED_ERRORS`` records without a usable line, and how many
+    records lack one in all (0 when the batch is fine). Names positions only, never record content."""
+    errors: list = []
+    bad = 0
+    for i, r in enumerate(records):
+        reason = text_line_record(r, source_type, shipper)[1]
+        if reason is not None:
+            bad += 1
+            if len(errors) < MAX_REPORTED_ERRORS:
+                errors.append(f"record {i} {reason}")
+    return errors, bad
 
 
 def _deterministic_ingest_id(*parts: str) -> str:
@@ -622,10 +668,10 @@ class HttpJsonCollector:
             if text_line:
                 # Text-line parsers read raw as ONE string (see the module docstring). The HTTP handler already
                 # refused a batch with a line-less record (422); a direct caller gets it counted and skipped.
-                raw_value = text_line_raw(record)
+                raw_value, reason = text_line_record(record, source_type, shipper_id)
                 if raw_value is None:
                     skipped += 1
-                    all_errors.append(f"record {ordinal} has no text line")
+                    all_errors.append(f"record {ordinal} {reason}")
                     continue
             elif not isinstance(record, dict):
                 skipped += 1
@@ -972,13 +1018,13 @@ class _IngestHandler(BaseHTTPRequestHandler):
         # Text-line types: every record must carry its line, else the request is refused whole (422, nothing
         # produced): a shipper sending the wrong shape would otherwise get 200/202 and a dead-letter per record.
         if source_type in TEXT_LINE_SOURCE_TYPES:
-            line_errors = text_line_errors(records)
-            if line_errors:
+            line_errors, bad = text_line_errors(records, source_type, shipper_id)
+            if bad:
                 c.bump("requests_rejected")
-                c.bump("text_line_rejected", len(line_errors))
+                c.bump("text_line_rejected", bad)
                 self._send_json(422, {"error": f"source_type {source_type!r} takes one text line per record; "
-                                               f"{len(line_errors)} record(s) carry none, nothing was accepted",
-                                      "errors": line_errors[:20]})
+                                               f"{bad} record(s) carry no usable line, nothing was accepted",
+                                      "errors": line_errors})
                 return
 
         idem_key = self.headers.get("X-Fengarde-Idempotency-Key") or None

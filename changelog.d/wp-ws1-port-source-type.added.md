@@ -3,7 +3,8 @@
   declared `source_type` instead of `generic_syslog`. Mapped by port, not by sender address, because behind a relay
   every line has the relay's address. Only text-line types (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`,
   `linux_ssh`) are accepted; a bad spec or a failed bind is logged and makes `/health` answer 503. The extra ports
-  share the main listener's token buckets, spool and counters; `/metrics` adds `syslog_extra_listeners*` and
+  share the main listener's token buckets, spool and counters (with no main listener running they get their own
+  dispatcher without a spool; each extra TCP port has its own connection budget); `/metrics` adds `syslog_extra_listeners*` and
   `syslog_declared_events_produced_<type>`. Recipe: `docs/shipping/network-gear.md`. `siemens_netsyslog` joins the
   allowlist when its parser (PR #304) is on main.
 - **WS-2: declared text-line fallback.** When the parser of a declared text-line type declines a line, WS-2 now

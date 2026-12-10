@@ -15,8 +15,10 @@ Two ws1 edges use it:
   text line (a bare JSON string, or one of ``message`` / ``raw`` / ``line``)
   becomes ``raw``, because the text parsers read ``raw`` as a string.
 
-``siemens_netsyslog`` joins this set (and ``REGISTERED_SOURCE_TYPES``) when
-PR #304's parser is on main.
+``siemens_netsyslog`` joins this set when PR #304's parser is on main. It
+does NOT join HTTP's ``REGISTERED_SOURCE_TYPES``: #304 keeps it syslog-only
+(``NOT_HTTP_SOURCE_TYPES``, 400 on HTTP), and the HTTP text-line branch only
+runs for registered HTTP types, so the two lists stay consistent.
 """
 from __future__ import annotations
 

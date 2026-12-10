@@ -19,8 +19,12 @@ Pins the two ingest features of ``wp/ws1-port-source-type``:
 3. HTTP ``/v1/ingest`` with a text-line type: ``message``/``raw``/``line`` or a
    bare string become ``raw`` (was: the object, so every record dead-lettered
    after a 202); a record with no line makes the request a 422 with nothing
-   produced; journald/Docker shapes still reach WS-2's adapters; a per-sender
-   signature covers the unwrapped line.
+   produced; only records WS-2's adapters WILL rewrite pass through as objects
+   (``adapter_mirror`` is drift-checked against ``adapt_record`` itself), every
+   other journald/Docker-keyed object is unwrapped, so no 200 is followed by a
+   dead-letter; one line of at most 64 KiB per record; the 422 error list is
+   built for 20 records at most; a per-sender signature covers the unwrapped
+   line.
 4. End to end: a line on an extra port goes ws1 -> raw.events -> WS-2 -> the
    declared parser on one memory bus.
 """
@@ -46,8 +50,10 @@ from shared.bus import Bus  # noqa: E402
 from shared import sender_auth  # noqa: E402
 from collectors.extra_listeners import (  # noqa: E402
     ENV_VAR, MAX_EXTRA_LISTENERS, ListenerSpec, build_listener, parse_extra_listeners)
+from collectors.adapter_mirror import ADAPTER_SOURCE_TYPES, ws2_adapts  # noqa: E402
 from collectors.http_json_collector import (  # noqa: E402
-    HttpJsonCollector, REGISTERED_SOURCE_TYPES, text_line_raw)
+    MAX_REPORTED_ERRORS, MAX_TEXT_LINE_BYTES, HttpJsonCollector, REGISTERED_SOURCE_TYPES, text_line_errors,
+    text_line_raw)
 from collectors.syslog_dispatch import SyslogDispatcher  # noqa: E402
 from collectors.syslog_tcp_server import SyslogTCPServer  # noqa: E402
 from collectors.syslog_udp_server import SyslogUDPServer  # noqa: E402
@@ -60,7 +66,7 @@ assert _spec is not None and _spec.loader is not None
 ws2 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ws2)
 import parsers as ws2_parsers  # noqa: E402
-from adapters import docker_json, fluentbit_journald  # noqa: E402
+from adapters import ADAPTERS, adapt_record, docker_json, fluentbit_journald  # noqa: E402
 
 FAILS: list[str] = []
 TOKEN = "test-ingest-token-port-source-type"
@@ -380,6 +386,70 @@ def test_ws2_fallback():
         ws2.resolve_declined = real
     check("declared_text_fallback" in ws2.DECLARED_TEXT_STATS, "fallback counter must exist for /metrics")
 
+    # #309 review N4: the sniffed fallback parser runs once per line, not twice
+    ssh = ws2_parsers.get_parser("linux_ssh")
+    calls = [0]
+    orig_ssh = ssh.parse
+
+    def counting(raw):
+        calls[0] += 1
+        return orig_ssh(raw)
+    ssh.parse = counting
+    try:
+        ev, err = _norm("cisco_asa", SSH_FAIL)
+        check(ev is not None and ev["class_uid"] == 3002 and calls[0] == 1,
+              f"sniffed fallback must parse once: {calls[0]} call(s), {err}")
+    finally:
+        ssh.parse = orig_ssh
+
+
+def _adapter_corpus():
+    """Fixtures of WS-2's two text adapters plus mutations around every decline condition."""
+    J, D = fluentbit_journald, docker_json
+    bases = [J.FIXTURE, J.NON_SSH_FIXTURE, D.FIXTURE, D.SSH_FIXTURE, D.NO_CONTAINER_FIXTURE]
+    out = []
+    for b in bases:
+        out.append(dict(b))
+        out.extend({k: v for k, v in b.items() if k != drop} for drop in b)
+    j, d = dict(J.FIXTURE), dict(D.FIXTURE)
+    no_ident = {k: v for k, v in j.items() if k != "SYSLOG_IDENTIFIER"}
+    out += [
+        {**j, "_HOSTNAME": "-"}, {**j, "_HOSTNAME": "bad host"}, {**j, "_HOSTNAME": 5}, {**j, "_HOSTNAME": "h" * 256},
+        {**j, "SYSLOG_IDENTIFIER": "sshd[9]: Accepted"}, {**j, "SYSLOG_IDENTIFIER": "-"}, {**j, "SYSLOG_IDENTIFIER": ""},
+        {**j, "SYSLOG_IDENTIFIER": 5}, {**no_ident, "_COMM": "bad comm!"}, {**no_ident, "_COMM": "cron"},
+        {**j, "MESSAGE": 7}, {"MESSAGE": SSH_FAIL}, {"MESSAGE": SSH_FAIL, "_HOSTNAME": "h1"},
+        {"MESSAGE": SSH_FAIL, "_TRANSPORT": "syslog"}, {**j, "_SOURCE_REALTIME_TIMESTAMP": "junk"},
+        {**j, "_PID": True}, {"log": SSH_FAIL}, {"log": SSH_FAIL, "stream": "stdout", "time": "2026-12-09T10:00:00Z"},
+        {**d, "time": "not a time"}, {**d, "time": 5}, {**d, "time": "2026-12-09T10:00:00"},
+        {**d, "time": "2026-12-09T10:00:00+02:00"}, {**d, "docker_id": "xyz"}, {**d, "docker_name": "-bad"},
+        {**d, "docker_id": "xyz", "docker_name": "web"}, {**d, "MESSAGE": "m"}, {**d, "winlog": {}}, {**d, "log": 3},
+        {**d, **j}, {"message": SSH_FAIL, "log": "x"}, {}, {"EventID": 4624},
+    ]
+    return out
+
+
+def test_adapter_mirror_drift():
+    """ws1's adapter_mirror says 'WS-2 will adapt this' exactly when WS-2's adapt_record does (both directions)."""
+    shippers = (None, "bogus", *sorted(ADAPTERS))
+    corpus = _adapter_corpus()
+    adapted = 0
+    for st in sorted(TEXT_LINE_SOURCE_TYPES):
+        for shipper in shippers:
+            for rec in corpus:
+                payload = {"source_type": st, "raw": rec, "meta": {"shipper": shipper} if shipper else {}}
+                out = adapt_record(payload)
+                ws2_did = out is not payload and isinstance(out.get("raw"), str)
+                field = ws2_adapts(rec, st, shipper)
+                if (field is not None) != ws2_did:
+                    check(False, f"adapter_mirror drift: {st} shipper={shipper} ws1={field} ws2={ws2_did} {rec!r}")
+                    continue
+                if ws2_did:
+                    adapted += 1
+                    check(out["raw"].endswith(rec[field]), f"adapter_mirror picked {field}, WS-2 used another: {rec!r}")
+    check(adapted > 20, f"the drift corpus must exercise the adapting branch (got {adapted})")
+    check(ADAPTER_SOURCE_TYPES == fluentbit_journald.SOURCE_TYPES == docker_json.SOURCE_TYPES,
+          "adapter_mirror.ADAPTER_SOURCE_TYPES must equal the WS-2 adapters' SOURCE_TYPES")
+
 
 def test_http_text_lines():
     check(text_line_raw(SSH_FAIL + "\r\n") == SSH_FAIL, "bare string record: trailing CR/LF stripped")
@@ -390,6 +460,27 @@ def test_http_text_lines():
         check(text_line_raw(bad) is None, f"{bad!r} has no line")
     check(text_line_raw(fluentbit_journald.FIXTURE) is fluentbit_journald.FIXTURE, "journald shape passes through")
     check(text_line_raw(docker_json.FIXTURE) is docker_json.FIXTURE, "docker shape passes through")
+    # #309 review S1: an object WS-2 will NOT adapt is never passed through to dead-letter. Its MESSAGE/log text has
+    # no syslog header (no parser could read it), so it is refused; message/raw/line still win.
+    check(text_line_raw({"MESSAGE": SSH_FAIL}) is None, "bare MESSAGE (no adapter will rewrite it) is refused")
+    check(text_line_raw({"log": SSH_FAIL + "\n"}) is None, "bare log (no adapter will rewrite it) is refused")
+    check(text_line_raw({"message": SSH_FAIL, "log": "x"}) == SSH_FAIL, "message wins over a non-adaptable log")
+    check(text_line_raw(fluentbit_journald.FIXTURE, "cisco_asa") is None,
+          "a journald shape outside the adapter family is refused")
+    check(text_line_raw(fluentbit_journald.FIXTURE, "linux_ssh", "docker-json") is fluentbit_journald.FIXTURE,
+          "a wrong shipper label falls back to shape detection, as in WS-2")
+    # N1 / N3: one line, at most 64 KiB of UTF-8
+    check(text_line_raw("a" * MAX_TEXT_LINE_BYTES) is not None, "a line of exactly the cap is accepted")
+    check(text_line_raw("a" * (MAX_TEXT_LINE_BYTES + 1)) is None, "a line over the cap is refused")
+    check(text_line_raw("\u00e9" * (MAX_TEXT_LINE_BYTES // 2 + 1)) is None, "the cap counts UTF-8 bytes")
+    check(text_line_raw({"message": SSH_FAIL + "\n" + SSH_CLOSED}) is None, "an embedded line feed is refused")
+    check(text_line_raw(SSH_FAIL + "\r") == SSH_FAIL and text_line_raw("a\rb") == "a\rb", "CR alone is not a break")
+    big = dict(fluentbit_journald.FIXTURE, MESSAGE="m" * (MAX_TEXT_LINE_BYTES + 1))
+    check(text_line_raw(big) is None, "an adaptable record with an oversized MESSAGE is refused")
+    # N2: the 422 list is built for MAX_REPORTED_ERRORS records, the rest only counted
+    errs, bad = text_line_errors([{"msg": 1}] * 500 + [SSH_FAIL])
+    check(bad == 500 and len(errs) == MAX_REPORTED_ERRORS and errs[0].startswith("record 0 "),
+          f"error list capped: {bad} {len(errs)}")
 
     bus = Bus()
     seen = [0]
@@ -435,6 +526,41 @@ def test_http_text_lines():
         if m:
             ev, err = ws2.normalize_one(m[-1].payload)
             check(ev is not None and ev["class_uid"] == 3002, f"journald via adapter must stay linux_ssh: {err}")
+        # #309 review Q7: a shape either normalizes in WS-2 or is a 422 at the edge, never a 200 and then a dead-letter
+        j_bare = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+                  if not k.startswith("_") and k != "SYSLOG_IDENTIFIER"}
+        d_bare = {k: v for k, v in docker_json.FIXTURE.items() if k not in ("stream", "time")}
+        rejected = c.metrics()["http_text_line_rejected"]
+        q7 = (("linux_ssh", fluentbit_journald.FIXTURE, 200), ("linux_ssh", docker_json.FIXTURE, 200),
+              ("generic_syslog", {"message": SSH_FAIL, "log": "x"}, 200),
+              ("linux_ssh", j_bare, 422), ("linux_ssh", {"MESSAGE": SSH_FAIL}, 422), ("linux_ssh", d_bare, 422),
+              ("linux_ssh", {"log": SSH_FAIL}, 422), ("cisco_asa", fluentbit_journald.FIXTURE, 422),
+              ("linux_ssh", docker_json.NO_CONTAINER_FIXTURE, 422))
+        for st, rec, want in q7:
+            status, resp = _post(hp, f"/v1/ingest?source_type={st}", json.dumps(rec).encode())
+            m = fresh()
+            check(status == want, f"Q7 {st} {rec!r}: want {want}, got {status} {resp}")
+            if want == 422:
+                check(m == [] and "adapters cannot rewrite" in resp.get("errors", [""])[0],
+                      f"Q7 {st}: the 422 must say why and produce nothing: {resp}")
+            elif len(m) != 1:
+                check(False, f"Q7 {st} {rec!r}: one event expected, got {len(m)}")
+            else:
+                ev, err = ws2.normalize_one(m[0].payload)
+                check(ev is not None, f"Q7 {st} {rec!r}: a 200 record must not dead-letter in WS-2: {err}")
+        check(c.metrics()["http_text_line_rejected"] == rejected + 6, f"Q7 rejections counted: {c.metrics()}")
+        # N1 / N3 / N2 over the wire: 422, nothing produced, the error list capped
+        rejected = c.metrics()["http_text_line_rejected"]
+        status, resp = _post(hp, "/v1/ingest?source_type=linux_ssh", json.dumps("a" * (MAX_TEXT_LINE_BYTES + 1)).encode())
+        check(status == 422 and "longer than" in resp.get("errors", [""])[0], f"oversized line must 422: {status}")
+        status, resp = _post(hp, "/v1/ingest?source_type=linux_ssh",
+                             json.dumps({"message": SSH_FAIL + "\n" + SSH_CLOSED}).encode())
+        check(status == 422 and "embedded line feed" in resp.get("errors", [""])[0], f"embedded LF must 422: {resp}")
+        status, resp = _post(hp, "/v1/ingest?source_type=linux_ssh", b"\n".join([b'{"msg": 1}'] * 300))
+        check(status == 422 and len(resp.get("errors", [])) == MAX_REPORTED_ERRORS and "300 record(s)" in resp["error"],
+              f"422 error list must be capped and the total named: {status} {resp.get('error')}")
+        check(c.metrics()["http_text_line_rejected"] == rejected + 302, f"rejected counter counts records: {c.metrics()}")
+        check(fresh() == [], "422 requests must produce nothing")
         # structured types are untouched: raw stays the object
         rec = {"EventID": 4625, "TimeCreated": "2026-12-09T10:00:00.000Z"}
         status, _ = _post(hp, "/v1/ingest?source_type=windows_eventlog", json.dumps(rec).encode())
@@ -497,7 +623,7 @@ def test_end_to_end():
 def main():
     t0 = time.time()
     for fn in (test_env_parsing, test_allowlist_matches_ws2, test_stamping_and_shared_dispatch, test_main_wiring,
-               test_ws2_fallback, test_http_text_lines, test_end_to_end):
+               test_ws2_fallback, test_adapter_mirror_drift, test_http_text_lines, test_end_to_end):
         try:
             fn()
         except Exception as exc:  # noqa: BLE001

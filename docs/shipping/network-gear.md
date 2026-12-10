@@ -109,17 +109,39 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
   ```
 
   This snippet is illustrative: it was not linted or run like the configs above.
-- **Publish the port.** The compose file publishes only 5514/udp, 5515/tcp and 8554; add the extra port to the
-  `ws1-collectors` `ports:` list (for example `"5516:5516/udp"`) and to your firewall. UDP extra ports bind
-  `SYSLOG_UDP_HOST`, TCP ones `SYSLOG_TCP_HOST` and use `SYSLOG_TCP_FRAMING` and the other TCP limits.
+- **Publish the port, bound like its main counterpart.** Syslog has no authentication, and on a declared port every
+  line is parsed as the declared product, so only the appliances (or the relay) may reach it. Inside the container the
+  extra ports bind `SYSLOG_UDP_HOST` / `SYSLOG_TCP_HOST` (the base compose file sets `SYSLOG_TCP_HOST=0.0.0.0`), so
+  the host-side publish decides the exposure. Extra TCP ports also take `SYSLOG_TCP_FRAMING` and the other TCP limits.
+  - **Base profile** (`infra/docker-compose.yml`, which publishes 5514/udp on all interfaces and 5515/tcp and 8554 on
+    loopback): add the port to the `ws1-collectors` `ports:` list, for example `"5516:5516/udp"`, and firewall it to
+    the appliance or relay addresses.
+  - **Hardened profile** (`infra/docker-compose.hardened.yml`): it replaces that list with `!override` and keeps
+    syslog on loopback, or on `FENGARDE_SYSLOG_BIND` (a management-segment address). Add the extra port to the same
+    override list with the same bind variable, never as a bare `"5516:5516/udp"`, which would publish it on every
+    interface:
+
+    ```yaml
+    # your override file, layered after docker-compose.hardened.yml
+    services:
+      ws1-collectors:
+        ports: !override
+          - "${FENGARDE_SYSLOG_BIND:-127.0.0.1}:5514:5514/udp"
+          - "${FENGARDE_SYSLOG_BIND:-127.0.0.1}:5516:5516/udp"
+    ```
+
+    This override is illustrative: it was not run through `docker compose config` or a live stack.
 - **What can be declared:** text-line parsers only (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`).
   A typo, a JSON parser, a repeated port or a port ws1 already uses is refused at startup: ws1 logs it and `/health`
   answers 503 until it is fixed, as it does when an extra port cannot bind.
 - **Lines the declared parser does not model** (another product mixed in by the relay, a firmware message the parser
   does not map) are not lost: WS-2 handles them as an unidentified syslog line (content sniff, then `generic_syslog`),
   marks them `unmapped.declared_source_type` and counts them in `declared_text_fallback`.
-- **Shared limits.** The extra ports share the main listener's rate limits (per tenant, then per sender address), spool
-  and counters; `/metrics` adds `syslog_declared_events_produced_<type>`.
+- **Shared limits.** The extra ports share the main UDP listener's dispatcher (else the main TCP listener's): its rate
+  limits (per tenant, then per sender address), spool and counters; `/metrics` adds
+  `syslog_declared_events_produced_<type>`. Two exceptions: with neither main listener running, the extra ports get a
+  dispatcher of their own **with no spool** (lines are dropped while the bus is down), and each extra TCP port has its
+  own connection budget (`SYSLOG_TCP_MAX_CONNECTIONS` per port, not shared).
 - **Siemens SCALANCE / RUGGEDCOM:** `siemens_netsyslog` is not declarable yet; it joins the list when its parser
   (PR #304) is on main. Its plain SCALANCE sentences carry no marker a safe content sniff can claim, which is the case
   this feature exists for.

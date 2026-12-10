@@ -191,10 +191,12 @@ def normalize_one(raw_payload: dict):
         # on the event (unmapped.declared_source_type) so an analyst can see what the source was declared as.
         fallback = resolve_declined(raw_payload, parser)
         if fallback is not None:
-            try:
-                event = fallback.parse(raw_payload)
-            except Exception as exc:  # noqa: BLE001
-                return None, [f"parser {type(fallback).__name__} raised: {type(exc).__name__}: {exc}"]
+            fallback_parser, event = fallback
+            if event is None:
+                try:
+                    event = fallback_parser.parse(raw_payload)
+                except Exception as exc:  # noqa: BLE001
+                    return None, [f"parser {type(fallback_parser).__name__} raised: {type(exc).__name__}: {exc}"]
             if event is not None:
                 DECLARED_TEXT_STATS["declared_text_fallback"] += 1
                 unmapped = event.get("unmapped")

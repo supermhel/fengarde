@@ -53,9 +53,13 @@
     the HTTP ingest or the health endpoint use is refused. A refused spec or
     a failed bind is logged and makes `/health` answer 503 (`extra syslog
     listener <PORT/PROTO> is not running`). The extra listeners share the
-    main UDP listener's dispatcher (token buckets, spool, counters,
-    per-source metrics; only the owner drains the spool); UDP host/worker
-    knobs and TCP host/framing/limit knobs are the main ones'. `/metrics`
+    main UDP listener's dispatcher, else the main TCP listener's (token
+    buckets, spool, counters, per-source metrics; only the owner drains the
+    spool); UDP host/worker knobs and TCP host/framing/limit knobs are the
+    main ones'. Caveats: with neither main listener running they get a
+    dispatcher of their own with NO spool, and each extra TCP port has its
+    own `SYSLOG_TCP_MAX_CONNECTIONS` budget (up to 16 ports x the limit
+    connection threads). `/metrics`
     adds `syslog_extra_listeners`, `syslog_extra_listeners_running` and
     `syslog_declared_events_produced_<type>`. WS-2 treats the declared type
     as authoritative, and a line its parser declines falls back to the
@@ -75,11 +79,15 @@
     (`collectors/text_line_types.py`) are the exception, because their parsers
     read `raw` as one string: a bare JSON string record, or the first string
     `message` / `raw` / `line` of an object (trailing CR/LF stripped), becomes
-    `raw`; journald (`MESSAGE`) and Docker (`log`) shaped objects pass through
-    unchanged for WS-2's adapters; a record with no usable line makes the whole
-    request a 422 with nothing produced (`http_text_line_rejected` counts the
-    records). Before this, such a batch got 200/202 and every record
-    dead-lettered in WS-2. Bearer token
+    `raw`; an object WS-2's journald/Docker adapters WILL rewrite (decided by
+    `collectors/adapter_mirror.py`, a copy of their rules drift-checked
+    against `adapt_record` by `test_port_source_type.py`) passes through
+    unchanged; a line must be one line (no embedded LF) of at most 64 KiB of
+    UTF-8. A record with no usable line, a journald/Docker object the adapters
+    would decline, an embedded LF or an oversized line makes the whole request
+    a 422 with nothing produced (`http_text_line_rejected` counts the records;
+    `errors` lists the first 20). Before this, such a batch got 200/202 and
+    every record dead-lettered in WS-2. Bearer token
     (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Optional per-sender
     tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
     per line; one id on several lines = rotation): a request presenting one

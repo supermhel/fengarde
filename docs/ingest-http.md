@@ -137,11 +137,17 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   them in `INGEST_HTTP_EXTRA_SOURCE_TYPES` (comma-separated).
 - **Text lines (`generic_syslog`, `linux_ssh`, `cisco_asa`, `dns_query`, `cef`).** These parsers read one syslog line, not
   a JSON object. Send each line as a JSON string, or as an object with a string `message`, `raw` or `line` (the first one
-  present is used; a trailing CR/LF is stripped). journald (`MESSAGE`) and Docker (`log`) records pass through unchanged
-  for WS-2's adapters ([input-adapters.md](input-adapters.md)). If any record has no usable line, the whole request is
-  refused with 422 and nothing of it is produced; `errors` names the record positions. (Before this, such a batch was
-  accepted and every record dead-lettered in WS-2.) A line the declared parser does not model is normalized as a generic
-  syslog event, not dead-lettered (`declared_text_fallback` on WS-2's `/metrics`).
+  present is used; a trailing CR/LF is stripped). The object's other fields (`host`, `timestamp`, shipper metadata) are
+  dropped: put the device identity in `X-Fengarde-Source` (below). Each record is one line of at most 64 KiB of UTF-8,
+  the same cap as the syslog TCP/UDP frames; an embedded line feed is refused, not split. Full journald and Docker
+  json-file records, sent as `generic_syslog` or `linux_ssh`, pass through unchanged for WS-2's adapters
+  ([input-adapters.md](input-adapters.md)). A journald or Docker object the adapters cannot rewrite (journald without a
+  valid `_HOSTNAME`, Docker without a container id or name and a `time`, or another source_type) is refused, because its
+  text has no syslog header. If any record is refused, the whole request is a 422 and nothing of it is produced; `errors`
+  says why for the first 20 records. (Before this, such a batch was accepted and every record dead-lettered in WS-2.) A
+  line the declared parser does not model is normalized as a generic syslog event, not dead-lettered
+  (`declared_text_fallback` on WS-2's `/metrics`). A line with no RFC 3164 header at all still dead-letters in WS-2, as
+  it does on the syslog ports.
 
   ```sh
   printf '%s\n' '{"message":"<38>Dec  9 10:00:00 bastion01 sshd[4242]: Failed password for invalid user admin from 198.51.100.7 port 51000 ssh2"}' |
@@ -176,7 +182,7 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 | 200 | processed; body carries counts | `{accepted, skipped, errors}` |
 | 202 | bus down, all records spooled | + `spooled`, `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
-| 422 | text-line source_type and a record with no text line (nothing of the request is produced) | `error`, `errors` (record positions) |
+| 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 401 | missing/wrong bearer token | `error` |
 | 403 | dev switch used from a non-loopback peer | `error` |
 | 404 | wrong path | `error` |
