@@ -775,14 +775,24 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    `HOST_CAP` (32 768 tombstones within the 15-minute horizon) is dropped each time. A dropped host (at `TOMB_CAP`,
    `MAX_HOSTS` or `MAX_LIFETIMES`) loses every lifetime it held: it is cold for 60 s, and after that a child of any
    process started before the drop still never links, because no start for its parent is held (rule 6); only
-   processes started after the drop can be parents again. Hosts are evicted least recently touched first by ARRIVAL
-   order, never by the sender's clock (re-review of PR #311, S4: one token sending records dated ten years ahead
-   filled `MAX_HOSTS` with hosts that were never evicted, and a victim host's links went from all to none, for good).
-   A host whose first record is future-dated is cold from its first real record, not until that date (N16). Memory
-   (S5): images are held as 128-bit digests, so a lifetime costs the same with any path length, and a host's tables
-   are rebuilt once it holds less than a quarter of its peak. Highest measured at the default caps, with the inputs
-   named in ws4 `INTERFACE.md`: 177.6 MiB (tracemalloc). This is a measurement, not a proven bound: strings in the host
-   key (tenant, sender, host name) are held per host and per redelivery identity. A
+   processes started after the drop can be parents again. Eviction is FAIR-SHARE per sender (re-review of PR #311,
+   S6; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender holding the most hosts goes, and
+   the `MAX_LIFETIMES` guard takes from the sender holding the most lifetimes plus tombstones. The sender is the
+   authenticated token when bound, else the peer address, else the source label, per tenant (eviction priority
+   only, never a link or a trust claim). Arrival order, never the sender's clock (S4: hosts dated ten years ahead
+   used to be never evicted). Before S6, one token sending 10 000 new hosts with real timestamps evicted every other
+   sender's hosts across tenants: links to parents started before the burst went from 50/50 to 0/50, for good.
+   What remains: a sender holding no more than an equal share (`MAX_HOSTS`, or `MAX_LIFETIMES`, divided by the
+   senders holding hosts) never loses a host to another sender's volume, so one sender can only push out its own
+   hosts. k colluding senders (k tokens, or k peer addresses for unauthenticated input, which UDP syslog can spoof)
+   can together hold k shares and push out senders above an equal share; a legitimate collector token that ships
+   many hosts holds more than an equal share and is the first to lose hosts to them. Input with no token, address
+   or source label shares one identity per tenant. A host whose first record is future-dated is cold from its first
+   real record, not until that date (N16). Memory (S5): images are held as 128-bit digests, so a lifetime costs the
+   same with any path length, and a host's tables are rebuilt once it holds less than a quarter of a peak of at
+   least 8 entries (N17). Highest measured at the default caps, with the inputs named in ws4 `INTERFACE.md`:
+   177.7 MiB (tracemalloc). This is a measurement, not a proven bound: strings in the host key (tenant, sender,
+   host name) are held per host and per redelivery identity. A
    host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after about 8 192 starts and then
    holds about the last 8 192. The 10-second prune pass scans one host's PIDs and its tombstones (at most `HOST_CAP`
    + `TOMB_CAP` entries), about once per 10 s of event time per host. Path: measure on an RD1 / OpTC-scale capture.

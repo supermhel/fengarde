@@ -377,6 +377,32 @@ real tap/proxy to populate this field, the trust of `ot_modbus_
 unauthorized_write`'s HIGH/LOW split is only as strong as that
 integration's own authentication and validation of the ticket it attaches.
 
+### 13. Reconstructed process lineage (WS-4) is shared, bounded, in-memory state
+
+`services/ws4-detection/lineage.py` rebuilds parent links from Windows 4688/4689
+records that a sender controls (host name, PID, timestamps, image paths). Its
+state is bounded per host and in total (ws4 `INTERFACE.md` gives the caps and
+the highest measured memory, with its inputs). What a sender can still do to it:
+
+- **Push out hosts by volume, within limits.** Eviction is fair-share per
+  sender (the authenticated token, else the peer address, else the source
+  label, per tenant): the host that goes belongs to the sender holding the
+  most hosts (or the most lifetimes plus tombstones). One sender can only
+  push out its own hosts. Several colluding senders (several tokens, or
+  several spoofed peer addresses on UDP syslog) can together push out a
+  sender holding more than an equal share, such as one collector token
+  shipping many hosts. Input with no token, address or source label shares
+  one identity per tenant.
+- **Lose ancestry for good on a dropped host.** A dropped host comes back
+  cold, and a child of any process started before the drop never links
+  again. Reconstructed links are never causal, so this costs recall only.
+- **Blind its own hosts.** A sender's own records (clock steps, churn past
+  the per-host caps) only ever affect hosts under its own key.
+
+Follow-ups for resource exhaustion beyond these documented limits go through
+this file's private reporting channel, not public issues. ADR-012 limit 9
+records the measurements.
+
 ---
 
 ## Out of scope
