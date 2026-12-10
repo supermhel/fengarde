@@ -15,7 +15,7 @@
 #
 ################################################################################
 
-# Build all 21 atheris fuzz harnesses from tools/fuzz/ into $OUT.
+# Build all 22 atheris fuzz harnesses from tools/fuzz/ into $OUT.
 # This list MUST match .github/workflows/fuzz.yml and tools/fuzz/ exactly.
 FUZZ_TARGETS=(
   fuzz_active_directory
@@ -34,6 +34,7 @@ FUZZ_TARGETS=(
   fuzz_modbus_anomaly
   fuzz_n8n_audit
   fuzz_opcua_audit
+  fuzz_siemens_netsyslog
   fuzz_suricata_eve
   fuzz_sysmon
   fuzz_vmware_vsphere

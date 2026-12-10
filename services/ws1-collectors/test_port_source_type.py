@@ -52,8 +52,8 @@ from collectors.extra_listeners import (  # noqa: E402
     ENV_VAR, MAX_EXTRA_LISTENERS, ListenerSpec, build_listener, parse_extra_listeners)
 from collectors.adapter_mirror import ADAPTER_SOURCE_TYPES, ws2_adapts  # noqa: E402
 from collectors.http_json_collector import (  # noqa: E402
-    MAX_REPORTED_ERRORS, MAX_TEXT_LINE_BYTES, HttpJsonCollector, REGISTERED_SOURCE_TYPES, text_line_errors,
-    text_line_raw)
+    MAX_REPORTED_ERRORS, MAX_TEXT_LINE_BYTES, NOT_HTTP_SOURCE_TYPES, HttpJsonCollector, REGISTERED_SOURCE_TYPES,
+    text_line_errors, text_line_raw)
 from collectors.syslog_dispatch import SyslogDispatcher  # noqa: E402
 from collectors.syslog_tcp_server import SyslogTCPServer  # noqa: E402
 from collectors.syslog_udp_server import SyslogUDPServer  # noqa: E402
@@ -183,8 +183,10 @@ def test_allowlist_matches_ws2():
     check(set(TEXT_LINE_SOURCE_TYPES) == ws2_text,
           f"ws1 TEXT_LINE_SOURCE_TYPES drifted from ws2: only-ws1={sorted(set(TEXT_LINE_SOURCE_TYPES) - ws2_text)} "
           f"only-ws2={sorted(ws2_text - set(TEXT_LINE_SOURCE_TYPES))}")
-    check(set(TEXT_LINE_SOURCE_TYPES) <= set(REGISTERED_SOURCE_TYPES),
-          "every text-line type must be a registered HTTP source type")
+    # Every text-line type is either an HTTP type (the text-line unwrap applies) or deliberately syslog-only.
+    check(set(TEXT_LINE_SOURCE_TYPES) - set(NOT_HTTP_SOURCE_TYPES) <= set(REGISTERED_SOURCE_TYPES),
+          "every text-line type must be a registered HTTP source type or listed in NOT_HTTP_SOURCE_TYPES")
+    check(not set(NOT_HTTP_SOURCE_TYPES) & set(REGISTERED_SOURCE_TYPES), "a type cannot be both HTTP and NOT_HTTP")
     for st in sorted(ws2_text):
         p = ws2_parsers.get_parser(st)
         # TEXT_LINE is honest: a JSON object in raw is not this parser's input
@@ -633,10 +635,50 @@ def test_end_to_end():
     check(bus.drain("raw.events.deadletter") == [], "nothing may dead-letter end to end")
 
 
+def test_siemens_declared_port():
+    """PR #304 + #309: a SCALANCE sentence on facility local3 is not claimed by the content sniff (it needs local0), but
+    on a port declared siemens_netsyslog it reaches the Siemens parser; HTTP still refuses that type."""
+    line = "<155>Dec  8 10:00:09 sw-cell3 WBM: User guess1 failed to log in from 203.0.113.66."  # local3.err
+    check("siemens_netsyslog" in TEXT_LINE_SOURCE_TYPES, "siemens_netsyslog must be declarable on a port")
+    check("siemens_netsyslog" not in REGISTERED_SOURCE_TYPES, "siemens_netsyslog must stay off HTTP (NOT_HTTP)")
+    bus = Bus()
+    main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
+    extra = build_listener(bus, ListenerSpec(_free_port(socket.SOCK_DGRAM), "udp", "siemens_netsyslog"),
+                           dispatcher=main_udp.dispatcher, udp_kwargs={"host": "127.0.0.1"})
+    main_udp.start()
+    extra.start()
+    try:
+        _udp_send(extra.port, line)
+        _udp_send(main_udp.port, line)  # control: the same line on the main port stays generic
+        _wait(lambda: main_udp.events_produced >= 2)
+    finally:
+        extra.stop()
+        main_udp.stop()
+    raws = {m.payload["source_type"]: m.payload for m in bus.drain("raw.events")}
+    check(set(raws) == {"siemens_netsyslog", "generic_syslog"}, f"declared and main port types: {sorted(raws)}")
+    siemens_name = ws2_parsers.get_parser("siemens_netsyslog").PRODUCT.get("name")
+    if "siemens_netsyslog" in raws:
+        ev, err = ws2.normalize_one(raws["siemens_netsyslog"])
+        check(ev is not None and ev.get("metadata", {}).get("product", {}).get("name") == siemens_name,
+              f"declared port must reach the Siemens parser: {err} {ev and ev.get('metadata')}")
+    if "generic_syslog" in raws:
+        ev, err = ws2.normalize_one(raws["generic_syslog"])
+        check(ev is not None and ev.get("metadata", {}).get("product", {}).get("name") != siemens_name,
+              f"control: a local3 SCALANCE line on the main port must not be claimed by the sniff: {ev and ev.get('metadata')}")
+    c = HttpJsonCollector(Bus(), ingest_token=TOKEN, host="127.0.0.1", port=0)
+    c.start()
+    try:
+        status, _ = _post(f"127.0.0.1:{c.port}", "/v1/ingest?source_type=siemens_netsyslog", json.dumps(line).encode())
+        check(status == 400, f"HTTP must refuse siemens_netsyslog, got {status}")
+    finally:
+        c.stop()
+
+
 def main():
     t0 = time.time()
     for fn in (test_env_parsing, test_allowlist_matches_ws2, test_stamping_and_shared_dispatch, test_main_wiring,
-               test_ws2_fallback, test_adapter_mirror_drift, test_http_text_lines, test_end_to_end):
+               test_ws2_fallback, test_adapter_mirror_drift, test_http_text_lines, test_end_to_end,
+               test_siemens_declared_port):
         try:
             fn()
         except Exception as exc:  # noqa: BLE001

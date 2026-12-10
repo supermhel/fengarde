@@ -174,6 +174,15 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
     "zeek_json",
 })
 
+#: ws2 parsers deliberately NOT accepted over HTTP (400). siemens_netsyslog reads a plain syslog text line; when PR #304
+#: added it, HTTP handed the JSON object itself to WS-2 as ``raw``, so every record would have been accepted here and
+#: dead-lettered there. The text-line unwrap (TEXT_LINE_SOURCE_TYPES, PR #309) would now carry its lines, but the type
+#: stays syslog-only: those devices ship over the syslog listeners, routed by a claim-checked content sniff or by a
+#: port declared ``siemens_netsyslog`` (SYSLOG_EXTRA_LISTENERS). Path to yes for HTTP: move it to
+#: REGISTERED_SOURCE_TYPES with an HTTP text-line test for it. The drift check in test_http_json_ingest.py subtracts this
+#: set from the ws2 registry before comparing.
+NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"siemens_netsyslog"})
+
 FORMATS = ("ndjson", "json-array")
 
 #: Object fields that carry the text line of a text-line record, tried in this order (Vector and most shippers

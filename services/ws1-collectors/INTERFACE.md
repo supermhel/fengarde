@@ -45,7 +45,8 @@
     otherwise the same as the main ports. Mapping is by port, never by peer
     IP: behind a relay every line has the relay's address. Only text-line
     types are declarable (`collectors/text_line_types.py`:
-    `cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`; equal to
+    `cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`,
+    `siemens_netsyslog`; equal to
     ws2's `parsers.TEXT_LINE_SOURCE_TYPES`, cross-checked by
     `test_port_source_type.py`). Grammar `PORT/PROTO=SOURCE_TYPE`, comma
     separated, at most 16; an empty entry, a bad port or protocol, a

@@ -131,7 +131,8 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
     ```
 
     This override is illustrative: it was not run through `docker compose config` or a live stack.
-- **What can be declared:** text-line parsers only (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`).
+- **What can be declared:** text-line parsers only (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`,
+  `siemens_netsyslog`).
   A typo, a JSON parser, a repeated port or a port ws1 already uses is refused at startup: ws1 logs it and `/health`
   answers 503 until it is fixed, as it does when an extra port cannot bind.
 - **Lines the declared parser does not model** (another product mixed in by the relay, a firmware message the parser
@@ -142,13 +143,47 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
   `syslog_declared_events_produced_<type>`. Two exceptions: with neither main listener running, the extra ports get a
   dispatcher of their own **with no spool** (lines are dropped while the bus is down), and each extra TCP port has its
   own connection budget (`SYSLOG_TCP_MAX_CONNECTIONS` per port, not shared).
-- **Siemens SCALANCE / RUGGEDCOM:** `siemens_netsyslog` is not declarable yet; it joins the list when its parser
-  (PR #304) is on main. Its plain SCALANCE sentences carry no marker a safe content sniff can claim, which is the case
-  this feature exists for.
+- **Siemens SCALANCE / RUGGEDCOM:** their plain SCALANCE sentences carry no marker a safe content sniff can claim
+  without extra conditions, which is the case this feature exists for. On a port declared `siemens_netsyslog` the
+  Siemens parser reads every line directly, so the sniff's local0 and interface-word conditions do not apply (see
+  the next section).
 
 Proven zero-infra by `services/ws1-collectors/test_port_source_type.py` (env grammar, stamping on real UDP/TCP sockets,
 shared dispatcher, `/health`, the WS-2 fallback, and a line on an extra port reaching the declared parser through
 WS-2). Not run against a live stack or a real appliance.
+
+## Siemens SCALANCE / RUGGEDCOM network components
+
+These devices send their security events as plain syslog (SCALANCE: facility local0; RUGGEDCOM RX1400: auth,
+authpriv, daemon). Point the device's syslog client at ws1's syslog listener (UDP 5514 / TCP 5515) directly, or at
+one of the rsyslog / syslog-ng relays above. Keep two things intact on the way:
+
+- **the facility** (SCALANCE: local0). A relay that rewrites the PRI, or a device configured to log on another
+  facility, turns the SCALANCE sentences into generic events;
+- **the device's hostname** in the line (syslog-ng `keep-hostname(yes)`, as in the relay above). The rule
+  `ot_netdevice_failed_logon_burst` counts failures per device by that name, and a line without one is not counted.
+
+ws1 labels every syslog line `generic_syslog`; WS-2 then routes a Siemens line to the parser
+`services/ws2-normalization/parsers/siemens_netsyslog.py` by its content. The SCALANCE firewall record, the RUGGEDCOM
+`login failed,` record and its session line have shapes no other source writes, so a full parse is enough. A plain
+SCALANCE sentence such as `Console: User <u> logged in.` is claimed only if all three hold: the parser fully parses
+it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
+Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
+Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
+V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
+handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
+
+HTTP ingest does not accept `source_type=siemens_netsyslog` (400): send these devices' syslog to a syslog port. A
+device on a facility other than local0, or one that writes another interface word, is not claimed by the content
+sniff. Give it a port of its own declared `siemens_netsyslog`
+([One port per product](#one-port-per-product-declared-source-type)), for example
+`SYSLOG_EXTRA_LISTENERS=5518/udp=siemens_netsyslog`: every line on that port goes to the Siemens parser first, whatever
+its facility, and a line the parser does not map falls back to the generic path as described there.
+`services/ws1-collectors/test_port_source_type.py` proves this zero-infra for a SCALANCE sentence on facility local3.
+
+**Not verified:** no device was available. The parser, the routing and both rules are tested on synthetic lines
+written from the document's templates, and no recipe here was run against real Siemens hardware. What is mapped and
+what is dropped is listed in the parser's module docstring.
 
 ## Not covered
 

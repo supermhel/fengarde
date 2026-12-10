@@ -369,7 +369,7 @@ claims:
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
+  quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
@@ -511,10 +511,10 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "21 parsers, all to OCSF."
+  claim: "22 parsers, all to OCSF."
   source: README.md
-  readme: "Parsers (21)"
-  quote: "| **Parsers (21)** | ✅ Works |"
+  readme: "Parsers (22)"
+  quote: "| **Parsers (22)** | ✅ Works |"
   status: PASS
   runs_in: gate
   evidence:
@@ -522,7 +522,7 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py."
+  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
@@ -542,10 +542,10 @@ claims:
 
 - id: cap-rules
   area: detection
-  claim: "58 detection rules (53 stable, 5 experimental); 55 carry a MITRE tag."
+  claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
   source: README.md
-  readme: "Detection rules (58)"
-  quote: "| **Detection rules (58)** | ✅ Works (53 stable; 5 experimental"
+  readme: "Detection rules (60)"
+  quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
   status: PASS
   runs_in: gate
   evidence:
@@ -553,7 +553,7 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon and Suricata/Zeek rules rest on authored fixtures, not a real sensor capture (the README says so)."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
@@ -1225,6 +1225,14 @@ claims:
   runs_in: none
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
+  note: >-
+    2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
+    a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
+    user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
+    the message text), so each plant defines its own vocabulary and there is no fixed vendor list to parse.
+    The Siemens network components (SCALANCE, RUGGEDCOM RX1400) do publish a fixed security-event list
+    (doc 109805218 V1.0); the siemens_netsyslog parser covers those instead, tested on synthetic lines only
+    (row cap-parsers). This row stays NOT TESTED: no S7/PROFINET parser exists.
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
@@ -1277,7 +1285,7 @@ claims:
     the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
     nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the
     full corpus 2026-12-02 (run 46898645052, splunk 263,261 + EVTX 2,082
-    supported records): 6 of 58 rules are graded on real data (5 with real
+    supported records): on that 58-rule build, 6 are graded on real data (5 with real
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
@@ -1320,7 +1328,7 @@ claims:
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
   source: README.md
   readme: "Performance: zero-infra"
-  quote: "not re-measured on the 58-rule set"
+  quote: "not re-measured on the 60-rule set"
   status: INSUFFICIENT
   runs_in: manual
   evidence:
@@ -1328,7 +1336,7 @@ claims:
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules.
+    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
     D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
     The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
   exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."

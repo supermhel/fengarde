@@ -179,7 +179,12 @@ def new_rule_makes_site_stale_then_regenerates():
     t = make_tree()
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/common_zz_planted.yml")
     # the copy tags T1110 too; the gate re-renders the scorecard with the new rule count, so do the same here
-    edit(t, SCORECARD, "| T1110 | attack | TA0006 | 3 (1† companion) |", "| T1110 | attack | TA0006 | 4 (1† companion) |")
+    # (count read from the row, not hard-coded: other PRs add T1110 rules too)
+    line = scorecard_line(t, "T1110")
+    cells = line.split(" | ")
+    count, rest = cells[3].split(" ", 1)
+    cells[3] = f"{int(count) + 1} {rest}"
+    edit(t, SCORECARD, line, " | ".join(cells))
     code, out = run(t, "--check")
     assert code == 1 and "generated site parts are stale" in out, out
     assert run(t)[0] == 0
