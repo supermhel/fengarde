@@ -30,6 +30,11 @@
       "source_type": "zeek_json",
       "raw": {"ts": 1464132421.96078, "uid": "CR70ck3blasuJpa2oi", "id.orig_h": "10.16.1.11", "id.orig_p": 53679, "id.resp_h": "10.16.1.1", "id.resp_p": 53, "proto": "udp", "trans_id": 39339, "rtt": 0.3723611831665039, "query": "client-cf.dropbox.com", "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR", "AA": false, "TC": false, "RD": true, "RA": true, "Z": 0, "answers": ["52.85.112.21"], "TTLs": [47.0], "rejected": false, "opcode": 0, "opcode_name": "query"},
       "meta": { "ip": "10.16.1.11", "received_at": 1750000500000 }
+    },
+    {
+      "source_type": "siemens_netsyslog",
+      "raw": "<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from 203.0.113.66.",
+      "meta": { "ip": "203.0.113.66", "received_at": 1750000600000 }
     }
   ]
 }

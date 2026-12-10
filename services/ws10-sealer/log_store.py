@@ -28,7 +28,24 @@ and refuses every further write until it is reopened, which re-verifies it.
 Any failed fsync, and any failure after data has reached a file, poisons the
 log the same way: after a failed fsync a later one can report success over
 pages the kernel dropped, so nothing is signed over them.
+A failed fsync of `leaves.bin` also cuts it back to `durable_size`, the leaves
+the last successful fsync covered, and fsyncs that cut. Otherwise a reopen
+would read the unsynced leaves back from the page cache, where they can sit
+although their write to disk failed, and treat them as stored. If the cut
+fails too, `cut_back_failed` says why, and a `HALT` file with the reason is
+written (fsynced, with its directory) into the tenant's directory: every later
+open of the log refuses it until an operator removes `HALT`, because once the
+kernel has reported the error, the fsync at open would succeed over the same
+lost pages. If writing `HALT` fails as well, the message says so and nothing on
+disk stops a restart: the operator has to check before starting the sealer.
+Opening a log fsyncs `leaves.bin`, so every leaf an open log holds is
+`durable_size` (an fsync that fails at open refuses the log).
 Before each write the file size must equal what the in-memory tree expects.
+
+`<root>/<...>/published` holds how many of the tenant's checkpoints were
+published to the bus. It is a hint, not evidence, and is replaced rather than
+appended: a lost or stale value only republishes checkpoints, which ws3
+absorbs (it is idempotent on tenant and tree size).
 
 This store is **local, not write-once**: anyone with write access to the host
 can rewrite these files. Opening a log re-checks every stored checkpoint (its
@@ -60,6 +77,8 @@ WARNING = sealing.LOCAL_STORE_WARNING
 LEAVES = "leaves.bin"
 CHECKPOINTS = "checkpoints.jsonl"
 TENANT_FILE = "tenant"
+PUBLISHED = "published"
+HALT = "HALT"
 TENANT_DIR_HEX = 32                      # sha256(tenant)[:32]: 128 bits, collision-free in practice
 _TENANT_DIR_RE = re.compile("[0-9a-f]{%d}" % TENANT_DIR_HEX)
 
@@ -123,8 +142,9 @@ def _fsync(f) -> None:
 
 
 def _fsync_dir(path: Path) -> None:
-    """Make a new directory entry durable (POSIX). On Windows NTFS journals the
-    metadata, and a directory cannot be opened for fsync."""
+    """Make a new directory entry durable (POSIX). Skipped on Windows, where a
+    directory cannot be opened for fsync: Windows is for development only, and
+    there the durability of a new entry (`HALT` included) is not guaranteed."""
     if os.name == "nt":
         return
     fd = os.open(path, os.O_RDONLY)
@@ -165,6 +185,8 @@ class TenantLog:
         self.repaired_bytes = 0
         self.repairs: list[str] = []
         self._poisoned: str | None = None
+        self.durable_size = 0                    # leaves the last successful fsync of leaves.bin covered
+        self.cut_back_failed: str | None = None
         self._open()
 
     # --- startup ---------------------------------------------------------------
@@ -184,6 +206,15 @@ class TenantLog:
                 f.write(self._tenant_raw)
                 _fsync(f)
             _fsync_dir(self.dir)
+        halt = self.dir / HALT
+        if halt.exists():
+            try:
+                reason = halt.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError as exc:
+                reason = f"unreadable ({exc!r})"
+            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
+                                    f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
+                                    f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
 
         # 1. read, without changing anything
         leaves_path = self.dir / LEAVES
@@ -227,6 +258,19 @@ class TenantLog:
             else:
                 self._quarantine(cps_path, tail, keep, "a partial checkpoint line")
         self.checkpoints = records
+
+        # 4. the leaves a previous process appended may never have been fsynced
+        # (it died between append and sync): fsync them now, so every leaf an
+        # open log holds is durable. A failure here refuses the log: retrying
+        # could report success over pages the kernel dropped.
+        if self.size:
+            try:
+                with _open_append(leaves_path) as f:
+                    os.fsync(f.fileno())
+            except OSError as exc:
+                raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {LEAVES} at open failed ({exc!r}); "
+                                        "what is on disk is unknown") from None
+        self.durable_size = self.size
 
     def _quarantine(self, path: Path, torn: bytes, keep: int, what: str) -> None:
         q = path.with_name(f"{path.name}.torn-{time.time_ns()}")
@@ -330,15 +374,81 @@ class TenantLog:
             raise
 
     def sync(self) -> None:
-        """fsync `leaves.bin`. `write_checkpoint` calls it before writing, and
-        WP-2b calls it after each batch, before acknowledging. A failure
-        poisons the log (`LogPoisoned`, the OSError as its cause)."""
+        """fsync `leaves.bin`; on success `durable_size` becomes `size`.
+        `write_checkpoint` calls it before writing, and WP-2b calls it after
+        each batch, before acknowledging. A failure poisons the log
+        (`LogPoisoned`, the OSError as its cause) and cuts `leaves.bin` back
+        to `durable_size` (see `_cut_back_unsynced`)."""
         self._check_writable()
         if self.size == 0:
             return
-        with self._poison_on_error(f"fsync of {LEAVES}"):
-            with _open_append(self.dir / LEAVES) as f:
+        try:
+            with self._poison_on_error(f"fsync of {LEAVES}"):
+                with _open_append(self.dir / LEAVES) as f:
+                    os.fsync(f.fileno())
+        except LogPoisoned as exc:
+            self._cut_back_unsynced()
+            raise LogPoisoned(self._poisoned) from exc.__cause__
+        self.durable_size = self.size
+
+    def _cut_back_unsynced(self) -> None:
+        """After a failed fsync of `leaves.bin`: truncate it to the leaves the
+        last successful fsync covered (`durable_size`) and fsync the cut. The
+        unsynced leaves may still be readable from the page cache although
+        their write to disk failed; once cut, a reopen cannot pick them up, so
+        no receipt, dedupe entry or checkpoint is ever built on them, and a
+        redelivery appends them again. Every checkpoint covers only durable
+        leaves (`write_checkpoint` syncs first), so the cut never touches a
+        signed leaf. If the cut fails, `cut_back_failed` says why: what is on
+        disk is then unknown, and the log must not be reopened automatically,
+        so `HALT` is written to refuse every later open (see `_write_halt`)."""
+        keep = self.durable_size * sealing.HASH_SIZE
+        try:
+            with open(self.dir / LEAVES, "r+b") as f:
+                if os.fstat(f.fileno()).st_size > keep:
+                    f.truncate(keep)
                 os.fsync(f.fileno())
+        except OSError as exc:
+            self.cut_back_failed = (f"tenant {self.tenant_id!r}: after a failed fsync, cutting {LEAVES} back to "
+                                    f"its {self.durable_size} fsynced leaves failed too ({exc!r})")
+            self.cut_back_failed = f"{self.cut_back_failed}; {self._write_halt(self.cut_back_failed)}"
+            self._poisoned = f"{self._poisoned}; {self.cut_back_failed}"
+            return
+        self._poisoned = (f"{self._poisoned}; {LEAVES} was cut back to its {self.durable_size} fsynced leaves "
+                          f"({self.size - self.durable_size} unsynced leaves removed)")
+
+    def _write_halt(self, reason: str) -> str:
+        """Persist the refusal after a failed cut-back: `HALT` with the reason,
+        fsynced, then the directory. The in-memory `cut_back_failed` dies with
+        the process, and a restart's fsync at open would succeed (the kernel
+        reports a failed write once), so only a file stops the next start.
+        Returns a note for the error message."""
+        try:
+            with open(self.dir / HALT, "wb") as f:
+                f.write(reason.encode("utf-8") + b"\n")
+                _fsync(f)
+            _fsync_dir(self.dir)
+        except OSError as exc:
+            return (f"writing {HALT} failed too ({exc!r}), so it may not survive a restart: an operator must check "
+                    f"the disk and {LEAVES} before the sealer starts again")
+        return f"{HALT} written: the log refuses to open until an operator removes it"
+
+    # --- the publish watermark (a hint, not evidence) ---------------------------
+    def read_published(self) -> int | None:
+        """How many checkpoints were published, from the `published` file;
+        None if it is missing or unreadable (the caller republishes)."""
+        try:
+            n = int((self.dir / PUBLISHED).read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            return None
+        return n if n >= 0 else None
+
+    def write_published(self, n: int) -> None:
+        """Replace the `published` file (temp file + rename, no fsync: losing
+        it only republishes). Raises OSError."""
+        tmp = self.dir / f".{PUBLISHED}.tmp"
+        tmp.write_text(f"{int(n)}\n", encoding="ascii")
+        os.replace(tmp, self.dir / PUBLISHED)
 
     def append(self, leaf_hashes: list[bytes]) -> list[int]:
         """Append leaf hashes (in order); returns their leaf indexes. Written

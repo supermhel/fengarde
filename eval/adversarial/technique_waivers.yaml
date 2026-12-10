@@ -10,6 +10,8 @@
 # Dates are the date the entry was written; an entry is never extended by editing its date.
 
 unexercised:
+  ot_netdevice_default_credential_logon: "2026-12-08 rule added on branch wp/siemens-netsyslog with the siemens_netsyslog parser; no storyline drives a SCALANCE default-account logon yet (candidate: an OT intrusion storyline with a network-device foothold step). Add the storyline step, then delete this line."
+  ot_netdevice_failed_logon_burst: "2026-12-08 rule added on branch wp/siemens-netsyslog with the siemens_netsyslog parser; no storyline drives failed logins on a SCALANCE/RUGGEDCOM device yet (candidate: the same OT intrusion step). Add the storyline step, then delete this line."
   ot_write_unlisted_source: "2026-11-20 rule added on branch wp/flow-record-rules (default-off, empty allowlist); no storyline drives a sensor-seen Modbus/DNP3 write yet (candidate: ot_opcua_sabotage via a Modbus leg). Add the storyline step, then delete this line."
 
 no_technique:
