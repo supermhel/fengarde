@@ -96,6 +96,14 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       - dependency-name: "redis"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+  # ws10-sealer (ADR-013): cryptography (signing) and redis, hash-pinned.
+  - package-ecosystem: "pip"
+    directory: "/services/ws10-sealer"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
   # .github/ci-requirements: hash-pinned CI tool installs (uv output from the
   # .in files next to them; Scorecard Pinned-Dependencies).
   # Dependabot relocks these with its own resolver and can drop environment

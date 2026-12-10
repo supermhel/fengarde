@@ -130,6 +130,23 @@ class Sealer:
             self._logs[tenant_id] = log
         return log
 
+    def open_log(self, tenant_id: str) -> log_store.TenantLog | None:
+        """The tenant's open log, or None; never opens one."""
+        return self._logs.get(tenant_id)
+
+    def tenants(self) -> list[str]:
+        """The tenant ids of every open log, sorted."""
+        return sorted(self._logs)
+
+    def reopen(self, tenant_id: str) -> log_store.TenantLog:
+        """Drop a tenant's in-memory log and open it again from disk, which
+        re-reads and re-verifies it: the only way past `LogPoisoned`. Raises
+        `log_store.LogIntegrityError` if the stored log no longer verifies;
+        the tenant then has no open log, and the next use tries again."""
+        self._logs.pop(tenant_id, None)
+        self._pending_since.pop(tenant_id, None)
+        return self.tenant(tenant_id)
+
     def append(self, tenant_id: str, leaf_inputs: list[bytes], now_ms: int) -> list[int]:
         """Append leaves by their inputs (from `shared.sealing.raw_leaf_input`
         or `doc_leaf_input`); returns their leaf indexes."""
