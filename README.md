@@ -27,7 +27,7 @@ An open-source SIEM alternative that keeps going after the alert: raw logs to an
 
 > Badges reflect the latest real run on `main`, not a promise. Every Scorecard
 > check below 10, and every gap against OpenSSF Baseline levels 1 and 2 (neither
-> is fully met yet), is listed with its path to yes in
+> is fully met yet), is listed with its path to yes or the reason it is accepted, in
 > [docs/security/openssf-baseline-gap.md](docs/security/openssf-baseline-gap.md)
 > (dated snapshot).
 
