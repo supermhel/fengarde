@@ -44,6 +44,7 @@ def run():
         "linux_ssh": (3002, "common"),
         "suricata_eve": (4001, "common"),
         "zeek_json": (4002, "common"),
+        "siemens_netsyslog": (3002, "common"),
     }
 
     check(set(known_sources()) >= set(expected), f"registry missing sources: {known_sources()}")
