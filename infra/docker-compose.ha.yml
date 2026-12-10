@@ -554,6 +554,18 @@ services:
     depends_on: !override {redis-1: {condition: service_healthy}}
     networks: [default, ha]
 
+  # ws10-sealer (ADR-013 WP-2b): same gap, same fix; it keeps its wait for the keygen one-shot.
+  ws10-sealer:
+    environment:
+      - BUS_BACKEND=redis-sentinel
+      - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
+      - REDIS_SENTINEL_MASTER=mymaster
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      ws10-seal-keygen: {condition: service_completed_successfully}
+    networks: [default, ha]
+
 networks:
   # Explicit subnet so the Redis + Sentinel nodes can be pinned to static IPs.
   #

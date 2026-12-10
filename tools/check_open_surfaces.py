@@ -51,7 +51,7 @@ PROFILES = {
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
-         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
 GRAFANA_GUARD = "refusing to start Grafana"
 # S3b d: FENGARDE's own OpenSearch TLS (infra/opensearch/hardened-certs.sh, opensearch.hardened.yml).
 OS_CONF = INFRA / "opensearch" / "opensearch.hardened.yml"
@@ -75,7 +75,8 @@ SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
 VOLUME_GUARD = "hardened-volume-guard"
 GUARD_SCRIPT = "hardened-volume-guard.sh"
 GUARD_ENTRYPOINT = ["sh", "/hardened-volume-guard.sh"]
-DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data")
+DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data",
+                "seal-log", "seal-key")
 # The shared state volume and the base file's one-shot that marks it "demo" on every demo start.
 STATE_VOLUME = "hardened-profile-state"
 DEMO_MARK = "demo-profile-mark"

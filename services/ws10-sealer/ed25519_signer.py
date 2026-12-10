@@ -48,6 +48,12 @@ class Ed25519Signer:
     def generate(cls) -> "Ed25519Signer":
         return cls(Ed25519PrivateKey.generate())
 
+    def private_pem(self) -> bytes:
+        """The private key as an unencrypted PKCS#8 PEM, for writing the key
+        file once (`keygen.py`). Never log or print it."""
+        return self._key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                       serialization.NoEncryption())
+
     def sign(self, body: bytes) -> bytes:
         return self._key.sign(body)
 

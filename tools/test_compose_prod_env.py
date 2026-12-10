@@ -25,7 +25,7 @@ HA = ROOT / "infra" / "docker-compose.ha.yml"
 
 # Every service whose entrypoint calls prod_or_die (docs/secure-defaults.md "Which entrypoints enforce the gate").
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
-         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
 WS3_EXTRA = ("FENGARDE_RBAC_DB", "FENGARDE_ADMIN_PASSWORD", "FENGARDE_FIRST_BOOT_FILE", "FENGARDE_API_KEY")
 
 _VAR = re.compile(r"\$\{(\w+)(?::?-([^}]*))?\}")
