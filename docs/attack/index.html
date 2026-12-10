@@ -63,7 +63,7 @@
       <h2 class="big cond" data-i18n="at_how_h">How to read a row</h2>
     </div>
     <ul class="at-how">
-      <li data-i18n-html="at_how_fired_html"><b>FIRED END-TO-END</b>: in the gate's baseline run of a storyline, a rule tagging the technique fired at a step that carries it. This is measured firing, not the oracle's declared expectation. The steps are listed under each technique.</li>
+      <li data-i18n-html="at_how_fired_html"><b>FIRED END-TO-END</b>: in the gate's baseline run of a storyline, a step that carries the technique declares a rule tagging it, and the gate's oracle-consistency check found no declared rule that did not fire at its step (the scorecard's <code>decorative_expectations</code> row). CI fails this page when that row is above zero, so a declared expectation is never shown here as firing. The steps are listed under each technique.</li>
       <li data-i18n-html="at_how_notex_html"><b>NOT EXERCISED END-TO-END</b>: no storyline step exercises the technique; it is measured only on the rule's own producer fixture.</li>
       <li data-i18n-html="at_how_waived_html"><b>WAIVED</b>: not exercised end-to-end, and every rule tagging the technique is on the dated, closed waiver list <a href='https://github.com/supermhel/fengarde/blob/main/eval/adversarial/technique_waivers.yaml'>technique_waivers.yaml</a>. A waiver for a single rule is shown at that rule, with its date and reason, even when the technique fired through another rule.</li>
       <li data-i18n-html="at_how_verified_html"><b>fixture-verified n/m</b>: of the m rules tagging the technique, n fired on their own producer fixture and their boundary or near-miss probe held (the scorecard's <code>verified</code> column).</li>

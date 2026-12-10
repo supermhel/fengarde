@@ -18,12 +18,22 @@ Status of a technique (never anything else):
   waived    the cell is NOT EXERCISED END-TO-END and every rule tagging it is on the waiver list
   notex     the cell is NOT EXERCISED END-TO-END: measured only on the rules' own producer fixtures
 
+What "fired" rests on: tools/generate_scorecard.py fills the end-to-end cell from each storyline step's
+DECLARED `expected_rules`. It means the rule fired there only because the gate's oracle-consistency check
+counts declared rules that did not fire (the scorecard's `decorative_expectations` row) and that count is 0.
+So this module reads that row and fails when it is missing or above 0, rather than show a declared
+expectation as firing.
+
 Drift fails the build (errors returned to build_site, so --check exits 1):
   - a technique a rule claims has no scorecard row, or a scorecard row no rule claims;
   - the scorecard's rule count for a technique differs from the rule files;
+  - the scorecard's tactic set for a technique differs from the tactics in the rules' `mitre:` blocks;
   - an end-to-end cell is neither "yes: ..." nor the NOT EXERCISED flag;
-  - a waiver names a rule that does not exist, or is not "YYYY-MM-DD reason";
-  - a rule without a `mitre:` block has no `no_technique` reason.
+  - the scorecard's decorative_expectations count is missing or above 0;
+  - a waiver (`unexercised` or `no_technique`) names a rule that does not exist, or is not "YYYY-MM-DD reason";
+  - a `no_technique` entry names a rule that now has a `mitre:` block (stale entry);
+  - a rule without a `mitre:` block has no `no_technique` reason;
+  - a rule's `mitre:` is a list with more than one entry (the page shows one technique per rule).
 """
 from __future__ import annotations
 
@@ -42,6 +52,7 @@ RULES = Path("contracts/rules")
 FRAMEWORKS = ("attack", "attack-ics", "atlas")
 NOT_EXERCISED = "**NOT EXERCISED END-TO-END**"
 TECH_HEAD = "## Per-technique coverage"
+DECORATIVE_ROW = "| decorative_expectations (all storylines) |"
 WAIVER_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\s+(.+)", re.S)
 TECH_ID_RE = re.compile(r"(?:AML\.)?T\d{4}(?:\.\d{3})?")
 # libyaml when present: the same safe loader, much faster on the rule files
@@ -59,8 +70,26 @@ def technique_url(framework: str, tid: str) -> str:
     return "https://attack.mitre.org/techniques/" + tid.replace(".", "/") + "/"
 
 
+def decorative_expectations(text: str, errors: list[str]) -> None:
+    """The end-to-end column lists DECLARED steps; they are firing only while this count is 0."""
+    for line in text.splitlines():
+        if line.startswith(DECORATIVE_ROW):
+            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+            if len(cells) < 2 or not cells[1].isdigit():
+                errors.append(f"{SCORECARD}: decorative_expectations value {cells[1:2]} is not a count")
+            elif int(cells[1]) > 0:
+                errors.append(f"{SCORECARD}: decorative_expectations is {cells[1]}: a storyline step declares a "
+                              "rule that did not fire there, so the end-to-end column (built from declared "
+                              "expected_rules) no longer means fired; fix the storyline or its rule before "
+                              "this page can show FIRED END-TO-END")
+            return
+    errors.append(f"{SCORECARD}: row '{DECORATIVE_ROW}' not found; without it the end-to-end column cannot be "
+                  "shown as measured firing (renamed? update tools/site_attack.py)")
+
+
 def scorecard_rows(root: Path, errors: list[str]) -> dict[tuple[str, str], dict]:
     text = (root / SCORECARD).read_text(encoding="utf-8")
+    decorative_expectations(text, errors)
     start = text.find(TECH_HEAD)
     if start < 0:
         errors.append(f"{SCORECARD}: section '{TECH_HEAD}' not found (renamed? update tools/site_attack.py)")
@@ -106,8 +135,12 @@ def waivers(root: Path, rule_stems: set[str], errors: list[str]) -> tuple[dict, 
     notech: dict[str, dict] = {}
     for stem, text in sorted((doc.get("no_technique") or {}).items()):
         m = WAIVER_RE.fullmatch(" ".join(str(text).split()))
-        notech[stem] = ({"date": m.group(1), "reason": m.group(2)} if m
-                        else {"date": "", "reason": " ".join(str(text).split())})
+        if stem not in rule_stems:
+            errors.append(f"{WAIVERS}: no_technique entry for '{stem}', which is not a rule in {RULES}")
+        if not m:
+            errors.append(f"{WAIVERS}: no_technique entry for '{stem}' is not 'YYYY-MM-DD reason'")
+            continue
+        notech[stem] = {"date": m.group(1), "reason": m.group(2)}
     return unex, notech
 
 
@@ -177,7 +210,15 @@ def model(root: Path, errors: list[str]) -> dict:
     for stem, doc in docs.items():
         m = doc.get("mitre")
         if isinstance(m, list):
+            if len(m) > 1:
+                errors.append(f"contracts/rules/{stem}.yml: mitre is a list of {len(m)} entries; this page shows "
+                              "one technique per rule (split the rule, or extend tools/site_attack.py)")
             m = m[0] if m else None
+        if m and not isinstance(m, dict):
+            errors.append(f"contracts/rules/{stem}.yml: mitre block is not a mapping")
+            continue
+        if m and m.get("technique") and stem in notech:
+            errors.append(f"{WAIVERS}: no_technique entry for '{stem}' is stale: the rule now has a mitre block")
         if not m or not m.get("technique"):
             if stem not in notech:
                 errors.append(f"contracts/rules/{stem}.yml: no mitre block and no no_technique reason in {WAIVERS}")
@@ -215,6 +256,9 @@ def model(root: Path, errors: list[str]) -> dict:
         if row["n_rules"] != len(t["rules"]):
             errors.append(f"{SCORECARD}: {key[1]} lists {row['n_rules']} rule(s), contracts/rules has "
                           f"{len(t['rules'])} (scorecard stale)")
+        if set(row["tactic"].split("/")) != t["tactics"]:
+            errors.append(f"{SCORECARD}: {key[1]} tactic '{row['tactic']}', the rules' mitre blocks say "
+                          f"'{'/'.join(sorted(t['tactics']))}' (scorecard stale)")
         t["rules"].sort(key=lambda r: r["file"])
         if row["fired"]:
             status = "fired"

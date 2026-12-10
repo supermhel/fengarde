@@ -335,6 +335,76 @@ def attack_missing_german_key_fails():
     assert code == 1 and "key 'at_st_waived' has English but no German" in out, out
 
 
+@case
+def attack_decorative_expectation_fails():
+    # the end-to-end column comes from DECLARED expected_rules; it means "fired" only while this count is 0
+    t = make_tree()
+    edit(t, SCORECARD, "| decorative_expectations (all storylines) | 0 |",
+         "| decorative_expectations (all storylines) | 1 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "decorative_expectations is 1: a storyline step declares a rule that did not fire" in out, out
+
+
+@case
+def attack_scorecard_without_decorative_row_fails():
+    t = make_tree()
+    edit(t, SCORECARD, "| decorative_expectations (all storylines) | 0 |", "| renamed_row | 0 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "row '| decorative_expectations (all storylines) |' not found" in out, out
+
+
+@case
+def attack_scorecard_tactic_drift_fails():
+    t = make_tree()
+    edit(t, SCORECARD, "| T0855 | attack-ics | TA0106 | 4 |", "| T0855 | attack-ics | TA0107 | 4 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "T0855 tactic 'TA0107', the rules' mitre blocks say 'TA0106'" in out, out
+
+
+@case
+def attack_mitre_list_with_two_entries_fails():
+    t = make_tree()
+    edit(t, "contracts/rules/common_bruteforce.yml", "mitre:\n  tactic: TA0006      # Credential Access\n",
+         "mitre:\n  - tactic: TA0006\n    technique: T1110\n  - tactic: TA0006\n    technique: T1110.001\n"
+         "zz_old_mitre:\n  tactic: TA0006\n")
+    code, out = run(t, "--check")
+    assert code == 1 and "common_bruteforce.yml: mitre is a list of 2 entries" in out, out
+
+
+@case
+def attack_no_technique_for_missing_rule_fails():
+    t = make_tree()
+    edit(t, WAIVERS, "no_technique:\n", 'no_technique:\n  zz_planted_rule: "2026-12-09 planted"\n')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'zz_planted_rule', which is not a rule" in out, out
+
+
+@case
+def attack_no_technique_undated_fails():
+    t = make_tree()
+    edit(t, WAIVERS, '  agent_tool_call_burst: "2026-10-03 ', '  agent_tool_call_burst: "')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'agent_tool_call_burst' is not 'YYYY-MM-DD reason'" in out, out
+
+
+@case
+def attack_stale_no_technique_fails():
+    t = make_tree()
+    edit(t, WAIVERS, "no_technique:\n", 'no_technique:\n  common_bruteforce: "2026-12-09 planted"\n')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'common_bruteforce' is stale" in out, out
+
+
+@case
+def attack_hostile_rule_title_is_escaped():
+    t = make_tree()
+    edit(t, "contracts/rules/common_bruteforce.yml", "title: Authentication brute-force from single source",
+         "title: '<script>alert(1)</script> & \"x\"'")
+    assert run(t)[0] == 0
+    a = article(t, "T1110")
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;" in a and "<script>" not in a, a
+
+
 def main() -> int:
     failed = 0
     for fn in CASES:
