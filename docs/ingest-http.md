@@ -139,9 +139,12 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   a JSON object. Send each line as a JSON string, or as an object with a string `message`, `raw` or `line` (the first one
   present is used; a trailing CR/LF is stripped). The object's other fields (`host`, `timestamp`, shipper metadata) are
   dropped: put the device identity in `X-Fengarde-Source` (below). Each record is one line of at most 64 KiB of UTF-8,
-  the same cap as the syslog TCP/UDP frames; an embedded line feed is refused, not split. Full journald and Docker
+  the same cap as the syslog TCP/UDP frames; an embedded line feed in `message`/`raw`/`line` is refused, not split.
+  (A journald `MESSAGE` or Docker `log` may span lines, as a logged traceback does: the adapter keeps it as one event,
+  and no second event can be smuggled in that way.) Full journald and Docker
   json-file records, sent as `generic_syslog` or `linux_ssh`, pass through unchanged for WS-2's adapters
-  ([input-adapters.md](input-adapters.md)). A journald or Docker object the adapters cannot rewrite (journald without a
+  ([input-adapters.md](input-adapters.md)); a journald record without a usable entry timestamp is dated with its
+  receipt time (`meta.journald_time = received_at`). A journald or Docker object the adapters cannot rewrite (journald without a
   valid `_HOSTNAME`, Docker without a container id or name and a `time`, or another source_type) is refused, because its
   text has no syslog header. If any record is refused, the whole request is a 422 and nothing of it is produced; `errors`
   says why for the first 20 records. (Before this, such a batch was accepted and every record dead-lettered in WS-2.) A
@@ -182,7 +185,7 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 | 200 | processed; body carries counts | `{accepted, skipped, errors}` |
 | 202 | bus down, all records spooled | + `spooled`, `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
-| 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
+| 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 401 | missing/wrong bearer token | `error` |
 | 403 | dev switch used from a non-loopback peer | `error` |
 | 404 | wrong path | `error` |

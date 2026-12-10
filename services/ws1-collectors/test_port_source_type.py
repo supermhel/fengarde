@@ -549,6 +549,19 @@ def test_http_text_lines():
                 ev, err = ws2.normalize_one(m[0].payload)
                 check(ev is not None, f"Q7 {st} {rec!r}: a 200 record must not dead-letter in WS-2: {err}")
         check(c.metrics()["http_text_line_rejected"] == rejected + 6, f"Q7 rejections counted: {c.metrics()}")
+        # #309 re-review N7: an adaptable journald record with no entry timestamp and no _PID normalizes (receipt time);
+        # N8: a multi-line journald MESSAGE is accepted and stays ONE event (the LF rule covers message/raw/line only)
+        no_time = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+                   if k not in ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP", "_PID")}
+        multi = dict(fluentbit_journald.FIXTURE, MESSAGE='Traceback (most recent call last):\n  File "x", line 1')
+        for st, rec, label in (("generic_syslog", no_time, "N7"), ("linux_ssh", no_time, "N7"),
+                               ("generic_syslog", multi, "N8")):
+            status, resp = _post(hp, f"/v1/ingest?source_type={st}", json.dumps(rec).encode())
+            m = fresh()
+            check(status == 200 and len(m) == 1, f"{label} {st}: {status} {resp}")
+            if m:
+                ev, err = ws2.normalize_one(m[0].payload)
+                check(ev is not None, f"{label} {st}: a 200 journald record must normalize in WS-2: {err}")
         # N1 / N3 / N2 over the wire: 422, nothing produced, the error list capped
         rejected = c.metrics()["http_text_line_rejected"]
         status, resp = _post(hp, "/v1/ingest?source_type=linux_ssh", json.dumps("a" * (MAX_TEXT_LINE_BYTES + 1)).encode())

@@ -37,7 +37,10 @@ record after a 202. For these types the record's text line becomes ``raw``:
     outside ``generic_syslog``/``linux_ssh``) is refused: its text has no
     syslog header, so no text parser could read it;
   * a line must be ONE line of at most 64 KiB (UTF-8), the TCP/UDP frame cap:
-    an embedded line feed or a longer line is refused, not split or cut;
+    an embedded line feed in an unwrapped line, or a longer line, is refused,
+    not split or cut. A passed-through journald ``MESSAGE`` / Docker ``log``
+    is only size-capped: it may span lines (a logged traceback), and the
+    adapter keeps it as one event;
   * anything else (no usable line) makes the whole request a 422 and nothing
     of it is produced, so a misconfigured shipper fails loudly instead of
     filling the dead-letter topic.

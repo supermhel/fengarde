@@ -82,9 +82,11 @@
     `raw`; an object WS-2's journald/Docker adapters WILL rewrite (decided by
     `collectors/adapter_mirror.py`, a copy of their rules drift-checked
     against `adapt_record` by `test_port_source_type.py`) passes through
-    unchanged; a line must be one line (no embedded LF) of at most 64 KiB of
-    UTF-8. A record with no usable line, a journald/Docker object the adapters
-    would decline, an embedded LF or an oversized line makes the whole request
+    unchanged; a line must be one line (no embedded LF in `message`/`raw`/
+    `line`; a journald `MESSAGE` or Docker `log` may span lines, which the
+    adapter keeps as one event) of at most 64 KiB of UTF-8. A record with no
+    usable line, a journald/Docker object the adapters would decline, an
+    embedded LF in an unwrapped line or an oversized line makes the whole request
     a 422 with nothing produced (`http_text_line_rejected` counts the records;
     `errors` lists the first 20). Before this, such a batch got 200/202 and
     every record dead-lettered in WS-2. Bearer token
