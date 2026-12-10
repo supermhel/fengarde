@@ -66,6 +66,14 @@ def consistent(tr) -> str:
         return f"total {tr._lifetimes} != sum of hosts"
     if tr._tombs != sum(len(h.tomb) for h in tr._hosts.values()):
         return f"tombstones {tr._tombs} != sum of hosts"
+    for fid, s in tr._senders.items():
+        mine = [h for h in tr._hosts.values() if h.snd is s]
+        if s.hosts != len(mine) or s.hosts == 0:
+            return f"sender {fid}: {s.hosts} hosts counted, {len(mine)} held"
+        if s.units != sum(h.size + len(h.tomb) for h in mine):
+            return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones"
+    if any(h.snd is None or tr._senders.get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
+        return "a host's sender is not in the sender table"
     for key, h in tr._hosts.items():
         if h.size != sum(len(v) for v in h.procs.values()):
             return f"{key}: size {h.size} != lifetimes held"
@@ -362,6 +370,79 @@ def review_311_rereview_cases() -> None:
     check(L._img("") is None and L._img(None) is None, "an absent image stays absent (no name check, graded untracked)")
 
 
+def review_311_fair_share_cases() -> None:
+    """Re-review of PR #311, S6: one sender's VOLUME of new hosts (real timestamps) evicted every other sender's hosts,
+    so long-lived parents (services.exe) never linked again. Hosts are now shared out per sender."""
+    import sys  # noqa: PLC0415
+
+    # --- S6 / review V1: senders A and B hold real hosts, sender C bursts new hosts; A's and B's old parents link ---
+    tr = L.LineageTracker(max_hosts=50)
+    real = [("A", f"A{k}") for k in range(3)] + [("B", f"B{k}") for k in range(3)]
+    for auth, host in real:
+        warm(tr, host=host, auth=auth)
+        tr.observe(ev("start", 600, T0, host=host, auth=auth, image=r"c:\windows\system32\services.exe"))
+    for k in range(500):                                    # ten times the host table, real timestamps
+        tr.observe(ev("start", 1, T0 + 10 * S + k, host=f"C{k}", auth="C"))
+    linked = 0
+    for auth, host in real:
+        kid = ev("start", 700, T0 + 120 * S, host=host, auth=auth, ppid=600,
+                 parent_image=r"c:\windows\system32\services.exe")
+        tr.observe(kid)
+        linked += len(chain(tr, kid)) == 1
+    check(linked == 6, f"after sender C's burst, A's and B's pre-burst parents still link: {linked}/6")
+    by: dict[str, int] = {}
+    for hk in tr._hosts:
+        by[hk[1]] = by.get(hk[1], 0) + 1
+    check(len(tr._hosts) == 50 and sum(v for s, v in by.items() if "C" in s) == 44,
+          f"sender C keeps only the slots left over: {by}")
+    check(consistent(tr) == "", f"consistent after the burst: {consistent(tr)}")
+
+    # --- S6: a sender alone at the cap still evicts its own least recently arrived host --------------------------
+    tr = L.LineageTracker(max_hosts=4)
+    for k in range(4):
+        tr.observe(ev("start", 1, T0 + k * S, host=f"S{k}", auth="solo"))
+    tr.observe(ev("start", 2, T0 + 5 * S, host="S0", auth="solo"))      # S0 arrives again; S1 is now the oldest
+    tr.observe(ev("start", 1, T0 + 6 * S, host="S4", auth="solo"))
+    check(sorted(k[3] for k in tr._hosts) == ["S0", "S2", "S3", "S4"] and tr.stats["evicted_hosts_total"] == 1,
+          f"a sole sender evicts its own LRU host: {sorted(k[3] for k in tr._hosts)}")
+    check(consistent(tr) == "", f"consistent for a sole sender: {consistent(tr)}")
+
+    # --- S6: the MAX_LIFETIMES guard takes from the sender holding the most lifetimes + tombstones ---------------
+    tr = L.LineageTracker(max_lifetimes=200)
+    for host in ("A0", "A1"):
+        warm(tr, host=host, auth="A")
+        tr.observe(ev("start", 600, T0, host=host, auth="A", image=r"c:\w\svc.exe"))
+    for k in range(40):                                     # 40 hosts x 10 lifetimes from C: past the guard
+        for j in range(10):
+            tr.observe(ev("start", 1000 + j, T0 + 10 * S + j, host=f"C{k}", auth="C"))
+    check(tr.stats["evicted_hosts_lifetime_cap_total"] > 0, f"the guard evicted: {tr.stats}")
+    check(sum(1 for k in tr._hosts if k[3].startswith("A")) == 2, "the guard never took A's hosts for C's volume")
+    kid = ev("start", 700, T0 + 120 * S, host="A0", auth="A", ppid=600, parent_image=r"c:\w\svc.exe")
+    tr.observe(kid)
+    check(len(chain(tr, kid)) == 1, f"A's pre-flood parent still links: {chain(tr, kid)}")
+    check(tr._lifetimes + tr._tombs <= 200 and consistent(tr) == "", f"guard holds: {consistent(tr)}")
+
+    # --- S6: unauthenticated senders are shared out by peer address --------------------------------------------
+    e = ev("start", 1, T0, host="X")
+    e["siem"]["sender"] = {"ip": "192.0.2.7"}
+    fact = L.LineageTracker._fact(e)
+    assert fact is not None
+    check(L.LineageTracker._fair_id(e, L.LineageTracker._host_key(e, fact))[1:] == ("ip", "192.0.2.7"),
+          "an unauthenticated sender is identified by its peer address for fair share")
+
+    # --- N17: a host that peaked below 1 024 entries is compacted too (COMPACT_MIN) ------------------------------
+    tr = L.LineageTracker()
+    warm(tr)
+    for pid in range(1, 201):
+        tr.observe(ev("start", pid, T0))
+        tr.observe(ev("exit", pid, T0 + 1 * S))
+    full = sys.getsizeof(next(iter(tr._hosts.values())).procs)
+    tr.observe(ev("start", 9000, T0 + L.HORIZON_MS + 30 * S))
+    h = next(iter(tr._hosts.values()))
+    check(tr.stats["compacted_hosts_total"] == 1 and sys.getsizeof(h.procs) * 4 < full,
+          f"a 200-entry host is compacted: {full} B -> {sys.getsizeof(h.procs)} B, {tr.stats['compacted_hosts_total']}")
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -574,6 +655,7 @@ def main() -> int:
     review_311_cases()
     review_311_delta_cases()
     review_311_rereview_cases()
+    review_311_fair_share_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
