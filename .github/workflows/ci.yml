@@ -268,12 +268,16 @@ jobs:
 
   # Roadmap R2, the one-minute path, as README "Try it" tells a stranger:
   # a clean runner, a fresh venv (system Pythons refuse a bare pip install, PEP 668),
-  # ONE pip install from pyproject.toml, ONE command. No ci-requirements, no
-  # PYTHONPATH, no repo scripts beyond what the README names. Required via the
-  # contract-tests aggregator below, so branch protection needs no new context.
-  # Deliberately not hash-pinned: --require-hashes here would test our CI lock
-  # files instead of the newcomer path. The stage-by-stage proof (skip any stage
-  # -> fail) is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
+  # the package installed from pyproject.toml, ONE command. No PYTHONPATH, no repo
+  # scripts beyond what the README names. Required via the contract-tests
+  # aggregator below, so branch protection needs no new context.
+  # Hash-pinned (Scorecard Pinned-Dependencies): PyYAML and the build backend come
+  # from one-minute-path.txt with --require-hashes, then the package installs with
+  # --no-deps --no-build-isolation so nothing unpinned is fetched. pip check fails
+  # the job if pyproject.toml gains a dependency the lock lacks, so the lock cannot
+  # drift from the newcomer path. The README's plain `pip install -e .` resolves the
+  # same PyYAML range from PyPI. The stage-by-stage proof (skip any stage -> fail)
+  # is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
   one-minute-path:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -284,8 +288,12 @@ jobs:
           python-version: "3.12"
       - name: python3 -m venv .venv
         run: python3 -m venv .venv
-      - name: pip install -e .
-        run: .venv/bin/pip install -e .
+      - name: pip install (hash-locked PyYAML + build backend)
+        run: .venv/bin/pip install --require-hashes -r .github/ci-requirements/one-minute-path.txt
+      - name: pip install -e . (no deps, no build isolation)
+        run: .venv/bin/pip install --no-deps --no-build-isolation -e .
+      - name: pip check (pyproject dependencies met by the lock)
+        run: .venv/bin/pip check
       - name: fengarde-demo
         run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
       # Roadmap R3: the exported package checks out offline with the installed verifier.
