@@ -139,7 +139,7 @@ export function EvidenceDetail({ picked, edges, links, nodes, onClose }: {
               </ul>
               <span className="muted" style={{ fontSize: 12 }}>{g.keysNote}</span>
             </>
-          ) : <span className="muted">{g.keysNone}</span>}
+          ) : <span className="muted">{v.kind === "reconstructed" ? g.keysReconstructed : g.keysNone}</span>}
         </dd>
         <dt>{g.interval}</dt><dd>{t(l.from_ts_ms)} → {t(l.to_ts_ms)}</dd>
         <dt>{g.trust}</dt><dd>{g.trusts[l.trust] || l.trust}</dd>
