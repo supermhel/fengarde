@@ -386,6 +386,9 @@ echo
 echo "== ws4 boolean evaluator + alert id (T4/T7) =="; LAST_HEADER="== ws4 boolean evaluator + alert id (T4/T7) =="
 $PY services/ws4-detection/test_engine_boolean.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="; LAST_HEADER="== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="
+$PY services/ws4-detection/test_detect_hot_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 P0 hardening: time-guard (poison/future) + alert-id collapse =="; LAST_HEADER="== ws4 P0 hardening: time-guard (poison/future) + alert-id collapse =="
 $PY services/ws4-detection/test_engine_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

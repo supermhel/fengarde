@@ -70,7 +70,7 @@ class FakeStack:
         self.tls_opensearch = False
         # S3b h: per-sender tokens
         self.sender_file = "10001:999 400"
-        self.sender_lines: int | None = None      # None: one line per sender in the env file
+        self.sender_lines: int | None = None      # None: one line per token in the env file
         self.ws1_env_tokens = False
         self.token_holders = {hlc.RENDERER}
         self.sender_ingest = "200"
@@ -122,7 +122,8 @@ class FakeStack:
                 if "stat" in args:
                     return done(self.sender_file + "\n")
                 if "wc" in args:
-                    n = len(self.senders()) if self.sender_lines is None else self.sender_lines
+                    pairs = hardened_env.parse_sender_pairs(self.env.get(hardened_env.SENDERS_VAR, ""))
+                    n = len(pairs) if self.sender_lines is None else self.sender_lines
                     return done(f"{n} {hlc.SENDER_FILE}\n")
                 if "printenv" in args:
                     return done(self.env.get(hardened_env.SENDERS_VAR, "") + "\n") if self.ws1_env_tokens else done(rc=1)
@@ -266,7 +267,7 @@ REGRESSIONS = [
     # S3b h: per-sender tokens
     ("ws1's tokens file readable by others", "sender_file", "10001:999 444", "owned 10001:999, mode 0400"),
     ("ws1's tokens file owned by root", "sender_file", "0:0 400", "owned 10001:999, mode 0400"),
-    ("ws1's tokens file missing a sender", "sender_lines", 1, "one line per sender"),
+    ("ws1's tokens file missing a sender", "sender_lines", 1, "one line per token"),
     ("ws1 gets the token list in its environment", "ws1_env_tokens", True, "environment has no"),
     ("a token visible in ws1's container", "token_holders", {hlc.RENDERER, "ws1-collectors"}, "only ingest-sender-tokens"),
     ("the renderer holds no token (list never reached it)", "token_holders", set(), "only ingest-sender-tokens"),

@@ -23,7 +23,7 @@ checks what the recorded hand runs checked (docs/hardened-profile.md, "Live runs
 - HTTP ingest through https://ingest.internal: no token and a wrong token 401, the right token 200,
   and the event reaches an events-* index (written by WS-3 as fengarde_indexer);
 - per-sender tokens (S3b item h), when the env file lists senders: ws1's tokens file is owned by
-  ws1's user (10001:999) with mode 0400 and holds one line per sender; ws1's environment has no
+  ws1's user (10001:999) with mode 0400 and holds one line per token; ws1's environment has no
   token list; of the project's containers only the ingest-sender-tokens renderer holds a token
   value (docker inspect); the first sender's token gets 200 and its event is indexed with
   siem.sender.auth.id = that sender; shared-token events carry no sender id. With no sender listed
@@ -252,12 +252,13 @@ class Check:
             print(f"  (the env file lists no sender in {hardened_env.SENDERS_VAR}: nothing to check)")
             return
         pairs = hardened_env.parse_senders(value)  # a bad list: ValueError naming the position, never a value
+        tokens = [t for _, t in hardened_env.parse_sender_pairs(value)]  # more than one per id while rotating
         r = self.dc("exec", "-T", WS1, "stat", "-c", "%u:%g %a", SENDER_FILE)
         self.ok(r.returncode == 0 and r.stdout.strip() == SENDER_FILE_OWNER,
                 f"ws1's tokens file is owned 10001:999, mode 0400 (got {r.stdout.strip() or 'exit ' + str(r.returncode)})")
         r = self.dc("exec", "-T", WS1, "wc", "-l", SENDER_FILE)
         lines = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else "?"
-        self.ok(lines == str(len(pairs)), f"ws1's tokens file holds one line per sender ({lines}, want {len(pairs)})")
+        self.ok(lines == str(len(tokens)), f"ws1's tokens file holds one line per token ({lines}, want {len(tokens)})")
         # Exit 1 means the variable is not set; its value, if any, stays in this process and is not printed.
         r = self.dc("exec", "-T", WS1, "printenv", hardened_env.SENDERS_VAR)
         self.ok(r.returncode == 1, f"ws1's environment has no {hardened_env.SENDERS_VAR} (only the file)")
@@ -269,7 +270,7 @@ class Check:
         except ValueError:
             rows = []
         holders = sorted({((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
-                          or str(c.get("Name", "?")) for c in rows if any(t in json.dumps(c) for t in pairs.values())})
+                          or str(c.get("Name", "?")) for c in rows if any(t in json.dumps(c) for t in tokens)})
         self.ok(bool(rows) and holders == [RENDERER],
                 f"of {len(rows)} containers only {RENDERER} holds a sender token (holders: {', '.join(holders) or 'none'})")
         sid, token = next(iter(pairs.items()))
