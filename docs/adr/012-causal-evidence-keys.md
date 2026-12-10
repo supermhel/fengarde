@@ -764,12 +764,19 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 8. The parent is the parent of record: PPID spoofing changes what 4688 and Sysmon both report (shared limit with
    `process_tree`).
 9. Capacity (review of PR #311, B1). Eviction at `HOST_CAP` and at `MAX_HOSTS` uses lazy heaps, O(log n) per record:
-   the earlier full scan cost 15.7 ms per start at 8 192 lifetimes. Memory is bounded by `MAX_LIFETIMES` over all
-   hosts (default 250 000, `FENGARDE_LINEAGE_MAX_LIFETIMES`): past it, whole least-recently-touched hosts are
-   dropped and come back cold. A host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after
-   about 8 192 starts and then holds about the last 8 192. The numbers are in ws4 `INTERFACE.md`. The 10-second prune
-   pass is still a scan of one host's PIDs, about once per 10 s of event time per host. Path: measure on an RD1 /
-   OpTC-scale capture.
+   the earlier full scan cost 15.7 ms per start at 8 192 lifetimes. Each PID unit evicted at `HOST_CAP` leaves a
+   tombstone, and tombstones only age out after `HORIZON` in event time, so a stream whose records share one
+   timestamp never pruned them (delta review of PR #311, S3: 291 808 tombstones after 300 000 such starts, growing
+   with every record). Now a host holding more than `TOMB_CAP` (4 x `HOST_CAP` = 32 768) tombstones is dropped whole
+   and comes back cold, and tombstones count against `MAX_LIFETIMES` (default 250 000,
+   `FENGARDE_LINEAGE_MAX_LIFETIMES`) with lifetimes: past it, whole least-recently-touched hosts are dropped and come
+   back cold. Trade-off: a tombstone is never dropped alone before `HORIZON`, because it may be what blocks a false
+   link, so the cap costs recall instead: a host that sustains more than about 45 new PIDs per second past
+   `HOST_CAP` (32 768 tombstones within the 15-minute horizon) is dropped and is blind for 60 s each time.
+   Measured ceiling at the default caps: 138 MiB (tracemalloc; the numbers and shapes are in ws4 `INTERFACE.md`). A
+   host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after about 8 192 starts and then
+   holds about the last 8 192. The 10-second prune pass scans one host's PIDs and its tombstones (at most `HOST_CAP`
+   + `TOMB_CAP` entries), about once per 10 s of event time per host. Path: measure on an RD1 / OpTC-scale capture.
 10. Replay (review of PR #311, S1 / N3). A redelivered record changes nothing: it is dropped before the clock check,
    against the held state and a bounded set of recent record identities (32 768). A UNIQUE record more than 1 s late
    still opens a clock epoch (limit 2). After a ws4 restart the tracker is cold, so a redelivered trigger re-emits

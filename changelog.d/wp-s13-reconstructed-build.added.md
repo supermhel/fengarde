@@ -8,6 +8,8 @@
   WS-4 replica. Proven by `test_lineage_fields.py`, `test_lineage.py`, `test_reconstructed_links.py` (ws8 and twin)
   and the `reconstructed_links` section of the scenario matrix: on a SYNTHETIC 4-host estate both grades pass the
   gate (precision 1.0, Wilson lower bound 0.997, n 1453 and 1468, 2 hosts each) with every control holding. Not
-  graded on a real capture (claims row `reconstructed-real-capture`, NOT TESTED). Memory is bounded: at most
-  8 192 lifetimes per host and 250 000 in all (`FENGARDE_LINEAGE_MAX_LIFETIMES`, about 0.75 KB each), with O(log n)
-  eviction; a redelivered record changes nothing.
+  graded on a real capture (claims row `reconstructed-real-capture`, NOT TESTED). The tracker's state is capped:
+  at most 8 192 lifetimes and 32 768 tombstones per host, and 250 000 lifetimes plus tombstones in all
+  (`FENGARDE_LINEAGE_MAX_LIFETIMES`), with O(log n) eviction; the measured ceiling at the defaults is 138 MiB. A
+  redelivered record is dropped when it matches the held state or one of the last 32 768 record identities; one
+  that was evicted and is older than that window can still open a clock epoch (ADR-012 limit 10).
