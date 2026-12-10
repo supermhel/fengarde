@@ -1,4 +1,4 @@
-// Checks the GitHub Pages site (docs/: landing, three audience pages, /claims, /reproduce, /demo, /rules) from a
+// Checks the GitHub Pages site (docs/: landing, three audience pages, /claims, /reproduce, /demo, /rules, /attack) from a
 // local static server, including the embedded demo console (docs/console/) and both replays.
 //   python -m http.server 8737 --directory docs      (in another shell)
 //   node pages.mjs [shotDir]
@@ -8,8 +8,8 @@ import { launch, sleep } from "./lib.mjs";
 
 const URL = (process.env.FENGARDE_PAGES_URL || "http://127.0.0.1:8737/").replace(/\/?$/, "/");
 const shotDir = process.argv[2] || "";
-const PAGES = ["", "evaluators/", "mittelstand/", "mssp/", "claims/", "reproduce/", "demo/", "rules/"];
-const H1_DE = { "": "Nachweis-Pipeline", "evaluators/": "In einer Minute", "mittelstand/": "IT und OT", "mssp/": "Ein Stack", "claims/": "Jede Aussage", "reproduce/": "Selbst nachprüfen", "demo/": "Zusehen", "rules/": "Regeln, alle aufgelistet" };
+const PAGES = ["", "evaluators/", "mittelstand/", "mssp/", "claims/", "reproduce/", "demo/", "rules/", "attack/"];
+const H1_DE = { "": "Nachweis-Pipeline", "evaluators/": "In einer Minute", "mittelstand/": "IT und OT", "mssp/": "Ein Stack", "claims/": "Jede Aussage", "reproduce/": "Selbst nachprüfen", "demo/": "Zusehen", "rules/": "Regeln, alle aufgelistet", "attack/": "ATT&CK-Abdeckung" };
 const TRAIN = /\b(on time|cancelled|departures?|replacement service|on request|pünktlich|fällt aus|Abfahrt|Gleis|Ersatzverkehr)\b/i;
 // wording the register does not support: the chain is rebuilt per request and unsigned; the audit log is append-only
 const OVERCLAIM = /tampered copy fails|manipulierte Kopie fällt|tamper-proof|fälschungssicher|immutable|unveränderlich/i;
