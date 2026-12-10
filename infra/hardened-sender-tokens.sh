@@ -13,7 +13,7 @@
 #   id     1-31 characters of A-Z a-z 0-9 . _ : @ -
 #   token  32-512 characters of A-Z a-z 0-9 _ -   (ws1 takes any printable ASCII; the env file and
 #          this comma-separated list cannot carry all of it, so the hardened path is narrower)
-#   no id twice, no token twice.
+#   an id at most 4 times (ws1's limit per sender: a token rotation in progress, newest last), no token twice.
 # A bad list exits 1 and leaves the existing /out/tokens as it was. compose then does not start ws1
 # (on a running stack it has already stopped ws1 to restart it), so HTTP and syslog ingest stay down
 # until the list is fixed; that is why `make up-hardened` runs check_open_surfaces --strict first,
@@ -32,7 +32,8 @@ nl='
 '
 ids=$nl     # newline-delimited lists of accepted ids and tokens, compared with `case` (a built-in)
 toks=$nl
-n=0
+n=0         # pairs (tokens)
+s=0         # distinct sender ids
 IFS=,
 for pair in ${FENGARDE_INGEST_SENDER_TOKENS:-}; do
   [ -n "$pair" ] || continue
@@ -51,9 +52,18 @@ for pair in ${FENGARDE_INGEST_SENDER_TOKENS:-}; do
     '' | *[!A-Za-z0-9_-]*) fail "$n" "$tok_rule" ;;
   esac
   { [ "${#tok}" -ge 32 ] && [ "${#tok}" -le 512 ]; } || fail "$n" "$tok_rule"
-  case "$ids" in
-    *"$nl$sid$nl"*) fail "$n" "the id is listed twice" ;;
-  esac
+  # How often this id is already listed: cut through each earlier whole entry "<nl><id><nl>" and put the newline
+  # back, so the next match is again a whole entry (an id that only starts with this one, dc10 for dc1, never counts).
+  c=0
+  rest=$ids
+  while :; do
+    case "$rest" in
+      *"$nl$sid$nl"*) c=$((c + 1)); rest=$nl${rest#*"$nl$sid$nl"} ;;
+      *) break ;;
+    esac
+  done
+  [ "$c" -lt 4 ] || fail "$n" "the id is listed more than 4 times (ws1 accepts at most 4 tokens per sender)"
+  [ "$c" -gt 0 ] || s=$((s + 1))
   case "$toks" in
     *"$nl$tok$nl"*) fail "$n" "the token is listed twice (it must name exactly one sender)" ;;
   esac
@@ -72,4 +82,4 @@ chmod 0400 "$tmp"
 mv -f "$tmp" "$out/tokens"
 # The directory goes read-only only once the file is in place (an unprivileged run could not mv into it).
 chmod 0500 "$out"
-echo "ingest-sender-tokens: wrote $n sender(s)"
+echo "ingest-sender-tokens: wrote $s sender(s), $n token(s)"
