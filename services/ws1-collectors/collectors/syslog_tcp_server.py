@@ -35,7 +35,7 @@ import threading
 import time
 from typing import Optional
 
-from .syslog_dispatch import SyslogDispatcher
+from .syslog_dispatch import DEFAULT_SOURCE_TYPE, SyslogDispatcher
 from .spool import BoundedSpool
 
 # Loopback by default: a plaintext, unauthenticated listener must not bind every interface unless the operator asks
@@ -77,7 +77,8 @@ class SyslogTCPServer:
                  spool_drain_interval_s: float = DEFAULT_SPOOL_DRAIN_INTERVAL_S,
                  dispatcher: Optional[SyslogDispatcher] = None,
                  deterministic_id: bool = False,
-                 logger=None):
+                 logger=None,
+                 source_type: str = DEFAULT_SOURCE_TYPE):
         if framing not in FRAMINGS:
             raise ValueError(f"SYSLOG_TCP_FRAMING must be one of {FRAMINGS}, "
                              f"got {framing!r}")
@@ -87,6 +88,9 @@ class SyslogTCPServer:
         self.host = host
         self.port = int(port)
         self.topic = topic
+        # Stamped on every frame from this socket: generic_syslog on the main port, the declared type on an extra
+        # listener (SYSLOG_EXTRA_LISTENERS).
+        self.source_type = source_type
         self.framing = framing
         self.max_frame_bytes = int(max_frame_bytes)
         self.max_connections = max(1, int(max_connections))
@@ -141,6 +145,10 @@ class SyslogTCPServer:
     # UDP); these forwards keep the server object the one place tests and
     # callers read. The log forward preserves the replace-after-construction
     # pattern test_syslog_udp.py uses.
+    @property
+    def dispatcher(self) -> SyslogDispatcher:
+        return self._dispatcher
+
     @property
     def log(self):
         return self._dispatcher.log
@@ -199,6 +207,7 @@ class SyslogTCPServer:
         if self.log is not None:
             self.log.info("syslog tcp listening", host=self.host, port=self.port,
                           framing=self.framing, max_frame_bytes=self.max_frame_bytes,
+                          source_type=self.source_type,
                           max_connections=self.max_connections,
                           idle_timeout_s=self.idle_timeout_s)
 
@@ -251,7 +260,8 @@ class SyslogTCPServer:
                         if self.framing == FRAMING_NEWLINE:
                             if len(buffer) <= self.max_frame_bytes:
                                 self._dispatcher.handle_line(
-                                    bytes(buffer).decode("utf-8", errors="replace").rstrip("\r"), peer_ip)
+                                    bytes(buffer).decode("utf-8", errors="replace").rstrip("\r"), peer_ip,
+                                    self.source_type)
                         else:
                             self._bump("events_truncated_frames")
                     break
@@ -305,7 +315,7 @@ class SyslogTCPServer:
                 return False
             line = bytes(buffer[pos:idx]).decode("utf-8", errors="replace").rstrip("\r")
             pos = idx + 1
-            self._dispatcher.handle_line(line, peer_ip)
+            self._dispatcher.handle_line(line, peer_ip, self.source_type)
 
     def _drain_octet(self, peer_ip: str, buffer: bytearray, state: Optional[dict] = None) -> bool:
         """Dispatch every complete ``MSG-LEN SP MSG`` frame in ``buffer`` (consumed in place). False = violation."""
@@ -348,7 +358,7 @@ class SyslogTCPServer:
                     pos += 1
             else:
                 st["lf"] = True
-            self._dispatcher.handle_line(line, peer_ip)
+            self._dispatcher.handle_line(line, peer_ip, self.source_type)
 
     # -- counters / metrics -------------------------------------------------
 

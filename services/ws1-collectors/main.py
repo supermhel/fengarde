@@ -36,6 +36,9 @@ from collectors.syslog_tcp_server import (  # noqa: E402  # WP-1.2: TCP syslog
     DEFAULT_MAX_CONNECTIONS as TCP_DEFAULT_MAX_CONNECTIONS,
     DEFAULT_IDLE_TIMEOUT_S as TCP_DEFAULT_IDLE_TIMEOUT_S,
 )
+from collectors.extra_listeners import (  # noqa: E402  # per-port declared source_type
+    ENV_VAR as EXTRA_LISTENERS_ENV, build_listener as build_extra_listener, parse_extra_listeners,
+)
 
 MOCKS = HERE / "mocks"
 
@@ -144,7 +147,12 @@ class FailedListener:
     """Stand-in for a listener ws1 was configured to run but could not construct (review SF1 of PR #271).
 
     ``None`` means "not configured"; this object means "configured but failed", so the health check reports it.
-    It holds no reason text from the exception: the check's reason is a fixed string."""
+    It holds no reason text from the exception: the check's reason is a fixed string. ``label`` names an extra
+    listener (``5516/udp``) from the operator's own configuration, or ``SYSLOG_EXTRA_LISTENERS`` when the spec itself
+    was refused."""
+
+    def __init__(self, label: str = ""):
+        self.label = label
 
     def is_running(self) -> bool:
         return False
@@ -156,11 +164,21 @@ class FailedListener:
         pass
 
 
-def listener_health_check(udp, http=None, tcp=None):
+def _listener_label(listener) -> str:
+    label = getattr(listener, "label", "")
+    if label:
+        return label
+    port = getattr(listener, "port", None)
+    proto = "tcp" if hasattr(listener, "framing") else "udp"
+    return f"{port}/{proto}" if port is not None else "?"
+
+
+def listener_health_check(udp, http=None, tcp=None, extras=()):
     """Zero-arg check for ``serve(health_check=...)``: the reason a required ingest listener is down, else None.
 
     UDP is always required; HTTP and TCP only when present. ``None`` = not configured or refused at construction on
-    purpose (for example no ingest token, logged at start); a ``FailedListener`` or a stopped listener is down."""
+    purpose (for example no ingest token, logged at start); a ``FailedListener`` or a stopped listener is down.
+    ``extras`` are the ``SYSLOG_EXTRA_LISTENERS`` listeners: each one configured is required."""
 
     def check():
         if udp is None or not udp.is_running():
@@ -169,14 +187,17 @@ def listener_health_check(udp, http=None, tcp=None):
             return "HTTP/JSON ingest daemon is not running"
         if tcp is not None and not tcp.is_running():
             return "syslog TCP ingest daemon is not running"
+        for extra in extras:
+            if not extra.is_running():
+                return f"extra syslog listener {_listener_label(extra)} is not running"
         return None
 
     return check
 
 
-def build_health_handlers(udp, http=None, tcp=None):
+def build_health_handlers(udp, http=None, tcp=None, extras=()):
     """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
-    check = listener_health_check(udp, http, tcp)
+    check = listener_health_check(udp, http, tcp, extras)
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
@@ -209,7 +230,7 @@ def _start_syslog_liveness_producer(bus, log, shutdown, *, interval_s: float = 5
     return t
 
 
-def _syslog_metrics(udp, http=None, tcp=None) -> dict:
+def _syslog_metrics(udp, http=None, tcp=None, extras=()) -> dict:
     """WS-1's ingest-edge metrics, FLAT (gap-hunt #71/#76).
 
     /metrics/prom (shared.runner.render_prometheus) only renders top-level
@@ -255,7 +276,58 @@ def _syslog_metrics(udp, http=None, tcp=None) -> dict:
         m.update(http.metrics())
     if tcp is not None:
         m.update(tcp.metrics())
+    if extras:
+        # SYSLOG_EXTRA_LISTENERS: how many are configured / up, and the events produced per declared type (flat
+        # numeric leaves, so /metrics/prom renders them). The events themselves are already in events_produced
+        # (one shared dispatcher).
+        m["syslog_extra_listeners"] = len(extras)
+        m["syslog_extra_listeners_running"] = sum(1 for e in extras if e.is_running())
+        dispatcher = next((e.dispatcher for e in extras if getattr(e, "dispatcher", None) is not None), None)
+        if dispatcher is None and udp is not None:
+            dispatcher = udp.dispatcher
+        if dispatcher is not None:
+            for source_type, n in sorted(dispatcher.declared_metrics().items()):
+                m[f"syslog_declared_events_produced_{source_type}"] = n
     return m
+
+
+def start_extra_listeners(bus, log, *, udp=None, tcp=None, spec=None, reserved=(),
+                          udp_kwargs=None, tcp_kwargs=None, max_events_per_sec: float = 0) -> list:
+    """Bind and start every ``SYSLOG_EXTRA_LISTENERS`` listener; returns them (a FailedListener for each one down).
+
+    They share the main UDP listener's dispatcher (else the TCP one's; else one dispatcher of their own), so the
+    rate limits, the spool and the counters stay one pipeline. A refused spec gives ONE FailedListener labelled with
+    the env var name; a bind failure gives a FailedListener for that port. Either way /health answers 503 while it
+    lasts: a device whose port is silently missing would lose its logs without any signal."""
+    spec = os.getenv(EXTRA_LISTENERS_ENV) if spec is None else spec
+    try:
+        specs = parse_extra_listeners(spec, reserved=reserved)
+    except ValueError as exc:
+        log.error("extra syslog listeners not started: bad " + EXTRA_LISTENERS_ENV, error=str(exc))
+        return [FailedListener(EXTRA_LISTENERS_ENV)]
+    if not specs:
+        return []
+    from collectors.syslog_dispatch import SyslogDispatcher  # noqa: E402
+    if udp is not None:
+        dispatcher = udp.dispatcher
+    elif getattr(tcp, "dispatcher", None) is not None:
+        dispatcher = tcp.dispatcher
+    else:
+        dispatcher = SyslogDispatcher(bus, max_events_per_sec=max_events_per_sec, logger=log)
+    out: list = []
+    for s in specs:
+        try:
+            listener = build_extra_listener(bus, s, dispatcher=dispatcher, udp_kwargs=udp_kwargs,
+                                            tcp_kwargs=tcp_kwargs, logger=log)
+            listener.start()
+        except (ValueError, OSError) as exc:
+            log.error("extra syslog listener not started", listener=s.label, source_type=s.source_type,
+                      error=str(exc))
+            out.append(FailedListener(s.label))
+            continue
+        log.info("extra syslog listener up", listener=s.label, source_type=s.source_type)
+        out.append(listener)
+    return out
 
 
 def _seed_mock_enabled(log=None) -> bool:
@@ -447,6 +519,25 @@ def main() -> None:
         if tcp is None:  # failed in construction (bind, framing, spool); a failed start() keeps its own object
             tcp = FailedListener()
 
+    # Per-port declared source_type (SYSLOG_EXTRA_LISTENERS="5516/udp=linux_ssh,..."): extra sockets on the same
+    # dispatcher. The main ports, the HTTP ingest port and the health port are reserved.
+    reserved = [(syslog_port, "udp"),
+                (_int_env("SYSLOG_TCP_PORT", TCP_DEFAULT_PORT, log, crash_on_bad=True), "tcp"),
+                (_int_env("INGEST_HTTP_PORT", INGEST_DEFAULT_PORT, log, crash_on_bad=True), "tcp"),
+                (_int_env("PORT", 8001, log, crash_on_bad=True), "tcp")]
+    extras = start_extra_listeners(
+        bus, log, udp=udp, tcp=tcp if isinstance(tcp, SyslogTCPServer) else None, reserved=reserved,
+        max_events_per_sec=max_events_per_sec,
+        udp_kwargs={"host": syslog_host, "workers": udp_workers, "queue_maxsize": udp_queue_maxsize,
+                    "so_rcvbuf": udp_so_rcvbuf, "max_events_per_sec": max_events_per_sec},
+        tcp_kwargs={"host": os.getenv("SYSLOG_TCP_HOST", TCP_DEFAULT_HOST),
+                    "framing": os.getenv("SYSLOG_TCP_FRAMING", FRAMING_NEWLINE),
+                    "max_frame_bytes": _int_env("SYSLOG_TCP_MAX_FRAME_BYTES", TCP_DEFAULT_MAX_FRAME_BYTES, log),
+                    "max_connections": _int_env("SYSLOG_TCP_MAX_CONNECTIONS", TCP_DEFAULT_MAX_CONNECTIONS, log),
+                    "idle_timeout_s": _float_env("SYSLOG_TCP_IDLE_TIMEOUT_S", TCP_DEFAULT_IDLE_TIMEOUT_S, log),
+                    "max_connections_per_peer": _int_env("SYSLOG_TCP_MAX_CONN_PER_PEER", 16, log),
+                    "max_events_per_sec": max_events_per_sec})
+
     shutdown = threading.Event()
     depth_thread = _start_depth_watchdog(bus, log, shutdown)
     silence_thread = _start_ingest_silence_watchdog(udp, log, shutdown)
@@ -455,13 +546,15 @@ def main() -> None:
     # hardcoded-200 lie; the liveness producer feeds the self-check worker.
     liveness_thread = _start_syslog_liveness_producer(bus, log, shutdown)
     try:
-        serve(build_health_handlers(udp, http, tcp),
+        serve(build_health_handlers(udp, http, tcp, extras),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
-              metrics_provider=lambda: _syslog_metrics(udp, http, tcp),
+              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras),
               bus_factory=lambda: bus,
-              health_check=listener_health_check(udp, http, tcp))
+              health_check=listener_health_check(udp, http, tcp, extras))
     finally:
+        for extra in extras:
+            extra.stop()
         if udp is not None:
             udp.stop()
         if http is not None:

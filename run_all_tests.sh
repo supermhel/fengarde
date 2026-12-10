@@ -600,6 +600,9 @@ $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAIL
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="; LAST_HEADER="== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="
+$PY services/ws1-collectors/test_port_source_type.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
 $PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

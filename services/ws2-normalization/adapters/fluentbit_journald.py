@@ -15,7 +15,11 @@ record (nothing is invented):
 - ``SYSLOG_IDENTIFIER``/``_COMM`` == ``sshd`` -> identifier ``sshd[_PID]:``
   so the existing text-sniff hands auth failures to the ``linux_ssh`` parser
   (journald strips the ``sshd[PID]:`` syslog prefix from MESSAGE);
-- ``_SOURCE_REALTIME_TIMESTAMP`` -> RFC 3164 date part;
+- ``_SOURCE_REALTIME_TIMESTAMP`` (else ``__REALTIME_TIMESTAMP``) -> RFC 3164 date part. When neither is usable the
+  date part is the RECEIPT time ``meta.received_at`` (epoch seconds, stamped by ws1) and ``meta.journald_time`` says
+  ``received_at``: without a date the rebuilt line has no RFC 3164 header, so ``generic_syslog`` could not parse it and
+  a record ws1 accepted with 200 dead-lettered (#309 re-review, N7). The receipt time is a stand-in, not the entry's
+  own clock;
 - ``sshd-session`` / ``sshd-auth`` (OpenSSH 9.8+, Debian 13) -> the same ``sshd[_PID]:`` header: the text sniff only
   recognises ``sshd[``, so without this the login lines of those hosts would stay ``generic_syslog``;
 - any other identifier -> ``<ident>[<_PID>]:`` as present.
@@ -99,6 +103,19 @@ def _pid(raw: dict) -> Optional[str]:
     return s if _PID_RE.match(s) else None
 
 
+def _receipt_usec(meta) -> Optional[int]:
+    """``meta.received_at`` (epoch seconds; a millisecond value is tolerated) as journald microseconds, or None."""
+    v = meta.get("received_at") if isinstance(meta, dict) else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        secs = float(v) / 1000.0 if v > 1e11 else float(v)
+        usec = int(secs * 1_000_000)
+    except (OverflowError, ValueError):  # inf / nan / an int past float range
+        return None
+    return usec if usec > 0 else None
+
+
 def sniffs(raw) -> bool:
     """journald schema: MESSAGE + at least one journald-only underscore key."""
     if not isinstance(raw, dict):
@@ -129,6 +146,11 @@ def adapt(payload: dict) -> dict:
     pid = _pid(raw)
     stamp = _rfc3164_time(raw.get("_SOURCE_REALTIME_TIMESTAMP")
                           or raw.get("__REALTIME_TIMESTAMP"))
+    stamp_from_receipt = False
+    if stamp is None:
+        # No usable entry time: use the receipt time so the line keeps an RFC 3164 header (see the module docstring).
+        stamp = _rfc3164_time(_receipt_usec(meta))
+        stamp_from_receipt = stamp is not None
     if ident in _SSHD_HELPERS:
         ident = "sshd"
     if ident == "sshd":
@@ -140,4 +162,6 @@ def adapt(payload: dict) -> dict:
     out_meta = dict(meta) if isinstance(meta, dict) else {}
     if host:
         out_meta.setdefault("hostname", host)
+    if stamp_from_receipt:
+        out_meta["journald_time"] = "received_at"
     return {"source_type": "generic_syslog", "raw": line, "meta": out_meta}
