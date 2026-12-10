@@ -51,6 +51,11 @@ def canonical_base(index_name: str) -> str | None:
     return _DATE_SUFFIX_RE.sub("", index_name)
 
 
+def _family(base: str) -> str:
+    """``entities`` or ``incident-graphs`` for a canonical base (tenant part dropped)."""
+    return "entities" if base.startswith("entities") else "incident-graphs"
+
+
 def preferred_index(names: "list[str]") -> str:
     """Which copy counts if one id exists in several indices: the newest day
     bucket, and any bucket before the pre-S7b flat index. Reads and writes use the
@@ -102,10 +107,49 @@ class CanonicalLocator:
             if hit is not None and hit[1] > now:
                 self._cache.move_to_end(key)
                 return hit[0]
-        find = store.find_entity if base.startswith("entities") else store.find_incident_graph
-        found = find(doc_id)
+        found = (store.find_entity if _family(base) == "entities" else store.find_incident_graph)(doc_id)
+        return self._settle(key, index, found[0] if found is not None else None, now)
+
+    def place_many(self, store, items: "list[tuple[str, str]]") -> list:
+        """``place`` for a whole batch: one ``store.locate_canonical`` call per
+        family for the ids the cache does not know (S7b follow-up F2), instead of
+        one lookup per id. Returns one entry per item: the index, or the exception
+        of its family's lookup. A failed lookup fails EVERY uncached item of that
+        family, so two versions of one id always fail together (review F1)."""
+        out: list = [None] * len(items)
+        now = self._now()
+        misses: dict[str, list[int]] = {}
+        for n, (index, doc_id) in enumerate(items):
+            base = canonical_base(index)
+            if base is None:
+                out[n] = index
+                continue
+            with self._lock:
+                hit = self._cache.get((base, doc_id))
+                if hit is not None and hit[1] > now:
+                    self._cache.move_to_end((base, doc_id))
+                    out[n] = hit[0]
+                    continue
+            misses.setdefault(_family(base), []).append(n)
+        for family, positions in misses.items():
+            try:
+                located = store.locate_canonical(family, [items[n][1] for n in positions])
+            except Exception as exc:  # noqa: BLE001 - the caller leaves these unacked
+                for n in positions:
+                    out[n] = exc
+                continue
+            for n in positions:
+                index, doc_id = items[n]
+                # The first version of an id settles it; later versions in the batch
+                # get the same index from the cache inside _settle.
+                out[n] = self._settle((canonical_base(index) or index, doc_id), index,
+                                      located.get(doc_id), now)
+        return out
+
+    def _settle(self, key: tuple[str, str], index: str, found_index: str | None, now: float) -> str:
+        base = key[0]
         # Never follow an id into another tenant's family of indices.
-        chosen = found[0] if found is not None and canonical_base(found[0]) == base else index
+        chosen = found_index if found_index is not None and canonical_base(found_index) == base else index
         # Existing record in an expiring bucket, or a NEW id whose first-seen time is
         # already that old (a backfill): either way, today's bucket.
         if _expiring(chosen, self._today()):
@@ -113,7 +157,7 @@ class CanonicalLocator:
         with self._lock:
             current = self._cache.get(key)
             if current is not None and current[1] > now:
-                return current[0]  # another worker thread placed it meanwhile
+                return current[0]  # another worker thread (or version) placed it meanwhile
             self._cache[key] = (chosen, now + self._ttl_s)
             self._cache.move_to_end(key)
             while len(self._cache) > self._cap:
@@ -138,3 +182,19 @@ def place(store, index: str, doc_id: str) -> str:
     if canonical_base(index) is None:
         return index
     return locator_for(store).place(store, index, doc_id)
+
+
+def place_many(store, items: "list[tuple[str, str]]") -> list:
+    """``place`` for a batch of (proposed index, doc_id); see CanonicalLocator.place_many.
+    A store without ``locate_canonical`` (not a StorageAdapter) is placed per item."""
+    if not any(canonical_base(index) is not None for index, _ in items):
+        return [index for index, _ in items]
+    if not callable(getattr(store, "locate_canonical", None)):
+        out: list = []
+        for index, doc_id in items:
+            try:
+                out.append(place(store, index, doc_id))
+            except Exception as exc:  # noqa: BLE001 - same contract as place_many
+                out.append(exc)
+        return out
+    return locator_for(store).place_many(store, items)

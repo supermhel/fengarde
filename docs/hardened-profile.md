@@ -86,14 +86,39 @@ make up-hardened                                     # re-renders the tokens fil
 python tools/hardened_env.py --revoke-sender fw-01   # then make up-hardened again
 ```
 
+To rotate one sender's token without refusing it in between, on a running stack:
+
+```sh
+make rotate-hardened ROTATE_ARGS="--rotate-sender fw-01"   # adds a second token, keeps the old one
+# give the shipper the new token: the LAST `fw-01=` pair in FENGARDE_INGEST_SENDER_TOKENS
+make rotate-hardened ROTATE_ARGS="--finish-sender fw-01"   # drops the old token
+```
+
+Each run changes only the env file (owner-only, one rename, like `--add-sender`) and then runs
+`up -d` of the running services, which re-runs the renderer and restarts ws1. While the rotation is
+in progress both tokens authenticate as `fw-01` (ws1 accepts up to 4 per sender; the env file lists
+the id twice, newest last). A second `--rotate-sender` for the same id is refused until
+`--finish-sender`. Without a running stack, `tools/hardened_env.py --rotate-sender` /
+`--finish-sender` change the file and `make up-hardened` applies it. `ROTATE_ARGS="--dry-run
+--rotate-sender fw-01"` runs the same refusal checks and changes nothing. Every run that rewrites
+the env file (these, the default rotation and the `hardened_env.py` sender options) holds
+`infra/hardened.env.lock` while it reads, changes and replaces it, so two runs cannot drop each
+other's change: the second is refused and changes nothing, and its message names the holder's PID
+and start time. A run removes only its own lock (except in the instant between its check and the
+removal, which needs a manual delete at that moment). A run killed outright leaves the lock behind;
+delete it once that PID is no longer running. Tested with a fake stack (`tools/test_rotate_hardened.py`)
+and with the renderer and ws1's own loader (`tools/test_sender_tokens_hardened.py`, including ids
+that start with another id, such as `dc1` and `dc10`); not yet run on a live stack.
+
 The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
 prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for
 `https://ingest.internal`.
 
 - **The env file stays owner-only.** `--add-sender` and `--revoke-sender` write the whole file anew
   next to the old one, with the same owner-only creation and checks as `--write`, and then replace
-  it in one rename. A duplicate id is refused, revoking an id that is not there changes nothing,
-  and every other line is kept.
+  it in one rename. `--add-sender` refuses an id that is already there, revoking an id that is not
+  there changes nothing (revoking a rotating sender removes all its tokens), and every other line is
+  kept.
 - **Only one container receives the tokens.** Compose passes `FENGARDE_INGEST_SENDER_TOKENS` to the
   one-shot `ingest-sender-tokens` service and to no other. It writes ws1's tokens file into the
   named volume `ingest-sender-tokens`, owned by ws1's user (uid 10001) with mode 0400. ws1 mounts
@@ -184,7 +209,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
-| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
+| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-graphs*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
 | 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
@@ -291,6 +316,31 @@ old-and-new key window, so events ws1 signed with the old key that are still que
 printed or put on a command line. Pass `-p NAME` if the stack runs under its own compose project
 name.
 
+## Upgrading the `fengarde_indexer` role (S7b follow-up F4)
+
+Before S7b follow-up F4 the role's index patterns lacked `incident-graphs*` (`incidents*` does not
+match it), so under this profile WS-3 could neither write incident graphs nor look them up, and
+those messages were redelivered until the dead-letter cap. `hardened-entrypoint.sh` now writes the
+pattern, but only on the first boot of an empty OpenSearch volume: an install made before keeps
+the old role in the security index. Add the pattern there with the super-admin certificate, from
+the repository root (the keystore password is read inside the container, never on a command line):
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml \
+  -f infra/docker-compose.hardened.yml --env-file infra/hardened.env exec -T opensearch bash -c '
+T=/usr/share/opensearch/config/fengarde-tls
+{ printf "cert = \"%s:%s\"\ncert-type = \"P12\"\ncacert = \"%s\"\n" "$T/admin.p12" "$(cat "$T/tls.pass")" "$T/ca.pem"; } |
+curl -s -K - -X PATCH https://localhost:9200/_plugins/_security/api/roles/fengarde_indexer \
+  -H "Content-Type: application/json" \
+  -d "[{\"op\":\"add\",\"path\":\"/index_permissions/0/index_patterns/-\",\"value\":\"incident-graphs*\"}]"'
+```
+
+The `add` appends `incident-graphs*` to the first permission block and keeps every pattern already
+there, including any an operator added. Run it once: a second run appends a duplicate (harmless).
+The answer should say `"status":"OK"`. This step has not been rehearsed on a live cluster.
+`tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
+system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
+
 ## Known limits (the check prints them as LIMIT)
 
 - **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
@@ -357,11 +407,10 @@ name.
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Per-sender tokens are not rotated by `make rotate-hardened` yet.** Rotating one sender today means
-  `--revoke-sender` and `--add-sender`, and that sender is refused from the restart until its shipper
-  has the new token. Path to yes: a `--rotate-sender <id>` that adds a second token for the same id
-  (ws1 accepts up to 4 per sender), and `make rotate-hardened` drops the old one once the shipper has
-  switched, with the same rollback rules as the other secrets.
+- **Per-sender token rotation is not proven on a live stack yet.** `make rotate-hardened` rotates
+  one sender in two runs (`--rotate-sender`, then `--finish-sender`, above), never as part of the
+  default set, because the shipper must switch in between. Tested with a fake stack and the real
+  renderer; the live run is the next step. The default rotation still leaves sender tokens alone.
 - **The renderer's stopped container keeps the tokens in its environment**, like every secret in
   this profile ("Anyone with Docker access on the host reads every secret"): `docker inspect
   siem-ingest-sender-tokens` shows them. ws1 and every other container do not have them.
@@ -625,7 +674,7 @@ over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wro
 login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
 `https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
 indexed in `events-*`. When the env file lists senders (S3b item h): ws1's tokens file owned
-`10001:999`, mode `0400`, one line per sender; no token list in ws1's environment; of the project's
+`10001:999`, mode `0400`, one line per token (one per sender unless a rotation is in progress); no token list in ws1's environment; of the project's
 containers only `ingest-sender-tokens` holds a token (`docker inspect`); the first sender's token
 200 and its event indexed with `siem.sender.auth.id` set to that sender; shared-token events
 without a sender id. Revoking needs a restart and stays a hand-run item. Secrets go to curl on

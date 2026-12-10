@@ -786,12 +786,13 @@ def evaluate(cfg: dict) -> list[Finding]:
     if SENDER_RENDERER in svcs:
         value = _env(cfg, SENDER_RENDERER).get(hardened_env.SENDERS_VAR, "")
         try:
-            senders = hardened_env.parse_senders(value)
+            pairs = hardened_env.parse_sender_pairs(value)
         except ValueError as exc:  # names a position, never a value
             add("OPEN", "sender-tokens", "5", f"{exc}: the renderer would refuse the list and ws1 would not start "
                 "(HTTP and syslog ingest down); fix it with tools/hardened_env.py")
         else:
-            add("CLOSED", "sender-tokens", "5", f"{len(senders)} per-sender ingest token(s), list valid for the renderer")
+            add("CLOSED", "sender-tokens", "5", f"{len({k for k, _ in pairs})} sender(s), {len(pairs)} per-sender "
+                "ingest token(s), list valid for the renderer")
 
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")

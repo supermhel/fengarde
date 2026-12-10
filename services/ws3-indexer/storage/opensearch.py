@@ -667,6 +667,67 @@ class OpenSearchStore(StorageAdapter):
         index = preferred_index(list(found))
         return index, found[index]
 
+    # Ids per locate_canonical search. With up to LOCATE_HITS_PER_ID copies each,
+    # one chunk stays within the default index.max_result_window (10,000).
+    LOCATE_CHUNK = 500
+    LOCATE_HITS_PER_ID = 20
+
+    def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
+        """One ``terms`` search on ``_id`` over ``{family}*`` per chunk of ids,
+        instead of one search per id (S7b follow-up F2). Not ``_msearch``: that
+        still runs one search per id, each fanning out to every day bucket's shards;
+        one ``terms`` search is one shard request per shard for the whole chunk.
+        ``_source`` is off: placement needs only the index names. Should a chunk
+        have more copies than the page holds (``hits.total`` above the hits
+        returned), that chunk falls back to per-id lookups rather than guess."""
+        if family not in ("entities", "incident-graphs"):
+            raise ValueError(f"not a canonical family: {family!r}")
+        wanted = list(dict.fromkeys(str(d) for d in doc_ids))
+        out: dict[str, str] = {}
+        for start in range(0, len(wanted), self.LOCATE_CHUNK):
+            chunk = wanted[start:start + self.LOCATE_CHUNK]
+            body = {"size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
+                    "track_total_hits": True, "query": {"terms": {"_id": chunk}}}
+            result = self._locate_search(family, body)
+            if result is None:  # no index of this family yet
+                continue
+            hits = result.get("hits", {}).get("hits", [])
+            total = result.get("hits", {}).get("total", {})
+            total_n = total.get("value") if isinstance(total, dict) else total
+            if isinstance(total_n, int) and total_n > len(hits):
+                out.update(super().locate_canonical(family, chunk))
+                continue
+            copies: dict[str, list[str]] = {}
+            for h in hits:
+                if isinstance(h.get("_id"), str) and isinstance(h.get("_index"), str):
+                    copies.setdefault(h["_id"], []).append(h["_index"])
+            out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
+        return out
+
+    # HTTP statuses on which one locate search is repeated in place before the batch's
+    # family fails (review of #293, finding 2). Connection-level failures are already
+    # retried by _request (every node, twice); a 4xx other than 429 would fail again.
+    LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+    def _locate_search(self, family: str, body: dict) -> dict | None:
+        """One locate_canonical search, repeated once in place on a transient HTTP
+        status. A failure on the second try still raises, and place_many then
+        fails every uncached message of the family together (F1); results of
+        earlier chunks are dropped with it, because a partial answer would make a
+        missing id look new. None when no index of the family exists yet."""
+        for attempt in (0, 1):
+            try:
+                return self._request("POST", f"/{family}*/_search", body)
+            except urllib.error.HTTPError as exc:
+                if _read_error_is_index_missing(exc):
+                    return None
+                if attempt == 0 and exc.code in self.LOCATE_RETRY_STATUSES:
+                    _log_rw_warn("opensearch locate %s: HTTP %s, retrying once", family, exc.code)
+                    continue
+                _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,
         2026-09-04). Wildcard covers both the flat default-tenant "entities"

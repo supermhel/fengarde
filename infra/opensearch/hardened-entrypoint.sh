@@ -90,7 +90,7 @@ fengarde_indexer:
     - "cluster_composite_ops"
     - "indices:data/read/scroll*"
   index_permissions:
-    - index_patterns: ["events*", "alerts*", "incidents*", "reports*", "entities*", "assets*"]
+    - index_patterns: ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*"]
       allowed_actions: ["indices_all"]
 EOF
 

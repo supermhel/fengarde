@@ -136,3 +136,5 @@ eval/real/latest.md
 # tools/rotate_hardened.py runs, and is kept when it cannot tell which values are live.
 infra/hardened.env
 infra/hardened.env.rotating
+# .lock is held while a run rewrites hardened.env (tools/hardened_env.py env_lock).
+infra/hardened.env.lock
