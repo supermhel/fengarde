@@ -86,14 +86,39 @@ make up-hardened                                     # re-renders the tokens fil
 python tools/hardened_env.py --revoke-sender fw-01   # then make up-hardened again
 ```
 
+To rotate one sender's token without refusing it in between, on a running stack:
+
+```sh
+make rotate-hardened ROTATE_ARGS="--rotate-sender fw-01"   # adds a second token, keeps the old one
+# give the shipper the new token: the LAST `fw-01=` pair in FENGARDE_INGEST_SENDER_TOKENS
+make rotate-hardened ROTATE_ARGS="--finish-sender fw-01"   # drops the old token
+```
+
+Each run changes only the env file (owner-only, one rename, like `--add-sender`) and then runs
+`up -d` of the running services, which re-runs the renderer and restarts ws1. While the rotation is
+in progress both tokens authenticate as `fw-01` (ws1 accepts up to 4 per sender; the env file lists
+the id twice, newest last). A second `--rotate-sender` for the same id is refused until
+`--finish-sender`. Without a running stack, `tools/hardened_env.py --rotate-sender` /
+`--finish-sender` change the file and `make up-hardened` applies it. `ROTATE_ARGS="--dry-run
+--rotate-sender fw-01"` runs the same refusal checks and changes nothing. Every run that rewrites
+the env file (these, the default rotation and the `hardened_env.py` sender options) holds
+`infra/hardened.env.lock` while it reads, changes and replaces it, so two runs cannot drop each
+other's change: the second is refused and changes nothing, and its message names the holder's PID
+and start time. A run removes only its own lock (except in the instant between its check and the
+removal, which needs a manual delete at that moment). A run killed outright leaves the lock behind;
+delete it once that PID is no longer running. Tested with a fake stack (`tools/test_rotate_hardened.py`)
+and with the renderer and ws1's own loader (`tools/test_sender_tokens_hardened.py`, including ids
+that start with another id, such as `dc1` and `dc10`); not yet run on a live stack.
+
 The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
 prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for
 `https://ingest.internal`.
 
 - **The env file stays owner-only.** `--add-sender` and `--revoke-sender` write the whole file anew
   next to the old one, with the same owner-only creation and checks as `--write`, and then replace
-  it in one rename. A duplicate id is refused, revoking an id that is not there changes nothing,
-  and every other line is kept.
+  it in one rename. `--add-sender` refuses an id that is already there, revoking an id that is not
+  there changes nothing (revoking a rotating sender removes all its tokens), and every other line is
+  kept.
 - **Only one container receives the tokens.** Compose passes `FENGARDE_INGEST_SENDER_TOKENS` to the
   one-shot `ingest-sender-tokens` service and to no other. It writes ws1's tokens file into the
   named volume `ingest-sender-tokens`, owned by ws1's user (uid 10001) with mode 0400. ws1 mounts
@@ -382,11 +407,10 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Per-sender tokens are not rotated by `make rotate-hardened` yet.** Rotating one sender today means
-  `--revoke-sender` and `--add-sender`, and that sender is refused from the restart until its shipper
-  has the new token. Path to yes: a `--rotate-sender <id>` that adds a second token for the same id
-  (ws1 accepts up to 4 per sender), and `make rotate-hardened` drops the old one once the shipper has
-  switched, with the same rollback rules as the other secrets.
+- **Per-sender token rotation is not proven on a live stack yet.** `make rotate-hardened` rotates
+  one sender in two runs (`--rotate-sender`, then `--finish-sender`, above), never as part of the
+  default set, because the shipper must switch in between. Tested with a fake stack and the real
+  renderer; the live run is the next step. The default rotation still leaves sender tokens alone.
 - **The renderer's stopped container keeps the tokens in its environment**, like every secret in
   this profile ("Anyone with Docker access on the host reads every secret"): `docker inspect
   siem-ingest-sender-tokens` shows them. ws1 and every other container do not have them.
@@ -650,7 +674,7 @@ over `https://siem.internal` only with Caddy's root, 401 anonymous and for a wro
 login 200 with an `HttpOnly`, `SameSite=Strict`, `Secure` cookie; HTTP ingest over
 `https://ingest.internal` 401 without or with a wrong token, 200 with the right one, and that event
 indexed in `events-*`. When the env file lists senders (S3b item h): ws1's tokens file owned
-`10001:999`, mode `0400`, one line per sender; no token list in ws1's environment; of the project's
+`10001:999`, mode `0400`, one line per token (one per sender unless a rotation is in progress); no token list in ws1's environment; of the project's
 containers only `ingest-sender-tokens` holds a token (`docker inspect`); the first sender's token
 200 and its event indexed with `siem.sender.auth.id` set to that sender; shared-token events
 without a sender id. Revoking needs a restart and stays a hand-run item. Secrets go to curl on
