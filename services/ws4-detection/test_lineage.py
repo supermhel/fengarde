@@ -282,6 +282,86 @@ def review_311_delta_cases() -> None:
           f"pruned past HORIZON and uncounted: {tr.metrics()} {consistent(tr)}")
 
 
+def review_311_rereview_cases() -> None:
+    """Re-review of PR #311: S4 (host LRU ran on the sender's clock, so future-dated hosts were never evicted), N16
+    (a future-dated first record kept a host cold until that date), S5 (dicts kept their peak size after emptying)."""
+    import sys  # noqa: PLC0415
+
+    future = T0 + 10 * 365 * 86_400 * S                     # ten years ahead
+
+    # --- S4 / review probe F2: a future-dated flood from another sender, then real hosts keep linking -------------
+    tr = L.LineageTracker(max_hosts=20)
+    real = [f"R{k}" for k in range(5)]
+    for host in real:
+        warm(tr, host=host)
+    for k in range(20):                                     # fills the whole host table, dated ten years ahead
+        tr.observe(ev("start", 1, future, host=f"F{k}", auth="flood"))
+    linked = tried = 0
+    for j in range(30):                                     # 5 minutes of real activity, every real host each 10 s
+        t = T0 + j * 10 * S
+        for host in real:
+            tr.observe(ev("start", 1000 + j, t, host=host, image=r"c:\w\svc.exe"))
+            kid = ev("start", 2000 + j, t + 1 * S, host=host, ppid=1000 + j, parent_image=r"c:\w\svc.exe")
+            tr.observe(kid)
+            if host == "R0" and j >= 8:                     # past the cold minute after the flood evicted R0
+                tried += 1
+                linked += len(chain(tr, kid)) == 1
+    check(tried == 22 and linked == tried, f"after a future-dated flood the victim links again: {linked}/{tried}")
+    check(sum(1 for k in tr._hosts if k[3].startswith("F")) <= 15,
+          f"flood hosts are evicted as real hosts arrive: {sorted(k[3] for k in tr._hosts)}")
+    check(consistent(tr) == "", f"consistent after the flood: {consistent(tr)}")
+
+    # --- N16: a host whose FIRST record is future-dated is cold from its first real record, not for ten years -----
+    tr = L.LineageTracker()
+    tr.observe(ev("start", 1, future, image=r"c:\w\x.exe"))   # e.g. right after the host was dropped
+    par = ev("start", 100, T0, image=r"c:\w\svc.exe")         # a clock step: a new epoch, cold from here
+    tr.observe(par)
+    early = ev("start", 200, T0 + 30 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+    late = ev("start", 201, T0 + 70 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+    tr.observe(early)
+    tr.observe(late)
+    check(chain(tr, early) == [], f"cold for LAG_GUARD after the step: {chain(tr, early)}")
+    check(len(chain(tr, late)) == 1, f"links once LAG_GUARD has passed, not ten years later: {chain(tr, late)}")
+
+    # --- S5: a host that filled and then emptied gets its tables rebuilt (dicts never shrink on delete) -----------
+    tr = L.LineageTracker()
+    warm(tr)
+    for pid in range(1, 3001):
+        tr.observe(ev("start", pid, T0))
+        tr.observe(ev("exit", pid, T0 + 1 * S))
+    h = next(iter(tr._hosts.values()))
+    full = sys.getsizeof(h.procs) + sys.getsizeof(h.act)
+    tr.observe(ev("start", 9000, T0 + L.HORIZON_MS + 30 * S))  # every exited lifetime is now past HORIZON
+    h = next(iter(tr._hosts.values()))
+    empty = sys.getsizeof(h.procs) + sys.getsizeof(h.act)
+    check(h.size <= 2 and tr.stats["compacted_hosts_total"] == 1,
+          f"emptied and compacted once: size {h.size}, {tr.stats['compacted_hosts_total']}")
+    check(empty * 20 < full, f"tables rebuilt to the live size: {full} B -> {empty} B")
+    check(consistent(tr) == "", f"consistent after compaction: {consistent(tr)}")
+    par = ev("start", 9100, T0 + L.HORIZON_MS + 40 * S, image=r"c:\w\svc.exe")
+    kid = ev("start", 9200, T0 + L.HORIZON_MS + 41 * S, ppid=9100, parent_image=r"c:\w\svc.exe")
+    tr.observe(par)
+    tr.observe(kid)
+    check(len(chain(tr, kid)) == 1, f"the compacted host still links: {chain(tr, kid)}")
+
+    # --- S5: images are held as fixed-size digests; the name check still tells 260-character paths apart ---------
+    long_a = "c:\\" + "a" * 256 + ".exe"
+    long_b = "c:\\" + "a" * 255 + "b.exe"                   # differs only in the last character before .exe
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("start", 100, T0, image=long_a.upper()))
+    same = ev("start", 200, T0 + 1 * S, ppid=100, parent_image=long_a)   # case-folded: the same image
+    other = ev("start", 201, T0 + 2 * S, ppid=100, parent_image=long_b)
+    tr.observe(same)
+    tr.observe(other)
+    check(len(chain(tr, same)) == 1, f"same long image (case-folded) links: {chain(tr, same)}")
+    check(chain(tr, other) == [] and tr.reject_counts.get("parent_name_mismatch", 0) >= 1,
+          f"long images differing in one character do not: {chain(tr, other)} {tr.reject_counts}")
+    held = next(iter(tr._hosts.values())).procs[100][0].image
+    check(isinstance(held, int) and held.bit_length() <= 128, f"the tracker holds a 128-bit digest, not the path: {held!r}")
+    check(L._img("") is None and L._img(None) is None, "an absent image stays absent (no name check, graded untracked)")
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -493,6 +573,7 @@ def main() -> int:
 
     review_311_cases()
     review_311_delta_cases()
+    review_311_rereview_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")

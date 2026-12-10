@@ -44,13 +44,17 @@ straddles the step. A REDELIVERED record (at-least-once delivery: the same start
 the clock check, so it never opens an epoch; a UNIQUE record more than EPS late still does (the disclosed jitter
 limit). BOUNDS (5.3): exited lifetimes older than HORIZON (event time) are pruned, at most HOST_CAP lifetimes per host,
 MAX_HOSTS hosts and MAX_LIFETIMES lifetimes in all (``FENGARDE_LINEAGE_MAX_LIFETIMES``), evicted per (host, pid) unit
-(least recently active first) or per host (least recently touched first), always behind a tombstone or by making the
+(least recently active first) or per host (least recently touched first, by ARRIVAL order: a sender's clock never
+decides which host stays, review S4), always behind a tombstone or by making the
 host cold again. Both evictions use lazy heaps: O(log n) per record, never a scan of every pid or host. Evicting the
 newer start alone could turn a reuse into a false link, so it is never done. TOMBSTONES are bounded too (review S3 on
 PR #311): a host holding more than TOMB_CAP tombstones is dropped whole and comes back cold (a tombstone is never
 dropped alone before HORIZON, since it may be what blocks a false link), and every tombstone counts against
 MAX_LIFETIMES like a lifetime, so the memory guard sees them. A host whose records all carry one timestamp never
-prunes (pruning follows event time); the caps, not pruning, bound it. Capacity: ``INTERFACE.md``.
+prunes (pruning follows event time); the caps, not pruning, bound it. A host's tables are rebuilt once it holds less
+than a quarter of its peak (Python dicts never shrink, review S5). A dropped host loses every lifetime it held, so a
+child of a process started before the drop never links (no start is held: rule 6). A clock step back past a host's
+first sight makes it cold from the step, not until that later first sight (review N16). Capacity: ``INTERFACE.md``.
 
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
 to a lifetime the other replica already saw closed: a false link, not only a miss. ``lineage_enabled`` therefore
@@ -61,6 +65,7 @@ Pure stdlib; deterministic (event time only, no wall clock).
 """
 from __future__ import annotations
 
+import hashlib
 import heapq
 import os
 from bisect import insort
@@ -116,6 +121,15 @@ def lineage_enabled(env=None) -> tuple[bool, str]:
     return True, "on (memory backend, one replica)"
 
 
+def _img(x: Any) -> Optional[int]:
+    """A process image path as a fixed-size 128-bit digest, case-folded; None when absent or empty. The tracker only
+    tests images for equality, so it never holds the path itself: a lifetime costs the same with a 260-character
+    path as with a short one (review S5 on PR #311). BLAKE2b-128: a second preimage is out of reach."""
+    if not isinstance(x, str) or not x:
+        return None
+    return int.from_bytes(hashlib.blake2b(x.lower().encode("utf-8", "surrogatepass"), digest_size=16).digest(), "big")
+
+
 def _d(x: Any) -> dict:
     return x if isinstance(x, dict) else {}
 
@@ -128,7 +142,8 @@ class _Life:
     """One recorded lifetime of (host, pid)."""
     __slots__ = ("start", "end", "end_unknown", "image", "ppid", "parent_image", "epoch")
 
-    def __init__(self, start: int, image: str, ppid: Optional[int], parent_image: Optional[str], epoch: int):
+    def __init__(self, start: int, image: Optional[int], ppid: Optional[int], parent_image: Optional[int],
+                 epoch: int):
         self.start, self.image, self.ppid, self.parent_image = start, image, ppid, parent_image
         self.epoch = epoch                      # the host's clock epoch when the start was recorded
         self.end: Optional[int] = None          # recorded exit (4689) time
@@ -140,7 +155,7 @@ class _Life:
 
 class _Host:
     __slots__ = ("procs", "tomb", "warm_since", "max_ts", "last_exit", "buckets", "touched", "size", "epoch",
-                 "last_prune", "act", "heap", "tok")
+                 "last_prune", "act", "heap", "tok", "peak")
 
     def __init__(self, ts: int):
         # act/heap: each pid unit's last activity and a lazy min-heap of (activity, pid), so evicting the least
@@ -154,7 +169,8 @@ class _Host:
         self.max_ts = ts
         self.last_exit: Optional[int] = None
         self.buckets: dict[int, list[int]] = {}  # horizon bucket -> [starts, missed exits]
-        self.touched = ts
+        self.touched = 0                        # tracker arrival counter at the last record (not event time)
+        self.peak = 0                           # most pid + tombstone entries since the tables were last rebuilt
         self.size = 0
         self.epoch = 0
         self.last_prune = ts
@@ -176,13 +192,14 @@ class LineageTracker:
         self._hosts: dict[tuple, _Host] = {}
         self._host_heap: list[tuple[int, int, tuple]] = []   # lazy (touched, token, key): least recently touched host
         self._tok = 0
+        self._arrival = 0                                    # records applied: the host LRU clock (review S4)
         self._lifetimes = 0                                  # lifetimes held over all hosts
         self._tombs = 0                                      # tombstones held over all hosts
         self._seen: dict[tuple, None] = {}                   # insertion-ordered recent record identities
         self.stats = {"observed_start": 0, "observed_exit": 0, "missed_exit_total": 0, "clock_step_total": 0,
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
                       "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
-                      "pruned_lifetimes_total": 0, "redelivered_total": 0,
+                      "compacted_hosts_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
                       "chains_emitted": 0}
         self.reject_counts: dict[str, int] = {}
 
@@ -196,12 +213,9 @@ class LineageTracker:
         if not isinstance(host, str) or not host.strip() or pid is None or not 0 < pid < 2 ** 32 or ts is None or ts <= 0:
             return None
         ppid = _int(lin.get("ppid"))
-        raw_img, raw_pimg = lin.get("image"), lin.get("parent_image")
-        image: str = raw_img if isinstance(raw_img, str) else ""
-        pimg: str | None = raw_pimg if isinstance(raw_pimg, str) else None
         return {"family": lin["family"], "op": lin["op"], "host": host.strip(), "pid": pid, "ts": ts,
                 "ppid": ppid if ppid is not None and 0 < ppid < 2 ** 32 else None,
-                "image": image.lower(), "parent_image": pimg.lower() if pimg else None}
+                "image": _img(lin.get("image")), "parent_image": _img(lin.get("parent_image"))}
 
     @staticmethod
     def _host_key(event: dict, fact: dict) -> tuple:
@@ -258,7 +272,6 @@ class LineageTracker:
             while len(self._hosts) >= self.max_hosts and self._evict_lru_host():
                 self.stats["evicted_hosts_total"] += 1
             h = self._hosts[key] = _Host(ts)
-            self._push_host(key, h)
         return h
 
     def _redelivered(self, key: tuple, h: Optional[_Host], f: dict) -> bool:
@@ -298,14 +311,22 @@ class LineageTracker:
             h.epoch += 1
             h.max_ts = ts
             h.last_prune = ts
+            if h.warm_since > ts:
+                # The host was first seen at a LATER time than this epoch starts (a future-dated first record, or a
+                # step back past first sight): it is cold from here as if first seen now, not until that later time
+                # (review N16). Nothing older than this record is held for the new epoch, so this is first sight.
+                h.warm_since = ts
         h.max_ts = max(h.max_ts, ts)
-        if ts > h.touched:
-            h.touched = ts
-            self._push_host(key, h)
+        # Host LRU by ARRIVAL, never by the sender's clock (review S4): a sender that dates records years ahead used
+        # to pin its hosts at the top of the heap, so every real host fought over the slots left.
+        self._arrival += 1
+        h.touched = self._arrival
+        self._push_host(key, h)
         if fact["op"] == "start":
             self._start(h, fact)
         else:
             self._exit(h, fact)
+        h.peak = max(h.peak, len(h.procs) + len(h.tomb))
         if h.max_ts - h.last_prune >= 10_000:
             h.last_prune = h.max_ts
             self._prune(h)
@@ -414,6 +435,16 @@ class LineageTracker:
         for pid in [p for p, t in h.tomb.items() if t < cutoff and p not in h.procs]:
             del h.tomb[pid]  # nothing older than the horizon is ever looked up again
             self._tombs -= 1
+        # Python dicts never shrink on delete: a host that filled and then emptied kept its peak-sized tables (about
+        # 2.4 MiB) while the guard counted only what it holds (review S5). Rebuild them once the host holds less than
+        # a quarter of its peak; amortised O(1) per deleted entry.
+        live = len(h.procs) + len(h.tomb)
+        if h.peak >= 1024 and 4 * live < h.peak:
+            h.procs, h.act, h.tomb = dict(h.procs), dict(h.act), dict(h.tomb)
+            h.heap = [(v, p) for p, v in h.act.items()]
+            heapq.heapify(h.heap)
+            h.peak = live
+            self.stats["compacted_hosts_total"] += 1
 
     def _cap(self, h: _Host) -> None:
         """Past HOST_CAP, drop whole pid units, least recently active first (ties: lower pid), behind a tombstone.
@@ -437,7 +468,7 @@ class LineageTracker:
         return not starts or missed / starts <= self.missed_exit_rate
 
     def _hop(self, h: _Host, ppid: Optional[int], t_child: int, child_pid: int,
-             expected_image: Optional[str], child_epoch: int) -> Optional[tuple]:
+             expected_image: Optional[int], child_epoch: int) -> Optional[tuple]:
         """One 3.3 lookup. ``(lifetime, grade, name_check)`` or None (and the reason counted)."""
         if ppid is None:
             self._reject("no_parent_pid")
