@@ -6,3 +6,6 @@
   `--require-hashes`, then `pip install --no-deps --no-build-isolation -e .`; a new `pip check` step fails the job if
   `pyproject.toml` gains a dependency the lock lacks. The `fengarde-demo` and offline `fengarde-verify` steps are
   unchanged.
+- **Docs: the gap snapshot's Pinned-Dependencies finding (2) is marked resolved** in
+  `docs/security/openssf-baseline-gap.md`, and the `try-one-minute` claim note describes the hash-locked install.
+  Code-scanning alert #120 closes after the Scorecard workflow re-runs on `main`.
