@@ -1,7 +1,7 @@
 ---
 date: 2026-12-09
 area: [causal-keys]
-prs: [243]
+prs: [243, 311]
 claims: [reconstructed-synthetic, reconstructed-real-capture]
 ---
 # S13 reconstructed process links built and graded on synthetic data
