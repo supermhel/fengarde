@@ -36,11 +36,16 @@ jobs:
   newcomer-path:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # README: Python 3.11+. The oldest supported and the CI default.
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: python3 -m venv .venv
         run: python3 -m venv .venv
       - name: pip install -e . (unpinned, as the README says)
@@ -48,7 +53,7 @@ jobs:
       - name: Versions a newcomer gets today vs the CI lock
         run: |
           .venv/bin/pip list --format=freeze | grep -i -E '^(pyyaml|fengarde)=='
-          echo "CI lock: $(grep -i -E '^(pyyaml|setuptools)==' .github/ci-requirements/one-minute-path.txt | tr -d ' \\' | tr '\n' ' ')"
+          echo "CI lock: $(grep -i -E -o '^(pyyaml|setuptools)==[^[:space:]]+' .github/ci-requirements/one-minute-path.txt | tr '\n' ' ')"
       - name: fengarde-demo
         run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
       - name: fengarde-verify
