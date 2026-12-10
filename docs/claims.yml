@@ -369,7 +369,7 @@ claims:
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "the rule list generated from the rule files (all 58 rules the repo ships today)"
+  quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
@@ -397,9 +397,17 @@ claims:
     - path: pyproject.toml
       cmd: pip install -e .
     - path: .github/workflows/ci.yml
+    - path: .github/workflows/newcomer-path.yml
   note: >-
-    CI job one-minute-path creates a venv, runs pip install -e . and fengarde-demo on a
-    clean ubuntu runner, and is required through the contract-tests aggregator; the stage
+    Two CI jobs (PR #310, 2026-12-10). The required one, ci.yml one-minute-path, runs on
+    every PR on a clean ubuntu runner: a venv, PyYAML 6.0.2 and setuptools from the hash lock
+    .github/ci-requirements/one-minute-path.txt, pip install --no-deps --no-build-isolation
+    -e ., pip check (catches a dependency the lock lacks, not a newer version) and
+    fengarde-demo. That is the locked install, not the newcomer's: a plain pip install -e .
+    resolves the newest PyYAML in >=6.0.2,<7 (6.0.4 on 2026-12-10) and builds in isolation.
+    The README command itself, unpinned against today's PyPI, runs in newcomer-path.yml:
+    weekly, on demand and on PRs touching the packaging inputs, not required, so a break
+    there shows up within a week rather than blocking a PR. The stage
     test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
     2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
     Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
@@ -511,10 +519,10 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "21 parsers, all to OCSF."
+  claim: "22 parsers, all to OCSF."
   source: README.md
-  readme: "Parsers (21)"
-  quote: "| **Parsers (21)** | ✅ Works |"
+  readme: "Parsers (22)"
+  quote: "| **Parsers (22)** | ✅ Works |"
   status: PASS
   runs_in: gate
   evidence:
@@ -522,7 +530,7 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py."
+  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
@@ -542,10 +550,10 @@ claims:
 
 - id: cap-rules
   area: detection
-  claim: "58 detection rules (53 stable, 5 experimental); 55 carry a MITRE tag."
+  claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
   source: README.md
-  readme: "Detection rules (58)"
-  quote: "| **Detection rules (58)** | ✅ Works (53 stable; 5 experimental"
+  readme: "Detection rules (60)"
+  quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
   status: PASS
   runs_in: gate
   evidence:
@@ -553,7 +561,7 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon and Suricata/Zeek rules rest on authored fixtures, not a real sensor capture (the README says so)."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
@@ -1099,13 +1107,13 @@ claims:
     other container gets a token (also through docker compose config), the add and
     revoke rules, that tool, renderer, strict check and ws1 agree on the rules, and runs
     the renderer with sh on good and bad lists. Live CI: hardened-boot issues two senders;
-    hardened_live_check.py checks the tokens file 10001:999 0400 with one line per sender,
+    hardened_live_check.py checks the tokens file 10001:999 0400 with one line per token,
     no token list in ws1's environment, only the renderer holds a token, the sender's
     token 200 with siem.sender.auth.id indexed, shared-token events without one; and
     test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
     showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
     rotate-hardened; those two are the path to covering the whole lifecycle in CI.
-    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py), not yet run live.
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
@@ -1144,10 +1152,10 @@ claims:
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer core (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested; nothing in the pipeline calls them yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested: on the memory bus a seal.leaves message goes in and a signed seal.checkpoints message comes out; in the stack it runs idle because nothing publishes seal.leaves yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
-  quote: "Nothing in the pipeline calls them yet: no running service and no bus topic"
+  quote: "nothing publishes `seal.leaves` until ws3 does, so it runs idle there, and evidence packages do not cite checkpoints yet"
   status: PASS
   runs_in: gate
   evidence:
@@ -1157,19 +1165,33 @@ claims:
       cmd: python services/ws10-sealer/test_sealer_core.py
     - path: services/ws10-sealer/test_ed25519_signer.py
       cmd: python services/ws10-sealer/test_ed25519_signer.py
+    - path: services/ws10-sealer/test_service_e2e.py
+      cmd: python services/ws10-sealer/test_service_e2e.py
+    - path: services/ws10-sealer/test_poison_restart.py
+      cmd: python services/ws10-sealer/test_poison_restart.py
     - path: services/ws10-sealer/INTERFACE.md
     - path: docs/adr/013-evidence-sealing.md
   note: >-
-    PRs #259 (WP-1, library) and #264 (WP-2a, sealer core). The library matches the
-    Certificate Transparency reference roots, a naive RFC implementation up to 70 leaves,
-    and verifies all inclusion and consistency proofs up to 40 leaves while rejecting
-    20,566 tampered variants. The core refuses to start on a tampered log, undoes or
-    poisons a failed write, quarantines torn tails, and passes RFC 8032 test vector 1.
-    Claimed at its real level: a library and a core, not a running service. The store is
-    local, not write-once. The evidence package is unchanged, so row
-    evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-2b (the sealer as a
-    service on the bus), WP-3 (ws3 publishes leaves), WP-4 (sealed package and
-    fengarde-verify v2), which moves evidence-tamper-evident for sealed blocks.
+    PRs #259 (WP-1, library), #264 (WP-2a, sealer core) and WP-2b (the service). The
+    library matches the Certificate Transparency reference roots, a naive RFC
+    implementation up to 70 leaves, and verifies all inclusion and consistency proofs up to
+    40 leaves while rejecting 20,566 tampered variants. The core refuses to start on a
+    tampered log, undoes or poisons a failed write, quarantines torn tails, and passes RFC
+    8032 test vector 1. The service test checks a checkpoint the way a verifier would: the
+    signature from the message fields and the public key, an inclusion proof built from
+    leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
+    restart test covers a failed fsync (not acked, the unsynced leaf cut from leaves.bin,
+    reopened, and the redelivery appended and fsynced again before its receipt), a failed
+    cut-back (fatal, and a HALT file refuses the next start), a changed
+    log (fatal), checkpoints published in order across restarts, one writer per store and
+    the production signer allow-list. The compose wiring (demo and
+    hardened profile) is checked by the hardened-boot CI job: the sealer must come up
+    healthy, its key file 0400 and owned by its user, with no OpenSearch setting and no key
+    material in any container's configuration. Not proven: sealing of pipeline data, since
+    nothing publishes seal.leaves before WP-3. The store is local, not write-once.
+    Evidence packages are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path
+    to that claim: WP-3 (ws3 publishes leaves), WP-4 (sealed package and fengarde-verify
+    v2), which moves evidence-tamper-evident for sealed blocks.
   exit: "Any cited test fails, or a README row claims sealing of the pipeline before WP-4 lands."
 
 # ------------------------------------------------------------ What is real: not done
@@ -1211,6 +1233,14 @@ claims:
   runs_in: none
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
+  note: >-
+    2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
+    a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
+    user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
+    the message text), so each plant defines its own vocabulary and there is no fixed vendor list to parse.
+    The Siemens network components (SCALANCE, RUGGEDCOM RX1400) do publish a fixed security-event list
+    (doc 109805218 V1.0); the siemens_netsyslog parser covers those instead, tested on synthetic lines only
+    (row cap-parsers). This row stays NOT TESTED: no S7/PROFINET parser exists.
   exit: "A parser lands with a contract test."
 
 - id: notdone-prometheus
@@ -1263,7 +1293,7 @@ claims:
     the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
     nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the
     full corpus 2026-12-02 (run 46898645052, splunk 263,261 + EVTX 2,082
-    supported records): 6 of 58 rules are graded on real data (5 with real
+    supported records): on that 58-rule build, 6 are graded on real data (5 with real
     positives; password_spray negatives only), FP=0 and FN=0
     on all 6, true positives identical to the 46-rule runs; password_spray is
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
@@ -1306,7 +1336,7 @@ claims:
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
   source: README.md
   readme: "Performance: zero-infra"
-  quote: "not re-measured on the 58-rule set"
+  quote: "not re-measured on the 60-rule set"
   status: INSUFFICIENT
   runs_in: manual
   evidence:
@@ -1314,7 +1344,7 @@ claims:
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 58 rules.
+    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
     D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
     The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
   exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."

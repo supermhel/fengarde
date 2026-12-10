@@ -832,6 +832,50 @@ rule_sets:
         threshold: 5
         window_seconds: 120
     production_reachable: true
+  ot_netdevice_failed_logon_burst:
+    fields:
+      clock_forgeable:
+        basis: harness-measured
+        better: min
+        value: false
+      extra_seconds:
+        basis: harness-measured
+        better: max
+        value: 284.001
+      forgery_evades:
+        basis: harness-measured
+        better: min
+        value: false
+      forgone_events:
+        basis: harness-measured
+        better: max
+        value: 1
+      min_keys.net_device:
+        basis: harness-measured
+        better: max
+        value: 2
+      respelling_evades:
+        basis: harness-measured
+        better: min
+        value: false
+      respelling_evades_mapped:
+        basis: harness-measured
+        better: min
+        value: false
+      stealth_rate:
+        basis: harness-measured
+        better: min
+        value: 0.013333
+    fingerprint: 716fe89d66fbe5bb7e6bb7b91bcc7306bb2d13c596d6c0bf15940cd6dc321274
+    params:
+      ot_netdevice_failed_logon_burst:
+        companion_of: null
+        distinct_field: null
+        group_by: unmapped.siemens.device
+        periodicity: null
+        threshold: 5
+        window_seconds: 300
+    production_reachable: true
   ot_new_engineering_connection:
     fields:
       clock_forgeable:

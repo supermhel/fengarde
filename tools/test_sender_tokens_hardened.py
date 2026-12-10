@@ -8,7 +8,8 @@ What must hold:
   when the docker CLI is present, as in CI);
 - the renderer has no network (`network_mode: none`); run for real (POSIX sh), it writes a good list
   as `<id> <token>` lines that ws1's own loader accepts, and refuses every bad class (no `=`, empty or
-  bad id, empty, short, long or bad token, a duplicate id or token) with exit 1, no value in its
+  bad id, empty, short, long or bad token, an id listed more than 4 times, a duplicate token) with exit 1, no
+  value in its
   output, no staging file left and the previous file unchanged;
 - the tool, the renderer and ws1 agree on the character rules: the same id rule, and every token the
   tool and the renderer accept is one ws1 accepts; the longest id (31) and token (512) pass all three;
@@ -20,7 +21,11 @@ What must hold:
   guard, and the strict open-surface check stays at 0 OPEN with senders configured;
 - `hardened_env.py --add-sender/--revoke-sender` rewrite the env file owner-only (new file through
   write_owner_only, then an atomic replace), refuse a duplicate id, are idempotent for a revoked id,
-  print the sender id but never a token, and keep everything else in the file unchanged.
+  print the sender id but never a token, and keep everything else in the file unchanged;
+- a rotation lists one id with up to 4 tokens (ws1's own MAX_TOKENS_PER_SENDER), newest last:
+  `--rotate-sender` adds one next to the old (the renderer writes both lines, ws1 accepts both as that
+  sender), refuses an unknown id or a second rotation in progress, and `--finish-sender` keeps only the
+  newest; neither prints a token.
 
 Run: python tools/test_sender_tokens_hardened.py
 """
@@ -160,10 +165,31 @@ BAD = {
     "token of 513 characters": f"fw-01={'a' * 513}",
     "bad token character": f"fw-01={T1[:-1]}+",
     "= inside the token": f"fw-01={T1}=",
-    "duplicate id": f"fw-01={T1},fw-01={T2}",
+    "an id listed 5 times": ",".join(f"fw-01={T1[:-2]}{i:02d}" for i in range(5)),
     "duplicate token": f"fw-01={T1},gw-02={T1}",
     "bad pair after a good one": f"fw-01={T1},gw-02",
 }
+
+
+def numbered(ids: list[str]) -> str:
+    """A sender list with one distinct valid token per pair."""
+    return ",".join(f"{k}={T1[:-3]}{i:03d}" for i, k in enumerate(ids))
+
+
+DC = ["dc10", "dc11", "dc12"]
+# Good lists in which some ids start with another id: (label, ids in order, distinct senders).
+PREFIX_LISTS = [
+    ("dc1 rotating after dc10..dc12", DC + ["dc1", "dc1"], 4),
+    ("dc1 rotating before dc10..dc12", ["dc1", "dc1"] + DC, 4),
+    ("dc1 four times after dc10..dc12", DC + ["dc1"] * 4, 4),
+    ("dc1 interleaved with dc10..dc12", ["dc10", "dc1", "dc11", "dc1", "dc12", "dc1"], 4),
+    ("ab then a twice", ["ab", "a", "a"], 2),
+    ("fw-010 four times, then fw-01 four times", ["fw-010"] * 4 + ["fw-01"] * 4, 2),
+]
+PREFIX_TOO_MANY = [
+    ("dc1 five times after dc10..dc12", DC + ["dc1"] * 5),
+    ("a five times", ["a"] * 5),
+]
 
 
 def test_renderer_runs() -> None:
@@ -199,6 +225,37 @@ def test_renderer_runs() -> None:
         r = render_with(sh, out, shim, longest)
         check(r.returncode == 0 and tokens.read_text(encoding="utf-8") == f"{'i' * 31} {'t' * 512}\n",
               f"the longest id (31) and token (512) are accepted: rc={r.returncode} {r.stderr[:120]!r}")
+        # A rotation in progress: one id, two tokens, newest last; ws1 reads both as that sender.
+        r = render_with(sh, out, shim, f"fw-01={T1},fw-01={T2}")
+        text = tokens.read_text(encoding="utf-8") if tokens.exists() else ""
+        check(r.returncode == 0 and text == f"fw-01 {T1}\nfw-01 {T2}\n" and "wrote 1 sender(s), 2 token(s)" in r.stdout,
+              f"rotation: one id twice is accepted: rc={r.returncode} {r.stderr[:200]!r}")
+        try:
+            loaded = ws1.load_sender_tokens(str(tokens))
+        except (OSError, ValueError) as exc:
+            loaded = {"error": str(exc)}
+        check(loaded == {"fw-01": (T1, T2)}, f"ws1 accepts both tokens of a rotating sender: {loaded}")
+        four = ",".join(f"fw-01={T1[:-2]}{i:02d}" for i in range(4))
+        check(render_with(sh, out, shim, four).returncode == 0, "an id with 4 tokens (ws1's limit) is accepted")
+        # Ids that start with the rotating id (dc10 for dc1) are other senders: the per-id count ignores them
+        # (review of #307: the renderer refused dc10,dc11,dc12,dc1,dc1 and left ws1 down).
+        for label, ids, senders in PREFIX_LISTS:
+            value = numbered(ids)
+            r = render_with(sh, out, shim, value)
+            check(r.returncode == 0 and f"wrote {senders} sender(s), {len(ids)} token(s)" in r.stdout,
+                  f"prefix ids, {label}: accepted, {senders} senders: rc={r.returncode} {(r.stdout + r.stderr)[:200]!r}")
+            check(r.returncode == 0 and tool_accepts(value) and len(he.parse_senders(value)) == senders,
+                  f"prefix ids, {label}: the tool accepts it too and counts {senders} senders")
+            try:
+                loaded = ws1.load_sender_tokens(str(tokens))
+            except (OSError, ValueError) as exc:
+                loaded = {"error": str(exc)}
+            check({k: len(v) for k, v in loaded.items()} == {k: ids.count(k) for k in ids},
+                  f"prefix ids, {label}: ws1 loads each sender's own tokens: {loaded if 'error' in loaded else ''}")
+        for label, ids in PREFIX_TOO_MANY:
+            r = render_with(sh, out, shim, numbered(ids))
+            check(r.returncode == 1 and f"pair #{len(ids)}" in r.stdout + r.stderr and not tool_accepts(numbered(ids)),
+                  f"prefix ids, {label}: renderer and tool both refuse, at pair #{len(ids)}: rc={r.returncode}")
         r = render_with(sh, out, shim, f"fw-01={T1},gw@site:2={T2}")
         good = tokens.read_bytes()
         for label, value in BAD.items():
@@ -231,6 +288,12 @@ def test_strict_check_refuses_what_the_renderer_refuses() -> None:
     check(f.get("sender-tokens") is not None and f["sender-tokens"].status == "CLOSED",
           f"a valid list is CLOSED sender-tokens: {f.get('sender-tokens')}")
     check(f["sender-tokens"].detail.startswith("2 "), f"it counts the senders: {f['sender-tokens'].detail}")
+    for label, ids, senders in PREFIX_LISTS:  # good lists: the strict check passes what the renderer passes
+        ok = {**env, he.SENDERS_VAR: numbered(ids)}
+        g = {x.surface: x for x in cos.evaluate(cos.render("hardened", ok, observability=True, renderer="yaml"))}
+        check(g["sender-tokens"].status == "CLOSED"
+              and g["sender-tokens"].detail.startswith(f"{senders} sender(s), {len(ids)} per-sender ingest token(s)"),
+              f"strict check, prefix ids, {label}: CLOSED, counts senders and tokens: {g['sender-tokens'].detail}")
     for label, value in BAD.items():
         bad = {**env, he.SENDERS_VAR: value}
         g = {x.surface: x for x in cos.evaluate(cos.render("hardened", bad, observability=True, renderer="yaml"))}
@@ -273,7 +336,12 @@ def test_rules_agree_with_ws1() -> None:
     for n, ok in ((31, True), (32, False)):
         check(bool(he.SENDER_ID.fullmatch("a" * n)) == ok == bool(ws1._SENDER_ID_RE.match("a" * n)),
               f"id length {n}: tool and ws1 agree")
-    for value, label in ((f"fw-01={T1},gw-02={T1}", "duplicate token"), (f" fw-01={T1}", "leading space")):
+    check(he.MAX_TOKENS_PER_SENDER == ws1.MAX_TOKENS_PER_SENDER,
+          f"tokens per sender: the tool allows {he.MAX_TOKENS_PER_SENDER}, ws1 {ws1.MAX_TOKENS_PER_SENDER}")
+    script = SCRIPT.read_text(encoding="utf-8")
+    check(f'-lt {ws1.MAX_TOKENS_PER_SENDER} ]' in script, "the renderer's per-sender limit is ws1's")
+    for value, label in ((f"fw-01={T1},gw-02={T1}", "duplicate token"), (f" fw-01={T1}", "leading space"),
+                         (f"fw-01={T1},fw-01={T1}", "token listed twice for one id")):
         try:
             he.parse_senders(value)
             check(False, f"the tool refuses a {label}")
@@ -331,6 +399,136 @@ def test_add_and_revoke() -> None:
         check(not (Path(tmp) / "hardened.env.new").exists(), "no staging file is left behind")
 
 
+def pairs_in(path: Path) -> list[tuple[str, str]]:
+    line = next(x for x in path.read_text(encoding="utf-8").splitlines() if x.startswith(he.SENDERS_VAR + "="))
+    return he.parse_sender_pairs(line.split("=", 1)[1])
+
+
+def test_rotate_and_finish() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hardened.env"
+        run(["--write", str(path)])
+        run(["--add-sender", "fw-01", "--env-file", str(path)])
+        run(["--add-sender", "gw@site:2", "--env-file", str(path)])
+        before = pairs_in(path)
+        old = dict(before)["fw-01"]
+        rc, out = run(["--rotate-sender", "fw-01", "--env-file", str(path)])
+        after = pairs_in(path)
+        new = [t for k, t in after if k == "fw-01"]
+        check(rc == 0 and len(new) == 2 and new[0] == old and len(new[1]) == he.SENDER_TOKEN_LENGTH,
+              f"rotate: the old token stays, a new one follows it: rc={rc}")
+        check([p for p in after if p[0] != "fw-01"] == [p for p in before if p[0] != "fw-01"],
+              "rotate changes no other sender")
+        check(he.parse_senders(",".join(f"{k}={v}" for k, v in after))["fw-01"] == new[1],
+              "parse_senders gives the newest token of a rotating sender")
+        check(not any(t in out for _, t in after) and "fw-01" in out and "--finish-sender" in out,
+              "rotate prints the id and the next step, never a token")
+        rc, out = run(["--rotate-sender", "fw-01", "--env-file", str(path)])
+        check(rc == 1 and pairs_in(path) == after and "in progress" in out, "a second rotation in progress is refused")
+        rc, out = run(["--rotate-sender", "nobody", "--env-file", str(path)])
+        check(rc == 1 and pairs_in(path) == after and "--add-sender" in out, "rotating an unknown sender is refused")
+        rc, out = run(["--add-sender", "fw-01", "--env-file", str(path)])
+        check(rc == 1 and pairs_in(path) == after, "--add-sender still refuses a registered id")
+        rc, out = run(["--finish-sender", "fw-01", "--env-file", str(path)])
+        check(rc == 0 and pairs_in(path) == [p for p in after if p[0] != "fw-01" or p[1] == new[1]],
+              "finish keeps only the newest token, in its place")
+        check(not any(t in out for _, t in after), "finish prints no token")
+        rc, out = run(["--finish-sender", "fw-01", "--env-file", str(path)])
+        check(rc == 0 and "nothing changed" in out, "finishing with one token: exit 0, nothing changed")
+        check(run(["--finish-sender", "nobody", "--env-file", str(path)])[0] == 1, "finishing an unknown sender: exit 1")
+        run(["--rotate-sender", "fw-01", "--env-file", str(path)])
+        rc, _ = run(["--revoke-sender", "fw-01", "--env-file", str(path)])
+        check(rc == 0 and all(k != "fw-01" for k, _ in pairs_in(path)), "revoke removes every token of a rotating sender")
+        check(not (Path(tmp) / "hardened.env.new").exists(), "no staging file is left behind")
+        check(not (Path(tmp) / "hardened.env.lock").exists(), "no lock is left behind")
+        # check_only runs the same refusals and writes nothing; `changed` says whether a real run would write.
+        snap = path.read_text(encoding="utf-8")
+        for kw, want in ((dict(rotate="gw@site:2"), (0, True)), (dict(rotate="nobody"), (1, False)),
+                         (dict(finish="gw@site:2"), (0, False)), (dict(add="gw@site:2"), (1, False)),
+                         (dict(revoke="gw@site:2"), (0, True)), (dict(revoke="nobody"), (0, False))):
+            r = he.edit_senders(path, check_only=True, **kw)
+            check((r.code, r.changed) == want and path.read_text(encoding="utf-8") == snap,
+                  f"check_only {kw}: {(r.code, r.changed)} == {want}, file unchanged: {r.message}")
+        (Path(tmp) / "hardened.env.lock").write_text("1\n", encoding="utf-8")
+        rc, out = run(["--rotate-sender", "gw@site:2", "--env-file", str(path)])
+        check(rc == 1 and ".lock exists" in out and path.read_text(encoding="utf-8") == snap,
+              f"a held lock refuses the change: rc={rc} {out[:120]!r}")
+        # Re-review R3: check_only sees the held lock (and a leftover .new) like the real run.
+        r = he.edit_senders(path, rotate="gw@site:2", check_only=True)
+        check((r.code, r.changed) == (1, False) and ".lock exists" in r.message,
+              f"check_only with a held lock: exit 1 like the real run: {r.message[:120]!r}")
+        (Path(tmp) / "hardened.env.lock").unlink()
+        (Path(tmp) / "hardened.env.new").write_text("", encoding="utf-8")
+        r = he.edit_senders(path, rotate="gw@site:2", check_only=True)
+        real = he.edit_senders(path, rotate="gw@site:2")
+        check((r.code, r.changed) == (real.code, real.changed) == (1, False) and ".new exists" in r.message
+              and path.read_text(encoding="utf-8") == snap, f"check_only with a leftover .new: like the real run: {r.message[:120]!r}")
+        (Path(tmp) / "hardened.env.new").unlink()
+
+
+def test_env_lock_releases_only_its_own() -> None:
+    """Re-review R1/R2: the lock names its holder (PID, start time) and a run removes only its own lock."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "hardened.env"
+        path.write_text("", encoding="utf-8")
+        lock = he.lock_path(path)
+        with he.env_lock(path):
+            mine = lock.read_text(encoding="utf-8")
+            check(re.fullmatch(rf"pid={os.getpid()} started=\S+ token=[0-9a-f]{{16}}\n", mine) is not None,
+                  f"the lock holds pid, start time and a random token: {mine!r}")
+            msg = he.locked_message(path) or ""
+            check(f"held by pid {os.getpid()} since " in msg, f"the refusal names the holder: {msg[:140]!r}")
+            try:
+                with he.env_lock(path):
+                    pass
+                second = "entered"
+            except he.EnvLocked as exc:
+                second = str(exc)
+            check(second != "entered" and lock.read_text(encoding="utf-8") == mine,
+                  "a second run is refused and leaves the first run's lock in place")
+            # The operator deletes the live lock by hand; another run takes a new one before this run ends.
+            lock.unlink()
+            other = "pid=99999 started=2026-12-09T16:00:00+0100 token=" + "b" * 16 + "\n"  # low entropy: no secret-scanner hit
+            lock.write_text(other, encoding="utf-8")
+        check(lock.exists() and lock.read_text(encoding="utf-8") == other,
+              "leaving the block does not remove another run's lock")
+        lock.unlink()
+        with he.env_lock(path):
+            pass
+        check(not lock.exists(), "leaving the block removes this run's own lock")
+        check(he.locked_message(path) is None, "no lock: no refusal")
+        # Re-check N1: the PID line cannot be written. O_EXCL made the file this run's own, so it goes too.
+        real_fdopen = os.fdopen
+
+        class FailingWrite:
+            def __init__(self, fd: int, *a: object, **k: object) -> None:
+                self.fh = real_fdopen(fd, "w", encoding="utf-8")  # closed on exit, so Windows can unlink
+
+            def __enter__(self) -> "FailingWrite":
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                self.fh.close()
+
+            def write(self, text: str) -> int:
+                raise OSError(28, "No space left on device")
+        he.os.fdopen = FailingWrite  # type: ignore[assignment]
+        try:
+            try:
+                with he.env_lock(path):
+                    pass
+                raised = "nothing"
+            except OSError as exc:
+                raised = type(exc).__name__
+            r = he.edit_senders(path, add="fw-01")
+        finally:
+            he.os.fdopen = real_fdopen
+        check(raised == "OSError" and not lock.exists(), f"a failed PID-line write raises and removes its own lock: {raised}")
+        check((r.code, r.changed) == (1, False) and "cannot lock" in r.message and not lock.exists()
+              and he.SENDERS_VAR not in path.read_text(encoding="utf-8"),
+              f"edit_senders after a failed PID-line write: exit 1, nothing changed, no lock left: {r.message[:100]!r}")
+
+
 def test_refusals_change_nothing() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
@@ -378,7 +576,7 @@ def test_old_env_file_without_the_variable() -> None:
 if __name__ == "__main__":
     for fn in (test_tokens_reach_only_the_renderer, test_renderer_script, test_renderer_runs,
                test_strict_check_refuses_what_the_renderer_refuses, test_rules_agree_with_ws1,
-               test_add_and_revoke,
+               test_add_and_revoke, test_rotate_and_finish, test_env_lock_releases_only_its_own,
                test_refusals_change_nothing, test_old_env_file_without_the_variable):
         fn()
     if FAILS:
@@ -389,4 +587,5 @@ if __name__ == "__main__":
           "when it changes; the renderer waits for the volume guard, has no network and refuses every bad list "
           f"{'(run with sh) ' if shutil.which('sh') else ''}without touching the last good file; --strict refuses the same lists; "
           "tool, renderer and ws1 agree on the rules; strict check 0 OPEN; --add-sender/--revoke-sender "
-          "rewrite the env file owner-only, refuse duplicates, are idempotent and never print a token")
+          "rewrite the env file owner-only, refuse duplicates, are idempotent and never print a token; "
+          "--rotate-sender/--finish-sender rotate one sender with an overlap (up to ws1's 4 tokens per id)")

@@ -19,4 +19,5 @@ scrape_configs:
           - ws5-ai:8005
           - ws8-correlation:8008
           - ws9-resolver:8009
+          - ws10-sealer:8010
     metrics_path: /metrics/prom

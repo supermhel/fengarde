@@ -22,10 +22,10 @@ nothing here should be read as "Kafka already works."
 | `entity.updates`   | WS-9 Resolver (2026-08-28, new — see ADR-009). WS-6 Inventory is ADR-009's planned second producer but does NOT produce this topic yet (2026-09-02 review: corrected, was listed as already producing) | WS-9 (self, `cg-entity-self`), **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `entities[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /entities/{entity_id}` (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`) | `{entity_id, entity_type, tenant_id, entity_value, first_seen_ms, last_seen_ms, attributes}` — deterministic `entity_id` = `sha256(tenant|type|canonical_value)`, idempotent under redelivery | `entity_id` |
 | `incident.graph`   | WS-8 Correlation (2026-08-28, new — see ADR-009; **upgraded to `version: 2` 2026-09-02, owner-ratified — see ADR-010**). WS-9 Resolver does NOT produce this topic (2026-09-02 review: corrected, was listed as a producer — see `services/ws9-resolver/INTERFACE.md`'s "Deliberately not built (this pass)") | **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `incident-graphs[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /incidents/{incident_id}/graph`; also feeds `GET /incidents/{incident_id}/evidence`'s on-demand `evidence_package.build_evidence_package()` call (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`, `triage_api.py::route_get_incident_graph`/`route_get_incident_evidence`). WS-9 still does not consume it | `{version: 2, incident_id, tenant_id, nodes: [{entity_id, entity_type, entity_value, label}…], edges: [{from, to, kind, event_id, ts_ms, first_ts_ms?, last_ts_ms?, evidence_count?, timed_evidence_count?}], tactic_sources, links?, links_truncated?}` — **ADR-012 (additive, `version` stays 2):** `links[]` = `{from_event_id, to_event_id, basis: process_tree|network_flow|agent_session|process_reconstructed, order: forward|concurrent|conflict|unordered, from_ts_ms, to_ts_ms, trust: observed|asserted|declared, hops?, grade?}` (`hops`/`grade` only on `process_reconstructed`, S13: nearest alerted ancestor, never causal) built from member alerts' `causal_keys`, one incident only (never merges incidents; cross-incident keys emit no link and bump `ws8_links_cross_incident_suppressed_total`), capped at 1,000 with `links_truncated`; no link is a causal claim (asserted/declared = key-linked; logon keys emit none); absent == empty — **ADR-011 (additive, `version` stays 2):** the four optional edge keys are the min/max sanitized event time and the distinct/timed counts over all member alerts carrying both endpoints (fallback-timed members counted in `evidence_count` only; both times `null` iff `timed_evidence_count` is 0; absent == `null` == no time claim; `ts_ms` meaning unchanged) — **v2 (WP-3-A/ADR-010):** SUPERSEDES v1 as the emitted payload; nodes are WS-9-canonical sha256 `entity_id` digests (entity_type/entity_value/label preserved for readability); edges gain typed kinds `caused_by`/`invoked`/`authenticated_as`/`wrote_to`/`changed` alongside v1's `used_ip`/`used_device`/`seen_at_ip` — a typed kind is a label on a single-alert-evidenced edge, NEVER a transitive join; still no transitive inference; edges carry `event_id`+`ts_ms` provenance. v1 builder stays in code byte-for-byte as the compat reference (emission is v2 only; consumers distinguish by `version`) | `incident_id` |
 | `assets.updates`   | WS-1            | WS-6 Inventory    | `{mac, ip, hostname, seen_at}`       | `mac or ip or "unknown"` |
-| `seal.leaves`      | **Planned (ADR-013 WP-3), not produced yet.** WS-3 Indexer | WS-10 Sealer (`cg-seal`) | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}` (hash only, never content; see "Evidence sealing" below) | `tenant_id` |
-| `seal.checkpoints` | **Planned (ADR-013 WP-2), not produced yet.** WS-10 Sealer | WS-3 (`cg-index`) | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}` | `tenant_id` |
-| `seal.receipts`    | **Planned (ADR-013 WP-2), not produced yet.** WS-10 Sealer | WS-3 (`cg-index`) | `{v: 1, tenant_id, tree_size, leaves: [{leaf_kind, id, sha256, leaf_index}…]}` (<= 1,000 leaves per message) | `tenant_id` |
-| `<topic>.deadletter` | any consumer (`services/shared/runner.py`'s generic redelivery-cap logic), plus `raw.events.deadletter` produced directly by WS-2 on unparseable input | operator (`tools/dlq_peek.py`) | `{topic, group, id, delivery_count, payload}` | inherits the original message's key |
+| `seal.leaves`      | **Planned (ADR-013 WP-3), not produced yet.** WS-3 Indexer | WS-10 Sealer (`cg-seal`, consuming since WP-2b, `services/ws10-sealer/main.py`; idle until WS-3 produces) | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}` (hash only, never content; see "Evidence sealing" below) | `tenant_id` |
+| `seal.checkpoints` | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`), **planned (WP-3): nothing consumes it yet** | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}` | `tenant_id` |
+| `seal.receipts`    | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`), **planned (WP-3): nothing consumes it yet** | `{v: 1, tenant_id, tree_size, leaves: [{leaf_kind, doc_type, id, sha256, leaf_index}…]}` (<= 1,000 leaves per message; `doc_type` added in WP-2b) | `tenant_id` |
+| `<topic>.deadletter` | any consumer (`services/shared/runner.py`'s generic redelivery-cap logic), plus `raw.events.deadletter` produced directly by WS-2 on unparseable input, and `seal.leaves.deadletter` produced directly by WS-10 for a message that fails validation (`{topic, group, reason, payload}`, acked) | operator (`tools/dlq_peek.py`) | `{topic, group, id, delivery_count, payload}` | inherits the original message's key |
 
 **WS-3 and WS-7 do not have the same bus relationship.** WS-3 (indexer) is the
 real consumer of `normalized.events`/`scored.events`/`ai.results`/`alerts`/
@@ -99,7 +99,8 @@ partition-key change.
 for its work packages; each row moves to "produced" in the PR that ships it.
 
 - **WS-10 Sealer** (`services/ws10-sealer`, WP-2) is the only holder of the signing key and the only writer of
-  the per-tenant Merkle logs. It has no OpenSearch credentials. One replica per deployment.
+  the per-tenant Merkle logs. It has no OpenSearch credentials (its prod gate refuses OpenSearch settings).
+  One replica per deployment: an OS lock on the store refuses a second writer.
 - **`raw.events`, new consumer group `cg-seal` (WP-5).** WS-10 reads ws1's raw records directly, not via WS-3.
   WS-1 adds `meta.raw_sha256` (sha256 of the raw record, additive). WS-10 recomputes it from `raw` and appends
   the raw leaf `[tenant_id, ingest_id, received_at, raw_sha256]` only when the two match; a mismatch is
@@ -112,8 +113,14 @@ for its work packages; each row moves to "produced" in the PR that ships it.
   (a backfill checkpoint proves the state at backfill time, not arrival). `signature` is Ed25519 over the
   checkpoint body; `key_id` names the key. `consistency_proof` links it to the tenant's previous checkpoint
   `prev_tree_size`. `store` is `object-lock` or `local` (local = not write-once).
-- **`seal.receipts`** (WS-10 -> WS-3, WP-2): the leaf index WS-10 assigned to each leaf in a checkpoint, so
-  WS-3 can find a document's leaf without calling WS-10. `leaf_kind` is `raw` or `doc`.
+- **`seal.receipts`** (WS-10 -> WS-3, WP-2): the leaf index WS-10 assigned to each leaf, so WS-3 can find a
+  document's leaf without calling WS-10. `leaf_kind` is `raw` or `doc`; `doc_type` (`event` or `alert`, on
+  `doc` leaves) is there because an event and an alert may share an id. **When (WP-2b):** receipts are
+  published per consumed batch, once its leaves are fsynced and before the batch is acked, not per
+  checkpoint as ADR-013's text says: a redelivered message hits WS-10's dedupe map and gets its receipt again,
+  so a crash between fsync and publish loses no receipt and needs no side file. `tree_size` is the log size
+  right after the append; a leaf is covered by the first checkpoint whose `tree_size` is greater than its
+  `leaf_index`. Every valid message gets an entry, a duplicate one with the original index.
 - **Delivery:** at-least-once like every topic. A redelivered `seal.leaves` or raw record may append a second,
   identical leaf; that is harmless (the verifier accepts any leaf whose hash matches), and WS-10 suppresses the
   duplicates it still remembers. WS-3 is idempotent on `(tenant_id, tree_size)` for checkpoints and on
@@ -121,6 +128,13 @@ for its work packages; each row moves to "produced" in the PR that ships it.
 - **Partition key** `tenant_id`: each tenant's log has one writer and one order.
 - Proofs are computed from the log's tiles (hashes only), which WS-10 writes to the checkpoint store and WS-3
   reads read-only. That is a data dependency like OpenSearch, not a service call (ADR-004 stays intact).
+  **Not built yet:** WS-10 writes no tiles; `leaves.bin` (32-byte leaf hashes, append-only) is the proof
+  source today. Tiles, or WS-3 reading `leaves.bin` read-only, are a follow-up before WP-4.
+- **Checkpoint publishing (WP-2b):** a timer (`SEAL_TICK_S`, default 5 s) cuts due checkpoints (60 s or
+  10,000 new leaves) and publishes every stored checkpoint not yet published, in order per tenant: a failed
+  publish stops that tenant's run until the next tick, so none is skipped. WS-10 keeps how many went out per
+  tenant across restarts; when that record is lost it republishes them all, which WS-3's
+  `(tenant_id, tree_size)` idempotence absorbs.
 
 ## Why partition by `src_endpoint.ip`
 
@@ -138,8 +152,8 @@ spikes, add workers — nothing else changes. The LLM never sits inline on the l
 ## Delivery semantics
 
 At-least-once. Consumers must be idempotent on `ingest_id` / `event_id` / `alert_id`.
-Consumer groups are per consuming role, not strictly one per workstream: `cg-normalize` (WS-2), `cg-detect` (WS-4), `cg-ai` (WS-5), `cg-inventory` (WS-6), `cg-index` and `cg-webhook` (both WS-3, the second so a slow webhook receiver cannot delay indexing), `cg-correlate` (WS-8), `cg-entity` and `cg-entity-self` (WS-9). Planned (ADR-013): `cg-seal` (WS-10, on
-`raw.events` and `seal.leaves`).
+Consumer groups are per consuming role, not strictly one per workstream: `cg-normalize` (WS-2), `cg-detect` (WS-4), `cg-ai` (WS-5), `cg-inventory` (WS-6), `cg-index` and `cg-webhook` (both WS-3, the second so a slow webhook receiver cannot delay indexing), `cg-correlate` (WS-8), `cg-entity` and `cg-entity-self` (WS-9), `cg-seal` (WS-10 on `seal.leaves`, ADR-013 WP-2b). Planned: `cg-seal`
+on `raw.events` (WS-10, ADR-013 WP-5).
 
 ## Dev adapter
 

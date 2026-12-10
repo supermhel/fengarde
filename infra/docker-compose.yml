@@ -1,8 +1,8 @@
 # FENGARDE dev/demo stack. Infrastructure: Redis (bus), OpenSearch (+ Dashboards,
 # provisioning). Workstream services: ws1-collectors, ws2-normalization,
 # ws3-indexer, ws4-detection, ws5-ai, ws6-inventory, ws7-dashboard, ws8-correlation,
-# ws9-resolver (ws1..ws9), plus one-shot init containers (ws1-spool-init,
-# ws3-indexer-init) and the one-shot devkit-feeder (injects a demo SSH brute-force
+# ws9-resolver, ws10-sealer (ws1..ws10), plus one-shot init containers (ws1-spool-init,
+# ws3-indexer-init, ws10-seal-init, ws10-seal-keygen) and the one-shot devkit-feeder (injects a demo SSH brute-force
 # burst). The prometheus, grafana and goatcounter services are in the opt-in
 # `observability` profile. HA (Redis Sentinel, 3-node OpenSearch) is the separate
 # infra/docker-compose.ha.yml overlay; dashboard auth is infra/docker-compose.auth.yml.
@@ -340,6 +340,46 @@ services:
       retries: 3
       start_period: 20s
 
+  # WS-10 sealer (ADR-013 WP-2b): consumes seal.leaves, keeps one append-only Merkle log per tenant
+  # and publishes signed seal.checkpoints and seal.receipts. It holds the only signing key and has
+  # no OpenSearch access (ADR-013 decision 1). Nothing produces seal.leaves until WP-3 (WS-3), so
+  # in this stack it runs idle. The logs live on the named volume seal-log: local, not write-once:
+  # they detect changes made through OpenSearch, not by the host admin (ADR-013 decision 2).
+  # The key is a file on its own volume, written once by ws10-seal-keygen; never env, never logs.
+  # A fresh named volume mounts root:root (see ws3-indexer-init), so this one-shot first gives both
+  # volumes to the image's user (10001) with mode 0700. No-op once that is already so.
+  ws10-seal-init:
+    image: busybox:1.36
+    network_mode: none
+    volumes: ["seal-log:/seal-log", "seal-key:/seal-key"]
+    entrypoint: ["sh", "-c", "chown 10001:10001 /seal-log /seal-key && chmod 0700 /seal-log /seal-key"]
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
+    restart: "no"
+
+  ws10-seal-keygen:
+    build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
+    network_mode: none
+    command: ["python", "keygen.py"]
+    environment: ["SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem"]
+    volumes: ["seal-key:/run/fengarde/seal-key"]
+    depends_on: { ws10-seal-init: { condition: service_completed_successfully } }
+    restart: "no"
+
+  ws10-sealer:
+    build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
+    restart: unless-stopped
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem"]
+    volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro"]
+    depends_on:
+      redis: { condition: service_healthy }
+      ws10-seal-keygen: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
   ws6-inventory:
     build: { context: .., dockerfile: services/ws6-inventory/Dockerfile }
     restart: unless-stopped
@@ -504,6 +544,10 @@ volumes:
   # The hardened profile's rendered per-sender ingest tokens (docker-compose.hardened.yml,
   # ingest-sender-tokens); unused by the demo, declared here so `make down` deletes it too.
   ingest-sender-tokens:
+  # WS-10 (ADR-013): the per-tenant sealing logs, and the signing key on its own volume, so the
+  # key never sits next to the logs and only the keygen one-shot mounts it writable.
+  seal-log:
+  seal-key:
   redis-data:
   os-data:
   inventory-data:
