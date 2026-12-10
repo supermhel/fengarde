@@ -274,10 +274,13 @@ jobs:
   # Hash-pinned (Scorecard Pinned-Dependencies): PyYAML and the build backend come
   # from one-minute-path.txt with --require-hashes, then the package installs with
   # --no-deps --no-build-isolation so nothing unpinned is fetched. pip check fails
-  # the job if pyproject.toml gains a dependency the lock lacks, so the lock cannot
-  # drift from the newcomer path. The README's plain `pip install -e .` resolves the
-  # same PyYAML range from PyPI. The stage-by-stage proof (skip any stage -> fail)
-  # is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
+  # the job if pyproject.toml gains a dependency the lock lacks; it does not catch a
+  # newer version. What this job does NOT test: a newcomer's plain `pip install -e .`
+  # resolves the newest PyYAML in >=6.0.2,<7 (newer than the locked 6.0.2) and builds
+  # in isolation with the newest setuptools. That literal command runs in
+  # .github/workflows/newcomer-path.yml (weekly, on demand, and on PRs touching the
+  # packaging inputs; not required). The stage-by-stage proof (skip any stage ->
+  # fail) is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
   one-minute-path:
     runs-on: ubuntu-latest
     timeout-minutes: 10

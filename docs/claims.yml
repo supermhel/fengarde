@@ -397,13 +397,17 @@ claims:
     - path: pyproject.toml
       cmd: pip install -e .
     - path: .github/workflows/ci.yml
+    - path: .github/workflows/newcomer-path.yml
   note: >-
-    CI job one-minute-path creates a venv on a clean ubuntu runner, installs PyYAML and the
-    setuptools backend from the hash lock .github/ci-requirements/one-minute-path.txt, runs
-    pip install --no-deps --no-build-isolation -e ., pip check (fails if pyproject.toml needs
-    a dependency the lock lacks) and fengarde-demo, and is required through the
-    contract-tests aggregator. So CI exercises the services' PyYAML 6.0.2; a newcomer's plain
-    pip install -e . resolves PyYAML>=6.0.2,<7 from PyPI (PR #310, 2026-12-10). The stage
+    Two CI jobs (PR #310, 2026-12-10). The required one, ci.yml one-minute-path, runs on
+    every PR on a clean ubuntu runner: a venv, PyYAML 6.0.2 and setuptools from the hash lock
+    .github/ci-requirements/one-minute-path.txt, pip install --no-deps --no-build-isolation
+    -e ., pip check (catches a dependency the lock lacks, not a newer version) and
+    fengarde-demo. That is the locked install, not the newcomer's: a plain pip install -e .
+    resolves the newest PyYAML in >=6.0.2,<7 (6.0.4 on 2026-12-10) and builds in isolation.
+    The README command itself, unpinned against today's PyPI, runs in newcomer-path.yml:
+    weekly, on demand and on PRs touching the packaging inputs, not required, so a break
+    there shows up within a week rather than blocking a PR. The stage
     test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
     2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
     Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
