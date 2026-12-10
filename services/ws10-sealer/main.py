@@ -54,6 +54,13 @@ DEFAULT_STORE_DIR = "/var/lib/fengarde/seal"
 DEFAULT_KEY_FILE = "/run/fengarde/seal-key/signing-key.pem"
 DEFAULT_TICK_S = 5.0
 DEFAULT_PORT = 8010
+# Fail closed: the handler fails a valid message only when the disk or the bus
+# fails (invalid input is dead-lettered and acked by the service itself), and a
+# `seal.leaves.deadletter` entry has no working replay path (`tools/dlq_peek.py
+# --requeue` re-produces the dead-letter wrapper, which fails validation). So the
+# runner never dead-letters a sealer message: it stays unacked and is redelivered
+# until the tenant's log works again.
+MAX_REDELIVERIES = sys.maxsize
 EXIT_REFUSED = 2
 EXIT_FATAL = 3
 
@@ -192,7 +199,8 @@ def main() -> int:
     ticker.start()
     try:
         serve({TOPIC_IN: (GROUP, service)}, health_port=port, shutdown=shutdown, service_name=SERVICE,
-              metrics_provider=service.metrics, health_check=lambda: service.health(tick_s))
+              max_redeliveries=MAX_REDELIVERIES, metrics_provider=service.metrics,
+              health_check=lambda: service.health(tick_s))
     finally:
         shutdown.set()
         ticker.join(timeout=tick_s + 5)

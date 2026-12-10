@@ -130,6 +130,10 @@ class Sealer:
             self._logs[tenant_id] = log
         return log
 
+    def open_log(self, tenant_id: str) -> log_store.TenantLog | None:
+        """The tenant's open log, or None; never opens one."""
+        return self._logs.get(tenant_id)
+
     def tenants(self) -> list[str]:
         """The tenant ids of every open log, sorted."""
         return sorted(self._logs)

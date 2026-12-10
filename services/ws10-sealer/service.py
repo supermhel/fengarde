@@ -17,15 +17,22 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 - **Ack only after fsync.** Per batch and tenant: append, then `TenantLog.sync()`,
   then publish the receipts, and only then does the handler return success, so
   the runner acks. A failure anywhere leaves the tenant's messages unacked.
+- **The dedupe map holds only fsynced leaves.** A failed fsync cuts
+  `leaves.bin` back to its fsynced leaves before the reopen (log_store), so
+  the redelivery appends its leaf again and fsyncs it before its receipt goes
+  out. As a second guard, a batch whose duplicates point at a leaf past
+  `TenantLog.durable_size` runs `sync()` before publishing.
 - **Receipts are published when the leaves are durable**, not when a checkpoint
   is cut. A redelivered message hits the dedupe map and publishes its receipt
   again, so a crash between fsync and publish loses no receipt. `tree_size` in
   a receipt is the log size right after the append: a leaf is covered by the
   first checkpoint whose `tree_size` is greater than its `leaf_index`.
 - **Checkpoints** are cut by `tick()` (a timer thread in `main.py`) through
-  `Sealer.tick`, one tenant at a time. Every stored checkpoint not yet
-  published is published on the next tick; after a restart the last stored
-  checkpoint of each tenant is published again (ws3 is idempotent on
+  `Sealer.tick`, one tenant at a time. Each tenant's checkpoints are published
+  in order, and a failed publish stops that tenant's run until the next tick,
+  so none is skipped. How many are published is kept per tenant in the
+  store's `published` file, so a restart or a reopen publishes exactly the
+  ones not yet out; a missing file republishes them all (ws3 is idempotent on
   `(tenant_id, tree_size)`).
 - **Bad input never blocks a log.** A message that fails validation is
   produced to `seal.leaves.deadletter` with the reason, counted and acked.
@@ -33,7 +40,10 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   failed fsync) fails that tenant's messages and is reopened at once, which
   re-reads and re-verifies it. If the reopen finds a log that no longer
   verifies, `on_fatal` is called: `main.py` stops the service, which then
-  refuses to start until an operator looks (startup verifies every log).
+  refuses to start until an operator looks (startup verifies every log). A
+  failed fsync whose cut-back fails too is fatal as well, but a restart cannot
+  tell it apart: it fsyncs and keeps whatever `leaves.bin` holds. A reopen that
+  fails with an I/O error is logged and retried by the tenant's next message.
 
 The Sealer is not thread-safe; one lock serialises the consume thread and the
 tick thread.
@@ -123,10 +133,10 @@ class SealerService:
         self.last_tick_ms: int | None = None
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
-                         "poison_reopens": 0, "tenant_errors": 0}
+                         "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
-        # tenant -> number of its stored checkpoints already published. At
-        # startup the last one counts as unpublished, so it goes out again.
+        # tenant -> number of its stored checkpoints already published, kept
+        # in the tenant's `published` file across restarts and reopens.
         self._published: dict[str, int] = {}
         for t in sealer.tenants():
             self._reset_tenant(t)
@@ -138,7 +148,11 @@ class SealerService:
         for i in range(max(0, log.size - self.dedupe_window), log.size):
             d[log.log.leaf_hash_at(i)] = i
         self._dedupe[tenant] = d
-        self._published[tenant] = max(0, len(log.checkpoints) - 1)
+        stored = log.read_published()
+        if stored is None and log.checkpoints:
+            _log.warn("no publish watermark; republishing every stored checkpoint", tenant=tenant,
+                      checkpoints=len(log.checkpoints))
+        self._published[tenant] = min(stored or 0, len(log.checkpoints))
         for r in log.repairs:
             _log.warn("crash repair at open", tenant=tenant, repair=r)
 
@@ -152,12 +166,23 @@ class SealerService:
     def _poisoned(self, tenant: str, exc: BaseException) -> None:
         """Reopen a poisoned log (caller holds the lock). A reopen that finds a
         log which no longer verifies is fatal."""
+        old = self.sealer.open_log(tenant)
+        if old is not None and old.cut_back_failed:
+            self._fail(f"{old.cut_back_failed}; not reopening, because a reopen could read leaves whose write "
+                       "failed back from the page cache")
+            return
         self.counters["poison_reopens"] += 1
         _log.error("tenant log poisoned; reopening to re-verify", tenant=tenant, error=repr(exc))
         try:
             self.sealer.reopen(tenant)
         except log_store.LogIntegrityError as integrity:
             self._fail(f"tenant {tenant!r}: the log does not verify after a failed write ({integrity})")
+            return
+        except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError: the tenant's next message retries
+            self.counters["reopen_errors"] += 1
+            self._dedupe.pop(tenant, None)
+            _log.error("reopening a poisoned log failed; the next message for this tenant retries", tenant=tenant,
+                       error=repr(io_exc))
             return
         self._reset_tenant(tenant)
 
@@ -209,24 +234,36 @@ class SealerService:
                     self.sealer.tenant(tenant)
                     self._reset_tenant(tenant)
                 known = self._dedupe[tenant]
+                log = self.sealer.tenant(tenant)
+                # leaf hash -> index, captured before `_remember` trims `known`
+                index_of: dict[bytes, int] = {}
                 new: list[dict] = []
-                in_batch: dict[bytes, dict] = {}
                 for _, leaf in items:
                     h = leaf["leaf_hash"]
-                    if h in known or h in in_batch:
+                    if h in index_of:
+                        self.counters["duplicates_suppressed"] += 1
+                    elif h in known:
+                        index_of[h] = known[h]
                         self.counters["duplicates_suppressed"] += 1
                     else:
-                        in_batch[h] = leaf
+                        index_of[h] = -1                     # set once appended
                         new.append(leaf)
+                # A duplicate of a leaf past the last fsync is not acked on trust:
+                # sync first (log_store cuts such leaves after a failed fsync, so
+                # this is a second guard).
+                unsynced_hit = any(i >= log.durable_size for i in index_of.values())
                 if new:
                     indexes = self.sealer.append(tenant, [x["leaf_input"] for x in new], self.clock())
-                    self.sealer.tenant(tenant).sync()
+                    log.sync()
                     for leaf, index in zip(new, indexes):
+                        index_of[leaf["leaf_hash"]] = index
                         self._remember(tenant, leaf["leaf_hash"], index)
                     self.counters["leaves_appended"] += len(new)
-                tree_size = self.sealer.tenant(tenant).size
+                elif unsynced_hit:
+                    log.sync()
+                tree_size = log.size
                 entries = [{"leaf_kind": "doc", "doc_type": leaf["doc_type"], "id": leaf["doc_id"],
-                            "sha256": leaf["doc_sha256"], "leaf_index": known[leaf["leaf_hash"]]}
+                            "sha256": leaf["doc_sha256"], "leaf_index": index_of[leaf["leaf_hash"]]}
                            for _, leaf in items]
             except log_store.LogPoisoned as exc:
                 self._poisoned(tenant, exc)
@@ -277,18 +314,36 @@ class SealerService:
                 todo.extend((tenant, n, checkpoint_message(log, cp))
                             for n, cp in enumerate(log.checkpoints[done:], done + 1))
             self.last_tick_ms = now
+        # In order per tenant; the first failure stops that tenant's run, so the
+        # watermark never passes a checkpoint that did not go out.
+        stopped: set[str] = set()
+        done_upto: dict[str, int] = {}
         for tenant, n, msg in todo:
+            if tenant in stopped:
+                continue
             try:
                 self.bus.produce(TOPIC_CHECKPOINTS, key=tenant, payload=msg)
             except Exception as exc:  # noqa: BLE001 -- published again on the next tick
+                stopped.add(tenant)
                 out["errors"][tenant] = repr(exc)
-                _log.error("publishing a checkpoint failed; retried on the next tick", tenant=tenant,
-                           error=repr(exc))
+                _log.error("publishing a checkpoint failed; it and the ones after it are retried on the next tick",
+                           tenant=tenant, error=repr(exc))
                 continue
-            with self.lock:
-                self._published[tenant] = max(self._published.get(tenant, 0), n)
+            done_upto[tenant] = n
             self.counters["checkpoints_published"] += 1
             out["published"] += 1
+        with self.lock:
+            for tenant, n in done_upto.items():
+                if n <= self._published.get(tenant, 0):
+                    continue
+                self._published[tenant] = n
+                open_log = self.sealer.open_log(tenant)
+                if open_log is None:
+                    continue
+                try:
+                    open_log.write_published(n)
+                except OSError as exc:      # a hint only: a restart then republishes, which ws3 absorbs
+                    _log.warn("could not store the publish watermark", tenant=tenant, error=repr(exc))
         return out
 
     # --- health and metrics ---------------------------------------------------
@@ -303,5 +358,7 @@ class SealerService:
         with self.lock:
             tenants = self.sealer.tenants()
             pending = sum(self.sealer.pending(t) for t in tenants)
-        return {**self.counters, "tenants": len(tenants), "leaves_pending_checkpoint": pending,
+            # every leaf is held in memory (MerkleLog, about 150 bytes each): the capacity bound
+            total = sum(self.sealer.tenant(t).size for t in tenants)
+        return {**self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING}

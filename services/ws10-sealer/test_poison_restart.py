@@ -3,15 +3,23 @@ the production allow-list and the key file (ADR-013 WP-2b), zero infra.
 
 Covers:
 - a failed fsync in a batch poisons the tenant's log: that message is NOT acked
-  and gets NO receipt; the log is reopened (re-verified) at once; the
-  redelivery finds the leaf through the rebuilt dedupe map and gets its receipt
-  without a second append;
+  and gets NO receipt; `leaves.bin` is cut back to its fsynced leaves and the
+  log is reopened (re-verified) at once; the redelivery appends the leaf again
+  and fsyncs it before its receipt (review B1); a cut-back that fails too is
+  fatal and never reopened;
 - a poisoned log in the checkpoint tick is reported, reopened, and checkpointed
-  on the next tick;
+  on the next tick; a reopen that fails with an I/O error stays inside the
+  batch and the tenant's next message retries (N2);
 - a log that no longer verifies when reopened is fatal: `on_fatal` runs, every
   later message fails (never acked), the tick does nothing, /health says why;
-- restart: a new process republishes only the last stored checkpoint of each
-  tenant, keeps deduping redelivered messages, and refuses a tampered log;
+- restart: nothing already published goes out again, keeps deduping
+  redelivered messages, and refuses a tampered log;
+- checkpoints go out in order per tenant, a failed publish never lets a later
+  one jump it, and the `published` watermark survives a restart; a missing one
+  republishes all (S1);
+- a duplicate of an evicted leaf next to a new leaf in one batch (N1);
+- an fsync that fails at open refuses to start; the runner never dead-letters
+  a sealer message (N3, fail closed);
 - one writer: a second store lock is refused, also through `main.open_sealer`,
   and a refused start releases the lock;
 - the DN-7 allow-list refuses a test signer, a foreign verify function, another
@@ -77,17 +85,35 @@ def unread(bus, topic: str) -> list[dict]:
 class Proc:
     """One sealer process: lock + Sealer + SealerService on its own bus."""
 
-    def __init__(self, store: Path, signer: Ed25519Signer, now: list[int]):
+    def __init__(self, store: Path, signer: Ed25519Signer, now: list[int], **kw: Any):
         trusted = ws10.load_trusted(signer)
         self.keys = KeyMap(signer, trusted.verify)
         ws10.check_production_keys(self.keys, trusted)
         self.lock, self.sealer = ws10.open_sealer(store, self.keys)
         self.bus = Bus()
         self.fatal: list[str] = []
-        self.service = svc.SealerService(self.sealer, self.bus, clock=lambda: now[0], on_fatal=self.fatal.append)
+        self.service = svc.SealerService(self.sealer, self.bus, clock=lambda: now[0], on_fatal=self.fatal.append,
+                                         **kw)
 
     def stop(self) -> None:
         self.lock.release()
+
+
+class FlakyBus:
+    """Fails the next `fail` produces to seal.checkpoints; everything else goes through."""
+
+    def __init__(self, bus: Bus):
+        self.bus = bus
+        self.fail = 0
+
+    def produce(self, topic: str, **kw: Any) -> Any:
+        if topic == svc.TOPIC_CHECKPOINTS and self.fail:
+            self.fail -= 1
+            raise ConnectionError("test: the bus is down")
+        return self.bus.produce(topic, **kw)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.bus, name)
 
 
 def failing_fsync(*calls: int):
@@ -133,13 +159,29 @@ def main() -> None:
         os.fsync = real
     check(isinstance(err, log_store.LogPoisoned), f"a failed fsync fails the message, so it is not acked ({err!r})")
     check(unread(p.bus, svc.TOPIC_RECEIPTS) == [], "no receipt for a leaf whose fsync failed")
-    check(p.service.counters["poison_reopens"] == 1 and p.sealer.tenant("acme").poisoned is None and not p.fatal,
-          "the poisoned log is reopened (re-verified) at once and the service keeps running")
-    check(p.service.handle_batch([leaf_msg("acme", "e1")]) == [None], "the redelivery succeeds")
+    acme_leaves = log_store.tenant_dir(store, "acme") / log_store.LEAVES
+    check(acme_leaves.stat().st_size == 32,
+          f"the failed fsync cut leaves.bin back to its one fsynced leaf, so the reopen cannot read the unsynced "
+          f"leaf back from the page cache ({acme_leaves.stat().st_size} bytes)")
+    check(p.service.counters["poison_reopens"] == 1 and p.sealer.tenant("acme").poisoned is None
+          and p.sealer.tenant("acme").size == 1 and not p.fatal,
+          "the poisoned log is reopened (re-verified) at once, holds only fsynced leaves, and the service keeps running")
+    appended = p.service.counters["leaves_appended"]
+    fsyncs: list[int] = []
+
+    def counting_fsync(fd: Any) -> None:
+        fsyncs.append(fd)
+        real(fd)
+    os.fsync = counting_fsync
+    try:
+        redelivered = p.service.handle_batch([leaf_msg("acme", "e1")])
+    finally:
+        os.fsync = real
+    check(redelivered == [None] and p.service.counters["leaves_appended"] == appended + 1 and fsyncs,
+          f"the redelivery appends the leaf again and fsyncs it before its receipt ({redelivered}, {len(fsyncs)})")
     receipts = unread(p.bus, svc.TOPIC_RECEIPTS)
     check(p.sealer.tenant("acme").size == 2 and [r["leaves"][0]["leaf_index"] for r in receipts] == [1],
-          f"the leaf written before the failed fsync is found through the rebuilt dedupe map: no second "
-          f"append, receipt index 1 ({p.sealer.tenant('acme').size}, {receipts})")
+          f"its receipt names the new, fsynced leaf ({p.sealer.tenant('acme').size}, {receipts})")
     real, fake = failing_fsync(1)                   # a brand-new tenant: its first file write fails
     os.fsync = fake
     try:
@@ -162,7 +204,7 @@ def main() -> None:
     first = {c["tenant_id"]: c for c in unread(p.bus, svc.TOPIC_CHECKPOINTS)}
     check(set(first) == {"acme", "beta"}, f"both checkpoints were published ({sorted(first)})")
 
-    # --- 3. restart: only the last checkpoint is republished; dedupe survives -
+    # --- 3. restart: nothing already published goes out again; dedupe survives
     p.service.handle_batch([leaf_msg("acme", "e3")])
     now[0] = T0 + 120_000
     p.service.tick()
@@ -171,9 +213,9 @@ def main() -> None:
     p.stop()
     q = Proc(store, signer, now)
     out = q.service.tick()
-    again = sorted((c["tenant_id"], c["tree_size"]) for c in unread(q.bus, svc.TOPIC_CHECKPOINTS))
-    check(out["written"] == 0 and again == [("acme", 3), ("beta", 1)],
-          f"after a restart each tenant's last stored checkpoint is published again, nothing older ({again})")
+    again = unread(q.bus, svc.TOPIC_CHECKPOINTS)
+    check(out["written"] == 0 and again == [],
+          f"after a restart no checkpoint already published goes out again: the publish watermark survives ({again})")
     check(q.service.handle_batch([leaf_msg("acme", "e1")]) == [None] and q.sealer.tenant("acme").size == 3,
           "a message redelivered after the restart is not appended again")
     check([leaf["leaf_index"] for r in unread(q.bus, svc.TOPIC_RECEIPTS) for leaf in r["leaves"]] == [1],
@@ -358,15 +400,112 @@ def main() -> None:
     t.join(timeout=10)
     check(not t.is_alive() and Flaky.calls >= 3, f"the tick loop goes on after an error and stops on shutdown ({Flaky.calls})")
 
+    # --- 11. a failed fsync whose cut-back fails too is fatal, never reopened ---
+    now[0] = T0
+    c = Proc(tmp / "store-cut", signer, now)
+    c.service.handle_batch([leaf_msg("acme", "c0")])
+    real, fake = failing_fsync(1, 2)                # the batch's sync, then the fsync of the cut
+    os.fsync = fake
+    try:
+        err = c.service.handle_batch([leaf_msg("acme", "c1")])[0]
+    finally:
+        os.fsync = real
+    check(isinstance(err, log_store.LogPoisoned) and c.fatal and "cutting" in c.fatal[0]
+          and c.service.counters["poison_reopens"] == 0,
+          f"a cut-back that fails is fatal and the log is not reopened ({c.fatal})")
+    check(unread(c.bus, svc.TOPIC_RECEIPTS)[1:] == [], "and no receipt goes out for the unsynced leaf")
+    c.stop()
+
+    # --- 12. N1: a duplicate of the oldest remembered leaf plus a new one, window full
+    n1 = Proc(tmp / "store-n1", signer, now, dedupe_window=2)
+    n1.service.handle_batch([leaf_msg("acme", "a0"), leaf_msg("acme", "a1")])
+    unread(n1.bus, svc.TOPIC_RECEIPTS)
+    res = n1.service.handle_batch([leaf_msg("acme", "a0"), leaf_msg("acme", "a2")])
+    idx = [leaf["leaf_index"] for r in unread(n1.bus, svc.TOPIC_RECEIPTS) for leaf in r["leaves"]]
+    check(res == [None, None] and idx == [0, 2] and n1.sealer.tenant("acme").size == 3,
+          f"the batch is sealed once and its receipt keeps the evicted duplicate's index ({res}, {idx})")
+
+    # --- 13. N2: a reopen that fails with an I/O error does not escape the batch
+    n1.sealer.tenant("acme")._poisoned = "test: acme's disk failed"
+    def failing_reopen(tenant: str) -> Any:
+        n1.sealer._logs.pop(tenant, None)           # what the real reopen does before it opens again
+        raise OSError(5, "Input/output error")
+    with mock.patch.object(n1.sealer, "reopen", side_effect=failing_reopen):
+        res = n1.service.handle_batch([leaf_msg("acme", "a3"), leaf_msg("other", "o1")])
+    check(isinstance(res[0], log_store.LogPoisoned) and res[1] is None and not n1.fatal
+          and n1.service.counters["reopen_errors"] == 1,
+          f"the tenant's message fails (unacked), the other tenant is sealed, the service keeps running ({res})")
+    check(n1.service.tick()["errors"] == {}, "the tick skips the tenant that has no open log")
+    check(n1.service.handle_batch([leaf_msg("acme", "a3")]) == [None] and n1.sealer.tenant("acme").size == 4,
+          "the tenant's next message opens its log again and is sealed")
+    n1.stop()
+
+    # --- 14. S1: checkpoints go out in order, none skipped, the watermark survives
+    pub = tmp / "store-pub"
+    s = Proc(pub, signer, now)
+    flaky = FlakyBus(s.bus)
+    s.service.bus = flaky
+    s.service.handle_batch([leaf_msg("acme", "p0")])
+    flaky.fail = 10
+    now[0] = T0 + 60_000
+    s.service.tick()                                # checkpoint 1 written, its publish fails
+    s.service.handle_batch([leaf_msg("acme", "p1")])
+    now[0] = T0 + 120_000
+    s.service.tick()                                # checkpoint 2 written; 1 fails again
+    flaky.fail = 1
+    now[0] = T0 + 125_000
+    out = s.service.tick()                          # 1 fails, 2 would go through: it must wait
+    check(out["published"] == 0 and unread(s.bus, svc.TOPIC_CHECKPOINTS) == [],
+          f"a failed publish stops the tenant's run: the next checkpoint does not jump the queue ({out})")
+    out = s.service.tick()
+    check([c["tree_size"] for c in unread(s.bus, svc.TOPIC_CHECKPOINTS)] == [1, 2],
+          f"the next tick publishes both, in order ({out})")
+    acme_pub = log_store.tenant_dir(pub, "acme") / log_store.PUBLISHED
+    check(acme_pub.read_text(encoding="ascii").strip() == "2", "the publish watermark is stored")
+    s.service.handle_batch([leaf_msg("acme", "p2")])
+    flaky.fail = 10
+    now[0] = T0 + 190_000                           # 60 s after p2 arrived (T0 + 125 s)
+    out = s.service.tick()                          # checkpoint 3 written, not published
+    check(out["written"] == 1 and out["published"] == 0, f"checkpoint 3 is written but not published ({out})")
+    s.stop()
+    s = Proc(pub, signer, now)
+    check([c["tree_size"] for c in unread(s.bus, svc.TOPIC_CHECKPOINTS)] == [] and s.service.tick()["written"] == 0
+          and [c["tree_size"] for c in unread(s.bus, svc.TOPIC_CHECKPOINTS)] == [3],
+          "after a restart exactly the checkpoint that never went out is published")
+    s.stop()
+    acme_pub.unlink()
+    s = Proc(pub, signer, now)
+    s.service.tick()
+    check([c["tree_size"] for c in unread(s.bus, svc.TOPIC_CHECKPOINTS)] == [1, 2, 3],
+          "a missing watermark republishes every stored checkpoint (ws3 is idempotent)")
+    s.stop()
+
+    # --- 15. an fsync that fails at open refuses to start ----------------------
+    real, fake = failing_fsync(1)                   # the fsync of leaves.bin at open
+    os.fsync = fake
+    try:
+        ws10.open_sealer(pub, KeyMap(signer, ws10.load_trusted(signer).verify))
+        refused = None
+    except ws10.StartupRefused as exc:
+        refused = str(exc)
+    finally:
+        os.fsync = real
+    check(refused is not None and "at open failed" in refused,
+          f"a log whose fsync fails at open is refused: leaves a dead process appended are fsynced before use "
+          f"({refused})")
+    check(ws10.MAX_REDELIVERIES == sys.maxsize,
+          "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
+
     if FAILS:
         print(f"[FAIL] ws10 poison/restart: {len(FAILS)} check(s) failed")
         for f in FAILS:
             print("  -", f)
         sys.exit(1)
-    print("[OK] ws10 poison/restart: failed fsync -> not acked, no receipt, reopened, redelivery deduped; tick "
-          "poison reopened; changed log on reopen -> fatal, nothing acked; restart republishes only the last "
-          "checkpoint and refuses a changed log; one writer per store; DN-7 allow-list; keygen once, 0400, never "
-          "printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives errors")
+    print("[OK] ws10 poison/restart: failed fsync -> not acked, no receipt, cut back, reopened, redelivery "
+          "appended and fsynced again; failed cut-back fatal; tick poison reopened; reopen I/O error contained; "
+          "changed log on reopen -> fatal, nothing acked; checkpoints in order, watermark across restarts; "
+          "evicted duplicate in a batch; fsync at open; fail closed; one writer per store; DN-7 allow-list; "
+          "keygen once, 0400, never printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives")
 
 
 if __name__ == "__main__":

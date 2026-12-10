@@ -1172,8 +1172,10 @@ claims:
     8032 test vector 1. The service test checks a checkpoint the way a verifier would: the
     signature from the message fields and the public key, an inclusion proof built from
     leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
-    restart test covers a failed fsync (not acked, reopened), a changed log (fatal), one
-    writer per store and the production signer allow-list. The compose wiring (demo and
+    restart test covers a failed fsync (not acked, the unsynced leaf cut from leaves.bin,
+    reopened, and the redelivery appended and fsynced again before its receipt), a changed
+    log (fatal), checkpoints published in order across restarts, one writer per store and
+    the production signer allow-list. The compose wiring (demo and
     hardened profile) is checked by the hardened-boot CI job: the sealer must come up
     healthy, its key file 0400 and owned by its user, with no OpenSearch setting and no key
     material in any container's configuration. Not proven: sealing of pipeline data, since

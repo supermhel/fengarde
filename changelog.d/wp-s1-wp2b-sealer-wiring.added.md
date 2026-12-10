@@ -4,8 +4,14 @@
   idles; evidence packages do not cite checkpoints yet, and the row `evidence-tamper-evident` stays NOT TESTED.
   - At-least-once handling: dedupe on the leaf hash (rebuilt from `leaves.bin` at start), ack only after fsync,
     receipts published once the leaves are durable, invalid messages to `seal.leaves.deadletter` and acked.
-  - A poisoned log is reopened and re-verified; a log that no longer verifies stops the service (exit 3), and
-    it refuses to start on it. An OS lock allows one writer per store.
+  - A failed fsync cuts `leaves.bin` back to its fsynced leaves before the log is reopened and re-verified, so
+    the redelivery is appended and fsynced again before its receipt; opening a log fsyncs it. A log that no
+    longer verifies stops the service (exit 3), and it refuses to start on it. Valid leaves are never
+    dead-lettered for a disk failure: they stay unacked until the log works. An OS lock allows one writer
+    per store.
+  - Checkpoints are published in order per tenant, none skipped after a failed publish; a `published` file
+    per tenant keeps the count across restarts. `/metrics` reports `leaves_total`: every leaf is held in
+    memory (about 1.3 million leaves for one tenant in the homelab profile's 256 MiB, measured).
   - The signing key is a file written once by the `ws10-seal-keygen` one-shot (mode 0400, uid 10001), mounted
     read-only; never env, never logged. Production allow-list: an `Ed25519Signer` and `TrustedKeys.verify` only.
     In prod the sealer refuses OpenSearch settings and a key file with any group/other permission.

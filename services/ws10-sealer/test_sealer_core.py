@@ -548,14 +548,42 @@ with tempfile.TemporaryDirectory() as td:
     check(raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0 + 1) is not None,
           "a retry is refused (a second fsync may report success over lost pages)")
     check(raises(log_store.LogPoisoned, tl.sync) is not None, "sync() on a poisoned log is refused too")
+    check(msg is not None and "cut back to its 0 fsynced leaves" in msg and (d / "leaves.bin").stat().st_size == 0,
+          f"the failed fsync cut leaves.bin back to its fsynced leaves (none), so a reopen cannot read the "
+          f"unsynced ones back from the page cache ({msg})")
     fg = fresh(base)
-    check(fg.tenant("t1").size == 2 and fg.tenant("t1").poisoned is None, "a reopen re-verifies and clears the poison")
+    check(fg.tenant("t1").size == 0 and fg.tenant("t1").poisoned is None,
+          "a reopen re-verifies, clears the poison, and holds no leaf whose fsync failed")
+    fg.append("t1", leaves(2), T0)
+    fg.tenant("t1").sync()
+    check(fg.tenant("t1").durable_size == 2, "a successful sync() makes every appended leaf durable")
+    fg.append("t1", leaves(1, 2), T0)
     os.fsync = fsync_failing_on(1)
     try:
         msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
     finally:
         os.fsync = real_fsync
-    check(msg is not None and fg.tenant("t1").poisoned is not None, "a failed sync() (WP-2b per batch) poisons the log")
+    check(msg is not None and fg.tenant("t1").poisoned is not None and fg.tenant("t1").cut_back_failed is None
+          and (d / "leaves.bin").stat().st_size == 64,
+          f"a failed sync() (WP-2b per batch) poisons the log and cuts only the unsynced leaf ({msg})")
+    check(fresh(base).tenant("t1").size == 2, "the reopen keeps the two fsynced leaves")
+    fg = fresh(base)
+    fg.append("t1", leaves(1, 2), T0)
+    os.fsync = fsync_failing_on(1, 2)              # the sync, then the fsync of the cut
+    try:
+        msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and fg.tenant("t1").cut_back_failed is not None and "cutting" in msg,
+          f"a cut that fails too is reported in cut_back_failed ({msg})")
+    os.fsync = fsync_failing_on(1)                 # the fsync a log gets at open
+    try:
+        msg = raises(log_store.LogIntegrityError, fresh, base)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and "at open failed" in msg,
+          f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
+    (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:64])   # drop the unsynced leaf for what follows
 
     fg = fresh(base)
     os.fsync = fsync_failing_on(2)                 # the checkpoints.jsonl fsync, after the line is written

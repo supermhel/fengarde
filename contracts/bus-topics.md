@@ -131,8 +131,10 @@ for its work packages; each row moves to "produced" in the PR that ships it.
   **Not built yet:** WS-10 writes no tiles; `leaves.bin` (32-byte leaf hashes, append-only) is the proof
   source today. Tiles, or WS-3 reading `leaves.bin` read-only, are a follow-up before WP-4.
 - **Checkpoint publishing (WP-2b):** a timer (`SEAL_TICK_S`, default 5 s) cuts due checkpoints (60 s or
-  10,000 new leaves) and publishes every stored checkpoint not yet published. After a restart WS-10 publishes
-  each tenant's last stored checkpoint again, which WS-3's `(tenant_id, tree_size)` idempotence absorbs.
+  10,000 new leaves) and publishes every stored checkpoint not yet published, in order per tenant: a failed
+  publish stops that tenant's run until the next tick, so none is skipped. WS-10 keeps how many went out per
+  tenant across restarts; when that record is lost it republishes them all, which WS-3's
+  `(tenant_id, tree_size)` idempotence absorbs.
 
 ## Why partition by `src_endpoint.ip`
 

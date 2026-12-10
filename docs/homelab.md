@@ -15,7 +15,10 @@ Prerequisites: Docker Engine / Docker Desktop with a Compose recent enough for t
 From the source history, checked 2026-11-07: the `!override` tag first appears in compose-go v2.0.0-rc.3 (`loader/reset.go`; rc.2 has no mention) and Docker Compose v2.24.4 is the first release that pins rc.3 (v2.24.3 pins rc.2), so use **v2.24.4 or newer**. That is inferred from two files in the source, not tested on an older Compose, and the release notes do not state it). Memory: the container limits in the override add up to **9.8 GiB**
 (`test_homelab_compose.py` keeps this number honest). That is a ceiling, not a reservation. Measured idle total of the whole
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
-1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. Give Docker at least 4 GiB for an idle
+1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
+256 MiB) holds every leaf hash in memory: about 1.3 million leaves for one tenant fit, measured per leaf with `tracemalloc`
+(2026-12-10; `services/ws10-sealer/INTERFACE.md`, Capacity), and `/metrics` on port 8010 reports `leaves_total`. It idles
+until WS-3 feeds it (WP-3). Give Docker at least 4 GiB for an idle
 box, 8 GiB or more if you will ingest real traffic (not measured under load). OpenSearch's heap
 (`FENGARDE_HOMELAB_OS_HEAP`, default 1g) must stay at or below half of its container limit
 (`FENGARDE_HOMELAB_OS_MEM_LIMIT`, default 3g): raise the limit when you raise the heap. Compose cannot check that; the
