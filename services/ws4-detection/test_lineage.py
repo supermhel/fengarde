@@ -60,6 +60,167 @@ def warm(tr, host="WKS-1", tenant="t1", auth=None):
     tr.observe(ev("start", 9999, T0 - 120 * S, host=host, tenant=tenant, auth=auth, image=r"c:\w\idle.exe"))
 
 
+def consistent(tr) -> str:
+    """'' when the tracker's counters and eviction indexes agree with its state, else what disagrees."""
+    if tr._lifetimes != sum(h.size for h in tr._hosts.values()):
+        return f"total {tr._lifetimes} != sum of hosts"
+    for key, h in tr._hosts.items():
+        if h.size != sum(len(v) for v in h.procs.values()):
+            return f"{key}: size {h.size} != lifetimes held"
+        if set(h.act) != set(h.procs):
+            return f"{key}: activity index keys differ from held pids"
+        if any(h.act[p] != L._act(h.procs[p]) for p in h.procs):
+            return f"{key}: stale activity value"
+    return ""
+
+
+class _NaiveCap(L.LineageTracker):
+    """Reference: the pre-review eviction, a full scan of every pid for min((activity, pid))."""
+
+    def _cap(self, h):
+        while h.size > self.host_cap:
+            victim = min(h.procs, key=lambda p: (max(lf.end or lf.end_unknown or lf.start for lf in h.procs[p]), p))
+            self._drop_prefix(h, victim, len(h.procs[victim]))
+            self.stats["evicted_pid_units_total"] += 1
+
+
+def _state(tr) -> dict:
+    return {k: ({p: [(lf.start, lf.end, lf.end_unknown, lf.epoch) for lf in v] for p, v in sorted(h.procs.items())},
+                dict(sorted(h.tomb.items())))
+            for k, h in tr._hosts.items()}
+
+
+def review_311_cases() -> None:
+    """Review of PR #311: B1 (eviction cost and memory bound), S1 (redelivery never opens a clock epoch), N1 (no
+    ParentProcessName: graded untracked)."""
+    import random  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    # --- S1: a redelivered OLD record changes nothing (it used to open a clock epoch and drop every link) ----------
+    for redeliver in (None, "start", "exit"):
+        tr = L.LineageTracker()
+        warm(tr)
+        par = ev("start", 100, T0, image=r"c:\w\svc.exe")
+        old_s = ev("start", 700, T0 - 30 * S, image=r"c:\w\o.exe")
+        old_x = ev("exit", 700, T0 - 20 * S, image=r"c:\w\o.exe")
+        for e in (old_s, old_x, par, ev("start", 101, T0 + 9 * S, image=r"c:\w\b.exe")):
+            tr.observe(e)
+        if redeliver:
+            tr.observe(copy.deepcopy(old_s if redeliver == "start" else old_x))   # 39 s behind the host's latest
+        kid = ev("start", 200, T0 + 10 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+        tr.observe(kid)
+        got = chain(tr, kid)
+        check(len(got) == 1 and tr.stats["clock_step_total"] == 0,
+              f"redelivered old {redeliver}: link kept, no clock step: {got} steps={tr.stats['clock_step_total']}")
+        check(tr.stats["redelivered_total"] == (1 if redeliver else 0), f"redelivered {redeliver} counted once")
+    # the held lifetime is gone (evicted at HOST_CAP), the bounded identity set still knows the record
+    tr = L.LineageTracker(host_cap=2)
+    warm(tr)
+    gone = ev("start", 1, T0, image=r"c:\w\g.exe")
+    for e in (gone, ev("start", 2, T0 + 5 * S), ev("start", 3, T0 + 9 * S)):
+        tr.observe(e)
+    check(not any(lf.start == T0 for lf in next(iter(tr._hosts.values())).procs.get(1, [])), "pid 1 unit evicted")
+    tr.observe(copy.deepcopy(gone))
+    check(tr.stats["clock_step_total"] == 0 and tr.stats["redelivered_total"] == 1,
+          f"redelivery of an evicted record: no clock step ({tr.stats})")
+    # a UNIQUE late record still opens an epoch (disclosed jitter limit); the bounded set is not a reorder buffer
+    tr.observe(ev("start", 4, T0 - 30 * S))
+    check(tr.stats["clock_step_total"] == 1, "a unique record 39 s late is still a clock step (limit 2)")
+
+    # --- B1: heap eviction picks exactly the victim the old full scan picked --------------------------------------
+    rng = random.Random(311)
+    fast, slow = L.LineageTracker(host_cap=25, max_lifetimes=10 ** 9), _NaiveCap(host_cap=25, max_lifetimes=10 ** 9)
+    for tr in (fast, slow):
+        warm(tr)
+    t, mismatch, bad = T0, None, ""
+    imgs = [r"c:\w\a.exe", r"c:\w\b.exe", r"c:\w\c.exe"]
+    for i in range(4000):
+        t += rng.choice((0, 200, 700, 1500, 4000))
+        pid = rng.randrange(1, 60)
+        if rng.random() < 0.65:
+            e = ev("start", pid, t, ppid=rng.randrange(1, 60), image=rng.choice(imgs),
+                   parent_image=rng.choice(imgs + [None]))
+        else:
+            e = ev("exit", pid, t, image=rng.choice(imgs))
+        for tr in (fast, slow):
+            tr.observe(copy.deepcopy(e))
+        if e["siem"]["lineage"]["op"] == "start" and fast.alert_lineage(e) != slow.alert_lineage(e):
+            mismatch = (i, "lineage")
+        if mismatch is None and i % 97 == 0 and _state(fast) != _state(slow):
+            mismatch = (i, "state")
+        bad = bad or consistent(fast)
+    check(mismatch is None and _state(fast) == _state(slow), f"heap eviction == full-scan eviction: {mismatch}")
+    check(fast.stats["evicted_pid_units_total"] > 100, f"the run evicted: {fast.stats['evicted_pid_units_total']}")
+    check(bad == "", f"counters and indexes consistent: {bad}")
+
+    # --- B1: per-start cost at HOST_CAP stays flat (it was O(pids): ~15.7 ms per start at 8 192) -----------------
+    tr = L.LineageTracker()          # default HOST_CAP 8 192; a host without 4689 never prunes unique pids
+    warm(tr)
+    t = T0
+    ts_fill = time.perf_counter()
+    for pid in range(1, L.HOST_CAP + 1):
+        t += 2 * S
+        tr.observe(ev("start", pid, t, ppid=pid - 1 if pid > 1 else None))
+    fill = (time.perf_counter() - ts_fill) / L.HOST_CAP
+    held = tr.metrics()["lifetimes"]
+    n_more = 3000
+    ts_cap = time.perf_counter()
+    for pid in range(L.HOST_CAP + 1, L.HOST_CAP + 1 + n_more):
+        t += 2 * S
+        tr.observe(ev("start", pid, t, ppid=pid - 1))
+    at_cap = (time.perf_counter() - ts_cap) / n_more
+    check(held == L.HOST_CAP and tr.metrics()["lifetimes"] <= L.HOST_CAP, f"host held at the cap: {held}")
+    check(tr.stats["evicted_pid_units_total"] >= n_more - 1, "every start at the cap evicted one unit")
+    print(f"  per-start cost: {fill * 1e6:.0f} us filling to HOST_CAP, {at_cap * 1e6:.0f} us at it")
+    check(at_cap < 5e-3 and at_cap < 8 * max(fill, 1e-6),
+          f"per-start cost at the cap {at_cap * 1e6:.0f} us vs {fill * 1e6:.0f} us below it (bound 5 ms and 8x)")
+    h1 = next(iter(tr._hosts.values()))
+    check(len(h1.heap) <= 2 * len(h1.act) + 64, f"eviction heap stays bounded: {len(h1.heap)} for {len(h1.act)}")
+    check(consistent(tr) == "", f"consistent after the cap run: {consistent(tr)}")
+
+    # --- B1: memory guard over all hosts, LRU host first, never the host being written ---------------------------
+    tr = L.LineageTracker(max_lifetimes=50)
+    worst = 0
+    for k in range(4):
+        host = f"SRV-{k}"
+        for j in range(30):
+            tr.observe(ev("start", 1000 + j, T0 + (k * 100 + j) * S, host=host))
+            worst = max(worst, tr.metrics()["lifetimes"])
+            check(any(key[3] == host for key in tr._hosts), f"{host} is never evicted while it writes")
+    check(worst <= 50, f"never more than MAX_LIFETIMES held: {worst}")
+    check(tr.stats["evicted_hosts_lifetime_cap_total"] >= 2, f"LRU hosts evicted: {tr.stats}")
+    check(consistent(tr) == "", f"consistent after the guard: {consistent(tr)}")
+    check(L.LineageTracker().max_lifetimes == L.MAX_LIFETIMES, "default memory guard")
+    os.environ["FENGARDE_LINEAGE_MAX_LIFETIMES"] = "1234"
+    try:
+        check(L.LineageTracker().max_lifetimes == 1234, "FENGARDE_LINEAGE_MAX_LIFETIMES sets the guard")
+    finally:
+        os.environ.pop("FENGARDE_LINEAGE_MAX_LIFETIMES", None)
+
+    # --- B1: host table full: least recently touched host goes, via the heap --------------------------------------
+    tr = L.LineageTracker(max_hosts=3)
+    for k, ts in enumerate((T0, T0 + 1 * S, T0 + 2 * S)):
+        tr.observe(ev("start", 1, ts, host=f"H{k}"))
+    tr.observe(ev("start", 2, T0 + 3 * S, host="H0"))        # H0 touched again; H1 is now the oldest
+    tr.observe(ev("start", 1, T0 + 4 * S, host="H3"))
+    check(sorted(k[3] for k in tr._hosts) == ["H0", "H2", "H3"], f"LRU host H1 evicted: {sorted(tr._hosts)}")
+    check(consistent(tr) == "", f"consistent after host eviction: {consistent(tr)}")
+
+    # --- N1: no ParentProcessName on the child's 4688 -> no reuse name check -> lifetime_untracked ---------------
+    tr = L.LineageTracker()
+    warm(tr)
+    par = ev("start", 100, T0, image=r"c:\w\svc.exe")
+    tr.observe(par)
+    tr.observe(ev("exit", 777, T0 + 1 * S, image=r"c:\x\other.exe"))   # the host sends 4689
+    named = ev("start", 200, T0 + 5 * S, ppid=100, parent_image=r"c:\w\svc.exe")
+    bare = ev("start", 201, T0 + 6 * S, ppid=100)
+    tr.observe(named)
+    tr.observe(bare)
+    check(chain(tr, named) == [(h_of(tr, par), 1, "lifetime_tracked")], f"named parent: tracked {chain(tr, named)}")
+    check(chain(tr, bare) == [(h_of(tr, par), 1, "lifetime_untracked")],
+          f"no ParentProcessName: linked, lifetime_untracked {chain(tr, bare)}")
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -85,8 +246,8 @@ def main() -> int:
     tr.observe(c)
     check(chain(tr, c) == [(h_of(tr, p), 1, "lifetime_untracked")],
           f"child links to its parent, untracked without exit telemetry: {chain(tr, c)}")
-    check(tr.alert_lineage(p)["ancestors"] == [], "parent whose own parent start was never seen: no ancestors (no guess)")
-    check(tr.alert_lineage(c)["trust"] == "asserted", "no authenticated sender: asserted")
+    check((tr.alert_lineage(p) or {}).get("ancestors") == [], "parent whose own parent start was never seen: no ancestors (no guess)")
+    check((tr.alert_lineage(c) or {}).get("trust") == "asserted", "no authenticated sender: asserted")
     check(tr.alert_lineage(ev("exit", 200, T0 + 6 * S)) is None, "an exit record yields no alert lineage")
     tr.observe(ev("exit", 777, T0 + 6 * S, image=r"c:\x\other.exe"))   # the host now sends 4689
     check(chain(tr, c) == [(h_of(tr, p), 1, "lifetime_tracked")], f"exit telemetry -> lifetime_tracked: {chain(tr, c)}")
@@ -192,7 +353,7 @@ def main() -> int:
     tr.observe(g1)
     tr.observe(ev("exit", 10, T0 + 10 * S - 300, image=r"c:\w\g.exe"))
     tr.observe(p1)
-    c1 = ev("start", 30, T0 + 20 * S, ppid=20)
+    c1 = ev("start", 30, T0 + 20 * S, ppid=20, parent_image=r"c:\w\p.exe")   # named: hop 1 can be tracked (N1)
     tr.observe(c1)
     check([x[2] for x in chain(tr, c1)] == ["lifetime_tracked", "lifetime_untracked"],
           f"grade of entry k is the weakest of hops 1..k: {chain(tr, c1)}")
@@ -208,8 +369,8 @@ def main() -> int:
     check(chain(tr, forged) == [], "a second sender naming host A's pid finds nothing (sender is in the state key)")
     genuine = ev("start", 201, T0 + 6 * S, ppid=100, auth="wks-1")
     tr.observe(genuine)
-    lin = tr.alert_lineage(genuine)
-    check(len(lin["ancestors"]) == 1 and lin["trust"] == "observed", f"same sender links, observed: {lin}")
+    lin = tr.alert_lineage(genuine) or {}
+    check(len(lin.get("ancestors", [])) == 1 and lin["trust"] == "observed", f"same sender links, observed: {lin}")
     check(h_of(tr, ev("start", 100, T0, auth="evil")) != h_of(tr, gp), "same host/pid/time, other sender: other hash")
 
     # --- eviction never turns a reuse into a false link ---------------------------------------------------------------
@@ -269,10 +430,14 @@ def main() -> int:
     check(chain(tr, k) == [] and tr.stats["reuse_tombstone_total"] == 1,
           "exit record for another image than the held one: unseen reuse, pid blocked")
 
+    review_311_cases()
+
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
     check(L.lineage_enabled({"FENGARDE_WS4_REPLICAS": "2"})[0] is False, "two declared replicas: off")
     check(L.lineage_enabled({"FENGARDE_WS4_REPLICAS": "two"})[0] is False, "unparseable replicas: off (fail closed)")
+    for bad_n in ("0", "-3"):
+        check(L.lineage_enabled({"FENGARDE_WS4_REPLICAS": bad_n})[0] is False, f"replicas {bad_n}: off (fail closed)")
     check(L.lineage_enabled({"FENGARDE_LINEAGE": "0"})[0] is False, "FENGARDE_LINEAGE=0: off")
 
     # --- real Detector + make_alert -----------------------------------------------------------------------------------
@@ -282,6 +447,7 @@ def main() -> int:
     sys.path.insert(0, str(HERE.parent / "ws2-normalization"))
     import importlib.util  # noqa: PLC0415
     spec = importlib.util.spec_from_file_location("ws2_main_for_lineage", HERE.parent / "ws2-normalization" / "main.py")
+    assert spec is not None and spec.loader is not None
     ws2 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ws2)
 
@@ -298,13 +464,14 @@ def main() -> int:
 
     explorer, word = r"C:\Windows\explorer.exe", r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
     cmd, ps = r"C:\Windows\System32\cmd.exe", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    enc = "SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkA"
     seq = [
         norm(rec4688(0x1a0, 0x10, T0 - 300 * S, explorer, r"C:\Windows\System32\userinit.exe", "explorer.exe"), "e0"),
         norm(rec4688(0x2b4, 0x1a0, T0, word, explorer, "WINWORD.EXE /n invoice.docm"), "e1"),
         norm(rec4688(0x3c8, 0x2b4, T0 + 4 * S, cmd, word, "cmd.exe /c powershell"), "e2"),
-        norm(rec4688(0x4dc, 0x3c8, T0 + 6 * S, ps, cmd, "powershell.exe -nop -w hidden -e SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkA"), "e3"),
+        norm(rec4688(0x4dc, 0x3c8, T0 + 6 * S, ps, cmd, "powershell.exe -nop -w hidden -e " + enc), "e3"),
     ]
-    alerts = {}
+    alerts: dict[str, list] = {}
     for e in seq:
         e2, matched, _ = det.process(copy.deepcopy(e))
         lin = det.alert_lineage(e2)
@@ -338,7 +505,8 @@ def main() -> int:
     finally:
         os.environ.pop("FENGARDE_WS4_REPLICAS", None)
     m = det.metrics()
-    check(m.get("lineage_observed_start") == 4 and "lineage_hosts" in m, f"lineage metrics exported: {m.get('lineage_observed_start')}")
+    check(m.get("lineage_observed_start") == 4 and "lineage_hosts" in m,
+          f"lineage metrics exported: {m.get('lineage_observed_start')}")
 
     if FAILS:
         for f in FAILS:

@@ -621,10 +621,10 @@ def gate(tracker: dict, controls_ok: bool) -> dict:
         if share is not None and share > MAX_HOST_SHARE:
             reasons.append(f"max host share {share} > {MAX_HOST_SHARE}")
         lb = (c["precision"]["wilson95"] or (None, None))[0]
+        failures: list[str] = []
         if reasons:
-            verdict, failures = "insufficient_n", []
+            verdict = "insufficient_n"
         else:
-            failures = []
             if lb is None or lb < MIN_PRECISION_LB:
                 failures.append(f"precision Wilson lower bound {lb} < {MIN_PRECISION_LB}")
             if not controls_ok:

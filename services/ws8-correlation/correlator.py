@@ -366,7 +366,8 @@ def _lineage_signal(alert: dict):
     if not isinstance(raw, dict) or not _is_hex16(raw.get("self")):
         return None
     anc: list = []
-    ancestors = raw.get("ancestors") if isinstance(raw.get("ancestors"), list) else []
+    raw_anc = raw.get("ancestors")
+    ancestors: list = raw_anc if isinstance(raw_anc, list) else []
     for i, a in enumerate(ancestors):
         if i >= _LINEAGE_MAX or not isinstance(a, dict) or not _is_hex16(a.get("h")) \
                 or isinstance(a.get("hops"), bool) or a.get("hops") != i + 1:
@@ -382,10 +383,9 @@ def _lineage_signal(alert: dict):
 def _entry_lineage(entry: dict):
     """``(self, ancestors, trust)`` off a member entry, or None."""
     lin = entry.get("lineage")
-    try:
-        me, anc, trust = lin
-    except (TypeError, ValueError):
+    if not isinstance(lin, (list, tuple)) or len(lin) != 3:
         return None
+    me, anc, trust = lin
     if not _is_hex16(me) or not isinstance(anc, (list, tuple)):
         return None
     return me, anc, (trust if trust in _LINEAGE_TRUST else "asserted")
