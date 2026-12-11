@@ -1,13 +1,18 @@
 # Live checks, 2026-12-11
 
-Real compose stacks on the laptop of `docs/reports/live-checks-2026-12-08.md`: Docker Desktop with engine 29.6.1 (WSL2
-backend, about 7 GiB for Docker according to preflight), Compose 5.1.4, Windows 11, Git Bash. Code at `origin/main`
-= `5004f333`. #311 and #317 merged after the run. #317 changes a lab README only. #311 adds WS-4 process lineage
-(ws4 `main.py` and a ws4 environment entry in `infra/docker-compose.yml`, the Windows 4689 mapping in ws2, ws3
-evidence kinds and graph links, ws8 links); it does not touch the hardened or TLS overrides, the rotation and env
-tools, the sender-token renderer, ws3's bucket placement, or the OpenSearch healthcheck. WS-4 is on the demo's
-alert path, so the demo timings were taken on `5004f333` and not repeated on the newer main. All times UTC. Everything below is copied from real command output, trimmed to the decisive lines;
-no secret value was printed or recorded.
+Real compose stacks on the laptop of `docs/reports/live-checks-2026-12-08.md`: Docker Desktop with engine 29.6.1
+(WSL2 backend, about 7 GiB for Docker according to preflight), Windows 11, Git Bash. Code at `origin/main` =
+`5004f333`. All times UTC. Everything below is copied from real command output, trimmed to the decisive lines; no
+secret value was printed or recorded.
+
+**Later merges.** #311, #317 and #308 merged after the run. #317 changes a lab README only, and #308 moves
+documentation files only. #311 adds WS-4 process lineage: ws4 `main.py` and a ws4 environment entry in
+`infra/docker-compose.yml`, the Windows 4689 mapping in ws2, ws3 evidence kinds and graph links, ws8 links, the
+console's evidence views, and an INFO line (`security-md-13`, lineage state is shared) in
+`tools/check_open_surfaces.py`. It does not touch the hardened or TLS overrides, the rotation and env tools, the
+sender-token renderer, ws3's bucket placement, or the OpenSearch healthcheck; its INFO line is not OPEN, so the
+strict check of step 0 would still pass, and the console was not timed. WS-4 is on the demo's alert path, so the
+demo timings were taken on `5004f333` and not repeated on the newer main.
 
 **The host was quiet for this run**, unlike on 2026-12-08: the run waited until no test gate was running and at
 least 6 GB of the 15.3 GB RAM was free on two checks 45 s apart, then held the shared gate lock for the whole run,
@@ -119,25 +124,25 @@ with a warm cache, not timed in the table); preflight is not in the numbers eith
 | 2, 16:39:16Z | `fengarde-lp2` | 38.6 s | 39.6 s, exit 0 | 44.6 s | **44.6 s** |
 | 3, 16:54:44Z | `fengarde-lp3` | 46.5 s | 47.6 s, exit 0 | 54.2 s | **54.2 s** |
 
-**Where the time goes.** In run 1 (runs 2 and 3 are within a few seconds) Compose creates the containers in about
-6 s; Redis is healthy at 17 s and every ws* service except ws3 by 21-29 s; `devkit-feeder` has sent its burst and
-exited by 19 s. OpenSearch's JVM logged `started` 23-32 s after its container started (16:24:02Z to 16:24:31Z in
-run 1) and turned healthy 2-5 s later. ws3-indexer and `provision` wait for that; ws3 was healthy 6-8 s later and
-the alert indexed in the same second. OpenSearch is still the critical path, but its JVM start took 23-32 s here
-against 94-172 s on the busy 2026-12-08 host, so no startup change is proposed from these numbers.
+**Where the time goes.** In run 1 (runs 2 and 3 are within a few seconds) Compose creates the containers in about 6 s;
+Redis is healthy at 17 s and every ws* service except ws3 by 21-29 s; `devkit-feeder` has sent its burst and exited by
+19 s. OpenSearch's JVM logged `started` 26-36 s after its container's first log line (16:23:59.9Z to 16:24:31.9Z in
+run 1, 32.0 s; 26.1 s and 35.9 s in runs 2 and 3) and turned healthy 2-5 s later. ws3-indexer and `provision` wait for
+that; ws3 was healthy 6-8 s later and the alert indexed in the same second. OpenSearch is still the critical path, but
+its JVM start took 26-36 s here against 94-172 s on the busy 2026-12-08 host, so no startup change is proposed from
+these numbers.
 
 The poller's summary line reports "all ws* healthy" as never reached: it counts every `ws*` service except
 `*-init`, and the one-shot `ws10-seal-keygen` (added after 2026-12-08) exits 0 instead of turning healthy. That
 is a poller artifact; the timelines above show every long-running ws* service healthy by the time of the alert.
 Because the poller waited for that line, each run stayed up for its 900 s limit before `down`.
 
-**What this says about `try-make-demo`.** On a quiet host with images already built, the first alert landed
-45-54 s after `docker compose up`, inside the README's "within about a minute". The claim stays FAIL by the
-owner's decision until the remaining parts are measured: the console itself was not timed (the alert was read
-from OpenSearch, which the console reads), and neither a cold build nor a fresh clone was run today; the
-2026-12-02 fresh clone took 141 s from `compose up` and 534 s from `git clone`. The slow-boot case the
-`start_period` fix is for did not occur (OpenSearch was fast), so the fix is still proven by its config test
-only.
+**What this says about `try-make-demo`.** On a quiet host with images already built, the first alert landed 45-54 s
+after `docker compose up`, inside the README's "within about a minute". The claim stays FAIL by the owner's decision
+until the remaining parts are measured: the console itself was not timed (the alert was read from OpenSearch, which
+the console reads), and neither a cold build nor a fresh clone was run today; the 2026-12-02 fresh clone took 141 s
+from `compose up` and 526 s wall clock from `git clone` to the first alert. The slow-boot case the `start_period` fix
+is for did not occur (OpenSearch was fast), so the fix is still proven by its config test only.
 
 ## Leftover volumes
 
