@@ -779,7 +779,7 @@ def test_graph_signature_is_mutation_sound():
 
 # --- (9) ts_ms semantics, the documented contract (owner decision WS-8 A) --
 def test_ts_ms_semantics_contract():
-    """WS-8 option A (owner decision 2026-10-14, docs/proposals/2026-10-02-ws8-edge-time.md):
+    """WS-8 option A (owner decision 2026-10-14, docs/design/proposals/2026-10-02-ws8-edge-time.md):
     an edge's ``ts_ms`` is the time of the ONE alert that evidenced the WINNING kind,
     chosen by kind rank BEFORE time. Pinned here so a change to kind precedence turns
     the harness red on purpose (eval/twin/causal_order.attribute_edges relies on it)."""

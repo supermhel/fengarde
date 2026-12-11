@@ -23,7 +23,7 @@ detection<->ai.requests.
 Signature scheme mirrors the well-known GitHub webhook convention so
 existing receiver-side tooling/knowledge transfers: `X-Fengarde-Signature-256:
 sha256=<hex hmac>` over the raw JSON request body, verified with
-hmac.compare_digest (constant-time). See docs/webhooks.md for the receiver
+hmac.compare_digest (constant-time). See docs/guides/webhooks.md for the receiver
 side (verify_signature) and contracts/webhooks/README.md for the config
 format.
 """

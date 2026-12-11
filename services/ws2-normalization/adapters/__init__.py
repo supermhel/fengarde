@@ -32,7 +32,7 @@ from . import docker_json, fluentbit_journald, fluentbit_winevtlog, winlogbeat
 
 #: adapter-id -> module. Adapter ids are the values a sender places in
 #: ``meta.shipper`` (X-Fengarde-Shipper header) and the keys of
-#: docs/input-adapters.md. Keep the id short and hyphenated.
+#: docs/guides/input-adapters.md. Keep the id short and hyphenated.
 ADAPTERS = {
     "fluentbit-winevtlog": fluentbit_winevtlog,
     "winlogbeat": winlogbeat,

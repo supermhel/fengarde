@@ -1,0 +1,227 @@
+# Sizing and retention guide
+
+Operator guidance for picking a deployment size and for how long events stay.
+Every capacity number here is a **measured** number from
+[`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
+stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
+OpenSearch 512 MB heap). **Nothing here is extrapolated to other hardware or
+to SIEM scale.** If a number for your situation is not in this file, it has
+not been measured; assume nothing between the rows.
+
+## Measured capacity (headline numbers)
+
+| Configuration | Rate (measured) | Evidence |
+|---|---|---|
+| 1 WS-4 replica, current engine (bulk ws3 writes, batched alert writes, single-EVALSHA window ops, capped evidence) | **~150 events/s** for 12 min, no loss — but not a flat-lag hold at the edge (event-path lag grew in the second half while the host got busier) | loadtest §5c (108,015 events) |
+| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (the longest 3-replica hold that is a soak) | loadtest §4d (72,010 events) |
+| 3 WS-4 replicas (full pipeline) | **300 events/s held in a 40-second ramp step only — not a soak.** Contended host; step-end lag 279 (lag at step start 353). The 400/500/600 steps of the same ramp fell to 190-255 events/s (host CPU was rising during it) | loadtest §5b, `raw/live-ramp-lua-cap-ws4x3-2026-10-29.json` |
+
+Supporting measured points (same contended laptop, use with the caveats):
+
+- 100 events/s, 12-min soak: held with **no loss** (72,010 events; §4d).
+  This soak ran **three WS-4 replicas**, not one. One replica holds 100 in a
+  40-second ramp step (§5b), which is not a soak.
+- 60 events/s, 12-min soak: held, small alert-path backlog (§3b).
+- 500 events/s for 12 min (§7a, CONTENDED host): event path no loss, but
+  **not steady state** — WS-8 correlation (1 replica) fell behind on the
+  alerts stream (lag growing ~1,150 messages/min) and Redis ran at 94% of a
+  core. This is the highest rate soaks were run at; section 7's whole run is
+  explicitly treated as lower bounds on a shared machine.
+
+The numbers above are NOT a sizing table for arbitrary rates. The measured
+points give you: 1 replica ≈ up to ~150 events/s for 12 min (contended);
+3 replicas ≈ 100 events/s as a 12-min soak, and 300 events/s only as a
+40-second ramp step. A later 40-second ramp (§7, WS-2 ×2, WS-4 ×3) held up to
+500 events/s (step-end lag 756), and a 12-min soak at 500 events/s (§7a) lost
+no events but the WS-8 correlation consumer fell behind (above). The
+component limiting the full pipeline moved between runs (WS-2 count, Redis,
+host contention; §6b), so "number of WS-4 replicas" alone does not predict
+capacity. What sits between or beyond (e.g. "what do I
+need for 250 events/s on an idle 8-core server?") is **not measured** — size
+from the nearest measured point and leave headroom, or measure it yourself
+with `tools/fengarde_loadtest_live.py` on your host.
+
+### CI runner envelope (not server hardware)
+
+On standard GitHub-hosted runners (4 vCPU, ~15 GiB; loadtest section 8), WS-2 x2 +
+WS-4 x3: run 1 (AMD EPYC 7763) held its whole 100-800 events/s ramp; run 2 (Xeon
+6975P-C) held through 1,200 events/s and fell behind at 1,600 (WS-4 first, the
+runner's CPU full). A 12-minute soak at 500 events/s held on both, with the WS-8
+correlation backlog flat. These are CI runner numbers,
+not a server envelope; re-run them on your own host with the workflow
+`.github/workflows/capacity-envelope.yml` or the commands in loadtest section 2.
+
+### What was measured about the machine
+
+From loadtest.md's own limits section — everything below applies to the rows
+above and nothing more:
+
+- **Not measured:** a verified-idle host (every run had neighbours at 27-78%
+  host CPU), runs longer than 12 minutes, a clean rate above ~500-800
+  events/s, multi-node OpenSearch, real WS-1 UDP ingest, a
+  Windows/Sysmon-heavy log mix, more than one replica of ws2/ws8. "This is
+  not evidence of SIEM-scale (thousands of events/s) capacity; the live stack
+  as shipped does not reach it on this host."
+- **Scale-out caveat:** with several WS-4 replicas the shared consumer group
+  means per-source ordering is no longer strict; alert ids stay deterministic
+  and the global window counter keeps threshold counts correct.
+- **Bottleneck order observed:** ws3-indexer single-doc writes (fixed by bulk,
+  §3), then WS-4's Redis window round trips (fixed by EVALSHA + per-event
+  batching, §5/§6), then WS-2/Redis contention near ~250-300+ events/s (§6b,
+  §7), then WS-8 correlation at 500 events/s (§7a).
+
+### Memory observations (measured, this host)
+
+- OpenSearch heap: 512 MB default; peaks 66-78% of it across the soaks
+  (§2 69-78%, §3b 71-77%, §4d 66-77%). No upward trend inside a run; growth comes from more data,
+  which the ISM policies below bound.
+- Redis: max ~52 MB in the 60/s soak, 441 MB in the 500/s soak (§3b/§7a —
+  the second is inflated by the lagging WS-8 consumer group holding streams
+  back).
+- Pipeline services: peak RSS stays under ~100 MB per process at 20,000
+  events in the zero-infra runs (loadtest §1).
+
+## Retention (ISM policies)
+
+Retention is enforced by OpenSearch Index State Management policies in
+[`contracts/opensearch-mappings/`](../../contracts/opensearch-mappings/), applied
+by `infra/provision.sh` via `ism_template` index patterns (auto-attach to
+new daily indices). All policies are **age-based** — WS-3 writes daily
+date-suffixed indices directly (no write alias), so ES-style rollover does
+not apply.
+
+| Index pattern | Policy file | Lifecycle |
+|---|---|---|
+| `events-common-*` | `ism-events-common-90d.json` | hot → **delete at 90d** |
+| `events-dc-*` (data-center events) | `ism-events-90d.json` | hot 7d → warm (`force_merge` 1 segment) → **delete at 90d** |
+| `events-bank-*` (banking, PCI-DSS) | `ism-events-400d-pci.json` | hot 30d → warm (`force_merge` 1 segment + `read_only`) → **delete at 400d** (PCI-DSS minimum 1 year) |
+| `alerts-*` (incl. tenant-scoped `alerts-<tenant>-*`) | `ism-alerts-365d.json` | hot → **delete at 365d** |
+| `incidents-*` | `ism-incidents-365d.json` | hot → **delete at 365d** (matches the alerts lifetime: an incident is only as substantiable as the member alerts it cites) |
+| `reports-*` | `ism-reports-365d.json` | hot → **delete at 365d** (matches alerts; a NIS2/compliance report must not outlive the alert it cites) |
+| `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated are moved first (below) |
+| `incident-graphs-*.*.*` (incident graphs, incl. tenant ones) | `ism-incident-graphs-365d.json` | hot → **delete at 365d**; same rule |
+
+`force_merge` + `read_only` (warm state) shrink storage and stop writes to
+aged indices; deletion is a hard delete of the whole index at the stated age.
+Indices not matched by any pattern keep no ISM policy — retention does not
+apply to them and they grow without bound. `tools/test_ism_coverage.py` (in the
+gate) fails if WS-3 starts writing an index without a policy. `assets*` is not
+covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
+SQLite), so the `assets` index template in `infra/provision.sh` is currently
+unused. Experiment and development indices also keep no policy.
+
+### Entities and incident graphs (day-bucketed since S7b)
+
+These two are **one document per id, updated in place**, so they need a rule on
+top of the policy:
+
+- A new id goes into the day bucket of its first-seen time (`first_seen_ms` of
+  the entity; the oldest edge of the graph; today if neither is usable).
+- Later versions are written where the record already is (`canonical.py` looks
+  the id up), even if the producer now reports another first-seen time.
+- Because ISM deletes a whole index, a record updated while its bucket is more
+  than 330 days old is written into **today's** bucket, and so is a new id whose
+  first-seen bucket is already that old (a backfill). Reads prefer the newest
+  bucket; the old copy disappears with its index. A record that gets no update
+  in the last 35 days before its bucket expires is deleted with it.
+
+**Late and backfilled records.** The bucket name comes from the source's
+first-seen time, but ISM counts the 365 days from the day the bucket index was
+*created*. So how long a record that arrives late is kept depends on its age:
+
+| First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again) |
+|---|---|---|
+| more than 330 days ago (a backfill) | today's | 365 days after it arrived |
+| 330 days ago or less, its day's bucket already exists | that day's | that bucket's delete, 365 days after the bucket was created (its day, or later if it was first created late): as little as 35 days after it arrived |
+| 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 moves it to today's |
+
+An update keeps a record alive in every case: it is moved before its bucket is
+deleted (the rule above).
+
+**Why the bucket keeps the source time (S7b follow-up F6).** Bucketing these two
+families by WS-3's processing day instead would cap their bucket count at one
+per day of operation. It would not cap the cluster's: `events-*`, `alerts-*` and
+`incidents-*` are day-bucketed by source time too, with no floor, so a source
+that sends logs spread over N past days already creates up to N buckets in each
+of those families. Entities and graphs add two more buckets per such day. A
+floor on source time belongs in one rule for every family, not in these two
+alone; it is a follow-up, not built. Until then, watch the shard count after a
+replay or backfill (`GET _cat/shards?v`): each bucket is one primary shard and
+one replica (the index templates below).
+
+**Index templates (S7b follow-up F5).** `contracts/opensearch-mappings/entities.json`
+(`entities-*.*.*`) and `incident-graphs.json` (`incident-graphs-*.*.*`) give every new
+day bucket one shard, one replica and the same mapping (`dynamic: false`: the ids,
+tenant and times are mapped, the record body stays in `_source`), so buckets
+cannot drift apart. The patterns are the ISM ones, so a flat pre-S7b index
+(`entities`, `entities-{tenant}`) re-created later, by a rollback or a restore,
+does not take the template. The CI `opensearch-integration` lane proves this on
+a real cluster with the security plugin off. `infra/provision.sh` and `tools/migrate_opensearch.py`
+install them. A template applies only to indices created after it is installed:
+buckets made before keep the mapping OpenSearch guessed for them, and
+Dashboards may show a field as conflicting across old and new buckets.
+
+**Placement lookups (S7b follow-up F2).** WS-3 looks up where each id already
+lives once per batch: one `terms` search on `_id` over `entities*` (or
+`incident-graphs*`) per 500 ids that its 300-second cache does not know. That
+replaced one search per id. A 429 or 5xx answer is retried once in place; a
+second failure fails every uncached message of that family in the batch, so two
+versions of one id still fail together. Each search still fans out to every
+bucket's shards, so its cost grows with retention and tenants. It has not been
+measured under load.
+
+Limits: if you shorten the delete age below 330 days, lower
+`canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
+and only come back with their next update. Until the old index is gone,
+OpenSearch Dashboards can show both copies of a moved record. One bucket per day
+and tenant adds shards; count them on a small cluster. The live OpenSearch CI
+lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
+(`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
+flat indices, and that entity lookups work across buckets. The 365-day delete
+itself is not exercised; a short-age test policy attached the same way
+(`ism_template`) deleted its index by age on a live cluster on 2026-12-08
+(`docs/reports/live-checks-2026-12-08.md` section 2c). On your cluster, check
+`GET _plugins/_ism/explain/entities-*` after provisioning.
+
+### Migrating the older flat indices
+
+Installations that ran before S7b have flat `entities`, `entities-<tenant>`,
+`incident-graphs` and `incident-graphs-<tenant>` indices. Nothing is moved
+automatically: records already there are still read and updated there, only ids
+seen for the first time go into day buckets, and **no policy matches the flat
+indices**, so they stay until you act. Options (option 2 was rehearsed for
+`entities` on a live hardened cluster on 2026-12-08, `docs/reports/live-checks-2026-12-08.md`
+section 2c; take a snapshot first):
+
+1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,
+   not with updates.
+2. **Move them under retention:** stop `ws3-indexer`. First look the flat
+   index's ids up in every day bucket (`POST entities-*.*.*/_search` with a
+   `terms` query on `_id`, in batches): WS-3 keeps updating a flat record where
+   it is, so normally there is no hit, but an id written into a bucket by hand
+   (or by an earlier, partial migration) would otherwise end up in two places.
+   For each hit the bucket copy is the live one: delete that id from the flat
+   index. Then `POST _reindex` with `{"conflicts": "proceed", "source": {"index":
+   "entities"}, "dest": {"index": "entities-<today as YYYY.MM.DD>", "op_type":
+   "create"}}` (same for the other three names, keeping the tenant part), and
+   check that `created` equals the flat index's document count, with
+   `version_conflicts` 0 and `failures` empty. `op_type: create` is the safe
+   default either way: in the rehearsal a plain `_reindex` overwrote a record
+   already in today's bucket (seeded by hand there) with the older flat copy;
+   with `create` the bucket's record was kept and counted as a version conflict.
+   Delete the flat index, start `ws3-indexer`. The policy counts from the
+   bucket's creation, so the copied records get a full year from then. The
+   bucket lookup step was not part of the rehearsal.
+3. **Delete them.** An entity is stored again at its next update, with only the
+   history WS-9 still holds. A graph of an incident that gets no further update
+   is gone for good.
+
+## Storage estimate (events/sec to bytes — measured anchor only)
+
+OpenSearch disk use for events was not measured as a bytes-per-event number
+in any loadtest table. Size storage from the daily index growth you observe
+(`events-*` grew at exactly the offered rate in every soak) and the retention
+window above: `bytes ≈ daily_docs × avg_doc_bytes × retention_days`. The
+average document size is deployment-shaped (raw payload + OCSF fields +
+detection metadata) — measure it from your own indices; no number is
+invented here.

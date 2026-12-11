@@ -54,9 +54,9 @@ touches an existing parser. Good candidates still open:
 - Proxy / web-gateway logs *(DNS query log already ships — this is the HTTP-proxy sibling)*
 - Custom JSON
 - S7/PROFINET *(deferred on an access gap, not a doc gap — the vocabulary needed sits behind a
-  Siemens support login; see `docs/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
+  Siemens support login; see `docs/archive/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
 
-**Step-by-step walkthrough:** [docs/adding-a-parser.md](docs/adding-a-parser.md).
+**Step-by-step walkthrough:** [docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md).
 
 In short, it's three small edits:
 
@@ -127,7 +127,7 @@ fast). For
 current status, what's real vs. still a claim, and the forward roadmap, **read
 [SSOT.md](SSOT.md) first** — it's the canonical, continuously updated index and
 supersedes any version scope described in an individual spec doc under
-`docs/superpowers/specs/`.
+`docs/archive/superpowers/specs/`.
 
 In short, for triage purposes:
 
@@ -198,7 +198,7 @@ files are not uv locks and are not covered.
 - **Open an issue first** for anything beyond a small fix, so we can agree on the
   approach. Use the [issue templates](.github/ISSUE_TEMPLATE/) — there's a dedicated
   one for parser requests. Ran FENGARDE and want to report how it went, failed runs
-  included? [TESTING.md](TESTING.md) says which template fits.
+  included? [TESTING.md](docs/guides/testing.md) says which template fits.
 - **Tests pass.** `make test` (i.e. `./run_all_tests.sh`) must be green. New behavior
   needs a contract test or sample that exercises it.
 - **Changelog: add a fragment, do not edit `CHANGELOG.md`.** Put your entry in a new file

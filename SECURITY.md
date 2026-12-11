@@ -55,7 +55,7 @@ this file's title. Understand these boundaries before running it:
 > else use the **hardened profile** (`make up-hardened`): Caddy TLS edge, console
 > login, OpenSearch and Dashboards security on, prod start-up gate, Redis and
 > OpenSearch unpublished, syslog UDP on loopback, Grafana refusing `admin`/`admin`.
-> [docs/hardened-profile.md](docs/hardened-profile.md) maps every section below to
+> [docs/guides/hardened-profile.md](docs/guides/hardened-profile.md) maps every section below to
 > what that profile changes, and `python tools/check_open_surfaces.py` lists the
 > open surfaces of either profile before you start it.
 
@@ -165,10 +165,10 @@ with actual per-user identity and roles:
 - **OpenSearch's security plugin stays disabled in the demo profile** (see §1);
   the mitigation there is the network boundary (`127.0.0.1`-bound ports, never
   publish beyond localhost). The hardened profile turns it on with operator
-  passwords and its own WS-3 user (docs/hardened-profile.md).
+  passwords and its own WS-3 user (docs/guides/hardened-profile.md).
 
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
-`docs/deployment.md` for a reverse-proxy example), protection for
+`docs/guides/deployment.md` for a reverse-proxy example), protection for
 OpenSearch/Dashboards/the syslog listener (still `FENGARDE_API_KEY`/network-
 boundary only), multi-replica session sharing (sessions are in-process —
 a real multi-replica RBAC deployment needs a shared session store, tracked
@@ -248,7 +248,7 @@ policy; it is a local buffer, not an audit store.
 ### 9. Outbound alert webhooks (M4.4) send alert content to operator-configured URLs
 
 Opt-in via `contracts/webhooks/*.yml` (ships empty — no files, no outbound
-requests, ever); see `docs/webhooks.md` and `contracts/webhooks/README.md`.
+requests, ever); see `docs/guides/webhooks.md` and `contracts/webhooks/README.md`.
 Each configured webhook POSTs matching alert documents — which can contain
 attacker-influenced fields (source IPs, usernames, rule titles built from log
 content) — to a URL an **operator**, not an attacker, configures in a file
@@ -307,7 +307,7 @@ sections:**
   but change it before exposing beyond localhost. See §1.
 - **TLS / reverse-proxy** — FENGARDE services provide **no TLS of their own**.
   Production deployments are expected to terminate TLS at a reverse proxy (see
-  `docs/deployment.md` for a working nginx example) and to keep the backend
+  `docs/guides/deployment.md` for a working nginx example) and to keep the backend
   ports on the Compose/management network. Any `http://` (including webhook
   URLs and the `OLLAMA_URL` for the AI triage backend) sends its content in
   cleartext once it leaves that network boundary.
@@ -440,11 +440,11 @@ The following are **known** and **deferred** to later releases:
   API stay open by default like every other service unless an operator sets the
   relevant env var.
 - TLS between services and for external endpoints in the **demo** profile (see
-  `docs/deployment.md` for a reverse-proxy TLS example). The hardened profile
+  `docs/guides/deployment.md` for a reverse-proxy TLS example). The hardened profile
   has Caddy TLS at the edge and OpenSearch HTTPS + transport TLS with
   FENGARDE's own CA, verified by every client (roadmap S3b d); the Redis bus
   and the internal HTTP hops (nginx to WS-3, WS-3 to WS-6) stay plaintext inside
-  the compose network there too (docs/hardened-profile.md, "Known limits").
+  the compose network there too (docs/guides/hardened-profile.md, "Known limits").
 - OpenSearch security in the **demo** profile (§1: the security plugin stays
   disabled; mitigation is the network boundary only). The hardened profile turns
   it on with its own users, its own certificates and `make rotate-hardened`.
@@ -637,7 +637,7 @@ bundle and the provenance file, verifies both, compares the provenance's `config
 every service image (the list is every `services/*/Dockerfile` in the verified tarball), and checks that each
 image digest is a subject of the provenance. Negative controls follow: the same files checked against another
 repository or another tag must be rejected. Any mismatch fails the run; the run summary lists what was verified.
-The record for the latest release is the manual run cited in REPRODUCE.md (v0.13.0, 2026-12-08, run
+The record for the latest release is the manual run cited in [docs/guides/reproduce.md](docs/guides/reproduce.md) (v0.13.0, 2026-12-08, run
 48035839289, negative controls included). Until v0.13.0 the post-release run was meant to start from a
 `workflow_run` trigger, but for the v0.13.0 tag push that trigger never fired, so the check was started by hand.
 The direct call from release.yml replaces it. The self-test runs the called workflow on PRs; release.yml's own

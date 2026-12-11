@@ -1,5 +1,5 @@
 """reconstructed_links -- the eval twin and gate for ADR-012 S13 "reconstructed" process links (proposal
-``docs/proposals/2026-12-reconstructed-process-links.md`` sections 6.1, 6.3, 6.4; work package R5, synthetic half).
+``docs/design/proposals/2026-12-reconstructed-process-links.md`` sections 6.1, 6.3, 6.4; work package R5, synthetic half).
 
 WHAT IS MEASURED
     A Windows estate WITHOUT Sysmon: Security 4688 (process start, PID + start time + parent PID + parent image) and,

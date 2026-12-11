@@ -6,7 +6,7 @@ normalize -> detect -> index path.
 HONESTY NOTE (read before citing these numbers anywhere): this harness runs
 zero-infra -- one process, the in-memory bus, MemoryStore -- because the
 environment this was authored in has no Docker daemon (see
-docs/degradation-matrix.md and the M1 chaos-gate commit for why). That makes
+docs/reports/degradation-matrix.md and the M1 chaos-gate commit for why). That makes
 the numbers below a real, reproducible **CPU-bound processing-speed baseline**
 for WS-2/WS-4/WS-3's Python code, NOT a measurement of live-stack throughput:
 it excludes Redis network I/O, OpenSearch indexing latency, and any real

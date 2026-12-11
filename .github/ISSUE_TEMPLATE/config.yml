@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/supermhel/fengarde/security/advisories/new
     about: Report vulnerabilities privately through a GitHub security advisory, never in a public issue. See SECURITY.md.
   - name: How to test FENGARDE and what to report
-    url: https://github.com/supermhel/fengarde/blob/main/TESTING.md
+    url: https://github.com/supermhel/fengarde/blob/main/docs/guides/testing.md
     about: The paths you can run (one-minute, no Docker, full stack) and which template fits your result.

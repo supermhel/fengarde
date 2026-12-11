@@ -188,7 +188,8 @@ def test_journald_sshd_session_capture():
     # OpenSSH 9.8+ (Debian 13) logs logins as `sshd-session`: a real journalctl -o json entry (debian:trixie-slim, OpenSSH
     # 10.0p2, 2026-11-07) must reach linux_ssh with user + source IP, not stay generic_syslog.
     import json
-    sample = json.loads((ROOT / "docs" / "shipping" / "samples" / "linux-sshd-session.journald.json").read_text(encoding="utf-8"))
+    samples = ROOT / "docs" / "guides" / "shipping" / "samples"
+    sample = json.loads((samples / "linux-sshd-session.journald.json").read_text(encoding="utf-8"))
     check(sample["SYSLOG_IDENTIFIER"] == "sshd-session" and sample["_COMM"] == "sshd-session", "sshd-session sample lost its identifier")  # noqa: E501
     for ident in ("sshd-session", "sshd-auth"):
         p, event, errors = full_path("generic_syslog", dict(sample, SYSLOG_IDENTIFIER=ident, _COMM=ident))

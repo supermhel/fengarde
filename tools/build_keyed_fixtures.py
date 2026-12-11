@@ -5,7 +5,7 @@
 Why it exists: the console's edge/link evidence panel (ADR-012 WP 9) needs an incident whose member alerts share an
 ADR-012 key, and neither the recorded lab scenario nor the AI-to-OT chain has one. This scenario shows such links.
 
-What is real and what is generated (docs/console-demo.md says the same, in prose):
+What is real and what is generated (docs/guides/console-demo.md says the same, in prose):
 
   * INPUT is synthetic and builder-authored: the evaluation twin's keyed storyline ``endpoint_macro_c2``
     (eval/twin/storyline_endpoint_macro_c2.py, seed 7: Sysmon-shaped process records whose ProcessGuid /

@@ -15,7 +15,7 @@ Trust (ADR-012 "Scope trust", as amended by S2 on 2026-12-02):
   the trust is ``asserted``.
 * A peer address (``siem.sender.ip``) is NEVER an identity: on Docker Desktop
   every outside sender reaches ws1 as the gateway address (B8,
-  docs/live-verification-2026-12-02.md section 5), and a UDP source can be
+  docs/reports/live-verification-2026-12-02.md section 5), and a UDP source can be
   forged. It is neither hashed as the sender nor a reason for ``observed``.
 * ``FENGARDE_WS1_DIRECT`` is retired: it no longer upgrades trust and no longer
   puts anything into the hash (``ws1_direct_is_set`` exists only so ws4 can warn

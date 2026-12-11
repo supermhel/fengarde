@@ -8,7 +8,7 @@ messages). Every control decision stays with WS-4 (firing), WS-8 (promoting),
 or the analyst -- this module just answers "which identity does this alert
 name, and when was it first/last seen".
 
-Design -- ADR-009 (docs/adr/009-entity-plane-bus-topics.md). Entity resolution
+Design -- ADR-009 (docs/design/adr/009-entity-plane-bus-topics.md). Entity resolution
 consumes `alerts`, extracts the same trackable entities WS-8 correlation tracks
 (services/ws8-correlation/correlator.py:564-612: actor:user.name, src ip,
 device mac-or-hostname -- plus dst_endpoint.ip, see INTERFACE.md), canonically

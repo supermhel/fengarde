@@ -17,7 +17,7 @@
   template, or more than one, when a flat pre-S7b name matches one, or when `provision.sh` does not install a
   template file. Proven in live CI with the security plugin off (`opensearch-integration`): a new day bucket
   takes the template (one shard, `entity_id` keyword, `first_seen_ms` date) and a flat index does not.
-- `docs/sizing.md` explains why entity and graph buckets keep the source's first-seen day (S7b follow-up F6),
+- `docs/guides/sizing.md` explains why entity and graph buckets keep the source's first-seen day (S7b follow-up F6),
   how long late and backfilled records are kept, and how the new lookup and the templates behave. A floor on
   source time would have to cover every day-bucketed family (`events-*`, `alerts-*` and `incidents-*` spread the
   same way), so it is a follow-up and not built. `test_canonical_bucketing.py` pins the behaviour: one bucket

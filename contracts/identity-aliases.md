@@ -72,4 +72,4 @@ times older than the limit are replaced by receipt time ("now"). **Shipper lag:*
 limit (e.g. under 150 s for a 300 s window) keeps its record time; a longer-delayed record is counted at its arrival time,
 which is the correct live behaviour but can bunch a large post-outage backlog into one window.
 The eval harness stamps `received_at` equal to the synthetic event time, so the clamp does not change its measurements.
-Live proof: `docs/live-proof-f2-f4-2026-10-22.md`.
+Live proof: `docs/reports/live-proof-f2-f4-2026-10-22.md`.

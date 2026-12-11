@@ -253,7 +253,7 @@ def test_cache():
 
 
 def test_source_time_spread():
-    """S7b follow-up F6, as documented in docs/sizing.md: the bucket keeps the source's
+    """S7b follow-up F6, as documented in docs/guides/sizing.md: the bucket keeps the source's
     first-seen day, so a replay spread over N past days makes N buckets; only first-seen
     times older than REHOME_AFTER_DAYS (a backfill) collapse into today's bucket."""
     canonical._LOCATORS.clear()

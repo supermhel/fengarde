@@ -5,7 +5,7 @@
   `linux_ssh`, `siemens_netsyslog`) are accepted; a bad spec or a failed bind is logged and makes `/health` answer 503. The extra ports
   share the main listener's token buckets, spool and counters (with no main listener running they get their own
   dispatcher without a spool; each extra TCP port has its own connection budget); `/metrics` adds `syslog_extra_listeners*` and
-  `syslog_declared_events_produced_<type>`. Recipe: `docs/shipping/network-gear.md`. A port declared
+  `syslog_declared_events_produced_<type>`. Recipe: `docs/guides/shipping/network-gear.md`. A port declared
   `siemens_netsyslog` sends every line to the Siemens parser first, so SCALANCE sentences on a facility other than
   local0 are no longer left to the generic path (HTTP still refuses that type).
 - **WS-2: declared text-line fallback.** When the parser of a declared text-line type declines a line, WS-2 now

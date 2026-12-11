@@ -27,7 +27,7 @@ disable are bypassed. A rule mis-bucketed into a `class_uid` no event
 carries -- the exact defect class `engine.py`'s `_bucketable_class_uid()`
 records as found-in-review -- still reports FIRED here. Say "its condition
 fires", not "it fires in the pipeline". See
-`docs/superpowers/specs/2026-07-22-mitre-fire-check.md` for the full design
+`docs/archive/superpowers/specs/2026-07-22-mitre-fire-check.md` for the full design
 note and this distinction stated in one place.
 
 Stateful rules (window_seconds+threshold, optionally distinct_field or

@@ -6,7 +6,7 @@ DIFFERENTLY from `opcua_audit.py`. Read this before adding a third.
 **This is NOT a vendor audit-log parser.** OPC UA and (deferred) S7/PROFINET
 are judged on whether a vendor publishes a structured, documented AUDIT-EVENT
 format -- OPC UA does (Part 5), S7's event *vocabulary* doesn't (access-
-gated, see `docs/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`).
+gated, see `docs/archive/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`).
 Modbus/TCP (Modbus Application Protocol Specification V1.1b3, a fully public,
 no-login-required spec) has NO audit-event format at all -- it is a bare
 request/response control protocol with no concept of "this write was

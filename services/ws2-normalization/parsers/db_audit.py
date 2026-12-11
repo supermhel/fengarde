@@ -9,7 +9,7 @@ never fire on real data, the exact bug class flagged in
 Vendor-agnostic: Oracle/SQL-Server/Postgres audit logs converge on the same
 shape once shipped through a collector — {operation, object, user, host, ip,
 timestamp}. A vendor-specific parser can be split out later without touching
-this one (per-source isolation, `docs/adding-a-parser.md`).
+this one (per-source isolation, `docs/guides/adding-a-parser.md`).
 
 Activity_id mapping (Contract A / ocsf-classes.md, Datastore Activity):
     1 Query, 2 Write, 3 Update, 4 Delete, 5 Privileged Op

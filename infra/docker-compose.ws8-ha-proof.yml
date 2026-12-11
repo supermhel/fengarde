@@ -1,5 +1,5 @@
 # Override for running the FULL docker-compose.ha.yml stack as an isolated proof next to the default dev stack
-# (docs/ws8-shared-correlator-state-design.md, "Live proof, full HA stack"). Only host-side collisions are changed:
+# (docs/design/ws8-shared-correlator-state.md, "Live proof, full HA stack"). Only host-side collisions are changed:
 # published ports of ws1/ws6/ws7, the two fixed-name one-shot init containers the dev stack also owns, and a smaller
 # OpenSearch heap so three nodes fit beside it. Nothing about the topology or the services changes.
 #   export COMPOSE_PROJECT_NAME=ws8haproof REDIS_PASSWORD=proofpw
