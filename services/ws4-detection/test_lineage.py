@@ -74,6 +74,17 @@ def consistent(tr) -> str:
             return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones"
     if any(h.snd is None or tr._senders.get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
         return "a host's sender is not in the sender table"
+    drop_q = getattr(tr, "_drop_q", None)
+    if drop_q is not None:                                  # the per-sender dropped-host table (S10 round)
+        if sum(len(q.items) for q in drop_q.values()) != len(tr._dropped) or set(tr._drop_owner) != set(tr._dropped):
+            return "dropped-host queues disagree with the dropped-host table"
+        if any(not q.items for q in drop_q.values()) or len(tr._dropped) > tr.drop_cap:
+            return "an empty dropped-host queue is kept, or the table is over its cap"
+        if any(tr._drop_owner[d] is not q for q in drop_q.values() for d in q.items):
+            return "a dropped host's owner is not its queue"
+        buckets = {(n, k) for n, b in tr._drop_by_n.items() for k in b}
+        if buckets != {(len(q.items), q.key) for q in drop_q.values()} or tr._drop_max != max(tr._drop_by_n, default=0):
+            return "dropped-host count buckets disagree with the queues"
     for key, h in tr._hosts.items():
         if h.size != sum(len(v) for v in h.procs.values()):
             return f"{key}: size {h.size} != lifetimes held"
@@ -614,6 +625,102 @@ def review_311_s9_n20_cases() -> None:
         check(len(chain(tr, kid)) == 1, f"N20 ({ahead // S} s ahead, corrected, dropped): links after LAG_GUARD, not "
                                         f"when the old clock is reached: {chain(tr, kid)} {tr.reject_counts}")
 
+
+def _probe_r_tail(tr, t1, svc, host="H", auth="A"):
+    """The second half of review probe R: the dropped host comes back, steps back, gets a late older start of pid 100,
+    then a child names pid 100. Returns the child's chain."""
+    tr.observe(ev("start", 2, t1 + 200 * S, host=host, auth=auth))
+    tr.observe(ev("start", 3, t1 - 100 * S, host=host, auth=auth))
+    tr.observe(ev("start", 100, t1 - 50 * S, host=host, auth=auth, image=svc))
+    kid = ev("start", 700, t1 + 20 * S, host=host, auth=auth, ppid=100, parent_image=svc)
+    tr.observe(kid)
+    return chain(tr, kid)
+
+
+def review_311_s10_cases() -> None:
+    """Re-review of PR #311 at b91470ca. S10: wrong-parent links after a drop with no attacker. R2: one record 110 s
+    late before the drop lowered the floor to that record's time. G: a child later than everything the dropped state
+    covered linked to a late OLDER start of a still-running parent (the check looked at the child's time only). Also:
+    the dropped-host table is shared out per sender, so another token's churn no longer forgets a victim's floor."""
+    svc = r"c:\windows\system32\services.exe"
+    t1 = T0
+
+    # --- R2: probe R plus ONE record 110 s late before the drop ----------------------------------------------------
+    tr = L.LineageTracker(max_hosts=1)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, t1, host="H", auth="A", image=svc))
+    tr.observe(ev("exit", 100, t1 + 25 * S, host="H", auth="A", image=svc))
+    tr.observe(ev("start", 60, t1 + 25 * S - 110 * S, host="H", auth="A"))   # one record 110 s late: an epoch
+    tr.observe(ev("start", 1, t1 + 30 * S, host="X", auth="B"))              # H is dropped
+    got = _probe_r_tail(tr, t1, svc)
+    check(got == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"R2: a late record before the drop does not lower the floor: {got} {tr.reject_counts}")
+
+    # --- G: the parent keeps running; the child is later than everything the dropped state covered ----------------
+    tr = L.LineageTracker(max_hosts=1)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, t1, host="H", auth="A", image=svc))         # the real parent, never exits
+    tr.observe(ev("start", 61, t1 + 30 * S, host="H", auth="A"))
+    tr.observe(ev("start", 1, t1 + 40 * S, host="X", auth="B"))              # H is dropped (covered up to t1 + 30 s)
+    tr.observe(ev("start", 100, t1 - 50 * S, host="H", auth="A", image=svc))  # back: a late older pid-100 start first
+    tr.observe(ev("start", 62, t1 + 200 * S, host="H", auth="A"))
+    kid = ev("start", 700, t1 + 300 * S, host="H", auth="A", ppid=100, parent_image=svc)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"G: no link to a parent start inside the dropped state's time: {chain(tr, kid)} {tr.reject_counts}")
+    tr.observe(ev("start", 101, t1 + 310 * S, host="H", auth="A", image=svc))
+    kid2 = ev("start", 701, t1 + 311 * S, host="H", auth="A", ppid=101, parent_image=svc)
+    tr.observe(kid2)
+    check(len(chain(tr, kid2)) == 1, f"G: a parent started after the covered time links: {chain(tr, kid2)}")
+
+    # --- a step back of MORE than HORIZON just before the drop is a clock correction: not kept (the documented
+    # residual; N20's cases need it) -----------------------------------------------------------------------------
+    tr = L.LineageTracker(max_hosts=1)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 50, T0 + 3600 * S, host="H", auth="A"))
+    tr.observe(ev("start", 51, T0, host="H", auth="A"))
+    h = next(v for k, v in tr._hosts.items() if k[3] == "H")
+    check(h.hi == 0, f"a step back of more than HORIZON does not keep the earlier epoch's time: {h.hi}")
+
+    # --- per-sender dropped-host table: another token's churn forgets only its own drops --------------------------
+    tr = L.LineageTracker(max_hosts=2, drop_cap=10)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, t1, host="H", auth="A", image=svc))
+    tr.observe(ev("exit", 100, t1 + 25 * S, host="H", auth="A", image=svc))
+    tr._drop_host(next(k for k in tr._hosts if k[3] == "H"))                 # H is dropped (any cause)
+    for k in range(60):                                                      # token B churns: 50+ drops of its own
+        tr.observe(ev("start", 1, t1 + 40 * S + k, host=f"C{k}", auth="B"))
+    check(tr.stats["dropped_floors_forgotten_total"] > 0 and consistent(tr) == "",
+          f"the table stays bounded under churn: {tr.stats['dropped_floors_forgotten_total']} {consistent(tr)}")
+    got = _probe_r_tail(tr, t1, svc)
+    check(got == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"another token's churn does not make H forget its floor (probe R stays rejected): {got} {tr.reject_counts}")
+    check(consistent(tr) == "", f"consistent after H came back: {consistent(tr)}")
+    # one sender's own churn forgets its own oldest drops first
+    tr = L.LineageTracker(max_hosts=1, drop_cap=4)
+    for k in range(10):
+        tr.observe(ev("start", 1, T0 + k * S, host=f"O{k}", auth="A"))
+    key9 = next(iter(tr._hosts))
+    newest = {L._key_digest(key9[:3] + (f"O{k}",) + key9[4:]) for k in range(5, 9)}
+    check(set(tr._dropped) == newest and consistent(tr) == "",
+          f"own churn keeps its newest 4 drops (O5-O8): {len(tr._dropped)} {consistent(tr)}")
+
+    # --- drop-table fuzz: small caps, hosts that come back, several senders; the bookkeeping stays exact ---------
+    import random  # noqa: PLC0415
+    rnd = random.Random(1010)
+    tr = L.LineageTracker(max_hosts=6, drop_cap=7)
+    for i in range(4000):
+        who = rnd.choice(["A", "B", "B", "C", "D"])
+        tr.observe(ev("start", rnd.randrange(1, 9), T0 + i * 100, host=f"{who}{rnd.randrange(12)}", auth=who))
+        if i % 50 == 0:
+            check(consistent(tr) == "", f"drop-table fuzz {i}: {consistent(tr)}")
+    check(consistent(tr) == "" and tr.stats["dropped_floors_forgotten_total"] > 0, f"drop-table fuzz end: {consistent(tr)}")
+
+    # --- reservations with no sender seen (a typo reserves for nobody): counted ----------------------------------
+    tr = L.LineageTracker(max_hosts=10, reserved="t1/A=3,t1/typo=2")
+    tr.observe(ev("start", 1, T0, host="A0", auth="A"))
+    check(tr.metrics()["reserved_unseen"] == 1, f"one reservation has no sender yet: {tr.metrics()['reserved_unseen']}")
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -829,6 +936,7 @@ def main() -> int:
     review_311_fair_share_cases()
     review_311_s7_s8_cases()
     review_311_s9_n20_cases()
+    review_311_s10_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")

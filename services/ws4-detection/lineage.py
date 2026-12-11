@@ -56,8 +56,8 @@ prunes (pruning follows event time); the caps, not pruning, bound it. A host's t
 than a quarter of its peak (Python dicts never shrink, review S5). A dropped host loses every lifetime it held, so a
 child of a process started before the drop never links (no start is held: rule 6). A clock step back past a host's
 first sight makes it cold from the step, not until that later first sight (review N16); a host that was DROPPED and
-comes back rejects every lookup at or before the latest event time of its last clock epoch (S8, N20), so that
-step cannot warm it over lost lifetimes. Capacity: ``INTERFACE.md``.
+comes back rejects a link whose child or parent start is at or before the latest time its dropped state covered
+(S8, N20, S10), so a clock step or a late older start cannot link over lost lifetimes. Capacity: ``INTERFACE.md``.
 
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
 to a lifetime the other replica already saw closed: a false link, not only a miss. ``lineage_enabled`` therefore
@@ -213,9 +213,20 @@ class _Sender:
         return self.units - self.ures if by_units else self.hosts - self.res
 
 
+class _DropQ:
+    """One sender's dropped hosts, oldest first (review of PR #311 at b91470ca): the dropped-host table is shared out
+    per sender like hosts, so one sender's churn forgets only its own oldest drops. ``key`` is the sender's 128-bit
+    digest (no strings held)."""
+    __slots__ = ("key", "items")
+
+    def __init__(self, key: int):
+        self.key = key
+        self.items: dict[int, None] = {}
+
+
 class _Host:
     __slots__ = ("procs", "tomb", "warm_since", "max_ts", "last_exit", "buckets", "touched", "size", "epoch",
-                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor")
+                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor", "hi")
 
     def __init__(self, ts: int):
         # act/heap: each pid unit's last activity and a lazy min-heap of (activity, pid), so evicting the least
@@ -229,6 +240,7 @@ class _Host:
         self.warm_since = ts
         self.max_ts = ts
         self.floor = 0                          # lookups at or before this were covered by a dropped state (S8)
+        self.hi = 0                             # latest time of earlier epochs reached by small steps back (S10)
         self.last_exit: Optional[int] = None
         self.buckets: dict[int, list[int]] = {}  # horizon bucket -> [starts, missed exits]
         self.touched = 0                        # tracker arrival counter at the last record (not event time)
@@ -256,6 +268,11 @@ class LineageTracker:
         # (tenant, the S2 sender string ws4 builds for a token id) -> its reservation
         self._reserved = {(t, json.dumps(["token", sid], separators=(",", ":"))): n for (t, sid), n in res.items()}
         self._dropped: dict[int, int] = {}                   # host key digest -> latest event time it covered (S8)
+        self._drop_owner: dict[int, _DropQ] = {}             # host key digest -> the queue of the sender that held it
+        self._drop_q: dict[int, _DropQ] = {}                 # sender digest -> its dropped hosts, oldest first
+        self._drop_by_n: dict[int, dict[int, None]] = {}     # entries held -> senders holding that many (count buckets)
+        self._drop_max = 0                                   # the most entries any sender holds
+        self._reserved_seen: set[tuple] = set()              # reserved senders that have sent a host
         self._hosts: dict[tuple, _Host] = {}
         self._senders: dict[tuple, _Sender] = {}             # fair-share identity -> its hosts (review S6)
         self._by_hosts: list[tuple[int, int, tuple]] = []    # lazy max-heap (-hosts, seq, fid): sender holding most hosts
@@ -397,15 +414,11 @@ class LineageTracker:
         lookup at or before the latest event time its state covered links (review S8: a clock step on the returning
         host could otherwise warm it over the time the dropped state covered and link a child to an older start)."""
         hh = self._hosts.pop(k)
-        d = _key_digest(k)
-        self._dropped.pop(d, None)
-        # The current clock epoch's latest time (review N20): an all-time high would keep a host blind after its
-        # clock was corrected (an hour ahead, or one record dated years ahead, then stepped back). Lifetimes of older
-        # epochs never joined a later child anyway (a hop never crosses epochs).
-        self._dropped[d] = max(hh.max_ts, hh.floor)
-        if len(self._dropped) > self.drop_cap:
-            del self._dropped[next(iter(self._dropped))]
-            self.stats["dropped_floors_forgotten_total"] += 1
+        assert hh.snd is not None
+        # The latest time of the current clock epoch and of earlier epochs left by a step back of at most HORIZON
+        # (review S10: one record 110 s late used to lower the floor to its own time), but not the all-time high
+        # (review N20: a host whose clock was an hour or ten years ahead and was corrected would stay blind).
+        self._remember_drop(_key_digest(k), max(hh.max_ts, hh.hi, hh.floor), hh.snd.fid)
         self._lifetimes -= hh.size
         self._tombs -= len(hh.tomb)
         s = hh.snd
@@ -416,6 +429,49 @@ class LineageTracker:
             del self._senders[s.fid]
         else:
             self._rank(s)
+
+    def _requeue(self, q: _DropQ, before: int) -> None:
+        """Move ``q`` from the bucket of senders holding ``before`` entries to the bucket for its size now (count
+        buckets: finding the sender holding the most entries is O(1), and costs one dict slot per sender)."""
+        after = len(q.items)
+        if before:
+            b = self._drop_by_n[before]
+            del b[q.key]
+            if not b:
+                del self._drop_by_n[before]
+                if self._drop_max == before:
+                    self._drop_max = after      # sizes move by one: the next largest bucket is ``after``
+        if after:
+            self._drop_by_n.setdefault(after, {})[q.key] = None
+            self._drop_max = max(self._drop_max, after)
+        else:
+            del self._drop_q[q.key]
+
+    def _remember_drop(self, d: int, floor: int, fid: tuple) -> None:
+        """Hold a dropped host's floor. Past ``drop_cap`` entries, the OLDEST entry of the sender holding the most
+        entries is forgotten (fair share, like hosts): one sender's churn forgets only its own drops. O(1)."""
+        fk = _key_digest(fid)
+        q = self._drop_q.get(fk)
+        if q is None:
+            q = self._drop_q[fk] = _DropQ(fk)
+        self._dropped[d] = floor
+        self._drop_owner[d] = q
+        q.items[d] = None
+        self._requeue(q, len(q.items) - 1)
+        while len(self._dropped) > self.drop_cap:
+            victim = self._drop_q[next(iter(self._drop_by_n[self._drop_max]))]
+            self._forget_drop(next(iter(victim.items)))
+            self.stats["dropped_floors_forgotten_total"] += 1
+
+    def _forget_drop(self, d: int) -> int:
+        """Remove ``d`` from the dropped-host table (the host came back, or its sender's oldest entry is forgotten);
+        returns its floor, 0 when it is not held."""
+        floor = self._dropped.pop(d, 0)
+        q = self._drop_owner.pop(d, None)
+        if q is not None:
+            del q.items[d]
+            self._requeue(q, len(q.items) + 1)
+        return floor
 
     def _tombstone(self, h: _Host, pid: int, t: int) -> None:
         """Block lookups of ``pid`` at or before ``t``; counts a new entry against the memory guard."""
@@ -432,10 +488,12 @@ class LineageTracker:
             while len(self._hosts) >= self.max_hosts and self._evict_host(by_units=False, me=fid):
                 self.stats["evicted_hosts_total"] += 1
             h = self._hosts[key] = _Host(ts)
-            h.floor = self._dropped.pop(_key_digest(key), 0)
+            h.floor = self._forget_drop(_key_digest(key))
             s = self._senders.get(fid)
             if s is None:
                 res = self._reserved.get((fid[0], fid[2]), 0) if fid[1] == "auth" else 0
+                if res:
+                    self._reserved_seen.add((fid[0], fid[2]))
                 s = self._senders[fid] = _Sender(fid, res, res * self.max_lifetimes // self.max_hosts)
             s.hosts += 1
             h.snd = s
@@ -478,6 +536,10 @@ class LineageTracker:
             # never cross epochs, so no link straddles the step (recall loss only). The reference restarts here.
             self.stats["clock_step_total"] += 1
             h.epoch += 1
+            # A step back of at most HORIZON is a late record or a small correction: what the earlier epoch held
+            # still counts for the dropped-host floor (S10). A larger step is a clock correction: the earlier times
+            # were on a wrong clock and would only blind the host after a drop (N20).
+            h.hi = max(h.hi, h.max_ts) if h.max_ts - ts <= self.horizon_ms else 0
             h.max_ts = ts
             h.last_prune = ts
             if h.warm_since > ts:
@@ -664,6 +726,11 @@ class LineageTracker:
             self._reject("parent_start_unseen")
             return None
         s = cand[-1]
+        if s.start <= h.floor:
+            # The parent start falls in the time a dropped state covered (S10): a later start of the same pid may have
+            # been held there and lost, so this older one is not known to be the parent, even for a later child.
+            self._reject("host_dropped")
+            return None
         if ppid == child_pid and s.start == t_child:
             self._reject("self")
             return None
@@ -734,5 +801,8 @@ class LineageTracker:
 
     def metrics(self) -> dict:
         return {**self.stats, "hosts": len(self._hosts),
-                "lifetimes": self._lifetimes, "tombstones": self._tombs,
+                "lifetimes": self._lifetimes, "tombstones": self._tombs, "dropped_hosts_held": len(self._dropped),
+                # configured reservations no host has been seen for: a typo reserves for nobody and shrinks the
+                # unreserved slots (ws4 exports it as lineage_reserved_unseen)
+                "reserved_unseen": len(self._reserved) - len(self._reserved_seen),
                 "rejects": dict(sorted(self.reject_counts.items()))}
