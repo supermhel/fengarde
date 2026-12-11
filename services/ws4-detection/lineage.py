@@ -56,7 +56,7 @@ prunes (pruning follows event time); the caps, not pruning, bound it. A host's t
 than a quarter of its peak (Python dicts never shrink, review S5). A dropped host loses every lifetime it held, so a
 child of a process started before the drop never links (no start is held: rule 6). A clock step back past a host's
 first sight makes it cold from the step, not until that later first sight (review N16); a host that was DROPPED and
-comes back rejects every lookup at or before the latest event time its dropped state covered (review S8), so that
+comes back rejects every lookup at or before the latest event time of its last clock epoch (S8, N20), so that
 step cannot warm it over lost lifetimes. Capacity: ``INTERFACE.md``.
 
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
@@ -90,8 +90,9 @@ COMPACT_MIN = 8                # tables rebuilt once a host holds < 1/4 of a pea
                                # never has fewer than 8 slots, so below this there is nothing to give back)
 SEEN_CAP = 32_768              # recent record identities kept to drop at-least-once redeliveries
 DROP_CAP = 32_768              # dropped hosts whose covered event time is remembered (review S8)
-RESERVED_ENV = "FENGARDE_LINEAGE_RESERVED_HOSTS"   # "<sender id>=<hosts>,..." reserved host shares (review S7)
+RESERVED_ENV = "FENGARDE_LINEAGE_RESERVED_HOSTS"   # "[<tenant>/]<sender id>=<hosts>,..." reserved shares (S7, S9)
 _SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")  # ws1's per-sender id grammar (tools/hardened_env.py)
+_TENANT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")  # shared.envelope's tenant_id grammar
 MISSED_EXIT_RATE = 0.01        # above this per-host rate, every link on the host is lifetime_untracked
 MAX_HOPS = 8                   # ADR-012 path cap
 GRADES = ("lifetime_tracked", "lifetime_untracked")
@@ -107,20 +108,28 @@ def _env_int(env, name: str, default: int, lo: int) -> int:
     return v if v >= lo else default
 
 
-def parse_reserved(raw: str, max_hosts: int) -> tuple[dict[str, int], str]:
-    """``FENGARDE_LINEAGE_RESERVED_HOSTS`` -> ({sender id: reserved hosts}, note). ``<id>=<hosts>`` pairs, comma
-    separated; ``id`` is a ws1 per-sender token id. The reservations must add up to less than ``max_hosts`` (some room is
-    always left for everyone else). Anything invalid reserves NOTHING and says why in the note (ws4 logs it at start):
-    a typo must not silently hand one sender a bigger share than the operator meant."""
+def parse_reserved(raw: str, max_hosts: int) -> tuple[dict[tuple[str, str], int], str]:
+    """``FENGARDE_LINEAGE_RESERVED_HOSTS`` -> ({(tenant, sender id): reserved hosts}, note). ``[<tenant>/]<id>=<hosts>``
+    pairs, comma separated: ``id`` is a ws1 per-sender token id and ``tenant`` the ``TENANT_ID`` of the ws1 that holds
+    it (``default`` when left out). Token ids are chosen per ws1 instance, so the same id in two tenants is two
+    senders (review S9): a reservation names exactly one of them. ``hosts`` is 1 to 9 ASCII digits. The reservations
+    must add up to less than ``max_hosts`` (some room is always left for everyone else). Anything invalid reserves
+    NOTHING and says why in the note, which ws4 logs at start: a typo must neither stop ws4 nor silently hand a sender
+    a bigger share than the operator meant (review N21)."""
     raw = (raw or "").strip()
     if not raw:
         return {}, "no reserved host shares (every sender gets an equal share)"
-    out: dict[str, int] = {}
+    out: dict[tuple[str, str], int] = {}
     for i, pair in enumerate((p.strip() for p in raw.split(",") if p.strip()), 1):
-        sid, sep, n = pair.partition("=")
-        if not sep or not _SENDER_ID.fullmatch(sid) or not n.isdigit() or int(n) < 1 or sid in out:
-            return {}, f"{RESERVED_ENV} pair #{i} is not <sender id>=<hosts> (or repeats an id): nothing reserved"
-        out[sid] = int(n)
+        who, sep, n = pair.partition("=")
+        tenant, slash, sid = who.rpartition("/")
+        tenant = tenant if slash else "default"
+        key = (tenant, sid)
+        if (not sep or not _SENDER_ID.fullmatch(sid) or not _TENANT.fullmatch(tenant) or not n.isascii()
+                or not n.isdigit() or len(n) > 9 or int(n) < 1 or key in out):
+            return {}, (f"{RESERVED_ENV} pair #{i} is not [<tenant>/]<sender id>=<hosts> with 1-9 digits (or repeats "
+                        "a sender): nothing reserved")
+        out[key] = int(n)
     if sum(out.values()) >= max_hosts:
         return {}, f"{RESERVED_ENV} reserves {sum(out.values())} hosts, not fewer than MAX_HOSTS {max_hosts}: nothing reserved"
     return out, f"reserved host shares for {len(out)} sender(s), {sum(out.values())} of {max_hosts} hosts"
@@ -206,7 +215,7 @@ class _Sender:
 
 class _Host:
     __slots__ = ("procs", "tomb", "warm_since", "max_ts", "last_exit", "buckets", "touched", "size", "epoch",
-                 "last_prune", "act", "heap", "tok", "peak", "snd", "hi", "floor")
+                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor")
 
     def __init__(self, ts: int):
         # act/heap: each pid unit's last activity and a lazy min-heap of (activity, pid), so evicting the least
@@ -219,7 +228,6 @@ class _Host:
         self.tomb: dict[int, int] = {}          # pid -> lookups at or before this time are blocked
         self.warm_since = ts
         self.max_ts = ts
-        self.hi = ts                            # latest event time ever recorded for the host (never reset)
         self.floor = 0                          # lookups at or before this were covered by a dropped state (S8)
         self.last_exit: Optional[int] = None
         self.buckets: dict[int, list[int]] = {}  # horizon bucket -> [starts, missed exits]
@@ -236,19 +244,17 @@ class LineageTracker:
     def __init__(self, *, eps_ms: int = EPS_MS, horizon_ms: int = HORIZON_MS, lag_guard_ms: int = LAG_GUARD_MS,
                  host_cap: int = HOST_CAP, max_hosts: int = MAX_HOSTS, missed_exit_rate: float = MISSED_EXIT_RATE,
                  max_hops: int = MAX_HOPS, max_lifetimes: Optional[int] = None, seen_cap: int = SEEN_CAP,
-                 tomb_cap: int = TOMB_CAP, reserved: Optional[dict[str, int]] = None, drop_cap: int = DROP_CAP):
+                 tomb_cap: int = TOMB_CAP, reserved: Optional[str] = None, drop_cap: int = DROP_CAP):
         self.eps_ms, self.horizon_ms, self.lag_guard_ms = eps_ms, horizon_ms, lag_guard_ms
         self.host_cap, self.max_hosts, self.missed_exit_rate = host_cap, max_hosts, missed_exit_rate
         self.max_hops = max_hops
         self.max_lifetimes = (max_lifetimes if max_lifetimes is not None
                               else _env_int(os.environ, "FENGARDE_LINEAGE_MAX_LIFETIMES", MAX_LIFETIMES, 1))
         self.seen_cap, self.tomb_cap, self.drop_cap = seen_cap, tomb_cap, drop_cap
-        if reserved is None:
-            reserved, self.reserved_note = parse_reserved(os.environ.get(RESERVED_ENV, ""), max_hosts)
-        else:
-            self.reserved_note = "reserved host shares passed in"
-        # fair-share identity of a token sender -> its reservation (the S2 sender string ws4 builds for the id)
-        self._reserved = {json.dumps(["token", sid], separators=(",", ":")): n for sid, n in reserved.items()}
+        res, self.reserved_note = parse_reserved(os.environ.get(RESERVED_ENV, "") if reserved is None else reserved,
+                                                 max_hosts)
+        # (tenant, the S2 sender string ws4 builds for a token id) -> its reservation
+        self._reserved = {(t, json.dumps(["token", sid], separators=(",", ":"))): n for (t, sid), n in res.items()}
         self._dropped: dict[int, int] = {}                   # host key digest -> latest event time it covered (S8)
         self._hosts: dict[tuple, _Host] = {}
         self._senders: dict[tuple, _Sender] = {}             # fair-share identity -> its hosts (review S6)
@@ -290,12 +296,13 @@ class LineageTracker:
 
     @staticmethod
     def _fair_id(event: dict, key: tuple) -> tuple:
-        """The identity hosts are shared out by (review S6): the authenticated sender when bound (one identity over all
-        tenants, so a reservation is held once), else the peer address, else the source label, per tenant. Eviction
-        priority only: it never makes a link or a trust claim."""
+        """The identity hosts are shared out by (review S6): the authenticated sender when bound, else the peer address,
+        else the source label, always per tenant. Token ids are chosen per ws1 instance (one ``TENANT_ID`` each), so the
+        same id in two tenants is two senders and never shares a share or a reservation (review S9). Eviction priority
+        only: it never makes a link or a trust claim."""
         tenant, sender, bound = key[0], key[1], key[2]
         if bound:
-            return ("", "auth", sender)
+            return (tenant, "auth", sender)
         snd = _d(_d(event.get("siem")).get("sender"))
         for kind in ("ip", "source"):
             v = snd.get(kind)
@@ -392,7 +399,10 @@ class LineageTracker:
         hh = self._hosts.pop(k)
         d = _key_digest(k)
         self._dropped.pop(d, None)
-        self._dropped[d] = max(hh.hi, hh.floor)
+        # The current clock epoch's latest time (review N20): an all-time high would keep a host blind after its
+        # clock was corrected (an hour ahead, or one record dated years ahead, then stepped back). Lifetimes of older
+        # epochs never joined a later child anyway (a hop never crosses epochs).
+        self._dropped[d] = max(hh.max_ts, hh.floor)
         if len(self._dropped) > self.drop_cap:
             del self._dropped[next(iter(self._dropped))]
             self.stats["dropped_floors_forgotten_total"] += 1
@@ -425,7 +435,7 @@ class LineageTracker:
             h.floor = self._dropped.pop(_key_digest(key), 0)
             s = self._senders.get(fid)
             if s is None:
-                res = self._reserved.get(fid[2], 0) if fid[1] == "auth" else 0
+                res = self._reserved.get((fid[0], fid[2]), 0) if fid[1] == "auth" else 0
                 s = self._senders[fid] = _Sender(fid, res, res * self.max_lifetimes // self.max_hosts)
             s.hosts += 1
             h.snd = s
@@ -476,7 +486,6 @@ class LineageTracker:
                 # (review N16). Nothing older than this record is held for the new epoch, so this is first sight.
                 h.warm_since = ts
         h.max_ts = max(h.max_ts, ts)
-        h.hi = max(h.hi, ts)
         # Host LRU by ARRIVAL, never by the sender's clock (review S4): a sender that dates records years ahead used
         # to pin its hosts at the top of the heap, so every real host fought over the slots left.
         self._arrival += 1

@@ -505,12 +505,12 @@ def review_311_s7_s8_cases() -> None:
             linked += len(chain(tr, kid)) == 1
         return tr, linked
 
-    tr, linked = collector_run({"A": 80})
+    tr, linked = collector_run("t1/A=80")
     check(linked == 80, f"a reserved collector keeps its pre-burst links through another token's burst: {linked}/80")
     check(sum(1 for k in tr._hosts if k[3].startswith("A")) == 80 and len(tr._hosts) == 100,
           f"A holds its 80 reserved hosts: {sum(1 for k in tr._hosts if k[3].startswith('A'))}")
     check(consistent(tr) == "", f"consistent with a reservation: {consistent(tr)}")
-    tr, linked = collector_run({})
+    tr, linked = collector_run("")
     check(linked < 80, f"default (no reservation): a collector above an equal share loses hosts, as documented: {linked}/80")
 
     # --- S7: a sender at or under its share takes the slot from the sender most over it (no self-thrash) -------
@@ -532,27 +532,34 @@ def review_311_s7_s8_cases() -> None:
 
     # --- S7: configuration ----------------------------------------------------------------------------------------
     check(L.parse_reserved("", 100) == ({}, "no reserved host shares (every sender gets an equal share)"), "default")
-    check(L.parse_reserved("col-1=60,col.2@x=20", 100)[0] == {"col-1": 60, "col.2@x": 20}, "valid pairs parse")
-    for bad in ("col-1", "col-1=0", "col-1=x", "a b=3", "col-1=5,col-1=6", "col-1=60,col-2=40"):
+    check(L.parse_reserved("col-1=60,t2/col.2@x=20", 100)[0] == {("default", "col-1"): 60, ("t2", "col.2@x"): 20},
+          "valid pairs parse; a pair without a tenant is the default tenant's")
+    check(L.parse_reserved("t1/col=30,t2/col=30", 100)[0] == {("t1", "col"): 30, ("t2", "col"): 30},
+          "the same token id in two tenants is two reservations")
+    # N21: never an exception (ws4 must start), never a non-ASCII digit read as a number
+    for bad in ("col-1", "col-1=0", "col-1=x", "a b=3", "col-1=5,col-1=6", "col-1=60,col-2=40", "a=\u00b2",
+                "a=" + "9" * 5000, "a=\u0663", "a=1234567890", "T1/a=3", "t1/=3", "/a=3"):
         got, note = L.parse_reserved(bad, 100)
         check(got == {} and "nothing reserved" in note, f"invalid {bad!r} reserves nothing and says why: {note}")
-    os.environ[L.RESERVED_ENV] = "A=3"
+    os.environ[L.RESERVED_ENV] = "t1/A=3"
     try:
         tr = L.LineageTracker(max_hosts=10)
         tr.observe(ev("start", 1, T0, host="A0", auth="A"))
         check(next(iter(tr._senders.values())).res == 3, f"{L.RESERVED_ENV} is read at start: {tr.reserved_note}")
     finally:
         os.environ.pop(L.RESERVED_ENV, None)
-    tr = L.LineageTracker(max_hosts=10)
+    tr = L.LineageTracker(max_hosts=10, reserved="t1/A=3")
     tr.observe(ev("start", 1, T0, host="A0", tenant="t1", auth="A"))
     tr.observe(ev("start", 1, T0, host="A0", tenant="t2", auth="A"))
-    check(len(tr._senders) == 1, "a token is one fair-share identity over all tenants (a reservation is held once)")
+    per_tenant = sorted((fid[0], s_.res) for fid, s_ in tr._senders.items())
+    check(per_tenant == [("t1", 3), ("t2", 0)],
+          f"one token id in two tenants is two senders; only t1's is reserved: {per_tenant}")
 
     # --- S7 fuzz: random senders and hosts; a reserved sender at or under its reservation never loses a host to
     # another sender's record, and the accounting stays consistent ----------------------------------------------
     rnd = random.Random(311)
     for trial in range(4):
-        tr = L.LineageTracker(max_hosts=40, max_lifetimes=400, reserved={"R1": 12, "R2": 8})
+        tr = L.LineageTracker(max_hosts=40, max_lifetimes=400, reserved="t1/R1=12,t1/R2=8")
         senders = ["R1", "R2", "X", "Y", "Z"]
         for i in range(6000):
             who = rnd.choice(senders + ["X", "X"])                      # X is the noisy one
@@ -566,6 +573,46 @@ def review_311_s7_s8_cases() -> None:
             if i % 500 == 0:
                 check(consistent(tr) == "", f"fuzz {trial}/{i}: {consistent(tr)}")
         check(len(tr._hosts) <= 40 and consistent(tr) == "", f"fuzz {trial} end: {consistent(tr)}")
+
+
+def review_311_s9_n20_cases() -> None:
+    """Re-review of PR #311 at be6df8f3. S9: token identities were merged across tenants, so tenant t2's "collector"
+    burst pushed out tenant t1's "collector" (same id, chosen per ws1 instance), reserved or not. N20: the dropped-host
+    floor used the all-time high, so a host whose clock was corrected stayed blind after it came back."""
+    svc = r"c:\windows\system32\services.exe"
+
+    # --- S9 / review probe T, scaled 1:100: t1 "collector" (30 hosts, under an equal share) vs t2 "collector" burst --
+    for reserved in ("", "t1/collector=30"):
+        tr = L.LineageTracker(max_hosts=100, reserved=reserved)
+        hosts = [f"V{k}" for k in range(30)]
+        for host in hosts:
+            warm(tr, host=host, tenant="t1", auth="collector")
+            tr.observe(ev("start", 600, T0, host=host, tenant="t1", auth="collector", image=svc))
+        for k in range(1000):
+            tr.observe(ev("start", 1, T0 + 10 * S + k, host=f"B{k}", tenant="t2", auth="collector"))
+        linked = 0
+        for host in hosts:
+            kid = ev("start", 700, T0 + 120 * S, host=host, tenant="t1", auth="collector", ppid=600, parent_image=svc)
+            tr.observe(kid)
+            linked += len(chain(tr, kid)) == 1
+        check(linked == 30, f"probe T ({reserved or 'no reservation'}): t1's collector keeps its links through t2's "
+                            f"same-named token's burst: {linked}/30")
+        check(consistent(tr) == "", f"probe T consistent: {consistent(tr)}")
+
+    # --- N20: a host whose clock ran an hour (or ten years) ahead, was corrected and then dropped is not blind after
+    # it comes back ------------------------------------------------------------------------------------------------
+    for ahead in (3600 * S, 10 * 365 * 86_400 * S):
+        tr = L.LineageTracker(max_hosts=1)
+        warm(tr, host="H", auth="A")
+        tr.observe(ev("start", 50, T0 + ahead, host="H", auth="A"))          # the clock is ahead
+        tr.observe(ev("start", 51, T0, host="H", auth="A"))                  # corrected: a clock step back
+        tr.observe(ev("start", 1, T0 + 5 * S, host="X", auth="B"))           # H is dropped
+        tr.observe(ev("start", 52, T0 + 10 * S, host="H", auth="A"))         # H comes back
+        tr.observe(ev("start", 100, T0 + 80 * S, host="H", auth="A", image=svc))
+        kid = ev("start", 700, T0 + 81 * S, host="H", auth="A", ppid=100, parent_image=svc)
+        tr.observe(kid)
+        check(len(chain(tr, kid)) == 1, f"N20 ({ahead // S} s ahead, corrected, dropped): links after LAG_GUARD, not "
+                                        f"when the old clock is reached: {chain(tr, kid)} {tr.reject_counts}")
 
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
@@ -781,6 +828,7 @@ def main() -> int:
     review_311_rereview_cases()
     review_311_fair_share_cases()
     review_311_s7_s8_cases()
+    review_311_s9_n20_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
