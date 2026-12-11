@@ -137,3 +137,34 @@ def key_hash(tenant: Any, ns: str, sender: Any, scope: Any, raw_value: Any) -> O
         return None
     parts = ["" if p is None else str(p) for p in (tenant, ns, sender, scope)] + [value]
     return hashlib.sha256(canonical_tuple(parts)).hexdigest()[:HASH_HEX_LEN]
+
+
+# ---------------------------------------------------------------------------
+# ADR-012 S13: the RECONSTRUCTED process identity (namespace ``rproc``).
+#
+# Deliberately NOT in ``CANONICALISERS``: ``key_hash(..., "rproc", ...)`` returns None, so no code path that builds
+# ``causal_keys`` can ever emit an ``rproc`` key. The identity is FENGARDE's own reconstruction from fields that are
+# not unique by themselves (host, pid, start time), never a producer key; it rides only in the alert's separate
+# ``lineage`` field and only ever forms ``process_reconstructed`` links, which are never causal.
+# ---------------------------------------------------------------------------
+RPROC_NS = "rproc"
+RPROC_FAMILIES = frozenset({"win_security"})
+
+
+def rproc_hash(tenant: Any, sender: Any, host: Any, family: Any, pid: Any, start_ms: Any) -> Optional[str]:
+    """16-hex identity of ONE process instance ``(tenant, sender, host, family, pid, start_ms)``.
+
+    Hash input, ADR-012's normative canonical-JSON encoding:
+    ``[tenant, "rproc", sender, json([host, family]), "<pid>@<start_ms>"]``. The separate namespace means an ``rproc``
+    hash can never equal a ``proc`` hash even for the same host and pid. Fail closed (None): unknown family, empty
+    host, a pid outside 1 .. 2**32-1, or a start time that is not a positive integer."""
+    if family not in RPROC_FAMILIES or not isinstance(host, str) or not host.strip():
+        return None
+    if isinstance(pid, bool) or not isinstance(pid, int) or not 0 < pid < 2 ** 32:
+        return None
+    if isinstance(start_ms, bool) or not isinstance(start_ms, int) or start_ms <= 0:
+        return None
+    scope = canonical_tuple([host.strip(), family]).decode("ascii")
+    parts = ["" if tenant is None else str(tenant), RPROC_NS, "" if sender is None else str(sender), scope,
+             f"{pid}@{start_ms}"]
+    return hashlib.sha256(canonical_tuple(parts)).hexdigest()[:HASH_HEX_LEN]

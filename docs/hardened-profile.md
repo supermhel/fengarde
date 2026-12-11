@@ -251,6 +251,7 @@ Sections refer to [SECURITY.md](../SECURITY.md) "Threat boundary".
 | 10 | TLS | none | Caddy at the edge (`tls internal`); console and HTTP ingest are reachable only through it. Inside the compose network, OpenSearch speaks HTTPS with FENGARDE's own CA (row above); the rest of the internal traffic is plaintext (Known limits). |
 | 11 | `/metrics` endpoints | open by design | unchanged: open by design, compose network only (ACCEPTED) |
 | 12 | Modbus change ticket | unvalidated | unchanged (no ticketing system to check against) |
+| 13 | Reconstructed lineage state (WS-4) | bounded, fair-share eviction per sender, nothing reserved | unchanged; per-sender tokens make each collector its own fair-share sender, and `FENGARDE_LINEAGE_RESERVED_HOSTS` reserves slots for the ones that ship many hosts |
 
 ## Checking an install: `tools/check_open_surfaces.py`
 

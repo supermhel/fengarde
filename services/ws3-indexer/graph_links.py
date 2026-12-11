@@ -22,7 +22,9 @@ Additive fields on each link (only when the graph has links):
 
 An empty ``keys`` list means the member alerts were not found (aged out,
 member cap) or hold no matching key; the link itself is WS-8's and is shown
-as emitted. This annotation never invents, upgrades or drops a link.
+as emitted. A ``process_reconstructed`` link (ADR-012 S13) has no key by
+design: its evidence is the alerts' ``lineage`` (``hops``, ``grade``), so
+its ``keys`` is always empty and says nothing about missing alerts. This annotation never invents, upgrades or drops a link.
 """
 from __future__ import annotations
 

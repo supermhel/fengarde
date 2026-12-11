@@ -803,7 +803,9 @@ def evaluate(cfg: dict) -> list[Finding]:
                           ("4", "never commit a real .env; keep infra/hardened.env out of git (it is ignored)"),
                           ("6", "LLM triage is advisory and prompt-injectable; point OLLAMA_URL at a trusted model"),
                           ("9", "webhooks send alert content to the URLs in contracts/webhooks/*.yml"),
-                          ("12", "Modbus changeTicketId is not checked against a ticketing system")):
+                          ("12", "Modbus changeTicketId is not checked against a ticketing system"),
+                          ("13", "WS-4 lineage state is shared: a sender above an equal share can lose all its ancestry to others' "
+                                 "bursts unless FENGARDE_LINEAGE_RESERVED_HOSTS reserves its share")):
         add("INFO", f"security-md-{section}", section, text)
     return found
 

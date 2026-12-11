@@ -74,6 +74,10 @@ BASES = ("process_tree", "network_flow", "agent_session")
 #: emitted link (or any emitted link with trust ``declared``) is neither a prediction nor a false positive,
 #: and the basis can never count toward MIN_PER_BASIS / MIN_BASES (S12 review SF2).
 DECLARED_BASES = frozenset({"agent_session"})
+#: ADR-012 S13: a reconstructed process link (ws4 lineage, 4688 host + PID + start time) is its own tier below
+#: key-linked and NEVER causal. It is graded only by ``reconstructed_links.py``; here an emitted one is neither a
+#: prediction nor a false positive (counted in ``reconstructed_excluded``), so it can never enter a causal metric.
+RECONSTRUCTED_BASES = frozenset({"process_reconstructed"})
 
 
 def declared_link(basis, trust=None) -> bool:
@@ -210,12 +214,15 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         gradable[pair_key(basis, f, t)] = {"from": f, "to": t, "basis": basis}
 
     predicted: dict = {}     # pair_key -> {"from","to","basis","orders"}
-    unmapped = intra = declared = 0
+    unmapped = intra = declared = reconstructed = 0
     seen_event_pairs: set = set()
     for lk in emitted or []:
         fe, te, basis = lk.get("from_event_id"), lk.get("to_event_id"), lk.get("basis")
         if declared_link(basis, lk.get("trust")):
             declared += 1  # never a prediction, never a false positive (DECLARED_BASES)
+            continue
+        if basis in RECONSTRUCTED_BASES:
+            reconstructed += 1  # its own tier, graded by reconstructed_links.py, never causal (S13)
             continue
         ident = (str(fe), str(te), basis)
         if ident in seen_event_pairs:
@@ -265,6 +272,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         "unmapped": unmapped,
         "intra_step": intra,
         "declared_excluded": declared,
+        "reconstructed_excluded": reconstructed,
         "matched": len(matched),
         "precision": _rate(len(matched), n_pred),
         "recall": _rate(len(matched), len(gradable)),
