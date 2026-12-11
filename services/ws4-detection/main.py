@@ -884,7 +884,7 @@ def main():
     from causal_alert import ws1_direct_is_set  # noqa: E402
     _lin_status = getattr(detector, "lineage_status", "lineage tracker not initialised")
     if getattr(detector, "lineage", None) is not None:
-        log.info(f"reconstructed process lineage (ADR-012 S13): {_lin_status}")
+        log.info(f"reconstructed process lineage (ADR-012 S13): {_lin_status}; {detector.lineage.reserved_note}")
     else:
         log.warn(f"reconstructed process lineage (ADR-012 S13) is OFF: {_lin_status}")
     if ws1_direct_is_set():

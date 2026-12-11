@@ -443,6 +443,130 @@ def review_311_fair_share_cases() -> None:
           f"a 200-entry host is compacted: {full} B -> {sys.getsizeof(h.procs)} B, {tr.stats['compacted_hosts_total']}")
 
 
+
+def review_311_s7_s8_cases() -> None:
+    """Re-review of PR #311 at 05b8540a. S8: a dropped host that came back and stepped its clock back was warm over the
+    time the dropped state covered, so a child linked to an OLDER start of its parent pid (a wrong parent). S7: one
+    sender's burst cut a collector holding more than an equal share down to it, and the collector's returning hosts
+    then evicted its own survivors; collectors can now hold a reserved share, and a sender at or under its share
+    takes a slot from whoever is most over it."""
+    import random  # noqa: PLC0415
+
+    svc = r"c:\windows\system32\services.exe"
+    t1 = T0
+    # --- S8 / review probe R ------------------------------------------------------------------------------------
+    tr = L.LineageTracker(max_hosts=1)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, t1, host="H", auth="A", image=svc))          # the real parent
+    tr.observe(ev("exit", 100, t1 + 25 * S, host="H", auth="A", image=svc))
+    tr.observe(ev("start", 1, t1 + 30 * S, host="X", auth="B"))              # H is dropped (max_hosts 1)
+    check("H" not in {k[3] for k in tr._hosts}, "probe R: H was dropped")
+    tr.observe(ev("start", 2, t1 + 200 * S, host="H", auth="A"))             # H comes back
+    tr.observe(ev("start", 3, t1 - 100 * S, host="H", auth="A"))             # backlog: a clock step, warm_since lowered
+    tr.observe(ev("start", 100, t1 - 50 * S, host="H", auth="A", image=svc))  # a late, never-seen earlier pid-100 start
+    kid = ev("start", 700, t1 + 20 * S, host="H", auth="A", ppid=100, parent_image=svc)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"probe R: no link to the older pid-100 start over the dropped state's time: {chain(tr, kid)} {tr.reject_counts}")
+    later = ev("start", 701, t1 + 300 * S, host="H", auth="A", ppid=2, image=r"c:\w\k.exe")
+    tr.observe(ev("start", 2, t1 + 290 * S, host="H", auth="A"))
+    tr.observe(later)
+    check(len(chain(tr, later)) == 1, f"probe R: links after the covered time still work: {chain(tr, later)}")
+    check(consistent(tr) == "", f"consistent after probe R: {consistent(tr)}")
+
+    # the floor ages out like a tombstone once the host's own clock is HORIZON past it
+    h = next(v for k, v in tr._hosts.items() if k[3] == "H")
+    tr.observe(ev("start", 4, t1 + L.HORIZON_MS + 400 * S, host="H", auth="A"))
+    check(h.floor == 0, f"the dropped-state floor ages out after HORIZON: {h.floor}")
+
+    # the dropped-host table is bounded (oldest forgotten first, counted)
+    tr = L.LineageTracker(max_hosts=1, drop_cap=3)
+    for k in range(6):
+        tr.observe(ev("start", 1, T0 + k * S, host=f"D{k}", auth="A"))
+    check(len(tr._dropped) == 3 and tr.stats["dropped_floors_forgotten_total"] == 2,
+          f"dropped-host floors bounded: {len(tr._dropped)} held, {tr.stats['dropped_floors_forgotten_total']} forgotten")
+
+    # --- S7 / review probe, scaled 1:100: collector A (80 hosts) vs a 1 000-host burst from token B ------------------
+    def collector_run(reserved):
+        tr = L.LineageTracker(max_hosts=100, reserved=reserved)
+        hosts = [f"A{k}" for k in range(80)]
+        for host in hosts:
+            warm(tr, host=host, auth="A")
+            tr.observe(ev("start", 600, T0, host=host, auth="A", image=svc))
+        for k in range(1000):
+            tr.observe(ev("start", 1, T0 + 10 * S + k, host=f"B{k}", auth="B"))
+            if k % 10 == 0:                                          # A keeps shipping from all its hosts
+                host = hosts[(k // 10) % 80]
+                tr.observe(ev("start", 5000 + k, T0 + 10 * S + k, host=host, auth="A", image=r"c:\w\n.exe"))
+        linked = 0
+        for host in hosts:
+            kid = ev("start", 700, T0 + 120 * S, host=host, auth="A", ppid=600, parent_image=svc)
+            tr.observe(kid)
+            linked += len(chain(tr, kid)) == 1
+        return tr, linked
+
+    tr, linked = collector_run({"A": 80})
+    check(linked == 80, f"a reserved collector keeps its pre-burst links through another token's burst: {linked}/80")
+    check(sum(1 for k in tr._hosts if k[3].startswith("A")) == 80 and len(tr._hosts) == 100,
+          f"A holds its 80 reserved hosts: {sum(1 for k in tr._hosts if k[3].startswith('A'))}")
+    check(consistent(tr) == "", f"consistent with a reservation: {consistent(tr)}")
+    tr, linked = collector_run({})
+    check(linked < 80, f"default (no reservation): a collector above an equal share loses hosts, as documented: {linked}/80")
+
+    # --- S7: a sender at or under its share takes the slot from the sender most over it (no self-thrash) -------
+    tr = L.LineageTracker(max_hosts=10)
+    for k in range(4):
+        tr.observe(ev("start", 1, T0 + k, host=f"A{k}", auth="A"))
+    for k in range(6):
+        tr.observe(ev("start", 1, T0 + 10 + k, host=f"B{k}", auth="B"))
+    tr.observe(ev("start", 1, T0 + 20, host="A4", auth="A"))            # A (4) under B (6): B loses one
+    a_held = sorted(k[3] for k in tr._hosts if k[3].startswith("A"))
+    check(a_held == [f"A{k}" for k in range(5)] and sum(1 for k in tr._hosts if k[3].startswith("B")) == 5,
+          f"a sender under the most-over sender takes the slot from it, not from its own survivors: {a_held}")
+    tr.observe(ev("start", 1, T0 + 21, host="A5", auth="A"))            # a tie (5 = 5): A's own LRU goes
+    check(sum(1 for k in tr._hosts if k[3].startswith("B")) == 5 and "A0" not in {k[3] for k in tr._hosts},
+          f"on a tie the arriving sender evicts its own LRU host: {sorted(k[3] for k in tr._hosts)}")
+    tr.observe(ev("start", 1, T0 + 22, host="B6", auth="B"))            # and so does B: no back-and-forth
+    check(sum(1 for k in tr._hosts if k[3].startswith("A")) == 5 and "B0" not in {k[3] for k in tr._hosts},
+          f"a tie never moves hosts between senders: {sorted(k[3] for k in tr._hosts)}")
+
+    # --- S7: configuration ----------------------------------------------------------------------------------------
+    check(L.parse_reserved("", 100) == ({}, "no reserved host shares (every sender gets an equal share)"), "default")
+    check(L.parse_reserved("col-1=60,col.2@x=20", 100)[0] == {"col-1": 60, "col.2@x": 20}, "valid pairs parse")
+    for bad in ("col-1", "col-1=0", "col-1=x", "a b=3", "col-1=5,col-1=6", "col-1=60,col-2=40"):
+        got, note = L.parse_reserved(bad, 100)
+        check(got == {} and "nothing reserved" in note, f"invalid {bad!r} reserves nothing and says why: {note}")
+    os.environ[L.RESERVED_ENV] = "A=3"
+    try:
+        tr = L.LineageTracker(max_hosts=10)
+        tr.observe(ev("start", 1, T0, host="A0", auth="A"))
+        check(next(iter(tr._senders.values())).res == 3, f"{L.RESERVED_ENV} is read at start: {tr.reserved_note}")
+    finally:
+        os.environ.pop(L.RESERVED_ENV, None)
+    tr = L.LineageTracker(max_hosts=10)
+    tr.observe(ev("start", 1, T0, host="A0", tenant="t1", auth="A"))
+    tr.observe(ev("start", 1, T0, host="A0", tenant="t2", auth="A"))
+    check(len(tr._senders) == 1, "a token is one fair-share identity over all tenants (a reservation is held once)")
+
+    # --- S7 fuzz: random senders and hosts; a reserved sender at or under its reservation never loses a host to
+    # another sender's record, and the accounting stays consistent ----------------------------------------------
+    rnd = random.Random(311)
+    for trial in range(4):
+        tr = L.LineageTracker(max_hosts=40, max_lifetimes=400, reserved={"R1": 12, "R2": 8})
+        senders = ["R1", "R2", "X", "Y", "Z"]
+        for i in range(6000):
+            who = rnd.choice(senders + ["X", "X"])                      # X is the noisy one
+            before = {sid: {k for k in tr._hosts if k[1].endswith(f'"{sid}"]')} for sid in ("R1", "R2")}
+            host = f"{who}-{rnd.randrange(30 if who.startswith('R') else 300)}"
+            tr.observe(ev("start", rnd.randrange(1, 60), T0 + i * 50, host=host, auth=who))
+            for sid, res in (("R1", 12), ("R2", 8)):
+                if sid != who and len(before[sid]) <= res:
+                    lost = before[sid] - set(tr._hosts)
+                    check(not lost, f"fuzz {trial}/{i}: reserved {sid} lost {len(lost)} host(s) to {who}")
+            if i % 500 == 0:
+                check(consistent(tr) == "", f"fuzz {trial}/{i}: {consistent(tr)}")
+        check(len(tr._hosts) <= 40 and consistent(tr) == "", f"fuzz {trial} end: {consistent(tr)}")
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -656,6 +780,7 @@ def main() -> int:
     review_311_delta_cases()
     review_311_rereview_cases()
     review_311_fair_share_cases()
+    review_311_s7_s8_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
