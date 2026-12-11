@@ -191,7 +191,9 @@ automatically: records already there are still read and updated there, only ids
 seen for the first time go into day buckets, and **no policy matches the flat
 indices**, so they stay until you act. Options (option 2 was rehearsed for
 `entities` on a live hardened cluster on 2026-12-08, `docs/live-checks-2026-12-08.md`
-section 2c; take a snapshot first):
+section 2c, and in full, lookup step included, for `entities` and
+`incident-graphs` on 2026-12-11, `docs/live-checks-2026-12-11.md` section 3; take a
+snapshot first):
 
 1. **Leave them.** Nothing breaks; their disk use stops growing with new ids,
    not with updates.
@@ -210,8 +212,11 @@ section 2c; take a snapshot first):
    already in today's bucket (seeded by hand there) with the older flat copy;
    with `create` the bucket's record was kept and counted as a version conflict.
    Delete the flat index, start `ws3-indexer`. The policy counts from the
-   bucket's creation, so the copied records get a full year from then. The
-   bucket lookup step was not part of the rehearsal.
+   bucket's creation, so the copied records get a full year from then. In the
+   2026-12-11 rehearsal the lookup found the one id seeded into today's bucket,
+   and after deleting it from the flat index the reindex created every record
+   with no version conflict, as the count check expects. Tenant-scoped flat
+   indices were not rehearsed.
 3. **Delete them.** An entity is stored again at its next update, with only the
    history WS-9 still holds. A graph of an incident that gets no further update
    is gone for good.

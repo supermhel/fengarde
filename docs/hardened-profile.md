@@ -108,7 +108,9 @@ and start time. A run removes only its own lock (except in the instant between i
 removal, which needs a manual delete at that moment). A run killed outright leaves the lock behind;
 delete it once that PID is no longer running. Tested with a fake stack (`tools/test_rotate_hardened.py`)
 and with the renderer and ws1's own loader (`tools/test_sender_tokens_hardened.py`, including ids
-that start with another id, such as `dc1` and `dc10`); not yet run on a live stack.
+that start with another id, such as `dc1` and `dc10`), and run once on a live stack on 2026-12-11
+(`docs/live-checks-2026-12-11.md` section 2): after `--rotate-sender` the old and the new token were
+both accepted, after `--finish-sender` the old one got 401.
 
 The token is in `infra/hardened.env` (`FENGARDE_INGEST_SENDER_TOKENS`, after `fw-01=`); the tool
 prints the sender id only. Give the shipper that token as its `Authorization: Bearer` value for
@@ -428,10 +430,11 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   security index in `os-data` is already initialised and is not re-read from the file.
 - **`FENGARDE_FIRST_BOOT_FILE`**, the prod gate's alternative to `FENGARDE_ADMIN_PASSWORD`, needs a
   secrets mount: add it in your own override.
-- **Per-sender token rotation is not proven on a live stack yet.** `make rotate-hardened` rotates
+- **Per-sender token rotation is proven live once, by hand, not in CI.** `make rotate-hardened` rotates
   one sender in two runs (`--rotate-sender`, then `--finish-sender`, above), never as part of the
   default set, because the shipper must switch in between. Tested with a fake stack and the real
-  renderer; the live run is the next step. The default rotation still leaves sender tokens alone.
+  renderer, and run once on a live stack on 2026-12-11 (`docs/live-checks-2026-12-11.md`); the refusal
+  paths are tested with the fake stack only. The default rotation still leaves sender tokens alone.
 - **The renderer's stopped container keeps the tokens in its environment**, like every secret in
   this profile ("Anyone with Docker access on the host reads every secret"): `docker inspect
   siem-ingest-sender-tokens` shows them. ws1 and every other container do not have them.

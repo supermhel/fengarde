@@ -483,6 +483,7 @@ claims:
     - path: docs/live-verification-2026-12-02.md
     - path: Makefile
     - path: docs/live-checks-2026-12-08.md
+    - path: docs/live-checks-2026-12-11.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -500,6 +501,7 @@ claims:
     page's `make preflight` + `make demo` run (129 s and 8 s; the repeat measured
     separately). On Windows `make` does not exist, so both commands fail as typed.
     Re-measured 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
+    Re-measured 2026-12-11 on main 5004f333 (docs/live-checks-2026-12-11.md section 4), quiet host (no test gate running, 2.5-6.0 GB RAM free), start_period 180s in place, fresh volumes, images built beforehand (16-20 s, not timed): first alert 50.9 s, 44.6 s and 54.2 s after `compose up`, `up` exit 0 every time, OpenSearch healthy at 38.6-46.5 s. FAIL stays by the owner's decision until the console itself, a cold build and a fresh clone are measured; the alert was read from OpenSearch.
   exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -1102,6 +1104,7 @@ claims:
     - path: infra/hardened-sender-tokens.sh
     - path: docs/hardened-profile.md
     - path: docs/live-checks-2026-12-08.md
+    - path: docs/live-checks-2026-12-11.md
   note: >-
     PR #279 (roadmap S3b item h). Gate: test_sender_tokens_hardened.py checks that no
     other container gets a token (also through docker compose config), the add and
@@ -1113,7 +1116,7 @@ claims:
     test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
     showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
     rotate-hardened; those two are the path to covering the whole lifecycle in CI.
-    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py), not yet run live.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py). Hand run 2026-12-11 on main 5004f333 (docs/live-checks-2026-12-11.md section 2): on a running stack, after --rotate-sender the sender's old and new token were both 200, after --finish-sender the new token 200 and the old one 401, the other sender and the shared token 200 throughout; a recorded hand run, not in CI.
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
@@ -1135,6 +1138,7 @@ claims:
     - path: contracts/opensearch-mappings/ism-incident-graphs-365d.json
     - path: docs/sizing.md
     - path: docs/live-checks-2026-12-08.md
+    - path: docs/live-checks-2026-12-11.md
   note: >-
     PR #260 (roadmap S7b). Zero-infra: placement, the move near retention, a backfill
     starting in today's bucket, and a failed placement lookup leaving later messages for
@@ -1147,7 +1151,7 @@ claims:
     and migrating pre-S7b flat indices, which keep no policy (migration note in
     docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
-    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run). Not run: incident-graphs and tenant flat indices, the 365-day age itself.
+    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run then). Live 2026-12-11 (docs/live-checks-2026-12-11.md section 3): option 2 in full, lookup step included, for `entities` and `incident-graphs`: the lookup found exactly the id seeded into today's bucket, which was deleted from the flat index, then op_type create copied 5 of 5 with 0 conflicts and 0 failures, the bucket's record kept, both buckets under their 365-day policies. Not run: tenant flat indices, the 365-day age itself.
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core
