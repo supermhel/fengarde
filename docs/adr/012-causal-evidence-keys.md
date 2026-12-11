@@ -776,40 +776,50 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    `MAX_HOSTS` or `MAX_LIFETIMES`) loses every lifetime it held: it is cold for 60 s, and after that a child of any
    process started before the drop still never links, because no start for its parent is held (rule 6); only
    processes started after the drop can be parents again. Eviction is FAIR-SHARE per sender (re-reviews of PR #311,
-   S6 and S7; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its reservation
-   goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones. The sender is the authenticated
-   token when bound (one identity over all tenants), else the peer address, else the source label, per tenant
-   (eviction priority only, never a link or a trust claim). Arrival order, never the sender's clock (S4: hosts dated
-   ten years ahead used to be never evicted). A collector token can hold a RESERVED share
-   (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `<sender id>=<hosts>` pairs adding up to less than `MAX_HOSTS`; a reserved
-   sender also gets that fraction of `MAX_LIFETIMES`; an invalid value reserves nothing and ws4 logs why). The sender
-   whose record forces an eviction takes the slot from the sender most past its reservation only when that sender
-   holds more; on a tie it gives up its own least recently arrived host, so two senders never take hosts from each
-   other in turn. Who is safe: a reserved collector while it holds no more than its reservation, against any number
-   of other identities; and any sender holding no more than an equal share of the unreserved slots (`MAX_HOSTS` minus
-   the reservations, divided by the senders holding hosts). Measured at the default caps with collector token A
-   shipping during a 10 000-host burst from token B: A with 8 000 hosts reserved keeps 8 000/8 000 links to parents
-   started before the burst (1 000/8 000 before S7, and still 1 000/8 000 now without a reservation: A is cut to 5
-   000 slots and its hosts cycle through them); A with 5 000 hosts, no reservation: 5 000/5 000 (3 814/5 000 before
-   S7); A with 3 000: 3 000/3 000. Before S6, one token's 10 000-host burst took other senders' links from 50/50 to
-   0/50; it is 50/50 now. What remains: an unreserved sender above an equal share is cut to it by another sender's
-   burst; k colluding identities (k tokens, or k peer addresses for unauthenticated input: UDP syslog addresses can
-   be spoofed and an IPv6 /64 holds many) split the unreserved slots with the other senders, each getting
-   (`MAX_HOSTS` minus the reservations) / (k + other senders). A reservation names a token, so it does not cover
-   input without one: token-less hosts behind one forwarder share the forwarder's address as one identity and are the
-   sender most at risk (give the forwarder a per-sender token and a reservation). Input with no token, address or
-   source label shares one identity per tenant. A DROPPED host that comes back rejects every lookup at or before the
-   latest event time its dropped state covered (`host_dropped`; re-review S8): before this, a clock step on the
-   returning host lowered its first-sight time (N16) and a child could link to an OLDER start of its parent pid, a
-   wrong parent (probe R). The covered time is held for the last 32 768 dropped hosts (128-bit key digests, 3.75 MiB
-   at the cap) and ages out once the host's own clock is `HORIZON` past it; a host that returns after 32 768 later
-   drops has it forgotten (`lineage_dropped_floors_forgotten_total`), and probe R's wrong link is possible again for
-   that host. A covered time far in the future (a future-dated record before the drop) blocks that host's links until
-   its clock passes it (recall, that sender's own host only). A host whose first record is future-dated is cold from
-   its first real record, not until that date (N16). Memory (S5): images are held as 128-bit digests, so a lifetime
-   costs the same with any path length, and a host's tables are rebuilt once it holds less than a quarter of a peak
-   of at least 8 entries (N17). Highest measured at the default caps, with the inputs named in ws4 `INTERFACE.md`:
-   177.8 MiB (tracemalloc), plus 3.75 MiB for a full dropped-host table, measured on its own. This is a measurement,
+   S6, S7 and S9; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its
+   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones. The sender is the
+   authenticated token when bound, else the peer address, else the source label, always per tenant: token ids are
+   chosen per ws1 instance (one `TENANT_ID` each), so the same id in two tenants is two senders (S9: merging them let
+   tenant t2's "collector" burst take tenant t1's "collector" from 3 000/3 000 links to 0/3 000, reserved or not; per
+   tenant it is 3 000/3 000). Eviction priority only, never a link or a trust claim. Arrival order, never the
+   sender's clock (S4: hosts dated ten years ahead used to be never evicted). A collector token can hold a RESERVED
+   share (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>` pairs, `default` tenant when left out,
+   1 to 9 ASCII digits, adding up to less than `MAX_HOSTS`; a reservation names one (tenant, token) sender, so it is
+   held once; a reserved sender also gets that fraction of `MAX_LIFETIMES`; an invalid value reserves nothing, ws4
+   logs why and still starts: N21). The sender whose record forces an eviction takes the slot from the sender most
+   past its reservation only when that sender holds more; on a tie it gives up its own least recently arrived host,
+   so two senders never take hosts from each other in turn. Who is safe: a reserved collector while it holds no more
+   than its reservation, against any number of other identities; and any sender holding no more than an equal share
+   of the unreserved slots (`MAX_HOSTS` minus the reservations, divided by the senders holding hosts). Measured at
+   the default caps, collector token A with 8 000 hosts against a 10 000-host burst from token B, links to parents
+   started before the burst: A reserved at 8 000 keeps 8 000/8 000 whether it is quiet during the burst or keeps
+   shipping. A sender holding more than its share can lose ALL its pre-burst ancestry: A unreserved, quiet during the
+   burst and returning after it, 0/8 000 (1 000/8 000 if it keeps shipping during the burst: it is cut to 5 000 slots
+   and its hosts cycle through them); A holding 8 000 hosts with only 5 000 reserved, the same 0/8 000 and 1 000/8
+   000. A with 5 000 hosts, no reservation: 5 000/5 000 (3 814/5 000 before S7); A with 3 000: 3 000/3 000. Before
+   S6, one token's 10 000-host burst took other senders' links from 50/50 to 0/50; it is 50/50 now. What remains: k
+   colluding identities (k tokens, or k peer addresses for unauthenticated input: UDP syslog addresses can be spoofed
+   and an IPv6 /64 holds many) split the unreserved slots with the other senders, each getting (`MAX_HOSTS` minus the
+   reservations) / (k + other senders). A reservation names a token, so it does not cover input without one:
+   token-less hosts behind one forwarder share the forwarder's address as one identity and are the sender most at
+   risk (give the forwarder a per-sender token and a reservation). Input with no token, address or source label
+   shares one identity per tenant. A DROPPED host that comes back rejects every lookup at or before the latest event
+   time of its last clock epoch (`host_dropped`; re-review S8): before this, a clock step on the returning host
+   lowered its first-sight time (N16) and a child could link to an OLDER start of its parent pid, a wrong parent
+   (probe R). The last epoch, not the all-time high (N20): a host whose clock ran an hour (or ten years) ahead, was
+   corrected and then dropped links again 60 s after it returns, where the all-time high left it blind until that old
+   clock was reached. The covered time is held for the last 32 768 dropped hosts (128-bit key digests, 3.75 MiB at
+   the cap) and ages out once the host's own clock is `HORIZON` past it. It is forgotten after 32 768 later drops
+   (`lineage_dropped_floors_forgotten_total`), and ANY ONE other token can cause them: 42 768 new-host records from
+   one token (2.1 s on a dev host) forgot a dropped host's covered time, and probe R's wrong-parent link came back
+   for it. Path to yes: share the dropped-host table out per sender the way hosts are, so one sender's churn forgets
+   only its own drops. A covered time in the future (a host whose last epoch is future-dated when dropped) blocks
+   that host's links until its clock passes it (recall, that sender's own host only). A host whose first record is
+   future-dated is cold from its first real record, not until that date (N16). Memory (S5): images are held as
+   128-bit digests, so a lifetime costs the same with any path length, and a host's tables are rebuilt once it holds
+   less than a quarter of a peak of at least 8 entries (N17). Highest measured at the default caps, with the inputs
+   named in ws4 `INTERFACE.md`: 177.8 MiB (tracemalloc), plus 3.75 MiB for a full dropped-host table, measured on its
+   own. This is a measurement,
    not a proven bound: strings in the host key (tenant, sender,
    host name) are held per host and per redelivery identity. A
    host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after about 8 192 starts and then

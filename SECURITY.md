@@ -386,27 +386,31 @@ the highest measured memory, with its inputs). What a sender can still do to it:
 
 - **Push out hosts by volume, within limits.** Eviction is fair-share per
   sender (the authenticated token, else the peer address, else the source
-  label): the host that goes belongs to the sender most past its
-  reservation. Safe: a collector token with a reserved share
-  (`FENGARDE_LINEAGE_RESERVED_HOSTS`) while it holds no more than that
-  share, against any number of other identities, and any sender holding no
-  more than an equal share of the unreserved slots. Not safe: an
-  unreserved sender above an equal share is cut to it by another sender's
-  burst (measured: a collector with 8 000 hosts kept 1 000/8 000 parent
-  links through a 10 000-host burst without a reservation, 8 000/8 000
-  with one). Colluding identities (several tokens, or several peer
-  addresses on UDP syslog, which can be spoofed; an IPv6 /64 holds many)
-  split the unreserved slots between them and the other senders.
-  Reservations name tokens, so they do not cover token-less input:
-  token-less hosts behind one forwarder share its address as one identity.
-  Give collectors per-sender tokens and reservations.
+  label, always per tenant): the host that goes belongs to the sender most
+  past its reservation. Safe: a collector token with a reserved share
+  (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>`)
+  while it holds no more than that share, against any number of other
+  identities, and any sender holding no more than an equal share of the
+  unreserved slots. Not safe: a sender holding more than its share can lose
+  ALL its pre-burst ancestry to another sender's burst (measured: a
+  collector with 8 000 hosts kept 0/8 000 parent links when it was quiet
+  during a 10 000-host burst and 1 000/8 000 when it kept shipping, with no
+  reservation or with only 5 000 reserved; 8 000/8 000 reserved at 8 000).
+  Colluding identities (several tokens, or several peer addresses on UDP
+  syslog, which can be spoofed; an IPv6 /64 holds many) split the
+  unreserved slots between them and the other senders. Reservations name
+  tokens, so they do not cover token-less input: token-less hosts behind one
+  forwarder share its address as one identity. Give collectors per-sender
+  tokens and reservations.
 - **Lose ancestry for good on a dropped host.** A dropped host comes back
   cold, and a child of any process started before the drop never links
-  again. A returning host rejects lookups over the time its dropped state
-  covered, so a clock step cannot link a child to an older start of its
-  parent pid; that time is held for the last 32 768 dropped hosts, and a
-  host returning after more drops than that can get such a wrong-parent
-  link again. Reconstructed links are never causal.
+  again. A returning host rejects lookups up to the latest time of its last
+  clock epoch, so a clock step cannot link a child to an older start of its
+  parent pid. That time is held for the last 32 768 dropped hosts only, and
+  any ONE other token can push it out: 42 768 new-host records from one
+  token (about 2 s) did, and the wrong-parent link came back for that host.
+  Path to yes: share the dropped-host table out per sender, like hosts.
+  Reconstructed links are never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 

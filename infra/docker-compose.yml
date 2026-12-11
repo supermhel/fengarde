@@ -275,7 +275,7 @@ services:
     # One replica. The S13 lineage tracker keeps per-process state: if you scale this service
     # (`--scale ws4-detection=N`), also add "FENGARDE_WS4_REPLICAS=N" (or "FENGARDE_LINEAGE=0") to the
     # environment list below, so that reconstructed lineage turns itself off; without it, replicas would
-    # build false links (lineage.py, ws4 INTERFACE.md). FENGARDE_LINEAGE_RESERVED_HOSTS ("<sender id>=<hosts>,...")
+    # build false links (lineage.py, ws4 INTERFACE.md). FENGARDE_LINEAGE_RESERVED_HOSTS ("[<tenant>/]<sender id>=<hosts>,...")
     # reserves lineage host slots for collector tokens, so another sender's burst cannot push them out (ws4 INTERFACE.md).
     build: { context: .., dockerfile: services/ws4-detection/Dockerfile }
     restart: unless-stopped
