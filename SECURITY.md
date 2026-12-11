@@ -410,13 +410,16 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   state covered (its last clock epoch, and earlier epochs left by steps
   back of up to 15 minutes). The tests cover three wrong-parent shapes: a
   clock step on the returning host, one late record before the drop, and a
-  late older start of a still-running parent. Not covered: a clock step
-  back of more than 15 minutes just before the drop. These times are held
-  for the last 32 768 dropped hosts, shared out per sender, so one sender's
-  churn forgets only its own; about 32 768 colluding identities dropping
-  one host each (42 769 records from distinct peer addresses, about 2 s)
-  can still make the tracker forget one, and the wrong-parent link is then
-  possible again. Reconstructed links are never causal.
+  late older start of a still-running parent, however late it comes (the
+  covered time never ages out). Not covered: a clock step back of more than
+  15 minutes just before the drop. The cost: a true parent whose start
+  record arrives after the return, dated inside the covered time, never
+  links either. These times are held for the last 32 768 dropped hosts,
+  shared out per sender, so one sender's churn forgets only its own; about
+  32 768 colluding identities dropping one host each (42 769 records from
+  distinct peer addresses, about 2 s) can still make the tracker forget
+  one, and the wrong-parent link is then possible again. Reconstructed
+  links are never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 
