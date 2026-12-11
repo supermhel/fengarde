@@ -40,6 +40,7 @@ python tools/build_site.py (CI runs it with --check).
       <a href="./reproduce/" data-i18n="nav_repro">Reproduce</a>
       <a href="./demo/" data-i18n="nav_demo">Demo</a>
       <a href="./rules/" data-i18n="nav_rules">Rules</a>
+      <a href="./attack/" data-i18n="nav_attack">ATT&amp;CK</a>
     </nav>
     <span class="spacer"></span>
     <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
@@ -62,10 +63,10 @@ python tools/build_site.py (CI runs it with --check).
       </div>
     </div>
     <ul class="stats" id="stats">
-      <li><a href="rules/" data-i18n-html="l_stat_rules_html"><b>58</b> detection rules</a></li>
-      <li><a href="rules/#parsers" data-i18n-html="l_stat_parsers_html"><b>21</b> parsers to OCSF</a></li>
+      <li><a href="rules/" data-i18n-html="l_stat_rules_html"><b>60</b> detection rules</a></li>
+      <li><a href="rules/#parsers" data-i18n-html="l_stat_parsers_html"><b>22</b> parsers to OCSF</a></li>
       <li><a href="demo/#views" data-i18n-html="l_stat_views_html"><b>11</b> console views</a></li>
-      <li><a href="claims/" data-i18n-html="l_stat_claims_html"><b>60</b> of 74 claims PASS</a></li>
+      <li><a href="claims/" data-i18n-html="l_stat_claims_html"><b>61</b> of 76 claims PASS</a></li>
     </ul>
 
     <div class="board-wrap lit-surface" id="boardwrap">
@@ -115,11 +116,11 @@ python tools/build_site.py (CI runs it with --check).
       <p data-i18n="l_proof_p">Every public claim has a row in the claim register: the evidence, the command that re-runs it and what would change its status. Where a claim does not hold, the register says so.</p>
     </div>
 <!-- GEN:tally -->
-<div class="tally-bar" role="img" aria-label="PASS 60, FAIL 3, INSUFFICIENT 6, NOT TESTED 5, AHEAD-OF-EVIDENCE 0"><span class="seg-pass" style="flex:60" title="PASS: 60"></span><span class="seg-fail" style="flex:3" title="FAIL: 3"></span><span class="seg-insufficient" style="flex:6" title="INSUFFICIENT: 6"></span><span class="seg-not-tested" style="flex:5" title="NOT TESTED: 5"></span></div>
-<ul class="tally-legend" data-total="74"><li><a href="claims/#status=pass"><span class="badge s-pass">PASS</span><b class="n">60</b><span class="m" data-i18n="status_PASS">a named test, command or recorded run shows it</span></a></li><li><a href="claims/#status=fail"><span class="badge s-fail">FAIL</span><b class="n">3</b><span class="m" data-i18n="status_FAIL">measured, and the claim as worded does not hold</span></a></li><li><a href="claims/#status=insufficient"><span class="badge s-insufficient">INSUFFICIENT</span><b class="n">6</b><span class="m" data-i18n="status_INSUFFICIENT">some evidence, not enough for the claim as worded</span></a></li><li><a href="claims/#status=not-tested"><span class="badge s-not-tested">NOT TESTED</span><b class="n">5</b><span class="m" data-i18n="status_NOT_TESTED">nothing measures it</span></a></li><li><a href="claims/#status=ahead"><span class="badge s-ahead">AHEAD-OF-EVIDENCE</span><b class="n">0</b><span class="m" data-i18n="status_AHEAD">the public wording goes further than the evidence</span></a></li></ul>
+<div class="tally-bar" role="img" aria-label="PASS 61, FAIL 3, INSUFFICIENT 6, NOT TESTED 6, AHEAD-OF-EVIDENCE 0"><span class="seg-pass" style="flex:61" title="PASS: 61"></span><span class="seg-fail" style="flex:3" title="FAIL: 3"></span><span class="seg-insufficient" style="flex:6" title="INSUFFICIENT: 6"></span><span class="seg-not-tested" style="flex:6" title="NOT TESTED: 6"></span></div>
+<ul class="tally-legend" data-total="76"><li><a href="claims/#status=pass"><span class="badge s-pass">PASS</span><b class="n">61</b><span class="m" data-i18n="status_PASS">a named test, command or recorded run shows it</span></a></li><li><a href="claims/#status=fail"><span class="badge s-fail">FAIL</span><b class="n">3</b><span class="m" data-i18n="status_FAIL">measured, and the claim as worded does not hold</span></a></li><li><a href="claims/#status=insufficient"><span class="badge s-insufficient">INSUFFICIENT</span><b class="n">6</b><span class="m" data-i18n="status_INSUFFICIENT">some evidence, not enough for the claim as worded</span></a></li><li><a href="claims/#status=not-tested"><span class="badge s-not-tested">NOT TESTED</span><b class="n">6</b><span class="m" data-i18n="status_NOT_TESTED">nothing measures it</span></a></li><li><a href="claims/#status=ahead"><span class="badge s-ahead">AHEAD-OF-EVIDENCE</span><b class="n">0</b><span class="m" data-i18n="status_AHEAD">the public wording goes further than the evidence</span></a></li></ul>
 <!-- /GEN:tally -->
     <div class="cta">
-      <a class="btn primary" href="claims/" data-i18n="l_proof_cta">Read all 74 claims</a>
+      <a class="btn primary" href="claims/" data-i18n="l_proof_cta">Read all 76 claims</a>
       <a class="btn" href="reproduce/" data-i18n="l_repro_cta">Re-run them yourself</a>
     </div>
   </section>
@@ -143,7 +144,7 @@ python tools/build_site.py (CI runs it with --check).
     <a class="mark" href="./" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
     <div class="foot-row">
       <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
-      <p class="foot-links"><a href="./evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="./mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="./mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="./claims/" data-i18n="nav_claims">Claims</a> · <a href="./reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="./demo/" data-i18n="nav_demo">Demo</a> · <a href="./rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+      <p class="foot-links"><a href="./evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="./mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="./mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="./claims/" data-i18n="nav_claims">Claims</a> · <a href="./reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="./demo/" data-i18n="nav_demo">Demo</a> · <a href="./rules/" data-i18n="nav_rules">Rules</a> · <a href="./attack/" data-i18n="nav_attack">ATT&amp;CK</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
     </div>
   </div>
 </footer>

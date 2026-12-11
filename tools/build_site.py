@@ -7,11 +7,15 @@ Sources (edit these, never the generated parts):
   docs/site/strings.json   every visible string, English and German
   docs/claims.yml          the claim register (rows, statuses)
   contracts/rules/*.yml    the rules; the parser registry; the console's views
-  the page files           docs/index.html and docs/<page>/index.html: layout and
+  eval/SCORECARD.md and eval/adversarial/technique_waivers.yaml
+                           the /attack page's statuses (tools/site_attack.py, which also
+                           fails the build when they drift from the rule files)
+  the page files          docs/index.html and docs/<page>/index.html: layout and
                            which strings, claims and blocks go where
 
 Generated, in place:
-  <!-- GEN:head|header|footer|tally|rules|parsers|claims --> ... <!-- /GEN:... --> blocks
+  <!-- GEN:head|header|footer|tally|rules|parsers|claims|attack-tally|attack|attack-untagged -->
+  ... <!-- /GEN:... --> blocks
   the English text of every element carrying data-i18n / data-i18n-html / data-i18n-attr
   the inside of every <a class="claim" data-claim="ID"> chip
   docs/site/data.js        counts + both languages for the language switch
@@ -43,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check_counts  # noqa: E402
 import claims as claims_mod  # noqa: E402
+import site_attack  # noqa: E402
 
 ROOT = HERE.parent
 STRINGS = Path("docs/site/strings.json")
@@ -64,9 +69,16 @@ PAGES = [
     ("reproduce", "docs/reproduce/index.html", "rp"),
     ("demo", "docs/demo/index.html", "dm"),
     ("rules", "docs/rules/index.html", "ru"),
+    ("attack", "docs/attack/index.html", "at"),
 ]
 NAV = [("evaluators", "nav_eval"), ("mittelstand", "nav_mit"), ("mssp", "nav_mssp"), None,
-       ("claims", "nav_claims"), ("reproduce", "nav_repro"), ("demo", "nav_demo"), ("rules", "nav_rules")]
+       ("claims", "nav_claims"), ("reproduce", "nav_repro"), ("demo", "nav_demo"), ("rules", "nav_rules"),
+       ("attack", "nav_attack")]
+# /attack: technique status -> (badge class, string key). Statuses come from tools/site_attack.py only.
+AT_STATUS = {"fired": ("s-fired", "at_st_fired"), "notex": ("s-notex", "at_st_notex"),
+             "waived": ("s-waived", "at_st_waived")}
+AT_SECTIONS = {"attack": ("enterprise", "at_fw_enterprise"), "attack-ics": ("ics", "at_fw_ics"),
+               "atlas": ("atlas", "at_fw_atlas")}
 DOMAINS = [("identity", ("common_", "win_")), ("cloud", ("cloud_", "dc_", "email_", "m365_", "n8n_")),
            ("ot", ("ot_",)), ("ai", ("agent_",)), ("bank", ("bank_",))]
 LEVELS = ("critical", "high", "medium", "low", "informational")
@@ -170,12 +182,16 @@ def facts(root: Path) -> dict:
     rl = rules(root)
     rows = claims_mod.load(root)
     tally = {s: sum(1 for r in rows if r.get("status") == s) for s in STATUSES}
+    attack_errors: list[str] = []
+    attack = site_attack.model(root, attack_errors)
     counts = dict(t)
+    counts.update(attack["counts"])
     counts.update(views=len(views(root)), ot_rules=sum(r["domain"] == "ot" for r in rl),
                   ai_rules=sum(r["domain"] == "ai" for r in rl), claims=len(rows),
                   **{"pass": tally["PASS"], "fail": tally["FAIL"], "insufficient": tally["INSUFFICIENT"],
                      "not_tested": tally["NOT TESTED"], "ahead": tally["AHEAD-OF-EVIDENCE"]})
-    return {"counts": counts, "rules": rl, "parsers": parsers(root), "claims": rows, "tally": tally}
+    return {"counts": counts, "rules": rl, "parsers": parsers(root), "claims": rows, "tally": tally,
+            "attack": attack, "attack_errors": attack_errors}
 
 
 # ---------------------------------------------------------------- strings
@@ -354,6 +370,69 @@ def block_claims(f: dict) -> str:
     return "\n".join(out)
 
 
+def block_attack_tally(f: dict) -> str:
+    c = f["attack"]["counts"]
+    items = []
+    for st, n in (("fired", c["at_fired"]), ("notex", c["at_notex"]), ("waived", c["at_waived"])):
+        cls, key = AT_STATUS[st]
+        items.append(f'<li><a href="#how"><span class="badge {cls}" data-i18n="{key}">x</span>'
+                     f'<b class="n">{n}</b><span class="m" data-i18n="{key}_m">x</span></a></li>')
+    return f'<ul class="tally-legend at-tally" data-total="{c["at_total"]}">' + "".join(items) + "</ul>"
+
+
+def _at_rule(r: dict) -> str:
+    exp = ' <span class="exp" data-i18n="ru_exp">x</span>' if r["experimental"] else ""
+    comp = ' <span class="exp" data-i18n="at_companion">x</span>' if r["companion"] else ""
+    waiv = ""
+    if r["waiver"]:
+        w = r["waiver"]
+        waiv = (f'<p class="waiv"><span class="badge s-waived" data-i18n="at_st_waived">x</span> '
+                f'<span class="mono">{esc(w["date"])}</span> {esc_code(w["reason"])}</p>')
+    return (f'<li class="rl"><span class="lv {esc(r["level"])}" data-i18n="lv_{esc(r["level"])}">x</span>'
+            f'<span class="rt">{esc(r["title"])}{exp}{comp}</span>'
+            f'<span class="mt mono"><a href="{GH}/contracts/rules/{esc(r["file"])}">{esc(r["file"])}</a> · '
+            f'<span data-i18n="at_fed_by">x</span> {esc(", ".join(r["feeds"]) or "—")}</span>{waiv}</li>')
+
+
+def block_attack(f: dict) -> str:
+    techs = f["attack"]["techniques"]
+    out = []
+    for fw, (sid, key) in AT_SECTIONS.items():
+        tl = [t for t in techs if t["framework"] == fw]
+        if not tl:
+            continue
+        out.append(f'<section class="rdom" id="{sid}"><div class="rdom-h"><h2 class="cond" data-i18n="{key}">x</h2>'
+                   f'<span class="rdom-n mono">{len(tl)}</span></div>')
+        for t in tl:
+            cls, skey = AT_STATUS[t["status"]]
+            steps = ""
+            if t["steps"]:
+                steps = ('<details><summary data-i18n="at_steps">x</summary><ul class="steps mono">'
+                         + "".join(f"<li>{esc(s)}</li>" for s in t["steps"]) + "</ul></details>")
+            out.append(
+                f'<article class="trow" id="{esc(t["id"])}" data-status="{t["status"]}">'
+                f'<div class="trow-l"><a class="tid mono" href="{esc(t["url"])}">{esc(t["id"])}</a>'
+                f'<span class="badge {cls}" data-i18n="{skey}">x</span>'
+                f'<span class="tmeta mono"><span data-i18n="at_tactic">x</span> {esc(t["tactic"])}</span>'
+                f'<span class="tmeta mono"><span data-i18n="at_verified">x</span> {esc(t["verified"])}</span></div>'
+                f'<div class="trow-r"><ul class="rlist one">{"".join(_at_rule(r) for r in t["rules"])}</ul>'
+                f'<p class="tfeeds"><b data-i18n="at_feeds">x</b> '
+                + "".join(f'<span class="pchip mono">{esc(p)}</span>' for p in t["feeds"])
+                + f"</p>{steps}</div></article>")
+        out.append("</section>")
+    return "\n".join(out)
+
+
+def block_attack_untagged(f: dict) -> str:
+    rows = []
+    for r in f["attack"]["untagged"]:
+        date = f'<span class="mono">{esc(r["date"])}</span> ' if r["date"] else ""
+        rows.append(f'<li class="rl"><span class="lv none">—</span><span class="rt">{esc(r["title"])}</span>'
+                    f'<span class="mt mono"><a href="{GH}/contracts/rules/{esc(r["file"])}">{esc(r["file"])}</a>'
+                    f'</span><p class="waiv">{date}{esc_code(r["reason"])}</p></li>')
+    return '<ul class="rlist one">' + "".join(rows) + "</ul>"
+
+
 # ---------------------------------------------------------------- render
 def render_page(text: str, page: tuple, f: dict, s: dict, errors: list[str]) -> str:
     key, path, _ = page
@@ -369,6 +448,9 @@ def render_page(text: str, page: tuple, f: dict, s: dict, errors: list[str]) -> 
         "rules": lambda: block_rules(f),
         "parsers": lambda: block_parsers(f),
         "claims": lambda: block_claims(f),
+        "attack-tally": lambda: block_attack_tally(f),
+        "attack": lambda: block_attack(f),
+        "attack-untagged": lambda: block_attack_untagged(f),
     }
 
     def gen(m: re.Match) -> str:
@@ -456,6 +538,7 @@ def build(root: Path) -> tuple[dict[Path, str], list[str]]:
     errors: list[str] = []
     s = load_strings(root)
     f = facts(root)
+    errors += f["attack_errors"]
     known = set(f["counts"]) | {"gh", "tree", "repo", "n", "a", "r", "ip", "e", "b"}
     errors += validate_strings(s, known)
     out: dict[Path, str] = {}

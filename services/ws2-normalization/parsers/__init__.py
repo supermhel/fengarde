@@ -33,6 +33,7 @@ from .mail_gateway import MailGatewayParser
 from .m365_audit import M365AuditParser
 from .suricata_eve import SuricataEveParser, looks_like_eve
 from .zeek_json import ZeekJsonParser
+from .siemens_netsyslog import SCALANCE_PREFIXES, SiemensNetSyslogParser, claimable_from_generic
 from .plugins import discover_plugin_parsers
 
 _REGISTRY: dict[str, Parser] = {
@@ -42,13 +43,34 @@ _REGISTRY: dict[str, Parser] = {
               DbAuditParser(), McpAgentParser(), OpcUaAuditParser(), N8nAuditParser(),
               DnsQueryParser(), K8sAuditParser(), CefParser(), CloudTrailParser(),
               SysmonParser(), ModbusAnomalyParser(), InventoryDiffParser(),
-              MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser())
+              MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser(),
+              SiemensNetSyslogParser())
 }
+
+#: Built-in parsers that read ``raw`` as one text line (``Parser.TEXT_LINE``). ws1 keeps a frozen copy
+#: (services/ws1-collectors/collectors/text_line_types.py) for its per-port declaration allowlist and its HTTP
+#: text-line unwrap; test_port_source_type.py fails when the two differ. Taken before plugins are added: a plugin
+#: is never declarable on a ws1 port (ws1 cannot see it), but its own TEXT_LINE still enables the fallback below.
+TEXT_LINE_SOURCE_TYPES: frozenset = frozenset(st for st, p in _REGISTRY.items() if p.TEXT_LINE)
 
 # Real Cisco ASA tag shape (mirrors cisco_asa.py's own _ASA_TAG): a bare "%ASA"
 # substring can appear inside attacker-controlled content (e.g. a crafted SSH
 # username) and must not be enough to route away from the real source parser.
 _ASA_TAG_RE = re.compile(r"%ASA-\d-\d+:")
+
+# Siemens SCALANCE / RUGGEDCOM (siemens_netsyslog.py): only shapes no other source writes are sniffed --
+# the SCALANCE firewall record ("ACCEPT(1) in:.. out:.. len:.. ... s-ip:"), the RUGGEDCOM "login failed,"
+# key='value' record and its "username:<u> usid:<n> started|stopped" session line. The plain
+# "<iface>: User <u> logged in." sentences are too generic for this sniff; they go through the stricter
+# _SCALANCE_SENTENCE_RE + claimable_from_generic check below (documented interface word, facility local0).
+_SIEMENS_SNIFF_RE = re.compile(
+    r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
+    r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
+    r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
+# Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
+# "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
+_SCALANCE_SENTENCE_RE = re.compile(
+    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES)) + r"):\s+(?:Default user|User)\s")
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
@@ -194,6 +216,8 @@ def _sniff_text(raw: str) -> Optional[Parser]:
         return _REGISTRY["cisco_asa"]
     if "query[" in raw and " from " in raw:
         return _REGISTRY["dns_query"]
+    if _SIEMENS_SNIFF_RE.search(raw[:4096]):
+        return _REGISTRY["siemens_netsyslog"]
     return None
 
 
@@ -211,6 +235,21 @@ def _claiming_text_parser(raw_payload: dict, raw: str) -> Optional[Parser]:
         return None
     try:
         claimed = candidate.parse(raw_payload) is not None
+    except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
+        claimed = False
+    return candidate if claimed else None
+
+
+def _claimed_scalance_sentence(raw_payload: dict, raw: str) -> Optional[Parser]:
+    """siemens_netsyslog for a plain SCALANCE sentence, only if ALL hold: the Siemens parser fully parses the
+    line; its PRI facility, when it has one, is local0; its interface word is a documented SCALANCE one
+    (claimable_from_generic). Otherwise None, and the line stays generic_syslog."""
+    if not _SCALANCE_SENTENCE_RE.search(raw[:4096]):
+        return None
+    candidate = _REGISTRY["siemens_netsyslog"]
+    try:
+        event = candidate.parse(raw_payload)
+        claimed = event is not None and claimable_from_generic(event)
     except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
         claimed = False
     return candidate if claimed else None
@@ -239,16 +278,51 @@ def resolve(raw_payload: dict) -> Optional[Parser]:
     if parser is not None:
         if st == "generic_syslog" and isinstance(raw, str) \
                 and not raw.lstrip().startswith("{"):
-            return _claiming_text_parser(raw_payload, raw) or parser
+            return (_claiming_text_parser(raw_payload, raw)
+                    or _claimed_scalance_sentence(raw_payload, raw) or parser)
         return parser
     # Text-line sources (raw is a syslog string, not JSON).
     if isinstance(raw, str) and not raw.lstrip().startswith("{"):
         # catch-all syslog is now reachable
-        return _sniff_text(raw) or _REGISTRY["generic_syslog"]
+        return (_sniff_text(raw) or _claimed_scalance_sentence(raw_payload, raw)
+                or _REGISTRY["generic_syslog"])
     rec = _as_record(raw)
     if rec is None:
         return None
     return _resolve_structured(rec)
+
+
+def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[tuple]:
+    """``(parser, event)`` for a text line whose DECLARED type's parser returned None, or None (-> dead-letter as before).
+
+    A declared text-line type (a ws1 port declared for it, or an HTTP batch with that source_type) is authoritative
+    for routing, but a source can still carry a line its parser does not model: a relay mixes another product's
+    lines into the port, or a firmware message the parser does not map. Such a line is still a syslog line, so it
+    gets exactly what an unidentified line gets (``generic_syslog`` semantics): the content sniff, then the
+    ``generic_syslog`` catch-all. Only when every one of these holds:
+
+    * ``source_type`` is a registered text-line type other than ``generic_syslog`` and ``declined`` is its parser
+      (not a sniffed one: a ``generic_syslog`` line already had the sniff);
+    * ``raw`` is a string that is not JSON-object-shaped.
+
+    The declined parser is not tried again. ``event`` is the sniffed parser's result when it parsed the line (so the
+    caller does not parse it twice), else None and the caller runs ``parser`` (``generic_syslog``) itself. The caller
+    counts the fallback (``declared_text_fallback``)."""
+    st = raw_payload.get("source_type", "") or ""
+    if st == "generic_syslog" or _REGISTRY.get(st) is not declined or not getattr(declined, "TEXT_LINE", False):
+        return None
+    raw = raw_payload.get("raw")
+    if not isinstance(raw, str) or raw.lstrip().startswith("{"):
+        return None
+    candidate = _sniff_text(raw)
+    if candidate is not None and candidate is not declined:
+        try:
+            event = candidate.parse(raw_payload)
+            if event is not None:
+                return candidate, event
+        except Exception:  # noqa: BLE001 -- hostile line must not escape the fallback
+            pass
+    return _REGISTRY["generic_syslog"], None
 
 
 def known_sources() -> list[str]:

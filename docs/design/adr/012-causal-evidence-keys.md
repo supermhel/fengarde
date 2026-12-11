@@ -689,6 +689,164 @@ the machine. Rotation limits the window. A producer that writes `raw.events` dir
 **Open question 5** (below) is answered by this amendment if accepted: per-sender credentials, not the direct-ws1
 address.
 
+## Amendment S13 (accepted 2026-12-02 in PR #243, implemented 2026-12-09): reconstructed process links
+
+Design: `docs/design/proposals/2026-12-reconstructed-process-links.md` (owner answers in its section 9). This section records
+what the amendment changes in this ADR and what the implementation does and does not do.
+
+**Vocabulary.** A fifth label, terminal and never upgradable: entity-linked < time-ordered < **reconstructed** <
+key-linked < causal (German "rekonstruiert"). A reconstructed process link is built by FENGARDE from host + PID +
+process start time when the source assigns no process id (Windows Security 4688 / 4689 without Sysmon). It is shown,
+graded and labelled, and it is **never causal**, at any scope trust.
+
+**Path rule (amends condition 3).** A path that contains a reconstructed hop is labelled `reconstructed`, whatever the
+other hops are; `ws8.causal_path_label` returns it after the entity-linked check. A producer-key link (`process_tree`)
+beats a reconstructed one on the same hop.
+
+**Implementation (branch `wp/s13-reconstructed-build`).**
+
+- ws2 (`windows_eventlog.py`): 4688 maps `ProcessId` / `ParentProcessName` to `actor.process.parent_process`; 4689 is
+  mapped (Process Activity, activity 3, "Process exited"); both stamp `siem.lineage = {family: win_security, op, host,
+  pid, ts_ms, image, ppid?, parent_image?}` (contract `ocsf-event.schema.json`) only when host, PID (0 < pid < 2^32) and
+  time parse. No `type_uid` or class is hand-set; no causal key is stamped.
+- ws4 (`lineage.py`, `LineageTracker`): per (tenant, sender, bound, host, family) state of process lifetimes. The
+  one-hop lookup of proposal 3.3: latest start at or before the child; hard rejects for an exit before the child (1 s
+  tolerance, graded down), a `ParentProcessName` mismatch, a tombstone, a cold host (60 s after the tracker first sees
+  it), a parent start never seen (never a bare-PID guess), a clock-step epoch boundary and a pid whose holder changed
+  before the child. Grades `lifetime_tracked` / `lifetime_untracked` (no exit telemetry within 15 min, missed-exit
+  rate above 1 %, exit within the tolerance, or exit unknown); the weakest hop names the chain. Ancestor walk at most
+  8 hops, never past a failed hop. Identity `rproc` = `shared.causal_keys.rproc_hash` (namespace `rproc`, sender in the
+  hash, NOT a `causal_keys` entry; the 6-key cap is untouched). The alert carries `lineage = {family, self,
+  ancestors: [{h, hops, grade}], trust}`.
+- ws8: an alert links to its **nearest alerted ancestor** in the same incident (proposal 3.6), basis
+  `process_reconstructed` with `hops` and `grade`; a hit held by another incident is suppressed and counted
+  (`ws8_reconstructed_links_cross_incident_suppressed_total`); an `rproc` smuggled into `causal_keys` is dropped.
+- ws3 / ws7: the NIS2 draft and the console edge view (B5) label the link `reconstructed` / `rekonstruiert` with its
+  grade and "via N unalerted processes"; `evidence_kind.link_verdict` and `evidence.ts` return kind `reconstructed`,
+  never declared, never causal.
+- Eval (`eval/twin/reconstructed_links.py`, section `reconstructed_links` of `scenario_matrix.latest.json`, ratchet
+  `reconstructed/...`, scorecard rows): a SYNTHETIC 4688 / 4689 estate (4 hosts, 2 with exit auditing, a 160-value PID
+  pool reused many times, six 4688 attack storylines per host) through the real ws2 -> ws4 -> ws8, graded against the
+  builder's process tree, with every proposal 6.3 control. `eval/twin/causal_links.py` excludes the basis
+  (`reconstructed_excluded`), so a reconstructed link can never enter a `causal/...` metric.
+
+**Measured 2026-12-09 (seed 7, synthetic, builder-authored).** Gate per family / grade (proposal 6.4): `win_security /
+lifetime_tracked` precision 1.0, Wilson lower bound 0.997, n 1453, 2 hosts; `win_security / lifetime_untracked` 1.0,
+0.997, n 1468, 2 hosts; both `pass`. Recall 0.990 (misses: the cold-host guard), coverage 0.987; nearest-alerted-
+ancestor links 48 / 48 (hop 1: 16, hop 2: 8, hop 3+: 24; small n). Gating controls all hold: `mirror` (127 links left
+of 2921, precision 0), `swap`, `shift_1h`, `pid_shuffle` (precision 0.074), `pid_compress` (legitimate reuse from 64
+values: 1.0), `drop_exits` (every link untracked, precision delta 0), `drop_parent_starts` (recall against the
+baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at observed scope (0 cross-stream links),
+`ancestor_chain` a-d, the B3 alert-level order controls and `never_causal`.
+
+**Honest limits (each with its path to yes).**
+
+1. Synthetic only. No real capture has been graded: the proposal 6.1 Sysmon-paired grading is NOT TESTED (claims row
+   `reconstructed-real-capture`). The local B7 slices are 61 s long and carry no 4689, so the cold-host guard rejects
+   nearly every start (Step 0, measured locally, nothing committed). Path: an RD1 capture of at least 15 minutes with
+   Sysmon 1 + 4688 + 4689 on 2 machines and a PID-churn phase.
+2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
+   clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
+3. A lost parent start whose PID and image match an older process with no exit record links to that older process.
+   On a host without 4689 that link is graded `lifetime_untracked` (10 wrong of 1924 links with 20 % of starts
+   dropped). On a host WITH 4689 it needs the old process's exit to be lost too (or delivered after the child), and it
+   is then graded `lifetime_tracked`: the tracker cannot tell a lost exit from a live process (review of PR #311,
+   probes R2b / R5; not measured by a twin control yet). Without an exit record the tracker cannot know the old
+   process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon, and a
+   `drop_exits_and_starts` control that measures the tracked-grade case.
+4. Two live holders of one PID (impossible on a real host, `pid_compress_overlap`, reported) drop untracked precision
+   to 0.941.
+5. Scope asserted: without a per-sender token two streams under one host name share one tracker (10 cross-stream
+   links in `cross_host` at asserted scope). Path: S2 per-sender tokens (observed scope: 0).
+6. Memory backend only: lineage is off when `FENGARDE_WS4_REPLICAS` > 1 or `FENGARDE_LINEAGE` is falsy (owner answer
+   6). Path: a Redis-backed tracker state, not built.
+7. `arrival_jitter`, OpTC scale (proposal 6.2, owner: later) and ETW / DCStart snapshots (proposal 3.5) are not built.
+8. The parent is the parent of record: PPID spoofing changes what 4688 and Sysmon both report (shared limit with
+   `process_tree`).
+9. Capacity (review of PR #311, B1). Eviction at `HOST_CAP` and at `MAX_HOSTS` uses lazy heaps, O(log n) per record:
+   the earlier full scan cost 15.7 ms per start at 8 192 lifetimes. Each PID unit evicted at `HOST_CAP` leaves a
+   tombstone, and tombstones only age out after `HORIZON` in event time, so a stream whose records share one
+   timestamp never pruned them (delta review of PR #311, S3: 291 808 tombstones after 300 000 such starts, growing
+   with every record). Now a host holding more than `TOMB_CAP` (4 x `HOST_CAP` = 32 768) tombstones is dropped whole
+   and comes back cold, and tombstones count against `MAX_LIFETIMES` (default 250 000,
+   `FENGARDE_LINEAGE_MAX_LIFETIMES`) with lifetimes: past it, whole least-recently-touched hosts are dropped and come
+   back cold. Trade-off: a tombstone is never dropped alone before `HORIZON`, because it may be what blocks a false
+   link, so the cap costs recall instead: a host that sustains more than about 45 new PIDs per second past
+   `HOST_CAP` (32 768 tombstones within the 15-minute horizon) is dropped each time. A dropped host (at `TOMB_CAP`,
+   `MAX_HOSTS` or `MAX_LIFETIMES`) loses every lifetime it held: it is cold for 60 s, and after that a child of any
+   process started before the drop still never links, because no start for its parent is held (rule 6); only
+   processes started after the drop can be parents again. Eviction is FAIR-SHARE per sender (re-reviews of PR #311,
+   S6, S7 and S9; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its
+   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones. The sender is the
+   authenticated token when bound, else the peer address, else the source label, always per tenant: token ids are
+   chosen per ws1 instance (one `TENANT_ID` each), so the same id in two tenants is two senders (S9: merging them let
+   tenant t2's "collector" burst take tenant t1's "collector" from 3 000/3 000 links to 0/3 000, reserved or not; per
+   tenant it is 3 000/3 000). Eviction priority only, never a link or a trust claim. Arrival order, never the
+   sender's clock (S4: hosts dated ten years ahead used to be never evicted). A collector token can hold a RESERVED
+   share (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>` pairs, `default` tenant when left out,
+   1 to 9 ASCII digits, adding up to less than `MAX_HOSTS`; a reservation names one (tenant, token) sender, so it is
+   held once; a reserved sender also gets that fraction of `MAX_LIFETIMES`; an invalid value reserves nothing, ws4
+   logs why and still starts: N21; a bare `collector=8000` is the `default` tenant's, so a collector in tenant t1
+   needs `t1/collector=8000`, and `lineage_reserved_unseen` counts reservations no host has arrived for since start
+   (never unmarked once seen), since a typo reserves for nobody and shrinks the unreserved slots). The sender whose
+   record forces an eviction takes the slot from the sender most past its reservation only when that sender holds
+   more; on a tie it gives up its own least recently arrived host, so two senders never take hosts from each other in
+   turn. Who is safe: a reserved collector while it holds no more than its reservation, against any number of other
+   identities; and any sender holding no more than an equal share of the unreserved slots (`MAX_HOSTS` minus the
+   reservations, divided by the senders holding hosts). Measured at the default caps, collector token A with 8 000
+   hosts against a 10 000-host burst from token B, links to parents started before the burst: A reserved at 8 000
+   keeps 8 000/8 000 whether it is quiet during the burst or keeps shipping. A sender holding more than its share can
+   lose ALL its pre-burst ancestry: A unreserved, quiet during the burst and returning after it, 0/8 000 (1 000/8 000
+   if it keeps shipping during the burst: it is cut to 5 000 slots and its hosts cycle through them); A holding 8 000
+   hosts with only 5 000 reserved, the same 0/8 000 and 1 000/8 000. A with 5 000 hosts, no reservation: 5 000/5 000
+   (3 814/5 000 before S7); A with 3 000: 3 000/3 000. Before S6, one token's 10 000-host burst took other senders'
+   links from 50/50 to 0/50; it is 50/50 now. What remains: k colluding identities (k tokens, or k peer addresses for
+   unauthenticated input: UDP syslog addresses can be spoofed and an IPv6 /64 holds many) split the unreserved slots
+   with the other senders, each getting (`MAX_HOSTS` minus the reservations) / (k + other senders). A reservation
+   names a token, so it does not cover input without one: token-less hosts behind one forwarder share the forwarder's
+   address as one identity and are the sender most at risk (give the forwarder a per-sender token and a reservation).
+   Input with no token, address or source label shares one identity per tenant. A DROPPED host that comes back
+   rejects a link when the child, or the parent start it would link to, falls at or before the latest event time its
+   dropped state covered (`host_dropped`; re-reviews S8, S10). That time is the latest of its last clock epoch and of
+   earlier epochs it left by a step back of at most `HORIZON` (a late record or a small correction), never the
+   all-time high (N20: a host whose clock ran an hour, or ten years, ahead and was corrected before the drop links
+   again 60 s after it returns). Before these fixes a child could link to an OLDER start of its parent pid, a wrong
+   parent: after a clock step on the returning host (probe R), after one record 110 s late before the drop (R2), and
+   for a child later than everything the drop covered when the parent kept running and a late older start of it
+   arrived (G). Not covered: a step back of more than `HORIZON` just before the drop is taken as a clock correction,
+   so the earlier epoch's time is not kept and an R2-shaped wrong link is possible then. The covered time never ages
+   out (re-review S11: before, it was cleared once the host's clock was `HORIZON` past it, and a late older start of
+   a parent that never exited linked again, probe GL). The cost (LG): a TRUE parent whose start record arrives after
+   the return, dated inside the covered time, never links either; it cannot be told apart from G, and it is the same
+   rule as a child of a process started before the drop never linking. The covered times are held for the last 32 768
+   dropped hosts (128-bit key digests), SHARED OUT PER SENDER like hosts: past the cap, the oldest entry of the
+   sender holding the most entries is forgotten (`lineage_dropped_floors_forgotten_total`), so one sender's churn
+   forgets only its own drops (before: 42 768 new-host records from one other token, 2.1 s, made the tracker forget a
+   dropped host's time and probe R's wrong link came back; once the table was full, 32 768 records did). What
+   remains: colluding identities split the table like hosts; about 32 768 identities that each drop one host make it
+   forget (42 769 records from distinct peer addresses, 2.0 s on a dev host, did; UDP addresses can be spoofed). A
+   covered time in the future (a host whose last epoch is future-dated when dropped) blocks that host's links until
+   its clock passes it (recall, that sender's own host only). A host whose first record is future-dated is cold from
+   its first real record, not until that date (N16). Memory (S5): images are held as 128-bit digests, so a lifetime
+   costs the same with any path length, and a host's tables are rebuilt once it holds less than a quarter of a peak
+   of at least 8 entries (N17). Highest measured at the default caps, with the inputs named in ws4 `INTERFACE.md`:
+   177.8 MiB (tracemalloc), plus a full dropped-host table measured on its own: 6.25 MiB when one sender's drops fill
+   it, 17.4 MiB when every drop comes from a different sender (195.2 MiB summed, from separate measurements). This is
+   a measurement,
+   not a proven bound: strings in the host key (tenant, sender,
+   host name) are held per host and per redelivery identity. A
+   host without 4689 never prunes unique-PID lifetimes, so it fills `HOST_CAP` after about 8 192 starts and then
+   holds about the last 8 192. The 10-second prune pass scans one host's PIDs and its tombstones (at most `HOST_CAP`
+   + `TOMB_CAP` entries), about once per 10 s of event time per host. Path: measure on an RD1 / OpTC-scale capture.
+10. Replay (review of PR #311, S1 / N3). A redelivered record changes nothing: it is dropped before the clock check,
+   against the held state and a bounded set of recent record identities (32 768). A UNIQUE record more than 1 s late
+   still opens a clock epoch (limit 2). After a ws4 restart the tracker is cold, so a redelivered trigger re-emits
+   its deterministic `alert_id` with a different (usually empty) `lineage`; ws8 keeps the first copy it saw.
+11. Grading gaps (review of PR #311, N1 / N2). A child 4688 without `ParentProcessName` (pre-Windows 10 / Server
+   2016 builds) skips the reuse name check, so that hop is graded `lifetime_untracked`. ws8 links to the nearest
+   alerted ancestor that is still a live member of the incident: an ancestor that was alerted but has aged out of
+   the window or the member cap is skipped, so the hop count can pass over an alerted process.
+
 ## Open questions
 
 1. Should `links` also appear on the `incidents` payload? Proposed no (that
@@ -748,6 +906,9 @@ may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal 
 **Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
 retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
 No code, contract, schema or eval file is changed by this document.
+**Amendment S13 (accepted 2026-12-02, PR #243; implemented 2026-12-09):** the `reconstructed` tier for Windows
+4688 / 4689 process links, never causal. See "Amendment S13" above for what is built, the synthetic grade and the
+limits.
 
 **Review status.** An independent Opus review of 2026-11-06 found six issues;
 each was checked against the files and all six were real. Fixed in this

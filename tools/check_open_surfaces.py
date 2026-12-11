@@ -51,7 +51,7 @@ PROFILES = {
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
-         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
 GRAFANA_GUARD = "refusing to start Grafana"
 # S3b d: FENGARDE's own OpenSearch TLS (infra/opensearch/hardened-certs.sh, opensearch.hardened.yml).
 OS_CONF = INFRA / "opensearch" / "opensearch.hardened.yml"
@@ -75,7 +75,8 @@ SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
 VOLUME_GUARD = "hardened-volume-guard"
 GUARD_SCRIPT = "hardened-volume-guard.sh"
 GUARD_ENTRYPOINT = ["sh", "/hardened-volume-guard.sh"]
-DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data")
+DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data",
+                "seal-log", "seal-key")
 # The shared state volume and the base file's one-shot that marks it "demo" on every demo start.
 STATE_VOLUME = "hardened-profile-state"
 DEMO_MARK = "demo-profile-mark"
@@ -786,12 +787,13 @@ def evaluate(cfg: dict) -> list[Finding]:
     if SENDER_RENDERER in svcs:
         value = _env(cfg, SENDER_RENDERER).get(hardened_env.SENDERS_VAR, "")
         try:
-            senders = hardened_env.parse_senders(value)
+            pairs = hardened_env.parse_sender_pairs(value)
         except ValueError as exc:  # names a position, never a value
             add("OPEN", "sender-tokens", "5", f"{exc}: the renderer would refuse the list and ws1 would not start "
                 "(HTTP and syslog ingest down); fix it with tools/hardened_env.py")
         else:
-            add("CLOSED", "sender-tokens", "5", f"{len(senders)} per-sender ingest token(s), list valid for the renderer")
+            add("CLOSED", "sender-tokens", "5", f"{len({k for k, _ in pairs})} sender(s), {len(pairs)} per-sender "
+                "ingest token(s), list valid for the renderer")
 
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")
@@ -801,7 +803,9 @@ def evaluate(cfg: dict) -> list[Finding]:
                           ("4", "never commit a real .env; keep infra/hardened.env out of git (it is ignored)"),
                           ("6", "LLM triage is advisory and prompt-injectable; point OLLAMA_URL at a trusted model"),
                           ("9", "webhooks send alert content to the URLs in contracts/webhooks/*.yml"),
-                          ("12", "Modbus changeTicketId is not checked against a ticketing system")):
+                          ("12", "Modbus changeTicketId is not checked against a ticketing system"),
+                          ("13", "WS-4 lineage state is shared: a sender above an equal share can lose all its ancestry to others' "
+                                 "bursts unless FENGARDE_LINEAGE_RESERVED_HOSTS reserves its share")):
         add("INFO", f"security-md-{section}", section, text)
     return found
 

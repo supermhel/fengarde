@@ -434,6 +434,9 @@ class Rule:
         self._condition_tokens = re.findall(
             r"\(|\)|\band\b|\bor\b|\bnot\b|[\w.]+",
             self.condition.strip() or " and ".join(self.selections))
+        # perf 2026-12-08: the same grammar, compiled once (None when the
+        # condition does not parse -> parser path, see _compile_condition)
+        self._condition_fn = _compile_condition(self._condition_tokens)
         self._compiled_selections = {
             name: [(tuple(path.split(".")), expected) for path, expected in sel.items()]
             for name, sel in self.selections.items()
@@ -761,6 +764,22 @@ class Rule:
         return True
 
     def _eval_condition(self, event: dict) -> bool:
+        fn = self._condition_fn
+        if fn is not None:
+            # Compiled condition: short-circuits and matches selections lazily
+            # (see _compile_condition). It compiled, so it cannot hit the
+            # parse errors handled below. A selection's own exception
+            # propagates exactly as when every selection was matched up
+            # front, outside any handler. RecursionError (a deep condition
+            # evaluated from a deeper stack than it was compiled on) fails
+            # closed with the same warn-once as a parse error.
+            try:
+                return bool(fn(_LazySelections(self, event)))
+            except RecursionError as exc:
+                self._warn_condition_error(exc)
+                return False
+        # Parser path: only a condition that failed to compile gets here, and
+        # it fails closed below with the same warn-once as before.
         matched = {name: self._selection_matches(compiled, event)
                    for name, compiled in self._compiled_selections.items()}
         tokens = self._condition_tokens
@@ -781,16 +800,19 @@ class Rule:
                                  f"unconsumed token(s) after parsing")
             return bool(value)
         except (ValueError, IndexError, RecursionError) as exc:
-            if not self._condition_error_warned:
-                self._condition_error_warned = True
-                _log.warn(
-                    f"rule {self.id}: condition failed to parse/evaluate "
-                    f"({type(exc).__name__}: {exc}); failing closed to "
-                    f"no-match on every event until this rule is fixed and "
-                    f"reloaded -- it will show as 'active' via /rules but "
-                    f"never fire"
-                )
+            self._warn_condition_error(exc)
             return False
+
+    def _warn_condition_error(self, exc: BaseException) -> None:
+        if not self._condition_error_warned:
+            self._condition_error_warned = True
+            _log.warn(
+                f"rule {self.id}: condition failed to parse/evaluate "
+                f"({type(exc).__name__}: {exc}); failing closed to "
+                f"no-match on every event until this rule is fixed and "
+                f"reloaded -- it will show as 'active' via /rules but "
+                f"never fire"
+            )
 
     def alert_key(self, event: dict) -> str:
         """Deterministic alert identity (T7).
@@ -1202,6 +1224,117 @@ def _parse_atom(tokens, i, values):
     if t in ("and", "or", "not", ")"):
         raise ValueError(f"unexpected token {t!r}")
     return bool(values.get(t, False)), i + 1
+
+
+# --- compiled conditions (perf, 2026-12-08) ----------------------------------
+# The parser above re-walked a rule's condition tokens on EVERY event, after
+# matching EVERY selection eagerly. Both grew expensive with the 2026-11-21
+# Windows process-launch rules: 8-10 selections and 15-25 tokens each, all
+# keyed on class 1002 / activity 1 -- which is also what generic syslog
+# normalizes to, i.e. ~60% of the zero-infra realistic mix. Each of the eight
+# rules cost 25-60 us per syslog line (benchmark/loadtest.md, perf note).
+#
+# _compile_condition turns the same token list, by the same grammar, into a
+# closure tree ONCE at load time. Evaluating it short-circuits (`a and b`
+# never matches b when a is false) and matches each selection lazily, at most
+# once per event (_LazySelections). Selections hold no state that affects a
+# verdict, so skipping one changes no verdict, only the work. What a skipped
+# selection no longer does: raise its own exception, or emit a broken
+# allowlist's one-time load log (that now happens when a `not_in` on it is
+# first reached). A RecursionError while evaluating a compiled condition fails
+# closed with the condition warn-once. A condition that does not compile (any
+# error the parser would raise) leaves the rule on the parser path, so its
+# warn-once + fail-closed behaviour is unchanged.
+
+def _compile_or(tokens, i):
+    fn, i = _compile_and(tokens, i)
+    parts = [fn]
+    while i < len(tokens) and tokens[i] == "or":
+        fn, i = _compile_and(tokens, i + 1)
+        parts.append(fn)
+    if len(parts) == 1:
+        return parts[0], i
+    ps = tuple(parts)
+
+    def any_of(values):
+        for p in ps:
+            if p(values):
+                return True
+        return False
+    return any_of, i
+
+
+def _compile_and(tokens, i):
+    fn, i = _compile_not(tokens, i)
+    parts = [fn]
+    while i < len(tokens) and tokens[i] == "and":
+        fn, i = _compile_not(tokens, i + 1)
+        parts.append(fn)
+    if len(parts) == 1:
+        return parts[0], i
+    ps = tuple(parts)
+
+    def all_of(values):
+        for p in ps:
+            if not p(values):
+                return False
+        return True
+    return all_of, i
+
+
+def _compile_not(tokens, i):
+    if i < len(tokens) and tokens[i] == "not":
+        fn, i = _compile_not(tokens, i + 1)
+        return (lambda values: not fn(values)), i
+    return _compile_atom(tokens, i)
+
+
+def _compile_atom(tokens, i):
+    if i >= len(tokens):
+        raise ValueError("unexpected end of condition")
+    t = tokens[i]
+    if t == "(":
+        fn, i = _compile_or(tokens, i + 1)
+        if i >= len(tokens) or tokens[i] != ")":
+            raise ValueError("missing closing paren")
+        return fn, i + 1
+    if t in ("and", "or", "not", ")"):
+        raise ValueError(f"unexpected token {t!r}")
+    return (lambda values: bool(values.get(t, False))), i + 1
+
+
+def _compile_condition(tokens):
+    """Closure ``values -> bool`` equal to ``_parse_or(tokens, 0, values)[0]``
+    for every ``values``, or None when the parser would raise on ``tokens``
+    (the caller then keeps the parser path, see the block comment above)."""
+    try:
+        fn, end = _compile_or(tokens, 0)
+    except (ValueError, IndexError, RecursionError):
+        return None
+    return fn if end == len(tokens) else None
+
+
+class _LazySelections:
+    """Per-event ``name -> bool`` view that matches a selection only when the
+    condition asks for it, at most once per event."""
+
+    __slots__ = ("_rule", "_event", "_memo")
+
+    def __init__(self, rule, event):
+        self._rule = rule
+        self._event = event
+        self._memo: dict = {}
+
+    def get(self, name, default=False):
+        memo = self._memo
+        if name in memo:
+            return memo[name]
+        compiled = self._rule._compiled_selections.get(name)
+        if compiled is None:
+            return default
+        v = self._rule._selection_matches(compiled, self._event)
+        memo[name] = v
+        return v
 
 
 def _find_up(*parts: str) -> "Path | None":

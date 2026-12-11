@@ -19,6 +19,32 @@ path (``{source_type, raw, meta}``, partition key = the request's peer IP):
 parser's own key convention (EventID, TimeCreated, ...) -- input ADAPTERS
 for real shipper shapes are WP-1.3's job, not this listener's.
 
+Text-line source types (``TEXT_LINE_SOURCE_TYPES``: ``generic_syslog``,
+``linux_ssh``, ``cisco_asa``, ``dns_query``, ``cef``) are the exception: their
+parsers read ``raw`` as ONE string, so a JSON object there dead-lettered every
+record after a 202. For these types the record's text line becomes ``raw``:
+
+  * a bare JSON string record (``"<38>Jan  1 ... sshd[1]: ..."``) is the line;
+  * an object WS-2's shipper adapters WILL rewrite (a full journald or Docker
+    json-file record, for ``generic_syslog``/``linux_ssh``; ``adapter_mirror``
+    holds a drift-tested copy of their rules) is passed through unchanged, as
+    before: the adapter builds the line and its header;
+  * any other object is unwrapped to its first string ``message``, ``raw`` or
+    ``line`` (in that order; trailing CR/LF stripped). Its other fields are
+    dropped: the device identity goes in ``X-Fengarde-Source``;
+  * a journald (``MESSAGE``) or Docker (``log``) object the adapters would NOT
+    rewrite (no valid ``_HOSTNAME``, no container id/name or time, or a type
+    outside ``generic_syslog``/``linux_ssh``) is refused: its text has no
+    syslog header, so no text parser could read it;
+  * a line must be ONE line of at most 64 KiB (UTF-8), the TCP/UDP frame cap:
+    an embedded line feed in an unwrapped line, or a longer line, is refused,
+    not split or cut. A passed-through journald ``MESSAGE`` / Docker ``log``
+    is only size-capped: it may span lines (a logged traceback), and the
+    adapter keeps it as one event;
+  * anything else (no usable line) makes the whole request a 422 and nothing
+    of it is produced, so a misconfigured shipper fails loudly instead of
+    filling the dead-letter topic.
+
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
 (``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
@@ -56,6 +82,7 @@ Limits and failure modes (all counted; a malformed record never aborts the
 batch):
   * body > INGEST_HTTP_MAX_BODY_BYTES  -> 413, refused before parsing
   * unknown source_type / format       -> 400
+  * text-line type, a record with no line -> 422, nothing produced
   * malformed JSON line/element        -> counted in ``skipped``, batch continues
   * per-source rate limit (reuses the syslog path's TenantTokenBuckets,
     keyed by the device label or client IP; under a per-sender token by
@@ -92,6 +119,8 @@ from .spool import BoundedSpool
 from collections import OrderedDict
 
 from .syslog_udp_server import TenantTokenBuckets, _TokenBucket
+from .adapter_mirror import ws2_adapts
+from .text_line_types import TEXT_LINE_SOURCE_TYPES
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8554
@@ -145,7 +174,93 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
     "zeek_json",
 })
 
+#: ws2 parsers deliberately NOT accepted over HTTP (400). siemens_netsyslog reads a plain syslog text line; when PR #304
+#: added it, HTTP handed the JSON object itself to WS-2 as ``raw``, so every record would have been accepted here and
+#: dead-lettered there. The text-line unwrap (TEXT_LINE_SOURCE_TYPES, PR #309) would now carry its lines, but the type
+#: stays syslog-only: those devices ship over the syslog listeners, routed by a claim-checked content sniff or by a
+#: port declared ``siemens_netsyslog`` (SYSLOG_EXTRA_LISTENERS). Path to yes for HTTP: move it to
+#: REGISTERED_SOURCE_TYPES with an HTTP text-line test for it. The drift check in test_http_json_ingest.py subtracts this
+#: set from the ws2 registry before comparing.
+NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"siemens_netsyslog"})
+
 FORMATS = ("ndjson", "json-array")
+
+#: Object fields that carry the text line of a text-line record, tried in this order (Vector and most shippers
+#: use ``message``; ``raw`` and ``line`` are the plain spellings).
+TEXT_LINE_FIELDS = ("message", "raw", "line")
+
+#: journald / Docker keys: their text is a bare message with no syslog header, usable only through WS-2's adapters.
+ADAPTER_ONLY_FIELDS = ("MESSAGE", "log")
+
+#: Longest text line, in UTF-8 bytes: the same 64 KiB the syslog TCP/UDP listeners take per frame (#309 review, N1).
+MAX_TEXT_LINE_BYTES = 64 * 1024
+
+#: At most this many per-record errors are built for a 422 (the rest are only counted, #309 review N2).
+MAX_REPORTED_ERRORS = 20
+
+_NO_LINE = "has no text line (a JSON string, or an object with a string " + "/".join(TEXT_LINE_FIELDS) + ")"
+_NOT_ADAPTABLE = ("is a journald/Docker record WS-2's adapters cannot rewrite (journald needs a valid _HOSTNAME, Docker a "
+                  "container id or name and a time, both only for generic_syslog/linux_ssh); send the syslog line in "
+                  "message/raw/line instead")
+
+
+def _too_long(text: str) -> bool:
+    return len(text) > MAX_TEXT_LINE_BYTES or len(text.encode("utf-8", "surrogatepass")) > MAX_TEXT_LINE_BYTES
+
+
+def _one_line(value: str) -> tuple:
+    line = value.rstrip("\r\n")
+    if not line.strip():
+        return None, "has a blank line"
+    if "\n" in line:
+        return None, "holds more than one line (embedded line feed); send one line per record"
+    if _too_long(line):
+        return None, f"has a line longer than {MAX_TEXT_LINE_BYTES} bytes"
+    return line, None
+
+
+def text_line_record(record, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(raw, None)`` for one record of a text-line source type, or ``(None, reason)`` when it carries no usable line.
+
+    A string record is the line. An object WS-2's adapters will rewrite (``adapter_mirror.ws2_adapts``) is passed
+    through as itself; any other object yields its first string field of ``TEXT_LINE_FIELDS``, and one with only a
+    journald/Docker text field (``ADAPTER_ONLY_FIELDS``) is refused, since that text has no syslog header. A line must
+    be one non-blank line of at most ``MAX_TEXT_LINE_BYTES`` (trailing CR/LF stripped)."""
+    if isinstance(record, str):
+        return _one_line(record)
+    if not isinstance(record, dict):
+        return None, _NO_LINE
+    adapted = ws2_adapts(record, source_type, shipper)
+    if adapted is not None:
+        if _too_long(record[adapted]):
+            return None, f"has a {adapted} longer than {MAX_TEXT_LINE_BYTES} bytes"
+        return record, None
+    for field in TEXT_LINE_FIELDS:
+        value = record.get(field)
+        if isinstance(value, str):
+            return _one_line(value)
+    if any(isinstance(record.get(f), str) for f in ADAPTER_ONLY_FIELDS):
+        return None, _NOT_ADAPTABLE
+    return None, _NO_LINE
+
+
+def text_line_raw(record, source_type: str = "generic_syslog", shipper: Optional[str] = None):
+    """``raw`` for one record of a text-line source type, or None (see ``text_line_record``)."""
+    return text_line_record(record, source_type, shipper)[0]
+
+
+def text_line_errors(records: list, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(errors, bad)``: messages for the first ``MAX_REPORTED_ERRORS`` records without a usable line, and how many
+    records lack one in all (0 when the batch is fine). Names positions only, never record content."""
+    errors: list = []
+    bad = 0
+    for i, r in enumerate(records):
+        reason = text_line_record(r, source_type, shipper)[1]
+        if reason is not None:
+            bad += 1
+            if len(errors) < MAX_REPORTED_ERRORS:
+                errors.append(f"record {i} {reason}")
+    return errors, bad
 
 
 def _deterministic_ingest_id(*parts: str) -> str:
@@ -388,6 +503,7 @@ class HttpJsonCollector:
         self.requests_accepted = 0     # 202
         self.requests_limited = 0      # 429
         self.requests_rejected = 0      # 4xx
+        self.text_line_rejected = 0     # text-line records without a line (their requests got 422)
         self.requests_failed = 0       # 503
 
         self._server: Optional[_HttpIngestServer] = None
@@ -555,15 +671,26 @@ class HttpJsonCollector:
         # Review L4: under a per-sender token the per-source bucket is keyed by (sender, label). The label is
         # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
         # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
-        rate_key = self._sender_rate_key(sender_id, source_id or "") if sender_id else key
-        accepted = skipped = dropped = spooled = rate_limited = 0
+        rate_key, overflow = self._sender_rate_key(sender_id, source_id or "") if sender_id else (key, False)
+        text_line = source_type in TEXT_LINE_SOURCE_TYPES
+        accepted = skipped = dropped = spooled = rate_limited = overflowed = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
         for ordinal, record in enumerate(records):
-            if not isinstance(record, dict):
+            if text_line:
+                # Text-line parsers read raw as ONE string (see the module docstring). The HTTP handler already
+                # refused a batch with a line-less record (422); a direct caller gets it counted and skipped.
+                raw_value, reason = text_line_record(record, source_type, shipper_id)
+                if raw_value is None:
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} {reason}")
+                    continue
+            elif not isinstance(record, dict):
                 skipped += 1
                 all_errors.append(f"record {ordinal} is not a JSON object")
                 continue
+            else:
+                raw_value = record
             try:
                 if idempotency_key is not None and sender_id:
                     # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
@@ -583,12 +710,16 @@ class HttpJsonCollector:
                 skipped += 1
                 all_errors.append(f"record {ordinal} cannot be digested: {type(exc).__name__}")
                 continue
+            if overflow:
+                # every record routed to the sender's overflow bucket, accepted or rate-limited (also by the tenant
+                # ceiling): it measures label-cap pressure
+                overflowed += 1
             if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
             event = {
                 "source_type": source_type,
-                "raw": record,
+                "raw": raw_value,
                 "meta": stamp_meta({
                     "received_at": int(time.time()),
                     "ingest_id": ingest_id,
@@ -605,7 +736,7 @@ class HttpJsonCollector:
                 meta["sender_auth"] = {"method": SENDER_AUTH_TOKEN, "id": sender_id}
                 try:
                     meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
-                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, record)
+                        self._sender_auth_key, SENDER_AUTH_TOKEN, sender_id, meta, source_type, raw_value)
                 except (TypeError, ValueError, RecursionError) as exc:
                     # A record that cannot be signed (also one nested too deep to encode) is skipped like a malformed
                     # one, never aborts the batch.
@@ -646,6 +777,7 @@ class HttpJsonCollector:
             self.events_rate_limited += rate_limited
             self.events_spooled += spooled
             self.events_dropped += dropped
+            self.sender_label_overflow += overflowed
         return {
             "accepted": accepted,
             "skipped": skipped,
@@ -655,24 +787,23 @@ class HttpJsonCollector:
             "errors": all_errors,
         }
 
-    def _sender_rate_key(self, sender_id: str, label: str) -> str:
-        """Per-source bucket key under a per-sender token: (sender, label) for the sender's first
-        MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical JSON arrays: the
-        overflow key has one more element, so it never equals a (sender, label) key."""
+    def _sender_rate_key(self, sender_id: str, label: str) -> "tuple[str, bool]":
+        """Per-source bucket key under a per-sender token, and whether it is the overflow key: (sender, label) for the
+        sender's first MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical
+        JSON arrays: the overflow key has one more element, so it never equals a (sender, label) key."""
         if self._source_rate > 0:
             with self._source_lock:
                 labels = self._sender_labels.setdefault(sender_id, set())
                 if label not in labels:
                     if len(labels) >= MAX_LABELS_PER_SENDER:
-                        self.sender_label_overflow += 1
                         if sender_id not in self._label_cap_logged:
                             self._label_cap_logged.add(sender_id)
                             if self.log is not None:
                                 self.log.warn("http ingest: sender reached the per-sender label cap; further labels "
                                               "share one rate bucket", sender=sender_id, cap=MAX_LABELS_PER_SENDER)
-                        return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":"))
+                        return json.dumps([SENDER_AUTH_TOKEN, sender_id, "", "overflow"], separators=(",", ":")), True
                     labels.add(label)
-        return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":"))
+        return json.dumps([SENDER_AUTH_TOKEN, sender_id, label], separators=(",", ":")), False
 
     def _take_source(self, key: str) -> bool:
         """Per-source token bucket (LRU-bounded map); always True when no per-source rate is configured."""
@@ -723,6 +854,7 @@ class HttpJsonCollector:
             "http_requests_429": self.requests_limited,
             "http_requests_4xx": self.requests_rejected,
             "http_requests_503": self.requests_failed,
+            "http_text_line_rejected": self.text_line_rejected,
             **self._spool_metrics(),
         }
 
@@ -894,6 +1026,18 @@ class _IngestHandler(BaseHTTPRequestHandler):
             c.bump("requests_rejected")
             self._send_json(400, {"error": str(exc)})
             return
+
+        # Text-line types: every record must carry its line, else the request is refused whole (422, nothing
+        # produced): a shipper sending the wrong shape would otherwise get 200/202 and a dead-letter per record.
+        if source_type in TEXT_LINE_SOURCE_TYPES:
+            line_errors, bad = text_line_errors(records, source_type, shipper_id)
+            if bad:
+                c.bump("requests_rejected")
+                c.bump("text_line_rejected", bad)
+                self._send_json(422, {"error": f"source_type {source_type!r} takes one text line per record; "
+                                               f"{bad} record(s) carry no usable line, nothing was accepted",
+                                      "errors": line_errors})
+                return
 
         idem_key = self.headers.get("X-Fengarde-Idempotency-Key") or None
         client_ip, proxy_ip = resolve_client_ip(

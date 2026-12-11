@@ -513,6 +513,31 @@ def test_review2_pr153():
         check(isinstance(o["raw"], str), f"legit identifier {ident!r} must still be rebuilt")
 
 
+def test_journald_receipt_time_fallback():
+    """#309 re-review N7: no usable entry timestamp -> the receipt time dates the header, labelled; else unchanged."""
+    no_time = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+               if k not in ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP", "_PID")}
+    pl = {"source_type": "generic_syslog", "raw": no_time, "meta": {"received_at": 1673963483}}
+    out = fluentbit_journald.adapt(pl)
+    check(isinstance(out.get("raw"), str) and out["raw"].startswith("Jan 17 13:51:23 web01 sshd: "),
+          f"receipt time must date the rebuilt header: {out.get('raw')!r}")
+    check(out.get("meta", {}).get("journald_time") == "received_at", "receipt-time stamp must be labelled in meta")
+    ev, errs = normalize_one(pl)
+    check(ev is not None, f"a journald record without an entry time must normalize, not dead-letter: {errs}")
+    # a millisecond received_at is tolerated; junk / missing receipt time leaves the old header-less line
+    out = fluentbit_journald.adapt(dict(pl, meta={"received_at": 1673963483000}))
+    check(out["raw"].startswith("Jan 17 13:51:23 "), f"millisecond received_at: {out['raw']!r}")
+    for meta in ({}, {"received_at": "soon"}, {"received_at": True}, {"received_at": -5}, {"received_at": float("inf")}):
+        out = fluentbit_journald.adapt(dict(pl, meta=meta))
+        check(out["raw"].startswith("web01 sshd: ") and "journald_time" not in out["meta"],
+              f"no usable receipt time must leave the line undated and unlabelled: {meta} -> {out['raw']!r}")
+    # an entry timestamp always wins over the receipt time
+    out = fluentbit_journald.adapt({"source_type": "generic_syslog", "raw": dict(fluentbit_journald.FIXTURE),
+                                    "meta": {"received_at": 1}})
+    check(out["raw"].startswith("Jan 17 13:50:59 ") and "journald_time" not in out["meta"],
+          f"the entry's own timestamp must win: {out['raw']!r}")
+
+
 def main():
     tests = [test_fluentbit_winevtlog_sysmon_fixture,
              test_fluentbit_winevtlog_security_fixture,
@@ -527,6 +552,7 @@ def main():
              test_sniff_negative_controls,
              test_review_fixes_pr150,
              test_review2_pr153,
+             test_journald_receipt_time_fallback,
              test_extreme_value_sweep_adapters]
     for t in tests:
         t()

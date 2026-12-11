@@ -1,7 +1,7 @@
 #!/bin/sh
 # FENGARDE hardened profile (roadmap S3b, item b): refuse to start on volumes another profile used.
 #
-# Runs once, before redis, opensearch, ws3-indexer, ws6-inventory and grafana start
+# Runs once, before redis, opensearch, ws3-indexer, ws6-inventory, ws10-sealer and grafana start
 # (infra/docker-compose.hardened.yml, service hardened-volume-guard). Those services depend on
 # it with condition service_completed_successfully, so a non-zero exit here stops the stack.
 #
@@ -70,6 +70,10 @@ look redis-data dump.rdb appendonly.aof appendonlydir
 look ws3-indexer-data audit.jsonl rbac.sqlite
 look inventory-data inventory.db
 look grafana-data grafana.db
+# WS-10: the store lock and the signing key, written at the first start (from the code, not yet
+# checked on a live volume).
+look seal-log .lock
+look seal-key signing-key.pem
 
 if [ -n "$found" ]; then
   if [ "${FENGARDE_ADOPT_VOLUMES:-}" = "hardened" ]; then

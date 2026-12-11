@@ -154,6 +154,9 @@ echo
 echo "== ADR-012 hop condition: a path through an entity edge or a tactic label is never causal, 8-hop cap, every-hop rule mutation-tested on the real ws8 =="; LAST_HEADER="== ADR-012 hop condition =="
 $PY services/ws8-correlation/test_causal_hops.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="; LAST_HEADER="== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="
+$PY services/ws8-correlation/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="; LAST_HEADER="== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="
 $PY services/ws8-correlation/test_correlator_new_hunt.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -314,6 +317,10 @@ echo "== ws10 sealer core (ADR-013 WP-2a: append-only per-tenant log, checkpoint
 $PY services/ws10-sealer/test_sealer_core.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 Ed25519 signer (ADR-013: RFC 8032 vector, real-signer sealer without the test flag) =="; LAST_HEADER="== ws10 Ed25519 signer =="
 $PY services/ws10-sealer/test_ed25519_signer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 service e2e (ADR-013 WP-2b: seal.leaves in on the memory bus -> signed seal.checkpoints out, inclusion proof from leaves.bin, receipts, dedupe) =="; LAST_HEADER="== ws10 service e2e (ADR-013 WP-2b) =="
+$PY services/ws10-sealer/test_service_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 poison/restart (ADR-013 WP-2b: poisoned log reopened, fatal on a changed log, restart, one writer, allow-list, key file) =="; LAST_HEADER="== ws10 poison/restart (ADR-013 WP-2b) =="
+$PY services/ws10-sealer/test_poison_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -386,6 +393,9 @@ echo
 echo "== ws4 boolean evaluator + alert id (T4/T7) =="; LAST_HEADER="== ws4 boolean evaluator + alert id (T4/T7) =="
 $PY services/ws4-detection/test_engine_boolean.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="; LAST_HEADER="== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="
+$PY services/ws4-detection/test_detect_hot_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 P0 hardening: time-guard (poison/future) + alert-id collapse =="; LAST_HEADER="== ws4 P0 hardening: time-guard (poison/future) + alert-id collapse =="
 $PY services/ws4-detection/test_engine_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -394,6 +404,9 @@ $PY services/ws4-detection/test_p1_1_alert_key_tenant.py || { fail=1; FAILED="${
 echo
 echo "== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="; LAST_HEADER="== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="
 $PY services/ws4-detection/test_causal_keys_alert.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="; LAST_HEADER="== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="
+$PY services/ws4-detection/test_lineage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="; LAST_HEADER="== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="
 $PY services/ws4-detection/test_group_canonical.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -413,6 +426,7 @@ $PY services/ws4-detection/test_engine_distinct_rules.py || { fail=1; FAILED="${
 $PY services/ws4-detection/test_refused_connection_scan.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws4-detection/test_flow_record_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws4-detection/test_process_creation_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws4-detection/test_siemens_netdevice_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="; LAST_HEADER="== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="
 $PY services/ws4-detection/test_v03_new_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -477,6 +491,9 @@ echo "== ws2 parsers: generic syslog + windows event log (v0.2) =="; LAST_HEADER
 $PY services/ws2-normalization/parsers/test_generic_syslog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/parsers/test_windows_eventlog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="; LAST_HEADER="== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="
+$PY services/ws2-normalization/test_lineage_fields.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="; LAST_HEADER="== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="
 $PY services/ws2-normalization/parsers/test_active_directory.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -485,6 +502,7 @@ $PY services/ws2-normalization/parsers/test_registry_routing.py || { fail=1; FAI
 echo
 echo "== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="; LAST_HEADER="== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="
 $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="
 $PY services/ws2-normalization/parsers/test_plugins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -557,6 +575,9 @@ echo
 echo "== ws2 parsers: suricata_eve + zeek_json (WP-1.5: normalise the logs of packet-capturing sensors; real-capture fixtures) =="; LAST_HEADER="== ws2 parsers: suricata_eve + zeek_json (WP-1.5: normalise the logs of packet-capturing sensors; real-capture fixtures) =="
 $PY services/ws2-normalization/parsers/test_suricata_zeek.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws2 parsers: siemens_netsyslog (SCALANCE/RUGGEDCOM security syslog; synthetic lines from Siemens doc 109805218 V1.0) =="; LAST_HEADER="== ws2 parsers: siemens_netsyslog (SCALANCE/RUGGEDCOM security syslog; synthetic lines from Siemens doc 109805218 V1.0) =="
+$PY services/ws2-normalization/parsers/test_siemens_netsyslog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 inventory_diff parser (M7 Track Y): OCSF shape + edge rejection =="; LAST_HEADER="== ws2 inventory_diff parser (M7 Track Y): OCSF shape + edge rejection =="
 $PY services/ws2-normalization/parsers/test_inventory_diff.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -591,6 +612,9 @@ $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAIL
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="; LAST_HEADER="== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="
+$PY services/ws1-collectors/test_port_source_type.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
 $PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -768,6 +792,9 @@ $PY eval/twin/test_causal_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="; LAST_HEADER="== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="
 $PY eval/twin/test_key_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="; LAST_HEADER="== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="
+$PY eval/twin/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 order controls on causal links (mirror/swap/shift_1h through the real ws8; a ws8 ignoring time and a frozen clock each turn a control red) =="; LAST_HEADER="== twin: ADR-012 order controls on causal links =="
 $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

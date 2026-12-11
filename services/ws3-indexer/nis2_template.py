@@ -403,6 +403,7 @@ def _timeline_steps(alerts: list[dict], graph: dict | None) -> list[dict]:
                 "type": "link", "ts_ms": lk.get("from_ts_ms") if lk.get("from_ts_ms") is not None else lk.get("to_ts_ms"),
                 "verdict": evidence_kind.link_verdict(lk),
                 "basis": lk.get("basis"), "trust": lk.get("trust"), "order": lk.get("order"),
+                "hops": lk.get("hops"), "grade": lk.get("grade"),
                 "from_rule": fa.get("rule_title") if fa else None, "to_rule": ta.get("rule_title") if ta else None,
                 "from_event_id": lk.get("from_event_id"), "to_event_id": lk.get("to_event_id"),
             })
@@ -428,10 +429,19 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                               "der Schlüssel ist vom Agenten deklariert."),
                "causal": ("causal: gemeinsamer Schlüssel, Reihenfolge nicht widersprüchlich, jeder Schritt über "
                           "einen Schlüssel verknüpft, Absender beobachtet (ADR-012 Abschnitt 1)."),
+               "reconstructed": ("rekonstruiert: FENGARDE hat Host, Prozess-ID und Startzeit beider Ereignisse "
+                                 "abgeglichen; das Quell-Log enthält keine eindeutige Prozess-ID. Das ist eine "
+                                 "Rekonstruktion, kein kausaler Nachweis (nicht bewertet)."),
            },
+           "kind_names": {"reconstructed": "rekonstruiert"},
+           "grades": {"lifetime_tracked": "Lebensdauer des Elternprozesses verfolgt",
+                      "lifetime_untracked": ("Lebensdauer des Elternprozesses nicht verfolgt (keine "
+                                             "Prozessende-Ereignisse von diesem Host)")},
+           "via_unalerted": lambda n: f"über {n} {'Prozess' if n == 1 else 'Prozesse'} ohne Alarm",
            "no_link": "keine Verknüpfung im Graphen", "mitre_label": "MITRE-Label",
            "bases": {"process_tree": "Prozessbaum", "network_flow": "Netzwerkfluss", "agent_session": "Agentensitzung",
-                     "logon_session": "Anmeldesitzung"},
+                     "logon_session": "Anmeldesitzung",
+                     "process_reconstructed": "rekonstruierte Prozessverknüpfung"},
            "scope": "Scope", "order": "Reihenfolge", "declared": "vom Agenten deklariert",
            "evidence_section": "## Beweispaket", "evidence_verified": "Verifiziert",
            "evidence_id": "Paket-ID", "evidence_blocks": "Blöcke"},
@@ -446,10 +456,17 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                               "contradicts the key (conflict), or the key is declared by the agent."),
                "causal": ("causal: shared key, order not contradicted, every hop keyed, sender observed "
                           "(ADR-012 section 1)."),
+               "reconstructed": ("reconstructed: FENGARDE matched host, process ID and start time between the two "
+                                 "events; the source log carries no unique process ID. This is a reconstruction, not "
+                                 "causal evidence (ungraded)."),
            },
+           "kind_names": {"reconstructed": "reconstructed"},
+           "grades": {"lifetime_tracked": "parent lifetime tracked",
+                      "lifetime_untracked": "parent lifetime not tracked (no process-exit events from this host)"},
+           "via_unalerted": lambda n: f"via {n} unalerted process{'' if n == 1 else 'es'}",
            "no_link": "no graph link", "mitre_label": "MITRE label",
            "bases": {"process_tree": "process tree", "network_flow": "network flow", "agent_session": "agent session",
-                     "logon_session": "logon session"},
+                     "logon_session": "logon session", "process_reconstructed": "reconstructed process link"},
            "scope": "scope", "order": "order", "declared": "declared by the agent",
            "evidence_section": "## Evidence package", "evidence_verified": "Verified",
            "evidence_id": "Package ID", "evidence_blocks": "Blocks"},
@@ -471,9 +488,16 @@ def _step_line(s: dict, IL: dict, ph: str) -> str:
         inner = f"{basis}, {IL['scope']} {s.get('trust') or '?'}, {IL['order']} {s.get('order') or '?'}"
         if v["declared"]:
             inner += f"; {IL['declared']}"
+        if v["kind"] == "reconstructed":
+            grade = s.get("grade") if s.get("grade") in IL["grades"] else "lifetime_untracked"
+            inner += f"; {IL['grades'][grade]}"
+            hops = s.get("hops")
+            if isinstance(hops, int) and not isinstance(hops, bool) and hops > 1:
+                inner += f"; {IL['via_unalerted'](hops - 1)}"
         frm = s.get("from_rule") or s.get("from_event_id") or ph
         to = s.get("to_rule") or s.get("to_event_id") or ph
-        return f"- **{when}** — {v['kind']} ({inner}): {frm} → {to}"
+        kind = IL["kind_names"].get(v["kind"], v["kind"])
+        return f"- **{when}** — {kind} ({inner}): {frm} → {to}"
     return f"- **{when}** — {IL['no_link']}: {s['rule_title'] or ph} ({s['level'] or '?'})"
 
 
@@ -496,7 +520,7 @@ def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> st
     timeline = "\n".join(step_lines) if step_lines else f"- {ph}"
     # one gloss per kind that actually occurs, in ADR-012's order; never a gloss for a kind the draft does not use
     present = {st["verdict"]["kind"] for st in steps if st.get("verdict")}
-    glosses = [IL["gloss"][k] for k in ("entity-linked", "key-linked", "causal") if k in present]
+    glosses = [IL["gloss"][k] for k in ("entity-linked", "reconstructed", "key-linked", "causal") if k in present]
 
     lines = [
         f"# {L['title']} — Incident",

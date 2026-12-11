@@ -338,6 +338,20 @@ FIXTURES: dict[str, list[dict]] = {
                  "UserId": "jdoe@corp.example", "ClientIP": "203.0.113.52",
                  "CreationTime": "2026-07-20T10:00:01Z"}, "meta": {}},
     ],
+    # Synthetic lines written from the templates in Siemens doc 109805218 V1.0 (no device capture):
+    # documentation addresses, made-up users and hostnames.
+    "siemens_netsyslog": [
+        {"raw": "<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from 203.0.113.66.",
+         "meta": {}},
+        {"raw": "<134>Dec  8 10:00:00 sw-cell3 WBM: Default user admin logged in from 198.51.100.7.",
+         "meta": {}},
+        {"raw": "<133>Dec  8 10:00:00 sw-cell3 WBM: User opsadmin created user-account svc-backup.",
+         "meta": {}},
+        {"raw": "<83>Dec  8 10:00:00 rx1400-a confd[812]: login failed, reason='Bad password', user='tech9', "
+                "context='cli', proto='ssh', user ipaddr='203.0.113.66'", "meta": {}},
+        {"raw": "<132>Dec  8 10:00:00 rtr-m816 REJECT(3) in:vlan1 out:ppp0 len:60 s-mac:02:00:5e:10:00:01 "
+                "d-mac:02:00:5e:10:00:02 s-ip:192.0.2.15 d-ip:203.0.113.9 tcp:49153->502", "meta": {}},
+    ],
 }
 
 

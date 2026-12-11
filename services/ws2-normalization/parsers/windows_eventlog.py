@@ -20,6 +20,7 @@ EventID -> OCSF mapping (class_uid / activity_id constrained to Contract A):
     4634  Logoff                    -> 3002 Authentication, activity 2 (Logoff)
     4647  User-initiated logoff     -> 3002 Authentication, activity 2 (Logoff)
     4688  New process created       -> 1002 Kernel/Process, activity 1 (Launch)
+    4689  Process exited            -> 1002 Kernel/Process, activity 3 (Terminate, as Sysmon EID 5)
     4672  Special privileges        -> 1002 Kernel/Process, activity 2 (Priv use)
     4720  Account created           -> 3003 Account Change, activity 1 (Create)
     4722  Account enabled           -> 3003 Account Change, activity 2 (Enable)
@@ -73,6 +74,7 @@ _CLS_ACCT = 3003    # Account Change
 _ACT_PROC_LAUNCH = 1   # process launch / exec
 _ACT_PROC_PRIV = 2     # privilege use
 _ACT_SERVICE_INSTALL = 3   # 7045 / 4697 (2026-10-20, recall work: T1543.003); shares 3 with sysmon's Terminate
+_ACT_PROC_TERMINATE = 3    # 4689 (S13): the same id Sysmon EID 5 uses; a rule tells it from 7045 by unmapped.service
 _ACT_LOG_CLEARED = 4       # Security 1102 / System 104 (T1070.001)
 _ACT_PROC_ACCESS = 5       # sysmon.py owns this one (EventID 10); listed so the ids stay unique
 _ACT_SCRIPT = 6            # PowerShell script block / module / pipeline log (4104 / 4103 / 800)
@@ -87,6 +89,9 @@ _EVENT_MAP: dict[int, tuple] = {
     # TargetServerName the destination. Not AD-only: it is not a failure, so it needs no re-route.
     4648: (_CLS_AUTH, 1, "Success", SEV_INFO, "Logon with explicit credentials"),
     4688: (_CLS_PROC, _ACT_PROC_LAUNCH, None, SEV_INFO, "Process created"),
+    # S13 (ADR-012 reconstructed tier): process exit. Only a lifetime signal for ws4's lineage tracker; Process
+    # Termination is a separate audit subcategory, off by default on Windows.
+    4689: (_CLS_PROC, _ACT_PROC_TERMINATE, None, SEV_INFO, "Process exited"),
     4672: (_CLS_PROC, _ACT_PROC_PRIV, "Success", SEV_MEDIUM, "Special privileges assigned"),
     # 2026-10-20 (recall work, blind-recall funnel NO_PARSER/NO_RULE heads): a service was
     # installed (System 7045 / Security 4697) and an audit log was cleared (Security 1102 / System 104).
@@ -287,6 +292,8 @@ class WindowsEventLogParser(Parser):
             message = f"{verb}: {target_user} (by {user or '?'})"
         elif event_id == 4688 and rec.get("NewProcessName"):
             message = f"{verb}: {safe_str(rec['NewProcessName']) or '?'} (by {user or '?'})"
+        elif event_id == 4689 and rec.get("ProcessName"):
+            message = f"{verb}: {safe_str(rec['ProcessName']) or '?'} (by {user or '?'})"
         elif ip:
             message += f" from {ip}"
 
@@ -335,12 +342,29 @@ class WindowsEventLogParser(Parser):
                 actor_user["uid"] = str(user_sid)
             actor["user"] = actor_user
 
-        proc_name = safe_str(rec.get("NewProcessName")) if event_id == 4688 else None
-        if event_id == 4688 and proc_name:
+        proc_name = (safe_str(rec.get("NewProcessName")) if event_id == 4688
+                     else safe_str(rec.get("ProcessName")) if event_id == 4689 else None)
+        pid = ppid = None
+        parent_name = None
+        if event_id in (4688, 4689) and proc_name:
             proc: dict = {"name": proc_name}
-            pid = self._parse_pid(rec.get("NewProcessId"))
+            # 4688 names the NEW process in NewProcessId and its creator in ProcessId; 4689 names the exiting
+            # process in ProcessId.
+            pid = self._lineage_pid(rec.get("NewProcessId" if event_id == 4688 else "ProcessId"))
             if pid is not None:
                 proc["pid"] = pid
+            if event_id == 4688:
+                # S13 / WP-R2: the creator. A PID with no start time is NOT a key (ADR-012 Alternative D): it rides
+                # here for display and for ws4's lineage tracker only, and no uid is ever set from it.
+                ppid = self._lineage_pid(rec.get("ProcessId"))
+                parent_name = safe_str(rec.get("ParentProcessName"))
+                parent: dict = {}
+                if ppid is not None:
+                    parent["pid"] = ppid
+                if parent_name:
+                    parent["name"] = parent_name
+                if parent:
+                    proc["parent_process"] = parent
             actor["process"] = proc
 
         # ADR-012 WP 3: logon-session key. 4624 names the NEW session in TargetLogonId; 4672/4648 carry the acting
@@ -355,6 +379,9 @@ class WindowsEventLogParser(Parser):
 
         if actor:
             event["actor"] = actor
+
+        if event_id in (4688, 4689) and proc_name:
+            self._stamp_lineage(event, rec, event_id, pid, ppid, proc_name, parent_name)
 
         if target_user:
             target: dict = {"name": target_user}
@@ -390,6 +417,36 @@ class WindowsEventLogParser(Parser):
         # Handles epoch s/ms, ISO-8601 strings, and Windows FILETIME (the native
         # TimeCreated shape) -- the old int-only path mis-scaled both of the latter.
         return to_epoch_ms(value) or int(time.time() * 1000)
+
+    @classmethod
+    def _lineage_pid(cls, value) -> Optional[int]:
+        """A process id usable as part of a process identity: 1 .. 2**32-1. 0 (Idle) and anything else are
+        absent (an id every host shares would join unrelated processes)."""
+        pid = cls._parse_pid(value)
+        return pid if pid is not None and 0 < pid < 2 ** 32 else None
+
+    @staticmethod
+    def _stamp_lineage(event: dict, rec: dict, event_id: int, pid, ppid, image: str, parent_image) -> None:
+        """S13 (ADR-012 reconstructed process-link tier, WP-R2): ``siem.lineage``, the facts ws4's lineage tracker
+        needs to rebuild a 4688 parent chain: ``{family, op, host, pid, ts_ms, image[, ppid, parent_image]}``.
+
+        Fail closed, never guessed: no host (``Computer``), no pid, or no record time of its own (``TimeCreated``;
+        the parser's receipt-time fallback is NOT a process start time) and nothing is stamped. ``ts_ms`` is the
+        record's own time, canonicalised to UTC from its own offset, so a DST change between two records cannot
+        reorder them. Image paths are lower-cased (Windows paths are case-insensitive) for ws4's name check. This
+        is never a producer key and never written to ``actor.process.uid``."""
+        host = safe_str(rec.get("Computer"))
+        ts_ms = to_epoch_ms(rec.get("TimeCreated"))
+        if not host or pid is None or ts_ms is None:
+            return
+        lin: dict = {"family": "win_security", "op": "start" if event_id == 4688 else "exit",
+                     "host": host[:255], "pid": pid, "ts_ms": ts_ms, "image": image.lower()[:260]}
+        if event_id == 4688:
+            if ppid is not None:
+                lin["ppid"] = ppid
+            if parent_image:
+                lin["parent_image"] = str(parent_image).lower()[:260]
+        event["siem"]["lineage"] = lin
 
     @staticmethod
     def _parse_pid(value) -> Optional[int]:

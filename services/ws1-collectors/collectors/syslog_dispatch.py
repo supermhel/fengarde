@@ -119,20 +119,32 @@ class TenantTokenBuckets:
         return src_bucket.take()
 
 
+#: The label every line on the main syslog ports carries: "unidentified syslog line" (WS-2 content-sniffs it).
+DEFAULT_SOURCE_TYPE = "generic_syslog"
+
+
 def _deterministic_ingest_id(line: str) -> str:
     """SHA-256-derived UUID-like id (mirrors WS-2's generic_syslog parser)."""
     digest = hashlib.sha256(line.encode("utf-8", errors="replace")).hexdigest()
     return f"{digest[0:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:32]}"
 
 
-def build_raw_event(line: str, *, deterministic_id: bool = False) -> dict:
-    """Wrap a decoded syslog line into a WS-2-parseable raw event."""
+def build_raw_event(line: str, *, deterministic_id: bool = False,
+                    source_type: str = DEFAULT_SOURCE_TYPE) -> dict:
+    """Wrap a decoded syslog line into a WS-2-parseable raw event.
+
+    ``source_type`` is ``generic_syslog`` on the main ports. An extra listener
+    (``SYSLOG_EXTRA_LISTENERS``, ``extra_listeners.py``) passes the type its
+    operator declared for that port; the line itself is never inspected here."""
     if deterministic_id:
-        ingest_id = _deterministic_ingest_id(line)
+        # A declared type is part of the digest, so one line received on two differently declared ports keeps two
+        # ids; the generic_syslog digest is unchanged (byte-identical to before).
+        ingest_id = _deterministic_ingest_id(
+            line if source_type == DEFAULT_SOURCE_TYPE else f"{source_type}\x00{line}")
     else:
         ingest_id = str(uuid.uuid4())
     return {
-        "source_type": "generic_syslog",
+        "source_type": source_type,
         "raw": line,
         "meta": stamp_meta({
             "received_at": int(time.time()),
@@ -198,9 +210,15 @@ class SyslogDispatcher:
         self._shed_lock = threading.Lock()
         self._peer_metrics_max = max(1, peer_metrics_max)
         self._peer_metrics: "OrderedDict[str, dict[str, int]]" = OrderedDict()
+        # Events produced per DECLARED source_type (extra listeners only; the generic_syslog main ports are already
+        # events_produced). Keys come from the extra-listener allowlist, so the map is bounded by it.
+        self.declared_produced: "dict[str, int]" = {}
 
-    def handle_line(self, line: str, peer_ip: str) -> None:
-        """Dispatch one decoded syslog line from ``peer_ip`` (no exceptions)."""
+    def handle_line(self, line: str, peer_ip: str, source_type: str = DEFAULT_SOURCE_TYPE) -> None:
+        """Dispatch one decoded syslog line from ``peer_ip`` (no exceptions).
+
+        ``source_type`` is stamped on the event as given: the caller (an extra listener) is responsible for having
+        checked it against the allowlist when it was configured."""
         if not line:
             # An empty frame/datagram carries no event but still costs a real
             # collect cycle. Consume a rate-limit token and count it so a flood
@@ -223,7 +241,7 @@ class SyslogDispatcher:
         # separate brute-force attempts counted as 1 and the threshold rule
         # silently never fired. Honor the configured flag (default False =
         # per-event uuid4).
-        event = build_raw_event(line, deterministic_id=self.deterministic_id)
+        event = build_raw_event(line, deterministic_id=self.deterministic_id, source_type=source_type)
         tenant_id = event.get("meta", {}).get("tenant_id")
         if not self._buckets.take(tenant_id or "", source_ip=peer_ip):
             if self._try_spool(peer_ip, event):
@@ -257,6 +275,13 @@ class SyslogDispatcher:
         with self._shed_lock:
             self.events_produced += 1
             self._count_peer(peer_ip, "produced")
+            if source_type != DEFAULT_SOURCE_TYPE:
+                self.declared_produced[source_type] = self.declared_produced.get(source_type, 0) + 1
+
+    def declared_metrics(self) -> dict:
+        """Snapshot of ``declared_produced`` for /metrics."""
+        with self._shed_lock:
+            return dict(self.declared_produced)
 
     def _count_peer(self, peer_ip: str, kind: str) -> None:
         """Increment ``kind`` (produced/dropped/shed/empty) for ``peer_ip``.

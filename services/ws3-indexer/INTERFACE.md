@@ -69,7 +69,9 @@
   `to_alert_ids` (`graph_links.py`, ADR-012 WP 9; test
   `test_graph_links.py`). Alerts of another tenant never contribute. An empty
   `keys` means the member alerts were not found or hold no matching key; the
-  link is served as WS-8 emitted it. A graph without links is served
+  link is served as WS-8 emitted it. A `process_reconstructed` link (ADR-012
+  S13) never has keys: its evidence is `hops` + `grade` from the alerts'
+  `lineage`, so an empty `keys` there is by design. A graph without links is served
   unchanged.
 - `GET /incidents/{id}/evidence` (Phase 5) — builds, hash-verifies, and
   serves this incident's evidence package on demand

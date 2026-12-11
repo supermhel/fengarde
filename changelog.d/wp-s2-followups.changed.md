@@ -12,8 +12,9 @@
   outage (hold, spool, counted as dropped). A payload the bus refuses is still spooled, as before.
 - ws1 HTTP listener: one per-sender token gets its own per-source rate bucket for at most 64 `X-Fengarde-Source`
   labels; further labels from that sender share one overflow bucket, so rotating labels can no longer multiply the
-  sender's per-source rate. Shared-token labels are unchanged. Records routed to an overflow bucket are counted
-  (`http_sender_label_overflow` on `/metrics`), and ws1 logs one line per sender when it first reaches the cap.
+  sender's per-source rate. Shared-token labels are unchanged. Every record routed to an overflow bucket is counted,
+  accepted or rate-limited (`http_sender_label_overflow` on `/metrics`), and ws1 logs one line per sender when it
+  first reaches the cap.
   Proven by `test_http_json_sender_tokens.py`.
 - `/health` on a degraded worker names only the error class (`bus unreachable (ConnectionError)`), not the exception
   text; the full error stays in the worker's log. Proven by `services/shared/test_runner.py`.

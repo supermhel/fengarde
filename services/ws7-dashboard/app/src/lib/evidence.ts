@@ -3,13 +3,15 @@
 //
 //   entity-linked  shared actor/ip/device in one alert (every entity edge, forever)
 //   time-ordered   ADR-011 intervals strictly ordered, no key (a path through an entity edge at best)
+//   reconstructed  ADR-012 S13: FENGARDE rebuilt a parent-to-child link from host, process id and start time
+//                  (Windows 4688 without Sysmon). A terminal tier: never causal, whatever trust or order say
 //   key-linked     an accepted key joins the two alerts, but not every causal condition holds
 //   causal         key condition + order condition + every hop keyed, at scope trust "observed"
 //
 // The derivation is strict and fails closed: an unknown basis, trust or order never upgrades.
 import type { GraphEdge, GraphLink } from "../data/api";
 
-export type Kind = "entity-linked" | "time-ordered" | "key-linked" | "causal";
+export type Kind = "entity-linked" | "time-ordered" | "reconstructed" | "key-linked" | "causal";
 export type Reason =
   | "entityEdge"        // an entity edge is never causal (ADR-012 s.1)
   | "tacticLabel"       // its typed kind comes from a MITRE tactic label, not evidence
@@ -23,23 +25,33 @@ export type Reason =
   | "orderConcurrent"   // tie on a symmetric basis: key-linked, not ordered
   | "pathEntityHop"     // a path hop is an entity edge
   | "pathHopNotCausal"  // a path hop is a key link that is not causal itself
-  | "pathTooLong";      // longer than ADR-012's maximum of 8 hops
+  | "pathTooLong"       // longer than ADR-012's maximum of 8 hops
+  | "reconstructedByFengarde" // S13: rebuilt from host + process id + start time, not a key the source assigned
+  | "lifetimeUntracked";      // S13: the parent's lifetime is not tracked (no process-exit events from the host)
 
 export interface Verdict { kind: Kind; declared: boolean; reasons: Reason[] }
 
 export const BASES = ["process_tree", "network_flow", "agent_session"] as const;
+/** ADR-012 S13: the reconstructed tier's basis. Deliberately NOT in BASES (it is never a key basis). */
+export const RECONSTRUCTED_BASIS = "process_reconstructed";
 export type Basis = (typeof BASES)[number];
 const DIRECTED: ReadonlySet<string> = new Set(["process_tree"]);
 /** WS-8 typed edge kinds, all derived from MITRE tactic/technique labels (correlator.py::_typed_kind). */
 export const TACTIC_KINDS: ReadonlySet<string> = new Set(["caused_by", "invoked", "authenticated_as", "wrote_to", "changed"]);
 export const MAX_HOPS = 8;
-const RANK: Record<Kind, number> = { "entity-linked": 0, "time-ordered": 1, "key-linked": 2, causal: 3 };
+const RANK: Record<Kind, number> = { "entity-linked": 0, "time-ordered": 1, reconstructed: 2, "key-linked": 3, causal: 4 };
 
 export function edgeVerdict(e: GraphEdge): Verdict {
   return { kind: "entity-linked", declared: false, reasons: TACTIC_KINDS.has(e.kind) ? ["entityEdge", "tacticLabel"] : ["entityEdge"] };
 }
 
 export function linkVerdict(l: GraphLink): Verdict {
+  // S13: terminal tier. No trust, order or grade upgrades it; only a different source (Sysmon) gives a key link.
+  if (l.basis === RECONSTRUCTED_BASIS) {
+    const reasons: Reason[] = ["reconstructedByFengarde"];
+    if (l.grade !== "lifetime_tracked") reasons.push("lifetimeUntracked"); // unknown grades fail closed too
+    return { kind: "reconstructed", declared: false, reasons };
+  }
   if (l.basis === "logon_session") return { kind: "entity-linked", declared: false, reasons: ["logonNoBootEpoch"] };
   if (!(BASES as readonly string[]).includes(l.basis)) return { kind: "entity-linked", declared: false, reasons: ["noAcceptedKey"] };
   const reasons: Reason[] = [];

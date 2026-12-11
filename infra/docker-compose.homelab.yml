@@ -96,6 +96,8 @@ services:
     mem_limit: 512m
   ws9-resolver:
     mem_limit: 512m
+  ws10-sealer:
+    mem_limit: 256m
 
   # Demo-only: injects a synthetic SSH brute-force burst. Opt in with
   # `--profile demo`; never part of a real install's data.
@@ -115,3 +117,7 @@ volumes:
     name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-inventory
   tenants-config:
     name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-tenants
+  seal-log:
+    name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-seal-log
+  seal-key:
+    name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-seal-key

@@ -132,6 +132,21 @@
             "boot": { "type": "string" }
           }
         },
+        "lineage": {
+          "type": "object",
+          "description": "ADR-012 S13 (additive, FENGARDE extension): facts of one process start or exit record that ws4's lineage tracker uses to RECONSTRUCT a parent chain for sources with no producer process key (Windows Security 4688 / 4689). Stamped by WS-2 only when the record has its own time, a host and a pid. Never a producer key: nothing here is ever written to actor.process.uid, and a link built from it is labelled `reconstructed`, never causal.",
+          "required": ["family", "op", "host", "pid", "ts_ms"],
+          "properties": {
+            "family": { "type": "string", "enum": ["win_security"], "description": "Source family. Families are never mixed in one identity." },
+            "op": { "type": "string", "enum": ["start", "exit"] },
+            "host": { "type": "string", "maxLength": 255, "description": "The Computer that logged the record." },
+            "pid": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+            "ts_ms": { "type": "integer", "description": "The record's own event time, epoch ms UTC (the process start time for op=start)." },
+            "image": { "type": "string", "maxLength": 260, "description": "Lower-cased image path." },
+            "ppid": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "op=start only: the creator's pid (4688 ProcessId)." },
+            "parent_image": { "type": "string", "maxLength": 260, "description": "op=start only: lower-cased 4688 ParentProcessName." }
+          }
+        },
         "sender": {
           "type": "object",
           "description": "ADR-012 (additive): who handed the record to WS-1, copied by WS-2 from meta.shipper_ip / meta.source / meta.sender_auth. `ip` is the TCP peer (not sender-chosen; a proxy/NAT's address behind one, e.g. the Docker Desktop gateway for every outside sender): a routing fact, never an identity. `source` is a self-label, recorded for display only and never an authorization decision. `auth` (S2 amendment, 2026-12-02) is set by WS-1 only when the channel verified a credential naming ONE sender (method `token`: a per-sender HTTP ingest token); it is the only input that can make a causal key `observed`.",

@@ -301,6 +301,11 @@ This is a checklist, not a guard — nothing enforces it mechanically. If that
 turns out not to be good enough, the next fix is a real freshness check (e.g.
 extending `tools/check_lane_coverage.py`), not another paragraph here.
 
+- **Scorecard "accepted, not open work" wording is stale (flagged 2026-12-10):** the §1 hardening row
+  (`5a8e450`) still calls the remaining Scorecard alerts "accepted, not open work". The current per-check
+  picture, including the checks with a path to yes and the OSPS Baseline L1/L2 gaps, is the dated snapshot
+  [`docs/security/openssf-baseline-gap.md`](docs/security/openssf-baseline-gap.md) (2026-12-09, `2fa40983`).
+  The historical row is left as written; read it as history.
 - Two perf items from `docs/archive/superpowers/specs/2026-07-21-audit-fix-plan.md` were
   marked "OPEN, deliberately deferred" there and never carried forward into this
   file (found in the 2026-08-13 audit — the audit-fix-plan doc itself is

@@ -23,12 +23,16 @@ checks what the recorded hand runs checked (docs/guides/hardened-profile.md, "Li
 - HTTP ingest through https://ingest.internal: no token and a wrong token 401, the right token 200,
   and the event reaches an events-* index (written by WS-3 as fengarde_indexer);
 - per-sender tokens (S3b item h), when the env file lists senders: ws1's tokens file is owned by
-  ws1's user (10001:999) with mode 0400 and holds one line per sender; ws1's environment has no
+  ws1's user (10001:999) with mode 0400 and holds one line per token; ws1's environment has no
   token list; of the project's containers only the ingest-sender-tokens renderer holds a token
   value (docker inspect); the first sender's token gets 200 and its event is indexed with
   siem.sender.auth.id = that sender; shared-token events carry no sender id. With no sender listed
   this part says so and checks nothing. Revoking a sender needs a restart and is not checked here
   (tools/test_sender_tokens_hardened.py; docs/guides/hardened-profile.md, "Live runs").
+- the evidence sealer (ADR-013 WP-2b): its signing key file is owned by the sealer's user (10001)
+  with mode 0400; its environment holds no OpenSearch setting (the sealer has no OpenSearch
+  access); no container's configuration holds key material (docker inspect). That it runs healthy
+  and the keygen one-shot exited 0 is part of the service check above.
 
 No secret is printed or put on a command line: credentials reach curl through a config on stdin or
 a mode-600 temporary file. Exit 0 when every check passes, 1 otherwise, 2 when the stack is not up.
@@ -64,6 +68,12 @@ SHARED_HOST = "hardened-ci-check"  # the parser puts Computer on dst_endpoint.ho
 WS1, RENDERER = "ws1-collectors", "ingest-sender-tokens"
 SENDER_FILE = "/run/fengarde/senders/tokens"
 SENDER_FILE_OWNER = "10001:999 400"
+# ADR-013 WP-2b: the sealer reads its signing key from a file the keygen one-shot wrote; never env.
+SEALER = "ws10-sealer"
+SEAL_KEY_FILE = "/run/fengarde/seal-key/signing-key.pem"
+SEAL_KEY_OWNER = "10001 400"
+KEY_MARKER = "PRIVATE KEY"   # in a PEM header; never in a container's configuration
+NO_OPENSEARCH_ENV = "import os, sys; sys.exit(any(k.upper().startswith('OPENSEARCH') for k in os.environ))"
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -242,12 +252,13 @@ class Check:
             print(f"  (the env file lists no sender in {hardened_env.SENDERS_VAR}: nothing to check)")
             return
         pairs = hardened_env.parse_senders(value)  # a bad list: ValueError naming the position, never a value
+        tokens = [t for _, t in hardened_env.parse_sender_pairs(value)]  # more than one per id while rotating
         r = self.dc("exec", "-T", WS1, "stat", "-c", "%u:%g %a", SENDER_FILE)
         self.ok(r.returncode == 0 and r.stdout.strip() == SENDER_FILE_OWNER,
                 f"ws1's tokens file is owned 10001:999, mode 0400 (got {r.stdout.strip() or 'exit ' + str(r.returncode)})")
         r = self.dc("exec", "-T", WS1, "wc", "-l", SENDER_FILE)
         lines = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else "?"
-        self.ok(lines == str(len(pairs)), f"ws1's tokens file holds one line per sender ({lines}, want {len(pairs)})")
+        self.ok(lines == str(len(tokens)), f"ws1's tokens file holds one line per token ({lines}, want {len(tokens)})")
         # Exit 1 means the variable is not set; its value, if any, stays in this process and is not printed.
         r = self.dc("exec", "-T", WS1, "printenv", hardened_env.SENDERS_VAR)
         self.ok(r.returncode == 1, f"ws1's environment has no {hardened_env.SENDERS_VAR} (only the file)")
@@ -259,7 +270,7 @@ class Check:
         except ValueError:
             rows = []
         holders = sorted({((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
-                          or str(c.get("Name", "?")) for c in rows if any(t in json.dumps(c) for t in pairs.values())})
+                          or str(c.get("Name", "?")) for c in rows if any(t in json.dumps(c) for t in tokens)})
         self.ok(bool(rows) and holders == [RENDERER],
                 f"of {len(rows)} containers only {RENDERER} holds a sender token (holders: {', '.join(holders) or 'none'})")
         sid, token = next(iter(pairs.items()))
@@ -280,6 +291,27 @@ class Check:
         stamped = [h for h in shared if ((h.get("siem") or {}).get("sender") or {}).get("auth")]
         self.ok(bool(shared) and not stamped,
                 f"shared-token events carry no sender id ({len(stamped)} of {len(shared)} stamped)")
+
+    def sealer(self) -> None:
+        print("evidence sealer (ADR-013 WP-2b)")
+        r = self.dc("exec", "-T", SEALER, "stat", "-c", "%u %a", SEAL_KEY_FILE)
+        self.ok(r.returncode == 0 and r.stdout.strip() == SEAL_KEY_OWNER,
+                f"the signing key file is owned by 10001, mode 0400 (got {r.stdout.strip() or 'exit ' + str(r.returncode)})")
+        # Exit 0: no OPENSEARCH* variable. Nothing from the environment is printed.
+        r = self.dc("exec", "-T", SEALER, "python", "-c", NO_OPENSEARCH_ENV)
+        self.ok(r.returncode == 0, "the sealer's environment has no OpenSearch setting (it has no OpenSearch access)")
+        r = self.dc("ps", "-a", "-q")
+        ids = r.stdout.split()
+        ins = self.run(["docker", "inspect", *ids], capture_output=True, text=True, timeout=60) if ids else None
+        try:
+            rows = json.loads(ins.stdout) if ins is not None and ins.returncode == 0 else []
+        except ValueError:
+            rows = []
+        holders = sorted({((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+                          or str(c.get("Name", "?")) for c in rows if KEY_MARKER in json.dumps(c)})
+        self.ok(bool(rows) and not holders,
+                f"of {len(rows)} containers none holds key material in its configuration "
+                f"(holders: {', '.join(holders) or 'none'})")
 
     def search(self, scheme: str, hostname: str) -> list[dict]:
         """_source of events-* documents whose dst_endpoint.hostname is `hostname` (siem.sender is not mapped,
@@ -332,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         c.console()
         c.ingest(scheme)
         c.senders(scheme)
+        c.sealer()
     except ValueError as exc:
         print(f"[FAIL] hardened_live_check: {exc}")
         return 1

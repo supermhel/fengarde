@@ -48,7 +48,7 @@ from typing import Optional
 
 from .spool import BoundedSpool
 from .syslog_dispatch import (  # noqa: F401  # re-exported for existing callers (tests import from this module)
-    SyslogDispatcher, TenantTokenBuckets, _TokenBucket, build_raw_event,
+    DEFAULT_SOURCE_TYPE, SyslogDispatcher, TenantTokenBuckets, _TokenBucket, build_raw_event,
     _deterministic_ingest_id,
 )
 
@@ -183,6 +183,10 @@ class SyslogUDPServer:
         the oldest when full. Default :data:`DEFAULT_PEER_METRICS_MAX`. The
         aggregate counters are never evicted -- every datagram stays counted.
     :param logger: optional shared.log Logger.
+    :param dispatcher: a ``SyslogDispatcher`` to share (main.py hands the main UDP server's to the TCP listener and
+        to every extra listener). A server given one does not drain the spool: the dispatcher's owner does.
+    :param source_type: the ``source_type`` stamped on every line this socket receives. ``generic_syslog`` on the
+        main port; an extra listener (``SYSLOG_EXTRA_LISTENERS``) passes the type declared for its port.
     """
 
     def __init__(self, bus, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
@@ -194,8 +198,12 @@ class SyslogUDPServer:
                  queue_maxsize: int = DEFAULT_QUEUE_MAXSIZE,
                  so_rcvbuf: int = DEFAULT_SO_RCVBUF,
                  peer_metrics_max: int = DEFAULT_PEER_METRICS_MAX,
-                 dispatcher: Optional[SyslogDispatcher] = None):
+                 dispatcher: Optional[SyslogDispatcher] = None,
+                 source_type: str = DEFAULT_SOURCE_TYPE):
         self.bus = bus
+        self.source_type = source_type
+        # Only the dispatcher's owner drains its spool: two drain loops on one spool file would replay events twice.
+        self._owns_dispatcher = dispatcher is None
         self.topic = topic
         self.deterministic_id = deterministic_id
         # WP-1.2: the dispatch core (token buckets, spool fallback, counters,
@@ -315,7 +323,7 @@ class SyslogUDPServer:
         # spool fallback, produce, counters, per-source metrics) is in the
         # protocol-agnostic SyslogDispatcher shared with the TCP listener.
         line = data.decode("utf-8", errors="replace").rstrip("\r\n")
-        self._dispatcher.handle_line(line, peer_ip)
+        self._dispatcher.handle_line(line, peer_ip, self.source_type)
 
     def _recv_queue_full(self) -> None:
         """Count a refused queue put (recv thread saturated; P0-4)."""
@@ -341,13 +349,13 @@ class SyslogUDPServer:
                                  name=f"syslog-udp-worker-{i}", daemon=True)
             t.start()
             self._worker_threads.append(t)
-        if self._spool is not None and self._spool_thread is None:
+        if self._owns_dispatcher and self._spool is not None and self._spool_thread is None:
             self._spool_thread = threading.Thread(
                 target=self._drain_spool_loop, name="syslog-spool-drain", daemon=True)
             self._spool_thread.start()
         if self.log is not None:
             self.log.info("syslog UDP listening", host=self.host, port=self.port,
-                          workers=self._num_workers)
+                          workers=self._num_workers, source_type=self.source_type)
 
     def _recv_loop(self) -> None:
         """Tight loop: only `recvfrom` and a non-blocking queue put. No bus

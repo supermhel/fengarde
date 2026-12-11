@@ -39,6 +39,18 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   A syslog-header-wrapped CEF record (`<134>Oct 11 22:14:15 relay01 CEF:0|...`)
   is unwrapped (`generic_syslog._unwrap_syslog_message`) and parsed by `cef`
   (test_syslog_udp_routing.py test_3b).
+- **Declared text-line type, line declined:** when the payload's `source_type`
+  is a text-line type other than `generic_syslog` (`Parser.TEXT_LINE`, the set
+  `parsers.TEXT_LINE_SOURCE_TYPES`: `cef`, `cisco_asa`, `dns_query`,
+  `linux_ssh`), `raw` is a non-JSON string and that parser returns None, the
+  line is not dead-lettered: `parsers.resolve_declined` gives it what an
+  unidentified syslog line gets (the content sniff, the declined parser
+  excluded, then `generic_syslog`). The event carries
+  `unmapped.declared_source_type` and `/metrics` counts it in
+  `declared_text_fallback`. Typical sources: a ws1 port declared for one
+  product (`SYSLOG_EXTRA_LISTENERS`) that a relay also feeds other lines, or an
+  HTTP batch of text lines. A raising parser, JSON-shaped `raw` and structured
+  types dead-letter exactly as before (`test_port_source_type.py`).
 - Missing/unknown `source_type`: the same text sniff with `generic_syslog` as the
   catch-all; structured (JSON/dict) payloads go through the field/value sniff,
   and an ambiguous payload returns None → dead-letter.
@@ -108,8 +120,9 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `mail_gateway` → Email Activity (4009), sector common (2026-10-14: secure-email-gateway message log; attachment summary incl. macro-capable flag; read by `email_macro_attachment_delivered`)
 - `m365_audit` → API Activity (6003) / Authentication (3002), sector common (2026-10-14: Microsoft 365 unified audit log; `UserLoggedIn`/`UserLoginFailed` map to 3002, everything else to 6003; mailbox-rule facts under `unmapped.m365.inbox_rule`, read by `m365_inbox_rule_external_forward`)
 
-21 parsers total, re-synced 2026-11-05 against `parsers/__init__.py`'s `_REGISTRY`.
+22 parsers total, re-synced 2026-12-08 against `parsers/__init__.py`'s `_REGISTRY`.
 - `suricata_eve` / `zeek_json` → Network Activity (4001) / DNS Activity (4002) (WP-1.5, 2026-11-05: JSON logs of the packet-capturing sensors Suricata 8 `eve.json` and Zeek 9 `LogAscii::use_json`; alert/flow/dns/modbus/dnp3 and conn/dns/notice/modbus(+ICSNPP `modbus_detailed`); activity 99 for IDS alerts, notices and OT application events so no Deny/Accept rule consumes them (an IPS `blocked` action stays in `unmapped.ids.action`, not Deny); Close events are stamped with the flow/connection END (Suricata `flow.end`, Zeek `ts`+`duration`); Suricata DNS v1/v2 (`query`/`answer`) and v3 (`request`/`response`) both map; Zeek Modbus needs Zeek >= 5.1.0 (`unit` column) and one transaction can yield several events; `raw` is a dict or one JSON line; fixtures are real sensor runs on public pcaps, see `parsers/test_fixtures/*_real.json` headers and the module docstrings)
+- `siemens_netsyslog` → Authentication (3002) / Account Change (3003) / Network Activity (4001), sector common (2026-12-08: Siemens SCALANCE and RUGGEDCOM RX1400 security syslog, from the message templates in Siemens Industry Online Support doc 109805218 V1.0, 12/2021. Logon, logoff, failed and default-account logons → 3002 (`unmapped.siemens.default_account`), account create/delete and password changes → 3003 (changed account in `unmapped.target_user`), SCALANCE firewall ACCEPT → 4001/7 and REJECT/DROP → 4001/6; device = syslog hostname in `unmapped.siemens.device`. RUGGEDCOM `audit user:` echo lines, lockout/BFA alarms, VPN, WLAN, session and backup messages return None (dead-letter), see the module docstring. Routed by `source_type=siemens_netsyslog`. From `generic_syslog` (the ws1 syslog listener's label) the firewall record, the RUGGEDCOM `login failed,` record and its `username: ... usid:` session line are sniffed; a plain SCALANCE sentence (`<iface>: User <u> ...`) is claimed only when the parser fully parses it, its PRI facility is local0 (when it has a PRI) and the interface word is one of the documented ones (`SCALANCE_PREFIXES`: Console, WBM, UDP, TCP, Telnet, SSH, PNIO, PB, OPC); anything else stays generic. Proven through ws1 -> WS-2 -> WS-4 by `test_siemens_syslog_e2e.py`. Tested on synthetic lines only, no device capture; the document's text is not copied, the regexes are this project's own)
 `sysmon` also maps EventID 5 (ProcessTerminate) and EventID 10 (ProcessAccess, 2026-10-20) to 1002.
 
 Adding a source = new module + one registry line. `type_uid` always derived.

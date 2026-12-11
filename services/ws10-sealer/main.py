@@ -1,0 +1,218 @@
+"""WS-10 sealer entrypoint (ADR-013 WP-2b).
+
+Bus contract (contracts/bus-topics.md, "Evidence sealing"):
+  consume  `seal.leaves`       (group `cg-seal`)  -- produced by WS-3 from WP-3 on
+  produce  `seal.receipts`     keyed by tenant_id  -- leaf -> leaf index, after fsync
+  produce  `seal.checkpoints`  keyed by tenant_id  -- signed tree heads + consistency proofs
+`raw.events` (group `cg-seal`) is WP-5 and not consumed here.
+
+Startup, in this order; any failure refuses to start:
+  1. prod gate (`FENGARDE_PROFILE=prod`): Redis password, no OpenSearch settings
+     in this service's environment (ADR-013 decision 1: the sealer has no
+     OpenSearch access), and a key file that only its owner can read;
+  2. the signing key from `SEAL_KEY_FILE` (written once by keygen.py; never
+     from the environment, never logged: only its key id);
+  3. the production allow-list (design note DN-7): every signer is an
+     `Ed25519Signer`, and verification is `TrustedKeys.verify` over the own
+     key plus any retired keys in `SEAL_TRUSTED_KEYS_FILE`;
+  4. the OS lock on the store (one writer, DN-3), then the `Sealer`, which opens
+     and verifies every tenant log (`open_all`) and refuses on a bad one.
+
+Then a timer thread runs `SealerService.tick()` every `SEAL_TICK_S` seconds,
+and the shared runner consumes `seal.leaves`. A log that no longer verifies
+after a failed write stops the service (exit 3); it then refuses to start
+until an operator looks, because startup verifies every log. A failed fsync
+whose cut-back fails too also exits 3 and leaves a `HALT` file in the tenant's
+directory, which refuses every start (exit 2) until an operator removes it.
+
+The store is local and not write-once (ADR-013 decision 2): it detects
+changes made through OpenSearch, not by the host admin.
+
+Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure.
+"""
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERVICES = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(SERVICES))
+
+from shared.log import get_logger  # noqa: E402
+
+import log_store  # noqa: E402
+from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
+from sealer import KeyMap, Sealer  # noqa: E402
+from service import DEFAULT_DEDUPE_WINDOW, GROUP, TOPIC_IN, SealerService  # noqa: E402
+from store_lock import StoreLock, StoreLocked  # noqa: E402
+
+SERVICE = "ws10-sealer"
+DEFAULT_STORE_DIR = "/var/lib/fengarde/seal"
+DEFAULT_KEY_FILE = "/run/fengarde/seal-key/signing-key.pem"
+DEFAULT_TICK_S = 5.0
+DEFAULT_PORT = 8010
+# Fail closed: the handler fails a valid message only when the disk or the bus
+# fails (invalid input is dead-lettered and acked by the service itself), and a
+# `seal.leaves.deadletter` entry has no working replay path (`tools/dlq_peek.py
+# --requeue` re-produces the dead-letter wrapper, which fails validation). So the
+# runner never dead-letters a sealer message: it stays unacked and is redelivered
+# until the tenant's log works again.
+MAX_REDELIVERIES = sys.maxsize
+EXIT_REFUSED = 2
+EXIT_FATAL = 3
+
+_log = get_logger(SERVICE)
+
+
+class StartupRefused(RuntimeError):
+    """The sealer cannot start safely; the message says why (never key material)."""
+
+
+def opensearch_env_problems(env: dict[str, str]) -> list[str]:
+    names = sorted(k for k in env if k.upper().startswith("OPENSEARCH"))
+    if not names:
+        return []
+    return [f"the sealer must not have OpenSearch access (ADR-013 decision 1); remove {', '.join(names)} "
+            "from its environment"]
+
+
+def key_file_problems(path: Path) -> list[str]:
+    """What is wrong with the key file's type and mode. Mode bits are POSIX only."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return [f"no signing key at {path} (SEAL_KEY_FILE); the ws10-seal-keygen one-shot writes it"]
+    if not stat.S_ISREG(st.st_mode):
+        return [f"the signing key {path} is not a regular file"]
+    if os.name != "nt" and st.st_mode & 0o077:
+        return [f"the signing key {path} has permission bits for group or others "
+                f"(mode {stat.S_IMODE(st.st_mode):04o}); it must be 0400 or 0600"]
+    return []
+
+
+def load_signer(path: Path) -> Ed25519Signer:
+    try:
+        return Ed25519Signer.from_pem(Path(path).read_bytes())
+    except FileNotFoundError:
+        raise StartupRefused(key_file_problems(Path(path))[0]) from None
+    except (ValueError, TypeError) as exc:
+        raise StartupRefused(f"{path} is not an Ed25519 private key ({type(exc).__name__})") from None
+
+
+def load_trusted(own: Ed25519Signer, extra_file: Path | None = None) -> TrustedKeys:
+    """The own public key plus retired keys, one 64-hex-digit raw key per line
+    (`#` comments allowed), so checkpoints signed before a rotation verify."""
+    trusted = TrustedKeys([own.public_key])
+    if extra_file is None:
+        return trusted
+    for n, line in enumerate(Path(extra_file).read_text(encoding="utf-8").splitlines(), 1):
+        text = line.split("#", 1)[0].strip()
+        if not text:
+            continue
+        try:
+            trusted.add(bytes.fromhex(text))
+        except ValueError as exc:
+            raise StartupRefused(f"{extra_file} line {n}: not a usable Ed25519 public key ({exc})") from None
+    return trusted
+
+
+def check_production_keys(keys: KeyMap, trusted: TrustedKeys) -> None:
+    """DN-7 allow-list: an `Ed25519Signer` for every tenant, `TrustedKeys.verify`
+    as the verify function, and every signer's key trusted by it."""
+    signers = [keys.default, *keys.per_tenant.values()]
+    wrong = sorted({type(s).__name__ for s in signers if type(s) is not Ed25519Signer})
+    if wrong:
+        raise StartupRefused(f"only Ed25519Signer may sign in production, got {', '.join(wrong)}")
+    verify = keys.verify
+    if getattr(verify, "__self__", None) is not trusted or getattr(verify, "__func__", None) is not TrustedKeys.verify:
+        raise StartupRefused("the verify function must be TrustedKeys.verify")
+    untrusted = [s.key_id for s in signers if s.key_id not in trusted]
+    if untrusted:
+        raise StartupRefused(f"signing key(s) not in the trusted set: {', '.join(untrusted)}")
+
+
+def open_sealer(store: Path, keys: KeyMap) -> tuple[StoreLock, Sealer]:
+    """Take the store lock, then open (and verify) every tenant log."""
+    try:
+        lock = StoreLock(store)
+    except StoreLocked as exc:
+        raise StartupRefused(str(exc)) from None
+    try:
+        return lock, Sealer(store, keys)
+    except log_store.LogIntegrityError as exc:
+        lock.release()
+        raise StartupRefused(f"a stored log does not verify; not starting ({exc})") from None
+    except OSError as exc:
+        # an I/O error while reading the store (e.g. EIO checking for HALT) refuses, exit 2, like a bad log
+        lock.release()
+        raise StartupRefused(f"reading the store failed; not starting ({exc!r})") from None
+    except BaseException:
+        lock.release()
+        raise
+
+
+def tick_loop(service: SealerService, shutdown: threading.Event, tick_s: float) -> None:
+    """Tick at once (publishes the last stored checkpoints after a restart),
+    then every `tick_s` seconds until shutdown. An error is logged and the
+    loop goes on; `/health` reports a tick that stopped running."""
+    while True:
+        try:
+            service.tick()
+        except Exception as exc:  # noqa: BLE001 -- logged; health shows a stale tick
+            _log.error("checkpoint tick failed", error=repr(exc))
+        if shutdown.wait(tick_s):
+            return
+
+
+def main() -> int:
+    from shared.bus import Bus
+    from shared.prodcheck import prod_or_die
+    from shared.runner import serve
+
+    store = Path(os.getenv("SEAL_STORE_DIR", DEFAULT_STORE_DIR))
+    key_file = Path(os.getenv("SEAL_KEY_FILE", DEFAULT_KEY_FILE))
+    trusted_file = os.getenv("SEAL_TRUSTED_KEYS_FILE") or None
+    tick_s = float(os.getenv("SEAL_TICK_S", str(DEFAULT_TICK_S)))
+    dedupe = int(os.getenv("SEAL_DEDUPE_WINDOW", str(DEFAULT_DEDUPE_WINDOW)))
+    port = int(os.getenv("PORT", str(DEFAULT_PORT)))
+    if tick_s <= 0:
+        print("ws10-sealer: SEAL_TICK_S must be positive", file=sys.stderr)
+        return EXIT_REFUSED
+
+    prod_or_die(SERVICE, rbac=False,
+                extra=tuple(opensearch_env_problems(dict(os.environ)) + key_file_problems(key_file)))
+    try:
+        signer = load_signer(key_file)
+        trusted = load_trusted(signer, Path(trusted_file) if trusted_file else None)
+        keys = KeyMap(signer, trusted.verify)
+        check_production_keys(keys, trusted)
+        lock, sealer = open_sealer(store, keys)
+    except StartupRefused as exc:
+        _log.error("refusing to start", reason=str(exc))
+        print(f"ws10-sealer: refusing to start: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+
+    shutdown = threading.Event()
+    service = SealerService(sealer, Bus(), dedupe_window=dedupe, on_fatal=lambda reason: shutdown.set())
+    _log.info("sealer started", key_id=signer.key_id, store=sealer.store_kind, warning=sealer.warning,
+              tenants=len(sealer.tenants()), skipped_entries=sealer.skipped_entries)
+    ticker = threading.Thread(target=tick_loop, args=(service, shutdown, tick_s), name="seal-tick", daemon=True)
+    ticker.start()
+    try:
+        serve({TOPIC_IN: (GROUP, service)}, health_port=port, shutdown=shutdown, service_name=SERVICE,
+              max_redeliveries=MAX_REDELIVERIES, metrics_provider=service.metrics,
+              health_check=lambda: service.health(tick_s))
+    finally:
+        shutdown.set()
+        ticker.join(timeout=tick_s + 5)
+        lock.release()
+    return EXIT_FATAL if service.fatal is not None else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

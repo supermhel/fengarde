@@ -1,0 +1,60 @@
+# The README "Try it" command exactly as a newcomer runs it, against today's PyPI.
+#
+# ci.yml's required one-minute-path job installs from a hash lock (PyYAML 6.0.2,
+# setuptools 84.2.1, no build isolation) so Scorecard Pinned-Dependencies holds on
+# every PR. That job does NOT test what a newcomer gets: a plain `pip install -e .`
+# resolves the newest PyYAML in pyproject's range (>=6.0.2,<7) and builds in an
+# isolated environment with the newest setuptools>=77. Dependabot ignores PyYAML
+# version updates (bumped by hand repo-wide) and tools/check_lane_coverage.py A6
+# keeps CI locks at the services' 6.0.2, so without this job a PyYAML 6.x or
+# setuptools release that breaks the newcomer install would stay green in CI.
+#
+# Deliberately NOT hash-pinned, and the one accepted Scorecard Pinned-Dependencies
+# finding for this path (docs/security/openssf-baseline-gap.md, finding (2)):
+# --require-hashes here would test our lock instead of the newcomer command.
+# Not a required check: it fetches from PyPI, so it runs weekly, on demand, and on
+# PRs that touch the packaging inputs.
+name: Newcomer path
+
+on:
+  schedule:
+    # 04:30 UTC every Monday.
+    - cron: '30 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - tools/fengarde_demo.py
+      - tools/verify_evidence.py
+      - .github/ci-requirements/one-minute-path.*
+      - .github/workflows/newcomer-path.yml
+
+permissions:
+  contents: read
+
+jobs:
+  newcomer-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # README: Python 3.11+. The oldest supported and the CI default.
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: python3 -m venv .venv
+        run: python3 -m venv .venv
+      - name: pip install -e . (unpinned, as the README says)
+        run: .venv/bin/pip install -e .
+      - name: Versions a newcomer gets today vs the CI lock
+        run: |
+          .venv/bin/pip list --format=freeze | grep -i -E '^(pyyaml|fengarde)=='
+          echo "CI lock: $(grep -i -E -o '^(pyyaml|setuptools)==[^[:space:]]+' .github/ci-requirements/one-minute-path.txt | tr '\n' ' ')"
+      - name: fengarde-demo
+        run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
+      - name: fengarde-verify
+        run: .venv/bin/fengarde-verify "$RUNNER_TEMP/evidence.json" fixtures/evidence/sample-evidence-package.json

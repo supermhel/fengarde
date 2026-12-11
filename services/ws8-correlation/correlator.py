@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import sys
 import time
 from pathlib import Path
@@ -336,6 +337,106 @@ def _causal_link_candidates(side: dict, foreign=frozenset()) -> "tuple[list, int
     return out, suppressed
 
 
+# ---------------------------------------------------------------------------
+# ADR-012 S13: RECONSTRUCTED process links (basis ``process_reconstructed``).
+# WS-4's lineage tracker rebuilds a verified parent chain for a 4688-triggered
+# alert from (host, pid, start time) and ships it as the alert's separate
+# ``lineage`` field ({self, ancestors[{h, hops, grade}], trust}); it is never a
+# causal key. ws8 links a member to its NEAREST ALERTED ancestor among the live
+# members of the SAME incident. The basis is a terminal tier: it is never in
+# ``_KEY_BASIS``, never causal, and any path through it is at most
+# ``reconstructed`` (``causal_path_label``).
+# ---------------------------------------------------------------------------
+RECONSTRUCTED_BASIS = "process_reconstructed"
+_LINEAGE_GRADES = ("lifetime_tracked", "lifetime_untracked")
+_LINEAGE_MAX = 8
+_LINEAGE_TRUST = ("observed", "asserted")
+
+
+def _is_hex16(h) -> bool:
+    return isinstance(h, str) and len(h) == 16 and all(c in "0123456789abcdef" for c in h)
+
+
+def _lineage_signal(alert: dict):
+    """Bounded, validated copy of ``alert["lineage"]`` as ``[self, [[h, hops, grade], ...], trust]`` (JSON-safe
+    for the shared store), or None. A malformed ancestor ends the chain there (a chain is never repaired or
+    re-ordered); hops must run 1, 2, 3, ... (never skipping), at most ``_LINEAGE_MAX``; an unknown grade reads
+    ``lifetime_untracked`` and an unknown trust ``asserted`` (never upgraded)."""
+    raw = alert.get("lineage")
+    if not isinstance(raw, dict) or not _is_hex16(raw.get("self")):
+        return None
+    anc: list = []
+    raw_anc = raw.get("ancestors")
+    ancestors: list = raw_anc if isinstance(raw_anc, list) else []
+    for i, a in enumerate(ancestors):
+        if i >= _LINEAGE_MAX or not isinstance(a, dict) or not _is_hex16(a.get("h")) \
+                or isinstance(a.get("hops"), bool) or a.get("hops") != i + 1:
+            break
+        grade = a.get("grade") if a.get("grade") in _LINEAGE_GRADES else "lifetime_untracked"
+        if anc and anc[-1][2] == "lifetime_untracked":
+            grade = "lifetime_untracked"  # the weakest hop names every longer link
+        anc.append([a["h"], i + 1, grade])
+    trust = raw.get("trust") if raw.get("trust") in _LINEAGE_TRUST else "asserted"
+    return [raw["self"], anc, trust]
+
+
+def _entry_lineage(entry: dict):
+    """``(self, ancestors, trust)`` off a member entry, or None."""
+    lin = entry.get("lineage")
+    if not isinstance(lin, (list, tuple)) or len(lin) != 3:
+        return None
+    me, anc, trust = lin
+    if not _is_hex16(me) or not isinstance(anc, (list, tuple)):
+        return None
+    return me, anc, (trust if trust in _LINEAGE_TRUST else "asserted")
+
+
+def _reconstructed_link_candidates(side: dict, foreign=frozenset()) -> "tuple[list, int]":
+    """``(links, suppressed)``: for each member with lineage ancestors, ONE link from its nearest alerted ancestor
+    (the smallest ``hops`` whose hash is another live member's ``self`` in THIS incident) to it. If the nearest
+    hash held by an alert anywhere belongs to ANOTHER incident (``("rproc", h)`` in ``foreign``) the member gets no
+    link and the hit is counted: linking past an alerted ancestor would misstate "via N unalerted processes"."""
+    selves: dict = {}
+    for mid, entry in side.items():
+        lin = _entry_lineage(entry)
+        if lin is not None:
+            selves.setdefault(lin[0], []).append(mid)
+
+    def skey(mid):
+        e = side[mid]
+        t = _member_time(e)
+        return (t is None, t if t is not None else 0, str(e.get("event_id") or ""), str(mid))
+
+    out: list = []
+    suppressed = 0
+    for mid in sorted(side, key=skey):
+        lin = _entry_lineage(side[mid])
+        if lin is None:
+            continue
+        _me, anc, my_trust = lin
+        for item in anc:
+            try:
+                h, hops, grade = item
+            except (TypeError, ValueError):
+                break
+            holders = [m for m in selves.get(h, ()) if m != mid]
+            if holders:
+                anchor = sorted(holders, key=skey)[0]
+                fe = str(side[anchor].get("event_id") or anchor)
+                te = str(side[mid].get("event_id") or mid)
+                if fe != te:
+                    fts, tts = _member_time(side[anchor]), _member_time(side[mid])
+                    out.append({"from_event_id": fe, "to_event_id": te, "basis": RECONSTRUCTED_BASIS,
+                                "order": _link_order(fts, tts), "from_ts_ms": fts, "to_ts_ms": tts,
+                                "trust": _weaker_trust(_entry_lineage(side[anchor])[2], my_trust),
+                                "hops": hops, "grade": grade if grade in _LINEAGE_GRADES else "lifetime_untracked"})
+                break
+            if ("rproc", h) in foreign:
+                suppressed += 1
+                break
+    return out, suppressed
+
+
 def _sort_links(cands: list) -> list:
     return sorted(cands, key=lambda lk: (
         lk["basis"], lk["from_event_id"], lk["to_event_id"], lk["order"], lk["trust"],
@@ -373,8 +474,10 @@ def _hop_trust_ok(basis, trust) -> bool:
     ``agent_session``. An agent session id is self-declared by the monitored
     software, so an ``agent_session`` link is at most ``key-linked``, always
     labelled "declared by the agent" (owner-ratified amendment 2026-12-01).
-    ``asserted``, and ``declared`` on any basis, are never causal."""
-    return trust == "observed" and basis != "agent_session"
+    ``asserted``, and ``declared`` on any basis, are never causal. A
+    ``process_reconstructed`` hop is never causal at ANY trust (S13: terminal
+    tier)."""
+    return trust == "observed" and basis not in ("agent_session", RECONSTRUCTED_BASIS)
 
 
 def _hop_link(links, a: str, b: str):
@@ -399,7 +502,9 @@ def _hop_link(links, a: str, b: str):
         else:
             continue
         trust = lk.get("trust") if lk.get("trust") in _KEY_TRUST_RANK else "asserted"
-        rank = (not _hop_order_ok(basis, o), not _hop_trust_ok(basis, trust), -_KEY_TRUST_RANK[trust], i)
+        # a producer-key link always beats a reconstructed one on the same hop (key-linked > reconstructed)
+        rank = (basis == RECONSTRUCTED_BASIS, not _hop_order_ok(basis, o), not _hop_trust_ok(basis, trust),
+                -_KEY_TRUST_RANK[trust], i)
         if best_rank is None or rank < best_rank:
             best, best_rank = (lk, o), rank
     return best
@@ -425,6 +530,9 @@ def causal_path_label(graph: dict, path) -> dict:
                         ``agent_session`` hop: then ``trust`` is ``declared`` and the
                         UI must say "declared by the agent"), or the path is longer
                         than ``CAUSAL_PATH_MAX_HOPS``
+      ``reconstructed`` every hop is a link and at least one is a
+                        ``process_reconstructed`` link (S13 path rule: the weakest
+                        hop names the path, whatever the other hops are)
       ``entity-linked`` some hop is NOT a key link (an entity edge, a shared
                         actor/ip/device, a tactic label, or no relation at all)
       ``None``          fewer than two events: not a path.
@@ -452,6 +560,11 @@ def causal_path_label(graph: dict, path) -> dict:
     trust = "observed"
     for t in trusts.values():
         trust = _weaker_trust(trust, t)
+    rec = next((i for i, lk, _ in keyed if lk.get("basis") == RECONSTRUCTED_BASIS), None)
+    if rec is not None:
+        return {"label": "reconstructed", "trust": trust, "hops": hops,
+                "reason": f"hop {rec} is a reconstructed process link (rebuilt by FENGARDE from host, process id and "
+                          "start time; never causal)"}
     if hops > CAUSAL_PATH_MAX_HOPS:
         return {"label": "key-linked", "trust": trust, "hops": hops,
                 "reason": f"{hops} hops > CAUSAL_PATH_MAX_HOPS {CAUSAL_PATH_MAX_HOPS}"}
@@ -739,6 +852,7 @@ class Correlator:
         self._key_holders: dict[tuple, dict] = {}
         self._incident_key_refs: dict[str, set] = {}
         self.links_cross_incident_total = 0
+        self.reconstructed_cross_incident_total = 0
         # track_key -> {alert_id: {tactic, score, time}}. The window_counter
         # only knows MEMBERSHIP (alert_id + time); tactic/score need a side
         # table keyed the same way, pruned to the same live-member set on
@@ -944,7 +1058,8 @@ class Correlator:
             (mid, entry["time"], entry.get("tactic"), entry.get("event_id"),
              entry.get("time_fallback"), tuple(entry.get("cooccur") or ()),
              entry.get("typed_signal"),
-             tuple(tuple(k) for k in entry.get("causal_keys") or ()))
+             tuple(tuple(k) for k in entry.get("causal_keys") or ()),
+             json.dumps(entry.get("lineage"), sort_keys=True, separators=(",", ":")))
             for mid, entry in side.items()
         )), tuple(sorted(foreign)))
 
@@ -1083,6 +1198,11 @@ class Correlator:
         cands, suppressed = _causal_link_candidates(side, foreign)
         if suppressed:
             self.links_cross_incident_total += suppressed
+        rcands, rsuppressed = _reconstructed_link_candidates(side, foreign)
+        if rsuppressed:
+            self.links_cross_incident_total += rsuppressed
+            self.reconstructed_cross_incident_total += rsuppressed
+        cands += rcands
         links = _sort_links(cands)
         return {
             "version": 2,
@@ -1116,6 +1236,9 @@ class Correlator:
             for ns, _role, h, _trust in _entry_keys(entry):
                 if ns in _KEY_BASIS:
                     mine.setdefault((tenant, ns, h), set()).add(mid)
+            lin = _entry_lineage(entry)
+            if lin is not None:  # S13: a member's own reconstructed identity (only `self`, never an ancestor hash)
+                mine.setdefault((tenant, "rproc", lin[0]), set()).add(mid)
         if not mine:
             return frozenset()
         foreign = set()
@@ -1126,6 +1249,17 @@ class Correlator:
                     foreign.add((k[1], k[2]))
             holders[incident_id] = frozenset(mids)
         self._incident_key_refs[incident_id] = set(mine)
+        # S13: an ANCESTOR hash of one of our members that another incident holds as a member's own identity is a
+        # cross-incident hit (never registered as held: only `self` is). _reconstructed_link_candidates then emits
+        # nothing past it and counts it.
+        members = frozenset(side)
+        for entry in side.values():
+            lin = _entry_lineage(entry)
+            for item in (lin[1] if lin is not None else ()):
+                h = item[0] if isinstance(item, (list, tuple)) and item else None
+                for other_id, other_mids in (self._key_holders.get((tenant, "rproc", h)) or {}).items():
+                    if other_id != incident_id and not other_mids <= members:
+                        foreign.add(("rproc", h))
         return frozenset(foreign)
 
     def _sweep_dead_tracks(self, now_ms: int) -> None:
@@ -1238,6 +1372,8 @@ class Correlator:
         # ADR-012: the alert's causal evidence keys (<= 6 x [ns, role, h,
         # trust], validated), captured at store time like typed_signal.
         entry["causal_keys"] = _causal_keys_signal(alert)
+        # ADR-012 S13: the alert's reconstructed process chain (validated, <= 8 ancestors), captured at store time.
+        entry["lineage"] = _lineage_signal(alert)
         # Record (idempotent, atomic per alert), THEN snapshot the side table, THEN
         # read window members. That order matters with several replicas: a peer
         # hits the window before it records, so an entry visible in our snapshot is
@@ -1517,6 +1653,7 @@ class Correlator:
             "ws8_skipped_alerts_by_reason": dict(self._skip_reasons),
             "ws8_skipped_total": sum(self._skip_reasons.values()),
             "ws8_links_cross_incident_suppressed_total": self.links_cross_incident_total,
+            "ws8_reconstructed_links_cross_incident_suppressed_total": self.reconstructed_cross_incident_total,
         }
         for reason, count in self._skip_reasons.items():
             out[f"ws8_skipped_reason_{reason}"] = count

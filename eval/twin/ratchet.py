@@ -81,6 +81,11 @@ DIRECTION_RULES: tuple[tuple[str, str], ...] = (
     (r"^causal/coverage/unkeyed/[^/]+$", "lower"),
     # ADR-012 W3c: the scope negatives (flag unset / no sender / proxy) hold on every keyed storyline.
     (r"^causal/observed/negatives_ok$", "higher"),
+    # ADR-012 S13: the reconstructed process link twin (never causal; its own namespace, never under causal/).
+    (r"^reconstructed/gate/[^/]+/[^/]+/(pass|n|precision|precision_lb)$", "higher"),
+    (r"^reconstructed/(recall|coverage|ancestors/precision|ancestors/recall|never_causal)$", "higher"),
+    (r"^reconstructed/ancestors/hop/[^/]+/precision$", "higher"),
+    (r"^reconstructed/controls/[^/]+_ok$", "higher"),
 )
 _COMPILED_DIRECTIONS = tuple((re.compile(p), d) for p, d in DIRECTION_RULES)
 
@@ -116,7 +121,7 @@ def direction_for(atom: str) -> str:
 
 def unmatched_direction_atoms(atoms: dict[str, Any]) -> list[str]:
     """Return atoms that do not match an explicit rule (unknown stays pinned)."""
-    known_prefixes = ("scn/", "lane_a/", "tech/", "twin/", "corpus_b/", "quality/", "causal/")
+    known_prefixes = ("scn/", "lane_a/", "tech/", "twin/", "corpus_b/", "quality/", "causal/", "reconstructed/")
     return sorted(a for a in atoms if a.startswith(known_prefixes) and
                   direction_for(a) == "pinned" and
                   not any(p.fullmatch(a) for p, _ in _COMPILED_DIRECTIONS))
