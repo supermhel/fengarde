@@ -10,9 +10,11 @@
   gate (precision 1.0, Wilson lower bound 0.997, n 1453 and 1468, 2 hosts each) with every control holding. Not
   graded on a real capture (claims row `reconstructed-real-capture`, NOT TESTED). The tracker's state is capped:
   at most 8 192 lifetimes and 32 768 tombstones per host, and 250 000 lifetimes plus tombstones in all
-  (`FENGARDE_LINEAGE_MAX_LIFETIMES`), with O(log n) fair-share eviction (the least recently arrived host of the sender holding the most,
-  so one sender's volume or clock cannot push out another sender's hosts; colluding senders still can, ADR-012
-  limit 9); the highest memory measured at the defaults is 177.7 MiB (10 000 hosts with 255-character names, any path
+  (`FENGARDE_LINEAGE_MAX_LIFETIMES`), with O(log n) fair-share eviction (the least recently arrived host of the sender most past its reservation;
+  `FENGARDE_LINEAGE_RESERVED_HOSTS` reserves host slots for collector tokens, so a reserved collector, or any sender
+  at or under an equal share, keeps its hosts through another sender's burst; colluding identities still split the
+  unreserved slots, ADR-012 limit 9); a host that was dropped and comes back never links over the time its dropped
+  state covered; the highest memory measured at the defaults is 177.8 MiB (10 000 hosts with 255-character names, any path
   length; ws4 `INTERFACE.md` names the inputs). A
   redelivered record is dropped when it matches the held state or one of the last 32 768 record identities; one
   that was evicted and is older than that window can still open a clock epoch (ADR-012 limit 10).

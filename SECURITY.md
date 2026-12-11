@@ -386,16 +386,27 @@ the highest measured memory, with its inputs). What a sender can still do to it:
 
 - **Push out hosts by volume, within limits.** Eviction is fair-share per
   sender (the authenticated token, else the peer address, else the source
-  label, per tenant): the host that goes belongs to the sender holding the
-  most hosts (or the most lifetimes plus tombstones). One sender can only
-  push out its own hosts. Several colluding senders (several tokens, or
-  several spoofed peer addresses on UDP syslog) can together push out a
-  sender holding more than an equal share, such as one collector token
-  shipping many hosts. Input with no token, address or source label shares
-  one identity per tenant.
+  label): the host that goes belongs to the sender most past its
+  reservation. Safe: a collector token with a reserved share
+  (`FENGARDE_LINEAGE_RESERVED_HOSTS`) while it holds no more than that
+  share, against any number of other identities, and any sender holding no
+  more than an equal share of the unreserved slots. Not safe: an
+  unreserved sender above an equal share is cut to it by another sender's
+  burst (measured: a collector with 8 000 hosts kept 1 000/8 000 parent
+  links through a 10 000-host burst without a reservation, 8 000/8 000
+  with one). Colluding identities (several tokens, or several peer
+  addresses on UDP syslog, which can be spoofed; an IPv6 /64 holds many)
+  split the unreserved slots between them and the other senders.
+  Reservations name tokens, so they do not cover token-less input:
+  token-less hosts behind one forwarder share its address as one identity.
+  Give collectors per-sender tokens and reservations.
 - **Lose ancestry for good on a dropped host.** A dropped host comes back
   cold, and a child of any process started before the drop never links
-  again. Reconstructed links are never causal, so this costs recall only.
+  again. A returning host rejects lookups over the time its dropped state
+  covered, so a clock step cannot link a child to an older start of its
+  parent pid; that time is held for the last 32 768 dropped hosts, and a
+  host returning after more drops than that can get such a wrong-parent
+  link again. Reconstructed links are never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 
