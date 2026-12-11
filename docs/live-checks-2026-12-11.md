@@ -2,7 +2,11 @@
 
 Real compose stacks on the laptop of `docs/live-checks-2026-12-08.md`: Docker Desktop with engine 29.6.1 (WSL2
 backend, about 7 GiB for Docker according to preflight), Compose 5.1.4, Windows 11, Git Bash. Code at `origin/main`
-= `5004f333`. All times UTC. Everything below is copied from real command output, trimmed to the decisive lines;
+= `5004f333`. #311 and #317 merged after the run. #317 changes a lab README only. #311 adds WS-4 process lineage
+(ws4 `main.py` and a ws4 environment entry in `infra/docker-compose.yml`, the Windows 4689 mapping in ws2, ws3
+evidence kinds and graph links, ws8 links); it does not touch the hardened or TLS overrides, the rotation and env
+tools, the sender-token renderer, ws3's bucket placement, or the OpenSearch healthcheck. WS-4 is on the demo's
+alert path, so the demo timings were taken on `5004f333` and not repeated on the newer main. All times UTC. Everything below is copied from real command output, trimmed to the decisive lines;
 no secret value was printed or recorded.
 
 **The host was quiet for this run**, unlike on 2026-12-08: the run waited until no test gate was running and at
