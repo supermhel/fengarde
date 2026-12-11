@@ -48,7 +48,7 @@ record after a 202. For these types the record's text line becomes ``raw``:
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
 (``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
-(docs/deployment.md, Caddy section), not this listener's.
+(docs/guides/deployment.md, Caddy section), not this listener's.
 
 Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says
 "some holder of the token", never WHICH sender, and the TCP peer (``shipper_ip``)

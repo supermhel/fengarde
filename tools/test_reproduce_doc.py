@@ -26,7 +26,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / "REPRODUCE.md"
+DOC = ROOT / "docs" / "guides" / "reproduce.md"
 
 
 def slug(heading: str) -> str:
@@ -56,7 +56,7 @@ def main() -> int:
         if target.startswith(("http://", "https://", "mailto:")):
             continue
         file_part, _, anchor = target.partition("#")
-        path = ROOT / file_part if file_part else DOC
+        path = (DOC.parent / file_part).resolve() if file_part else DOC  # relative to the doc, as GitHub resolves it
         if not path.exists():
             errs.append(f"link does not resolve: {target}")
         elif anchor and path.suffix == ".md" and anchor not in anchors(path):
@@ -93,7 +93,7 @@ def main() -> int:
     quoted = re.findall(rf"`([a-z0-9-]+)`(?:,|\s+stays)\s+({statuses})\b", text)
     for row, status in quoted:
         if current.get(row) != status:
-            errs.append(f"REPRODUCE.md says row {row} is {status}, docs/claims.yml says {current.get(row)!r}")
+            errs.append(f"docs/guides/reproduce.md says row {row} is {status}, docs/claims.yml says {current.get(row)!r}")
     if named == 0:
         errs.append("no claim row named (the pattern 'claim row `id`' found nothing; did the wording change?)")
 
@@ -105,9 +105,10 @@ def main() -> int:
             errs.append(f"limitations section does not cover: {needle}")
 
     if errs:
-        print("[FAIL] REPRODUCE.md:", *errs, sep="\n  - ")
+        print("[FAIL] docs/guides/reproduce.md:", *errs, sep="\n  - ")
         return 1
-    print("[OK] REPRODUCE.md: links, anchors, scripts, make targets, console scripts and claim rows resolve; snapshot dated")
+    print("[OK] docs/guides/reproduce.md: links, anchors, scripts, make targets, console scripts and claim rows "
+          "resolve; snapshot dated")
     return 0
 
 

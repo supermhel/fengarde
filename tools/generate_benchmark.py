@@ -118,7 +118,7 @@ def _caveats(corpus: dict, twin: dict) -> list[str]:
     out = [
         f"macro_f1 is engine-vs-oracle agreement on a hand-labeled quality "
         f"canary ({canary}), not field detection fidelity; see "
-        f"docs/detection-quality.md.",
+        f"docs/guides/detection-quality.md.",
         "per-rule confusion counts are graded per corpus FILE, not per event.",
     ]
     untested = corpus.get("untested_rules") or []

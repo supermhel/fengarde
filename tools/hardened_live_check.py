@@ -6,7 +6,7 @@
 
 CI boots the profile on fresh volumes and runs this (job `hardened-boot` in .github/workflows/ci.yml),
 so the claim "the hardened profile boots" is checked on every pull request, not only by hand. It
-checks what the recorded hand runs checked (docs/hardened-profile.md, "Live runs"):
+checks what the recorded hand runs checked (docs/guides/hardened-profile.md, "Live runs"):
 
 - every service is running (healthy where it has a healthcheck) or a one-shot job exited 0, and the
   demo feeder is not part of the stack;
@@ -28,7 +28,7 @@ checks what the recorded hand runs checked (docs/hardened-profile.md, "Live runs
   value (docker inspect); the first sender's token gets 200 and its event is indexed with
   siem.sender.auth.id = that sender; shared-token events carry no sender id. With no sender listed
   this part says so and checks nothing. Revoking a sender needs a restart and is not checked here
-  (tools/test_sender_tokens_hardened.py; docs/hardened-profile.md, "Live runs").
+  (tools/test_sender_tokens_hardened.py; docs/guides/hardened-profile.md, "Live runs").
 - the evidence sealer (ADR-013 WP-2b): its signing key file is owned by the sealer's user (10001)
   with mode 0400; its environment holds no OpenSearch setting (the sealer has no OpenSearch
   access); no container's configuration holds key material (docker inspect). That it runs healthy

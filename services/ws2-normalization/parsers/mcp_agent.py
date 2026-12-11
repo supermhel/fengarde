@@ -173,7 +173,7 @@ _MAX_SCAN_CHARS = 16_000
 # folding the SAME attacker-controlled string through the specific
 # transforms the harness tests, then scanning original + every decoded
 # variant. Still a heuristic, still documented as one (see the rule
-# descriptions and docs/agent-monitoring.md) -- not a claim this closes
+# descriptions and docs/guides/agent-monitoring.md) -- not a claim this closes
 # every possible encoding, just the measured, disclosed ones plus their
 # near neighbors.
 _HOMOGLYPH_FOLD = str.maketrans({

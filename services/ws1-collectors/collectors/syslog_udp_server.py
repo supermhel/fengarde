@@ -64,7 +64,7 @@ from .syslog_dispatch import (  # noqa: F401  # re-exported for existing callers
 # if a deployment needs to restrict ingestion to a specific NIC.
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5514
-# B2 (backpressure decision, docs/superpowers/specs/2026-07-02-fengarde-v0.3-improvement-plan.md):
+# B2 (backpressure decision, docs/archive/superpowers/specs/2026-07-02-fengarde-v0.3-improvement-plan.md):
 # shed at the ingest edge rather than trim mid-pipeline. UDP is connectionless
 # -- there is no producer to apply backpressure to -- so the only real lever
 # here is dropping excess datagrams before they ever reach bus.produce(),

@@ -829,7 +829,7 @@ jobs:
         if: always()
         run: docker compose -f infra/docker-compose.yml down -v
 
-  # Roadmap S3b item g: the hardened profile (docs/hardened-profile.md) had been booted only by hand.
+  # Roadmap S3b item g: the hardened profile (docs/guides/hardened-profile.md) had been booted only by hand.
   # This job boots it on fresh volumes with secrets generated for the run, as an operator would
   # (hardened_env.py, the strict open-surface check, compose up), then checks it from outside with
   # tools/hardened_live_check.py: OpenSearch auth, closed host ports, the console and ingest over

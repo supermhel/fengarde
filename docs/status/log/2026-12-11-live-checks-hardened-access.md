@@ -7,8 +7,8 @@ supersedes: 2026-12-09-rotate-sender-tokens
 ---
 # Live checks 2026-12-11: per-sender token rotation on a running hardened stack
 
-Recorded run: `docs/live-checks-2026-12-11.md` section 2, main `5004f333`, Docker Desktop on Windows 11, one compose
-project on fresh volumes, quiet host. It replaces the ASSUMED row "The two runs on a live hardened stack" of
+Recorded run: `docs/reports/live-checks-2026-12-11.md` section 2, main `5004f333`, Docker Desktop on Windows 11, one
+compose project on fresh volumes, quiet host. It replaces the ASSUMED row "The two runs on a live hardened stack" of
 `2026-12-09-rotate-sender-tokens`; every other row of that entry stands as written there (restated below).
 
 | PR | On main now | Evidence | Level |

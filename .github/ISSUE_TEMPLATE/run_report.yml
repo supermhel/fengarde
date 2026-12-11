@@ -8,7 +8,7 @@ body:
       value: |
         Thanks for running FENGARDE. **A failed run is as useful as a working one**: it is the only way we learn
         where the documented path breaks on a machine that is not ours. Run reports, failed ones included, are
-        what the project counts as its first measure of outside use. See [TESTING.md](https://github.com/supermhel/fengarde/blob/main/TESTING.md).
+        what the project counts as its first measure of outside use. See [TESTING.md](https://github.com/supermhel/fengarde/blob/main/docs/guides/testing.md).
 
         Do not paste secrets, real customer logs or real IPs/user names. A security vulnerability goes to
         [SECURITY.md](https://github.com/supermhel/fengarde/blob/main/SECURITY.md), never here.

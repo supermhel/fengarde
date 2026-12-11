@@ -6,9 +6,9 @@ claims: [try-make-demo]
 ---
 # Live checks 2026-12-11: `make demo` on a quiet host with the OpenSearch start period
 
-Recorded run: `docs/live-checks-2026-12-11.md` section 4, main `5004f333`, three compose projects on fresh volumes,
-images built beforehand (16-20 s, not timed), host quiet (no test gate running, 2.5-6.0 GB of 15.3 GB RAM free).
-It adds to `2026-12-08-live-checks-demo` and corrects none of its rows.
+Recorded run: `docs/reports/live-checks-2026-12-11.md` section 4, main `5004f333`, three compose projects on fresh
+volumes, images built beforehand (16-20 s, not timed), host quiet (no test gate running, 2.5-6.0 GB of 15.3 GB RAM
+free). It adds to `2026-12-08-live-checks-demo` and corrects none of its rows.
 
 | PR | On main now | Evidence | Level |
 |---|---|---|---|

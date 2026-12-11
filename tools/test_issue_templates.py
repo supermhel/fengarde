@@ -100,21 +100,21 @@ def check_config(path: Path) -> list[str]:
 
 def check_testing_md() -> list[str]:
     errs = []
-    path = ROOT / "TESTING.md"
+    path = ROOT / "docs" / "guides" / "testing.md"
     text = path.read_text(encoding="utf-8")
     for target in re.findall(r"\]\(([^)\s]+)\)", text):
         if target.startswith(("http://", "https://", "#", "mailto:")):
             m = re.search(r"issues/new\?template=([^&)]+)", target)
             if m and not (TEMPLATES / m.group(1)).is_file():
-                errs.append(f"TESTING.md: template link names a missing form: {m.group(1)}")
+                errs.append(f"docs/guides/testing.md: template link names a missing form: {m.group(1)}")
             continue
-        if not (ROOT / target.split("#")[0]).exists():
-            errs.append(f"TESTING.md: local link does not resolve: {target}")
+        if not (path.parent / target.split("#")[0]).exists():  # relative to the doc, as GitHub resolves it
+            errs.append(f"docs/guides/testing.md: local link does not resolve: {target}")
     for form in REQUIRED_FORMS:
         if f"template={form}" not in text:
-            errs.append(f"TESTING.md: does not link the {form} template")
-    if "TESTING.md" not in (ROOT / "README.md").read_text(encoding="utf-8"):
-        errs.append("README.md: does not link TESTING.md")
+            errs.append(f"docs/guides/testing.md: does not link the {form} template")
+    if "docs/guides/testing.md" not in (ROOT / "README.md").read_text(encoding="utf-8"):
+        errs.append("README.md: does not link docs/guides/testing.md")
     return errs
 
 
@@ -131,9 +131,9 @@ def main() -> int:
         if needle not in run_report:
             errs.append(f"run_report.yml: must ask about {needle!r}")
     if errs:
-        print("[FAIL] issue templates / TESTING.md:", *errs, sep="\n  - ")
+        print("[FAIL] issue templates / docs/guides/testing.md:", *errs, sep="\n  - ")
         return 1
-    print(f"[OK] {len(present)} issue forms + config.yml valid; TESTING.md links resolve and name every form")
+    print(f"[OK] {len(present)} issue forms + config.yml valid; docs/guides/testing.md links resolve and name every form")
     return 0
 
 

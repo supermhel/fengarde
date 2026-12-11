@@ -184,12 +184,12 @@ def main() -> None:
     except RestoreError as exc:
         sys.exit(f"restore failed, nothing written: {exc}")
     print(f"[NOTE] this backup was taken on FENGARDE release {release}; restore it only "
-          f"under that release's images (docs/upgrade.md, rollback).", file=sys.stderr)
+          f"under that release's images (docs/guides/upgrade.md, rollback).", file=sys.stderr)
     dest_abs = Path(args.dest).resolve()
     landed = [str(dest_abs / r) for r in restored]
     print("[NOTE] files were written UNDER --dest by archive folder (rbac/, keystore/, inventory/, "
           "ws3/, ws1-spool/, plugin-rules/, contracts/), NOT to your configured FENGARDE_*/INVENTORY_* "
-          "paths. Copy each into place (stopped stack) -- see docs/upgrade.md.", file=sys.stderr)
+          "paths. Copy each into place (stopped stack) -- see docs/guides/upgrade.md.", file=sys.stderr)
     print(json.dumps({"restored": restored, "dest": args.dest, "landed": landed, "fengarde_release": release}))
 
 

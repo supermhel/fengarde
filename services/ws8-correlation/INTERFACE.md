@@ -6,7 +6,7 @@ pivot-correlation (device: track) added 2026-08-19, zero-infra proven.
 2026-09-02 (WP-3-A): incident.graph upgraded to VERSION 2 — the typed causal
 DAG — zero-infra proven; v2 SUPERSEDES v1 on the topic.**
 Implements the build plan of 2026-08-18 (the plan file is not kept in this repo; this
-file and `docs/adr/007-cross-alert-correlation-separate-service.md` are the record)
+file and `docs/design/adr/007-cross-alert-correlation-separate-service.md` are the record)
 and the approved design in `fengarde-sec`'s
 `docs/2026-08-11-cross-alert-correlation-design.md` (private repo — read
 that first for the full rationale; this file only states the shipped
@@ -305,7 +305,7 @@ unchanged by this view.
   `ws8:state:{side,meta,tac}:<track>` and `ws8:state:inc:<incident_id>`, TTL horizon+1s), so a restarted
   replica resumes mid-chain and replicas converge on the same incident id (deterministic id; WS-3 CAS
   collapses double emission). `BUS_BACKEND=memory` keeps the in-process dicts. Design:
-  `docs/ws8-shared-correlator-state-design.md`. Still process-local by design: the `incident.graph` cache
+  `docs/design/ws8-shared-correlator-state.md`. Still process-local by design: the `incident.graph` cache
   (rebuilt from the shared members) and the sweep clock. **Proof:** zero-infra `test_shared_state.py`;
   live on plain Redis in an isolated compose project (`tools/ws8_shared_state_live_proof.sh`): incident formed
   across a SIGKILL+restart, and 10 chains split over two replicas gave 10 incident ids, 2 members each.

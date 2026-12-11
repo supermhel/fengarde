@@ -5,8 +5,8 @@ the record time, but no process GUID. A pid is reused, so ADR-012 never treats i
 parent chain anyway, from (host, pid, process start time) while it watches the 4688 / 4689 stream, and hands the
 chain to the alert as a separate ``lineage`` field. WS-8 turns matching chains into ``process_reconstructed`` links,
 which are labelled ``reconstructed`` everywhere and are NEVER causal (a terminal tier: no scope trust, order or score
-upgrades it). Design record: ``docs/proposals/2026-12-reconstructed-process-links.md`` (accepted 2026-12-02) and the
-S13 amendment in ``docs/adr/012-causal-evidence-keys.md``.
+upgrades it). Design record: ``docs/design/proposals/2026-12-reconstructed-process-links.md`` (accepted 2026-12-02) and the
+S13 amendment in ``docs/design/adr/012-causal-evidence-keys.md``.
 
 INPUT. WS-2 stamps ``siem.lineage`` on a 4688 (``op: start``) or 4689 (``op: exit``) only when the record has its own
 time, a host and a pid: ``{family, op, host, pid, ts_ms, image[, ppid, parent_image]}``. Every normalized event goes

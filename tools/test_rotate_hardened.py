@@ -20,7 +20,7 @@ test needs no Docker. What must hold:
   ws1 not running, an unknown or invalid id, a rotation already in progress or a name clash change nothing
   (exit 2); a failed restart exits 4; no token on a command line or in the output.
 
-The live rotation is in docs/hardened-profile.md.
+The live rotation is in docs/guides/hardened-profile.md.
 
 Run: python tools/test_rotate_hardened.py
 """

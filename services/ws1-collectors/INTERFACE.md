@@ -7,7 +7,7 @@
   default, `octet-counting` via `SYSLOG_TCP_FRAMING`; WP-1.2,
   `collectors/syslog_tcp_server.py`; TLS/RFC 5425 is the follow-up PR),
   **live HTTP/JSON over TCP** (`POST /v1/ingest`, default `127.0.0.1:8554`,
-  WP-1.1; see `docs/ingest-http.md`), plus mock SNMP/NetFlow sources (see
+  WP-1.1; see `docs/guides/ingest-http.md`), plus mock SNMP/NetFlow sources (see
   Mocks) — live SNMP/NetFlow transports are not yet wired.
 - Contracts: B (bus topics).
 
@@ -66,7 +66,7 @@
     as authoritative, and a line its parser declines falls back to the
     unidentified-syslog path instead of dead-lettering (see
     `services/ws2-normalization/INTERFACE.md` → Routing). Recipe:
-    `docs/shipping/network-gear.md` → "One port per product".
+    `docs/guides/shipping/network-gear.md` → "One port per product".
   - **HTTP/JSON ingest specifics** (`collectors/http_json_collector.py`):
     `POST /v1/ingest?source_type=<registered parser>` with an NDJSON body
     (default) or a JSON array (`format=json-array`). `source_type` comes from
@@ -108,7 +108,7 @@
     spool (202) or 503 without a spool. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
-    contract detail and response precedence: `docs/ingest-http.md`.
+    contract detail and response precedence: `docs/guides/ingest-http.md`.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)

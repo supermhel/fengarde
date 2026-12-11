@@ -1,6 +1,6 @@
 """WS-8 correlation engine: per-entity alert tracks -> promoted incidents.
 
-Design: `docs/superpowers/specs/2026-08-18-ws8-correlation-build-plan.md`
+Design: `docs/archive/superpowers/specs/2026-08-18-ws8-correlation-build-plan.md`
 (this repo) and `fengarde-sec`'s `docs/2026-08-11-cross-alert-correlation-
 design.md` (private repo, full rationale). This module implements the
 `Correlator` class only -- bus wiring lives in `main.py`.

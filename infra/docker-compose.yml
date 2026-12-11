@@ -70,7 +70,7 @@ services:
       timeout: 5s
       retries: 10
       # Failed probes in the first 180 s do not count; a fast boot is still healthy on its first good
-      # probe. Without it, a JVM boot over ~100 s (172 s on a busy laptop, docs/live-checks-2026-12-08.md)
+      # probe. Without it, a JVM boot over ~100 s (172 s on a busy laptop, docs/reports/live-checks-2026-12-08.md)
       # turned unhealthy and `up` aborted with "dependency failed to start", so ws3 never started.
       start_period: 180s
 
@@ -135,7 +135,7 @@ services:
     # Publish the syslog UDP listener so devices (and the smoke test) can send to it.
     # WP-1.2: TCP syslog (RFC 6587) joins it on 5515, same network contract.
     # WP-1.1: HTTP/JSON ingest is host-loopback-only on 8554 (shippers on this
-    # host POST /v1/ingest; TLS is the reverse proxy's job per docs/deployment.md).
+    # host POST /v1/ingest; TLS is the reverse proxy's job per docs/guides/deployment.md).
     ports: ["5514:5514/udp", "127.0.0.1:5515:5515/tcp", "127.0.0.1:8554:8554"]
     environment:
       - BUS_BACKEND=redis
@@ -242,7 +242,7 @@ services:
       # WS-6 POST /assets/upsert server-side. Key only needed when WS-6 auth is on.
       - INVENTORY_URL=http://ws6-inventory:8000
       - INVENTORY_API_KEY=${INVENTORY_API_KEY:-${FENGARDE_API_KEY:-}}
-      # RBAC + first admin (docs/secure-defaults.md). All three empty = RBAC off,
+      # RBAC + first admin (docs/guides/secure-defaults.md). All three empty = RBAC off,
       # the pre-WP-3.2 default. prod REQUIRES FENGARDE_RBAC_DB plus one of the
       # other two. The directory of FENGARDE_FIRST_BOOT_FILE must be writable by
       # uid 10001 (this service drops to it): chown the host dir or use an init
@@ -521,7 +521,7 @@ services:
   # the page yourself (not GitHub Pages) and want to know how many people visit
   # it, this is a self-hosted, cookie-free counter (GoatCounter, EU-DSGVO
   # friendly). Same convention as Prometheus/Grafana: opt-in `observability`
-  # profile, loopback-only port. First-run setup (docs/deployment.md):
+  # profile, loopback-only port. First-run setup (docs/guides/deployment.md):
   #   docker exec -it siem-goatcounter goatcounter db create site \
   #     -vhost=localhost:8081 -user.email=you@example.com
   # then open http://127.0.0.1:8081 and create the first account/site, and add

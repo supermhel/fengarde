@@ -14,7 +14,7 @@ partner list, access to MSSP-specific docs/updates as they land, and optional
 co-marketing if that's ever useful to you. Skipping this issue changes nothing about
 what you're allowed to do.
 
-See docs/mssp-quickstart.md for the technical side of running FENGARDE for multiple
+See docs/guides/mssp-quickstart.md for the technical side of running FENGARDE for multiple
 customers.
 -->
 

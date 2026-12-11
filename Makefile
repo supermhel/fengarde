@@ -83,12 +83,12 @@ one-minute:
 
 # M5: proves the NIS2 public template layer end to end -- a real alert
 # (bank_db_priv_esc.yml) becomes a German NIS2/SS32 BSIG notification
-# draft, zero infra, zero manual steps (docs/nis2-report-generator.md).
+# draft, zero infra, zero manual steps (docs/guides/nis2-report-generator.md).
 nis2-demo:
 	@$(PYTHON) tools/demo_nis2.py
 
 up: preflight
-	@echo "FENGARDE DEMO profile: no login, OpenSearch security off. For real data use 'make up-hardened' (docs/hardened-profile.md)."
+	@echo "FENGARDE DEMO profile: no login, OpenSearch security off. For real data use 'make up-hardened' (docs/guides/hardened-profile.md)."
 	$(COMPOSE) up -d
 
 # S3: the hardened profile, the default for any install that is not a demo. Secrets come from

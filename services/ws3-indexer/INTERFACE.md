@@ -22,7 +22,7 @@
   record is updated where it lives, including the flat pre-S7b indices, and is
   moved to today's bucket when its own nears retention; a new id whose
   first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
-  `docs/sizing.md`). The batch path looks up where ids already live once per
+  `docs/guides/sizing.md`). The batch path looks up where ids already live once per
   batch and family (`canonical.place_many` -> `StorageAdapter.locate_canonical`:
   one `terms` search on `_id` per 500 uncached ids on OpenSearch; a failed lookup
   fails every uncached message of that family). New buckets take the

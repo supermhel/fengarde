@@ -13,7 +13,7 @@
 # Passwords are hashed with the plugin's own hash.sh, reading each one from an environment
 # variable (-env) so it never appears on a command line. The security plugin copies these files
 # into its index ONCE, on the first boot of an empty data volume; after that, change passwords
-# with `make rotate-hardened` (tools/rotate_hardened.py, docs/hardened-profile.md).
+# with `make rotate-hardened` (tools/rotate_hardened.py, docs/guides/hardened-profile.md).
 #
 # TLS (S3b d): the certificates are FENGARDE's own, made by hardened-certs.sh into
 # config/fengarde-tls before this container starts, and opensearch.hardened.yml wires them for

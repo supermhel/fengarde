@@ -2,7 +2,7 @@
 #
 # Runs the verification commands from SECURITY.md, "Verifying release artifacts", against what the release
 # actually published: the source tarball and its bundle, the SLSA provenance file, and every service image on
-# GHCR. It fails on any mismatch. REPRODUCE.md cites this workflow's runs as the record of who checked a release.
+# GHCR. It fails on any mismatch. docs/guides/reproduce.md cites this workflow's runs as the record of who checked a release.
 #
 # When: as the last job of every Release run that a tag push started (release.yml job `verify` calls this file
 # through workflow_call, after the provenance is attached), by hand for any tag (workflow_dispatch; empty input =
