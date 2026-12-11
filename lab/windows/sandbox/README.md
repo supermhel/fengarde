@@ -17,9 +17,11 @@ an administrator and a reboot.)
 > every `net use` against localhost failed, and the run still said `DONE.txt`
 > because the sandbox writes 4624, 4625 and 4648 of its own. After the fixes a
 > second run the same day passed with the lab account's own logon records. The
-> pairing of exit records came after that run: it was checked by replaying that
-> run's records, not by a new sandbox run. CI cannot run a sandbox: it checks this
-> folder statically and runs the counting and waiting functions on made-up lines.
+> pairing of exit records came after that run. A run on 2026-12-10 with the pairing
+> in place passed: each of the 4000 churn processes had its own start and exit
+> record in both channels, also when counted again on the host by separate code.
+> CI cannot run a sandbox: it checks this folder statically and runs the counting
+> and waiting functions on made-up lines.
 
 ## What goes in and what comes out
 
