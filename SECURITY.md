@@ -388,7 +388,8 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   sender (the authenticated token, else the peer address, else the source
   label, always per tenant): the host that goes belongs to the sender most
   past its reservation. Safe: a collector token with a reserved share
-  (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>`)
+  (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>`; a
+  pair without a tenant is the `default` tenant's)
   while it holds no more than that share, against any number of other
   identities, and any sender holding no more than an equal share of the
   unreserved slots. Not safe: a sender holding more than its share can lose
@@ -404,13 +405,18 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   tokens and reservations.
 - **Lose ancestry for good on a dropped host.** A dropped host comes back
   cold, and a child of any process started before the drop never links
-  again. A returning host rejects lookups up to the latest time of its last
-  clock epoch, so a clock step cannot link a child to an older start of its
-  parent pid. That time is held for the last 32 768 dropped hosts only, and
-  any ONE other token can push it out: 42 768 new-host records from one
-  token (about 2 s) did, and the wrong-parent link came back for that host.
-  Path to yes: share the dropped-host table out per sender, like hosts.
-  Reconstructed links are never causal.
+  again. A returning host rejects a link when the child, or the parent
+  start it would link to, falls at or before the latest time its dropped
+  state covered (its last clock epoch, and earlier epochs left by steps
+  back of up to 15 minutes). The tests cover three wrong-parent shapes: a
+  clock step on the returning host, one late record before the drop, and a
+  late older start of a still-running parent. Not covered: a clock step
+  back of more than 15 minutes just before the drop. These times are held
+  for the last 32 768 dropped hosts, shared out per sender, so one sender's
+  churn forgets only its own; about 32 768 colluding identities dropping
+  one host each (42 769 records from distinct peer addresses, about 2 s)
+  can still make the tracker forget one, and the wrong-parent link is then
+  possible again. Reconstructed links are never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 
