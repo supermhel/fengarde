@@ -668,8 +668,8 @@ class LineageTracker:
             if k:
                 self.stats["pruned_lifetimes_total"] += k
                 self._drop_prefix(h, pid, k)
-        if h.floor and h.floor < cutoff:
-            h.floor = 0      # aged out like a tombstone: nothing older than the horizon is looked up again
+        # h.floor never ages out (re-review S11): an exit-less lifetime is never pruned, so a parent start can be
+        # arbitrarily old, and a late older start inside the covered time must stay rejected however late it comes.
         # O(len(h.tomb)) every 10 s of event time; bounded by TOMB_CAP (review N14).
         for pid in [p for p, t in h.tomb.items() if t < cutoff and p not in h.procs]:
             del h.tomb[pid]  # nothing older than the horizon is ever looked up again

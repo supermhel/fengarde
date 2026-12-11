@@ -485,10 +485,10 @@ def review_311_s7_s8_cases() -> None:
     check(len(chain(tr, later)) == 1, f"probe R: links after the covered time still work: {chain(tr, later)}")
     check(consistent(tr) == "", f"consistent after probe R: {consistent(tr)}")
 
-    # the floor ages out like a tombstone once the host's own clock is HORIZON past it
+    # the floor does NOT age out (re-review S11: an exit-less parent's start can be arbitrarily old)
     h = next(v for k, v in tr._hosts.items() if k[3] == "H")
     tr.observe(ev("start", 4, t1 + L.HORIZON_MS + 400 * S, host="H", auth="A"))
-    check(h.floor == 0, f"the dropped-state floor ages out after HORIZON: {h.floor}")
+    check(h.floor > 0, f"the dropped-state floor is kept past HORIZON: {h.floor}")
 
     # the dropped-host table is bounded (oldest forgotten first, counted)
     tr = L.LineageTracker(max_hosts=1, drop_cap=3)
@@ -704,6 +704,21 @@ def review_311_s10_cases() -> None:
     newest = {L._key_digest(key9[:3] + (f"O{k}",) + key9[4:]) for k in range(5, 9)}
     check(set(tr._dropped) == newest and consistent(tr) == "",
           f"own churn keeps its newest 4 drops (O5-O8): {len(tr._dropped)} {consistent(tr)}")
+
+    # --- GL (re-review S11 at e4e5a841): G's shape, but the host sends one record 16 min past the floor before the
+    # late older start arrives; the floor used to age out to 0 there and the child linked to the wrong parent ------
+    tr = L.LineageTracker(max_hosts=1)
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, t1, host="H", auth="A", image=svc))         # the real parent, never exits
+    tr.observe(ev("start", 61, t1 + 30 * S, host="H", auth="A"))
+    tr.observe(ev("start", 1, t1 + 40 * S, host="X", auth="B"))              # H is dropped (covered up to t1 + 30 s)
+    tr.observe(ev("start", 62, t1 + 30 * S + 16 * 60 * S, host="H", auth="A"))  # back: 16 min past the floor
+    tr.observe(ev("start", 100, t1 - 50 * S, host="H", auth="A", image=svc))  # then a late older pid-100 start
+    tr.observe(ev("start", 63, t1 + 30 * S + 17 * 60 * S, host="H", auth="A"))
+    kid = ev("start", 700, t1 + 30 * S + 17 * 60 * S + S, host="H", auth="A", ppid=100, parent_image=svc)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"GL: the floor does not age out under a late older start: {chain(tr, kid)} {tr.reject_counts}")
 
     # --- drop-table fuzz: small caps, hosts that come back, several senders; the bookkeeping stays exact ---------
     import random  # noqa: PLC0415
