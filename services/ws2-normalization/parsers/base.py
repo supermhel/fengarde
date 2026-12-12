@@ -24,7 +24,7 @@ import math
 import uuid
 from typing import Optional
 
-from shared.ocsf import make_type_uid
+from shared.ocsf import OCSF_VERSION, make_type_uid
 from shared.envelope import SCHEMA_VERSION, default_tenant, new_trace_id
 
 # Octet-bounded IPv4 (0-255 per octet). A loose ``\d{1,3}`` accepts 999.999.999.999,
@@ -194,7 +194,7 @@ class Parser:
         meta = meta or {}
         event = {
             "metadata": {
-                "version": "1.1.0",
+                "version": OCSF_VERSION,
                 "schema_version": SCHEMA_VERSION,
                 "product": dict(self.PRODUCT),
                 "original_format": self.ORIGINAL_FORMAT,

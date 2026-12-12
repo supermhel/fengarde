@@ -1,6 +1,9 @@
 # Contract A — OCSF Class Reference
 
-Restricted OCSF profile for the SIEM (Banking + Data Center). Every parser maps its
+Restricted OCSF profile for the SIEM (Banking + Data Center). FENGARDE emits **OCSF 1.10.0 with the
+FENGARDE profile deviations listed in [FENGARDE profile deviations](#fengarde-profile-deviations)** below
+(`metadata.version` = `1.10.0`). The machine-readable profile is [`ocsf-profile.json`](ocsf-profile.json), and
+`tools/test_ocsf_profile.py` keeps it, this file and every parser's output in step. Every parser maps its
 source events to one of these classes. The `type_uid` is **derived, not free**:
 
 ```
@@ -16,23 +19,59 @@ The contract validator rejects any event where this does not hold.
 | 3 (IAM)      | 3002      | Authentication          | login success/failure, AD/LDAP/RADIUS      |
 | 3 (IAM)      | 3003      | Account Change          | role/permission change, user create/delete |
 | 4 (Network)  | 4001      | Network Activity        | NetFlow/IPFIX flows, firewall accept/deny  |
-| 4 (Network)  | 4002      | DNS / HTTP Activity     | proxy, WAF, DNS logs                        |
+| 4 (Network)  | 4002      | DNS Activity            | DNS query logs, Suricata / Zeek DNS records |
 | 4 (Network)  | 4009      | Email Activity          | secure-email-gateway message log (2026-10-14) |
 | 6 (App)      | 6003      | API Activity            | hypervisor API, k8s API, REST              |
 | 6 (App)      | 6005      | Datastore Activity      | DB query/audit (Oracle, DB2, Postgres)     |
 
 ## Common activity_id values
 
-Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5),
+Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5, windows_eventlog 4689),
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
 Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure
-Account Change (3003): `1` Create, `2` Enable, `3` Password Change, `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
-Network Activity (4001): `1` Open, `2` Close, `6` Deny, `7` Accept
-Email Activity (4009): `1` Send, `2` Receive, `3` Scan
+Account Change (3003): `1` Create, `2` Enable, `3` Password Change (reserved: no parser emits it), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
+Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
+DNS Activity (4002): `1` Query, `2` Response
+Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
 API Activity (6003): `1` Create, `2` Read, `3` Update, `4` Delete
 Datastore (6005): `1` Query, `2` Write, `3` Update, `4` Delete, `5` Privileged Op
+
+## FENGARDE profile deviations
+
+Measured against **OCSF 1.10.0** (release tag `1.10`, event and dictionary files read 2026-12-03). A row is a place
+where FENGARDE's meaning at a class or activity id differs from what OCSF 1.10.0 defines at the same id. The list is
+not hand-kept: `tools/test_ocsf_profile.py` recomputes it from the captions in `ocsf-profile.json` and fails when a
+row here is missing or extra. Consumers that read FENGARDE events as upstream OCSF must apply these rows.
+
+Whole classes (every activity in the class carries the FENGARDE meaning, not the upstream one):
+
+| Pair | FENGARDE meaning | OCSF 1.10.0 at this id | Where upstream files the FENGARDE meaning |
+|------|------------------|------------------------|-------------------------------------------|
+| `1002/*` | Kernel / Process: Launch, Privilege Use, Service Install / Terminate, Log Cleared, Process Access, Script | Kernel Extension Activity (Load, Unload) | Process Activity, class 1007 |
+| `3003/*` | Account Change: Create, Enable, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
+| `4002/*` | DNS Activity: Query, Response | HTTP Activity | DNS Activity, class 4003 |
+
+Single activities in classes that otherwise match upstream:
+
+| Pair | FENGARDE meaning | OCSF 1.10.0 at this id |
+|------|------------------|------------------------|
+| `3002/4` | Failure (a failed logon) | Service Ticket Request; upstream a failed logon is Logon (1) with a failure status |
+| `4001/6` | Deny (firewall) / Traffic (Modbus frames) | Traffic |
+| `4001/7` | Accept | Listen |
+| `6005/1` | Query | Read |
+| `6005/2` | Write | Update |
+| `6005/3` | Update | Connect |
+| `6005/4` | Delete | Query |
+| `6005/5` | Privileged Op (create user / grant / revoke / alter) | Write |
+
+Base event: OCSF 1.10.0 recommends `status_id`. FENGARDE does not emit it; the outcome is the `status` string
+(Success / Failure / Unknown) only.
+
+Path to conformance (not started): move process events to class 1007 with the upstream activity ids, move the
+other deviating classes and activities to their upstream ids, emit `status_id`, and change the rules, the WS-8 /
+WS-9 consumers and the fixtures that select on the current ids in the same change.
 
 ## Worked examples
 

@@ -242,7 +242,7 @@ claims:
 # ----------------------------------------------------------------- Why FENGARDE
 - id: why-ocsf
   area: parsers
-  claim: "OCSF-native: every source normalizes to one schema, so one rule covers SSH, Windows and AD logins."
+  claim: "OCSF-native: every source normalizes to one schema (OCSF 1.10.0 with the FENGARDE profile deviations listed in contracts/ocsf-classes.md), so one rule covers SSH, Windows and AD logins."
   source: README.md
   readme: "OCSF-native, not retrofitted."
   quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
@@ -254,7 +254,10 @@ claims:
     - path: tools/check_rule_producers.py
       cmd: python tools/check_rule_producers.py
     - path: contracts/rules/common_bruteforce.yml
-  exit: "A parser emits a non-OCSF shape or the brute-force rule stops matching one of the three sources."
+    - path: tools/test_ocsf_profile.py
+      cmd: python tools/test_ocsf_profile.py
+  note: "Not upstream-conformant: the deviating classes, activities and the missing status_id are listed in contracts/ocsf-classes.md and recomputed by test_ocsf_profile.py."
+  exit: "A parser emits a non-OCSF shape, an event names another OCSF version, a deviation goes unlisted, or the brute-force rule stops matching one of the three sources."
 
 - id: why-ot-it
   area: inventory-ot
@@ -521,7 +524,7 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "22 parsers, all to OCSF."
+  claim: "22 parsers, all to OCSF 1.10.0 with the FENGARDE profile deviations listed in contracts/ocsf-classes.md."
   source: README.md
   readme: "Parsers (22)"
   quote: "| **Parsers (22)** | ✅ Works |"
@@ -532,8 +535,10 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
-  exit: "A parser stops producing valid OCSF, or the count drifts."
+    - path: tools/test_ocsf_profile.py
+      cmd: python tools/test_ocsf_profile.py
+  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
+  exit: "A parser stops producing valid OCSF, emits an undeclared class/activity pair, or the count drifts."
 
 - id: cap-live-syslog
   area: parsers
