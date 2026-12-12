@@ -1,7 +1,7 @@
 # OCSF Version Assessment (WP-4.2)
 
 > **Historical (superseded 2026-12-03, roadmap S6).** FENGARDE now emits `metadata.version` `1.10.0` with the
-> FENGARDE profile deviations listed in [`contracts/ocsf-classes.md`](../contracts/ocsf-classes.md#fengarde-profile-deviations)
+> FENGARDE profile deviations listed in [`contracts/ocsf-classes.md`](../../contracts/ocsf-classes.md#fengarde-profile-deviations)
 > (machine-readable: `contracts/ocsf-profile.json`, checked by `tools/test_ocsf_profile.py`). The text below is the
 > 2026-11-04 read-only assessment as written.
 
