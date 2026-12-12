@@ -26,7 +26,7 @@ The contract validator rejects any event where this does not hold.
 
 ## Common activity_id values
 
-Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5),
+Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5, windows_eventlog 4689),
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).

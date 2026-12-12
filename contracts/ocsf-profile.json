@@ -28,7 +28,7 @@
       "activities": {
         "1": {"fengarde": "Launch", "emitted_by": "sysmon EID 1, windows_eventlog 4688, generic_syslog (every line)"},
         "2": {"fengarde": "Privilege Use", "emitted_by": "windows_eventlog 4672"},
-        "3": {"fengarde": "Service Install / Terminate", "emitted_by": "windows_eventlog 4697 / 7045 (service install), sysmon EID 5 (process terminated); two meanings share type_uid 100203"},
+        "3": {"fengarde": "Service Install / Terminate", "emitted_by": "windows_eventlog 4697 / 7045 (service install), sysmon EID 5 and windows_eventlog 4689 (process terminated); two meanings share type_uid 100203"},
         "4": {"fengarde": "Log Cleared", "emitted_by": "windows_eventlog 1102 / 104"},
         "5": {"fengarde": "Process Access", "emitted_by": "sysmon EID 10"},
         "6": {"fengarde": "Script", "emitted_by": "windows_eventlog 4104 / 4103 / 800"}
