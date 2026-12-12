@@ -1,8 +1,8 @@
 # FENGARDE claim register (roadmap R1).
 #
-# One row per public claim. This file is the source; CLAIMS.md is generated
+# One row per public claim. This file is the source; docs/CLAIMS.md is generated
 # from it by `python tools/claims.py` and checked by `python tools/claims.py --check`
-# (run in run_all_tests.sh, tier fast, so in CI). Edit this file, never CLAIMS.md.
+# (run in run_all_tests.sh, tier fast, so in CI). Edit this file, never docs/CLAIMS.md.
 #
 # Why YAML: pyyaml is already the repo's only runtime dependency (rules, oracles,
 # compose all use it), rows need multi-line text and comments, and the later
@@ -28,7 +28,7 @@
 #   evidence  files (must exist; --check verifies) and the command to re-run
 #   exit      what moves this row to another status
 #   area      one slug from `areas:` below: the SSOT.md section 1 row this claim belongs to
-#             (SSOT split M1). CLAIMS.md tallies the rows per area; --check fails on a
+#             (SSOT split M1). docs/CLAIMS.md tallies the rows per area; --check fails on a
 #             missing or unknown area.
 #
 # Counts (rules, parsers, MITRE tags) are not typed in here: tools/check_counts.py
@@ -161,7 +161,7 @@ claims:
       cmd: python tools/test_fengarde_demo.py
     - path: tools/console_e2e/check.mjs
       cmd: node tools/console_e2e/check.mjs
-    - path: docs/live-verification-2026-12-02.md
+    - path: docs/reports/live-verification-2026-12-02.md
   note: >-
     Positioning decision (d), 2026-12-01 (roadmap P2): FENGARDE's own category
     leads ("security evidence pipeline") and "SIEM" is the comparison anchor. The
@@ -212,7 +212,7 @@ claims:
   evidence:
     - path: services/ws8-correlation/test_incident_graph_v2.py
     - path: services/ws3-indexer/test_evidence_package.py
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     D1, 2026-12-02: the sentence said "a causal graph", which ADR-012 section 3
     allows only for key-linked links on Sysmon process trees and Suricata/Zeek
@@ -233,7 +233,7 @@ claims:
   status: PASS
   runs_in: manual
   evidence:
-    - path: docs/handoff/live-proof-ha-2026-10-23.md
+    - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
     - path: services/ws3-indexer/test_nis2_template.py
     - path: services/ws3-indexer/test_rbac_api.py
   note: "Each part has its own row below; HA is a recorded live run, not a CI job."
@@ -315,7 +315,7 @@ claims:
   runs_in: gate
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
     The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 161/297 = 0.5421 (143/297 = 0.4815 linkable; 18 twin 4624 / 4672 logon keys are keyed, never linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored and no real Sysmon/Zeek/Suricata capture has been graded through the gate (roadmap RD1/RD2). See causal-key-linked.
@@ -349,7 +349,7 @@ claims:
   status: PASS
   runs_in: none
   evidence:
-    - path: docs/adr/003-opensearch-not-elasticsearch.md
+    - path: docs/design/adr/003-opensearch-not-elasticsearch.md
     - path: infra/docker-compose.yml
   exit: "The compose stack switches storage engine."
 
@@ -376,7 +376,7 @@ claims:
   status: PASS
   runs_in: gate
   evidence:
-    - path: docs/console-demo.md
+    - path: docs/guides/console-demo.md
     - path: tools/build_site.py
       cmd: python tools/build_site.py --check
     - path: tools/check_counts.py
@@ -400,9 +400,17 @@ claims:
     - path: pyproject.toml
       cmd: pip install -e .
     - path: .github/workflows/ci.yml
+    - path: .github/workflows/newcomer-path.yml
   note: >-
-    CI job one-minute-path creates a venv, runs pip install -e . and fengarde-demo on a
-    clean ubuntu runner, and is required through the contract-tests aggregator; the stage
+    Two CI jobs (PR #310, 2026-12-10). The required one, ci.yml one-minute-path, runs on
+    every PR on a clean ubuntu runner: a venv, PyYAML 6.0.2 and setuptools from the hash lock
+    .github/ci-requirements/one-minute-path.txt, pip install --no-deps --no-build-isolation
+    -e ., pip check (catches a dependency the lock lacks, not a newer version) and
+    fengarde-demo. That is the locked install, not the newcomer's: a plain pip install -e .
+    resolves the newest PyYAML in >=6.0.2,<7 (6.0.4 on 2026-12-10) and builds in isolation.
+    The README command itself, unpinned against today's PyPI, runs in newcomer-path.yml:
+    weekly, on demand and on PRs touching the packaging inputs, not required, so a break
+    there shows up within a week rather than blocking a PR. The stage
     test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
     2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
     Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
@@ -474,10 +482,11 @@ claims:
   status: FAIL
   runs_in: manual
   evidence:
-    - path: docs/fresh-clone-2026-12-02.md
-    - path: docs/live-verification-2026-12-02.md
+    - path: docs/reports/fresh-clone-2026-12-02.md
+    - path: docs/reports/live-verification-2026-12-02.md
     - path: Makefile
-    - path: docs/live-checks-2026-12-08.md
+    - path: docs/reports/live-checks-2026-12-08.md
+    - path: docs/reports/live-checks-2026-12-11.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -489,12 +498,13 @@ claims:
     every service being healthy" holds. The README's "within about a minute" of
     `make demo` does not: over a minute in every valid run. Measured
     on OpenSearch, which the console reads; the console was not timed.
-    Fresh clone the same day (docs/fresh-clone-2026-12-02.md, main 8a94ee1e, base
+    Fresh clone the same day (docs/reports/fresh-clone-2026-12-02.md, main 8a94ee1e, base
     images cached): build 231 s, then 141 s from `compose up` to the first alert;
     534 s from `git clone` to the first alert, counting both preflights that the
     page's `make preflight` + `make demo` run (129 s and 8 s; the repeat measured
     separately). On Windows `make` does not exist, so both commands fail as typed.
-    Re-measured 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
+    Re-measured 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
+    Re-measured 2026-12-11 on main 5004f333 (docs/reports/live-checks-2026-12-11.md section 4), quiet host (no test gate running, 2.5-6.0 GB RAM free), start_period 180s in place, fresh volumes, images built beforehand (16-20 s, not timed): first alert 50.9 s, 44.6 s and 54.2 s after `compose up`, `up` exit 0 every time, OpenSearch healthy at 38.6-46.5 s. FAIL stays by the owner's decision until the console itself, a cold build and a fresh clone are measured; the alert was read from OpenSearch.
   exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -614,7 +624,7 @@ claims:
   runs_in: gate
   evidence:
     - path: services/ws8-correlation/test_incident_graph_v2.py
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
@@ -645,7 +655,7 @@ claims:
   evidence:
     - path: tools/chaos_test.py
       cmd: python tools/chaos_test.py
-    - path: docs/live-verification-2026-12-02.md
+    - path: docs/reports/live-verification-2026-12-02.md
   note: >-
     Clean run 2026-12-02 14:04-14:09Z on main 44254c39 against a stack with fresh
     volumes (its own compose project, so the cluster held only the demo feeder's
@@ -666,12 +676,12 @@ claims:
   status: PASS
   runs_in: manual
   evidence:
-    - path: docs/handoff/live-proof-ha-2026-10-23.md
+    - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
     - path: tools/sentinel_failover_live.py
   note: >-
     Corrected 2026-12-01: the README said "about 1 s promotion"; the recorded runs
     show 6-7 s (item 1) and 5-7 s (five soak rounds), and
-    docs/ws8-shared-correlator-state-design.md shows 4.3-4.9 s. Nothing measured
+    docs/design/ws8-shared-correlator-state.md shows 4.3-4.9 s. Nothing measured
     supports ~1 s, so the README text now states the measured range. "No message lost"
     holds (700 produced, 0 lost, window missing=0) but one run saw 420 deliveries
     refused with NOREPLICAS while replicas re-attached; all were reclaimed.
@@ -692,8 +702,8 @@ claims:
       cmd: node tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
       cmd: node tools/console_e2e/mfa.mjs
-    - path: docs/fresh-clone-2026-12-02.md
-    - path: docs/live-verification-2026-12-02.md
+    - path: docs/reports/fresh-clone-2026-12-02.md
+    - path: docs/reports/live-verification-2026-12-02.md
   note: >-
     Re-run 2026-12-02 on main 44254c39, RBAC on, live stack
     (live-verification-2026-12-02.md section 3): check.mjs 93/93 at 14:28Z with a
@@ -703,7 +713,7 @@ claims:
     correctly do, and its restore click could switch on a different rule. It now
     tracks the flipped rule by id. Manual only: no CI job runs a browser against the
     stack.
-    Fresh clone 2026-12-02 (docs/fresh-clone-2026-12-02.md): check.mjs 91/91 (the 93
+    Fresh clone 2026-12-02 (docs/reports/fresh-clone-2026-12-02.md): check.mjs 91/91 (the 93
     minus the two incident-panel checks, which need an incident; the fresh stack had
     none) after two check bugs were fixed (a hard-coded author account name, a
     1.5 s wait for a rule label that flips after ~2 s) and after RBAC plus three test
@@ -720,7 +730,7 @@ claims:
   status: PASS
   runs_in: manual
   evidence:
-    - path: docs/console-demo.md
+    - path: docs/guides/console-demo.md
     - path: docs/console
   exit: "The demo build breaks or stops labelling recorded data."
 
@@ -950,7 +960,7 @@ claims:
   evidence:
     - path: tools/test_agent_session_keys.py
       cmd: python tools/test_agent_session_keys.py
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     Roadmap S12 (PR #266). Raw MCP tool-call records through the real WS-2 (mcp_agent
     parser), WS-4 (rules and causal_alert) and WS-8 (Correlator, incident.graph v2
@@ -975,8 +985,8 @@ claims:
     - path: tools/test_ism_coverage.py
       cmd: python tools/test_ism_coverage.py
     - path: infra/provision.sh
-    - path: docs/sizing.md
-    - path: docs/live-checks-2026-12-08.md
+    - path: docs/guides/sizing.md
+    - path: docs/reports/live-checks-2026-12-08.md
   note: >-
     Roadmap S7, ISM retention (PR #236); not the S7/PROFINET parser (row notdone-s7).
     Zero-infra: derives the index names WS-3 can write from router.route() for every
@@ -985,7 +995,7 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
-    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
+    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
@@ -1000,7 +1010,7 @@ claims:
     - path: .github/workflows/verify-release.yml
       cmd: "CI workflow Verify release (cosign + SLSA)"
     - path: SECURITY.md
-    - path: REPRODUCE.md
+    - path: docs/guides/reproduce.md
   note: >-
     PR #247. Runs SECURITY.md's verification steps against what the release published
     (source tarball and bundle, SLSA provenance, every image on GHCR; the image list is
@@ -1061,7 +1071,7 @@ claims:
       cmd: python tools/test_sender_trust_s2.py
     - path: tools/test_check_open_surfaces.py
       cmd: python tools/test_check_open_surfaces.py
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
     - path: tools/hardened_live_check.py
   note: >-
     PR #283, ADR-012 "Integrity on the bus" (2026-12-04). test_sender_stamp.py drops
@@ -1097,8 +1107,9 @@ claims:
     - path: tools/test_hardened_live_check.py
       cmd: python tools/test_hardened_live_check.py
     - path: infra/hardened-sender-tokens.sh
-    - path: docs/hardened-profile.md
-    - path: docs/live-checks-2026-12-08.md
+    - path: docs/guides/hardened-profile.md
+    - path: docs/reports/live-checks-2026-12-08.md
+    - path: docs/reports/live-checks-2026-12-11.md
   note: >-
     PR #279 (roadmap S3b item h). Gate: test_sender_tokens_hardened.py checks that no
     other container gets a token (also through docker compose config), the add and
@@ -1110,7 +1121,7 @@ claims:
     test_hardened_live_check.py proves each check can fail. A hand run on 2026-12-04 also
     showed a revoked token 401. Not in CI: revoking on a running stack, rotation by make
     rotate-hardened; those two are the path to covering the whole lifecycle in CI.
-    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py), not yet run live.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 2b): on a running stack, --revoke-sender plus --add-sender for the same id plus `up -d` rotated a sender's token (new 200, old 401) and --revoke-sender revoked another (401), shared token 200; `make rotate-hardened` left sender tokens unchanged (section 2a). Rotation by make rotate-hardened stays a gap (path to yes: --rotate-sender, docs/guides/hardened-profile.md "Known limits"); revoke and add-rotate are recorded hand runs, not in CI. Since PR #307: `make rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` adds a second token (old kept) and `--finish-sender <id>` drops the old one, a dry run refuses what the real run refuses, and every writer of the env file holds its .lock; gate-tested with a fake stack (test_rotate_hardened.py) and the real renderer plus ws1's loader, including ids that start with another id (test_sender_tokens_hardened.py). Hand run 2026-12-11 on main 5004f333 (docs/reports/live-checks-2026-12-11.md section 2): on a running stack, after --rotate-sender the sender's old and new token were both 200, after --finish-sender the new token 200 and the old one 401, the other sender and the shared token 200 throughout; a recorded hand run, not in CI.
   exit: "CI job hardened-boot fails on the sender checks, or tools/test_sender_tokens_hardened.py fails."
 
 - id: ops-s7b-buckets
@@ -1130,8 +1141,9 @@ claims:
       cmd: "CI job opensearch-integration (services/ws3-indexer/storage/test_opensearch_live.py)"
     - path: contracts/opensearch-mappings/ism-entities-365d.json
     - path: contracts/opensearch-mappings/ism-incident-graphs-365d.json
-    - path: docs/sizing.md
-    - path: docs/live-checks-2026-12-08.md
+    - path: docs/guides/sizing.md
+    - path: docs/reports/live-checks-2026-12-08.md
+    - path: docs/reports/live-checks-2026-12-11.md
   note: >-
     PR #260 (roadmap S7b). Zero-infra: placement, the move near retention, a backfill
     starting in today's bucket, and a failed placement lookup leaving later messages for
@@ -1142,9 +1154,9 @@ claims:
     templates and the batched locate_canonical lookup matches find_entity; the hardened
     fengarde_indexer role and its upgrade PATCH stay unproven live. Not exercised: the ISM delete itself
     and migrating pre-S7b flat indices, which keep no policy (migration note in
-    docs/sizing.md). Path to proving the delete: a CI run with a short-age policy that
+    docs/guides/sizing.md). Path to proving the delete: a CI run with a short-age policy that
     ages a bucket past retention.
-    Live 2026-12-08 (docs/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run). Not run: incident-graphs and tenant flat indices, the 365-day age itself.
+    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c): the ISM delete by age ran with a short-age test policy, and docs/guides/sizing.md option 2 was rehearsed for a flat `entities` index: with op_type create every record moved, a record already in today's bucket (seeded by hand in the rehearsal) kept, counts reconciled, ws3 healthy, the bucket under entities-365d. The plain _reindex the doc described overwrote that record with the older flat copy, so docs/guides/sizing.md now gives the op_type create form (the safe default) and a lookup of the flat ids across older day buckets first (added after review, not run then). Live 2026-12-11 (docs/reports/live-checks-2026-12-11.md section 3): option 2 in full, lookup step included, for `entities` and `incident-graphs`: the lookup found exactly the id seeded into today's bucket, which was deleted from the flat index, then op_type create copied 5 of 5 with 0 conflicts and 0 failures, the bucket's record kept, both buckets under their 365-day policies. Not run: tenant flat indices, the 365-day age itself.
   exit: "test_canonical_bucketing.py, test_ism_coverage.py or the opensearch-integration CI job fails."
 
 - id: sealing-core
@@ -1167,7 +1179,7 @@ claims:
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
     - path: services/ws10-sealer/INTERFACE.md
-    - path: docs/adr/013-evidence-sealing.md
+    - path: docs/design/adr/013-evidence-sealing.md
   note: >-
     PRs #259 (WP-1, library), #264 (WP-2a, sealer core) and WP-2b (the service). The
     library matches the Certificate Transparency reference roots, a naive RFC
@@ -1213,7 +1225,7 @@ claims:
   status: PASS
   runs_in: gate
   evidence:
-    - path: docs/syslog-tcp.md
+    - path: docs/guides/syslog-tcp.md
     - path: services/ws1-collectors/test_syslog_tcp.py
       cmd: python services/ws1-collectors/test_syslog_tcp.py
   note: >-
@@ -1251,7 +1263,7 @@ claims:
   evidence:
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
-    - path: docs/live-verification-2026-12-02.md
+    - path: docs/reports/live-verification-2026-12-02.md
   note: >-
     Id kept from when the row sat under "Not done". Proven 2026-12-02 on
     main 44254c39 with the observability profile's prometheus service
@@ -1408,7 +1420,7 @@ claims:
   status: INSUFFICIENT
   runs_in: gate
   evidence:
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
     - path: SSOT.md
@@ -1508,7 +1520,7 @@ claims:
   status: NOT TESTED
   runs_in: none
   evidence:
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: "ADR-012 amendment S2 names the methods; no ws1 listener verifies a client certificate yet and ws4 rejects the methods (fail closed). Next PR after S2."
   exit: "A listener verifies the certificate, ws4 accepts the method, and a test shows two certs behind one gateway give two identities."
 
@@ -1561,9 +1573,61 @@ claims:
   status: NOT TESTED
   runs_in: none
   evidence:
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: "No real capture exists in the repo; every keyed storyline is builder-authored."
   exit: "A real capture is labelled and graded through the same gate."
+
+- id: reconstructed-synthetic
+  area: causal-keys
+  claim: >-
+    Reconstructed process links (Windows Security 4688 / 4689 without Sysmon: host, PID and start time,
+    ADR-012 S13) pass the proposal 6.4 gate on a SYNTHETIC builder-authored estate, per grade:
+    lifetime_tracked and lifetime_untracked each precision 1.0 (Wilson 95 % lower bound 0.997) on
+    1453 and 1468 links from 2 hosts, with every gating control of proposal 6.3 holding. They are
+    labelled "reconstructed" and are never causal.
+  source: "eval/SCORECARD.md (reconstructed rows); not stated in the README"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: eval/twin/reconstructed_links.py
+    - path: eval/twin/test_reconstructed_links.py
+      cmd: python eval/twin/test_reconstructed_links.py
+    - path: eval/adversarial/scenario_matrix.py
+      cmd: python eval/adversarial/scenario_matrix.py --seed 7
+    - path: services/ws4-detection/test_lineage.py
+      cmd: python services/ws4-detection/test_lineage.py
+    - path: services/ws8-correlation/test_reconstructed_links.py
+      cmd: python services/ws8-correlation/test_reconstructed_links.py
+    - path: docs/design/proposals/2026-12-reconstructed-process-links.md
+  note: >-
+    A SYNTHETIC grade of the tracker (ws4 lineage.py) and the linker (ws8), not a real-capture grade: four
+    builder-authored hosts (two with 4689 exit auditing, two without), a 160-value PID pool reused many
+    times, benign trees and six 4688 attack storylines per host; truth is the builder's process tree and
+    never reaches the system under test. Recall 0.99 and coverage 0.99 (the misses are the 60 s cold-host
+    guard); nearest-alerted-ancestor links 48 of 48 (n small, per-hop intervals wide). Measured limits,
+    reported not gated: delivery jitter (holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02,
+    because reordering reads as clock steps); two live holders of one PID (impossible on a real host)
+    drop the untracked precision to 0.941; without a per-sender token two streams under one host name share
+    a tracker (10 cross-stream links); a lost parent start whose PID and image match an older process with
+    no exit record links to that process (on a host without 4689 graded lifetime_untracked, 10 wrong of
+    1924 under 20 % dropped starts; on a host with 4689 only when the old exit is lost too, and then graded
+    lifetime_tracked, not yet measured by a control). Memory backend only: lineage is off with more than one ws4 replica (the Redis backend is not
+    built). The local B7 lab slices (61 s each, no 4689) gave no usable grade: the cold-host guard rejected
+    nearly every start (Step 0, measured locally, not in the repo).
+  exit: "The gate fails or a gating control stops holding in the scenario_matrix lane, or a reconstructed link is ever labelled causal."
+- id: reconstructed-real-capture
+  area: causal-keys
+  claim: "Reconstructed process links hold on a real Windows capture, graded against Sysmon ProcessGuid on the same hosts (proposal 6.1)."
+  source: "not claimed publicly (guard row)"
+  status: NOT TESTED
+  runs_in: none
+  evidence:
+    - path: docs/design/proposals/2026-12-reconstructed-process-links.md
+  note: >-
+    Needs an RD1 / B7-style capture with Sysmon 1 and Security 4688 (and 4689) on at least 2 machines, at
+    least 300 gradable links per grade, longer than the 60 s cold-host guard, with a PID-churn phase. The
+    local B7 slices are 61 s long with no 4689, so they cannot grade the tier.
+  exit: "A real capture is paired with Sysmon (proposal 6.1) and graded through the same gate (n >= 300, >= 2 hosts, Wilson lower bound >= 0.95 per grade and family)."
 
 - id: evidence-tamper-evident
   area: evidence
@@ -1589,7 +1653,7 @@ claims:
       cmd: python services/ws3-indexer/test_nis2_timeline_kinds.py
     - path: tools/fengarde_demo.py
       cmd: fengarde-demo
-    - path: docs/adr/012-causal-evidence-keys.md
+    - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     Roadmap S10 (owner decision 2026-12-01). The heading was "Causal timeline" / "Kausaler Ablauf" over an
     entity-linked `used_ip` edge, and the timeline dropped alerts with no edge (the one-minute path listed 1 of 2).
@@ -1599,7 +1663,7 @@ claims:
     own line, and a gloss is printed only for kinds the draft uses. The test renders 200 drafts (every basis x trust x
     order, DE and EN) and asserts the word appears iff a link is causal; 9 mutations of the template and the kind rules
     are caught. The one-minute path now lists both alerts and contains no "causal". The console demo's lab scenario
-    (a recording, docs/console-demo.md) was re-recorded on a live stack on 2026-12-02 (roadmap L1): its incident
+    (a recording, docs/guides/console-demo.md) was re-recorded on a live stack on 2026-12-02 (roadmap L1): its incident
     reports now carry the new heading and no "Causal timeline" / "Kausaler Ablauf" remains in the fixture or the built
     demo (tools/console_e2e/demo.mjs 59/59).
   exit: "Stays PASS while test_nis2_timeline_kinds.py and the one-minute-path job are green and the demo recording keeps the current heading."
@@ -1630,7 +1694,7 @@ claims:
       cmd: python services/ws3-indexer/test_fix_mfa.py
     - path: tools/test_hardened_env.py
       cmd: python tools/test_hardened_env.py
-    - path: docs/hardened-profile.md
+    - path: docs/guides/hardened-profile.md
   note: >-
     README row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
     hardened-profile-live: the CI job hardened-boot is a required check on main
@@ -1686,8 +1750,8 @@ claims:
       cmd: python tools/hardened_live_check.py --env-file infra/hardened.env
     - path: tools/test_hardened_live_check.py
       cmd: python tools/test_hardened_live_check.py
-    - path: docs/hardened-profile.md
-    - path: docs/live-checks-2026-12-08.md
+    - path: docs/guides/hardened-profile.md
+    - path: docs/reports/live-checks-2026-12-08.md
   note: >-
     CI job hardened-boot (ubuntu-latest, every PR) boots the profile on fresh volumes with secrets from
     tools/hardened_env.py, runs the strict open-surface check, then tools/hardened_live_check.py: services healthy and
@@ -1699,7 +1763,7 @@ claims:
     siem.sender.auth.id indexed, shared-token events without one. Not in CI: Dashboards login itself, the Grafana
     guard, RBAC store surviving a ws3 restart, revoking a sender, Docker Desktop on Windows (the hand runs below).
     Two recorded runs by hand on 2026-12-02 (Docker Desktop, Windows 11, fresh volumes each), results in
-    docs/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
+    docs/guides/hardened-profile.md "Live runs". First run: OpenSearch 401 for anonymous and every demo credential, 200 for
     the three FENGARDE users with their own passwords; provisioning exit 0; WS-3 indexing as fengarde_indexer;
     console, OpenSearch and Redis not reachable from the host; console over https://siem.internal only with Caddy's
     root; anonymous API and triage calls 401, admin login 200 with a Secure cookie, surviving a ws3 restart;
@@ -1726,5 +1790,5 @@ claims:
     failed on a name clash with another project's container, the tool exited 1, and the message was improved. Review-fix
     run (2026-12-03, fresh volumes): default rotation exit 0, and none of the 20 security-auditlog documents holds a
     password or a password hash; the preflight found the real siem-prometheus clash. These 2026-12-03 runs were by hand.
-    Hand run 2026-12-08 on main e2f87ad3 (docs/live-checks-2026-12-08.md section 2, fresh volumes): the merged profile (volume guard, own OpenSearch TLS, sender tokens) booted in 284 s and passed tools/hardened_live_check.py; `make rotate-hardened` (default set, Grafana not running) exit 0 after 146 s, each OpenSearch user new 200 / old 401, Redis old refused.
+    Hand run 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 2, fresh volumes): the merged profile (volume guard, own OpenSearch TLS, sender tokens) booted in 284 s and passed tools/hardened_live_check.py; `make rotate-hardened` (default set, Grafana not running) exit 0 after 146 s, each OpenSearch user new 200 / old 401, Redis old refused.
   exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."

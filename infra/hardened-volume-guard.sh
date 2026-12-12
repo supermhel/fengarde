@@ -45,12 +45,12 @@ if [ "$mark" = "hardened" ]; then
 fi
 if [ "$mark" = "demo" ]; then
   echo "$TAG: refusing to start: the demo profile ('make up') started on these volumes, so they may hold demo data written with OpenSearch security off and Grafana's admin/admin" >&2
-  echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 if [ -f "$MARK" ]; then
   # Neither profile writes anything else: an empty or unknown marker is not taken as "no marker".
-  echo "$TAG: refusing to start: unknown profile marker in hardened-profile-state (neither 'hardened' nor 'demo'); see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: refusing to start: unknown profile marker in hardened-profile-state (neither 'hardened' nor 'demo'); see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 
@@ -82,7 +82,7 @@ if [ -n "$found" ]; then
     exit 0
   fi
   echo "$TAG: refusing to start: these volumes already hold data and were not created by the hardened profile (a demo run, 'make up', uses the same volumes):$found" >&2
-  echo "$TAG: start on fresh volumes ('docker compose ... down -v' on the demo deletes its data), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: start on fresh volumes ('docker compose ... down -v' on the demo deletes its data), or see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 

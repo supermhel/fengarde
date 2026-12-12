@@ -1,6 +1,6 @@
 """S7: every OpenSearch index WS-3 writes has a retention decision.
 
-An index that no ISM policy matches grows without bound (docs/sizing.md). This
+An index that no ISM policy matches grows without bound (docs/guides/sizing.md). This
 derives the index names WS-3 can write (router.route() for every document shape,
 the default tenant and a named tenant, plus the report index) and requires each
 to be either

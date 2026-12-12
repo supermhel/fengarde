@@ -22,7 +22,7 @@
   record is updated where it lives, including the flat pre-S7b indices, and is
   moved to today's bucket when its own nears retention; a new id whose
   first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
-  `docs/sizing.md`). The batch path looks up where ids already live once per
+  `docs/guides/sizing.md`). The batch path looks up where ids already live once per
   batch and family (`canonical.place_many` -> `StorageAdapter.locate_canonical`:
   one `terms` search on `_id` per 500 uncached ids on OpenSearch; a failed lookup
   fails every uncached message of that family). New buckets take the
@@ -69,7 +69,9 @@
   `to_alert_ids` (`graph_links.py`, ADR-012 WP 9; test
   `test_graph_links.py`). Alerts of another tenant never contribute. An empty
   `keys` means the member alerts were not found or hold no matching key; the
-  link is served as WS-8 emitted it. A graph without links is served
+  link is served as WS-8 emitted it. A `process_reconstructed` link (ADR-012
+  S13) never has keys: its evidence is `hops` + `grade` from the alerts'
+  `lineage`, so an empty `keys` there is by design. A graph without links is served
   unchanged.
 - `GET /incidents/{id}/evidence` (Phase 5) — builds, hash-verifies, and
   serves this incident's evidence package on demand

@@ -41,7 +41,7 @@ echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== R1: claim register (docs/claims.yml -> CLAIMS.md) + README/page/rules count agreement =="; LAST_HEADER="== R1: claim register + count agreement =="
+echo "== R1: claim register (docs/claims.yml -> docs/CLAIMS.md) + README/page/rules count agreement =="; LAST_HEADER="== R1: claim register + count agreement =="
 $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -49,6 +49,10 @@ echo
 echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
 $PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_build_site.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Doc links: every repo-internal link in the docs resolves (relative, repo URLs, site {gh}/ links) =="; LAST_HEADER="== Doc links =="
+$PY tools/check_doc_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_doc_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI guard) =="; LAST_HEADER="== CHANGELOG fragments =="
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -61,7 +65,7 @@ echo
 echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
 $PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== R4: issue forms + TESTING.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + TESTING.md =="
+echo "== R4: issue forms + docs/guides/testing.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + testing guide =="
 $PY tools/test_issue_templates.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== A6: anti-dormancy check (rules must be satisfiable by a real parser) =="; LAST_HEADER="== A6: anti-dormancy check (rules must be satisfiable by a real parser) =="
@@ -152,6 +156,9 @@ $PY services/ws8-correlation/test_incident_links.py || { fail=1; FAILED="${FAILE
 echo
 echo "== ADR-012 hop condition: a path through an entity edge or a tactic label is never causal, 8-hop cap, every-hop rule mutation-tested on the real ws8 =="; LAST_HEADER="== ADR-012 hop condition =="
 $PY services/ws8-correlation/test_causal_hops.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="; LAST_HEADER="== ADR-012 S13: ws8 reconstructed process links (nearest alerted ancestor, never causal, tier_leak mutant, cross-incident suppressed) =="
+$PY services/ws8-correlation/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="; LAST_HEADER="== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN time rejected + fully-anonymous deterministic member id + oldest-by-time member-cap eviction =="
 $PY services/ws8-correlation/test_correlator_new_hunt.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -401,6 +408,9 @@ echo
 echo "== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="; LAST_HEADER="== ws4 ADR-012 WP 5: alert causal_keys (trigger event only, sender binding, size bound) =="
 $PY services/ws4-detection/test_causal_keys_alert.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="; LAST_HEADER="== ADR-012 S13: ws4 lineage tracker (PID reuse after 4689 never links, no bare-PID guess, clock step, eviction, 8-hop chain, alert lineage) =="
+$PY services/ws4-detection/test_lineage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="; LAST_HEADER="== ws4 F2 (2026-10-14 owner decision): account group keys are the ADR-009 canonical actor =="
 $PY services/ws4-detection/test_group_canonical.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -484,6 +494,9 @@ echo "== ws2 parsers: generic syslog + windows event log (v0.2) =="; LAST_HEADER
 $PY services/ws2-normalization/parsers/test_generic_syslog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/parsers/test_windows_eventlog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="; LAST_HEADER="== ADR-012 S13: ws2 4688/4689 lineage fields (no hand-set uid, fail closed, DST, FILETIME) =="
+$PY services/ws2-normalization/test_lineage_fields.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="; LAST_HEADER="== ws2 parsers: active_directory (F6: wrong-typed ip/mac/uid fields must drop, not crash) =="
 $PY services/ws2-normalization/parsers/test_active_directory.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -518,7 +531,7 @@ echo
 echo "== ws2 siem.sender stamp (ADR-012 WP2: meta.shipper_ip/source -> siem.sender; new optional Contract A fields) =="; LAST_HEADER="== ws2 siem.sender stamp =="
 $PY services/ws2-normalization/test_sender_stamp.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== shipping recipes (WP-1.4: every docs/shipping sample through the real WS-2 path; configs NOT linted) =="; LAST_HEADER="== shipping recipes =="
+echo "== shipping recipes (WP-1.4: every docs/guides/shipping sample through the real WS-2 path; configs NOT linted) =="; LAST_HEADER="== shipping recipes =="
 $PY tools/test_shipping_recipes.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="; LAST_HEADER="== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="
@@ -603,6 +616,9 @@ $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAIL
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="; LAST_HEADER="== ws1 per-port source_type (SYSLOG_EXTRA_LISTENERS) + HTTP text-line ingest + WS-2 declared-type fallback =="
+$PY services/ws1-collectors/test_port_source_type.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
 $PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -633,7 +649,7 @@ echo
 echo "== R3 offline evidence verifier (sample passes, one-byte tamper fails naming the block, stdlib only) =="; LAST_HEADER="== R3 offline evidence verifier =="
 $PY tools/test_verify_evidence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== R5: REPRODUCE.md stays runnable (links, anchors, scripts, make targets, claim rows) =="; LAST_HEADER="== R5: REPRODUCE.md =="
+echo "== R5: docs/guides/reproduce.md stays runnable (links, anchors, scripts, make targets, claim rows) =="; LAST_HEADER="== R5: REPRODUCE.md =="
 $PY tools/test_reproduce_doc.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S3 hardened profile: open-surface check (demo 12 OPEN, hardened 0, missing secrets refuse to render) =="; LAST_HEADER="== S3 hardened profile =="
@@ -707,7 +723,7 @@ echo "== action-pin gate: every workflow SHA-pinned, incl. workflows with no pul
 $PY tools/test_verify_action_pins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/verify_action_pins.py --offline || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
-# == Detection quality canary (docs/detection-quality.md): engine-vs-labels ==
+# == Detection quality canary (docs/guides/detection-quality.md): engine-vs-labels ==
 echo
 echo "== detection-quality: precision/recall/F1 canary over the labeled corpus (real engine + real rules) =="; LAST_HEADER="== detection-quality: precision/recall/F1 canary over the labeled corpus (real engine + real rules) =="
 $PY tools/test_detection_quality.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -779,6 +795,9 @@ $PY eval/twin/test_causal_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}
 echo
 echo "== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="; LAST_HEADER="== twin: ADR-012 key controls (key_shuffle/key_drop/key_collide/key_forge through the real ws8, each with a deliberately broken control that must fail) =="
 $PY eval/twin/test_key_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="; LAST_HEADER="== twin: ADR-012 S13 reconstructed-link gate and controls can say no (tier_leak, farther-ancestor, skip-hop mutants; pid_shuffle collapse) =="
+$PY eval/twin/test_reconstructed_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== twin: ADR-012 order controls on causal links (mirror/swap/shift_1h through the real ws8; a ws8 ignoring time and a frozen clock each turn a control red) =="; LAST_HEADER="== twin: ADR-012 order controls on causal links =="
 $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

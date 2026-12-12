@@ -10,8 +10,9 @@ e27ba0fc86255fcafb8c12df163f22c532c350f6:eval/twin/oracle_win_credential_theft.y
 e27ba0fc86255fcafb8c12df163f22c532c350f6:eval/twin/oracle_network_credential_abuse.yaml:generic-api-key:50
 e27ba0fc86255fcafb8c12df163f22c532c350f6:eval/twin/oracle_network_credential_abuse.yaml:generic-api-key:51
 e27ba0fc86255fcafb8c12df163f22c532c350f6:eval/twin/oracle_network_credential_abuse.yaml:generic-api-key:52
-# curl-auth-user (reviewed 2026-12-03): docs/hardened-profile.md shows the image's PUBLIC demo login readall:readall
-# being refused (401) by the hardened profile. A documented negative test, not a credential.
+# curl-auth-user (reviewed 2026-12-03): docs/guides/hardened-profile.md shows the image's PUBLIC demo login readall:readall
+# being refused (401) by the hardened profile. A documented negative test, not a credential. The pin keeps
+# the file's path at that commit (it moved to docs/guides/ later; history-mode fingerprints are commit:path).
 9a9db7f9eb659819a30a256e673016299148be96:docs/hardened-profile.md:curl-auth-user:275
 # generic-api-key (reviewed 2026-12-10): fake lock-file fixtures in env_lock tests (sequential hex 0123…/fedc…),
 # replaced with low-entropy values in 9c6e80a6; history-only. Not credentials. Real secret detection stays fully on.

@@ -31,7 +31,7 @@ as a cross-check when the docker CLI is present, starting no container):
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
-The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
+The live boot of the hardened stack is NOT reproduced here (docs/guides/hardened-profile.md).
 
 Run: python tools/test_check_open_surfaces.py
 """
@@ -100,7 +100,7 @@ def test_demo() -> None:
     check(opened == DEMO_OPEN, f"demo OPEN set changed: extra {opened - DEMO_OPEN}, missing {DEMO_OPEN - opened}")
     check("5514/udp" in f["syslog-udp"].detail, "demo syslog finding must name 5514/udp")
     check(f["metrics-endpoints"].status == "ACCEPTED", "metrics endpoints are the accepted surface")
-    for sec in ("3", "4", "6", "9", "12"):
+    for sec in ("3", "4", "6", "9", "12", "13"):
         check(f"security-md-{sec}" in f, f"SECURITY.md section {sec} must be listed")
     check(f["volumes-from-demo"].status == "INFO", "demo profile: the shared-volume note is INFO, not a finding")
     svcs = yaml_cfg("demo", {})["services"]

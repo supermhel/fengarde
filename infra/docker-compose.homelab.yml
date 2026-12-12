@@ -4,7 +4,7 @@
 #
 #   docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d
 #
-# What it does (operator walkthrough: docs/homelab.md):
+# What it does (operator walkthrough: docs/guides/homelab.md):
 #   * stable, project-name-independent volume names (survive `down`, a renamed
 #     checkout dir, and a different `-p`); prefix via FENGARDE_HOMELAB_VOL_PREFIX
 #   * every ingest port published to LOOPBACK by default -- including syslog UDP
@@ -21,7 +21,7 @@
 # Requires Docker Compose >= 2.24 (the `!override` tag).
 #
 # Not changed here on purpose: retention. There is no env knob for it -- it is the
-# ISM policies in contracts/opensearch-mappings/ism-*.json (see docs/homelab.md).
+# ISM policies in contracts/opensearch-mappings/ism-*.json (see docs/guides/homelab.md).
 
 services:
   redis:
@@ -31,7 +31,7 @@ services:
     # maxmemory a stalled consumer group pins the streams until the 1g container limit
     # OOM-kills Redis, and the AOF replay on restart can loop. With it, Redis stays up
     # and refuses writes (XADD -> OOM error) until consumers ack and the trimmer frees
-    # space; ws1 then spools or sheds (docs/homelab.md). Keep this list in step with
+    # space; ws1 then spools or sheds (docs/guides/homelab.md). Keep this list in step with
     # the base command (test_homelab_compose.py checks that every base flag is kept).
     command: !override
       - sh

@@ -187,6 +187,7 @@ _RC_SETPW_PATH = re.compile(r'.*/users/userid\{"(?P<target>[^"]{1,128})"\}/set-p
 
 class SiemensNetSyslogParser(Parser):
     SOURCE_TYPE = "siemens_netsyslog"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "syslog"
     PRODUCT = {"name": "SCALANCE / RUGGEDCOM", "vendor_name": "Siemens"}

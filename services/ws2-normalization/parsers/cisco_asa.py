@@ -61,6 +61,7 @@ _CLASS = 4001  # Network Activity
 
 class CiscoAsaParser(Parser):
     SOURCE_TYPE = "cisco_asa"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "syslog"
     PRODUCT = {"name": "ASA", "vendor_name": "Cisco"}

@@ -150,7 +150,7 @@ The rule fires only when BOTH `count >= threshold` AND the coefficient of
 variation (stdev / mean) of the in-window events' inter-arrival deltas is
 `<= max_cv`. Fewer than 3 in-window events never fires (not enough data to
 judge regularity — see `services/shared/window.py`'s design note and
-`docs/superpowers/specs/2026-07-21-periodicity-primitive.md` for the full
+`docs/archive/superpowers/specs/2026-07-21-periodicity-primitive.md` for the full
 rationale and stated limitations, chiefly: trivially evaded by jitter, and
 `group_by` is single-field so it can't group by (src, dst) pairs).
 `periodicity` cannot be combined with `distinct_field` — the two window

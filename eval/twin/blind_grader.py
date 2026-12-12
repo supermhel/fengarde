@@ -1,6 +1,6 @@
 """blind_grader -- technique-level comparison of a BLIND oracle against the committed oracle (P4).
 
-A blind oracle (docs/handoff/blind-oracles/) is written by an author who never saw this
+A blind oracle (eval/twin/blind_oracles/) is written by an author who never saw this
 repository: it carries ATT&CK techniques and "detectable in principle" judgements, and NO rule
 ids, so the rule-id graders cannot read it. This module grades it at the level it can be graded:
 
@@ -14,7 +14,7 @@ ids, so the rule-id graders cannot read it. This module grades it at the level i
                base technique, e.g. T1071 vs T1071.001) / ``differ`` / ``n/a``.
 
 Each row is ``agree`` (same class, technique not ``differ``) or ``disagree`` with the reason,
-and carries an ``owner_decision`` read from ``docs/handoff/blind-oracles/owner_decisions.yaml``
+and carries an ``owner_decision`` read from ``eval/twin/blind_oracles/owner_decisions.yaml``
 (``OPEN`` when the owner has not decided). The register is ANALYSIS, not a gate: a disagreement
 is a question for the owner (is the product missing a rule, or is the blind author wrong?),
 never something to tune away. Deterministic: sorted keys, no clock.
@@ -33,13 +33,13 @@ import yaml
 
 TWIN = Path(__file__).resolve().parent
 ROOT = TWIN.parents[1]
-BLIND_DIR = ROOT / "docs" / "handoff" / "blind-oracles"
+BLIND_DIR = ROOT / "eval" / "twin" / "blind_oracles"
 DECISIONS = BLIND_DIR / "owner_decisions.yaml"
 OUT = TWIN / "out" / "blind_register.json"
 RULES_DIR = ROOT / "contracts" / "rules"
 
 #: storyline -> archived blind oracle (relative to the repo root)
-BLIND_ORACLES = {"phishing_bec": "docs/handoff/blind-oracles/2026-10-14-phishing-bec-blind.yaml"}
+BLIND_ORACLES = {"phishing_bec": "eval/twin/blind_oracles/2026-10-14-phishing-bec-blind.yaml"}
 
 _TECH = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 

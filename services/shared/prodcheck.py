@@ -65,7 +65,7 @@ DEFAULT_PASSWORDS = frozenset({
 })
 
 
-# Documented minimums (docs/secure-defaults.md states the same numbers).
+# Documented minimums (docs/guides/secure-defaults.md states the same numbers).
 API_KEY_MIN = 24
 REDIS_PASSWORD_MIN = 16
 # Exact documented profile values (case-insensitive); unset/empty is the demo too.
