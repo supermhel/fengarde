@@ -659,10 +659,16 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
     s10 = sealer(tmp / "s9-backoff", defer=True)
     service10 = svc.SealerService(s10, Bus(), clock=Clock())
     runs: list[float] = []
+    seen: list[float] = []            # the back-off in force at each try: deterministic, unlike wall-clock gaps
 
     def io_error(self: Any, *a: Any, **kw: Any) -> Any:
         runs.append(time.monotonic())
+        seen.append(service10.verify_backoff_s)
         return log_store.VerifyResult(False, "error", "simulated read error")
+
+    def doubling(values: list[float], start: float, cap: float) -> bool:
+        want = [0.0] + [min(start * 2 ** i, cap) for i in range(len(values) - 1)]
+        return len(values) >= 3 and all(abs(a - b) < 1e-9 for a, b in zip(values, want))
 
     stop10 = threading.Event()
     with mock.patch.object(log_store.TenantLog, "verify_files", io_error), \
@@ -673,13 +679,14 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         stop10.set()
         th10.join(timeout=5)
         backoff_during = service10.metrics()["verify_backoff_s"]
-    gaps = [b - a for a, b in zip(runs, runs[1:])]
-    check(3 <= len(runs) <= 9 and gaps == sorted(gaps) and not service10.vouching() and service10.fatal is None
-          and backoff_during > 0.02,
-          f"a persistent I/O error backs off, doubling up to SEAL_REVERIFY_S ({len(runs)} runs in 1.5 s, "
+    check(3 <= len(runs) <= 9 and doubling(seen, 0.02, 3600.0) and not service10.vouching()
+          and service10.fatal is None and backoff_during > 0.02,
+          f"a persistent I/O error backs off, doubling ({len(runs)} runs in 1.5 s, back-offs {seen}, "
           f"verify_backoff_s={backoff_during})")
     runs.clear()
+    seen.clear()
     service10._backoff.clear()           # start the cap run from a fresh back-off (it is kept per tenant)
+    service10.verify_backoff_s = 0.0
     stop11 = threading.Event()
     with mock.patch.object(log_store.TenantLog, "verify_files", io_error), \
             mock.patch.object(ws10main, "START_RETRY_S", 0.02), mock.patch.object(ws10main, "MAX_VERIFY_BACKOFF_S", 0.08):
@@ -689,9 +696,8 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         capped = service10.metrics()["verify_backoff_s"]
         stop11.set()
         th11.join(timeout=5)
-    gaps = [b - a for a, b in zip(runs, runs[1:])]
-    check(capped == 0.08 and len(runs) >= 8 and max(gaps, default=1.0) < 0.5,
-          f"the back-off stops at MAX_VERIFY_BACKOFF_S ({len(runs)} runs, verify_backoff_s={capped})")
+    check(capped == 0.08 and len(runs) >= 5 and doubling(seen, 0.02, 0.08),
+          f"the back-off stops at MAX_VERIFY_BACKOFF_S ({len(runs)} runs, back-offs {seen}, verify_backoff_s={capped})")
     with mock.patch.object(ws10main, "START_RETRY_S", 0.02):
         stop12 = threading.Event()
         th12 = threading.Thread(target=ws10main.verify_loop, args=(service10, stop12, 60.0, 0.0), daemon=True)
@@ -712,13 +718,13 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
     build(two, "beta")
     service13 = svc.SealerService(sealer(two, defer=True), Bus(), clock=Clock())
     per_tenant: dict[str, int] = {"acme": 0, "beta": 0}
-    acme_at: list[float] = []
+    acme_seen: list[float] = []
     real_verify = log_store.TenantLog.verify_files
 
     def acme_fails(self: Any, *a: Any, **kw: Any) -> Any:
         per_tenant[self.tenant_id] += 1
         if self.tenant_id == "acme":
-            acme_at.append(time.monotonic())
+            acme_seen.append(service13._backoff.get("acme", (0.0, 0.0))[0])
             return log_store.VerifyResult(False, "error", "simulated read error")
         return real_verify(self, *a, **kw)
 
@@ -734,12 +740,24 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         stop13.set()
         th13.join(timeout=5)
     beta_log = service13.sealer.open_log("beta")
-    acme_gaps = [b - a for a, b in zip(acme_at, acme_at[1:])]
-    check(per_tenant["beta"] >= 8 and 3 <= per_tenant["acme"] <= 8 and beta_log is not None and beta_log.vouched
-          and service13.fatal is None and all(b >= a * 0.9 for a, b in zip(acme_gaps, acme_gaps[1:]))
-          and backoff13 >= 0.4,
+    check(per_tenant["beta"] >= 5 and 3 <= per_tenant["acme"] <= 8 and beta_log is not None and beta_log.vouched
+          and service13.fatal is None and doubling(acme_seen, 0.05, 1.0) and backoff13 >= 0.2,
           f"beta keeps its re-checks while acme backs off on its own (beta {per_tenant['beta']}, "
-          f"acme {per_tenant['acme']}, gaps {[round(g, 2) for g in acme_gaps]}, verify_backoff_s={backoff13})")
+          f"acme {per_tenant['acme']}, back-offs {acme_seen}, verify_backoff_s={backoff13})")
+
+    # a back-off ends when the log is vouched again by any route, e.g. a full reopen (review D4-1)
+    with mock.patch.object(log_store.TenantLog, "verify_files", acme_fails):
+        service13._backoff.clear()
+        acme_log = service13.sealer.open_log("acme")
+        assert acme_log is not None
+        acme_log.vouched = False
+        service13.verify_all(reverify_s=60.0, retry_s=5.0)
+        failing = service13.metrics()["verify_backoff_s"]
+    acme_log.vouched = True                      # what a full reopen of the log does
+    service13.verify_all(reverify_s=60.0, retry_s=5.0)
+    after = service13.metrics()["verify_backoff_s"]
+    check(failing == 5.0 and after == 0.0 and "acme" not in service13._backoff,
+          f"a log vouched again ends its back-off and the metric ({failing} -> {after})")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)

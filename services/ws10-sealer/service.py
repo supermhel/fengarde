@@ -589,6 +589,8 @@ class SealerService:
                 log = self.sealer.open_log(tenant)
                 this_periodic = log is not None and log.vouched
                 this_pause = pause_s if this_periodic else 0.0
+                if this_periodic:
+                    self._backoff.pop(tenant, None)       # vouched again (e.g. a full reopen): no longer failing
                 if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
                     results[tenant] = "not-due"
                     continue
@@ -611,12 +613,12 @@ class SealerService:
                 prev = self._backoff.get(tenant, (0.0, 0.0))[0]
                 wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
                 self._backoff[tenant] = (wait, time.monotonic() + wait)
-            elif results[tenant] in ("ok", "rebuilt"):
+            elif results[tenant] in ("ok", "rebuilt", "stale"):
                 self._backoff.pop(tenant, None)
             if results[tenant] == "halted":
                 break
         # the longest current back-off of a failing log (0: none failing)
-        self.verify_backoff_s = max((w for w, _ in self._backoff.values()), default=0.0)
+        self.verify_backoff_s = max((w for t, (w, _) in self._backoff.items() if t in tenants), default=0.0)
         return results
 
     def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
