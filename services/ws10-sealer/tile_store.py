@@ -281,11 +281,19 @@ class TreeStream:
         self.rebuild_path = rebuild_path
         self.nodes_ok = 0                       # leading nodes of nodes.bin that matched
         self.rebuilt = 0                        # nodes written to the rebuild file
-        self._leaves = open(tree.leaves_path, "rb") if n_leaves else None
+        self._leaves: BinaryIO | None = None
+        self._nodes: BinaryIO | None = None
+        self._out: BinaryIO | None = None
         self._buf = b""
         self._pos = 0
-        self._nodes = open(tree.nodes_path, "rb") if tree.nodes_path.exists() else None
-        self._out: BinaryIO | None = None
+        try:
+            if n_leaves:
+                self._leaves = open(tree.leaves_path, "rb")
+            if tree.nodes_path.exists():
+                self._nodes = open(tree.nodes_path, "rb")
+        except BaseException:
+            self._close()
+            raise
 
     def _next_leaf(self) -> bytes:
         if self._pos == len(self._buf):
@@ -340,8 +348,9 @@ class TreeStream:
 
     def commit(self) -> int:
         """Make `nodes.bin` exactly the recomputed nodes: keep the matching
-        prefix, cut the rest, append the rebuilt tail. Returns how many nodes
-        were rewritten or cut (0: `nodes.bin` was already right). No fsync:
+        prefix, cut the rest, append the rebuilt tail. Returns how many node
+        positions changed past the matching prefix: the longer of the rebuilt
+        tail and the old tail (0: `nodes.bin` was already right). No fsync:
         the file is derived, and the next open checks it again."""
         had_out = self._out is not None
         self._close()
@@ -359,4 +368,4 @@ class TreeStream:
                         dst.write(chunk)
         if had_out:
             self.rebuild_path.unlink()
-        return self.rebuilt + max(0, actual - keep) // H
+        return max(self.rebuilt, max(0, actual - keep) // H)

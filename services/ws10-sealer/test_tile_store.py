@@ -180,6 +180,11 @@ def test_nodes_repaired_at_open():
             log = fresh(root).tenant("t1")
             check(log.log.root() == want_root and nodes.read_bytes() == want_nodes and log.nodes_rebuilt > 0,
                   f"nodes.bin {name}: rebuilt from leaves.bin at open")
+            if name == "too long":
+                check(log.nodes_rebuilt == 2, f"two extra hashes cut, counted once ({log.nodes_rebuilt})")
+            if name == "emptied":
+                n = tile_store.interior_count(500)
+                check(log.nodes_rebuilt == n, f"an emptied nodes.bin counts each node once ({log.nodes_rebuilt}/{n})")
             check(not list(log.dir.glob(".*rebuild*")), f"nodes.bin {name}: no temporary file left")
             check(log.log.consistency_proof(250, 500) == sealing.MerkleLog.from_leaf_hashes(hashes(500))
                   .consistency_proof(250, 500), f"nodes.bin {name}: proofs right after the repair")
@@ -236,7 +241,8 @@ def _checkpoints_from_file():
             check(len(cps._marks) == 7, f"one offset per MARK_EVERY lines in memory ({len(cps._marks)})")
         log = fresh(root).tenant("t1")
         path = log.dir / log_store.CHECKPOINTS
-        lines = path.read_bytes().split(b"\n")
+        original = path.read_bytes()
+        lines = original.split(b"\n")
         j = lines[10].rindex(b'"') - 1                     # last hex digit of the signature
         lines[10] = lines[10][:j] + (b"1" if lines[10][j:j + 1] != b"1" else b"2") + lines[10][j + 1:]
         path.write_bytes(b"\n".join(lines))
@@ -245,6 +251,16 @@ def _checkpoints_from_file():
             check(False, "a line changed on disk after open is refused when read back")
         except log_store.LogIntegrityError:
             pass
+        path.write_bytes(original)
+        log = fresh(root).tenant("t1")                    # lines 21 and 22 swapped after open:
+        lines = original.split(b"\n")             # each still a valid signed checkpoint
+        lines[20], lines[21] = lines[21], lines[20]
+        path.write_bytes(b"\n".join(lines))
+        try:
+            list(log.checkpoints.iter_from(18, 25))
+            check(False, "checkpoints reordered on disk after open are refused when read back")
+        except log_store.LogIntegrityError as exc:
+            check("out of order" in str(exc), f"reordered read-back names the line ({exc})")
 
 
 # --- 5. bounded memory -------------------------------------------------------------------
@@ -348,7 +364,33 @@ def _service_restart():
         check(ok, "the consistency proof from the disk tree verifies")
 
 
+def bench(n: int) -> None:
+    """`python services/ws10-sealer/test_tile_store.py --bench 1000000`: build an
+    n-leaf log, reopen it (every checkpoint re-verified) and print the time and
+    the tracemalloc peak. The source of the start-time figures in the docs."""
+    import time
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        s = fresh(root)
+        log = s.tenant("t1")
+        for b in range(0, n, 10_000):
+            log.append(hashes(min(10_000, n - b), b))
+            if b % 100_000 == 0:
+                s.checkpoint("t1", T0 + b)
+        s.checkpoint("t1", T0 + n)
+        sizes = {p.name: p.stat().st_size for p in log.dir.iterdir()}
+        t = time.perf_counter()
+        open_log(root)
+        took = time.perf_counter() - t
+        _, held, peak = _measure(lambda: open_log(root))
+        print(f"[bench] {n} leaves: reopen {took:.1f} s; held {held // 1024} KiB, peak {peak // 1024} KiB; "
+              f"files {sizes}")
+
+
 def main() -> int:
+    if "--bench" in sys.argv:
+        bench(int(sys.argv[sys.argv.index("--bench") + 1]))
+        return 0
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             try:

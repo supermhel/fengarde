@@ -156,8 +156,8 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
 `services/ws10-sealer/INTERFACE.md`.
 
 - **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
-  disk: about 130 bytes per event on the `seal-log` volume, and every start re-verifies every leaf (about
-  8 s per million). Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
+  disk: about 130 bytes per event on the `seal-log` volume, and every start re-verifies every leaf (4 to
+  8 s per million; it shows `unhealthy` until done). Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
   from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no

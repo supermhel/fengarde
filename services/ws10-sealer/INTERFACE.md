@@ -89,17 +89,30 @@ ws10-sealer`) and do the same check before starting it again.
 
 **Capacity.** Memory no longer grows with the log (the tile store, `tile_store.py`).
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
-  256 checkpoints. The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
+  256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
 - **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
   and 160,000 leaves; reopening peaks at the 1 MiB read buffer either way.
 - **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint. Nothing is
   pruned, as ADR-013 keeps the log.
-- **Start time:** grows with the log. Every start re-verifies every checkpoint against the stored leaves,
-  about 8 s per million leaves (measured on a development laptop, 2026-12-15: 1,000,000 leaves reopened in 8.4 s with a 1 MiB peak). The service reports healthy once that is done; nothing waits for it, and WS-3's leaves
-  queue on the bus meanwhile.
+- **Start time:** grows with the log. Every start re-verifies every checkpoint against the stored leaves:
+  4 to 8 s per million leaves (two runs on a development laptop, 2026-12-15, 1 MiB peak; reproduce with
+  `python services/ws10-sealer/test_tile_store.py --bench 1000000`). At about 2 leaves per event that is up to
+  about 14 s per day of history at 10 events/s and 140 s per day at 100 events/s **[estimate]**: after a year,
+  about 85 minutes or 14 hours. The service shows `unhealthy` until the start is done; no other service waits
+  for it, and WS-3's leaves queue on the bus meanwhile.
+- **Reopening a poisoned log** (a failed write or fsync, above) re-reads and re-verifies that tenant's whole log
+  the same way, while holding the service lock: every tenant's leaves wait for that time, and a disk that keeps
+  failing repeats it on each retry.
+- **Checkpoints read back after open** (publishing, proofs) are re-parsed, re-checked for signature and tenant,
+  and must still grow in size; they are not re-checked against the leaves. Only a writer on the host can
+  change them after open (Storage guarantee, below).
+- **The dedupe map** is filled from `leaves.bin` after the log has verified, without verifying again; a leaf
+  changed in between can only make a delivery look new (a second leaf) or a duplicate of a leaf the host
+  writer changed, which the next open refuses.
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants).
-- **Still open:** the number of tenants is not capped (below).
+- **Still open:** the number of tenants is not capped (below). At the default dedupe window, about 10
+  active tenants fill the homelab profile's 256 MiB limit.
 
 ## The signing key
 
