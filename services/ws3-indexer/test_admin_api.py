@@ -15,6 +15,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -157,7 +158,7 @@ def test_create_user_validation_csrf_audit():
 
 
 def test_update_user_role_password_disable_and_session_revocation():
-    srv, port, _, audit = _setup()
+    srv, port, users, audit = _setup()
     try:
         ck, cs = _login(port, "root", ADMIN_PW)
         ana_ck, _ = _login(port, "ana", ANALYST_PW)
@@ -189,6 +190,12 @@ def test_update_user_role_password_disable_and_session_revocation():
             check(code == 400, f"PATCH with {why} must 400, got {code}")
         code, _, _ = _request(port, "PATCH", "/users/nobody", {"role": "analyst"}, cookie=ck, csrf=cs)
         check(code == 404, f"PATCH unknown user must 404, got {code}")
+        # The path name is checked as a whole value: a stored name with a line ending is not reachable by PATCH.
+        for odd in ("eve\n", "eve\r\n", "eve\r"):
+            users.create_user(odd, "eve-password-123", role="analyst", tenant_id="acme")
+            code, _, _ = _request(port, "PATCH", "/users/" + quote(odd), {"role": "admin"}, cookie=ck, csrf=cs)
+            check(code == 404 and users.get_user(odd)["role"] == "analyst",
+                  f"PATCH of a name ending {odd[3:]!r} must 404 and change nothing, got {code}")
 
         upd = [e for e in audit.entries if e["event"] == "user_update"]
         check(any(e["detail"]["changed"] == ["password"] for e in upd), f"password reset must audit changed=[password]: {upd}")
