@@ -282,7 +282,9 @@ with tempfile.TemporaryDirectory() as td:
     msg = tampered("tenant", lambda d: (d / "tenant").write_text("t2"))
     check(msg is not None and "belongs to tenant" in msg, f"a directory of another tenant is refused ({msg})")
     msg = tampered("truncated", lambda d: (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:5 * 32]))
-    check(msg is not None and "covers 8" in msg, f"leaves cut below the last checkpoint are refused ({msg})")
+    # (the leaf stream stops at the first checkpoint past the cut: 6, not the last, 8)
+    check(msg is not None and "holds 5 leaves" in msg and "covers 6" in msg,
+          f"leaves cut below the last checkpoint are refused ({msg})")
     msg = tampered("garbage", edit_cp(lambda ls: ls + ["not json"]))
     check(msg is not None and "unreadable" in msg, f"an unreadable checkpoint line is refused ({msg})")
 

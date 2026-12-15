@@ -16,9 +16,14 @@ From the source history, checked 2026-11-07: the `!override` tag first appears i
 (`test_homelab_compose.py` keeps this number honest). That is a ceiling, not a reservation. Measured idle total of the whole
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
-256 MiB) holds every leaf hash in memory: about 1.3 million leaves for one tenant fit, measured per leaf with `tracemalloc`
-(2026-12-10; `services/ws10-sealer/INTERFACE.md`, Capacity), and `/metrics` on port 8010 reports `leaves_total`. It idles
-until WS-3 feeds it (WP-3). Give Docker at least 4 GiB for an idle
+256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
+event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so its memory stays flat
+however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
+measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, 64 bytes per leaf (about
+130 bytes per event), and the start time: every start re-verifies every leaf, 4 to 8 s per million leaves on a
+development laptop (up to about 85 minutes after a year at 10 events/s **[estimate]**). Until that is done the
+sealer shows `unhealthy`; nothing else waits for it. About 10 active tenants fill its 256 MiB limit (the dedupe
+window); raise the limit for more. `/metrics` on port 8010 reports `leaves_total`. `WS3_SEAL_LEAVES=0` turns sealing off. Give Docker at least 4 GiB for an idle
 box, 8 GiB or more if you will ingest real traffic (not measured under load). OpenSearch's heap
 (`FENGARDE_HOMELAB_OS_HEAP`, default 1g) must stay at or below half of its container limit
 (`FENGARDE_HOMELAB_OS_MEM_LIMIT`, default 3g): raise the limit when you raise the heap. Compose cannot check that; the
