@@ -664,6 +664,8 @@ echo "== S3b e: make rotate-hardened (services first, rollback, no value on a co
 $PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
 $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== HA live lane host side: promotion timed from Sentinel's log (5 <= t < 8 s), strict skips fail (the real run is CI job ha-live) =="; LAST_HEADER="== HA live lane host side =="
+$PY tools/test_ha_promotion.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
 $PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

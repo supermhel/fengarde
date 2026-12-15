@@ -14,13 +14,30 @@ Sequence:
   6. relay the probe's exit code
 
 Requires the HA profile up (`make ha-up`). Exits non-zero only on a real
-failure; a missing HA stack skips, matching the other live lanes.
+failure; a missing HA stack skips, matching the other live lanes. With
+FENGARDE_E2E_STRICT=1 (CI job ha-live, which boots the profile itself) a skip
+fails instead: there, it can only mean the job is broken.
+
+After the kill it also times the promotion (kill to Sentinel's +switch-master,
+tools/ha_promotion.py) and fails outside the 5-7 s README row cap-ha claims.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
+
+import ha_promotion
+
+_STRICT = os.getenv("FENGARDE_E2E_STRICT", "").strip().lower() in ("1", "true", "yes")
+
+
+def _skip(msg: str) -> int:
+    """A precondition is missing: skip (0), or fail (1) under FENGARDE_E2E_STRICT."""
+    print(f"[FAIL: unexpected skip] {msg}" if _STRICT else f"[SKIP] {msg}")
+    return 1 if _STRICT else 0
+
 
 WS4 = "infra-ws4-detection-1"
 PROBE_SRC = "services/ws4-detection/test_window_sentinel_failover_live.py"
@@ -55,28 +72,23 @@ def discover_master() -> str | None:
 
 def main() -> int:
     if sh("docker", "version").returncode != 0:
-        print("[SKIP] sentinel failover: docker is not reachable.")
-        return 0
+        return _skip("sentinel failover: docker is not reachable.")
     if sh("docker", "inspect", WS4).returncode != 0:
-        print(f"[SKIP] sentinel failover: {WS4} is not running -- bring up the "
-              f"HA profile (make ha-up).")
-        return 0
+        return _skip(f"sentinel failover: {WS4} is not running -- bring up the "
+                     f"HA profile (make ha-up).")
 
     master_ip = discover_master()
     if not master_ip:
-        print("[SKIP] sentinel failover: could not discover a master (HA profile "
-              "not active?).")
-        return 0
+        return _skip("sentinel failover: could not discover a master (HA profile "
+                     "not active?).")
     container = IP_CONTAINER.get(master_ip)
     if not container:
-        print(f"[SKIP] sentinel failover: master {master_ip} is not one of the "
-              f"known HA nodes {sorted(IP_CONTAINER)} -- refusing to kill an "
-              f"unidentified container.")
-        return 0
+        return _skip(f"sentinel failover: master {master_ip} is not one of the "
+                     f"known HA nodes {sorted(IP_CONTAINER)} -- refusing to kill an "
+                     f"unidentified container.")
 
     if sh("docker", "cp", PROBE_SRC, f"{WS4}:{PROBE_DST}").returncode != 0:
-        print("[SKIP] sentinel failover: could not copy the probe into the container.")
-        return 0
+        return _skip("sentinel failover: could not copy the probe into the container.")
 
     print(f"[host] starting probe in {WS4}")
     sh("docker", "exec", "-d", WS4, "sh", "-c",
@@ -92,7 +104,7 @@ def main() -> int:
             break
         if "[SKIP]" in log:
             print(log.strip())
-            return 0
+            return _skip("sentinel failover: the in-network probe skipped before the kill.")
     else:
         print("[FAIL] probe never reached READY-FOR-KILL -- phase 1 did not "
               "complete, nothing was tested.")
@@ -100,6 +112,7 @@ def main() -> int:
         return 1
 
     print(f"[host] killing current master {container} ({master_ip})")
+    kill_epoch = time.time()
     if sh("docker", "kill", container).returncode != 0:
         print(f"[FAIL] docker kill {container} failed.")
         return 1
@@ -126,6 +139,8 @@ def main() -> int:
         print("[FAIL] post-kill probe did not report [OK] -- the Sentinel "
               "election did not move the master (a no-promotion IS a failover "
               "failure, not a skip).")
+    else:
+        rc = ha_promotion.report(kill_epoch)
 
     print(f"[host] restarting {container}")
     if sh("docker", "start", container).returncode != 0:
