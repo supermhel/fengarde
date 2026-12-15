@@ -24,7 +24,8 @@ const results = [];
 const ok = (n, c, x = "") => { results.push(!!c); console.log(`${c ? "[ok]  " : "[FAIL]"} ${n}${!c && x ? "  " + x : ""}`); };
 ok("Prometheus API answered 200 (targets and queries)", promCalls.length >= 2 && promCalls.every((c) => c.startsWith("200")), promCalls.join(", "));
 ok("panel no longer says Prometheus is unreachable", !/not reachable|unreachable/i.test(text));
-const rows = await page.$$eval("tr", (trs) => trs.map((t) => t.textContent || "").filter((t) => /[A-Za-z][A-Za-z0-9._-]*:\d{2,5}\b/.test(t)));
+// textContent joins the cells with no separator ("ws1-collectors:8001up..."), so end the port with (?!\d), not \b.
+const rows = await page.$$eval("tr", (trs) => trs.map((t) => t.textContent || "").filter((t) => /[A-Za-z][A-Za-z0-9._-]*:\d{2,5}(?!\d)/.test(t)));
 const missing = TARGETS.filter((t) => !rows.some((r) => r.includes(t)));
 ok(`panel lists the ${TARGETS.length} scrape targets of infra/prometheus.yml, all up`,
   rows.length === TARGETS.length && missing.length === 0 && rows.every((r) => /up/.test(r) && !/down/i.test(r)),
