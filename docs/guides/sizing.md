@@ -100,6 +100,7 @@ not apply.
 | `reports-*` | `ism-reports-365d.json` | hot → **delete at 365d** (matches alerts; a NIS2/compliance report must not outlive the alert it cites) |
 | `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated are moved first (below) |
 | `incident-graphs-*.*.*` (incident graphs, incl. tenant ones) | `ism-incident-graphs-365d.json` | hot → **delete at 365d**; same rule |
+| `seal-checkpoints-*`, `seal-receipts-*` (ADR-013 sealing records, incl. tenant ones) | `ism-seal-400d.json` | hot → **delete at 400d** (the longest document retention, `events-bank-*`, so a document's leaf and checkpoint outlive it). One receipt per sealed version: two per event (normalized and scored copies) and one per alert write. They are kept 400 days while `events-common-*` goes at 90, so a steady-state cluster holds about 2 × 400 / 90 ≈ 9 receipts per live `events-common` document, each about 300 bytes **[estimate]** |
 
 `force_merge` + `read_only` (warm state) shrink storage and stop writes to
 aged indices; deletion is a hard delete of the whole index at the stated age.
@@ -109,6 +110,13 @@ gate) fails if WS-3 starts writing an index without a policy. `assets*` is not
 covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
+
+**Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
+- **Sealer memory: flat.** `ws10-sealer` keeps its tree and checkpoints on disk (`services/ws10-sealer/INTERFACE.md`, Capacity). It holds about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has; `test_tile_store.py` measures that. The number of tenants is not capped: about 10 active tenants fill a 256 MiB limit.
+- **Sealer disk: grows.** 64 bytes per leaf (`leaves.bin` and `nodes.bin` on the `seal-log` volume), with about 2 leaves per event plus one per alert write: about 130 bytes per event. At 10 events/s that is about 110 MB a day; at 100 events/s, about 1.1 GB a day **[estimate]**. Nothing is pruned.
+- **Sealer start time: grows.** Every start re-verifies every leaf: 4 to 8 s per million leaves on a development laptop (2026-12-15, `python services/ws10-sealer/test_tile_store.py --bench 1000000`). At about 2 leaves per event that is up to about 14 s per day of history at 10 events/s and 140 s per day at 100 events/s, so after a year about 85 minutes or 14 hours **[estimate]**. The sealer shows `unhealthy` until it is done and WS-3's leaves wait on the bus; no other service waits for it. Reopening a poisoned tenant log (a failed write) re-reads that log the same way and holds up every tenant's leaves meanwhile.
+  - Watch `leaves_total` on the sealer's `/metrics`. `WS3_SEAL_LEAVES=0` turns leaves off in any profile.
+- **Shards.** Each `seal-checkpoints-*` and `seal-receipts-*` index is one day per tenant (1 primary + 1 replica) kept 400 days. That makes about 800 shard copies per family per tenant, even though a checkpoint index holds only a handful of documents. Count them on a small cluster.
 
 ### Entities and incident graphs (day-bucketed since S7b)
 

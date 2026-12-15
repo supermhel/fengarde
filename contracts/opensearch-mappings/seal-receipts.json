@@ -1,0 +1,22 @@
+{
+  "index_patterns": ["seal-receipts-*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
+    "mappings": {
+      "_meta": {
+        "mapping_version": 1,
+        "_comment": "ADR-013 WP-3: one document per leaf WS-10 receipted on seal.receipts, stored by WS-3 create-only in seal-receipts[-{tenant}]-YYYY.MM.DD (day WS-3 stored it), id {leaf_index}-{digest}. The evidence package (WP-4) finds a document's leaf by (tenant_id, doc_type, doc_id, sha256) and then the first checkpoint with tree_size > leaf_index. A redelivery on a later day stores an identical copy; readers dedupe on the fields. Retention 400 days via ism-seal-400d.json (longer than every document family it describes)."
+      },
+      "dynamic": "false",
+      "properties": {
+        "tenant_id": { "type": "keyword" },
+        "leaf_kind": { "type": "keyword" },
+        "doc_type": { "type": "keyword" },
+        "doc_id": { "type": "keyword" },
+        "sha256": { "type": "keyword" },
+        "leaf_index": { "type": "long" },
+        "tree_size": { "type": "long" }
+      }
+    }
+  }
+}
