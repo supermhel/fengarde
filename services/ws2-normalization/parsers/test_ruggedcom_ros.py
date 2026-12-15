@@ -260,6 +260,20 @@ class TestRejects(unittest.TestCase):
                     worst, worst_line = took, line
         self.assertLess(worst, 0.025, f"{worst * 1000:.1f} ms for {worst_line[:60]!r}...{worst_line[-40:]!r}")
 
+    def test_routing_sniff_stays_linear(self):
+        """PR #326 review r2 re-check, finding 7: the ROS routing pre-filter runs on every generic_syslog line. As a
+        lazy "user '...'" regex it cost about 17 ms on a 4 KB line repeating "user '" (a literal check: under 1 ms).
+        Best of five through resolve(); the bound sits well between the two."""
+        for line in (HDR + "SSH user '" + "user '" * 650 + " Passwords Admin Password - MODIFIED.",
+                     HDR + "user '" * 680 + " logged out",
+                     HDR + "Failed SSH user '" + "user '" * 650 + " login attempt 192.0.2.1"):
+            took = float("inf")
+            for _ in range(5):
+                t0 = time.perf_counter()
+                _routed(line)
+                took = min(took, time.perf_counter() - t0)
+            self.assertLess(took, 0.006, f"{took * 1000:.1f} ms for {line[:60]!r}...{line[-40:]!r}")
+
 
 class TestRouting(unittest.TestCase):
 

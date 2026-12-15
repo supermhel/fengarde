@@ -68,19 +68,19 @@ _SIEMENS_SNIFF_RE = re.compile(
     r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
     r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
     r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
-# Siemens RUGGEDCOM ROS (ruggedcom_ros.py): the documented login / logout / password templates, by their ROS-specific
-# wording ("user '<u>' logged in with <admin|operator|guest> level", "Failed <proto> user '<u>' login attempt",
-# "user '<u>, cmd: Logged out", "user '<u>' logged out", "(pub id <n> fingerprint:", "Passwords <Admin|Operator|Guest>
-# Password - MODIFIED" or "... Username, old:"). Only a pre-filter, and never routed on by itself: ruggedcom_ros is
-# reached only when it fully parses the line (_claiming_text_parser), so a look-alike stays generic.
-_ROS_SNIFF_RE = re.compile(
-    r"\buser\s+'[^\r\n]{1,128}?'\s+logged in with\s+(?:admin|operator|guest)\s+level\b"
-    r"|\bFailed\s+\S{1,16}\s+user\s+'[^\r\n]{1,128}?'\s+login attempt\b"
-    r"|\buser\s+'[^\r\n]{1,128}?,\s*cmd:\s*(?:logged|loggd)\s+out\b"
-    r"|\buser\s+'[^\r\n]{1,128}?'\s+logged out\b"
-    r"|\buser\s+\S{1,128}\s+\(pub id\s+\d{1,5}\s+fingerprint:"
-    r"|\bPasswords\s+(?:Admin|Operator|Guest)\s+(?:Password\s*-\s*MODIFIED|Username\s*,\s*old:)",
-    re.IGNORECASE)
+# Siemens RUGGEDCOM ROS (ruggedcom_ros.py): a literal pre-filter on the ROS-specific template words ("user" plus one
+# of "logged in with", "login attempt", "logged out", "loggd out", "passwords"). Only a pre-filter, and never routed
+# on by itself: ruggedcom_ros is reached only when it fully parses the line (_claiming_text_parser), so a look-alike
+# stays generic. Plain substring tests, not a regex: this runs on every generic_syslog line, and a lazy
+# "user '...'" regex here cost about 128 steps per character on a line repeating "user '" (PR #326 review r2, #7).
+_ROS_SNIFF_WORDS = ("logged in with", "login attempt", "logged out", "loggd out", "passwords")
+
+
+def _ros_sniff(raw: str) -> bool:
+    low = raw[:4096].lower()
+    return "user" in low and any(word in low for word in _ROS_SNIFF_WORDS)
+
+
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
 _SCALANCE_SENTENCE_RE = re.compile(
@@ -247,7 +247,7 @@ def _claim_candidates(raw: str) -> list[Parser]:
     message that is ONE anchored ROS template end to end, which no other product writes, and trying it first keeps an
     account name typed into a ROS line ("sshd[1", "x%ASA-4-1:y", a Siemens RX1400 shape) from handing the line to
     another parser (PR #326 review, finding 2). It is reached only through a claim, never as the bare sniff result."""
-    ros = [_REGISTRY["ruggedcom_ros"]] if _ROS_SNIFF_RE.search(raw[:4096]) else []
+    ros = [_REGISTRY["ruggedcom_ros"]] if _ros_sniff(raw) else []
     return ros + _sniffed(raw)
 
 
