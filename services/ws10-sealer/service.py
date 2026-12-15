@@ -125,6 +125,21 @@ def parse_leaf(payload: Any) -> dict:
             "leaf_hash": sealing.leaf_hash(leaf_input)}
 
 
+REQUEUE_KEYS = frozenset({"topic", "group", "reason", "payload"})
+
+
+def unwrap_requeued(payload: Any) -> Any:
+    """The leaf inside a `seal.leaves.deadletter` entry that was re-produced
+    verbatim to `seal.leaves` (`tools/dlq_peek.py --requeue`, after the tenant
+    was added to the allow-list), or None for any other payload. One level
+    only: a wrapper inside a wrapper is not a leaf and is dead-lettered again.
+    It adds no capability: a producer on `seal.leaves` can send the leaf itself."""
+    if (isinstance(payload, dict) and set(payload) == REQUEUE_KEYS and payload.get("topic") == TOPIC_IN
+            and payload.get("group") == GROUP):
+        return payload["payload"]
+    return None
+
+
 _LOOKUP = object()
 
 
@@ -167,7 +182,8 @@ class SealerService:
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
                          "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0,
                          "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
-                         "verify_errors": 0, "nodes_rebuild_reopens": 0}
+                         "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
+                         "requeued_leaves": 0}
         self.tenants_allowed = tenants
         self._unknown_log: tuple[int, int] = (0, 0)       # (minute window start ms, lines logged in it)
         # background verify: tenant -> (leaves done, leaves to check) of the running check
@@ -244,6 +260,10 @@ class SealerService:
             return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(payloads)
         by_tenant: dict[str, list[tuple[int, dict]]] = {}
         for i, payload in enumerate(payloads):
+            inner = unwrap_requeued(payload)
+            if inner is not None:              # a dead-letter entry re-produced by `dlq_peek --requeue`
+                payload = inner
+                self.counters["requeued_leaves"] += 1
             try:
                 leaf = parse_leaf(payload)
             except InvalidLeaf as exc:
@@ -367,6 +387,7 @@ class SealerService:
                     _log.info("tenant allow-list changed", source=self.tenants_allowed.source,
                               tenants=len(self.tenants_allowed.tenants))
             except TenantListError as list_exc:
+                self.counters["tenant_list_errors"] += 1
                 _log.error("the tenant allow-list file is not usable; keeping the previous list",
                            error=str(list_exc))
         with self.lock:
@@ -468,14 +489,11 @@ class SealerService:
             if self.sealer.open_log(tenant) is not log:
                 return "stale"
             if unexpected is not None:
-                # The verify did not finish, so the log is not vouched for: nothing more is signed for it
-                # until a later full verify passes (verify_loop retries unvouched logs every few seconds).
-                was = log.vouched
-                log.vouched = False
-                self.counters["verify_errors"] += 1
-                _log.error("verifying a log failed unexpectedly; no checkpoint is signed for it until a full "
-                           "verify passes", tenant=tenant, was_vouched=was, error=res.reason)
-                return "error"
+                # Owner decision (review of #329): fail closed. A verify that cannot finish is a failed
+                # verify: HALT, stop vouching, sign nothing more.
+                self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed unexpectedly: "
+                                f"{res.reason}")
+                return "halted"
             if res.ok:
                 if not log.vouched:
                     _log.info("log verified in full; signing checkpoints", tenant=tenant, leaves=job.size,
@@ -486,9 +504,12 @@ class SealerService:
             if res.kind == "stopped":
                 return "stopped"
             if res.kind == "error":
+                # An I/O error reading the log: not a verdict, so no HALT, but nothing is signed for the log
+                # until a full verify passes (verify_loop retries un-vouched logs every few seconds).
                 self.counters["verify_errors"] += 1
-                _log.error("verifying a log failed with an I/O error; retried on the next run", tenant=tenant,
-                           error=res.reason)
+                log.vouched = False
+                _log.error("verifying a log failed with an I/O error; nothing is signed for it until a full "
+                           "verify passes", tenant=tenant, error=res.reason)
                 return "error"
             if res.kind == "nodes" and not log.vouched:
                 # only the derived file differs: the full open rebuilds it, as at a full start
@@ -511,6 +532,13 @@ class SealerService:
             self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed: {res.reason}")
             return "halted"
 
+    def fail_verify(self, reason: str) -> None:
+        """The verify thread failed outside any one tenant's verify: stop the
+        sealer (fail closed); nothing more is signed."""
+        with self.lock:
+            self.counters["verify_failures"] += 1
+            self._fail(reason)
+
     def _halt(self, log: log_store.TenantLog, reason: str) -> None:
         """A failed background verify (caller holds the lock): write HALT, so
         no later start opens this log until an operator looks, then stop."""
@@ -530,10 +558,16 @@ class SealerService:
                 break
             try:
                 results[tenant] = self.verify_tenant(tenant, periodic=periodic, pause_s=pause_s, stop=stop)
-            except Exception as exc:  # noqa: BLE001 -- one tenant never keeps the rest from being checked
-                self.counters["verify_errors"] += 1
-                _log.error("verifying a log failed", tenant=tenant, error=repr(exc))
-                results[tenant] = "error"
+            except Exception as exc:  # noqa: BLE001 -- fail closed, as for a failed verify
+                with self.lock:
+                    log = self.sealer.open_log(tenant)
+                    reason = f"verifying tenant {tenant!r} failed unexpectedly: {repr(exc)[:300]}"
+                    if log is not None:
+                        self._halt(log, reason)
+                    else:
+                        self.counters["verify_failures"] += 1
+                        self._fail(reason)
+                results[tenant] = "halted"
             if results[tenant] == "halted":
                 break
         return results
@@ -580,4 +614,6 @@ class SealerService:
                 "verify_total_leaves": sum(total_ for _, total_ in running),
                 # the oldest full verify of any open log (0: some log has none yet)
                 "last_full_verify_ms": min((x or 0 for x in last), default=0),
-                "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None}
+                "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None,
+                # 1 while the allow-list file is missing or unusable and the last good list is in use
+                "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None)}

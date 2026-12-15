@@ -73,11 +73,11 @@ DEFAULT_REVERIFY_S = 86_400.0
 DEFAULT_REVERIFY_PAUSE_S = 0.1
 DEFAULT_PORT = 8010
 # Fail closed: the handler fails a valid message only when the disk or the bus
-# fails (invalid input is dead-lettered and acked by the service itself), and a
-# `seal.leaves.deadletter` entry has no working replay path (`tools/dlq_peek.py
-# --requeue` re-produces the dead-letter wrapper, which fails validation). So the
-# runner never dead-letters a sealer message: it stays unacked and is redelivered
-# until the tenant's log works again.
+# fails (invalid input is dead-lettered and acked by the service itself). Only the
+# service's own dead-letter entries replay (`tools/dlq_peek.py --requeue`, unwrapped
+# by `service.unwrap_requeued`); the runner's generic wrapper does not, and a disk
+# failure is not a reason to drop a leaf. So the runner never dead-letters a sealer
+# message: it stays unacked and is redelivered until the tenant's log works again.
 MAX_REDELIVERIES = sys.maxsize
 EXIT_REFUSED = 2
 EXIT_FATAL = 3
@@ -214,9 +214,10 @@ def interval_problems(tick_s: float, reverify_s: float, pause_s: float) -> str |
 def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: float, pause_s: float) -> None:
     """Verify every log not vouched for at once (retrying every few seconds
     until all are), then re-check every log every `reverify_s` seconds at low
-    priority. A failure halts the service (`SealerService.verify_tenant`);
-    a verify that fails unexpectedly un-vouches its log, so the loop goes
-    back to the quick retries for it and nothing is signed meanwhile."""
+    priority. A failed verify, and any unexpected exception in it, halts the
+    service (`SealerService.verify_tenant`, fail closed); an I/O error
+    un-vouches the log, so the loop goes back to the quick retries for it and
+    nothing is signed meanwhile."""
     periodic = False
     while not shutdown.is_set():
         try:
@@ -225,8 +226,9 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
                 _log.info("every log verified in full", tenants=len(res))
             if "halted" in res.values():
                 return
-        except Exception as exc:  # noqa: BLE001 -- logged; /metrics shows no new full verify
-            _log.error("background verify failed", error=repr(exc))
+        except Exception as exc:  # noqa: BLE001 -- fail closed: the sealer stops, nothing more is signed
+            service.fail_verify(f"the background verify failed unexpectedly: {repr(exc)[:300]}")
+            return
         periodic = service.vouching()
         if shutdown.wait(reverify_s if periodic else START_RETRY_S):
             return

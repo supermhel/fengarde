@@ -33,15 +33,21 @@ Covers:
      Near-miss ids (case, whitespace, fullwidth, zero-width, empty) are
      dead-lettered too.
   8. A verify that fails in a way `verify_files` does not report (review
-     F1): an unparseable checkpoint line (deep JSON nesting, an over-long
-     line) halts like any other mismatch, and any other exception un-vouches
-     the log, so nothing more is signed until a full verify passes.
-  9. `main.verify_loop`: the start pass, then periodic re-checks; an
-     un-vouched log brings back the quick retries; a halt ends the loop.
+     F1, owner decision: fail closed): an unparseable checkpoint line (deep
+     JSON nesting, an over-long line) and any unexpected exception, at start
+     or in the periodic re-check, halt and write HALT; nothing more is
+     signed. An I/O error is not a verdict: the log is un-vouched (nothing
+     signed) until the next full verify passes.
+  9. `main.verify_loop`: the start pass, then periodic re-checks; a halt
+     ends the loop; an exception escaping `verify_all` stops the sealer.
      `main.interval_problems` refuses NaN, infinity, zero and values past
      30 days (review F4), and `/health`'s `vouching` answers while the
      service lock is held (review F3).
 
+  10. Requeue: a dead-lettered leaf re-produced verbatim to `seal.leaves`
+     (`tools/dlq_peek.py --requeue`) is sealed once its tenant is allowed;
+     one wrapper level only. A list file that goes away keeps the last good
+     list, counts `tenant_list_errors` and sets `tenant_list_stale`.
 Run: python services/ws10-sealer/test_deferred_verify.py
 """
 from __future__ import annotations
@@ -410,6 +416,56 @@ def test_allow_list(tmp: Path) -> None:
     check(file_list.tenants == frozenset({"default", "beta"}), f"a bad file keeps the previous list ({file_list.tenants})")
 
 
+def test_requeue_and_stale_list(tmp: Path) -> None:
+    root = tmp / "s10"
+    lst = tmp / "s10-allowed-tenants.txt"
+    lst.write_text("default\n", encoding="utf-8")
+    allowed = TenantAllowList({"FENGARDE_TENANTS_FILE": str(lst)})
+    s = sealer(root, defer=True)
+    bus = Bus()
+    clock = Clock()
+    service = svc.SealerService(s, bus, clock=clock, tenants=allowed)
+    check(service.verify_all() == {}, "no log yet")
+    service.handle_batch([leaf_msg("acme", "a1"), leaf_msg("acme", "a2")])
+    dead = unread(bus, svc.DEADLETTER)
+    check(len(dead) == 2 and s.tenants() == [], f"acme is not allowed yet: dead-lettered, no log ({len(dead)})")
+
+    # the operator adds acme, the tick reloads the list, then `dlq_peek --requeue` re-produces each entry verbatim
+    lst.write_text("default\nacme\n", encoding="utf-8")
+    service.tick()
+    for entry in dead:
+        bus.produce(svc.TOPIC_IN, key="acme", payload=entry)
+    msgs = list(bus.consume(svc.TOPIC_IN, group=svc.GROUP))
+    res = service.handle_batch([m.payload for m in msgs])
+    receipts = unread(bus, svc.TOPIC_RECEIPTS)
+    sealed_ids = sorted(x["id"] for r in receipts for x in r["leaves"])
+    check(res == [None, None] and s.tenants() == ["acme"] and sealed_ids == ["a1", "a2"]
+          and service.counters["requeued_leaves"] == 2 and not unread(bus, svc.DEADLETTER),
+          f"requeued dead-letter entries are sealed once the tenant is allowed ({res}, {sealed_ids})")
+    again = service.handle_batch([dead[0]])
+    check(again == [None] and service.counters["duplicates_suppressed"] >= 1 and not unread(bus, svc.DEADLETTER),
+          "requeueing the same entry twice is absorbed by the dedupe map")
+    nested = {"topic": svc.TOPIC_IN, "group": svc.GROUP, "reason": "x", "payload": dead[0]}
+    other = dict(dead[0], topic="alerts")
+    res2 = service.handle_batch([nested, other])
+    dead2 = unread(bus, svc.DEADLETTER)
+    check(res2 == [None, None] and len(dead2) == 2
+          and all(d["reason"] != svc.UNKNOWN_REASON for d in dead2),
+          f"only one wrapper level, and only seal.leaves' own wrapper, is unwrapped ({[d['reason'] for d in dead2]})")
+
+    # the list file goes away: the last good list stays, an error is counted, the metric says stale
+    lst.unlink()
+    service.tick()
+    m = service.metrics()
+    check(allowed.allows("acme") and m.get("tenant_list_stale") == 1 and service.counters["tenant_list_errors"] == 1,
+          f"a missing list file keeps the last good list and raises the metric ({m.get('tenant_list_stale')})")
+    service.handle_batch([leaf_msg("acme", "a3")])
+    check(not unread(bus, svc.DEADLETTER), "acme is still sealed while the file is missing")
+    lst.write_text("default\nacme\n", encoding="utf-8")
+    service.tick()
+    check(service.metrics().get("tenant_list_stale") == 0, "the file back clears the metric")
+
+
 def test_unexpected_failures(tmp: Path) -> None:
     # an unparseable checkpoint line (deep nesting: RecursionError in json) halts the periodic re-check
     for what in ("nested", "long"):
@@ -437,49 +493,63 @@ def test_unexpected_failures(tmp: Path) -> None:
                 refused = str(exc)
             check("line 2 unreadable" in refused, f"the full open refuses the line cleanly ({refused[:120]})")
 
-    # any other exception out of verify_files un-vouches the log: nothing more is signed until a verify passes
-    root = tmp / "s8-raise"
+    # any other exception out of verify_files halts like a failed verify (owner decision: fail closed)
+    for where in ("start-up", "periodic"):
+        root = tmp / f"s8-raise-{where}"
+        build(root)
+        s1 = sealer(root, defer=True)
+        clock = Clock()
+        fatal = []
+        service = svc.SealerService(s1, Bus(), clock=clock, on_fatal=fatal.append)
+        if where == "periodic":
+            check(service.verify_all() == {"acme": "ok"} and service.vouching(), "the start-up verify passes")
+        service.handle_batch([leaf_msg("acme", "late1")])
+
+        def boom(self: Any, *a: Any, **kw: Any) -> Any:
+            raise MemoryError("simulated")
+
+        with mock.patch.object(log_store.TenantLog, "verify_files", boom):
+            res = service.verify_all(periodic=where == "periodic")
+        clock.now += 10 * 60_000
+        out = service.tick()
+        check(res == {"acme": "halted"} and fatal and "failed unexpectedly" in fatal[0]
+              and (log_store.tenant_dir(root, "acme") / log_store.HALT).exists()
+              and not service.vouching() and not service.verify_progress and out["written"] == 0,
+              f"an unexpected {where} verify failure halts, writes HALT and signs nothing ({res}, {out}, {fatal})")
+
+    # an exception outside verify_files (in verify_tenant itself) halts too
+    root = tmp / "s8-raise-outer"
     build(root)
-    s = sealer(root, defer=True)
-    clock = Clock()
-    bus = Bus()
-    fatal = []
-    service = svc.SealerService(s, bus, clock=clock, on_fatal=fatal.append)
-    check(service.verify_all() == {"acme": "ok"} and service.vouching(), "the start-up verify passes")
-    service.handle_batch([leaf_msg("acme", "late1")])
-    real = log_store.TenantLog.verify_files
-
-    def boom(self: Any, *a: Any, **kw: Any) -> Any:
-        raise MemoryError("simulated")
-
-    with mock.patch.object(log_store.TenantLog, "verify_files", boom):
-        res = service.verify_all(periodic=True)
-    clock.now += 10 * 60_000
-    out = service.tick()
-    check(res == {"acme": "error"} and not s.tenant("acme").vouched and not service.vouching()
-          and not fatal and not service.verify_progress and service.counters["verify_errors"] == 1
-          and out["written"] == 0,
-          f"an unexpected verify failure un-vouches the log and nothing is signed ({res}, {out}, {fatal})")
-    with mock.patch.object(log_store.TenantLog, "verify_files", real):
-        res2 = service.verify_all()
-    clock.now += 10 * 60_000
-    out2 = service.tick()
-    check(res2 == {"acme": "ok"} and service.vouching() and out2["written"] == 1,
-          f"the next full verify vouches again and signing resumes ({res2}, {out2})")
-
-    # one tenant's failure does not keep the others from being checked
-    build(root, tenant="beta")
     s2 = sealer(root, defer=True)
-    service2 = svc.SealerService(s2, Bus(), clock=Clock())
+    fatal2: list[str] = []
+    service2 = svc.SealerService(s2, Bus(), clock=Clock(), on_fatal=fatal2.append)
+    with mock.patch.object(log_store.TenantLog, "verify_job", side_effect=RuntimeError("simulated")):
+        res2 = service2.verify_all()
+    check(res2 == {"acme": "halted"} and fatal2 and (log_store.tenant_dir(root, "acme") / log_store.HALT).exists(),
+          f"an exception in verify_tenant halts and writes HALT ({res2}, {fatal2})")
 
-    def picky(self: Any, *a: Any, **kw: Any) -> Any:
-        if self.tenant_id == "acme":
-            raise RuntimeError("simulated")
-        return real(self, *a, **kw)
-
-    with mock.patch.object(log_store.TenantLog, "verify_files", picky):
-        res3 = service2.verify_all()
-    check(res3 == {"acme": "error", "beta": "ok"}, f"a failing tenant does not stop the rest ({res3})")
+    # an I/O error while reading is not a verdict: no HALT, but nothing is signed until a full verify passes
+    root = tmp / "s8-io"
+    build(root)
+    s3 = sealer(root, defer=True)
+    clock3 = Clock()
+    fatal3: list[str] = []
+    service3 = svc.SealerService(s3, Bus(), clock=clock3, on_fatal=fatal3.append)
+    check(service3.verify_all() == {"acme": "ok"}, "the start-up verify passes")
+    service3.handle_batch([leaf_msg("acme", "late1")])
+    with mock.patch.object(log_store.TenantLog, "verify_files",
+                           return_value=log_store.VerifyResult(False, "error", "simulated read error")):
+        res3 = service3.verify_all(periodic=True)
+    clock3.now += 10 * 60_000
+    out3 = service3.tick()
+    check(res3 == {"acme": "error"} and not fatal3 and not s3.tenant("acme").vouched and out3["written"] == 0
+          and not (log_store.tenant_dir(root, "acme") / log_store.HALT).exists(),
+          f"an I/O error un-vouches the log without HALT and nothing is signed ({res3}, {out3})")
+    res4 = service3.verify_all()
+    clock3.now += 10 * 60_000
+    out4 = service3.tick()
+    check(res4 == {"acme": "ok"} and service3.vouching() and out4["written"] == 1,
+          f"the next full verify vouches again and signing resumes ({res4}, {out4})")
 
 
 def test_verify_loop_and_settings(tmp: Path) -> None:
@@ -510,29 +580,24 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
             time.sleep(0.02)
         check(calls[:1] == [False] and calls.count(True) >= 2 and service.vouching(),
               f"verify_loop runs the start pass, then periodic re-checks ({calls[:6]})")
-        real_files = log_store.TenantLog.verify_files
-        fail_once = threading.Event()
-        fail_once.set()
-
-        def flaky(self: Any, *a: Any, **kw: Any) -> Any:
-            if fail_once.is_set():
-                fail_once.clear()
-                raise MemoryError("simulated")
-            return real_files(self, *a, **kw)
-
-        with mock.patch.object(log_store.TenantLog, "verify_files", flaky):
-            n = len(calls)
-            while time.monotonic() < deadline and (fail_once.is_set() or not service.vouching()
-                                                   or False not in calls[n:]):
-                time.sleep(0.02)
-        check(not fail_once.is_set() and False in calls[n:] and service.vouching()
-              and service.counters["verify_errors"] >= 1,
-              f"a verify that fails unexpectedly brings back the start pass, which vouches again ({calls[n:n + 4]})")
         flip(log_store.tenant_dir(root, "acme") / log_store.LEAVES, 0)
         th.join(timeout=20)
     check(not th.is_alive() and fatal and "periodic verify failed" in fatal[0],
           f"a halt ends the loop ({th.is_alive()}, {fatal})")
     shutdown.set()
+
+    # an exception escaping verify_all ends the loop fail closed: the sealer stops
+    s9 = sealer(tmp / "s9-outer", defer=True)
+    fatal9: list[str] = []
+    service9 = svc.SealerService(s9, Bus(), clock=Clock(), on_fatal=fatal9.append)
+    with mock.patch.object(service9, "verify_all", side_effect=RuntimeError("simulated")):
+        th9 = threading.Thread(target=ws10main.verify_loop, args=(service9, threading.Event(), 0.05, 0.0),
+                               daemon=True)
+        th9.start()
+        th9.join(timeout=10)
+    check(not th9.is_alive() and service9.fatal is not None and fatal9 and "failed unexpectedly" in fatal9[0]
+          and not service9.vouching(),
+          f"an unexpected exception in the verify loop stops the sealer ({fatal9})")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)
@@ -575,8 +640,8 @@ def main() -> int:
           "alone rebuilt; periodic re-check halts on a changed leaf or node; torn files fall back to the full open; "
           "a reopen makes a verify stale; tenant allow-list: unknown and near-miss tenants dead-lettered, no log, a "
           "20,000-id flood costs no memory, log lines capped, the file reloaded on a tick; an unparseable checkpoint "
-          "line halts, any other verify failure un-vouches; verify_loop start/periodic/retry/halt; bad intervals "
-          "refused; /health answers under the lock")
+          "line or any unexpected verify failure halts, an I/O error un-vouches; verify_loop start/periodic/halt; bad intervals "
+          "refused; /health answers under the lock; dead-lettered leaves requeue; a missing list file keeps the last list")
     return 0
 
 
