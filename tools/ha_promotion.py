@@ -1,8 +1,8 @@
 """Host-side helpers for the HA kill tools: time a Redis Sentinel promotion, and wait for the replicas first.
 
 The two HA host tools (tools/sentinel_failover_live.py, tools/chaos_failover_test.py) each kill the current
-master. README row cap-ha (docs/claims.yml) says the promotion took 5-7 s; the 2026-10-23 recorded runs counted
-it in whole seconds by polling Sentinel for the new master.
+master. README row cap-ha (docs/claims.yml) says the promotion is under 8 s, CI-enforced (this module is the
+enforcement). The 2026-10-23 recorded runs counted 5-7 s in whole seconds by polling Sentinel for the new master.
 
 Timing: from the killed container's exit (`docker inspect` State.FinishedAt) to the earliest `+switch-master`
 any Sentinel logs (`docker logs --timestamps`). Both ends are stamped by the Docker daemon, so a host clock that
@@ -10,12 +10,12 @@ drifts from the daemon's (Docker Desktop and WSL2 run the daemon in a VM) does n
 does the CLI's own delay. `+switch-master` is when clients are pointed at the new master; it comes after
 `+promoted-slave` and after the other replicas are reconfigured, so it is the later, conservative end.
 
-Bound: 8 s or more fails, because "5-7 s" counted in whole seconds no longer holds. Under 5 s passes with a
-warning, and so does 7 s up to 8 s (the upper edge); both warnings are also printed as GitHub `::warning::`
-annotations, so a green CI run still shows them on its summary page. Under 5 s does not break the claim, and
-the repo has recorded it at the same settings (Sentinel counts its 5 s down-after from the master's last good
+Bound: 8 s or more fails (the README's bound). Outside the 5-7 s seen so far it passes with a warning: under
+5 s, and from 7 s up to 8 s (the upper edge). Both warnings are also printed as GitHub `::warning::`
+annotations, so a green CI run still shows them on its summary page. Under 5 s has been recorded at the same
+settings (Sentinel counts its 5 s down-after from the master's last good
 reply, up to a ping period before the kill; docs/design/ws8-shared-correlator-state.md lists 2.9 s under
-load), but it means the README's range is out of date.
+load).
 
 Replicas: the 2026-10-23 rounds waited for `connected_slaves:2` before each kill. A node restarted after the
 previous kill boots as a master and is re-synced as a replica only after Sentinel converts it; a kill before
@@ -106,21 +106,21 @@ def report(container: str, host_kill_epoch: float, run: Runner = subprocess.run)
     seconds = measure(start, run=run)
     if seconds is None:
         print("[FAIL] promotion time: no Sentinel logged +switch-master after the kill, so it could not be "
-              "timed (README row cap-ha claims 5-7 s).")
+              "timed (README row cap-ha: under 8 s, CI-enforced).")
         return 1
     what = f"promotion took {seconds:.2f} s ({clock} to +switch-master)"
     if seconds >= FAIL_AT_S:
-        print(f"[FAIL] {what}; README row cap-ha claims 5-7 s (fails at {FAIL_AT_S:.0f} s or more).")
+        print(f"[FAIL] {what}; README row cap-ha says under {FAIL_AT_S:.0f} s, CI-enforced.")
         return 1
     if seconds < WARN_UNDER_S:
-        print(f"[OK] {what}. WARNING: faster than the README's 5-7 s; the claim holds, its range is out of date.")
-        print(f"::warning title=HA promotion under 5 s::{what}; README row cap-ha says 5-7 s")
+        print(f"[OK] {what}. WARNING: faster than the 5-7 s seen so far (the bound is {FAIL_AT_S:.0f} s).")
+        print(f"::warning title=HA promotion under 5 s::{what}; outside the 5-7 s seen so far")
         return 0
     if seconds >= WARN_FROM_S:
-        print(f"[OK] {what}, inside the claimed 5-7 s. WARNING: at the upper edge ({FAIL_AT_S:.0f} s fails).")
+        print(f"[OK] {what}. WARNING: at the upper edge ({FAIL_AT_S:.0f} s fails).")
         print(f"::warning title=HA promotion at the upper edge::{what}; {FAIL_AT_S:.0f} s or more fails")
         return 0
-    print(f"[OK] {what}, inside the claimed 5-7 s.")
+    print(f"[OK] {what}, under the {FAIL_AT_S:.0f} s bound and inside the 5-7 s seen so far.")
     return 0
 
 
