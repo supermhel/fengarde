@@ -449,7 +449,7 @@ def test_requeue_and_stale_list(tmp: Path) -> None:
     other = dict(dead[0], topic="alerts")
     res2 = service.handle_batch([nested, other])
     dead2 = unread(bus, svc.DEADLETTER)
-    check(res2 == [None, None] and len(dead2) == 2
+    check(res2 == [None, None] and len(dead2) == 2 and service.counters["requeued_leaves"] == 3
           and all(d["reason"] != svc.UNKNOWN_REASON for d in dead2),
           f"only one wrapper level, and only seal.leaves' own wrapper, is unwrapped ({[d['reason'] for d in dead2]})")
 
@@ -598,6 +598,28 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
     check(not th9.is_alive() and service9.fatal is not None and fatal9 and "failed unexpectedly" in fatal9[0]
           and not service9.vouching(),
           f"an unexpected exception in the verify loop stops the sealer ({fatal9})")
+
+    # a persistent I/O error backs off instead of re-reading the log back to back
+    build(tmp / "s9-backoff")
+    s10 = sealer(tmp / "s9-backoff", defer=True)
+    service10 = svc.SealerService(s10, Bus(), clock=Clock())
+    runs: list[float] = []
+
+    def io_error(self: Any, *a: Any, **kw: Any) -> Any:
+        runs.append(time.monotonic())
+        return log_store.VerifyResult(False, "error", "simulated read error")
+
+    stop10 = threading.Event()
+    with mock.patch.object(log_store.TenantLog, "verify_files", io_error), \
+            mock.patch.object(ws10main, "START_RETRY_S", 0.02):
+        th10 = threading.Thread(target=ws10main.verify_loop, args=(service10, stop10, 1.0, 0.0), daemon=True)
+        th10.start()
+        time.sleep(1.5)
+        stop10.set()
+        th10.join(timeout=5)
+    gaps = [b - a for a, b in zip(runs, runs[1:])]
+    check(3 <= len(runs) <= 9 and gaps == sorted(gaps) and not service10.vouching() and service10.fatal is None,
+          f"a persistent I/O error backs off, doubling up to SEAL_REVERIFY_S ({len(runs)} runs in 1.5 s)")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)

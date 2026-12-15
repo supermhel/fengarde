@@ -219,7 +219,9 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
     un-vouches the log, so the loop goes back to the quick retries for it and
     nothing is signed meanwhile."""
     periodic = False
+    retry_s = START_RETRY_S
     while not shutdown.is_set():
+        res: dict[str, str] = {}
         try:
             res = service.verify_all(periodic=periodic, pause_s=pause_s if periodic else 0.0, stop=shutdown)
             if not periodic and all(r in ("ok", "skipped", "rebuilt", "stale") for r in res.values()):
@@ -230,7 +232,10 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
             service.fail_verify(f"the background verify failed unexpectedly: {repr(exc)[:300]}")
             return
         periodic = service.vouching()
-        if shutdown.wait(reverify_s if periodic else START_RETRY_S):
+        # An I/O error that persists (a bad sector) would re-read the log back to back: back off,
+        # doubling up to SEAL_REVERIFY_S; any pass without an error starts again at START_RETRY_S.
+        retry_s = min(retry_s * 2, reverify_s) if "error" in res.values() else START_RETRY_S
+        if shutdown.wait(reverify_s if periodic else retry_s):
             return
 
 

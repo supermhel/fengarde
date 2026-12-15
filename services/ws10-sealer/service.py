@@ -263,7 +263,6 @@ class SealerService:
             inner = unwrap_requeued(payload)
             if inner is not None:              # a dead-letter entry re-produced by `dlq_peek --requeue`
                 payload = inner
-                self.counters["requeued_leaves"] += 1
             try:
                 leaf = parse_leaf(payload)
             except InvalidLeaf as exc:
@@ -277,6 +276,8 @@ class SealerService:
                 self.counters["invalid_deadlettered"] += 1
                 _log.warn("invalid seal.leaves message dead-lettered", reason=str(exc))
                 continue
+            if inner is not None:
+                self.counters["requeued_leaves"] += 1      # a requeued entry that holds a valid leaf
             if self.tenants_allowed is not None and not self.tenants_allowed.allows(leaf["tenant_id"]):
                 err = self._deadletter_unknown(payload, leaf["tenant_id"])
                 if err is not None:
@@ -308,7 +309,7 @@ class SealerService:
             _log.error("seal.leaves for a tenant not on the allow-list dead-lettered: its documents are NOT sealed; "
                        "add the tenant to the allow-list (FENGARDE_TENANTS or allowed-tenants.txt) and requeue",
                        tenant=ascii(tenant[:64]),   # escaped: the id is unchecked input, and a console may not encode it
-               total=self.counters["unknown_tenant_deadlettered"],
+                       total=self.counters["unknown_tenant_deadlettered"],
                        allow_list=self.tenants_allowed.source if self.tenants_allowed is not None else None)
             lines += 1
         self._unknown_log = (start, lines)
