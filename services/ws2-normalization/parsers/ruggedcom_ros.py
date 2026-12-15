@@ -26,7 +26,9 @@ What the documents leave open, and how this parser reads it:
 * The Console templates carry no address and every network-protocol template carries one; a line that breaks
   that pairing is not read as a template (``None``).
 * The table's own typesetting is not uniform (a missing closing quote around a user name, ``loggd out``, user names
-  with and without quotes). The parser accepts those variants and nothing wider.
+  with and without quotes). The parser accepts those variants and nothing wider: the address is bare or in
+  balanced parentheses, and an unspecified address (``0.0.0.0``, ``::``) is refused. The documents print no
+  program tag, so none is stripped: ``app[42]: Failed SSH user ...`` from another product is not read as ROS.
 * Some forms are inferred, not printed: the table shows the password and user-name lines for the Admin and Guest
   accounts, with a network protocol; the Operator account (the Passwords form has Admin, Operator and Guest
   fields) and the Console form (no address, like every other Console template) are read the same way. The
@@ -77,6 +79,7 @@ else now: RFC 3164 timestamps carry no year, and the ROS date format is not docu
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from typing import Optional
@@ -95,8 +98,6 @@ _MAX_LINE = 4096
 _PRI = re.compile(r"<(?P<pri>\d{1,3})>")
 _RFC3164 = re.compile(
     r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+(?P<rest>.*)", re.S)
-# an optional program tag ("ros:", "ros[12]:"); only stripped when the rest still parses (see _bodies)
-_PROG_TAG = re.compile(r"[A-Za-z][\w.-]{0,31}(?:\[\d{1,10}\])?:\s+")
 
 # ROS's own prefix inside the message: {date} {time} LEVEL {temperature}. Every part is optional (see the module
 # docstring); the documents run some parts together without a space ("{time}WARN", "INFO{temperature}").
@@ -116,24 +117,26 @@ _ACCT_LEVEL = r"(?P<acct>Admin|Operator|Guest)"
 
 _I = re.IGNORECASE
 _LOGON = re.compile(_PROTO + r"\s+user\s+" + _QUSER + r"\s+logged in with\s+" + _LEVEL + r"\s+level"
-                    + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*\.?", _I)
+                    + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*\.?", _I)
 _LOGON_KEY = re.compile(_PROTO + r"\s+user\s+(?P<user>[^\s'()]{1,128})\s+\(pub id\s+(?P<keyid>\d{1,5})\s+"
                         r"fingerprint:\s*(?P<fp>[^\s()]{1,160})\)\s+logged in with\s+" + _LEVEL + r"\s+access"
-                        + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*\.?", _I)
+                        + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*\.?", _I)
 _FAILED = re.compile(r"Failed\s+" + _PROTO + r"\s+user\s+" + _QUSER + r"\s+login attempt"
-                     + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*\.?", _I)
+                     + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*\.?", _I)
 # "console user 'u', cmd: Logged out" -- the table also prints it with the closing quote missing, and (as its
 # session-locked-after-inactivity example) with a space before the comma; the network form carries "(ip)" (once
-# without parentheses) and once reads "loggd out".
-_LOGOFF_CMD = re.compile(_PROTO + r"\s+user\s+'(?P<user>[^\r\n']{1,128}?)'?"
-                         + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*,\s*cmd:\s*(?:logged|loggd)\s+out\s*\.?", _I)
+# without parentheses) and once reads "loggd out". The name must end on a non-blank character: with the closing
+# quote optional, a name allowed to end in a blank gives the lazy group 128 stop points inside a long blank run,
+# each rescanning the run (PR #326 review r2, about 0.1 s per 4 KB line).
+_LOGOFF_CMD = re.compile(_PROTO + r"\s+user\s+'(?P<user>[^\r\n']{0,127}?[^\s'])'?"
+                         + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*,\s*cmd:\s*(?:logged|loggd)\s+out\s*\.?", _I)
 _LOGOFF_TIMEOUT = re.compile(_PROTO + r"\s+user\s+" + _QUSER + r"\s+logged out"
                              + r"(?:\s+\(IP:\s*(?P<ip>" + _IP + r")\))?\s*\.?", _I)
 _PASSWORD = re.compile(_PROTO + r"\s+user\s+(?:" + _QUSER + r"|(?P<user_bare>[^\s'(),]{1,128}))"
-                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
+                       + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
                        + r"\s+Password\s*-\s*MODIFIED\s*\.?", _I)
 _USERNAME = re.compile(_PROTO + r"\s+user\s+(?:" + _QUSER + r"|(?P<user_bare>[^\s'(),]{1,128}))"
-                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
+                       + r"(?:\s+(?P<lp>\()?(?P<ip>" + _IP + r")(?P<rp>\))?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
                        + r"\s+Username\s*,\s*old:\s*(?P<old>[^\s,]{0,128}),\s*new:"
                        # the new name, when there is one, cannot start with the dash of " - MODIFIED"; keeping it in an
                        # optional group leaves no two blank runs side by side (PR #326 review: no quadratic backtracking)
@@ -157,10 +160,9 @@ class RuggedcomRosParser(Parser):
 
         facility, candidates = _frame(line)
         for host, body in candidates:
-            for text in _bodies(body):
-                hit = _classify(text)
-                if hit is not None:
-                    return self._build(hit, facility, host or meta_host, meta)
+            hit = _classify(body)
+            if hit is not None:
+                return self._build(hit, facility, host or meta_host, meta)
         return None
 
     def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
@@ -168,8 +170,10 @@ class RuggedcomRosParser(Parser):
         if not user:
             return None  # an account event with no account is not one of these templates
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
-        if hit.get("ip") and src_ip is None:
-            return None  # the address slot holds something that is not an address: not the documented template
+        if hit.get("ip") and (src_ip is None or ipaddress.ip_address(src_ip).is_unspecified):
+            # the address slot holds something that is not a usable source address (or "::"/"0.0.0.0"): not the
+            # documented template
+            return None
 
         event = self.base_event(
             class_uid=hit["class_uid"],
@@ -225,18 +229,13 @@ def _frame(line: str):
         text = m3.group("rest").strip()
     host, _, msg = text.partition(" ")
     candidates: list[tuple[Optional[str], str]] = []
-    if msg and not host.endswith(":") and 0 < len(host) <= 255 and host != "-":
+    # a token that is wholly part of ROS's own prefix (INFO, WARN, 37C, INFO37C) is not a HOSTNAME: without one,
+    # the device falls back to meta.host instead of becoming "INFO" (PR #326 review r2)
+    if (msg and not host.endswith(":") and 0 < len(host) <= 255 and host != "-"
+            and not _LOCAL_PREFIX.fullmatch(host)):
         candidates.append((host, msg.strip()))
     candidates.append((None, text))
     return facility, candidates
-
-
-def _bodies(msg: str):
-    """The message as given, then (if it starts with a program tag) without the tag."""
-    yield msg
-    m = _PROG_TAG.match(msg)
-    if m:
-        yield msg[m.end():]
 
 
 # ---- classification -----------------------------------------------------------------------------
@@ -267,42 +266,50 @@ def _endpoint_fields(proto: str) -> dict:
     return {"protocol": proto}
 
 
+def _fullmatch(rx: re.Pattern, rest: str) -> Optional[re.Match]:
+    """fullmatch, refusing an address with one parenthesis but not the other ("(192.0.2.1" or "192.0.2.1)")."""
+    m = rx.fullmatch(rest)
+    if m is not None and "lp" in rx.groupindex and (m.group("lp") is None) != (m.group("rp") is None):
+        return None
+    return m
+
+
 def _match(rest: str) -> Optional[dict]:
-    m = _FAILED.fullmatch(rest)
+    m = _fullmatch(_FAILED, rest)
     if m:
         local = m.group("proto").lower() == "console"
         return {"event": "logon_failed_local" if local else "logon_failed_network", "class_uid": _AUTH,
                 "activity_id": 4, "status": "Failure", "severity_id": SEV_HIGH, "user": m.group("user"),
                 "ip": m.group("ip"), **_endpoint_fields(m.group("proto"))}
-    m = _LOGON.fullmatch(rest)
+    m = _fullmatch(_LOGON, rest)
     if m:
         local = m.group("proto").lower() == "console"
         return {"event": "logon_local" if local else "logon_network", "class_uid": _AUTH, "activity_id": 1,
                 "status": "Success", "severity_id": SEV_INFO, "user": m.group("user"), "ip": m.group("ip"),
                 "access_level": m.group("level").lower(), **_endpoint_fields(m.group("proto"))}
-    m = _LOGON_KEY.fullmatch(rest)
+    m = _fullmatch(_LOGON_KEY, rest)
     if m:
         return {"event": "logon_public_key", "class_uid": _AUTH, "activity_id": 1, "status": "Success",
                 "severity_id": SEV_INFO, "user": m.group("user"), "ip": m.group("ip"),
                 "access_level": m.group("level").lower(), "key_id": m.group("keyid"),
                 "key_fingerprint": m.group("fp"), **_endpoint_fields(m.group("proto"))}
-    m = _LOGOFF_CMD.fullmatch(rest)
+    m = _fullmatch(_LOGOFF_CMD, rest)
     if m:
         local = m.group("proto").lower() == "console"
         return {"event": "logoff_local" if local else "logoff_network", "class_uid": _AUTH, "activity_id": 2,
                 "status": "Success", "severity_id": SEV_INFO, "user": m.group("user"), "ip": m.group("ip"),
                 **_endpoint_fields(m.group("proto"))}
-    m = _LOGOFF_TIMEOUT.fullmatch(rest)
+    m = _fullmatch(_LOGOFF_TIMEOUT, rest)
     if m:
         return {"event": "logoff_remote_timeout", "class_uid": _AUTH, "activity_id": 2, "status": "Success",
                 "severity_id": SEV_INFO, "user": m.group("user"), "ip": m.group("ip"),
                 **_endpoint_fields(m.group("proto"))}
-    m = _PASSWORD.fullmatch(rest)
+    m = _fullmatch(_PASSWORD, rest)
     if m:
         return {"event": "password_changed", "class_uid": _ACCT, "activity_id": 3, "status": "Success",
                 "severity_id": SEV_MEDIUM, "user": m.group("user") or m.group("user_bare"), "ip": m.group("ip"),
                 "account_level": m.group("acct").lower(), **_endpoint_fields(m.group("proto"))}
-    m = _USERNAME.fullmatch(rest)
+    m = _fullmatch(_USERNAME, rest)
     if m:
         if m.group("new") or not m.group("old"):
             return None  # a rename (or an empty old name): no Account Change activity fits, see the docstring

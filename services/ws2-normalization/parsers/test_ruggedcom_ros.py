@@ -143,8 +143,33 @@ class TestFraming(_Base):
         ev = self.assertEvent("rsg-cell2 Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "Failure",
                               "mallory", "203.0.113.66")
         self.assertEqual(ev["unmapped"]["siemens"]["device"], "rsg-cell2")
-        self.assertEvent(HDR + "ros: " + PFX + "Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4,
-                         "Failure", "mallory", "203.0.113.66")
+        # the documents print no program tag, so none is stripped: another product's line that merely contains a
+        # ROS template after its own tag is not a ROS event (PR #326 review r2, finding 4)
+        for tag in ("ros: ", "app[42]: "):
+            self.assertIsNone(_parse(HDR + tag + PFX + "Failed SSH user 'mallory' login attempt 203.0.113.66"))
+
+    def test_prefix_token_is_not_the_device(self):
+        """PR #326 review r2, finding 3: with no RFC 3164 HOSTNAME, a level word or temperature is not the device;
+        the sender in meta.host is."""
+        for line in ("<190>Dec 15 10:00:00 INFO 37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "WARN Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "INFO37C Failed SSH user 'mallory' login attempt 203.0.113.66"):
+            ev = self.assertEvent(line, 3002, 4, "Failure", "mallory", "203.0.113.66",
+                                  meta={"host": "198.51.100.200"})
+            self.assertEqual(ev["unmapped"]["siemens"]["device"], "198.51.100.200", line)
+            self.assertEqual(ev["dst_endpoint"], {"ip": "198.51.100.200"}, line)
+        ev = self.assertEvent("<190>Dec 15 10:00:00 sw1 INFO 37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                              3002, 4, "Failure", "mallory", "203.0.113.66", meta={"host": "198.51.100.200"})
+        self.assertEqual(ev["unmapped"]["siemens"]["device"], "sw1")
+
+    def test_address_slot_is_strict(self):
+        """PR #326 review r2, finding 5: one parenthesis without the other, and unspecified addresses, are refused."""
+        for tail in ("(203.0.113.66", "203.0.113.66)", "::", "0.0.0.0", "(0.0.0.0)"):
+            self.assertIsNone(_parse(HDR + PFX + "Failed SSH user 'mallory' login attempt " + tail), tail)
+        self.assertIsNone(_parse(HDR + PFX + "SSH user 'tech1' (198.51.100.7, cmd: Logged out"))
+        self.assertEvent(HDR + PFX + "Failed SSH user 'mallory' login attempt (203.0.113.66)", 3002, 4, "Failure",
+                         "mallory", "203.0.113.66")
 
     def test_meta_host_and_device_ip(self):
         ev = self.assertEvent("Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "Failure", "mallory",
@@ -199,7 +224,9 @@ class TestRejects(unittest.TestCase):
     def test_long_blank_runs_stay_linear(self):
         """PR #326 review, finding 1: "\\s*,?\\s*" before "Passwords" backtracked quadratically (0.3-0.5 s for one 4 KB
         line). Every blank of every template is inflated to a long run of spaces or tabs, completed and truncated,
-        through parse() and through resolve() from generic_syslog; each line must stay well under the bound."""
+        through parse() and through resolve() from generic_syslog; each line must stay well under the bound.
+        Review r2: an UNCLOSED quoted account followed by a blank run (finding 1) is added, and each line is timed
+        as the best of three runs so one scheduler or GC spike cannot fail the gate (finding 2)."""
         templates = [
             "Console user 'tech1' logged in with admin level",
             "SSH user 'tech1' logged in with admin level 198.51.100.7",
@@ -210,20 +237,28 @@ class TestRejects(unittest.TestCase):
             "HTTPS user 'tech1' (198.51.100.7) Passwords Admin Password - MODIFIED.",
             "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: viewer2, new: - MODIFIED.",
         ]
-        worst, worst_line = 0.0, ""
+        lines = []
         for tpl in templates:
             gaps = [m.start() for m in re.finditer(r" ", tpl)]
             for gap in gaps:
                 for blank in (" " * 3000, "\t" * 3000):
                     full = PFX + tpl[:gap] + blank + tpl[gap + 1:]
-                    for line in (full, full[:-4]):
-                        for call in (lambda x: _parse(x), lambda x: _routed(x)):
-                            t0 = time.perf_counter()
-                            call(line)
-                            took = time.perf_counter() - t0
-                            if took > worst:
-                                worst, worst_line = took, line
-        self.assertLess(worst, 0.05, f"{worst * 1000:.1f} ms for {worst_line[:60]!r}...{worst_line[-40:]!r}")
+                    lines += [full, full[:-4]]
+        for blank in (" " * 3900, "\t" * 3900):
+            lines.append(HDR + "Console user '" + blank
+                         + " (pub id 1 fingerprint:aa) logged in with admin access 192.0.2.1")
+            lines.append(HDR + "SSH user '" + blank + " , cmd: Logged out")
+        worst, worst_line = 0.0, ""
+        for line in lines:
+            for call in (lambda x: _parse(x), lambda x: _routed(x)):
+                took = float("inf")
+                for _ in range(3):
+                    t0 = time.perf_counter()
+                    call(line)
+                    took = min(took, time.perf_counter() - t0)
+                if took > worst:
+                    worst, worst_line = took, line
+        self.assertLess(worst, 0.025, f"{worst * 1000:.1f} ms for {worst_line[:60]!r}...{worst_line[-40:]!r}")
 
 
 class TestRouting(unittest.TestCase):
