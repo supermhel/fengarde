@@ -1539,19 +1539,24 @@ claims:
     forger with its own certificate shares no key; no certificate, another
     CA with the same CN, an expired, not yet valid, revoked (CRL) or
     server-only certificate, and a plaintext client are refused at the
-    handshake and write nothing; a verified certificate without exactly one
-    usable CN gets 403 (HTTP) or a closed connection (syslog); headers,
+    handshake and write nothing, on both listeners; a verified certificate
+    without exactly one usable CN (incl. one with a trailing newline) gets
+    403 (HTTP) or a closed connection (syslog); one address cannot hold
+    more than INGEST_MTLS_MAX_CONN_PER_PEER unfinished handshakes; the
+    syslog-TLS listener has its own rate budget; headers,
     a bearer token, X-Forwarded-For and a body claim never change the
     sender; a syslog connection is closed when its certificate expires;
     the sender id is signed like a token identity, so WS-2's check is the
-    one gate. Mutants: the CN check accepting anything, and ws4 back to
-    tokens only, turn the tests red. The real daemon exits with status 2
+    one gate. Mutants: the CN check accepting anything, ws4 back to tokens
+    only, and ws4 hashing the id without its method, turn the tests red. The real daemon exits with status 2
     when a configured listener cannot start. The hardened overlay
     (infra/docker-compose.mtls.yml, make up-hardened MTLS=1) is checked by
     the open-surface test only. Not proven: a live stack with the overlay,
     a real shipper (rsyslog, syslog-ng, Fluent Bit, Vector) as the client.
     Not built: proxy_mtls (certificate verified by Caddy and forwarded),
-    OCSP, CRL reload without a restart, certificate pinning.
+    OCSP, CRL reload without a restart, certificate pinning, a limit on the
+    chain length (a sub-CA under the client CA can name any sender: the
+    guide asks for pathLenConstraint=0).
   exit: "Leaves PASS if any of the cited tests fails. Path to a live claim: boot the hardened profile with the mtls overlay in CI and send one event per method from a real shipper."
 
 

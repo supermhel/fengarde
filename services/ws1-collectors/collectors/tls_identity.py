@@ -29,12 +29,19 @@ exactly like a token identity (``shared/sender_auth.py``), so WS-2's signature c
 
 The client-CA file is the sender registry: every certificate it vouches for names a sender. Use a CA that issues
 only FENGARDE sender certificates. A corporate or public CA would let any holder of any certificate it signed speak as
-the CN on that certificate.
+the CN on that certificate. The same holds for any intermediate CA below it: OpenSSL accepts a chain through a sub-CA,
+so give the sender CA ``pathLenConstraint=0`` and issue no intermediates from it (ws1 does not limit the chain length:
+Python before 3.13 cannot read the verified chain).
+
+With a CRL file, OpenSSL needs a current CRL for EVERY CA in the client-CA file: a certificate from a CA without one
+("unable to get CRL") and every certificate once the CRL is past its nextUpdate are refused. Replace the CRL before
+nextUpdate and restart ws1. The CRL file holds CRLs only: a certificate in it is refused at start.
 
 Rotation: issue a new certificate with the SAME CN before the old one expires, switch the sender to it; both name the
 same sender, so its evidence keys stay equal across the rollover. Revocation: put the certificate on the CA's CRL,
 replace the CRL file and restart ws1 (the CRL is read at start; a restart also drops open syslog connections). A CA
-rollover: put the old and the new CA in the client-CA file, move senders over, then remove the old CA and restart.
+rollover: put the old and the new CA in the client-CA file (with a CRL file: a CRL of each CA in it), move senders
+over, then remove the old CA and restart.
 Not built: OCSP, CRL reload without a restart, certificate pinning by fingerprint.
 """
 from __future__ import annotations
@@ -50,7 +57,8 @@ METHOD_MTLS = "mtls"
 METHOD_SYSLOG_TLS = "syslog_tls"
 #: X.520 ub-common-name; well under WS-2's 128-character cap on a copied sender id.
 MAX_CERT_SENDER_ID_LEN = 64
-_CERT_ID_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,%d}$" % MAX_CERT_SENDER_ID_LEN)
+# fullmatch, not match + "$": "$" also matches before a trailing newline, which let a CN "alpha\n" through.
+_CERT_ID_RE = re.compile(r"[A-Za-z0-9._:@\-]{1,%d}" % MAX_CERT_SENDER_ID_LEN)
 #: A client that has not finished the handshake after this long is dropped (it holds a connection slot meanwhile).
 DEFAULT_HANDSHAKE_TIMEOUT_S = 10.0
 
@@ -80,9 +88,15 @@ def build_server_context(cert_file: Optional[str], key_file: Optional[str], clie
     if ctx.cert_store_stats().get("x509_ca", 0) < 1:
         raise ValueError(f"{what}: the client CA file holds no CA certificate")
     if crl_file:
+        before = ctx.cert_store_stats().get("x509", 0)
         ctx.load_verify_locations(cafile=crl_file)
-        if ctx.cert_store_stats().get("crl", 0) < 1:
+        stats = ctx.cert_store_stats()
+        if stats.get("crl", 0) < 1:
             raise ValueError(f"{what}: the CRL file holds no CRL")
+        if stats.get("x509", 0) != before:
+            # load_verify_locations would trust a certificate found in the CRL file like one in the CA file
+            raise ValueError(f"{what}: the CRL file holds a certificate (CRLs only; CA certificates go in the "
+                             "client CA file)")
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
     return ctx
 
@@ -109,7 +123,7 @@ def cert_sender_id(peercert, now: Optional[float] = None) -> Tuple[Optional[str]
     cns = [value for rdn in peercert.get("subject", ()) for (key, value) in rdn if key == "commonName"]
     if len(cns) != 1:
         return None, "the client certificate subject must carry exactly one CN"
-    if not isinstance(cns[0], str) or not _CERT_ID_RE.match(cns[0]):
+    if not isinstance(cns[0], str) or not _CERT_ID_RE.fullmatch(cns[0]):
         return None, (f"the client certificate CN is not a usable sender id (1-{MAX_CERT_SENDER_ID_LEN} characters "
                       "of [A-Za-z0-9._:@-])")
     validity = cert_validity(peercert)
@@ -122,10 +136,11 @@ def cert_sender_id(peercert, now: Optional[float] = None) -> Tuple[Optional[str]
 
 
 def server_handshake(sock: socket.socket, ctx: ssl.SSLContext,
-                     timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S) -> ssl.SSLSocket:
+                     timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S, on_wrapped=None) -> ssl.SSLSocket:
     """Wrap an accepted socket and run the server handshake on the CALLING thread (a connection thread, never the
     accept loop, so a slow client holds only its own slot). Raises OSError (ssl.SSLError, timeout) on failure, with
-    the socket closed."""
+    the socket closed. ``on_wrapped(tls)`` runs before the handshake: wrapping detaches ``sock``, so a caller that
+    closes connections on stop must track the TLS socket from then on."""
     sock.settimeout(timeout_s)
     try:
         tls = ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
@@ -133,6 +148,8 @@ def server_handshake(sock: socket.socket, ctx: ssl.SSLContext,
         sock.close()
         raise
     try:
+        if on_wrapped is not None:
+            on_wrapped(tls)
         tls.do_handshake()
     except BaseException:
         tls.close()

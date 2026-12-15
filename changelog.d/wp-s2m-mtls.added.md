@@ -4,7 +4,10 @@
   optional CRL read at start); its subject CN becomes `meta.sender_auth = {method: mtls | syslog_tls,
   id}`, signed like a per-sender token id, and ws4 now accepts both methods for `observed` causal keys.
   Hardened profile: opt-in overlay `infra/docker-compose.mtls.yml` (`make up-hardened MTLS=1`,
-  `make rotate-hardened MTLS=1`), strict-check row `client-cert-ingest`. Proven zero-infra with real TLS
+  `make rotate-hardened MTLS=1`), strict-check row `client-cert-ingest`. The HTTPS listener allows 4
+  open connections per address (`INGEST_MTLS_MAX_CONN_PER_PEER`); syslog over TLS has its own rate
+  budget, apart from plain UDP/TCP. With a CRL, every CA in the client-CA file needs a current CRL
+  (fail closed); the sender CA should issue no intermediates (`pathLenConstraint=0`). Proven zero-infra with real TLS
   on loopback (`services/ws1-collectors/test_client_cert_identity.py`, `tools/test_sender_trust_s2.py`
   section g): no certificate, a rogue CA, expired, not yet valid, serverAuth-only, revoked, plaintext and
   spoofed headers never give an id. Not booted on a live stack; a proxy-verified certificate, OCSP and CRL

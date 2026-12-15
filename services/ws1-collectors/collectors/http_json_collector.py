@@ -438,6 +438,7 @@ class HttpJsonCollector:
                  sender_auth_key: Optional[str] = None,
                  tls_context=None,
                  handshake_timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S,
+                 max_connections_per_peer: int = 0,
                  metrics_prefix: str = "http_",
                  logger=None):
         sender_tokens = validate_sender_tokens(sender_tokens, ingest_token)
@@ -473,6 +474,9 @@ class HttpJsonCollector:
         # ADR-012 S2-M: set -> HTTPS with a required client certificate; the certificate names the sender.
         self.tls_context = tls_context
         self.handshake_timeout_s = float(handshake_timeout_s)
+        # Open connections one peer address may hold (0 = no per-peer cap). The client-certificate listener sets it:
+        # a host that never finishes its handshake would otherwise hold every slot.
+        self.max_connections_per_peer = max(0, int(max_connections_per_peer))
         self._metrics_prefix = metrics_prefix
         # ADR-012 S2: {sender_id: (token, ...)}; a request presenting one of these is authenticated AS that sender.
         self.sender_tokens = sender_tokens
@@ -536,6 +540,7 @@ class HttpJsonCollector:
         self.requests_failed = 0       # 503
         self.tls_handshake_failed = 0  # no client certificate, wrong CA, expired, revoked, not TLS (S2-M)
         self.tls_cert_rejected = 0     # verified certificate whose subject names no usable sender (403, S2-M)
+        self.conn_refused_peer = 0     # closed at accept: the peer already held max_connections_per_peer
 
         self._server: Optional[_HttpIngestServer] = None
         self._thread: Optional[threading.Thread] = None
@@ -898,6 +903,8 @@ class HttpJsonCollector:
         if self.tls_context is not None:
             m["http_tls_handshake_failed"] = self.tls_handshake_failed
             m["http_tls_cert_rejected"] = self.tls_cert_rejected
+        if self.max_connections_per_peer:
+            m["http_conn_refused_peer"] = self.conn_refused_peer
         if self._metrics_prefix != "http_":
             m = {self._metrics_prefix + k[len("http_"):]: v for k, v in m.items()}
         return m
@@ -936,6 +943,29 @@ class _HttpIngestServer(ThreadingHTTPServer):
         # Bound the thread-per-connection cost of ThreadingHTTPServer: a
         # slow client may hold one slot, but never unbounded workers.
         self._slots = threading.BoundedSemaphore(max_concurrent)
+        self._peer_conns: dict = {}
+        self._peer_lock = threading.Lock()
+
+    def _peer_take(self, peer) -> bool:
+        cap = self.collector.max_connections_per_peer
+        if not cap:
+            return True
+        with self._peer_lock:
+            n = self._peer_conns.get(peer, 0)
+            if n >= cap:
+                return False
+            self._peer_conns[peer] = n + 1
+            return True
+
+    def _peer_release(self, peer) -> None:
+        if not self.collector.max_connections_per_peer:
+            return
+        with self._peer_lock:
+            n = self._peer_conns.get(peer, 0) - 1
+            if n > 0:
+                self._peer_conns[peer] = n
+            else:
+                self._peer_conns.pop(peer, None)
 
     def process_request(self, request, client_address):
         # Gap-hunt review of PR 142: ThreadingHTTPServer spawns one thread per ACCEPTED connection before any handler
@@ -951,7 +981,17 @@ class _HttpIngestServer(ThreadingHTTPServer):
                     pass
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        peer = client_address[0] if client_address else ""
+        if not self._peer_take(peer):
+            self._slots.release()
+            self.collector.bump("conn_refused_peer")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._peer_release(peer)
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
@@ -966,6 +1006,7 @@ class _HttpIngestServer(ThreadingHTTPServer):
                     return
             super().process_request_thread(request, client_address)
         finally:
+            self._peer_release(client_address[0] if client_address else "")
             self._slots.release()
 
 

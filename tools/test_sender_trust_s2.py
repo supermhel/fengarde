@@ -140,7 +140,9 @@ def cert_inputs(out: dict) -> None:
         c.start()
         try:
             sends = [("cert_a", alpha, sysmon("wks-a")), ("cert_a_again", alpha, sysmon("wks-a")),
-                     ("cert_forger", beta, sysmon("wks-a"))]  # beta's own certificate, claims alpha's host
+                     ("cert_forger", beta, sysmon("wks-a")),  # beta's own certificate, claims alpha's host
+                     # CN host-a: the SAME id as token sender host-a, same record (review of #322: compare equal ids)
+                     ("cert_host_a", pki.client("host-a"), sysmon("wks-a"))]
             for name, issued, rec in sends:
                 st = post_cert(c.port, pki.client_context(issued), rec)
                 assert st == 200, f"{name}: the mTLS listener must accept, got {st}"
@@ -321,7 +323,8 @@ def claims(inp: dict) -> dict:
          bool(hashes(inp["cert_forger"])) and trusts(inp["cert_forger"]) == {"observed"}
          and hashes(inp["cert_forger"]).isdisjoint(hashes(inp["cert_a"])))
     need("(g) a certificate identity never equals a token identity with the same id (method is in the hash)",
-         hashes(inp["cert_a"]).isdisjoint(hashes(inp["auth_a"])))
+         inp["cert_host_a_meta"].get("sender_auth") == {"method": "mtls", "id": "host-a"}
+         and bool(hashes(inp["cert_host_a"])) and hashes(inp["cert_host_a"]).isdisjoint(hashes(inp["auth_a"])))
     need("(g) a syslog line over TLS is bound to its certificate's sender by ws4",
          inp["syslog_tls"] is not None and ca.sender_binding(inp["syslog_tls"])
          == (json.dumps(["syslog_tls", "alpha"], separators=(",", ":")), True))
@@ -411,6 +414,21 @@ def main() -> int:
         _check(f"(d) MUTATION {label}: the claim set goes red, incl. '{must_fail[:60]}...'",
                must_fail in got, str(got))
     _check("(d) the real ws4 sender_binding is restored", ca.sender_binding is orig)
+
+    # (g) MUTATION (review of #322): ws4 hashes the sender id without its method
+    orig = ca.sender_binding
+
+    def id_only(event):
+        sender, bound = orig(event)
+        return (json.dumps(json.loads(sender)[1]) if bound else sender), bound
+    ca.sender_binding = id_only
+    try:
+        got = [n for n, ok in claims(inp).items() if not ok]
+    finally:
+        ca.sender_binding = orig
+    _check("(g) MUTATION ws4 drops the method from the sender hash: the token/certificate separation claim goes red",
+           "(g) a certificate identity never equals a token identity with the same id (method is in the hash)" in got,
+           str(got))
 
     # (g) MUTATION: ws4 back to tokens only (the pre-S2-M allowlist)
     orig_methods = ca.AUTHENTICATED_METHODS

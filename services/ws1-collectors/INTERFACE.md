@@ -117,16 +117,21 @@
     CRL checked when set). The subject CN (exactly one, `[A-Za-z0-9._:@-]{1,64}`)
     is the sender: `meta.sender_auth = {method: "mtls", id: <CN>}`, signed like a
     token id (so `FENGARDE_SENDER_AUTH_KEY` is required). No shared token, no
-    proxy headers, no spool (503 when the bus is down). A certificate without a
-    usable CN gets 403; a failed handshake never reaches HTTP. Metrics
-    `mtls_http_*` (incl. `mtls_http_tls_handshake_failed`, `_tls_cert_rejected`).
+    proxy headers, no spool (503 when the bus is down), at most
+    `INGEST_MTLS_MAX_CONN_PER_PEER` (4) connections per address. A certificate
+    without a usable CN gets 403; a failed handshake never reaches HTTP. Metrics
+    `mtls_http_*` (incl. `mtls_http_tls_handshake_failed`, `_tls_cert_rejected`,
+    `_conn_refused_peer`).
     With `SYSLOG_TLS_CERT_FILE`, `SYSLOG_TLS_KEY_FILE`, `SYSLOG_TLS_CLIENT_CA_FILE`
     (optional `SYSLOG_TLS_CRL_FILE`, `SYSLOG_TLS_HOST`, `SYSLOG_TLS_PORT` default
     6514) a syslog-over-TLS listener (RFC 5425, octet-counting framing) does the
     same per connection: `method: "syslog_tls"`, the id re-checked against the
-    certificate's expiry on every read (`tls_syslog_tls_cert_expired`). A
-    half-configured listener, an unreadable file or a CA file without a CA stops
-    ws1 with status 2.
+    certificate's expiry on every read (`tls_syslog_tls_cert_expired`). It has
+    its own dispatcher and rate budget (`tls_events_*`), writing to the UDP
+    listener's spool when there is one. Any `INGEST_MTLS_*` / `SYSLOG_TLS_*`
+    variable switches its listener on; a half-configured listener, an
+    unreadable file, a CA file without a CA or a CRL file without a CRL (or
+    with a certificate) stops ws1 with status 2.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)

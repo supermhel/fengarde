@@ -13,19 +13,24 @@ Zero-infra: memory bus, real listeners on ephemeral loopback ports, a test PKI g
   3. HTTP negatives, none of which ever writes a sender_auth: no client certificate, a certificate from another CA
      with the same CN, an expired one, one not yet valid, one without the clientAuth usage, a revoked one (CRL), a
      plaintext client on the TLS port (handshake refused, counted); a verified certificate whose subject has no CN,
-     two CNs or a CN outside the id character class (403, counted)
+     two CNs or a CN outside the id character class, incl. a trailing newline (403, counted); a 65-character CN;
+     one address holding its connection cap (handshake never finished) cannot take a further slot (counted)
   4. spoofed identity on a valid connection: X-Forwarded-For, X-Fengarde-Source, a bearer token of another sender,
      a ``sender_auth`` in the record body: the sender stays the certificate's CN, the body claim stays body data
   5. NEGATIVE CONTROLS: with ws1's CN check replaced by "accept anything", a connection that carries no verified
      certificate (a CERT_OPTIONAL context forced past the constructor) is accepted as a sender (the check is
      load-bearing); the real check refuses the same connection with 403
   6. syslog over TLS (RFC 5425, octet-counting): two certificates give ``syslog_tls`` senders alpha and beta, signed;
-     no certificate / another CA / expired: handshake refused, nothing produced; a CN that is no id: connection
+     no certificate / another CA / expired / not yet valid / serverAuth-only / revoked: handshake refused, nothing
+     produced; a CN that is no id: connection
      closed before any frame, nothing produced; a certificate that expires while the connection is open: closed,
      no frame after that produced; a sender's deterministic ingest_id differs from another sender's for the same line
+     and from any plaintext line's (domain separated); stop() closes a connection still in its handshake; the
+     daemon's syslog-TLS listener has its own dispatcher (UDP traffic cannot spend its rate budget)
   7. the REAL ws1 daemon (subprocess): with INGEST_MTLS_* and SYSLOG_TLS_* set it stays up (/health 200) and the
      mTLS port accepts a certificate POST; a missing client CA, or no FENGARDE_SENDER_AUTH_KEY, makes it EXIT with
-     status 2 (the operator asked for authenticated ingest); the key never reaches its output
+     status 2 with "is configured but did not start" (the operator asked for authenticated ingest), also when only
+     SYSLOG_TLS_HOST / SYSLOG_TLS_PORT are set; the key never reaches its output
 """
 from __future__ import annotations
 
@@ -173,6 +178,7 @@ def main() -> int:
     no_cn = pki.leaf(pki.ca_a, org="FENGARDE test")
     two_cn = pki.leaf(pki.ca_a, "alpha", "beta")
     bad_cn = pki.client("alpha beta")
+    nl_cn = pki.client("alpha\n")
     crl = pki.crl_pem(revoked=[revoked])
     S = pki.server
 
@@ -187,6 +193,10 @@ def main() -> int:
           "1 a client CA file that holds only a leaf certificate (no CA) is refused")
     check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=pki.ca_b.pem))),
           "1 a CRL file that holds no CRL is refused")
+    crl_plus_ca = str(Path(tmp.name) / "crl-plus-ca.pem")
+    Path(crl_plus_ca).write_bytes(Path(crl).read_bytes() + Path(pki.ca_b.pem).read_bytes())
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=crl_plus_ca))),
+          "1 a CRL file that also holds a certificate is refused (it would become a trust anchor)")
     ctx = build_server_context(S.pem, S.key_pem, pki.ca_a.pem)
     check(ctx.verify_mode == ssl.CERT_REQUIRED and ctx.minimum_version >= ssl.TLSVersion.TLSv1_2,
           "1 the server context requires a client certificate and TLS >= 1.2")
@@ -244,13 +254,19 @@ def main() -> int:
         st = plaintext_post(c.port)
         check(st != 200 and wait_for(lambda: c.tls_handshake_failed == before + 1) and not fresh.new(),
               f"3 a plaintext HTTP client on the TLS port: refused, counted, nothing produced ({st})")
-        for label, issued in (("no CN", no_cn), ("two CNs", two_cn), ("a CN outside the id class", bad_cn)):
+        for label, issued in (("no CN", no_cn), ("two CNs", two_cn), ("a CN outside the id class", bad_cn),
+                              ("a CN with a trailing newline", nl_cn)):
             before = c.tls_cert_rejected
             st = post(c.port, pki.client_context(issued))
             check(st[0] == 403 and c.tls_cert_rejected == before + 1 and not fresh.new(),
                   f"3 verified certificate with {label}: 403, counted, nothing produced ({st[0]})")
         check(post(c.port, pki.client_context(pki.client("alpha")))[0] == 200 and len(fresh.new()) == 1,
               "3 positive control: a fresh unrevoked alpha certificate passes the CRL check")
+        valid = {"notBefore": "Jan  1 00:00:00 2000 GMT", "notAfter": "Jan  1 00:00:00 2999 GMT"}
+        check(cert_sender_id(dict(valid, subject=((("commonName", "a" * 64),),)))[0] == "a" * 64
+              and cert_sender_id(dict(valid, subject=((("commonName", "a" * 65),),)))[0] is None
+              and cert_sender_id(dict(valid, subject=((("commonName", "alpha\n"),),)))[0] is None,
+              "3 cert_sender_id: 64 characters pass, 65 characters and a trailing newline do not")
 
         spoof = dict(REC, sender_auth={"method": "mtls", "id": "beta"},
                      siem={"sender": {"auth": {"method": "mtls", "id": "beta"}}})
@@ -268,6 +284,29 @@ def main() -> int:
         check(m.get("http_tls_handshake_failed") == c.tls_handshake_failed and "http_tls_cert_rejected" in m,
               "metrics: the TLS counters are exported")
     finally:
+        c.stop()
+    bus = Bus()
+    fresh = Fresh(bus)
+    c = HttpJsonCollector(bus, ingest_token=None, tls_context=ctx, host="127.0.0.1", port=0,
+                          max_connections_per_peer=2, handshake_timeout_s=30)
+    c.start()
+    holders = []
+    try:
+        holders = [socket.create_connection(("127.0.0.1", c.port), timeout=5) for _ in range(2)]
+        time.sleep(0.2)
+        st = post(c.port, pki.client_context(alpha))
+        refused_peer = wait_for(lambda: c.conn_refused_peer == 1)
+        for h in holders:
+            h.close()
+        holders = []
+        ok_after = wait_for(lambda: post(c.port, pki.client_context(alpha))[0] == 200, timeout=10)
+        check(st[0] is None and refused_peer and ok_after and len(fresh.new()) == 1
+              and c.metrics().get("http_conn_refused_peer") == 1,
+              "3 an address holding its connection cap without finishing a handshake gets no further slot "
+              f"(counted); once it lets go, a certificate POST passes ({st})")
+    finally:
+        for h in holders:
+            h.close()
         c.stop()
     pm = HttpJsonCollector(Bus(), ingest_token=None, tls_context=ctx, port=0, metrics_prefix="mtls_http_").metrics()
     check(set(pm) and all(k.startswith("mtls_http_") for k in pm),
@@ -307,7 +346,8 @@ def main() -> int:
     # 6. syslog over TLS -------------------------------------------------------------------------------------
     bus = Bus()
     fresh = Fresh(bus)
-    s = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=ctx, idle_timeout_s=5)
+    s = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=crl_ctx,
+                        idle_timeout_s=5)
     s.start()
     try:
         check(syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE), frame(SYSLOG_LINE)]) is None
@@ -322,7 +362,8 @@ def main() -> int:
               and all(m.payload["raw"] == SYSLOG_LINE.decode() for m in msgs),
               "6 each frame is signed by ws1 and carries the line unchanged")
         for label, issued in (("no client certificate", None), ("another CA, same CN", rogue),
-                              ("expired", expired)):
+                              ("expired", expired), ("not yet valid", future),
+                              ("serverAuth-only usage", server_only), ("revoked (CRL)", revoked)):
             before = s.events_tls_handshake_failed
             syslog_send(s.port, pki.client_context(issued), [frame(SYSLOG_LINE)])
             counted = wait_for(lambda: s.events_tls_handshake_failed == before + 1)
@@ -331,8 +372,10 @@ def main() -> int:
                   f"6 {label}: handshake refused, counted, nothing produced")
         before = s.events_tls_cert_rejected
         syslog_send(s.port, pki.client_context(bad_cn), [frame(SYSLOG_LINE)])
-        check(wait_for(lambda: s.events_tls_cert_rejected == before + 1) and not fresh.new(),
-              "6 a CN that is no sender id: connection closed before any frame, counted, nothing produced")
+        syslog_send(s.port, pki.client_context(nl_cn), [frame(SYSLOG_LINE)])
+        check(wait_for(lambda: s.events_tls_cert_rejected == before + 2) and not fresh.new(),
+              "6 a CN that is no sender id (a space, a trailing newline): connection closed before any frame, counted, "
+              "nothing produced")
         real_time = tcp_mod.time
         tcp_mod.time = type("_Later", (), {"time": staticmethod(lambda: real_time.time() + 3650 * 86400),
                                            "sleep": staticmethod(real_time.sleep),
@@ -358,6 +401,56 @@ def main() -> int:
           and plain["meta"]["ingest_id"] not in (a["meta"]["ingest_id"], b["meta"]["ingest_id"])
           and "sender_auth" not in plain["meta"],
           "6 deterministic ids: the same sender repeats its id, another sender (or no sender) gets another")
+    forged_line = json.dumps(["sender-v1", "syslog_tls", "alpha", "generic_syslog", "same line"],
+                             separators=(",", ":"))
+    check(build_raw_event(forged_line, deterministic_id=True)["meta"]["ingest_id"] != a["meta"]["ingest_id"],
+          "6 a plaintext line spelling out alpha's digest input does not get alpha's ingest_id (domain separated)")
+    bus = Bus()
+    s = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=ctx,
+                        handshake_timeout_s=30)
+    s.start()
+    stall = socket.create_connection(("127.0.0.1", s.port), timeout=10)
+    try:
+        time.sleep(0.3)   # the server has wrapped the socket and waits for a ClientHello
+        t0 = time.monotonic()
+        s.stop()
+        stall.settimeout(5)
+        try:
+            closed = stall.recv(1) == b""
+        except ConnectionError:
+            closed = True
+        except socket.timeout:
+            closed = False
+        check(closed and time.monotonic() - t0 < 5,
+              f"6 stop() closes a connection still in its TLS handshake ({time.monotonic() - t0:.1f}s)")
+    finally:
+        stall.close()
+    import main as ws1_main  # noqa: PLC0415
+    from shared.log import get_logger  # noqa: PLC0415
+    saved = {k: os.environ.get(k) for k in ws1_main.SYSLOG_TLS_SWITCH_ENV + ws1_main.MTLS_SWITCH_ENV}
+    try:
+        for k in saved:
+            os.environ.pop(k, None)
+        os.environ.update({"SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
+                           "SYSLOG_TLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_HOST": "127.0.0.1",
+                           "SYSLOG_TLS_PORT": str(_free_port())})
+        udp_side = SyslogTCPServer(Bus(), port=0, max_events_per_sec=1)
+        started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
+        try:
+            (label, tls_listener), = started
+            check(label == "syslog-tls" and tls_listener.dispatcher is not udp_side.dispatcher
+                  and "tls_events_produced" in tls_listener.metrics(),
+                  "6 the daemon's syslog-TLS listener owns its dispatcher: its rate budget and counters "
+                  "(tls_events_*) are not the unauthenticated listeners'")
+        finally:
+            for _l, listener in started:
+                listener.stop()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     check(cert_sender_id({"subject": ((("commonName", "alpha"),),), "notBefore": "Jan  1 00:00:00 2000 GMT",
                           "notAfter": "Jan  1 00:00:00 2001 GMT"})[0] is None,
           "6 cert_sender_id refuses a certificate outside its validity period (resumed-session guard)")
@@ -404,13 +497,17 @@ def main() -> int:
     check(KEY not in out, "7 the signing key never reaches the daemon's output")
     for label, extra in (("a missing client CA (HTTP)", {"INGEST_MTLS_CLIENT_CA_FILE": ""}),
                          ("a missing server key (syslog TLS)", {"SYSLOG_TLS_KEY_FILE": ""}),
-                         ("no FENGARDE_SENDER_AUTH_KEY", {"FENGARDE_SENDER_AUTH_KEY": None})):
+                         ("no FENGARDE_SENDER_AUTH_KEY", {"FENGARDE_SENDER_AUTH_KEY": None}),
+                         ("only SYSLOG_TLS_HOST / SYSLOG_TLS_PORT set",
+                          {"SYSLOG_TLS_CERT_FILE": "", "SYSLOG_TLS_KEY_FILE": "", "SYSLOG_TLS_CLIENT_CA_FILE": "",
+                           "SYSLOG_TLS_CRL_FILE": ""})):
         env = daemon_env(**extra)
         env = {k: v for k, v in env.items() if v}
         proc = subprocess.run([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-        check(proc.returncode == 2 and KEY not in proc.stdout + proc.stderr,
-              f"7 {label}: the daemon exits with status 2 ({proc.returncode})")
+        out = proc.stdout + proc.stderr
+        check(proc.returncode == 2 and KEY not in out and "is configured but did not start" in out,
+              f"7 {label}: the daemon exits with status 2, saying which listener did not start ({proc.returncode})")
 
     tmp.cleanup()
     print()

@@ -125,9 +125,10 @@ class TenantTokenBuckets:
 DEFAULT_SOURCE_TYPE = "generic_syslog"
 
 
-def _deterministic_ingest_id(line: str) -> str:
-    """SHA-256-derived UUID-like id (mirrors WS-2's generic_syslog parser)."""
-    digest = hashlib.sha256(line.encode("utf-8", errors="replace")).hexdigest()
+def _deterministic_ingest_id(line: str, *, prefix: bytes = b"") -> str:
+    """SHA-256-derived UUID-like id (mirrors WS-2's generic_syslog parser). ``prefix`` separates domains: a byte
+    such as 0xFF never occurs in UTF-8, so no line alone can hash to a prefixed id."""
+    digest = hashlib.sha256(prefix + line.encode("utf-8", errors="replace")).hexdigest()
     return f"{digest[0:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:32]}"
 
 
@@ -144,8 +145,10 @@ def build_raw_event(line: str, *, deterministic_id: bool = False,
     signature over it (``shared/sender_auth.py``), exactly like an HTTP per-sender token; a deterministic id also
     hashes the sender, so another sender cannot produce the same id with the same line."""
     if deterministic_id and sender_auth:
+        # The 0xFF prefix never occurs in a line's UTF-8, so no plaintext line can hash to a sender-bound id.
         ingest_id = _deterministic_ingest_id(json.dumps(
-            ["sender-v1", sender_auth[0], sender_auth[1], source_type, line], separators=(",", ":")))
+            ["sender-v1", sender_auth[0], sender_auth[1], source_type, line], separators=(",", ":")),
+            prefix=b"\xff")
     elif deterministic_id:
         # A declared type is part of the digest, so one line received on two differently declared ports keeps two
         # ids; the generic_syslog digest is unchanged (byte-identical to before).

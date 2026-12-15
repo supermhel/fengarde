@@ -165,7 +165,11 @@ make up-hardened MTLS=1                   # also: make rotate-hardened MTLS=1, m
 
 ws1 then listens on 8555/tcp (HTTPS `POST /v1/ingest`, the same query parameters and headers as the
 token listener, no `Authorization` header) and 6514/tcp (syslog over TLS, RFC 5425, octet-counting
-framing: rsyslog `StreamDriver.Mode=1`, syslog-ng `transport("tls")` with `framed`). Both require a
+framing only: a newline-framed sender's first line closes the connection). rsyslog: `omfwd` with
+`StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
+`TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
+driver with `transport("tls")`, which frames by octet count (the `network()` driver does not).
+Not tested with either shipper yet. Both require a
 client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
 (`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`
 like a token id. These ports are not behind Caddy: a proxy that terminates TLS would hide the
@@ -175,7 +179,9 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
   nothing else: any certificate it signed names a sender by its CN. The CN must be 1-64 characters
   of `A-Z a-z 0-9 . _ : @ -`, exactly one per certificate; others are refused (HTTP 403, syslog
   connection closed). Give each sender certificate the `clientAuth` extended key usage; one that
-  lists only `serverAuth` is refused.
+  lists only `serverAuth` is refused. **Issue no intermediate CA from it** (`pathLenConstraint=0` on
+  the sender CA): OpenSSL accepts a chain through a sub-CA, so a sub-CA could name any sender, and
+  ws1 does not limit the chain length.
 - **Files.** `server.pem` / `server.key` are ws1's own certificate for these two ports (its SAN must
   match the name senders connect to). The directory is mounted read-only; ws1 runs as uid 10001, so
   make the key readable for it (`chown 10001 server.key; chmod 0400 server.key`). A missing or
@@ -187,8 +193,18 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
 - **Revocation.** Revoke at the CA, replace `crl.pem`, restart ws1 (`make up-hardened MTLS=1`
   does not restart it for a file change: `docker compose ... restart ws1-collectors`). ws1 reads the
   CRL only at start. Without a CRL, a certificate stays valid until it expires or the CA is replaced.
-- **CA rollover.** Put both CAs in `client-ca.pem`, move the senders, then remove the old CA and
-  restart.
+  **With a CRL the check fails closed:** once the CRL is past its `nextUpdate`, every sender is
+  refused, so replace it (and restart ws1) before that date; and `crl.pem` needs a CRL of every CA
+  in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). `crl.pem` holds CRLs
+  only: a certificate in it stops ws1 at start.
+- **CA rollover.** Put both CAs in `client-ca.pem` (with a CRL: both CAs' CRLs in `crl.pem`), move
+  the senders, then remove the old CA and restart.
+- **Load.** One address holds at most 4 connections on 8555 (`INGEST_MTLS_MAX_CONN_PER_PEER`), so
+  a host that never finishes its handshake cannot take every slot (`INGEST_HTTP_MAX_CONCURRENT`,
+  default 16; `mtls_http_conn_refused_peer` counts refusals). Syslog over TLS has its own rate
+  budget (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, counters `tls_events_*`): plain UDP and TCP traffic
+  cannot spend it. Setting any `INGEST_MTLS_*` or `SYSLOG_TLS_*` variable switches that listener on:
+  without its certificate files ws1 stops with status 2.
 - **Tested zero-infra only** (`services/ws1-collectors/test_client_cert_identity.py`,
   `tools/test_sender_trust_s2.py` section g, the overlay in `tools/test_check_open_surfaces.py`). The
   overlay has not been booted on a live stack, and no real shipper has been tested as a client.

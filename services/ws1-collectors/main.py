@@ -48,6 +48,13 @@ SYSLOG_TLS_DEFAULT_PORT = 6514
 #: Setting any of these turns the listener on (and a missing companion setting then stops ws1 with status 2).
 MTLS_ENV = ("INGEST_MTLS_CERT_FILE", "INGEST_MTLS_KEY_FILE", "INGEST_MTLS_CLIENT_CA_FILE")
 SYSLOG_TLS_ENV = ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLIENT_CA_FILE")
+# Any of these set means the operator wants the listener: a missing certificate setting then stops ws1 (status 2)
+# instead of leaving the listener silently off.
+MTLS_SWITCH_ENV = MTLS_ENV + ("INGEST_MTLS_CRL_FILE", "INGEST_MTLS_HOST", "INGEST_MTLS_PORT",
+                              "INGEST_MTLS_MAX_CONN_PER_PEER")
+SYSLOG_TLS_SWITCH_ENV = SYSLOG_TLS_ENV + ("SYSLOG_TLS_CRL_FILE", "SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT")
+#: Open connections one address may hold on the client-certificate HTTP listener (INGEST_MTLS_MAX_CONN_PER_PEER).
+MTLS_DEFAULT_MAX_CONN_PER_PEER = 4
 
 MOCKS = HERE / "mocks"
 
@@ -349,20 +356,23 @@ class ClientCertStartError(Exception):
     """A client-certificate listener the operator configured did not start (ws1 exits with status 2)."""
 
 
-def start_client_cert_listeners(bus, log, *, dispatcher=None, max_events_per_sec: float = 0) -> list:
+def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: float = 0) -> list:
     """ADR-012 S2-M: start the optional client-certificate listeners; returns ``[(label, listener), ...]``.
 
     * ``mtls-http``: HTTPS ingest (``POST /v1/ingest``) that requires a client certificate chained to
       ``INGEST_MTLS_CLIENT_CA_FILE``; the certificate's CN is the sender (method ``mtls``). Server certificate and key
       in ``INGEST_MTLS_CERT_FILE`` / ``INGEST_MTLS_KEY_FILE``, optional ``INGEST_MTLS_CRL_FILE``, bind
       ``INGEST_MTLS_HOST`` (127.0.0.1) : ``INGEST_MTLS_PORT`` (8555). Body, rate and concurrency limits are the
-      ``INGEST_HTTP_*`` ones. No spool and no bearer tokens on this port.
+      ``INGEST_HTTP_*`` ones, plus ``INGEST_MTLS_MAX_CONN_PER_PEER`` (default 4) open connections per address, so
+      one host that never finishes its handshake cannot hold every slot. No spool and no bearer tokens on this port.
     * ``syslog-tls``: RFC 5425 syslog over TLS with octet-counting framing, same certificate rules with the
       ``SYSLOG_TLS_*`` settings, bind ``SYSLOG_TLS_HOST`` (127.0.0.1) : ``SYSLOG_TLS_PORT`` (6514), method
-      ``syslog_tls``. Frame, connection and idle limits are the ``SYSLOG_TCP_*`` ones; it shares ``dispatcher``
-      (the UDP listener's: one rate cap, one spool, one set of event counters) when one is given.
+      ``syslog_tls``. Frame, connection and idle limits are the ``SYSLOG_TCP_*`` ones. It has a dispatcher, rate budget
+      and event counters (``tls_events_*``) of its OWN: unauthenticated UDP or TCP traffic must not be able to spend
+      the budget of verified senders. It writes to ``spool`` (the UDP listener's, drained by the UDP loop) when one
+      is given.
 
-    A listener is on when any of its certificate settings is set. Both need ``FENGARDE_SENDER_AUTH_KEY`` (to sign
+    A listener is on when any of its settings (``MTLS_SWITCH_ENV``, ``SYSLOG_TLS_SWITCH_ENV``) is set. Both need ``FENGARDE_SENDER_AUTH_KEY`` (to sign
     ``meta.sender_auth``). Any failure (a missing companion setting, an unreadable or non-PEM file, a CA file with no
     CA, a CRL file with no CRL, no usable key, a bind failure) raises ``ClientCertStartError`` after stopping what
     this call already started: the operator asked for authenticated ingest, so ws1 must not run without it."""
@@ -375,7 +385,7 @@ def start_client_cert_listeners(bus, log, *, dispatcher=None, max_events_per_sec
         log.error(f"{what} not started", error=str(exc))
         raise ClientCertStartError(what) from None
 
-    if any(env.get(k) for k in MTLS_ENV):
+    if any(env.get(k) for k in MTLS_SWITCH_ENV):
         try:
             ctx = build_server_context(env.get("INGEST_MTLS_CERT_FILE"), env.get("INGEST_MTLS_KEY_FILE"),
                                        env.get("INGEST_MTLS_CLIENT_CA_FILE"), env.get("INGEST_MTLS_CRL_FILE"),
@@ -389,6 +399,8 @@ def start_client_cert_listeners(bus, log, *, dispatcher=None, max_events_per_sec
                                               INGEST_DEFAULT_MAX_EVENTS_PER_SEC, log),
                 max_concurrent=_int_env("INGEST_HTTP_MAX_CONCURRENT", 16, log),
                 max_events_per_sec_per_source=_float_env("INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE", 0, log),
+                max_connections_per_peer=_int_env("INGEST_MTLS_MAX_CONN_PER_PEER", MTLS_DEFAULT_MAX_CONN_PER_PEER,
+                                                  log),
                 extra_source_types=[s for s in env.get("INGEST_HTTP_EXTRA_SOURCE_TYPES", "").split(",")],
                 logger=log)
             listener.start()
@@ -397,7 +409,7 @@ def start_client_cert_listeners(bus, log, *, dispatcher=None, max_events_per_sec
         started.append(("mtls-http", listener))
         log.info("client-certificate HTTP ingest listening", host=listener.host, port=listener.port,
                  crl=bool(env.get("INGEST_MTLS_CRL_FILE")))
-    if any(env.get(k) for k in SYSLOG_TLS_ENV):
+    if any(env.get(k) for k in SYSLOG_TLS_SWITCH_ENV):
         try:
             ctx = build_server_context(env.get("SYSLOG_TLS_CERT_FILE"), env.get("SYSLOG_TLS_KEY_FILE"),
                                        env.get("SYSLOG_TLS_CLIENT_CA_FILE"), env.get("SYSLOG_TLS_CRL_FILE"),
@@ -411,7 +423,7 @@ def start_client_cert_listeners(bus, log, *, dispatcher=None, max_events_per_sec
                 max_connections=_int_env("SYSLOG_TCP_MAX_CONNECTIONS", TCP_DEFAULT_MAX_CONNECTIONS, log),
                 idle_timeout_s=_float_env("SYSLOG_TCP_IDLE_TIMEOUT_S", TCP_DEFAULT_IDLE_TIMEOUT_S, log),
                 max_connections_per_peer=_int_env("SYSLOG_TCP_MAX_CONN_PER_PEER", 16, log),
-                dispatcher=dispatcher, logger=log)
+                spool=spool, logger=log)
             listener.start()
         except (ValueError, OSError) as exc:
             fail("syslog over TLS", exc)
@@ -614,7 +626,7 @@ def main() -> None:
     # operator asked for authenticated ingest, so one that does not start stops ws1 with status 2.
     try:
         cert_listeners = start_client_cert_listeners(
-            bus, log, dispatcher=udp.dispatcher if udp is not None else None,
+            bus, log, spool=getattr(udp, "_spool", None) if udp is not None else None,
             max_events_per_sec=_float_env("SYSLOG_TCP_MAX_EVENTS_PER_SEC", DEFAULT_MAX_EVENTS_PER_SEC, log))
     except ClientCertStartError as exc:
         log.error(f"exiting: {exc} is configured but did not start", exit_code=2)
