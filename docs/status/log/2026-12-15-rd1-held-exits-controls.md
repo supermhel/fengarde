@@ -1,7 +1,7 @@
 ---
 date: 2026-12-15
 area: [causal-keys]
-prs: []
+prs: [325]
 claims: [reconstructed-real-capture, reconstructed-synthetic]
 ---
 # Held exits in the lineage tracker; all 12 controls run on the RD1 capture: still insufficient_n
