@@ -248,17 +248,19 @@ claims:
   readme: intro
   quote: "an opt-in HA profile (live-kill-tested, not just wired)"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job ha-live (the HA part, row cap-ha)"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
     - path: services/ws3-indexer/test_nis2_template.py
     - path: services/ws3-indexer/test_rbac_api.py
-  note: "Each part has its own row below; HA is a recorded live run, not a CI job. The row runs where its weakest part runs, and that is HA: the recorded run of row cap-ha."
-  recorded:
-    date: "2026-10-23"
-    cmd: "docker compose -p lpha -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d, then the master-kill rounds (items 1, 2 and 5)"
-    output: docs/archive/handoff/live-proof-ha-2026-10-23.md
-  why_manual: "Because of the HA part: no CI job boots the HA profile (row cap-ha says why and names the path to one). The other parts are covered by their own rows."
+  note: >-
+    Each part has its own row below, and the row runs where its weakest part runs. The NIS2, report,
+    RBAC/MFA/audit, multi-tenancy and local-AI parts run in the gate (rows such as eval-nis2-demo,
+    cap-tenancy, why-ai-local). The HA part was a recorded live run (2026-10-23) until 2026-12-15, when CI
+    job ha-live started booting the HA profile and killing its Redis master and an OpenSearch node (row
+    cap-ha); so the row is live-ci, not gate.
   exit: "Any part's own row leaves PASS."
 
 # ----------------------------------------------------------------- Why FENGARDE
@@ -711,15 +713,24 @@ claims:
 
 - id: cap-ha
   area: ha
-  claim: "HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested."
+  claim: "HA profile: Sentinel failover (promotion 5-7 s in the recorded runs, under 8 s checked in CI; no acked message lost) and OpenSearch write round-robin, live-kill-tested."
   source: README.md
   readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion took 5-7 s in each of five consecutive master kills"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
-    - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
+    - path: .github/workflows/ci.yml
+      cmd: "CI job ha-live (steps: make ha-verify; OpenSearch store indexes through a survivor after a node kill)"
     - path: tools/sentinel_failover_live.py
+      cmd: FENGARDE_E2E_STRICT=1 python tools/sentinel_failover_live.py
+    - path: tools/chaos_failover_test.py
+      cmd: FENGARDE_E2E_STRICT=1 python tools/chaos_failover_test.py
+    - path: tools/ha_promotion.py
+      cmd: python tools/test_ha_promotion.py
+    - path: services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
+      cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
+    - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
   note: >-
     Corrected 2026-12-01: the README said "about 1 s promotion"; the recorded runs
     show 6-7 s (item 1) and 5-7 s (five soak rounds), and
@@ -727,20 +738,32 @@ claims:
     supports ~1 s, so the README text now states the measured range. "No message lost"
     holds (700 produced, 0 lost, window missing=0) but one run saw 420 deliveries
     refused with NOREPLICAS while replicas re-attached; all were reclaimed.
-    Recorded live runs on one laptop, not a CI job.
-  recorded:
-    date: "2026-10-23"
-    cmd: "docker compose -p lpha -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d, then five Redis master kills over 11 min 40 s with 700 alerts at 1/s (item 2), and one of three OpenSearch nodes stopped while indexing (item 5)"
-    output: docs/archive/handoff/live-proof-ha-2026-10-23.md
-  why_manual: >-
-    No CI job boots the HA profile (three OpenSearch nodes, a Redis master with replicas and three
-    Sentinels); the live CI jobs run the single-node base stack, and ha-compose-config only resolves the
-    HA file. The run kills containers and times the promotion, which a services: container cannot do.
-    Nothing makes it impossible: a GitHub-hosted runner (16 GB) can hold the profile. Path: a scheduled
-    or on-demand CI job that boots the HA profile and runs `make ha-verify`
-    (tools/sentinel_failover_live.py and tools/chaos_failover_test.py), with the 5-7 s promotion range
-    as its pass bound.
-  exit: "A re-run measures a promotion time outside 5-7 s or loses messages."
+    Those were recorded live runs on one laptop (2026-10-23: five master kills over 11 min 40 s with 700
+    alerts at 1/s, and one of three OpenSearch nodes stopped while indexing).
+    2026-12-15: CI job ha-live boots the HA profile on fresh volumes (a Redis primary with two replicas and
+    three Sentinels, a 3-node OpenSearch cluster, the app services on Sentinel) and kills. `make ha-verify`
+    kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window counter client
+    follows the promotion and its count survives) and tools/chaos_failover_test.py (every write the bus
+    acked is on the new master; refused writes are FIX 23 working and are not counted). In CI, "no message
+    lost" therefore means the probes' own writes (about 20 bus messages and a 5-hit window count per run),
+    not 700 alerts flowing through the pipeline as in the recorded run. Each kill waits until the master
+    lists both replicas as online, as the recorded rounds waited for them. Each promotion is timed from
+    the killed container's exit (State.FinishedAt) to the earliest +switch-master a Sentinel logs, both on
+    the Docker daemon's clock (tools/ha_promotion.py). 8 s or more fails, because "5-7 s" counted in whole
+    seconds as the recorded runs did no longer holds. Under 5 s, and from 7 s up to 8 s, the job passes with
+    a GitHub ::warning:: annotation on the run, because a faster promotion does not break the claim. It has been recorded at the same settings: 2.9 s under load in
+    docs/design/ws8-shared-correlator-state.md, and 4.3-4.9 s above. So CI checks the upper end of the
+    README's range, not the lower one. Then opensearch-1 is killed, and WS-3's multi-node store
+    (OpenSearchStore, driven from the host) must still index through a survivor. FENGARDE_E2E_STRICT=1
+    makes a skip a failure. Scope: the job runs on pushes to main, manual
+    runs and PRs that touch what the profile boots (job changes, output ha), not on every PR, and it is not
+    a required check. It kills twice per run with probe traffic, not five times under 700 alerts at 1/s;
+    the README's "five consecutive master kills" stays the recorded run's number.
+    First run: CI run 49611876435, job ha-live 152823623857, 2026-12-15 on PR #327 head 7c27dd91 (main
+    with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
+    after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
+    skip; the job took 3 min 33 s.
+  exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow
 - id: cap-console
