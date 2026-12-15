@@ -1,0 +1,133 @@
+"""The deployment's tenants: one allow-list the services share (owner decision
+2026-12-15, ADR-013 follow-up: an allow-list, not a numeric tenant cap).
+
+Source, first match wins:
+
+1. ``FENGARDE_TENANTS``: comma-separated tenant ids, an override for a single
+   host or a test.
+2. The file ``FENGARDE_TENANTS_FILE``, by default ``allowed-tenants.txt`` in
+   ``contracts/tenants/`` (the directory of the per-tenant rule files, the
+   ``tenants-config`` volume in Compose): one tenant id per line, ``#``
+   starts a comment.
+3. Neither: ``default`` plus ``TENANT_ID`` when it is set (the tenant the
+   collectors stamp), so the zero-config demo and a single renamed tenant work
+   without a file.
+
+The per-tenant rule files (``<tenant>.yml``) are not the list: a tenant with
+no rule file gets every global rule, so their presence cannot mean "known
+tenant" (contracts/tenants/README.md).
+
+Every id must pass ``shared.envelope.valid_tenant_id``. A bad entry, or a file
+or variable that names no tenant, is an error (:class:`TenantListError`), never
+a silently smaller or larger list. Today ws10-sealer reads it (unknown tenants
+are dead-lettered before any log is opened); ws3 and ws4 can read the same
+list later.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Mapping
+
+from shared.envelope import valid_tenant_id
+
+ENV_LIST = "FENGARDE_TENANTS"                # comma-separated; set but naming nobody = unset
+ENV_FILE = "FENGARDE_TENANTS_FILE"
+FILE_NAME = "allowed-tenants.txt"
+DEFAULT_TENANT = "default"
+MAX_TENANTS = 10_000                       # a list is read whole; this bounds a broken file
+
+
+class TenantListError(ValueError):
+    """The tenant list cannot be used; the message says where and why."""
+
+
+def default_file() -> Path:
+    """`contracts/tenants/allowed-tenants.txt` beside the services: the repo
+    layout (services/shared -> repo root) or the image layout (/app/shared
+    -> /app)."""
+    here = Path(__file__).resolve().parent
+    for base in (here.parent.parent, here.parent):
+        cand = base / "contracts" / "tenants"
+        if cand.is_dir():
+            return cand / FILE_NAME
+    return here.parent.parent / "contracts" / "tenants" / FILE_NAME
+
+
+def _check(ids: list[str], where: str) -> frozenset[str]:
+    bad = [t for t in ids if not valid_tenant_id(t)]
+    if bad:
+        raise TenantListError(f"{where}: not a valid tenant id: {bad[0][:64]!r}"
+                              f"{f' (and {len(bad) - 1} more)' if len(bad) > 1 else ''}")
+    if not ids:
+        raise TenantListError(f"{where} names no tenant")
+    if len(set(ids)) > MAX_TENANTS:
+        raise TenantListError(f"{where} names more than {MAX_TENANTS} tenants")
+    return frozenset(ids)
+
+
+def parse_file(text: str, where: str) -> frozenset[str]:
+    ids = []
+    for line in text.splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            ids.append(entry)
+    return _check(ids, where)
+
+
+class TenantAllowList:
+    """The allowed tenant ids, re-read when the file changes (:meth:`refresh`)."""
+
+    def __init__(self, env: Mapping[str, str] | None = None):
+        self._env = dict(os.environ if env is None else env)
+        self._stamp: tuple[int, int] | None = None
+        self.path: Path | None = None
+        self.tenants, self.source = self._load()
+
+    def _load(self) -> tuple[frozenset[str], str]:
+        listed = [t.strip() for t in self._env.get(ENV_LIST, "").split(",") if t.strip()]
+        if listed:                                   # set but naming nobody counts as unset
+            self.path = None
+            return _check(listed, ENV_LIST), ENV_LIST
+        path = Path(self._env.get(ENV_FILE) or default_file())
+        self.path = path
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            self._stamp = None
+            ids = [DEFAULT_TENANT]
+            extra = self._env.get("TENANT_ID", "").strip()
+            if extra and extra != DEFAULT_TENANT:
+                ids.append(extra)
+            return _check(ids, "the built-in default (default, TENANT_ID)"), "default"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise TenantListError(f"{path}: unreadable ({exc})") from None
+        self._stamp = (st.st_mtime_ns, st.st_size)
+        return parse_file(text, str(path)), str(path)
+
+    def allows(self, tenant_id: str) -> bool:
+        return tenant_id in self.tenants
+
+    def refresh(self) -> bool:
+        """Re-read the file if it appeared, changed or went away; returns True
+        if the list changed. Raises TenantListError and keeps the old list
+        when the new file is not usable."""
+        if self.source == ENV_LIST or self.path is None:
+            return False
+        try:
+            st = self.path.stat()
+            stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            stamp = None
+        if stamp == self._stamp:
+            return False
+        try:
+            tenants, source = self._load()
+        except TenantListError:
+            self._stamp = stamp              # report a bad file once, not on every tick
+            raise
+        changed = tenants != self.tenants
+        self.tenants, self.source = tenants, source
+        return changed

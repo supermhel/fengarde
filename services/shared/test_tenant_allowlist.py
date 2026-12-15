@@ -1,0 +1,113 @@
+"""shared.tenant_allowlist: the deployment's tenant allow-list (owner decision
+2026-12-15). Order of sources (FENGARDE_TENANTS, the file, the built-in
+default), the file format, refusals, and reloading.
+
+Run: python services/shared/test_tenant_allowlist.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from shared.tenant_allowlist import (  # noqa: E402
+    ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, TenantAllowList, TenantListError, default_file,
+)
+
+FAILS: list[str] = []
+
+
+def check(cond: object, msg: str) -> None:
+    if not cond:
+        FAILS.append(msg)
+        print(f"  [FAIL] {msg}")
+
+
+def refused(env: dict) -> str | None:
+    try:
+        TenantAllowList(env)
+    except TenantListError as exc:
+        return str(exc)
+    return None
+
+
+def main() -> int:
+    tmp = Path(tempfile.mkdtemp(prefix="tenant-list-"))
+    missing = str(tmp / "nope.txt")
+
+    # 3. no variable, no file: default (+ TENANT_ID)
+    a = TenantAllowList({ENV_FILE: missing})
+    check(a.tenants == frozenset({"default"}) and a.source == "default" and a.allows("default")
+          and not a.allows("acme"), f"no file: only 'default' ({a.tenants}, {a.source})")
+    a = TenantAllowList({ENV_FILE: missing, "TENANT_ID": "acme"})
+    check(a.tenants == frozenset({"default", "acme"}), f"no file: default plus TENANT_ID ({a.tenants})")
+    check(refused({ENV_FILE: missing, "TENANT_ID": "Bad_Tenant"}) is not None,
+          "an invalid TENANT_ID is refused, not dropped")
+
+    # 2. the file
+    f = tmp / FILE_NAME
+    f.write_text("# the deployment's tenants\ndefault\n\nacme   # main customer\n  beta\n", encoding="utf-8")
+    a = TenantAllowList({ENV_FILE: str(f), "TENANT_ID": "gamma"})
+    check(a.tenants == frozenset({"default", "acme", "beta"}) and a.source == str(f),
+          f"the file: one id per line, comments and blanks skipped, TENANT_ID not added ({a.tenants})")
+    f.write_text("acme\nNot Valid\n", encoding="utf-8")
+    msg = refused({ENV_FILE: str(f)})
+    check(msg is not None and "not a valid tenant id" in msg, f"an invalid entry refuses the whole file ({msg})")
+    f.write_text("# nobody yet\n\n", encoding="utf-8")
+    msg = refused({ENV_FILE: str(f)})
+    check(msg is not None and "names no tenant" in msg, f"a file that names no tenant is refused ({msg})")
+    f.write_text("\n".join(f"t{i}" for i in range(MAX_TENANTS + 1)), encoding="utf-8")
+    msg = refused({ENV_FILE: str(f)})
+    check(msg is not None and "more than" in msg, f"a file over {MAX_TENANTS} tenants is refused ({msg})")
+
+    # 1. the variable wins
+    f.write_text("acme\n", encoding="utf-8")
+    a = TenantAllowList({ENV_LIST: " default , zulu ", ENV_FILE: str(f)})
+    check(a.tenants == frozenset({"default", "zulu"}) and a.source == ENV_LIST,
+          f"{ENV_LIST} overrides the file ({a.tenants})")
+    check(refused({ENV_LIST: "default,UPPER"}) is not None, f"an invalid id in {ENV_LIST} is refused")
+    check(refused({ENV_LIST: " , "}) is None and TenantAllowList({ENV_LIST: " , ", ENV_FILE: missing}).source == "default",
+          f"an empty {ENV_LIST} counts as unset")
+
+    # refresh
+    f.write_text("default\n", encoding="utf-8")
+    a = TenantAllowList({ENV_FILE: str(f)})
+    check(a.refresh() is False, "refresh with no change reports no change")
+    f.write_text("default\nacme\n", encoding="utf-8")
+    os.utime(f, ns=(1, 1))
+    check(a.refresh() is True and a.allows("acme"), "refresh picks up a changed file")
+    f.write_text("default\nBROKEN\n", encoding="utf-8")
+    os.utime(f, ns=(2, 2))
+    try:
+        a.refresh()
+        raised = False
+    except TenantListError:
+        raised = True
+    check(raised and a.tenants == frozenset({"default", "acme"}), "a bad new file raises and keeps the old list")
+    check(a.refresh() is False, "the same bad file is reported once, not on every refresh")
+    f.unlink()
+    check(a.refresh() is True and a.tenants == frozenset({"default"}) and a.source == "default",
+          "a removed file falls back to the built-in default")
+    b = TenantAllowList({ENV_LIST: "default"})
+    check(b.refresh() is False, f"a list from {ENV_LIST} is never reloaded")
+
+    # where the file is looked for
+    d = default_file()
+    check(d.name == FILE_NAME and d.parent.name == "tenants" and d.parent.parent.name == "contracts",
+          f"the default file is contracts/tenants/{FILE_NAME} ({d})")
+
+    if FAILS:
+        print(f"[FAIL] shared tenant allow-list: {len(FAILS)} check(s) failed")
+        return 1
+    print("[OK] shared tenant allow-list: FENGARDE_TENANTS, then contracts/tenants/allowed-tenants.txt, then "
+          "default plus TENANT_ID; invalid, empty or oversized lists refused; reload on change keeps the old "
+          "list on a bad file")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
