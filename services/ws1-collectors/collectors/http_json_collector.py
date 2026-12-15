@@ -194,7 +194,8 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
 #: port declared ``siemens_netsyslog`` (SYSLOG_EXTRA_LISTENERS). Path to yes for HTTP: move it to
 #: REGISTERED_SOURCE_TYPES with an HTTP text-line test for it. The drift check in test_http_json_ingest.py subtracts this
 #: set from the ws2 registry before comparing.
-NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"siemens_netsyslog"})
+#: ruggedcom_ros (RUGGEDCOM ROS switches, which send RFC 3164 over UDP) is kept syslog-only for the same reason.
+NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"ruggedcom_ros", "siemens_netsyslog"})
 
 FORMATS = ("ndjson", "json-array")
 

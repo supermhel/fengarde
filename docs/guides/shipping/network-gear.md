@@ -132,7 +132,7 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
 
     This override is illustrative: it was not run through `docker compose config` or a live stack.
 - **What can be declared:** text-line parsers only (`cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`,
-  `siemens_netsyslog`).
+  `ruggedcom_ros`, `siemens_netsyslog`).
   A typo, a JSON parser, a repeated port or a port ws1 already uses is refused at startup: ws1 logs it and `/health`
   answers 503 until it is fixed, as it does when an extra port cannot bind.
 - **Lines the declared parser does not model** (another product mixed in by the relay, a firmware message the parser
@@ -184,6 +184,37 @@ its facility, and a line the parser does not map falls back to the generic path 
 **Not verified:** no device was available. The parser, the routing and both rules are tested on synthetic lines
 written from the document's templates, and no recipe here was run against real Siemens hardware. What is mapped and
 what is dropped is listed in the parser's module docstring.
+
+## Siemens RUGGEDCOM ROS switches
+
+RUGGEDCOM ROS (the Rugged Operating System of the RUGGEDCOM RS/RSG/RST/RMC switches) sends its log as RFC 3164 over
+UDP (port 514 by default) to up to five remote syslog servers, all of it on ONE facility you choose (USER or
+LOCAL0..LOCAL7; LOCAL7 by default). Configure it under Administration » Configure Syslog » Configure Remote Syslog
+Server and point it at ws1's syslog listener (UDP 5514), directly or through a relay that keeps the hostname. Keep the
+server's severity at DEBUGGING (the default) or INFORMATIONAL: the login and logout messages are Info level, and a
+stricter setting drops them.
+
+WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` by its content, whatever the
+facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
+`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), and the
+line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
+(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). HTTP ingest refuses `source_type=ruggedcom_ros` (400).
+
+What is mapped: console and network logons (password or SSH public key), failed logons and logouts (Authentication,
+3002), password changes per access level and an account deleted by emptying its user name (Account Change, 3003).
+The brute-force lockout (`Excessive failed ... service locked.`), session locks, 802.1X, RADIUS, `clearlogs`,
+configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
+The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines, but the rules
+`ot_netdevice_failed_logon_burst` and `ot_netdevice_default_credential_logon` select `siemens_netsyslog` only; ROS
+failures that carry a source address are counted by `common_bruteforce`.
+
+The templates come from the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020,
+section 1.3 "Logged Security Events"; remote logging in section 4.6.4). The manual prints no concrete date or time
+for the `{date} {time} LEVEL {temperature}` prefix and does not say whether the remote line repeats it, so the
+parser accepts the message with or without that prefix.
+
+**Not verified:** no ROS device was available. The parser and its routing are tested on synthetic lines written from
+the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`), not on real firmware output.
 
 ## Not covered
 

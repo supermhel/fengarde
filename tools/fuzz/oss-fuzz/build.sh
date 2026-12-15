@@ -34,6 +34,7 @@ FUZZ_TARGETS=(
   fuzz_modbus_anomaly
   fuzz_n8n_audit
   fuzz_opcua_audit
+  fuzz_ruggedcom_ros
   fuzz_siemens_netsyslog
   fuzz_suricata_eve
   fuzz_sysmon

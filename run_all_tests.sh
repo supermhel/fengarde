@@ -580,6 +580,9 @@ echo
 echo "== ws2 parsers: siemens_netsyslog (SCALANCE/RUGGEDCOM security syslog; synthetic lines from Siemens doc 109805218 V1.0) =="; LAST_HEADER="== ws2 parsers: siemens_netsyslog (SCALANCE/RUGGEDCOM security syslog; synthetic lines from Siemens doc 109805218 V1.0) =="
 $PY services/ws2-normalization/parsers/test_siemens_netsyslog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws2 parsers: ruggedcom_ros (RUGGEDCOM ROS security syslog; synthetic lines from ROS v5.5 manual C79000-G8976-1472-01) =="; LAST_HEADER="== ws2 parsers: ruggedcom_ros (RUGGEDCOM ROS security syslog; synthetic lines from ROS v5.5 manual C79000-G8976-1472-01) =="
+$PY services/ws2-normalization/parsers/test_ruggedcom_ros.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 inventory_diff parser (M7 Track Y): OCSF shape + edge rejection =="; LAST_HEADER="== ws2 inventory_diff parser (M7 Track Y): OCSF shape + edge rejection =="
 $PY services/ws2-normalization/parsers/test_inventory_diff.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

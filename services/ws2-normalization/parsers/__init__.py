@@ -34,6 +34,7 @@ from .m365_audit import M365AuditParser
 from .suricata_eve import SuricataEveParser, looks_like_eve
 from .zeek_json import ZeekJsonParser
 from .siemens_netsyslog import SCALANCE_PREFIXES, SiemensNetSyslogParser, claimable_from_generic
+from .ruggedcom_ros import RuggedcomRosParser
 from .plugins import discover_plugin_parsers
 
 _REGISTRY: dict[str, Parser] = {
@@ -44,7 +45,7 @@ _REGISTRY: dict[str, Parser] = {
               DnsQueryParser(), K8sAuditParser(), CefParser(), CloudTrailParser(),
               SysmonParser(), ModbusAnomalyParser(), InventoryDiffParser(),
               MailGatewayParser(), M365AuditParser(), SuricataEveParser(), ZeekJsonParser(),
-              SiemensNetSyslogParser())
+              SiemensNetSyslogParser(), RuggedcomRosParser())
 }
 
 #: Built-in parsers that read ``raw`` as one text line (``Parser.TEXT_LINE``). ws1 keeps a frozen copy
@@ -67,6 +68,18 @@ _SIEMENS_SNIFF_RE = re.compile(
     r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
     r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
     r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
+# Siemens RUGGEDCOM ROS (ruggedcom_ros.py): the documented login / logout / password templates. Each pattern needs
+# a quoted account next to ROS-specific wording ("logged in with <admin|operator|guest> level", "login attempt",
+# "cmd: Logged out", "(pub id", "Passwords <Admin|Operator|Guest> Password|Username"). Only a pre-filter: the line is
+# handed over only when the ROS parser fully parses it (_claiming_text_parser), so a look-alike stays generic.
+_ROS_SNIFF_RE = re.compile(
+    r"\buser\s+'[^\r\n]{1,128}?'\s+logged in with\s+(?:admin|operator|guest)\s+level\b"
+    r"|\bFailed\s+\S{1,16}\s+user\s+'[^\r\n]{1,128}?'\s+login attempt\b"
+    r"|\buser\s+'[^\r\n]{1,128}?,\s*cmd:\s*(?:logged|loggd)\s+out\b"
+    r"|\buser\s+'[^\r\n]{1,128}?'\s+logged out\b"
+    r"|\buser\s+\S{1,128}\s+\(pub id\s+\d{1,5}\s+fingerprint:"
+    r"|\bPasswords\s+(?:Admin|Operator|Guest)\s+(?:Password|Username)\b",
+    re.IGNORECASE)
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
 _SCALANCE_SENTENCE_RE = re.compile(
@@ -218,6 +231,8 @@ def _sniff_text(raw: str) -> Optional[Parser]:
         return _REGISTRY["dns_query"]
     if _SIEMENS_SNIFF_RE.search(raw[:4096]):
         return _REGISTRY["siemens_netsyslog"]
+    if _ROS_SNIFF_RE.search(raw[:4096]):
+        return _REGISTRY["ruggedcom_ros"]
     return None
 
 

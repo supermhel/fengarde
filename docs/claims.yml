@@ -556,10 +556,10 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "22 parsers, all to OCSF."
+  claim: "23 parsers, all to OCSF."
   source: README.md
-  readme: "Parsers (22)"
-  quote: "| **Parsers (22)** | ✅ Works |"
+  readme: "Parsers (23)"
+  quote: "| **Parsers (23)** | ✅ Works |"
   status: PASS
   runs_in: gate
   evidence:
@@ -567,7 +567,7 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
+  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
@@ -1342,7 +1342,7 @@ claims:
 
 - id: notdone-s7
   area: parsers
-  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog instead (tested on synthetic lines only)."
+  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog and the ruggedcom_ros parser reads RUGGEDCOM ROS switch security syslog instead (both tested on synthetic lines only, not on a real device)."
   source: README.md
   readme: "S7/PROFINET parser"
   quote: "| S7/PROFINET parser | 🚧 Deferred |"
@@ -1351,6 +1351,7 @@ claims:
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
     - path: services/ws2-normalization/parsers/siemens_netsyslog.py
+    - path: services/ws2-normalization/parsers/ruggedcom_ros.py
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
   note: >-
@@ -1364,8 +1365,12 @@ claims:
     (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
     Before H1 the row was NOT TESTED with runs_in none. The summary names what the
     parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
-    Parsers row says); the README's Deferred line still says "SCALANCE, RUGGEDCOM",
-    which reads wider (RUGGEDCOM ROS devices are not parsed).
+    Parsers row says).
+    2026-12-15: the README's Deferred line said "SCALANCE, RUGGEDCOM", wider than the parser.
+    The owner chose to make it true: the ruggedcom_ros parser now reads RUGGEDCOM ROS switch
+    security syslog (written from the public ROS v5.5 Configuration Manual C79000-G8976-1472-01,
+    section 1.3; synthetic lines only). The README line and the claim above name exactly what
+    each parser reads, and the guard also checks that ruggedcom_ros is registered.
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
     user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
