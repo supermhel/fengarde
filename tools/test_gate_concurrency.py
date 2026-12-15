@@ -140,11 +140,14 @@ def negative_control() -> None:
     with tempfile.TemporaryDirectory() as sync:
         argvs = [[sys.executable, "-c", _FIXED_PORT_SUITE, str(port), f"copy{i}", sync] for i in (1, 2)]
         results = run_at_once(argvs)
-    rcs = [rc for rc, _t, _o in results]
     detail = "; ".join(f"rc={rc}: {(o.strip().splitlines() or [''])[-1][:90]}" for rc, _t, o in results)
-    check(any(rc != 0 for rc in rcs),
-          f"(b) two copies of a fixed-port suite at once: at least one fails, so a fixed-port regression is caught "
-          f"({detail})")
+    # A copy fails FOR THE COLLISION: its bind was refused, or it got the other copy's token. Two copies failing for
+    # some unrelated reason (no Python, a crash) must not count as the control saying no.
+    collided = [rc != 0 and ("bind failed" in out or f"copy{3 - i}" in out)
+                for i, (rc, _t, out) in enumerate(results, start=1)]
+    check(any(collided),
+          f"(b) two copies of a fixed-port suite at once: one fails on the shared port (refused bind or the other "
+          f"copy's answers), so a fixed-port regression is caught ({detail})")
 
 
 def main() -> int:

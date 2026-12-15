@@ -175,7 +175,8 @@ full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_
 
 ### Running the gate locally
 
-Owner decision of 2026-12-15: before you push, run only the fast tier, plus the two linters CI's `quality` job runs:
+Owner decision of 2026-12-15: before you push, run only the fast tier, plus ruff and mypy as CI's `quality` job runs
+them (that job also runs `tools/coverage_gate.py` and `tools/generate_sbom.py --check`):
 
 ```sh
 GATE_TIER=fast bash run_all_tests.sh

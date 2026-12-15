@@ -363,8 +363,6 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
 # body reads the real port back via serve(on_health_bound=...). A fixed port
 # (this used to count up from 8099) made two concurrent gate runs collide.
 # --------------------------------------------------------------------------- #
-def _next_health_port():
-    return 0
 
 
 def _run_parametrized(name, body, needs_health_port=False):
@@ -384,7 +382,7 @@ def _run_parametrized(name, body, needs_health_port=False):
         try:
             unique = lambda base: _unique_topic(base)  # noqa: E731
             if needs_health_port:
-                bus, topics = body(make_bus, unique, _next_health_port())
+                bus, topics = body(make_bus, unique, 0)
             else:
                 bus, topics = body(make_bus, unique)
             print(f"  . {qualified}")
