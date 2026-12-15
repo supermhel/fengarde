@@ -8,6 +8,9 @@ Validation fails (exit 1) when:
   - the top-level `areas:` list (the SSOT.md section 1 rows, SSOT split M1) is missing,
     repeats a slug or lacks a title, or a row's `area` is not one of its slugs;
   - an evidence path does not exist;
+  - a `manual` row lacks its recorded run (`recorded:` with a YYYY-MM-DD `date`, the `cmd`
+    that was run and an `output` path that exists) or its `why_manual` (why no gate or CI
+    job can run it), or a row that is not `manual` still carries either field;
   - a row's `quote` is no longer in README.md (whitespace-insensitive), so a README
     edit to a claim forces a register edit in the same PR;
   - a README claim anchor (hero, intro, Why bullets, callouts, Try-it rows,
@@ -41,6 +44,45 @@ STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
 RUNS_IN = ("gate", "live-ci", "manual", "none")
 REQUIRED = ("id", "claim", "source", "area", "status", "runs_in", "evidence", "exit")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# `manual` rows that may still lack `recorded` / `why_manual` (roadmap H1, 2026-12-15): each is being moved by
+# another work package at the time this check landed. The set may only shrink: remove an id when its row gets
+# both fields or leaves `manual`; a listed row that no longer needs the exemption fails the check.
+RECORD_PENDING = frozenset({"why-ai-quality", "cap-ai-triage", "perf-live", "perf-zero-infra"})
+
+
+def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
+    """A `manual` row names its recorded run and why it is not automated; other rows carry neither."""
+    errs: list[str] = []
+    rid = row.get("id")
+    rec, why = row.get("recorded"), row.get("why_manual")
+    if row.get("runs_in") != "manual":
+        for key, val in (("recorded", rec), ("why_manual", why)):
+            if val is not None:
+                errs.append(f"{where}: '{key}' is only for runs_in: manual rows (this row runs in {row.get('runs_in')})")
+        if rid in RECORD_PENDING:
+            errs.append(f"{where}: no longer manual; remove '{rid}' from RECORD_PENDING in tools/claims.py")
+        return errs
+    if rid in RECORD_PENDING:
+        if rec is not None and why is not None:
+            errs.append(f"{where}: has 'recorded' and 'why_manual' now; remove '{rid}' from RECORD_PENDING")
+        return errs
+    if not isinstance(rec, dict):
+        errs.append(f"{where}: a manual row needs 'recorded' (date, cmd, output) for its last recorded run")
+    else:
+        date = str(rec.get("date", ""))
+        if not DATE_RE.match(date):
+            errs.append(f"{where}: recorded.date must be YYYY-MM-DD, got {date!r}")
+        if not str(rec.get("cmd") or "").strip():
+            errs.append(f"{where}: recorded.cmd (the command that was run) is missing")
+        out = str(rec.get("output") or "").strip()
+        if not out:
+            errs.append(f"{where}: recorded.output (where the run's output is kept) is missing")
+        elif not (root / out).exists():
+            errs.append(f"{where}: recorded.output does not exist: {out}")
+    if not str(why or "").strip():
+        errs.append(f"{where}: a manual row needs 'why_manual': why no gate tier or CI job runs it, and the path to one")
+    return errs
 
 # README table headers whose rows are each a claim anchor (first cell, normalized).
 ROW_TABLES = ("Capability", "Way", "Command")
@@ -167,6 +209,7 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                 errors.append(f"{where}: evidence entry without 'path'")
             elif not (root / path).exists():
                 errors.append(f"{where}: evidence path does not exist: {path}")
+        errors.extend(_recorded_errors(root, where, row))
         anchor = row.get("readme")
         if anchor:
             covered.add(anchor)
@@ -228,8 +271,9 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         f"| NOT TESTED | nothing measures it | {counts['NOT TESTED']} |",
         f"| AHEAD-OF-EVIDENCE | the public wording goes further than the evidence | {counts['AHEAD-OF-EVIDENCE']} |",
         "",
-        "`Runs in`: **gate** = `run_all_tests.sh` on every PR; **live-ci** = CI job with real Redis/OpenSearch;",
-        "**manual** = a recorded run, not in CI; **none** = nothing to run.",
+        "`Runs in`: **gate** = `run_all_tests.sh` on every PR; **live-ci** = a CI job outside the gate (live stack,",
+        "browser, release or scheduled corpus run), named in the evidence; **manual** = a recorded run, not in CI:",
+        "the row names its date, command and output, and why it is not automated; **none** = nothing to run.",
         "",
         "## Claims per area",
         "",
@@ -259,6 +303,13 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         claim = _esc(r["claim"])
         if r.get("note"):
             claim += f"<br>*Note: {_esc(r['note'])}*"
+        # The evidence cell is pipe-escaped once below, so these items use _ws, not _esc.
+        rec = r.get("recorded")
+        if isinstance(rec, dict):
+            ev.append(f"Recorded run {_ws(str(rec.get('date', '')))}: `{_ws(str(rec.get('cmd', '')))}`, "
+                      f"output [`{rec.get('output', '')}`]({_href(str(rec.get('output', '')))})")
+        if r.get("why_manual"):
+            ev.append(f"*Not automated: {_ws(str(r['why_manual']))}*")
         out.append(
             f"| `{r['id']}` | {claim} | {_esc(where)} | `{r['area']}` | **{r['status']}** | {r['runs_in']} | "
             f"{'<br>'.join(ev).replace('|', chr(92) + '|')} | {_esc(r['exit'])} |"

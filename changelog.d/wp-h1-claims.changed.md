@@ -1,0 +1,20 @@
+- Claim register (`docs/claims.yml`, H1): ten rows that had only a hand-recorded run, or nothing, now
+  run automatically. Gate (tier fast, new `tools/test_claim_guards.py`): `callout-opensearch`,
+  `notdone-parsers`, `notdone-s7`, `cap-static-demo`, `intro-limits`. CI: `hero-siem-anchor`, `cap-console`,
+  `notdone-prometheus` and `cap-chaos` in CI job `container-smoke`, `eval-detection` in the scheduled Nightly Eval
+  workflow. `notdone-parsers` and `notdone-s7` move from NOT TESTED to PASS, because a gate check now shows
+  that the parsers are still missing. `notdone-s7`'s summary now uses the README's own wording; the old
+  summary still gave the outdated Siemens-login reason. No README claim changed.
+- `tools/claims.py --check`: a `runs_in: manual` row must name its last recorded run (`recorded:` date,
+  command, an output path that exists) and say why it is not automated (`why_manual`). A row that is not
+  manual may not carry either field. Four rows that other work packages are moving are exempt, and the
+  exemption list may only shrink. `docs/CLAIMS.md` shows both fields in the evidence column. Tests:
+  `tools/test_claims.py` (seven new cases). Still manual, with a reason: `cap-ha`, `intro-built-for`,
+  `perf-ci-envelope`, `try-make-demo`.
+- CI job `container-smoke` now runs more steps on the stack it boots. It sends a two-stage lab attack and waits
+  for the incident. It turns RBAC on, creates the analyst and read_only accounts with generated, masked
+  passwords (`tools/console_e2e/ci_accounts.mjs`), and runs `check.mjs` (strict), `mfa.mjs` and `prom.mjs`,
+  with the observability profile's Prometheus started for the last one. The chaos test runs last.
+  `check.mjs` gains `FENGARDE_E2E_STRICT=1`: with it set, no alarm row, incident or graph edge to open is a
+  failure instead of a skipped check. CI job `console` also builds the demo mode from source and checks its
+  recorded-data labels.

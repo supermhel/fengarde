@@ -16,10 +16,10 @@ window.FG = {
   "fail": 3,
   "insufficient": 6,
   "mitre": 57,
-  "not_tested": 6,
+  "not_tested": 4,
   "ot_rules": 10,
   "parsers": 22,
-  "pass": 61,
+  "pass": 63,
   "rules": 60,
   "stable": 53,
   "views": 11
