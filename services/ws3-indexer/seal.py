@@ -8,11 +8,16 @@ checks a signature:
    goes to WS-10, AFTER the write and BEFORE the ack. If the publish fails the
    message stays unacked; its redelivery rewrites the same document
    (idempotent on `siem.ingest_id` / `alert_id`) and publishes the same leaf
-   again, which WS-10 dedupes on the leaf hash. So no event or alert message is
-   acked before its leaf is on the bus. A benign no-op write (a create-only
-   event that is already stored, an alert skipped for routing drift) still
+   again, which WS-10 dedupes on the leaf hash. So no stored event or alert
+   message is acked before its leaf is on the bus. Exceptions, acked without a
+   leaf: a document with a NaN or infinite number (it cannot be hashed; counted
+   in `leaves_unhashable`, and OpenSearch rejects it anyway), and a write that
+   stored nothing (`main.NOT_WRITTEN`: an alert skipped for routing drift whose
+   stored copy differs). A benign no-op write (a create-only event that is
+   already stored, a drift skip whose stored copy is this same version) still
    publishes its leaf: an earlier delivery may have written the document and
-   then failed to publish.
+   then failed to publish. In a batch, the leaf is for the payload actually
+   written: repeats of one id coalesce to one write and one leaf.
 
    `doc_sha256` is `shared.sealing.doc_sha256` of the document **without the
    unsealed fields** (:data:`UNSEALED_FIELDS`). Those are the fields that change
@@ -21,11 +26,17 @@ checks a signature:
    version WS-3 writes from the bus gets its own leaf: the normalized copy of an
    event and its scored copy (with `siem.score`), and each re-emission of an
    alert. A verifier recomputes the hash of the stored document minus the
-   unsealed fields and looks for a receipt with that hash: a change made in
-   OpenSearch afterwards has none.
+   unsealed fields and looks for a receipt with that hash: a document changed
+   in OpenSearch to content that no sealed version had has none. Rolling a
+   document back to an EARLIER sealed version (the normalized copy of a scored
+   event, an earlier emission of an alert with fewer `event_ids`) still has a
+   receipt; detecting that needs the verifier to report a document's sealed
+   versions (WP-4).
 
    Sealed: documents that route to an `events-*` or `alerts*` index (the WS-5
-   enriched `ai-*` alerts included). Not sealed (ADR-013 seals events and
+   enriched `ai-*` alerts included, which arrive on `alerts`; `ai.results`
+   payloads carry no `alert_id` or `siem.ingest_id`, so they do not route and
+   nothing on that topic is stored or sealed today). Not sealed (ADR-013 seals events and
    alerts only): incidents, incident graphs, entities, reports.
 
 2. **Checkpoints and receipts in (`seal.checkpoints`, `seal.receipts`).** Each
@@ -168,17 +179,17 @@ class LeafPublisher:
 
 # --- checkpoints and receipts ------------------------------------------------
 
-def _int(payload: dict, name: str, minimum: int = 0) -> int:
+def _int(payload: dict, name: str, minimum: int = 0, label: str | None = None) -> int:
     v = payload.get(name)
     if isinstance(v, bool) or not isinstance(v, int) or v < minimum:
-        raise InvalidSeal(f"{name} must be an integer >= {minimum}")
+        raise InvalidSeal(f"{label or name} must be an integer >= {minimum}")
     return v
 
 
-def _match(payload: dict, name: str, pattern: re.Pattern) -> str:
+def _match(payload: dict, name: str, pattern: re.Pattern, label: str | None = None) -> str:
     v = payload.get(name)
     if not isinstance(v, str) or not pattern.fullmatch(v):
-        raise InvalidSeal(f"{name} has the wrong format")
+        raise InvalidSeal(f"{label or name} has the wrong format")
     return v
 
 
@@ -201,7 +212,9 @@ def _index(family: str, tenant: str, epoch_ms: int) -> str:
 
 
 def _digest(doc: dict) -> str:
-    return sealing.sha256_hex(sealing.canonical_json(doc))[:16]
+    # The full SHA-256: a fork must never collide into the first checkpoint's id
+    # and pass as a redelivery (a 64-bit prefix would take ~2^32 work).
+    return sealing.sha256_hex(sealing.canonical_json(doc))
 
 
 def checkpoint_doc(payload: Any) -> tuple[str, str, dict]:
@@ -260,11 +273,12 @@ def receipt_docs(payload: Any, now_ms: int) -> list[tuple[str, str, dict]]:
         leaf_id = leaf.get("id")
         if not isinstance(leaf_id, str) or not leaf_id or len(leaf_id.encode("utf-8", "replace")) > _MAX_ID_LEN:
             raise InvalidSeal("leaves[].id must be a non-empty string")
-        leaf_index = _int(leaf, "leaf_index", 0)
+        leaf_index = _int(leaf, "leaf_index", 0, "leaves[].leaf_index")
         if leaf_index >= tree_size:
             raise InvalidSeal("leaves[].leaf_index must be below tree_size")
         doc = {"tenant_id": tenant, "leaf_kind": kind, "doc_type": doc_type, "doc_id": leaf_id,
-               "sha256": _match(leaf, "sha256", _HEX64), "leaf_index": leaf_index}
+               "sha256": _match(leaf, "sha256", _HEX64, "leaves[].sha256"),
+               "leaf_index": leaf_index}
         # The id leaves tree_size out: a re-receipted duplicate (same leaf, a later
         # tree_size) is the same receipt, so the first one stored stays.
         doc_id = f"{leaf_index}-{_digest(doc)}"

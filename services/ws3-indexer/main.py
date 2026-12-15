@@ -100,10 +100,10 @@ class BatchIndexHandler:
 
     def __call__(self, payload: dict) -> None:
         try:
-            index_doc(self.store, payload, create_only=self.create_only, strict=True)
+            written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
             return  # unroutable doc -> drop, matches run()
-        if self.leaves is not None:
+        if self.leaves is not None and written is not NOT_WRITTEN:
             self.leaves.publish(payload)  # raises -> unacked -> redelivered
 
     def handle_batch(self, payloads: list) -> list:
@@ -149,26 +149,47 @@ class BatchIndexHandler:
         pending = self._coalesce(pending)
         if alerts:
             self._plan_alerts(alerts, pending, fallback, results)
+        # Each write group (positions, payload actually written): coalescing and
+        # the alert plan write ONE payload per (index, doc_id); _flush may move a
+        # group to the CAS fallback (same positions list, same payload).
+        groups: dict = {id(item[0]): (item[0], item[6]) for item in pending}
         self._flush(pending, results, fallback)
+        not_written: set = set()
         for positions, index, doc_id, payload in fallback:
+            groups[id(positions)] = (positions, payload)
             try:
-                _index_alert_preserving_triage(self.store, index, doc_id, payload, strict=True)
+                if _index_alert_preserving_triage(self.store, index, doc_id, payload,
+                                                  strict=True) is NOT_WRITTEN:
+                    not_written.add(id(positions))
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
         if self.leaves is not None:
-            # ADR-013 WP-3: a leaf per message about to be acked (written, or a
-            # benign no-op), never for one left unacked. A failed publish leaves
-            # the message unacked; its redelivery rewrites idempotently and
-            # publishes the same leaf again (WS-10 dedupes on the leaf hash).
-            for i, payload, _proposed, _doc_id in routed:
-                if results[i] is not None:
-                    continue
-                try:
-                    self.leaves.publish(payload)
-                except Exception as exc:  # noqa: BLE001 - bus down -> unacked
-                    results[i] = exc
+            self._publish_leaves(self.leaves, list(groups.values()), not_written, results)
         return results
+
+    @staticmethod
+    def _publish_leaves(leaves: "seal.LeafPublisher", groups: list, not_written: set,
+                        results: list) -> None:
+        """ADR-013 WP-3: one leaf per write group about to be acked, for the
+        payload that group wrote (never for a coalesced earlier version that was
+        never stored), in message order. A group left unacked, or whose write was
+        skipped (:data:`NOT_WRITTEN`), gets none. The first failed publish leaves
+        that group and every later one unacked (the bus is down: no point in
+        trying 500 more); their redelivery rewrites idempotently and publishes
+        the same leaf again (WS-10 dedupes on the leaf hash)."""
+        failed: Exception | None = None
+        for positions, payload in sorted(groups, key=lambda g: max(g[0])):
+            if id(positions) in not_written or any(results[p] is not None for p in positions):
+                continue
+            if failed is None:
+                try:
+                    leaves.publish(payload)
+                    continue
+                except Exception as exc:  # noqa: BLE001 - bus down -> unacked
+                    failed = exc
+            for pos in positions:
+                results[pos] = failed
 
     @staticmethod
     def _coalesce(pending: list) -> list:
@@ -277,6 +298,13 @@ class SealIndexHandler(BatchIndexHandler):
         self.topic = topic
         self.clock = clock or seal._now_ms
         self.stats.update({"seal_docs": 0, "seal_invalid": 0})
+        # Documents per /_bulk request (WS3_BULK_MAX). A receipts message can
+        # carry up to RECEIPT_MAX_LEAVES documents, so the receipts consumer also
+        # reads fewer messages per pass: a backlog never builds a request past
+        # OpenSearch's body limit, nor holds 500 x 1000 documents in memory.
+        self.docs_per_request = max(1, self.batch_max)
+        if topic == seal.RECEIPT_TOPIC:
+            self.batch_max = max(1, self.batch_max // 100)
 
     def _expand(self, payload) -> list:
         try:
@@ -303,7 +331,9 @@ class SealIndexHandler(BatchIndexHandler):
                 pending.append([[i], "create", index, doc_id, doc, None, doc])
         pending = self._coalesce(pending)
         self.stats["seal_docs"] += len(pending)
-        self._flush(pending, results, [])  # create-only: no CAS fallback
+        step = self.docs_per_request
+        for k in range(0, len(pending), step):  # create-only: no CAS fallback
+            self._flush(pending[k:k + step], results, [])
         return results
 
 
@@ -356,6 +386,24 @@ def _single_only(h: "BatchIndexHandler"):
 _ALERT_CAS_MAX_RETRIES = 5
 
 
+class _NotWritten:
+    """Falsy write outcome: nothing was stored for this payload (a routing-drift
+    skip whose stored copy differs, or CAS retries exhausted outside strict
+    mode). Counts as a duplicate, like False, but gets no seal leaf (ADR-013
+    WP-3: never seal a version that was not stored)."""
+
+    __slots__ = ()
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "NOT_WRITTEN"
+
+
+NOT_WRITTEN = _NotWritten()
+
+
 class AlertCasExhausted(RuntimeError):
     """The alert's compare-and-swap lost every retry: the write did NOT land.
     Raised only in ``strict`` mode (the daemon), so the message stays unacked and
@@ -364,7 +412,7 @@ class AlertCasExhausted(RuntimeError):
 
 
 def _index_alert_preserving_triage(store, index: str, doc_id: str, doc: dict,
-                                   strict: bool = False) -> bool:
+                                   strict: bool = False) -> "bool | _NotWritten":
     """`alerts`-topic write for an alert_id that may already be indexed.
 
     Same failure SHAPE as the normalized/scored siem.score clobber (P1-4),
@@ -413,7 +461,11 @@ def _index_alert_preserving_triage(store, index: str, doc_id: str, doc: dict,
                     f"{index} -- skipping write (routing drift, not a "
                     f"transient conflict)"
                 )
-                return False
+                # ADR-013 WP-3: a redelivery of the version already stored there
+                # is a benign no-op (its leaf may be the one still missing);
+                # a different version was never stored, so it gets no leaf.
+                same = seal.sealed_view(drift[1]) == seal.sealed_view(doc)
+                return False if same else NOT_WRITTEN
             # Brand-new alert_id: a CREATE. Route it through index_cas with
             # version=None -- BOTH backends treat that as an unconditional
             # write (byte-identical to the plain store.index() this used to
@@ -451,10 +503,11 @@ def _index_alert_preserving_triage(store, index: str, doc_id: str, doc: dict,
         f"a clobber, but distinct from a benign duplicate)")
     if strict:
         raise AlertCasExhausted(f"alert {doc_id} in {index}: CAS retries exhausted")
-    return False
+    return NOT_WRITTEN
 
 
-def index_doc(store, doc: dict, *, create_only: bool = False, strict: bool = False) -> bool:
+def index_doc(store, doc: dict, *, create_only: bool = False,
+              strict: bool = False) -> "bool | _NotWritten":
     """Route ``doc`` and write it.
 
     ``create_only=True`` writes only when nothing is stored under that id yet
@@ -518,7 +571,7 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dic
                     stats["unroutable"] += 1
                     continue
                 stats["indexed" if created else "duplicates"] += 1
-                if sealed is not None:
+                if sealed is not None and created is not NOT_WRITTEN:
                     sealed.publish(msg.payload)
             continue
 
@@ -543,7 +596,7 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dic
                 created = _index_alert_preserving_triage(
                     store, routed_index, doc_id, payload)
                 stats["indexed" if created else "duplicates"] += 1
-                if sealed is not None:
+                if sealed is not None and created is not NOT_WRITTEN:
                     sealed.publish(payload)
             else:
                 items.append((routed_index, doc_id, payload))

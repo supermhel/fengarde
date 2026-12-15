@@ -100,7 +100,7 @@ not apply.
 | `reports-*` | `ism-reports-365d.json` | hot → **delete at 365d** (matches alerts; a NIS2/compliance report must not outlive the alert it cites) |
 | `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated are moved first (below) |
 | `incident-graphs-*.*.*` (incident graphs, incl. tenant ones) | `ism-incident-graphs-365d.json` | hot → **delete at 365d**; same rule |
-| `seal-checkpoints-*`, `seal-receipts-*` (ADR-013 sealing records, incl. tenant ones) | `ism-seal-400d.json` | hot → **delete at 400d** (the longest document retention, `events-bank-*`, so a document's leaf and checkpoint outlive it). One receipt per sealed event or alert version: about as many documents as `events-*` and `alerts-*` together, each about 200 bytes **[estimate]** |
+| `seal-checkpoints-*`, `seal-receipts-*` (ADR-013 sealing records, incl. tenant ones) | `ism-seal-400d.json` | hot → **delete at 400d** (the longest document retention, `events-bank-*`, so a document's leaf and checkpoint outlive it). One receipt per sealed version: two per event (normalized and scored copies) and one per alert write. They are kept 400 days while `events-common-*` goes at 90, so a steady-state cluster holds about 2 × 400 / 90 ≈ 9 receipts per live `events-common` document, each about 300 bytes **[estimate]** |
 
 `force_merge` + `read_only` (warm state) shrink storage and stop writes to
 aged indices; deletion is a hard delete of the whole index at the stated age.
@@ -110,6 +110,15 @@ gate) fails if WS-3 starts writing an index without a policy. `assets*` is not
 covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
+
+**Sealing (ADR-013 WP-3).** Two costs grow with event volume.
+- **Sealer memory.** `ws10-sealer` holds every leaf in memory (about 150 bytes each, `services/ws10-sealer/INTERFACE.md`, Capacity) and reads them all back at start. It never frees them until its tile store lands.
+  - With about 2 leaves per event plus one per alert write, that is about 300 bytes per event, for as long as the sealer runs.
+  - At 10 events/s that is about 260 MB a day; at 100 events/s, about 2.6 GB a day **[estimate]**.
+  - Watch `leaves_total` on the sealer's `/metrics`.
+  - The homelab profile turns leaves off (`WS3_SEAL_LEAVES=0`, 256 MiB limit there).
+  - The demo and hardened profiles leave them on and set no memory limit on the sealer. Either give it a `mem_limit` sized from these figures and restart it before it fills, or set `WS3_SEAL_LEAVES=0`.
+- **Shards.** Each `seal-checkpoints-*` and `seal-receipts-*` index is one day per tenant (1 primary + 1 replica) kept 400 days. That makes about 800 shard copies per family per tenant, even though a checkpoint index holds only a handful of documents. Count them on a small cluster.
 
 ### Entities and incident graphs (day-bucketed since S7b)
 

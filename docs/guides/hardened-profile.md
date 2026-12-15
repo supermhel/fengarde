@@ -151,8 +151,14 @@ prints the sender id only. Give the shipper that token as its `Authorization: Be
 
 ### Evidence sealer (ADR-013 WP-2b)
 
-`ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. Nothing publishes `seal.leaves` until
-WS-3 does (ADR-013 WP-3), so it runs idle; see `services/ws10-sealer/INTERFACE.md`.
+`ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. WS-3 publishes a `seal.leaves` message
+per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by default here); see
+`services/ws10-sealer/INTERFACE.md`.
+
+- **Its memory grows with event volume.** The sealer holds every leaf in memory, about 300 bytes per event,
+  until its tile store lands. That is about 260 MB a day at 10 events/s **[estimate]**, and this profile
+  sets no memory limit on it. Size and restart it from `docs/guides/sizing.md` ("Sealing"), watching
+  `leaves_total`, or set `WS3_SEAL_LEAVES=0` until the tile store lands.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
   network) writes `signing-key.pem` into the named volume `seal-key`, mode 0400, owned by uid 10001, and

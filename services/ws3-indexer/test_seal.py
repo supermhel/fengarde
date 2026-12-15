@@ -27,7 +27,13 @@ seal.receipts -> WS-3 indexes them. For every stored event and alert, a
 verifier using only what WS-3 stored (plus WS-10's leaves.bin and the public
 key) finds the receipt by the recomputed hash, the covering checkpoint, checks
 its signature and an inclusion proof; a document changed in the store
-afterwards has no receipt, and an analyst's triage does not break the match.
+afterwards to content no sealed version had has no receipt, and an analyst's
+triage does not break the match. (A rollback to an earlier sealed version
+still has a receipt: catching it is WP-4's verifier, which reports versions.)
+
+Review fixes (#319): a batch seals only the payload it wrote for each id; a
+write that stored nothing gets no leaf; the first failed publish stops the
+batch; seal bulk requests carry at most WS3_BULK_MAX documents.
 
 Run: python services/ws3-indexer/test_seal.py
 """
@@ -240,7 +246,8 @@ def test_batch_order():
     flaky.down = True
     res = h.handle_batch([event("b-2"), event("b-3")])
     check(all(isinstance(r, ConnectionError) for r in res), f"bus down -> every written message unacked: {res}")
-    check(pub.stats["leaf_publish_errors"] == 2, f"publish errors counted: {pub.stats}")
+    check(pub.stats["leaf_publish_errors"] == 1,
+          f"the first failed publish stops the batch (no retry storm on a down bus): {pub.stats}")
 
 
 def test_scored_and_normalized_versions():
@@ -279,6 +286,71 @@ def test_triaged_alert_reemitted():
           "the stored, triaged alert still matches its leaf")
 
 
+def test_batch_seals_only_written_versions():
+    """Review S1: repeats of one id in a read pass coalesce to ONE write, and the
+    leaf is for that written payload, never for an earlier version the store
+    never held (which would be a valid rollback target)."""
+    bus = Bus()
+    pub = seal.LeafPublisher(bus)
+    store = BulkStore()
+    h = ws3.BatchIndexHandler(store, leaves=pub)
+    for rnd, ids in enumerate((["e1"], ["e1", "e2"], ["e1", "e2", "e3"])):
+        # round 0: new alert id (per-document CAS path); later rounds: stored
+        # already (one _mget + one conditional bulk write)
+        versions = [alert("a-s1", event_ids=ids[:k + 1] + [f"r{rnd}"]) for k in range(len(ids))]
+        res = h.handle_batch(versions)
+        leaves = drain(bus, seal.LEAF_TOPIC)
+        _index, stored = store.find_alert("a-s1")
+        check(res == [None] * len(versions) and len(leaves) == 1
+              and leaves[0]["doc_sha256"] == seal.sealed_sha256(stored) == seal.sealed_sha256(versions[-1]),
+              f"round {rnd}: one leaf, for the stored (last) version: {res} {leaves}")
+    e1, e2 = event("s1-a", score=1), event("s1-a", score=2)
+    res = h.handle_batch([e1, event("s1-b"), e2])
+    leaves = drain(bus, seal.LEAF_TOPIC)
+    check(res == [None] * 3 and [(x["doc_id"], x["doc_sha256"]) for x in leaves]
+          == [("s1-b", sealing.doc_sha256(event("s1-b"))), ("s1-a", sealing.doc_sha256(e2))],
+          f"an upsert repeat seals only the last payload, in message order: {leaves}")
+    hc = ws3.BatchIndexHandler(store, create_only=True, leaves=pub)
+    n1, n2 = event("s1-c", note="first"), event("s1-c", note="second")
+    res = hc.handle_batch([n1, n2])
+    leaves = drain(bus, seal.LEAF_TOPIC)
+    check(res == [None, None] and [x["doc_sha256"] for x in leaves] == [sealing.doc_sha256(n1)],
+          f"a create-only repeat seals the first payload, the one stored: {leaves}")
+
+
+def test_skipped_write_not_sealed():
+    """Review N2: a write that stored nothing (routing-drift skip of a different
+    version, CAS exhausted outside strict mode) is acked as before, without a
+    leaf; a drift skip of the version already stored there keeps its leaf."""
+    store = MemoryStore()
+    a = alert("a-drift")
+    index, doc_id = ws3.route(a)
+    store.index("alerts-2001.01.01", doc_id, a)                       # stored under another day
+    same = ws3._index_alert_preserving_triage(store, index, doc_id, dict(a, triage={"status": "x"}))
+    diff = ws3._index_alert_preserving_triage(store, index, doc_id, alert("a-drift", event_ids=["e1", "e9"]))
+    check(same is False and diff is ws3.NOT_WRITTEN and not diff,
+          f"drift: same sealed content -> benign no-op, different -> NOT_WRITTEN (falsy): {same} {diff}")
+    bus = Bus()
+    pub = seal.LeafPublisher(bus)
+    saved = ws3._index_alert_preserving_triage
+    ws3._index_alert_preserving_triage = lambda *a, **k: ws3.NOT_WRITTEN  # type: ignore[assignment]
+    try:
+        h = ws3.BatchIndexHandler(MemoryStore(), leaves=pub)
+        res = h.handle_batch([alert("a-skip")])
+        h(alert("a-skip-2"))
+        stats = ws3.run(_bus_with("alerts", alert("a-skip-3")), MemoryStore(), leaves=pub)
+    finally:
+        ws3._index_alert_preserving_triage = saved  # type: ignore[assignment]
+    check(res == [None] and drain(bus, seal.LEAF_TOPIC) == [] and stats["duplicates"] == 1,
+          f"NOT_WRITTEN: acked (batch, per message, run()) and counted a duplicate, no leaf: {res} {stats}")
+
+
+def _bus_with(topic: str, payload: dict):
+    b = Bus()
+    b.produce(topic, key="k", payload=payload)
+    return b
+
+
 # --- 3. checkpoints and receipts in --------------------------------------------
 
 def cp(tenant="acme", tree_size=3, root="a" * 64, **over) -> dict:
@@ -311,7 +383,8 @@ def test_checkpoints_indexed():
     stored = docs(store, "seal-checkpoints-")
     check(len(stored) == 1, f"a redelivered checkpoint is stored once: {stored}")
     index, doc_id, doc = stored[0]
-    check(index.startswith("seal-checkpoints-acme-") and doc_id.startswith("3-"),
+    check(index.startswith("seal-checkpoints-acme-") and doc_id.startswith("3-")
+          and len(doc_id.split("-", 1)[1]) == 64,
           f"tenant index, id {{tree_size}}-{{digest}}: {index} {doc_id}")
     check(set(doc) == {"tenant_id", "kind", "store", "tree_size", "root_hash", "time_ms", "key_id",
                        "signature", "prev_tree_size", "consistency_proof"}, f"only contract fields stored: {doc}")
@@ -380,6 +453,12 @@ def test_receipt_shape_rejected():
     check(store.indices() == [] and h.stats["seal_invalid"] == len(bad),
           f"a malformed receipt is dropped whole, its good entries included ({h.stats['seal_invalid']}/{len(bad)})")
     check(len(seal.receipt_docs(rc(leaves=[good] * 1000), NOW)) == 1000, "1,000 entries (WS-10's chunk) pass")
+    for field, value in (("sha256", "x"), ("leaf_index", "0")):
+        try:
+            seal.receipt_docs(rc(leaves=[{**good, field: value}]), NOW)
+            check(False, f"a bad {field} is rejected")
+        except seal.InvalidSeal as exc:
+            check(str(exc).startswith(f"leaves[].{field} "), f"the reason gives the field path: {exc}")
 
 
 def test_seal_batch_path():
@@ -400,6 +479,34 @@ def test_seal_batch_path():
         check(False, "a SealIndexHandler for a non-seal topic is refused")
     except ValueError:
         pass
+
+
+def test_seal_bulk_requests_bounded():
+    """Review S2: a receipts backlog never becomes one oversized /_bulk request:
+    at most WS3_BULK_MAX documents per request, and the receipts consumer reads
+    fewer messages per pass (a message can carry 1,000 documents)."""
+
+    class CountingStore(BulkStore):
+        def __init__(self):
+            super().__init__()
+            self.sizes: list[int] = []
+
+        def bulk_write(self, items):
+            self.sizes.append(len(items))
+            return super().bulk_write(items)
+
+    store = CountingStore()
+    h = ws3.SealIndexHandler(store, seal.RECEIPT_TOPIC, clock=lambda: NOW, batch_max=500)
+    check(h.batch_max == 5 and h.docs_per_request == 500,
+          f"receipts: 5 messages per pass, 500 documents per request: {h.batch_max} {h.docs_per_request}")
+    check(ws3.SealIndexHandler(store, seal.CHECKPOINT_TOPIC, batch_max=500).batch_max == 500,
+          "checkpoints keep the normal batch size")
+    big = [rc(tree_size=5000, leaves=[{"leaf_kind": "doc", "doc_type": "event", "id": f"e{m}-{k}",
+                                       "sha256": "1" * 64, "leaf_index": m * 1000 + k} for k in range(1000)])
+           for m in range(3)]
+    res = h.handle_batch(big)
+    check(res == [None] * 3 and store.sizes == [500] * 6,
+          f"3,000 documents go out as six requests of 500: {res} {store.sizes}")
 
 
 # --- 4. end to end with WS-10 --------------------------------------------------

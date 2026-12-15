@@ -106,9 +106,11 @@ Still planned: raw leaves from `raw.events` (WP-5).
   WS-1 adds `meta.raw_sha256` (sha256 of the raw record, additive). WS-10 recomputes it from `raw` and appends
   the raw leaf `[tenant_id, ingest_id, received_at, raw_sha256]` only when the two match; a mismatch is
   counted, not sealed. No change to the payload's other fields or the partition key.
-- **`seal.leaves`** (WS-3 -> WS-10, WP-3): one message per event or alert message WS-3 acks (on
-  `normalized.events`, `scored.events`, `alerts`, `ai.results`), sent after the write and before the ack, so
-  no such message is acked before its leaf is on the bus; a failed publish leaves it unacked. `doc_type` is
+- **`seal.leaves`** (WS-3 -> WS-10, WP-3): one message per event or alert write WS-3 acks (on
+  `normalized.events`, `scored.events`, `alerts`; `ai.results` payloads do not route today), sent after the
+  write and before the ack, so no such message is acked before its leaf is on the bus; a failed publish
+  leaves it unacked. Repeats of one id in a batch coalesce to one write and one leaf, for the payload
+  written; a write that stored nothing gets none. `doc_type` is
   `event` or `alert` (from the index family it routes to); `doc_id` is the id WS-3 indexes it under
   (`siem.ingest_id` / `alert_id`); `tenant_id` is the tenant its index was chosen for; `doc_sha256` is
   `shared.sealing.doc_sha256` of the document as WS-3 recorded it from the bus, **without the unsealed
