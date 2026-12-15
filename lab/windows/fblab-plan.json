@@ -1,6 +1,6 @@
 {
   "schema": "fengarde.rd1-kit-plan/1",
-  "about": "What fblab-workload.ps1 runs after the capture is reading and the 60 s cold-host guard has passed. Read by the workload (PowerShell) and by test_capture_kit.py (which pushes the same plan through the real RD1 grader). Placeholders: @MARKER@ (FBLAB-S<n>), @USER@ (fblabs<n>), @WORK@ (work folder). Paths are relative to the Windows folder and never contain a space, so no command line here needs quoting.",
+  "about": "What fblab-workload.ps1 runs after the capture is reading and the 60 s cold-host guard has passed. Read by the workload (PowerShell) and by test_capture_kit.py (which pushes the same plan through the real RD1 grader). Placeholders: @MARKER@ (FBLAB-S<n>), @USER@ (fblabs<n>), @WORK@ (work folder). Paths are relative to the Windows folder and never contain a space, so no command line here needs quoting. A ps node waits first_child_delay_ms before its first child and gap_ms between children, so p3 -> ps_clear is a parent with exactly one leaf child started over 2 s after it (the real-record swap control needs one).",
   "guard": {
     "lag_guard_seconds": 60,
     "warmup_seconds": 75,
@@ -10,6 +10,7 @@
     "count": 5,
     "count_minimum": 4,
     "gap_ms": 3500,
+    "first_child_delay_ms": 2500,
     "between_storylines_ms": 4000,
     "template": [
       {"id": "root", "parent": null, "exe": "System32\\cmd.exe", "kind": "cmd",
@@ -47,6 +48,13 @@
        "args": "-NoProfile -NonInteractive -Command Clear-EventLog -LogName @MARKER@-nolog -ErrorAction SilentlyContinue",
        "rule": "win_event_log_cleared_cmdline"}
     ]
+  },
+  "deep_chains": {
+    "about": "cmd.exe nested depth levels deep under the workload (the real-record ancestor_chain control needs a chain of 9 or more); the leaf only echoes its marker FBLAB-K<n>.",
+    "count": 3,
+    "depth": 12,
+    "between_ms": 4000,
+    "timeout_ms": 60000
   },
   "churn": {
     "units": 600,

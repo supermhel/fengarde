@@ -10,6 +10,8 @@
 #      acts are harmless or undone at once: a disabled account without a password (deleted), a task and a service that
 #      are created and deleted, a log clear and a shadow delete that name nothing that exists, and an "-ma lsass" that
 #      is only text in an echo. Nothing is downloaded and nothing is dumped.
+#   K  deep chains: cmd.exe nested <depth> levels deep (default 12), the leaf echoes FBLAB-K<n>. The real-record
+#      ancestor_chain control needs a chain of 9 or more levels whose starts are all in the stream.
 #   G  churn: short-lived chains under THIS process, depth 1 to 3 (workload -> [cmd copy -> [cmd copy ->]] whoami
 #      copy), from <copies> renamed copies of cmd.exe and whoami.exe in the work folder. A copy is started again only
 #      after min_image_gap_ms, so a 4688 and its Sysmon 1 always pair one to one (the grader pairs on pid + image within
@@ -46,8 +48,9 @@ function Expand-Text([string]$s, [int]$n) {
 # The command line a node runs, children included. A ps node's -EncodedCommand payload only runs its own script file
 # (written next to the work files): nesting whole payloads would grow ~2.7x per level and pass cmd.exe's 8191-character
 # limit. The script starts one child per line, each through the stop-parsing token so its arguments reach the program
-# exactly as written, with a pause of gap_ms between children so no image restarts on a reused pid within the pairing
-# window. A cmd node chains its one child with &.
+# exactly as written. It waits first_child_delay_ms before its first child (so p3 -> ps_clear is a parent with exactly
+# one leaf child started over 2 s after it, which the real-record swap control needs) and gap_ms between children (so
+# no image restarts on a reused pid within the pairing window). A cmd node chains its one child with &.
 function Get-NodeLine($node, [int]$n, $byParent) {
   $exe = Resolve-Exe $node.exe
   $kids = @($byParent[$node.id] | Where-Object { $_.kind -ne 'implicit' })
@@ -57,7 +60,8 @@ function Get-NodeLine($node, [int]$n, $byParent) {
       [void]$lines.Add("`$ErrorActionPreference = 'Continue'")
       $first = $true
       foreach ($k in $kids) {
-        if (-not $first) { [void]$lines.Add("Start-Sleep -Milliseconds $([int]$plan.storylines.gap_ms)") }
+        $pause = if ($first) { [int]$plan.storylines.first_child_delay_ms } else { [int]$plan.storylines.gap_ms }
+        [void]$lines.Add("Start-Sleep -Milliseconds $pause")
         $first = $false
         $kl = Get-NodeLine $k $n $byParent
         [void]$lines.Add('& ' + $kl.exe + ' --% ' + $kl.args)
@@ -95,6 +99,16 @@ function Get-StorylinePlan([int]$n) {
   [ordered]@{ marker = "FBLAB-S$n"; root_exe = $rl.exe; root_args = $rl.args; nodes = $nodes }
 }
 
+# Deep chain k: cmd.exe /d /c cmd.exe /d /c ... /d /c echo FBLAB-K<k> deep chain leaf (depth cmd.exe processes).
+function Get-DeepChain([int]$k) {
+  $depth = [int]$plan.deep_chains.depth
+  $cmd = Resolve-Exe 'System32\cmd.exe'
+  $tail = @()
+  for ($d = 1; $d -lt $depth; $d++) { $tail += @('/d', '/c', $cmd) }
+  $tail += @('/d', '/c', 'echo', "FBLAB-K$k", 'deep', 'chain', 'leaf')
+  [ordered]@{ marker = "FBLAB-K$k"; depth = $depth; exe = $cmd; args = ($tail -join ' ') }
+}
+
 # Churn unit i: depth from depth_cycle; image copies chosen round robin ($cursor is a hashtable, changed in place).
 function Get-ChurnUnit([int]$i, [int]$copies, $cycle, [hashtable]$cursor) {
   $depth = [int]$cycle[$i % $cycle.Count]
@@ -113,6 +127,8 @@ function Get-ChurnUnit([int]$i, [int]$copies, $cycle, [hashtable]$cursor) {
 }
 
 $storyPlans = @(1..$Storylines | ForEach-Object { Get-StorylinePlan $_ })
+$deepPlans = @()
+if ([int]$plan.deep_chains.count -gt 0) { $deepPlans = @(1..([int]$plan.deep_chains.count) | ForEach-Object { Get-DeepChain $_ }) }
 $copies = [int]$plan.churn.copies
 $cycle = @($plan.churn.depth_cycle)
 
@@ -120,12 +136,12 @@ if ($PlanOnly) {
   $cursor = @{ cmd = 0; who = 0 }
   $units = @(0..([Math]::Min($ChurnUnits, 3 * $copies) - 1) | ForEach-Object { Get-ChurnUnit $_ $copies $cycle $cursor })
   [ordered]@{ schema = 'fengarde.rd1-kit-planonly/1'; windows_dir = $WindowsDir; work_dir = $WorkDir
-    storylines = $storyPlans; churn_units_sample = $units; churn_units = $ChurnUnits } | ConvertTo-Json -Depth 8
+    storylines = $storyPlans; deep_chains = $deepPlans; churn_units_sample = $units; churn_units = $ChurnUnits } | ConvertTo-Json -Depth 8
   return
 }
 
 # ---------------------------------------------------------------------------- real run
-$result = [ordered]@{ started_utc = (Get-Date).ToUniversalTime().ToString('o'); pid = $PID; storylines = @(); churn = $null; errors = @() }
+$result = [ordered]@{ started_utc = (Get-Date).ToUniversalTime().ToString('o'); pid = $PID; storylines = @(); deep_chains = @(); churn = $null; errors = @() }
 function Save-Result { $result | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 -LiteralPath $ResultPath }
 try {
   New-Item -ItemType Directory -Force $WorkDir | Out-Null
@@ -148,6 +164,23 @@ try {
     Start-Sleep -Milliseconds ([int]$plan.storylines.between_storylines_ms)
   }
   $result.storylines = @($stories)
+  Save-Result
+
+  # ---- K: deep chains ----
+  $deep = New-Object System.Collections.ArrayList
+  foreach ($dc in $deepPlans) {
+    $t0 = (Get-Date).ToUniversalTime()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $dc.exe; $psi.Arguments = $dc.args; $psi.UseShellExecute = $false
+    $p = [Diagnostics.Process]::Start($psi)
+    $done = $p.WaitForExit([int]$plan.deep_chains.timeout_ms)
+    if (-not $done) { try { $p.Kill() } catch { } }
+    [void]$deep.Add([ordered]@{ marker = $dc.marker; depth = $dc.depth; root_pid = $p.Id; start_utc = $t0.ToString('o')
+        end_utc = (Get-Date).ToUniversalTime().ToString('o'); finished = $done; exit_code = $(if ($done) { $p.ExitCode } else { $null }) })
+    $p.Dispose()
+    Start-Sleep -Milliseconds ([int]$plan.deep_chains.between_ms)
+  }
+  $result.deep_chains = @($deep)
   Save-Result
 
   # ---- G: churn ----

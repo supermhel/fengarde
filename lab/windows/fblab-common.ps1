@@ -11,7 +11,8 @@
 #   A-F  scripted phases (benign, process tree, loopback network, files, logons, attack simulation), run by the capture
 #      script itself. Their direct children have a parent whose start is NOT in the stream (the capture script started
 #      before Fluent Bit), so they serve the parsers and the rules, not the process-link grade.
-#   S, G  fblab-workload.ps1 as a FRESH process: storylines and churn whose parents' starts are all in the stream.
+#   S, K, G  fblab-workload.ps1 as a FRESH process: storylines, deep chains and churn whose parents' starts are all in
+#      the stream.
 #   then a marker after the workload, a drain wait, and the checks: DONE only if every promised record is there.
 $secCh = 'Security'; $sysCh = 'Microsoft-Windows-Sysmon/Operational'
 $guidLogon   = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # Logon
@@ -193,7 +194,7 @@ $b = New-Object byte[] 64; [void]$s.Read($b, 0, 64); $c.Close()
   Step 'FBLAB-F05' 'F-attack' "T1531 remove $labUser again (4726): rapid account lifecycle" { net localgroup $adm $labUser /delete; net user $labUser /delete }
 }
 
-# Phases S and G in a fresh process (fblab-workload.ps1). Returns its result object, or $null.
+# Phases S, K and G in a fresh process (fblab-workload.ps1). Returns its result object, or $null.
 function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSeconds) {
   $res = "$lab\workload.json"
   Remove-Item $res -ErrorAction SilentlyContinue
@@ -202,11 +203,11 @@ function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSecon
   $t0 = (Get-Date).ToUniversalTime()
   $p = Start-Process -FilePath "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $wlArgs -PassThru -NoNewWindow
   $null = $p.Handle   # PS 5.1: without an open handle ExitCode stays empty after the wait
-  $limit = 120 + [int]$kitPlan.storylines.count * 60 + [Math]::Max($churnMaxSeconds, [int]$kitPlan.churn.max_seconds) + 120
+  $limit = 120 + [int]$kitPlan.storylines.count * 60 + [int]$kitPlan.deep_chains.count * 30 + [Math]::Max($churnMaxSeconds, [int]$kitPlan.churn.max_seconds) + 120
   if (-not $p.WaitForExit($limit * 1000)) { try { $p.Kill() } catch { }; Problem "workload did not finish within $limit s" }
   $wl = $null
   if (Test-Path $res) { $wl = Get-Content $res -Raw | ConvertFrom-Json } else { Problem "workload wrote no result ($res)" }
-  [void]$manifest.Add([ordered]@{ id = 'FBLAB-WL'; phase = 'S+G-workload'; what = 'fblab-workload.ps1 as a fresh powershell.exe (parent of every S and G process)'
+  [void]$manifest.Add([ordered]@{ id = 'FBLAB-WL'; phase = 'S+K+G-workload'; what = 'fblab-workload.ps1 as a fresh powershell.exe (parent of every S, K and G process)'
       start_utc = $t0.ToString('o'); end_utc = (Get-Date).ToUniversalTime().ToString('o'); exit_code = $p.ExitCode; nonzero_exit_expected = $false; error = $null })
   if ($wl) {
     foreach ($e in @($wl.errors)) { if ($e) { Problem "workload: $e" } }
@@ -221,6 +222,13 @@ function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSecon
           Edge "$($s.marker)/$($nd.parent) ($(Split-Path -Leaf $ids[$nd.parent].exe))" "$($s.marker)/$($nd.id) ($(Split-Path -Leaf $nd.exe))" $both
         }
       }
+    }
+    foreach ($d in @($wl.deep_chains)) {
+      if (-not $d) { continue }
+      [void]$manifest.Add([ordered]@{ id = $d.marker; phase = 'K-deep-chain'; what = "cmd.exe nested $($d.depth) levels deep, the leaf echoes $($d.marker)"
+          start_utc = $d.start_utc; end_utc = $d.end_utc; exit_code = $d.exit_code; nonzero_exit_expected = $false; error = $(if ($d.finished) { $null } else { 'did not finish' }) })
+      if (-not $d.finished) { Problem "deep chain $($d.marker) did not finish" }
+      Edge 'fblab-workload.ps1 (powershell.exe)' "$($d.marker) (cmd.exe x $($d.depth))" 'each cmd.exe starts the next; every start is in the stream'
     }
     if ($wl.churn) {
       $c = $wl.churn
@@ -347,7 +355,26 @@ function Get-CaptureFindings($f, $wl) {
     [void]$stories.Add([ordered]@{ marker = $s.marker; planned = $planned; sysmon_tree = $tree.Count; security_starts = $sec; ok = $ok })
   }
   if ($okStories -lt [int]$kitPlan.storylines.count_minimum) { Problem "only $okStories complete storyline(s) (needs $($kitPlan.storylines.count_minimum))" }
-  [ordered]@{ required_missing = $missing; workload_start_after_first_security_record_s = $offset; churn = $churn; storylines = $stories }
+
+  # Deep chains: from the leaf (it echoes the marker) up to the workload, every level in Sysmon and in Security.
+  $deep = New-Object System.Collections.ArrayList
+  $wantDepth = [int]$kitPlan.deep_chains.depth
+  foreach ($d in @($(if ($wl) { $wl.deep_chains } else { @() }))) {
+    if (-not $d) { continue }
+    # every level's command line ends with the leaf's echo: the leaf is the one with the shortest line
+    $leaf = @($f.sys1.Keys | Where-Object { $f.sys1[$_].cmd.Contains("echo $($d.marker) deep chain leaf") } | Sort-Object { $f.sys1[$_].cmd.Length }) | Select-Object -First 1
+    $levels = 0; $sec = 0; $g = $leaf
+    while ($g -and $f.sys1.ContainsKey($g) -and -not $f.sys1[$g].cmd.Contains('fblab-workload.ps1') -and $levels -lt 100) {
+      $levels++
+      if ($f.starts.ContainsKey(('{0}|{1}' -f $f.sys1[$g].pid, $f.sys1[$g].image))) { $sec++ }
+      $g = $f.sys1[$g].parent
+    }
+    $ok = ($levels -ge $wantDepth -and $sec -ge $wantDepth)
+    if (-not $ok) { Problem "deep chain $($d.marker): $levels Sysmon and $sec Security levels under the workload, plan has $wantDepth" }
+    [void]$deep.Add([ordered]@{ marker = $d.marker; planned = $wantDepth; sysmon_levels = $levels; security_levels = $sec; ok = $ok })
+  }
+  if ($deep.Count -lt [int]$kitPlan.deep_chains.count) { Problem "the workload reported $($deep.Count) deep chain(s), plan has $($kitPlan.deep_chains.count)" }
+  [ordered]@{ required_missing = $missing; workload_start_after_first_security_record_s = $offset; churn = $churn; storylines = $stories; deep_chains = $deep }
 }
 
 # Everything a capture promises, checked against the records Fluent Bit wrote. Writes the redacted records, the
@@ -385,6 +412,7 @@ function Complete-Capture($fb, [string]$pw, $wl, [string]$kind, [int]$drainMaxSe
     event_counts = $f.counts
     churn = $found.churn
     storylines = $found.storylines
+    deep_chains = $found.deep_chains
     lab_user_logon_records = $f.logons
     required_missing = $found.required_missing
     password_redactions_in_output = $f.redactions
@@ -402,7 +430,7 @@ function Complete-Capture($fb, [string]$pw, $wl, [string]$kind, [int]$drainMaxSe
   Get-ChildItem $outD -File | Where-Object { $_.Name -notin @('SHA256SUMS.txt', 'DONE.txt', 'INCOMPLETE.txt') } |
     ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ASCII "$outD\SHA256SUMS.txt"
   if ($okRun) {
-    Set-Content "$outD\DONE.txt" 'capture complete: every promised EventID is present, the workload started after the guard, and the churn and storyline checks passed (counts in environment.json); SHA256SUMS.txt covers the other files in this folder'
+    Set-Content "$outD\DONE.txt" 'capture complete: every promised EventID is present, the workload started after the guard, and the churn, storyline and deep chain checks passed (counts in environment.json); SHA256SUMS.txt covers the other files in this folder'
   } else {
     Set-Content "$outD\INCOMPLETE.txt" (@("capture NOT complete; read $logFile :") + $problems)
   }

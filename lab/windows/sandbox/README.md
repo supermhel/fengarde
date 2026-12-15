@@ -59,7 +59,8 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
   Sysmon 1, 3, 5, 11, records that name `fblabuser` (8 of 4625, 2 of 4624, 1 of
   4648), and the RD1 checks: the workload's own 4688 is in the records and started
   at least 65 s after the first Security record; every planned node of at least 4
-  storylines has its Sysmon 1 and Security 4688 under the storyline root; at least
+  storylines has its Sysmon 1 and Security 4688 under the storyline root; every
+  level of the deep chains is in both channels; at least
   300 churn units ran and each churn process has its start records and, with exit
   audit, its exit records; under `-NoExitAudit` no 4689 was captured; the counts
   are in `environment.json`). The sandbox then shuts down.
@@ -126,6 +127,7 @@ command line, file name or manifest entry:
 | F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
 | W warm-up | before phase A: marker `FBLAB-W01`, then 75 s so nothing graded falls in the tracker's 60 s cold-host guard | Security 4688 and Sysmon 1 for the marker |
 | WL workload | a fresh `powershell.exe` runs five storylines `FBLAB-S1` to `FBLAB-S5` (encoded PowerShell, `schtasks /create`, `net user /add`, `wevtutil cl`, `vssadmin delete shadows`, `sc create`, a `-ma lsass` string, `Clear-EventLog`; all on names that are deleted again or do not exist) | Security 4688 and Sysmon 1 trees, 10 parent/child pairs per storyline where both ends raise a rule |
+| K deep chains | three `cmd.exe` chains nested 12 levels deep under the workload, the leaf echoes `FBLAB-K<n>` | Security 4688 and Sysmon 1 for every level |
 | G PID churn | under the workload: 600 units of a `cmd.exe` chain 1 to 3 deep from 12 renamed copies, for at most 200 s, then one marker process | Security 4688 (and 4689), Sysmon 1 and 5, in bulk, with process ids handed out again |
 
 The ATT&CK ids are labels for the simulated action, not a claim that the sandbox was

@@ -50,13 +50,20 @@ guard. The redesigned capture:
    Each storyline gives 10 parent/child pairs where both ends raise a FENGARDE rule.
    Everything is local and harmless: the task, user and service are deleted again,
    the event log and shadow copy names do not exist, `wevtutil` and `vssadmin`
-   fail on purpose.
-4. **Nested churn under the workload**: 600 units of a `cmd.exe` chain 1, 2 or 3
+   fail on purpose. Each `powershell.exe` waits 2.5 s before its first child, so
+   the third one is a parent with exactly one leaf child started over 2 s after it.
+   The grader's swap control needs that shape. A child with two alerted ancestors
+   at two depths (`wevtutil` under two encoded `powershell.exe`) is also in every
+   storyline; the `ancestor_chain` control needs one.
+4. **Deep chains** (3): `cmd.exe` nested 12 levels deep, the leaf echoing
+   `FBLAB-K<n>`. The `ancestor_chain` control needs a chain of 9 or more levels
+   whose starts are all in the stream.
+5. **Nested churn under the workload**: 600 units of a `cmd.exe` chain 1, 2 or 3
    deep, run from 12 renamed copies of `cmd.exe` and `whoami.exe`
    (`fblab-g-c<nn>.exe`, `fblab-g-w<nn>.exe`) so one image name is never restarted
    within 3.2 s. That keeps the tracker's same-second redelivery check from
    dropping a reused pid.
-5. **A host without 4689.** `-NoExitAudit` turns Process Termination auditing
+6. **A host without 4689.** `-NoExitAudit` turns Process Termination auditing
    **off** for the capture, so the host grades as `lifetime_untracked`. The
    reconstructed gate needs both cells (`lifetime_tracked`, `lifetime_untracked`),
    each from 2 or more machines.
@@ -64,7 +71,7 @@ guard. The redesigned capture:
 The capture ends with `DONE.txt` only if its own checks pass, among them: the
 workload's 4688 is in the records and started at least 65 s after the first
 Security record; every planned storyline node has its Sysmon 1 and Security 4688
-under the storyline root; the churn reached at least 300 units and each churn
+under the storyline root; every deep chain level is in both channels; the churn reached at least 300 units and each churn
 process has its start (and, with exit audit, exit) records; under `-NoExitAudit`
 no 4689 was captured. Otherwise it writes `INCOMPLETE.txt` with the reason.
 
