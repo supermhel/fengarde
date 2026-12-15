@@ -23,6 +23,7 @@ claim_pending() (XAUTOCLAIM + XPENDING.times_delivered) until the cap is hit.
 from __future__ import annotations
 
 import os
+import queue
 import sys
 import threading
 import time
@@ -303,6 +304,9 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
         done.set()
 
     shutdown = threading.Event()
+    # health_port is 0: the OS picks a free port and serve() announces it
+    # through on_health_bound, so two gate runs on one machine never collide.
+    bound = queue.Queue()
 
     serve_thread = threading.Thread(
         target=runner.serve,
@@ -310,9 +314,12 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
         kwargs=dict(health_port=health_port, shutdown=shutdown,
                     service_name="test-svc", idle_sleep_s=0.05,
                     install_signal_handlers=False,
-                    bus_factory=lambda: shared_bus),
+                    bus_factory=lambda: shared_bus,
+                    on_health_bound=bound.put),
         daemon=True)
     serve_thread.start()
+    health_port = bound.get(timeout=5)
+    check(health_port != 0, "on_health_bound must report the OS-assigned port, not 0")
 
     processed = done.wait(timeout=5)
     check(processed, "serve() did not process the queued message within 5s")
@@ -352,15 +359,10 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
 
 # --------------------------------------------------------------------------- #
 # Parametrized-test registry: each entry runs once per backend in _BACKENDS.
-# health_port is bumped per-backend run since serve() binds a real socket.
+# serve() binds a real socket, so the health port is 0 (OS-assigned) and the
+# body reads the real port back via serve(on_health_bound=...). A fixed port
+# (this used to count up from 8099) made two concurrent gate runs collide.
 # --------------------------------------------------------------------------- #
-_HEALTH_PORT_COUNTER = {"n": 8099}
-
-
-def _next_health_port():
-    p = _HEALTH_PORT_COUNTER["n"]
-    _HEALTH_PORT_COUNTER["n"] += 1
-    return p
 
 
 def _run_parametrized(name, body, needs_health_port=False):
@@ -380,7 +382,7 @@ def _run_parametrized(name, body, needs_health_port=False):
         try:
             unique = lambda base: _unique_topic(base)  # noqa: E731
             if needs_health_port:
-                bus, topics = body(make_bus, unique, _next_health_port())
+                bus, topics = body(make_bus, unique, 0)
             else:
                 bus, topics = body(make_bus, unique)
             print(f"  . {qualified}")

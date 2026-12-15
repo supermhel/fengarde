@@ -27,7 +27,7 @@ Standalone unittest script, zero infra (memory bus), run from the service dir.
 from __future__ import annotations
 
 import os
-import socket
+import queue
 import sys
 import threading
 import time
@@ -96,25 +96,23 @@ class TestBuildHealthHandlers(unittest.TestCase):
             handler({"probe": 1})
 
 
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+def _start_serve(handlers, **kwargs):
+    """Start runner.serve on an OS-assigned health port (health_port=0) and
+    return (port, shutdown, thread) once the port is known: no probe-then-bind
+    race, so concurrent gate runs on one machine cannot collide."""
+    shutdown = threading.Event()
+    bound = queue.Queue()
+    t = threading.Thread(
+        target=runner.serve, args=(handlers,),
+        kwargs=dict(health_port=0, shutdown=shutdown, service_name="ws1-test", idle_sleep_s=0.05,
+                    install_signal_handlers=False, on_health_bound=bound.put, **kwargs),
+        daemon=True)
+    t.start()
+    return bound.get(timeout=5), shutdown, t
 
 
 def _run_serve(handlers, bus_factory):
-    shutdown = threading.Event()
-    port = _free_port()
-    t = threading.Thread(
-        target=runner.serve, args=(handlers,),
-        kwargs=dict(health_port=port, shutdown=shutdown,
-                    service_name="ws1-test", idle_sleep_s=0.05,
-                    install_signal_handlers=False, bus_factory=bus_factory),
-        daemon=True)
-    t.start()
-    return port, shutdown, t
+    return _start_serve(handlers, bus_factory=bus_factory)
 
 
 def _http_status(url, timeout=3):
@@ -212,15 +210,8 @@ class TestListenerHealthCheck(unittest.TestCase):
 
     def _serve_status(self, udp, check=True):
         bus = Bus()
-        shutdown = threading.Event()
-        port = _free_port()
-        t = threading.Thread(
-            target=runner.serve, args=(ws1.build_health_handlers(udp),),
-            kwargs=dict(health_port=port, shutdown=shutdown, service_name="ws1-test", idle_sleep_s=0.05,
-                        install_signal_handlers=False, bus_factory=lambda: bus,
-                        health_check=ws1.listener_health_check(udp) if check else None),
-            daemon=True)
-        t.start()
+        port, shutdown, t = _start_serve(ws1.build_health_handlers(udp), bus_factory=lambda: bus,
+                                         health_check=ws1.listener_health_check(udp) if check else None)
         try:
             want = 200 if udp.is_running() else 503
             status, _ok = _poll_status(f"http://127.0.0.1:{port}/health", want)
@@ -269,8 +260,11 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=Non
     """Real ws1 main.py (subprocess, memory bus, loopback): return the /health status and body once it answers."""
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
-    port = _free_port()
-    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1", "PORT": str(port),
+    from testkit_daemon import LogTail, stop  # noqa: PLC0415
+    # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs);
+    # FENGARDE_LOG_LEVEL=info so a quieter level in the caller's shell cannot hide that line.
+    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
+           "FENGARDE_LOG_LEVEL": "info", "PORT": "0",
            "SYSLOG_UDP_HOST": udp_host, "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": tcp_host,
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
@@ -280,10 +274,12 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=Non
     proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace")
+    tail = LogTail(proc)
     status, body = None, ""
     try:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and proc.poll() is None:
+        port = tail.port("serving", "health_port", timeout=timeout)
+        while port is not None and time.monotonic() < deadline and proc.poll() is None:
             status, body = _http_status(f"http://127.0.0.1:{port}/health", timeout=2)
             if status is not None:
                 time.sleep(1.0)  # well past the first liveness heartbeat
@@ -291,12 +287,7 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=Non
                 break
             time.sleep(0.3)
     finally:
-        proc.terminate()
-        try:
-            out, _ = proc.communicate(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, _ = proc.communicate()
+        out = stop(proc, tail)
     try:
         body = json.loads(body) if body else {}
     except ValueError:
@@ -386,16 +377,8 @@ class TestUdpRecvThreadDeath(unittest.TestCase):
 
     def _serve(self, udp):
         bus = Bus()
-        shutdown = threading.Event()
-        port = _free_port()
-        t = threading.Thread(
-            target=runner.serve, args=(ws1.build_health_handlers(udp),),
-            kwargs=dict(health_port=port, shutdown=shutdown, service_name="ws1-test", idle_sleep_s=0.05,
-                        install_signal_handlers=False, bus_factory=lambda: bus,
-                        health_check=ws1.listener_health_check(udp)),
-            daemon=True)
-        t.start()
-        return port, shutdown, t
+        return _start_serve(ws1.build_health_handlers(udp), bus_factory=lambda: bus,
+                            health_check=ws1.listener_health_check(udp))
 
     def test_recv_thread_death_is_503(self):
         from collectors.syslog_udp_server import SyslogUDPServer  # noqa: PLC0415

@@ -71,13 +71,6 @@ def raises(fn) -> bool:
     return False
 
 
-def _free_port() -> int:
-    import socket  # noqa: PLC0415
-    with socket.socket() as sk:
-        sk.bind(("127.0.0.1", 0))
-        return sk.getsockname()[1]
-
-
 def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
                drop_env: tuple = ()) -> tuple[int | None, str]:
     """Run the real ws1 daemon (main.py) with a sender token file. expect_exit: return its exit code. Otherwise wait
@@ -85,9 +78,12 @@ def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
     import os  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
     import time  # noqa: PLC0415
-    port = _free_port()
+    from testkit_daemon import LogTail, stop  # noqa: PLC0415
+    # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs).
+    # FENGARDE_LOG_LEVEL=info: the port is read from an info line, so a quieter level in the caller's shell must not
+    # hide it.
     env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
-           "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": str(port),
+           "FENGARDE_LOG_LEVEL": "info", "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": "0",
            "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE", *drop_env):
@@ -104,9 +100,11 @@ def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
                 out, _ = proc.communicate()
                 return None, out
             return proc.returncode, out
+        tail = LogTail(proc)
         status = None
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and proc.poll() is None:
+        port = tail.port("serving", "health_port", timeout=timeout)
+        while port is not None and time.monotonic() < deadline and proc.poll() is None:
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
                 conn.request("GET", "/health")
@@ -118,13 +116,7 @@ def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
             except OSError:
                 pass
             time.sleep(0.3)
-        proc.terminate()
-        try:
-            out, _ = proc.communicate(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, _ = proc.communicate()
-        return status, out
+        return status, stop(proc, tail)
     finally:
         if proc.poll() is None:
             proc.kill()

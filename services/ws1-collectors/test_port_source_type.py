@@ -612,7 +612,7 @@ def test_end_to_end():
     """A line on an extra port reaches the declared parser through WS-2 (one memory bus)."""
     bus = Bus()
     main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
-    extra = build_listener(bus, ListenerSpec(_free_port(socket.SOCK_DGRAM), "udp", "linux_ssh"),
+    extra = build_listener(bus, ListenerSpec(0, "udp", "linux_ssh"),
                            dispatcher=main_udp.dispatcher, udp_kwargs={"host": "127.0.0.1"})
     main_udp.start()
     extra.start()
@@ -643,7 +643,7 @@ def test_siemens_declared_port():
     check("siemens_netsyslog" not in REGISTERED_SOURCE_TYPES, "siemens_netsyslog must stay off HTTP (NOT_HTTP)")
     bus = Bus()
     main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
-    extra = build_listener(bus, ListenerSpec(_free_port(socket.SOCK_DGRAM), "udp", "siemens_netsyslog"),
+    extra = build_listener(bus, ListenerSpec(0, "udp", "siemens_netsyslog"),
                            dispatcher=main_udp.dispatcher, udp_kwargs={"host": "127.0.0.1"})
     main_udp.start()
     extra.start()
