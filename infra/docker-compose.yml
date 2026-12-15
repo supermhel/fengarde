@@ -374,11 +374,12 @@ services:
   ws10-sealer:
     build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
     restart: unless-stopped
-    # Tenant allow-list (services/ws10-sealer/INTERFACE.md): allowed-tenants.txt in the shared tenants-config
-    # volume (read-only here), else FENGARDE_TENANTS, else `default` plus TENANT_ID. Logs open fast; nothing is
+    # Tenant allow-list (services/ws10-sealer/INTERFACE.md): FENGARDE_TENANTS, else allowed-tenants.txt in the
+    # shared tenants-config volume (read-only here, found at /app/contracts/tenants without a variable), else
+    # `default` plus TENANT_ID. A FENGARDE_TENANTS_FILE that is set but missing refuses to start. Logs open fast; nothing is
     # signed for a log until its background full verify passes, and every log is re-checked every
     # SEAL_REVERIFY_S seconds (default one day).
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
     volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro", "tenants-config:/app/contracts/tenants:ro"]
     depends_on:
       redis: { condition: service_healthy }

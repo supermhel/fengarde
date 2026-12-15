@@ -17,7 +17,9 @@ Usage (needs Redis; this is an operational tool, not part of the zero-infra gate
 
 Requeue is deliberately explicit and per-stream: fixing the root cause first,
 then replaying, is the intended flow. The base topic is the DLQ name minus the
-``.deadletter`` suffix.
+``.deadletter`` suffix. ``seal.leaves.deadletter`` replays too: ws10-sealer
+seals the leaf inside its own wrapper once the tenant is on the allow-list
+(``services/ws10-sealer/service.py::unwrap_requeued``).
 """
 from __future__ import annotations
 

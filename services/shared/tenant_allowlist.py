@@ -99,6 +99,7 @@ class TenantAllowList:
         self._env = dict(os.environ if env is None else env)
         self._stamp: str | None = None
         self.path: Path | None = None
+        self.stale: str | None = None        # why the file in place is not the list in use (None: it is)
         self.tenants, self.source = self._load()
 
     def _load(self) -> tuple[frozenset[str], str]:
@@ -106,11 +107,15 @@ class TenantAllowList:
         if listed:                                   # set but naming nobody counts as unset
             self.path = None
             return _check(listed, ENV_LIST), ENV_LIST
+        configured = bool(self._env.get(ENV_FILE))
         path = Path(self._env.get(ENV_FILE) or default_file())
         self.path = path
         try:
             data = _read(path)
         except FileNotFoundError:
+            if configured:
+                raise TenantListError(f"{ENV_FILE} names {path}, which does not exist "
+                                      f"(unset {ENV_FILE} to use the built-in default)") from None
             self._stamp = None
             ids = [DEFAULT_TENANT]
             extra = self._env.get("TENANT_ID", "").strip()
@@ -146,13 +151,15 @@ class TenantAllowList:
             return False
         if stamp is None and self.source != "default":
             self._stamp = None               # report it once; the file coming back is a change again
+            self.stale = f"{self.path} is gone"
             raise TenantListError(f"{self.path} is gone; keeping the previous list of {len(self.tenants)} "
-                                  "tenants (restore the file, or restart to use the built-in default)")
+                                  "tenants (restore the file)")
         try:
             tenants, source = self._load()
-        except TenantListError:
+        except TenantListError as exc:
             self._stamp = stamp              # report a bad file once, not on every tick
+            self.stale = str(exc)
             raise
         changed = tenants != self.tenants
-        self.tenants, self.source = tenants, source
+        self.tenants, self.source, self.stale = tenants, source, None
         return changed

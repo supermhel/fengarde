@@ -10,10 +10,12 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import shared.tenant_allowlist as ta  # noqa: E402
 from shared.tenant_allowlist import (  # noqa: E402
     ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, TenantAllowList, TenantListError, default_file,
 )
@@ -38,14 +40,20 @@ def refused(env: dict) -> str | None:
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="tenant-list-"))
     missing = str(tmp / "nope.txt")
+    # "no file" below means the default path (default_file()) holds none; a missing file that
+    # FENGARDE_TENANTS_FILE names explicitly is refused instead (owner decision, review of #329)
+    patcher = mock.patch.object(ta, "default_file", return_value=Path(missing))
+    patcher.start()
 
     # 3. no variable, no file: default (+ TENANT_ID)
-    a = TenantAllowList({ENV_FILE: missing})
+    msg = refused({ENV_FILE: missing})
+    check(msg is not None and "does not exist" in msg, f"a {ENV_FILE} that names a missing file is refused ({msg})")
+    a = TenantAllowList({})
     check(a.tenants == frozenset({"default"}) and a.source == "default" and a.allows("default")
           and not a.allows("acme"), f"no file: only 'default' ({a.tenants}, {a.source})")
-    a = TenantAllowList({ENV_FILE: missing, "TENANT_ID": "acme"})
+    a = TenantAllowList({"TENANT_ID": "acme"})
     check(a.tenants == frozenset({"default", "acme"}), f"no file: default plus TENANT_ID ({a.tenants})")
-    check(refused({ENV_FILE: missing, "TENANT_ID": "Bad_Tenant"}) is not None,
+    check(refused({"TENANT_ID": "Bad_Tenant"}) is not None,
           "an invalid TENANT_ID is refused, not dropped")
 
     # 2. the file
@@ -70,7 +78,7 @@ def main() -> int:
     check(a.tenants == frozenset({"default", "zulu"}) and a.source == ENV_LIST,
           f"{ENV_LIST} overrides the file ({a.tenants})")
     check(refused({ENV_LIST: "default,UPPER"}) is not None, f"an invalid id in {ENV_LIST} is refused")
-    check(refused({ENV_LIST: " , "}) is None and TenantAllowList({ENV_LIST: " , ", ENV_FILE: missing}).source == "default",
+    check(refused({ENV_LIST: " , "}) is None and TenantAllowList({ENV_LIST: " , "}).source == "default",
           f"an empty {ENV_LIST} counts as unset")
 
     # refresh
@@ -95,19 +103,31 @@ def main() -> int:
         raised = False
     except TenantListError as exc:
         raised = "is gone" in str(exc)
-    check(raised and a.tenants == frozenset({"default", "acme"}),
-          "a loaded file that goes away raises and keeps the previous list (never a silently smaller one)")
+    check(raised and a.tenants == frozenset({"default", "acme"}) and a.stale is not None and "gone" in a.stale,
+          "a loaded file that goes away raises, keeps the previous list (never a silently smaller one) "
+          "and marks the list stale")
     check(a.refresh() is False and a.tenants == frozenset({"default", "acme"}), "a gone file is reported once")
     f.write_text("default\nbeta\n", encoding="utf-8")
-    check(a.refresh() is True and a.tenants == frozenset({"default", "beta"}), "the file coming back is read")
+    check(a.refresh() is True and a.tenants == frozenset({"default", "beta"}) and a.stale is None,
+          "the file coming back is read and the list is no longer stale")
     st = f.stat()
     f.write_text("default\ngamm\n", encoding="utf-8")            # same size as "beta", mtime put back
     os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
     check(f.stat().st_size == st.st_size and a.refresh() is True and a.tenants == frozenset({"default", "gamm"}),
           "a same-size edit with the same mtime is still seen (content hash)")
-    fresh = TenantAllowList({ENV_FILE: str(tmp / "never-there.txt")})
-    check(fresh.source == "default" and fresh.refresh() is False,
-          "with no file ever read, a missing file keeps the built-in default without an error")
+    fresh = TenantAllowList({})
+    check(fresh.source == "default" and fresh.refresh() is False and fresh.stale is None,
+          "with no file ever read, a missing default file keeps the built-in default without an error")
+    Path(missing).write_text("default\nzeta\n", encoding="utf-8")
+    check(fresh.refresh() is True and fresh.tenants == frozenset({"default", "zeta"}),
+          "a file that appears at the default path is read on the next refresh")
+    Path(missing).unlink()
+    try:
+        fresh.refresh()
+        kept = False
+    except TenantListError:
+        kept = fresh.tenants == frozenset({"default", "zeta"})
+    check(kept, "once read, the default-path file going away keeps the list too")
     big = tmp / "big.txt"
     big.write_bytes(b"default\n" + b"#" * (1024 * 1024 + 1))
     try:
