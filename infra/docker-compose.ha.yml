@@ -405,6 +405,15 @@ services:
   # these can still reach each other (WS-7's proxy to WS-6's API, etc.)
   # exactly as before.
 
+  # `redis-sentinel-1: {condition: service_healthy}` on every bus service (2026-12-15):
+  # waiting on redis-1 alone let an app start before any Sentinel answered.
+  # Seen in CI job ha-live: ws6-inventory's bus thread ran Bus() at
+  # 21:30:15, the Sentinels came up at 21:30:21-27, discover_master() raised
+  # MasterNotFoundError, and the thread died with no restart (the API process
+  # lives on), so the container stayed unhealthy. The Sentinel healthcheck
+  # passes only once it answers get-master-addr-by-name, which is what Bus()
+  # needs at startup.
+
   ws1-collectors:
     environment:
       - BUS_BACKEND=redis-sentinel
@@ -418,6 +427,7 @@ services:
     # to carry over).
     depends_on: !override
       redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
       ws1-spool-init: {condition: service_completed_successfully}
     networks: [default, ha]
 
@@ -427,7 +437,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   ws3-indexer:
@@ -451,6 +463,7 @@ services:
     # no prior chown. Same convention as ws1-spool-init above.
     depends_on: !override
       redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
       opensearch-1: {condition: service_healthy}
       opensearch-2: {condition: service_healthy}
       opensearch-3: {condition: service_healthy}
@@ -463,7 +476,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   ws5-ai:
@@ -472,7 +487,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   # M7 Track Y follow-up (2026-08-05): WS-6 gained its own assets.updates bus
@@ -489,7 +506,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   # R3-#17: ws7-dashboard now has a REAL override (not the dead env-copy it
@@ -538,7 +557,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   # ws9-resolver (Phase 2, added to the base compose 2026-09-02) hit the exact
@@ -551,7 +572,9 @@ services:
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-    depends_on: !override {redis-1: {condition: service_healthy}}
+    depends_on: !override
+      redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
     networks: [default, ha]
 
   # ws10-sealer (ADR-013 WP-2b): same gap, same fix; it keeps its wait for the keygen one-shot.
@@ -563,6 +586,7 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
+      redis-sentinel-1: {condition: service_healthy}
       ws10-seal-keygen: {condition: service_completed_successfully}
     networks: [default, ha]
 
