@@ -1329,7 +1329,8 @@ claims:
     limited to an allow-list (FENGARDE_TENANTS, contracts/tenants/allowed-tenants.txt, or
     default plus TENANT_ID): a message for another tenant is dead-lettered with a metric and
     an error line, opens no log and costs no memory (a 20,000-id flood in the test); its
-    dead-letter entry is sealed when requeued after the tenant is listed. A list file that
+    dead-letter entry is sealed (at requeue time) when requeued after the tenant is listed
+    (memory bus; dlq_peek on Redis not run). A list file that
     goes missing or bad at runtime keeps the last good list and raises a metric; a configured
     file that is missing refuses the start.
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree

@@ -82,7 +82,9 @@ ws10-sealer mounts read-only and re-reads when the file's content changes.
 If the file is removed or unusable while the sealer runs, it keeps the last
 good list, logs an error and sets its `tenant_list_stale` metric, instead of
 falling back to `default`. If `FENGARDE_TENANTS_FILE` is set, the file must
-exist at start. Leaves dead-lettered before a tenant was listed can be
+exist at start, so a multi-tenant install should set it (in Compose,
+`FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt`): without
+it, a restart while the file is missing starts with `default` only. Leaves dead-lettered before a tenant was listed can be
 replayed with `tools/dlq_peek.py --requeue seal.leaves.deadletter`.
 
 ```text

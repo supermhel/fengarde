@@ -75,7 +75,12 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   flood of made-up ids costs neither memory nor disk. Those documents are not sealed until the tenant is
   added and the entries requeued: `tools/dlq_peek.py --requeue seal.leaves.deadletter` re-produces each entry
   verbatim to `seal.leaves`, and the sealer seals the leaf inside its own dead-letter wrapper
-  (`unwrap_requeued`, one level, counted in `requeued_leaves`; a repeat is absorbed by the dedupe map).
+  (`unwrap_requeued`, one level, counted in `requeued_leaves`; a repeat is absorbed by the dedupe map). A
+  requeued leaf is sealed, and time-stamped by its checkpoint, when it is requeued: later than the write,
+  with the hash WS-3 computed at the write. Tested on the memory bus; `dlq_peek` on Redis is not run in
+  the gate. Multi-tenant installs should set `FENGARDE_TENANTS_FILE` explicitly (in Compose,
+  `/app/contracts/tenants/allowed-tenants.txt`): then a file missing at a restart refuses the start, while
+  without the variable a restart without the file starts with `default` only (and dead-letters the rest).
   A configured `FENGARDE_TENANTS_FILE` that does not exist refuses the start; at runtime a missing or
   unusable file keeps the last good list, counts `tenant_list_errors` and sets the `tenant_list_stale`
   metric to 1 until a good file is back. A log already on disk for a tenant later removed from the list is still opened, verified and
@@ -95,8 +100,9 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   included, since a vouched log's files may only grow. A checkpoint line the verify cannot read (not JSON,
   nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
   of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not a verdict:
-  it un-vouches the log, so nothing more is signed for it, and the thread retries it every 5 s until a full
-  verify passes (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
+  it un-vouches the log, so nothing more is signed for it, and the thread retries it until a full verify
+  passes, after 5 s and then backing off (doubling, at most `SEAL_REVERIFY_S`) while the error persists
+  (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
   `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
   `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
   and `last_full_verify_ms` (the oldest full verify of any open log).
