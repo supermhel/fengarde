@@ -95,8 +95,11 @@ plc-gw-07  a81e...64 hex chars...
   (including one written as `<token> <id>`), or no usable `FENGARDE_SENDER_AUTH_KEY`. The log names the line number (never a value) and ws1 exits with
   status 2, so the orchestrator restarts or flags it; it does not stay up without its authenticated path. The
   file may carry a UTF-8 byte-order mark.
-- Tokens travel as bearer headers: put TLS in front (the reverse proxy). Not built yet: client-certificate
-  identity (mTLS, syslog over TLS, a cert verified by a trusted proxy).
+- Tokens travel as bearer headers: put TLS in front (the reverse proxy). The alternative is a TLS client
+  certificate verified by ws1 itself on its own HTTPS port (8555, opt-in overlay
+  `infra/docker-compose.mtls.yml`): the same `POST /v1/ingest` contract without an `Authorization` header,
+  the certificate's CN as the sender id (`method: "mtls"`). See `docs/guides/hardened-profile.md`, "Sender
+  identity by client certificate". Not built: a certificate verified by a trusted proxy (`proxy_mtls`).
 - **Hardened profile:** `python tools/hardened_env.py --add-sender <id>` issues the token and
   `make up-hardened` installs it; the file is rendered for ws1 by a one-shot service
   ([hardened-profile.md](hardened-profile.md), "Per-sender ingest tokens").

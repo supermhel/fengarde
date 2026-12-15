@@ -1,0 +1,40 @@
+# ADR-012 S2-M: sender identity by TLS client certificate. Opt-in overlay for the HARDENED profile:
+#
+#   make up-hardened MTLS=1      # adds this file to the compose files and --mtls to the strict surface check
+#
+# ws1 then runs two more listeners that verify a client certificate themselves (Caddy cannot: it would terminate
+# the TLS and ws1 would never see the certificate):
+#   8555/tcp  HTTPS ingest (POST /v1/ingest), a client certificate is required; its CN names the sender (method mtls)
+#   6514/tcp  syslog over TLS (RFC 5425, octet-counting framing), same rule (method syslog_tls)
+# Both sign the sender id with FENGARDE_SENDER_AUTH_KEY, as for per-sender tokens, so ws2 keeps one check.
+#
+# Set in infra/hardened.env:
+#   FENGARDE_MTLS_DIR=/abs/path   a host directory holding server.pem, server.key (ws1's own TLS certificate and key)
+#                                 and client-ca.pem (the CA that issues sender certificates, and only those: every
+#                                 certificate it signed names a sender). Readable by ws1's user (uid 10001); the key
+#                                 file mode 0400 owned by 10001, or 0440 with group 999. Mounted read-only.
+#   FENGARDE_MTLS_CRL_FILE=/run/fengarde/mtls/crl.pem   optional: a CRL from that CA in the same directory. ws1
+#                                 reads it at start; to revoke, replace the file and restart ws1.
+#   FENGARDE_MTLS_BIND=<address>  optional: where the two ports are published on the host (default loopback only).
+#
+# Guide: docs/guides/hardened-profile.md, "Sender identity by client certificate".
+services:
+  ws1-collectors:
+    ports:
+      - "${FENGARDE_MTLS_BIND:-127.0.0.1}:8555:8555/tcp"
+      - "${FENGARDE_MTLS_BIND:-127.0.0.1}:6514:6514/tcp"
+    environment:
+      INGEST_MTLS_HOST: 0.0.0.0
+      INGEST_MTLS_PORT: "8555"
+      INGEST_MTLS_CERT_FILE: /run/fengarde/mtls/server.pem
+      INGEST_MTLS_KEY_FILE: /run/fengarde/mtls/server.key
+      INGEST_MTLS_CLIENT_CA_FILE: /run/fengarde/mtls/client-ca.pem
+      INGEST_MTLS_CRL_FILE: "${FENGARDE_MTLS_CRL_FILE:-}"
+      SYSLOG_TLS_HOST: 0.0.0.0
+      SYSLOG_TLS_PORT: "6514"
+      SYSLOG_TLS_CERT_FILE: /run/fengarde/mtls/server.pem
+      SYSLOG_TLS_KEY_FILE: /run/fengarde/mtls/server.key
+      SYSLOG_TLS_CLIENT_CA_FILE: /run/fengarde/mtls/client-ca.pem
+      SYSLOG_TLS_CRL_FILE: "${FENGARDE_MTLS_CRL_FILE:-}"
+    volumes:
+      - "${FENGARDE_MTLS_DIR:?mtls overlay: set FENGARDE_MTLS_DIR to the directory with server.pem, server.key and client-ca.pem}:/run/fengarde/mtls:ro"
