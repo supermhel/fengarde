@@ -38,10 +38,19 @@ never past a failed hop; WS-8, which knows which ancestors are alerted, picks th
 
 PID REUSE (4.1/4.2). A 4689 closes a lifetime; a new start for a pid whose previous lifetime is still open closes it
 as "end unknown" and counts a missed exit (``missed_exit_total``); a 4689 whose image differs from the open lifetime
-tombstones the pid. CLOCK STEP (4.3): a host record more than EPS earlier than that host's latest record opens a new
-clock epoch for the host (``clock_step_total``); a hop never joins two lifetimes of different epochs, so no link
-straddles the step. A REDELIVERED record (at-least-once delivery: the same start or exit again) is dropped before
-the clock check, so it never opens an epoch; a UNIQUE record more than EPS late still does (the disclosed jitter
+tombstones the pid. HELD EXITS (RD1 grade, PR #321 mirror finding): a 4689 that finds no open lifetime it can close
+(no held start of the pid at or before it, or that start already has its exit) used to be dropped, so when its own
+4688 arrived LATER (reordered delivery, or the mirror control) that lifetime stayed open and a later child could link
+to it. Such an exit is now HELD for ``EXIT_HOLD_MS`` of the host's event time (at most ``EXIT_HOLD_CAP`` per host, oldest
+arrival forgotten first; held exits count against MAX_LIFETIMES like tombstones) and REPLAYED, by the same rule as an
+in-order exit, whenever a start of that pid arrives: it closes the latest start at or before it if that one is open
+(``exit_held_applied_total``). A held exit can only close a lifetime or tombstone a pid, never open one, so it can
+remove or downgrade a link but never create one. Whole-second 4688/4689 times make a same-second pid reuse after an
+unseen holder's exit look like a late start: that start is closed too (recall loss, never a false link).
+CLOCK STEP (4.3): a host record more than EPS earlier than that host's latest record opens a new clock epoch for the
+host (``clock_step_total``); a hop never joins two lifetimes of different epochs, so no link straddles the step.
+A REDELIVERED record (at-least-once delivery: the same start or exit again) is dropped before the clock check, so it
+never opens an epoch; a UNIQUE record more than EPS late still does (the disclosed jitter
 limit). BOUNDS (5.3): exited lifetimes older than HORIZON (event time) are pruned, at most HOST_CAP lifetimes per host,
 MAX_HOSTS hosts and MAX_LIFETIMES lifetimes in all (``FENGARDE_LINEAGE_MAX_LIFETIMES``), evicted per (host, pid) unit
 (least recently active first) or per host: the least recently ARRIVED host (a sender's clock never decides which host
@@ -89,6 +98,8 @@ MAX_LIFETIMES = 250_000        # lifetimes + tombstones per tracker, all hosts (
 COMPACT_MIN = 8                # tables rebuilt once a host holds < 1/4 of a peak of at least this many entries (a dict
                                # never has fewer than 8 slots, so below this there is nothing to give back)
 SEEN_CAP = 32_768              # recent record identities kept to drop at-least-once redeliveries
+EXIT_HOLD_MS = 10_000          # an exit that arrives before its own start is held this long (host event time)
+EXIT_HOLD_CAP = 512            # held exits per host; past it the oldest arrival is forgotten (as before: dropped)
 DROP_CAP = 32_768              # dropped hosts whose covered event time is remembered (review S8)
 RESERVED_ENV = "FENGARDE_LINEAGE_RESERVED_HOSTS"   # "[<tenant>/]<sender id>=<hosts>,..." reserved shares (S7, S9)
 _SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")  # ws1's per-sender id grammar (tools/hardened_env.py)
@@ -139,6 +150,11 @@ def _key_digest(key: tuple) -> int:
     """A host key as a fixed-size 128-bit digest (the dropped-host table holds no strings, review S8)."""
     return int.from_bytes(hashlib.blake2b(json.dumps(list(key)).encode("utf-8", "surrogatepass"),
                                           digest_size=16).digest(), "big")
+
+
+def _units(h: "_Host") -> int:
+    """What a host counts against MAX_LIFETIMES and its sender's share: lifetimes, tombstones and held exits."""
+    return h.size + len(h.tomb) + len(h.held)
 
 
 def _act(lives: list) -> int:
@@ -226,9 +242,12 @@ class _DropQ:
 
 class _Host:
     __slots__ = ("procs", "tomb", "warm_since", "max_ts", "last_exit", "buckets", "touched", "size", "epoch",
-                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor", "hi")
+                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor", "hi", "held", "held_pid")
 
     def __init__(self, ts: int):
+        # Exits that found no open lifetime to close (HELD EXITS): (pid, ts, image) in arrival order, and per pid.
+        self.held: dict[tuple[int, int, Optional[int]], None] = {}
+        self.held_pid: dict[int, list[tuple[int, Optional[int]]]] = {}
         # act/heap: each pid unit's last activity and a lazy min-heap of (activity, pid), so evicting the least
         # recently active unit at HOST_CAP is O(log n) instead of a scan of every pid (review B1 on PR #311).
         self.act: dict[int, int] = {}
@@ -256,8 +275,10 @@ class LineageTracker:
     def __init__(self, *, eps_ms: int = EPS_MS, horizon_ms: int = HORIZON_MS, lag_guard_ms: int = LAG_GUARD_MS,
                  host_cap: int = HOST_CAP, max_hosts: int = MAX_HOSTS, missed_exit_rate: float = MISSED_EXIT_RATE,
                  max_hops: int = MAX_HOPS, max_lifetimes: Optional[int] = None, seen_cap: int = SEEN_CAP,
-                 tomb_cap: int = TOMB_CAP, reserved: Optional[str] = None, drop_cap: int = DROP_CAP):
+                 tomb_cap: int = TOMB_CAP, reserved: Optional[str] = None, drop_cap: int = DROP_CAP,
+                 exit_hold_ms: int = EXIT_HOLD_MS, exit_hold_cap: int = EXIT_HOLD_CAP):
         self.eps_ms, self.horizon_ms, self.lag_guard_ms = eps_ms, horizon_ms, lag_guard_ms
+        self.exit_hold_ms, self.exit_hold_cap = exit_hold_ms, exit_hold_cap
         self.host_cap, self.max_hosts, self.missed_exit_rate = host_cap, max_hosts, missed_exit_rate
         self.max_hops = max_hops
         self.max_lifetimes = (max_lifetimes if max_lifetimes is not None
@@ -282,8 +303,10 @@ class LineageTracker:
         self._arrival = 0                                    # records applied: the host LRU clock (review S4)
         self._lifetimes = 0                                  # lifetimes held over all hosts
         self._tombs = 0                                      # tombstones held over all hosts
+        self._held = 0                                       # held exits over all hosts (count like tombstones)
         self._seen: dict[tuple, None] = {}                   # insertion-ordered recent record identities
         self.stats = {"observed_start": 0, "observed_exit": 0, "missed_exit_total": 0, "clock_step_total": 0,
+                      "exit_held_total": 0, "exit_held_applied_total": 0, "exit_held_expired_total": 0,
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
                       "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
                       "compacted_hosts_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
@@ -421,10 +444,11 @@ class LineageTracker:
         self._remember_drop(_key_digest(k), max(hh.max_ts, hh.hi, hh.floor), hh.snd.fid)
         self._lifetimes -= hh.size
         self._tombs -= len(hh.tomb)
+        self._held -= len(hh.held)
         s = hh.snd
         assert s is not None
         s.hosts -= 1
-        s.units -= hh.size + len(hh.tomb)
+        s.units -= _units(hh)
         if s.hosts == 0:
             del self._senders[s.fid]
         else:
@@ -508,7 +532,8 @@ class LineageTracker:
             lives = h.procs.get(f["pid"]) or ()
             if f["op"] == "start" and any(lf.start == f["ts"] for lf in lives):
                 return True
-            if f["op"] == "exit" and any(lf.end == f["ts"] for lf in lives):
+            if f["op"] == "exit" and (any(lf.end == f["ts"] for lf in lives)
+                                      or (f["pid"], f["ts"], f["image"]) in h.held):
                 return True
         rid = (key, f["op"], f["pid"], f["ts"], f["image"])
         if rid in self._seen:
@@ -529,7 +554,7 @@ class LineageTracker:
             self.stats["redelivered_total"] += 1
             return
         h = self._host(key, fact["ts"], self._fair_id(event, key))
-        units_before = h.size + len(h.tomb)
+        units_before = _units(h)
         ts = fact["ts"]
         if ts < h.max_ts - self.eps_ms:
             # The host's clock stepped back (NTP step, VM resume) or its records were reordered: a new epoch. Hops
@@ -563,8 +588,8 @@ class LineageTracker:
             self._prune(h)
         snd = h.snd
         assert snd is not None
-        if h.size + len(h.tomb) != units_before:                # only this host changed during this record
-            snd.units += h.size + len(h.tomb) - units_before
+        if _units(h) != units_before:                           # only this host changed during this record
+            snd.units += _units(h) - units_before
             self._rank(snd)
         # Tombstone cap (review S3): a host past TOMB_CAP is dropped whole and comes back cold. Dropping one tombstone
         # alone could unblock a false link; dropping the host cannot (nothing it held links, and it is cold again).
@@ -573,8 +598,8 @@ class LineageTracker:
             self.stats["evicted_hosts_tomb_cap_total"] += 1
         # Memory guard: past MAX_LIFETIMES (lifetimes + tombstones) over all hosts, the least recently arrived host of
         # the sender holding the most units goes (never this one; this one is bounded by HOST_CAP and TOMB_CAP).
-        while self._lifetimes + self._tombs > self.max_lifetimes and self._evict_host(by_units=True, keep=key,
-                                                                                    me=snd.fid):
+        while (self._lifetimes + self._tombs + self._held > self.max_lifetimes
+               and self._evict_host(by_units=True, keep=key, me=snd.fid)):
             self.stats["evicted_hosts_lifetime_cap_total"] += 1
 
     def _bucket(self, h: _Host, ts: int) -> list:
@@ -604,30 +629,71 @@ class LineageTracker:
                 self.stats["missed_exit_total"] += 1
         if i + 1 < len(lives) and new.end is None:
             new.end_unknown = lives[i + 1].start  # a late start record: it ended before the next start of the pid
+        self._replay_held(h, f["pid"], new.start)
         self._touch_pid(h, f["pid"])
         self._cap(h)
 
     def _exit(self, h: _Host, f: dict) -> None:
         self.stats["observed_exit"] += 1
         h.last_exit = f["ts"] if h.last_exit is None else max(h.last_exit, f["ts"])
-        lives = h.procs.get(f["pid"]) or []
-        cand = [lf for lf in lives if lf.start <= f["ts"]]
-        if not cand:
-            return
+        if not self._close(h, f["pid"], f["ts"], f["image"]):
+            self._hold(h, f["pid"], f["ts"], f["image"])
+
+    def _close(self, h: _Host, pid: int, ts: int, image: Optional[int]) -> bool:
+        """Apply one exit of ``pid`` at ``ts`` to the latest start at or before it. False (nothing changed) when there
+        is no such start or it already has its exit: the exit is then held (HELD EXITS) for a start that comes late."""
+        cand = [lf for lf in h.procs.get(pid) or () if lf.start <= ts]
+        if not cand or cand[-1].end is not None:
+            return False
         lf = cand[-1]
-        if lf.end is not None:
-            return  # redelivery, or a second exit for one lifetime (the first one stands)
-        if f["image"] is not None and lf.image is not None and f["image"] != lf.image:
+        if image is not None and lf.image is not None and image != lf.image:
             # The exiting process is not the one we hold for this pid: a reuse we did not see. The held one was dead
             # by then (end unknown before this exit) and nothing up to this exit is known: block the pid.
-            if lf.end_unknown is None or lf.end_unknown > f["ts"]:
-                lf.end_unknown = f["ts"]
-            self._tombstone(h, f["pid"], f["ts"])
+            if lf.end_unknown is None or lf.end_unknown > ts:
+                lf.end_unknown = ts
+            self._tombstone(h, pid, ts)
             self.stats["reuse_tombstone_total"] += 1
-            self._touch_pid(h, f["pid"])
+            self._touch_pid(h, pid)
+            return True
+        lf.end = ts
+        self._touch_pid(h, pid)
+        return True
+
+    def _hold(self, h: _Host, pid: int, ts: int, image: Optional[int]) -> None:
+        """Keep an exit that closed nothing, for a start of its pid that may still arrive (HELD EXITS). Past
+        EXIT_HOLD_CAP on the host, the oldest held exit is forgotten (what the tracker did with every such exit before)."""
+        k = (pid, ts, image)
+        if k in h.held:
             return
-        lf.end = f["ts"]
-        self._touch_pid(h, f["pid"])
+        h.held[k] = None
+        h.held_pid.setdefault(pid, []).append((ts, image))
+        self._held += 1
+        self.stats["exit_held_total"] += 1
+        while len(h.held) > self.exit_hold_cap:
+            self._unhold(h, next(iter(h.held)))
+            self.stats["exit_held_expired_total"] += 1
+
+    def _unhold(self, h: _Host, k: tuple) -> None:
+        pid, ts, image = k
+        del h.held[k]
+        rest = h.held_pid[pid]
+        rest.remove((ts, image))
+        if not rest:
+            del h.held_pid[pid]
+        self._held -= 1
+
+    def _replay_held(self, h: _Host, pid: int, start: int) -> None:
+        """A start of ``pid`` arrived: replay each held exit of the pid at or after it, oldest first, exactly as if it
+        arrived now (an exit before the start cannot be its exit: it stays held). ``_prune`` forgets a held exit once
+        the host's clock is EXIT_HOLD_MS past it."""
+        held = h.held_pid.get(pid)
+        if not held:
+            return
+        due = sorted((x for x in held if x[0] >= start), key=lambda x: x[0])
+        for ts, image in due:
+            if self._close(h, pid, ts, image):
+                self._unhold(h, (pid, ts, image))
+                self.stats["exit_held_applied_total"] += 1
 
     def _touch_pid(self, h: _Host, pid: int) -> None:
         """Refresh ``pid``'s activity after its lifetimes changed; push a heap entry when it moved."""
@@ -674,12 +740,17 @@ class LineageTracker:
         for pid in [p for p, t in h.tomb.items() if t < cutoff and p not in h.procs]:
             del h.tomb[pid]  # nothing older than the horizon is ever looked up again
             self._tombs -= 1
+        # Held exits past EXIT_HOLD_MS are forgotten; O(len(h.held)) every 10 s of event time, bounded by EXIT_HOLD_CAP.
+        for hk in [hk for hk in h.held if hk[1] < h.max_ts - self.exit_hold_ms]:
+            self._unhold(h, hk)
+            self.stats["exit_held_expired_total"] += 1
         # Python dicts never shrink on delete: a host that filled and then emptied kept its peak-sized tables (about
         # 2.4 MiB) while the guard counted only what it holds (review S5). Rebuild them once the host holds less than
         # a quarter of its peak; amortised O(1) per deleted entry.
         live = len(h.procs) + len(h.tomb)
         if h.peak >= COMPACT_MIN and 4 * live < h.peak:
             h.procs, h.act, h.tomb = dict(h.procs), dict(h.act), dict(h.tomb)
+            h.held, h.held_pid = dict(h.held), dict(h.held_pid)
             h.heap = [(v, p) for p, v in h.act.items()]
             heapq.heapify(h.heap)
             h.peak = live
@@ -801,7 +872,8 @@ class LineageTracker:
 
     def metrics(self) -> dict:
         return {**self.stats, "hosts": len(self._hosts),
-                "lifetimes": self._lifetimes, "tombstones": self._tombs, "dropped_hosts_held": len(self._dropped),
+                "lifetimes": self._lifetimes, "tombstones": self._tombs, "exits_held": self._held,
+                "dropped_hosts_held": len(self._dropped),
                 # configured reservations no host has been seen for: a typo reserves for nobody and shrinks the
                 # unreserved slots (ws4 exports it as lineage_reserved_unseen)
                 "reserved_unseen": len(self._reserved) - len(self._reserved_seen),

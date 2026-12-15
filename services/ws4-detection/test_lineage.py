@@ -66,12 +66,22 @@ def consistent(tr) -> str:
         return f"total {tr._lifetimes} != sum of hosts"
     if tr._tombs != sum(len(h.tomb) for h in tr._hosts.values()):
         return f"tombstones {tr._tombs} != sum of hosts"
+    held = getattr(tr, "_held", None)
+    if held is not None:                                    # held exits (RD1 mirror finding)
+        if held != sum(len(h.held) for h in tr._hosts.values()):
+            return f"held exits {held} != sum of hosts"
+        for key, h in tr._hosts.items():
+            per_pid = [(p, ts, img) for p, xs in h.held_pid.items() for ts, img in xs]
+            if len(per_pid) != len(h.held) or set(per_pid) != set(h.held):
+                return f"{key}: held-exit indexes disagree"
+            if any(not xs for xs in h.held_pid.values()) or len(h.held) > tr.exit_hold_cap:
+                return f"{key}: an empty held-exit list is kept, or the host is over EXIT_HOLD_CAP"
     for fid, s in tr._senders.items():
         mine = [h for h in tr._hosts.values() if h.snd is s]
         if s.hosts != len(mine) or s.hosts == 0:
             return f"sender {fid}: {s.hosts} hosts counted, {len(mine)} held"
-        if s.units != sum(h.size + len(h.tomb) for h in mine):
-            return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones"
+        if s.units != sum(h.size + len(h.tomb) + len(getattr(h, "held", ())) for h in mine):
+            return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones + held exits"
     if any(h.snd is None or tr._senders.get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
         return "a host's sender is not in the sender table"
     drop_q = getattr(tr, "_drop_q", None)
@@ -736,6 +746,107 @@ def review_311_s10_cases() -> None:
     tr.observe(ev("start", 1, T0, host="A0", auth="A"))
     check(tr.metrics()["reserved_unseen"] == 1, f"one reservation has no sender yet: {tr.metrics()['reserved_unseen']}")
 
+def held_exit_cases() -> None:
+    """RD1 mirror finding (PR #321): a 4689 that arrives before its own 4688 used to be dropped, so the late lifetime
+    stayed open and a later child of the pid linked to it. The exit is now held and replayed when the start arrives.
+    Every case below that says NEGATIVE linked (or kept the lifetime open) on the pre-change tracker."""
+    cmd = r"c:\w\cmd.exe"
+    # 1. Same-second reorder (no clock step): exit, then its own start. A child 8 s later must not link to it.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 100, T0, image=cmd))
+    check(tr.stats["exit_held_total"] == 1 and tr.metrics()["exits_held"] == 1, "an exit with no start is held")
+    q = ev("start", 100, T0, image=cmd, ppid=4)
+    tr.observe(q)
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    check(h.procs[100][0].end == T0 and tr.stats["exit_held_applied_total"] == 1 and tr.metrics()["exits_held"] == 0,
+          f"the late start is closed by its held exit: {[(lf.start, lf.end) for lf in h.procs[100]]}")
+    kid = ev("start", 200, T0 + 8 * S, ppid=100, parent_image=cmd)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("parent_exited") == 1,
+          f"NEGATIVE: a child after the held exit does not link to the closed lifetime: {chain(tr, kid)}")
+    check(consistent(tr) == "", f"counters consistent after a replayed exit: {consistent(tr)}")
+
+    # 2. The mirror mechanism: exit before start (same second), then the earlier holder's exit closes nothing open and
+    #    is held; a child in that second finds the reused lifetime CLOSED (it linked before the change).
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 300, T0, image=cmd))
+    tr.observe(ev("start", 300, T0, image=cmd))                # Q: closed by its own held exit
+    tr.observe(ev("exit", 300, T0 + 8 * S, image=cmd))        # P's exit: Q already has its exit -> held, not on Q
+    kid = ev("start", 400, T0 + 8 * S, ppid=300, parent_image=cmd)
+    tr.observe(kid)
+    check(chain(tr, kid) == [], f"NEGATIVE: the mirrored child does not link to the earlier pid holder: {chain(tr, kid)}")
+    check(tr.metrics()["exits_held"] == 1, "the exit that found its lifetime closed is held, not dropped")
+    p = ev("start", 300, T0 + 9 * S, image=cmd)              # a start AFTER the held exit: a new holder, never closed
+    tr.observe(p)
+    hp = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")].procs[300]
+    check(hp[-1].start == T0 + 9 * S and hp[-1].end is None,
+          "NEGATIVE: a held exit never closes a start that comes after it (a pid reuse stays open)")
+    kid2 = ev("start", 401, T0 + 12 * S, ppid=300, parent_image=cmd)
+    tr.observe(kid2)
+    check(chain(tr, kid2) == [(h_of(tr, p), 1, "lifetime_tracked")], f"the new holder's child links: {chain(tr, kid2)}")
+
+    # 3. Reorder past EPS (a clock step): the start opens a new epoch, still gets its exit, and its child stays unlinked.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 500, T0 + 5 * S, image=cmd))
+    tr.observe(ev("start", 500, T0, image=cmd))
+    kid = ev("start", 501, T0 + 7 * S, ppid=500, parent_image=cmd)
+    tr.observe(kid)
+    check(tr.stats["clock_step_total"] == 1 and chain(tr, kid) == [] and tr.reject_counts.get("parent_exited") == 1,
+          f"NEGATIVE: reordered by 5 s, the child after the exit does not link: {chain(tr, kid)} {tr.reject_counts}")
+
+    # 4. A held exit for another image than the late start: an unseen reuse, the pid is tombstoned (as in order).
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 600, T0 + S, image=r"c:\w\b.exe"))
+    tr.observe(ev("start", 600, T0, image=cmd))
+    kid = ev("start", 601, T0 + 2 * S, ppid=600, parent_image=cmd)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.stats["reuse_tombstone_total"] == 1,
+          f"NEGATIVE: held exit of another image tombstones the pid: {chain(tr, kid)} {tr.reject_counts}")
+
+    # 5. Expiry: once the host's clock is EXIT_HOLD_MS past a held exit, _prune forgets it (counted).
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 700, T0, image=cmd))
+    tr.observe(ev("start", 701, T0 + 5 * S, image=r"c:\w\x.exe"))
+    check(tr.metrics()["exits_held"] == 1, "still held 5 s later")
+    tr.observe(ev("start", 702, T0 + 30 * S, image=r"c:\w\x.exe"))  # prune runs: the held exit is past EXIT_HOLD_MS
+    check(tr.metrics()["exits_held"] == 0 and tr.stats["exit_held_expired_total"] == 1,
+          f"an expired held exit is forgotten and counted: {tr.metrics()['exits_held']} {tr.stats['exit_held_expired_total']}")
+    check(consistent(tr) == "", f"counters consistent after expiry: {consistent(tr)}")
+
+    # 6. Bounds: EXIT_HOLD_CAP per host (oldest arrival forgotten), redelivery, MAX_LIFETIMES counts held exits.
+    tr = L.LineageTracker(exit_hold_cap=2)
+    warm(tr)
+    for i in range(3):
+        tr.observe(ev("exit", 800 + 4 * i, T0 + i, image=cmd))
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    check(len(h.held) == 2 and 800 not in h.held_pid and tr.stats["exit_held_expired_total"] == 1,
+          f"past EXIT_HOLD_CAP the oldest held exit is forgotten: {list(h.held)}")
+    tr.observe(ev("exit", 808, T0 + 2, image=cmd))
+    check(tr.stats["redelivered_total"] == 1 and len(h.held) == 2, "a redelivered held exit is dropped once")
+    check(consistent(tr) == "", f"counters consistent with held exits: {consistent(tr)}")
+    tr = L.LineageTracker(max_lifetimes=6)
+    for i in range(4):
+        tr.observe(ev("exit", 900 + 4 * i, T0 + i, host="A", image=cmd, auth="a"))
+    for i in range(3):
+        tr.observe(ev("exit", 950 + 4 * i, T0 + i, host="B", image=cmd, auth="b"))
+    check(tr._lifetimes + tr._tombs + tr._held <= 6 and tr.stats["evicted_hosts_lifetime_cap_total"] >= 1,
+          f"held exits count against MAX_LIFETIMES: {tr._held} held, evictions "
+          f"{tr.stats['evicted_hosts_lifetime_cap_total']}")
+    check(consistent(tr) == "", f"counters consistent after a held-exit eviction: {consistent(tr)}")
+
+    # 7. In-order streams are unchanged: an exit after its start closes it directly and nothing is held.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("start", 1000, T0, image=cmd))
+    tr.observe(ev("exit", 1000, T0 + S, image=cmd))
+    check(tr.metrics()["exits_held"] == 0 and tr.stats["exit_held_total"] == 0, "an in-order exit is never held")
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -952,6 +1063,7 @@ def main() -> int:
     review_311_s7_s8_cases()
     review_311_s9_n20_cases()
     review_311_s10_cases()
+    held_exit_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
