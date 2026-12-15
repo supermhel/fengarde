@@ -164,8 +164,10 @@ class MerkleLog:
 
     Stores every complete, aligned subtree hash (about 2n hashes for n leaves),
     so append is O(log n) and a root, inclusion proof or consistency proof for
-    any earlier tree size is O(log n) hashes. Persistence (tiles on disk) is
-    WP-2's job; `from_leaf_hashes` rebuilds a log from its leaf hashes.
+    any earlier tree size is O(log n) hashes. It holds every hash in memory:
+    ws10 uses the on-disk equivalent (`services/ws10-sealer/tile_store.py`),
+    and this class stays the reference the tests and verifiers rebuild from
+    leaf hashes (`from_leaf_hashes`).
 
     Not thread-safe: ws10 has one writer per tenant log by design.
     """

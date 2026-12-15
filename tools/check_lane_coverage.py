@@ -107,14 +107,15 @@ BUS_EXCLUSIONS: dict[str, str] = {
         "killing it exercises nothing verify() can observe (chaos_test.py "
         "comment, 2026-08-23); crash-recovery tracked separately."
     ),
-    # chaos_test.py comment: ws10 consumes seal.leaves, which nothing produces
-    # until WS-3 does (ADR-013 WP-3); the scenarios never reach it, so killing it
-    # exercises nothing verify() can observe. Revisit when WP-3 lands.
+    # chaos_test.py comment: since ADR-013 WP-3 WS-3 feeds ws10 seal.leaves, but
+    # verify() checks alerts only, never the sealing outputs, so killing it
+    # exercises nothing verify() can observe. Revisit when verify() checks them.
     "ws10-sealer": (
-        "not a chaos kill target yet: it consumes seal.leaves, which nothing "
-        "produces until WS-3 does (ADR-013 WP-3), so killing it exercises "
-        "nothing verify() can observe; its crash and restart paths are covered "
-        "by services/ws10-sealer/test_poison_restart.py. Revisit at WP-3."
+        "not a chaos kill target yet: WS-3 feeds it seal.leaves (ADR-013 WP-3), "
+        "but verify() checks alerts only, never seal.checkpoints or seal.receipts, "
+        "so killing it exercises nothing verify() can observe; its crash and "
+        "restart paths are covered by services/ws10-sealer/test_poison_restart.py "
+        "and test_tile_store.py. Revisit when verify() checks the sealing outputs."
     ),
     # one-shot bootstrap feeder, restart:no -- produces the demo burst then
     # exits; it is not a long-running in-replay service to kill.
