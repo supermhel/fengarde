@@ -117,7 +117,8 @@ def test_inside_script():
     check(len(re.findall(r"net localgroup \$adm", common)) >= 3, "F01, F03 and F05 must use the resolved group name")
 
     # no network, no host access, in every file the sandbox runs
-    for name, body in (("sandbox-capture.ps1", "\n".join(code_s)), ("fblab-common.ps1", common), ("fblab-workload.ps1", workload)):
+    for name, body in (("sandbox-capture.ps1", "\n".join(code_s)), ("fblab-common.ps1", common), ("fblab-workload.ps1", workload),
+                       ("run-lab.ps1", code(LAB / "run-lab.ps1"))):
         for bad in (r"Invoke-WebRequest", r"Invoke-RestMethod", r"Start-BitsTransfer", r"\bcurl\b", r"\bwget\b", r"https?://",
                     r"Test-NetConnection", r"Resolve-DnsName", r"\bnslookup\b", r"System\.Net\.WebClient", r"\bssh\b",
                     r"\$env:USERPROFILE", r"\$env:HOMEPATH", r"[A-Za-z]:\\Users\\"):
@@ -215,7 +216,21 @@ def test_process_exit_auditing_and_workload():
     check(f"$guidProcEnd = '{end_guid}'" in lab, "run-lab.ps1 must name the Process Termination subcategory by GUID")
     check("auditpol /set /subcategory:$g /success:disable /failure:disable" in lab and "$guidProcEnd" in lab,
           "run-lab.ps1 -Undo without a backup must switch process termination auditing off")
-    check("throw 'Add -ConfirmLabMachine" in lab, "run-lab.ps1 must refuse a capture without -ConfirmLabMachine")
+    lab_lines = code_lines(text(LAB / "run-lab.ps1"))
+    confirm = first_index(lab_lines, r"throw 'Add -ConfirmLabMachine")
+    check(confirm >= 0, "run-lab.ps1 must refuse a capture without -ConfirmLabMachine")
+    for change in (r"auditpol /(set|backup|restore)", r"Set-ItemProperty", r"New-Item", r"wevtutil sl", r"\bnet user\b",
+                   r"-accepteula", r"Set-LabAuditPolicy", r"Start-LabFluentBit", r"fblab-common\.ps1"):
+        i = first_index(lab_lines, change)
+        check(i < 0 or i > confirm, f"run-lab.ps1: /{change}/ at code line {i} must come after the -ConfirmLabMachine refusal")
+    # the workload changes the machine too: it refuses unless the capture scripts confirm, and they do
+    w = code_lines(text(LAB / "fblab-workload.ps1"))
+    guard = first_index(w, r"^if \(-not \$PlanOnly -and -not \$ConfirmLabRun\) \{")
+    check(guard >= 0 and "throw" in w[guard + 1], "fblab-workload.ps1 must refuse a real run without -ConfirmLabRun")
+    for change in (r"New-Item", r"Set-Content", r"Copy-Item", r"Process\]::Start"):
+        i = first_index(w, change)
+        check(i < 0 or i > guard, f"fblab-workload.ps1: /{change}/ at code line {i} must come after its guard at {guard}")
+    check("'-ConfirmLabRun')" in s, "fblab-common.ps1 must start the workload with -ConfirmLabRun")
     undo, backup = lab.find("if ($Undo) {"), lab.find("auditpol /backup")
     enable = lab.find("Set-LabAuditPolicy $ExitAudit")
     check(0 <= undo < backup < enable, "run-lab.ps1 must back up the audit policy before it enables anything")
@@ -242,7 +257,8 @@ def test_host_script_and_files():
                'if ($Storylines -gt 0) { $capArgs += "-Storylines $Storylines" }',
                'if ($ChurnUnits -gt 0) { $capArgs += "-ChurnUnits $ChurnUnits" }'}
     check(set(arg_lines) == allowed, f"the sandbox arguments must be the switch and the two integers only: {arg_lines}")
-    check("param([switch]$NoLaunch, [switch]$NoExitAudit, [int]$Storylines = 0, [int]$ChurnUnits = 0)" in hc,
+    check("param([switch]$NoLaunch, [switch]$NoExitAudit, [ValidateRange(0, 20)][int]$Storylines = 0, "
+          "[ValidateRange(0, 20000)][int]$ChurnUnits = 0)" in hc,
           "the host script's parameters must be switches and integers")
     check(".Replace('__ARGS__', (XmlEsc ($capArgs -join ' ')))" in hc, "the arguments must be XML-escaped into the .wsb")
     check("Remove-Item -LiteralPath $staging" in hc, "staging must be recreated every run")

@@ -14,8 +14,8 @@ param(
   [switch]$NoExitAudit,           # Process Termination auditing OFF for this capture (no 4689)
   [string]$OutputRoot = 'C:\fb-lab\captures',
   [int]$WarmupSeconds = 0,        # 0 = the plan's warmup_seconds (75)
-  [int]$Storylines = 0,           # 0 = the plan's count
-  [int]$ChurnUnits = 0,           # 0 = the plan's units
+  [ValidateRange(0, 20)][int]$Storylines = 0,       # 0 = the plan's count; -Undo cleans FBLAB-S1..S20
+  [ValidateRange(0, 20000)][int]$ChurnUnits = 0,    # 0 = the plan's units
   [int]$ChurnMaxSeconds = 0,      # 0 = the plan's max_seconds
   [int]$DrainMaxSeconds = 300,
   [int]$FlushSeconds = 25,
@@ -91,6 +91,9 @@ if ($Undo) {
     sc.exe delete "FBLAB-S$n-svc" 2>&1 | Out-Null
   }
   schtasks /delete /tn FBLAB-F04 /f 2>&1 | Out-Null
+  Set-Content -LiteralPath "$work\FBLAB-X-stop" -Value stop -ErrorAction SilentlyContinue   # a swap-shape holder left running
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*FBLAB-X-holder.ps1*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   'ok: lab accounts, tasks and services removed where present'
   if ($restoreOk) {
     Remove-Item $stateFile, $auditBackup -ErrorAction SilentlyContinue
@@ -101,15 +104,26 @@ if ($Undo) {
   return
 }
 
-# 1. Record the state before the FIRST run (a re-run keeps the original record), so -Undo can restore it.
+# 1. Record the state before the FIRST run (a re-run keeps the original record), so -Undo can restore it. The audit
+# backup comes first: without it -Undo could only switch the lab subcategories off, which is less auditing than a
+# default Windows has, so a failed backup stops the run before anything is changed.
 New-Item -ItemType Directory -Force $lab | Out-Null
+function Get-LogSizes { $sizes = [ordered]@{}; foreach ($c in $channels) { $l = Get-WinEvent -ListLog $c -ErrorAction SilentlyContinue; if ($l) { $sizes[$c] = $l.MaximumSizeInBytes } }; $sizes }
 if (-not (Test-Path $stateFile)) {
+  $global:LASTEXITCODE = 0
+  auditpol /backup /file:$auditBackup 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $auditBackup)) { throw "auditpol /backup failed (exit $LASTEXITCODE); nothing was changed. Fix that first: -Undo needs the backup." }
   $prev = (Get-ItemProperty -Path $polKey -Name $cmdLineName -ErrorAction SilentlyContinue).$cmdLineName
   $sysmonPresent = [bool](Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue)
-  $sizes = [ordered]@{}
-  foreach ($c in $channels) { $l = Get-WinEvent -ListLog $c -ErrorAction SilentlyContinue; if ($l) { $sizes[$c] = $l.MaximumSizeInBytes } }
-  @{ sysmonPresent = $sysmonPresent; cmdLinePrev = $prev; logSizes = $sizes } | ConvertTo-Json | Set-Content -Encoding UTF8 $stateFile
-  Run 'audit policy backup' { auditpol /backup /file:$auditBackup }
+  @{ sysmonPresent = $sysmonPresent; cmdLinePrev = $prev; logSizes = (Get-LogSizes) } | ConvertTo-Json | Set-Content -Encoding UTF8 $stateFile
+} else {
+  # a state file from before this kit has no log sizes; this kit is the first to change them, so record them now
+  $st = Get-Content $stateFile -Raw | ConvertFrom-Json
+  if (-not $st.logSizes) {
+    $st | Add-Member -NotePropertyName logSizes -NotePropertyValue (Get-LogSizes) -Force
+    $st | ConvertTo-Json | Set-Content -Encoding UTF8 $stateFile
+  }
+  if (-not (Test-Path $auditBackup)) { Write-Warning "No audit backup at $auditBackup from the first run: -Undo will switch the five lab subcategories off instead of restoring." }
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -129,7 +143,10 @@ try {
   }
   if ($LASTEXITCODE -ne 0) { Problem "Sysmon install or config update failed (exit $LASTEXITCODE); see sysmon-install.txt" }
   Set-LabAuditPolicy $ExitAudit
-  foreach ($c in $channels) { Native "wevtutil set size $c" { wevtutil sl $c /ms:268435456 } }
+  foreach ($c in $channels) {   # only ever raise a log's size: a larger log stays as it is
+    $l = Get-WinEvent -ListLog $c -ErrorAction SilentlyContinue
+    if (-not $l -or $l.MaximumSizeInBytes -lt 268435456) { Native "wevtutil set size $c" { wevtutil sl $c /ms:268435456 } }
+  }
 
   # 3. Fluent Bit, the warm-up past the cold-host guard, the scripted phases, the workload, the checks.
   $fb = Start-LabFluentBit $fbExe
@@ -146,6 +163,7 @@ catch {
   Copy-Item "$lab\capture.log" $outD -ErrorAction SilentlyContinue
   Write-Warning "Capture failed: $($_.Exception.Message); see $outD\ERROR.txt"
   if ($fb -and -not $fb.HasExited) { Stop-Process -Id $fb.Id -Force }
+  Set-Content -LiteralPath "$work\FBLAB-X-stop" -Value stop -ErrorAction SilentlyContinue   # let a swap-shape holder exit
 }
 "Grade it (on the dev machine, the folder copied over; never commit it): python eval/real/rd1_capture_grade.py --capture <folder>=machine-2"
 "Then undo: .\run-lab.ps1 -Undo -SysmonExe $SysmonExe"

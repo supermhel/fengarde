@@ -16,8 +16,10 @@ machine) stays unproven until the owner runs the kit. The checks:
   * causal: one capture's storylines, graded per storyline, clear the n, storyline and share bars; the one reason left
     is the second basis (the grader's truth has process_tree only);
   * rules: every planned process raises exactly the rule the plan says (and the cleanup steps raise none);
-  * control shapes the real-record controls need, all after the guard: a chain of >= 9 levels (deep chains),
-    a child with two alerted ancestors at two depths, a parent with exactly one leaf child started >= 2 s after it;
+  * control shapes the real-record controls need, all after the guard: a chain of >= 9 levels alerted at both ends
+    only (ancestor_chain c), a child with two alerted ancestors at two depths (d), and the swap pair the twin's
+    pick_swap_pairs takes (an unalerted parent with exactly one unalerted leaf child started >= 2 s after it, under a
+    process that does not exit in the capture);
   * can say no: the 2026-12-10 design (churn under the capture script, no warm-up) grades as insufficient_n with
     gradable children inside the guard, and the kit's own PowerShell checks (Read-CaptureRecords /
     Get-CaptureFindings) flag it, flag a 4689 on a -NoExitAudit host and a missing 4689 on an audited one.
@@ -49,6 +51,8 @@ WINDIR = "C:\\Windows"
 WORK = "C:\\fb-lab\\work"
 PS_EXE = WINDIR + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 CMD_EXE = WINDIR + "\\System32\\cmd.exe"
+WEVT_EXE = WINDIR + "\\System32\\wevtutil.exe"
+WHO_EXE = WINDIR + "\\System32\\whoami.exe"
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2026, 1, 15, 10, 0, 0, tzinfo=TZ)   # in the past: ws4 drops future-dated events
 SCRIPTS = sorted(HERE.rglob("*.ps1"))
@@ -101,11 +105,20 @@ def storyline_nodes(n: int) -> list:
             return exe, a
         return exe, expand(node["args"], n)
 
+    def script(node):
+        lines = ["$ErrorActionPreference = 'Continue'"]
+        for i, k in enumerate(k for k in kids[node["id"]] if k["kind"] != "implicit"):
+            if i:
+                lines.append(f"Start-Sleep -Milliseconds {PLAN['storylines']['gap_ms']}")
+            ke, ka = line(k)
+            lines.append(f"& {ke} --% {ka}")
+        return "\r\n".join(lines) + "\r\n"
+
     out = []
     for node in tpl:
         e, a = line(node)
         out.append({"id": node["id"], "parent": node["parent"], "kind": node["kind"], "rule": node["rule"],
-                    "exe": e, "args": a})
+                    "exe": e, "args": a, "script": script(node) if node["kind"] == "ps" else None})
     return out
 
 
@@ -121,18 +134,48 @@ def recorded_cmdline(node: dict, parent_kind) -> str:
     return f'"{node["exe"]}" {node["args"]}'
 
 
-def deep_chain_cmdlines(k: int, depth: int = None) -> list:
-    """The command line of each level of deep chain k, outermost first, as Get-DeepChain builds it and Windows records
-    it (.NET quotes the first FileName; each cmd.exe starts the next with the rest of its line as written)."""
+def deep_chain(k: int, depth: int = None) -> dict:
+    """Deep chain k as Get-DeepChain builds it: the encoded root's args and script, and per level (outermost first) the
+    image and the command line Windows records (.NET quotes the root's FileName; PowerShell's ``& exe --% args`` quotes
+    the path and keeps two spaces; each cmd.exe starts the next with the rest of its line as written)."""
     depth = PLAN["deep_chains"]["depth"] if depth is None else depth
-    segs = [f"/d /c {CMD_EXE}"] * (depth - 1) + [f"/d /c echo FBLAB-K{k} deep chain leaf"]
-    return [f'"{CMD_EXE}" ' + " ".join(segs) if i == 0 else f"{CMD_EXE} " + " ".join(segs[i:]) for i in range(depth)]
+    segs = [f"/d /c {CMD_EXE}"] * (depth - 3) + [f"/d /c {WEVT_EXE} cl FBLAB-K{k}-nolog"]
+    path = f"{WORK}\\FBLAB-K{k}.ps1"
+    b64 = base64.b64encode(f"& '{path}'".encode("utf-16-le")).decode()
+    args = f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {b64}"
+    levels = [(PS_EXE, f'"{PS_EXE}" {args}'), (CMD_EXE, f'"{CMD_EXE}"  ' + " ".join(segs))]
+    levels += [(CMD_EXE, f"{CMD_EXE} " + " ".join(segs[j - 1:])) for j in range(2, depth - 1)]
+    levels.append((WEVT_EXE, f"{WEVT_EXE} cl FBLAB-K{k}-nolog"))
+    return {"args": args, "script_path": path, "levels": levels,
+            "script": f"$ErrorActionPreference = 'Continue'\r\n& {CMD_EXE} --% " + " ".join(segs) + "\r\n"}
+
+
+def swap_plan(delay_ms: int = None) -> dict:
+    """The swap shapes as Get-SwapPlan builds them: holder args and script, and per shape the parent's args."""
+    x = PLAN["swap_shapes"]
+    delay_ms = x["child_delay_ms"] if delay_ms is None else delay_ms
+    holder, done, stop = (f"{WORK}\\FBLAB-X-holder.ps1", f"{WORK}\\FBLAB-X-done", f"{WORK}\\FBLAB-X-stop")
+    lines, parents = ["$ErrorActionPreference = 'Continue'"], []
+    for k in range(1, x["count"] + 1):
+        a = f"-NoProfile -NonInteractive -Command $null='FBLAB-X{k}'; Start-Sleep -Milliseconds {delay_ms}; & {WHO_EXE}"
+        parents.append({"marker": f"FBLAB-X{k}", "args": a})
+        if k > 1:
+            lines.append(f"Start-Sleep -Milliseconds {x['between_ms']}")
+        lines.append(f"& {PS_EXE} --% {a}")
+    lines.append(f"Set-Content -LiteralPath '{done}' -Value done")
+    lines.append(f"$t = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path -LiteralPath '{stop}') -and "
+                 f"$t.Elapsed.TotalSeconds -lt {x['holder_max_seconds']}) {{ Start-Sleep 2 }}")
+    return {"args": f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File {holder}", "parents": parents,
+            "script": "\r\n".join(lines) + "\r\n"}
 
 
 def control_shapes(records: list, alerted: set = None) -> dict:
-    """What three of the real-record controls need, counted on Sysmon ProcessGuid truth, all starts after the guard:
-    the longest chain of starts, children with >= 2 alerted ancestors (if ``alerted`` is given), and parents with exactly
-    one child, a leaf started >= 2 s after the parent (4688 whole-second times)."""
+    """What three real-record controls need, on Sysmon ProcessGuid truth, every start after the guard:
+    ``longest_chain`` (starts in a row), ``alerted_ends_chain`` (the longest chain alerted at both ends and nowhere
+    between: ancestor_chain c), ``two_alerted_ancestors`` (children with >= 2 alerted ancestors: d) and ``swap`` (the
+    twin's pick_swap_pairs rule on real records: an unalerted parent with exactly one child, an unalerted leaf started
+    >= 2 s after it by the 4688 times, under a grandparent with no exit in the capture). Without ``alerted`` the
+    alert conditions are skipped (looser, for negatives)."""
     pairing = g.pair_sysmon(records)
     truth = g.sysmon_truth(records, pairing)
     t = {g._key(r): g.time_4688_ms(r) for r in records if g._is(r, g.SECURITY, 4688)}
@@ -142,17 +185,30 @@ def control_shapes(records: list, alerted: set = None) -> dict:
     kids = defaultdict(list)
     for c, pp in par.items():
         kids[pp].append(c)
-    longest = 0
+    exited = {str(g._ed(r).get("ProcessGuid") or "").upper() for r in records if g._is(r, g.SYSMON, 5)}
+    guid = {k: str(g._ed(sv).get("ProcessGuid") or "").upper() for k, sv in pairing["pairs"].items()}
+    tagged = alerted if alerted is not None else set()
+    longest, ends = 0, 0
     for k in after:
         n, cur = 1, k
         while cur in par and n < 100:
             cur, n = par[cur], n + 1
         longest = max(longest, n)
+        if alerted is not None and k in alerted:
+            n, cur = 1, k
+            while cur in par and n < 100:
+                cur, n = par[cur], n + 1
+                if cur in alerted:
+                    ends = max(ends, n)
+                    break
     two = None
     if alerted is not None:
         two = sum(1 for k in after if sum(1 for a in g.sysmon_chain(records, pairing, truth, k, 50) if a in alerted) >= 2)
-    swap = sum(1 for pp, cs in kids.items() if len(cs) == 1 and not kids.get(cs[0]) and t[cs[0]] - t[pp] >= 2000)
-    return {"longest_chain": longest, "two_alerted_ancestors": two, "one_late_leaf_child": swap}
+    swap = sum(1 for pp, cs in kids.items()
+               if len(cs) == 1 and not kids.get(cs[0]) and pp in par and guid.get(par[pp]) not in exited
+               and pp not in tagged and cs[0] not in tagged and t[cs[0]] - t[pp] >= 2000)
+    return {"longest_chain": longest, "alerted_ends_chain": ends if alerted is not None else None,
+            "two_alerted_ancestors": two, "swap": swap}
 
 
 def both_alerted_pairs() -> int:
@@ -241,13 +297,12 @@ class Sim:
 def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s: int = None,
                   churn_under_capture_script: bool = False, storylines: int = None, nodes=None,
                   churn_units: int = None, depth_cycle: list = None, deep_chains: int = None, deep_depth: int = None,
-                  first_child_delay_ms: int = None) -> tuple:
+                  swap_shapes: bool = True, swap_delay_ms: int = None, holder_exits: bool = False) -> tuple:
     """One kit capture: W01, the warm-up, scripted phases (children of the capture script), the workload as a fresh
     process (storylines, then churn), Z01. ``churn_under_capture_script`` + a short warm-up is the 2026-12-10 design.
     Returns (folder, the workload result the kit's PowerShell checks read)."""
     warmup_s = PLAN["guard"]["warmup_seconds"] if warmup_s is None else warmup_s
     count = PLAN["storylines"]["count"] if storylines is None else storylines
-    first_delay = PLAN["storylines"]["first_child_delay_ms"] if first_child_delay_ms is None else first_child_delay_ms
     dc = PLAN["deep_chains"]
     n_deep = dc["count"] if deep_chains is None else deep_chains
     depth_deep = dc["depth"] if deep_depth is None else deep_depth
@@ -291,7 +346,7 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
         if node["kind"] == "ps":
             tt = t0 + 400
             for i, k in enumerate(real):
-                tt = run(k, tt + (gap if i else first_delay), p, "ps", byp) + 30
+                tt = run(k, tt + (gap if i else 0), p, "ps", byp) + 30
         elif node["kind"] == "cmd":
             for k in real:
                 tt = run(k, t0 + 30, p, "cmd", byp) + 20
@@ -311,12 +366,32 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
                                                    "exe": x["exe"]} for x in nn]})
         t += PLAN["storylines"]["between_storylines_ms"]
 
+    # X: swap shapes under a holder that does not exit before Fluent Bit stops
+    swaps = []
+    if swap_shapes:
+        xp = swap_plan(swap_delay_ms)
+        holder = sim.start(t, PS_EXE, f'"{PS_EXE}" {xp["args"]}', churn_parent)
+        t += 500
+        for i, sp in enumerate(xp["parents"]):
+            t += PLAN["swap_shapes"]["between_ms"] if i else 0
+            pp = sim.start(t, PS_EXE, f'"{PS_EXE}"  {sp["args"]}', holder)
+            delay = PLAN["swap_shapes"]["child_delay_ms"] if swap_delay_ms is None else swap_delay_ms
+            c = sim.start(t + 400 + delay, WHO_EXE, f'"{WHO_EXE}"', pp)
+            sim.exit(t + 500 + delay, c)
+            sim.exit(t + 560 + delay, pp)
+            t += 600 + delay
+            swaps.append({"marker": sp["marker"], "finished": True, "holder_running": True,
+                          "start_utc": str(t), "end_utc": str(t)})
+        if holder_exits:
+            sim.exit(t + 50, holder)
+        t += PLAN["swap_shapes"]["between_ms"]
+
     # K: deep chains, one after another
     deep = []
     for k in range(1, n_deep + 1):
         start, parent, chain = t, churn_parent, []
-        for i, cmd in enumerate(deep_chain_cmdlines(k, depth_deep)):
-            parent = sim.start(t + 25 * i, CMD_EXE, cmd, parent)
+        for i, (img, cmd) in enumerate(deep_chain(k, depth_deep)["levels"]):
+            parent = sim.start(t + 25 * i, img, cmd, parent)
             chain.append(parent)
         for i, pr in enumerate(reversed(chain)):
             sim.exit(t + 25 * depth_deep + 10 * i, pr)
@@ -366,7 +441,7 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
     sim.exit(t + 500, wl_proc)
     t += 2_000
     sim.exit(t + 40, sim.start(t, CMD_EXE, f'"{CMD_EXE}" /d /c "echo FBLAB-Z01>nul"', script))
-    wl = {"storylines": stories, "deep_chains": deep, "errors": [],
+    wl = {"storylines": stories, "swap_shapes": swaps, "deep_chains": deep, "errors": [],
           "churn": {"units": units, "processes": procs, "failed": 0, "units_by_depth": dict(by_depth),
                     "min_image_gap_ms": c["min_image_gap_ms"], "min_observed_same_image_gap_ms": min_gap}}
     return sim.write(folder), wl
@@ -404,7 +479,7 @@ $cfgDir = $Kit; $labUser = 'fblabuser'; $ExitAudit = [bool]$Audit
 $f = Read-CaptureRecords $Records ''
 $wl = Get-Content -LiteralPath $Workload -Raw | ConvertFrom-Json
 $found = Get-CaptureFindings $f $wl
-[ordered]@{ problems = @($problems); storylines = $found.storylines; deep_chains = $found.deep_chains; churn_records = $f.churn
+[ordered]@{ problems = @($problems); storylines = $found.storylines; swap_shapes = $found.swap_shapes; deep_chains = $found.deep_chains; churn_records = $f.churn
   offset = $found.workload_start_after_first_security_record_s } | ConvertTo-Json -Depth 6
 """
 
@@ -457,10 +532,8 @@ def test_plan_static():
     check(1 / PLAN["storylines"]["count_minimum"] <= cl.MAX_STORYLINE_SHARE, "equal storylines stay under the share bar")
     check(PLAN["churn"]["units_minimum"] * 2 >= rl.MIN_N, "two captures at the minimum reach the reconstructed n")
     check(PLAN["deep_chains"]["count"] >= 1 and PLAN["deep_chains"]["depth"] >= 9, "a deep chain of >= 9 levels")
-    check(PLAN["storylines"]["first_child_delay_ms"] >= 2000, "a ps node waits >= 2 s before its first child")
-    check(sum(1 for x in tpl if x["kind"] == "ps" and kids[x["id"]] == 1
-              and all(k["kind"] == "leaf" for k in tpl if k["parent"] == x["id"])) >= 1,
-          "a ps node with exactly one leaf child (the one-late-leaf-child shape)")
+    check(PLAN["swap_shapes"]["count"] >= 1 and PLAN["swap_shapes"]["child_delay_ms"] >= 2500,
+          "a swap shape whose child starts >= 2.5 s after its parent (>= 2 s at whole-second 4688 times)")
 
 
 def test_powershell(ps):
@@ -489,15 +562,21 @@ def test_powershell(ps):
             if x["kind"] == "ps":
                 body = base64.b64decode(x["args"].rsplit(" ", 1)[1]).decode("utf-16-le")
                 check(body == f"& '{x['script_path']}'", f"{s['marker']}/{x['id']}: the payload only runs its script")
-    for x in got["storylines"][0]["nodes"]:
-        if x["kind"] == "ps":
-            check(x["script"].split("\r\n")[1] == f"Start-Sleep -Milliseconds {PLAN['storylines']['first_child_delay_ms']}",
-                  f"{x['id']}: the script waits first_child_delay_ms before its first child")
+    for s in got["storylines"]:
+        n = int(s["marker"].rsplit("S", 1)[1])
+        mine = {x["id"]: x["script"] for x in storyline_nodes(n) if x["kind"] == "ps"}
+        theirs = {x["id"]: x["script"] for x in s["nodes"] if x["kind"] == "ps"}
+        check(mine == theirs, f"{s['marker']}: PowerShell and this test write the same ps node scripts")
     deep = got.get("deep_chains") or []
     check(len(deep) == PLAN["deep_chains"]["count"], "-PlanOnly plans the deep chains")
     for i, d in enumerate(deep, 1):
-        check(f'"{d["exe"]}" {d["args"]}' == deep_chain_cmdlines(i)[0] and d["marker"] == f"FBLAB-K{i}",
+        m = deep_chain(i)
+        check(d["exe"] == PS_EXE and d["args"] == m["args"] and d["script"] == m["script"] and d["marker"] == f"FBLAB-K{i}",
               f"FBLAB-K{i}: PowerShell and this test build the same deep chain")
+    xs, mx = got.get("swap") or {}, swap_plan()
+    check(xs.get("exe") == PS_EXE and xs.get("args") == mx["args"] and xs.get("script") == mx["script"]
+          and [x["args"] for x in xs.get("parents") or []] == [x["args"] for x in mx["parents"]],
+          "PowerShell and this test build the same swap shapes")
     u = got["churn_units_sample"]
     check([x["depth"] for x in u[:6]] == [1, 2, 3, 1, 2, 3] and u[0]["exe"].endswith("fblab-g-w01.exe")
           and u[1]["args"].endswith("fblab-g-w02.exe"), "-PlanOnly churn units: depth 1-3, round-robin copies")
@@ -592,6 +671,26 @@ def test_captures(tmp: Path, ps):
                     seen[(n, x["id"])] += 1
     check(len(seen) == PLAN["storylines"]["count"] * len(PLAN["storylines"]["template"]),
           f"every planned process was found in the simulated capture ({len(seen)})")
+    # deep chains: a rule at both ends only; swap shapes and their holder: no rule
+    want = {}
+    for k in range(1, PLAN["deep_chains"]["count"] + 1):
+        lv = deep_chain(k)["levels"]
+        for i, (_img, cmd) in enumerate(lv):
+            want[cmd] = ({ids["win_powershell_encoded_command"]} if i == 0 else
+                         {ids["win_event_log_cleared_cmdline"]} if i == len(lv) - 1 else set())
+    xp = swap_plan()
+    want[f'"{PS_EXE}" {xp["args"]}'] = set()
+    for sp in xp["parents"]:
+        want[f'"{PS_EXE}"  {sp["args"]}'] = set()
+    want[f'"{WHO_EXE}"'] = set()
+    found = Counter()
+    for r in records:
+        cmd = str(g._ed(r).get("CommandLine") or "") if g._is(r, g.SECURITY, 4688) else None
+        if cmd in want:
+            got = {rid for rid in by_rec.get(g._key(r), set()) if rid in ids.values()}
+            check(got == want[cmd], f"{cmd[:70]}...: rules {sorted(got)} == planned {sorted(want[cmd])}")
+            found[cmd] += 1
+    check(len(found) == len(want), f"every deep chain level and swap process was found ({len(found)} of {len(want)})")
 
     pairing = g.pair_sysmon(records)
     links, _graphs = rl.correlate(full["alerts"])
@@ -627,9 +726,9 @@ def test_captures(tmp: Path, ps):
     alerted = {k for k, v in by_rec.items() if any(rid in ids.values() for rid in v)}
     sh = control_shapes(records, alerted)
     n = PLAN["storylines"]["count"]
-    check(sh["longest_chain"] >= 9, f"a chain of >= 9 levels after the guard ({sh})")
+    check((sh["alerted_ends_chain"] or 0) >= 9, f"a chain of >= 9 levels alerted at both ends only ({sh})")
     check((sh["two_alerted_ancestors"] or 0) >= n, f"children with two alerted ancestors at two depths ({sh})")
-    check(sh["one_late_leaf_child"] >= n, f"a parent with exactly one leaf child >= 2 s later, per storyline ({sh})")
+    check(sh["swap"] >= PLAN["swap_shapes"]["count"], f"swap pairs as the twin's picker takes them ({sh})")
 
 
 def test_kit_checks(tmp: Path, ps):
@@ -645,6 +744,8 @@ def test_kit_checks(tmp: Path, ps):
     check(all(s and s["ok"] and s["sysmon_tree"] == s["planned"] for s in out.get("storylines") or [None]),
           f"the kit's checks find every storyline process under its root ({out.get('storylines')})")
     check((out.get("offset") or 0) > PLAN["guard"]["lag_guard_seconds"], f"workload offset {out.get('offset')} s")
+    check(len(out.get("swap_shapes") or []) == PLAN["swap_shapes"]["count"] and all(x["ok"] for x in out["swap_shapes"]),
+          f"the kit's checks find every swap shape ({out.get('swap_shapes')})")
     check(len(out.get("deep_chains") or []) == PLAN["deep_chains"]["count"]
           and all(d["ok"] and d["sysmon_levels"] == PLAN["deep_chains"]["depth"] for d in out["deep_chains"]),
           f"the kit's checks find every deep chain level ({out.get('deep_chains')})")
@@ -657,9 +758,15 @@ def test_kit_checks(tmp: Path, ps):
     broken = dict(full_wl, churn=dict(full_wl["churn"], processes=full_wl["churn"]["processes"] + 5))
     out = ps_checks(ps, tmp, full, broken, True)
     check(any("churn records are missing" in p for p in out["problems"]), "NEGATIVE: missing churn records are flagged")
-    short, short_wl = build_capture(tmp / "full-short", "KITHOST-A", deep_depth=5)
+    short, short_wl = build_capture(tmp / "neg-short", "KITHOST-A", deep_depth=5, churn_units=10)
     out = ps_checks(ps, tmp, short, short_wl, True)
     check(any(p.startswith("deep chain FBLAB-K1:") for p in out["problems"]), "NEGATIVE: a short deep chain is flagged")
+    quick, quick_wl = build_capture(tmp / "neg-quick", "KITHOST-A", swap_delay_ms=500, churn_units=10)
+    out = ps_checks(ps, tmp, quick, quick_wl, True)
+    check(any("less than 2 s" in p for p in out["problems"]), "NEGATIVE: a swap child started too soon is flagged")
+    gone, gone_wl = build_capture(tmp / "neg-gone", "KITHOST-A", holder_exits=True, churn_units=10)
+    out = ps_checks(ps, tmp, gone, gone_wl, True)
+    check(any("holder exited" in p for p in out["problems"]), "NEGATIVE: a holder that exits in the capture is flagged")
 
 
 def test_can_say_no(tmp: Path, ps):
@@ -674,12 +781,15 @@ def test_can_say_no(tmp: Path, ps):
     check(all(c["verdict"] == "insufficient_n" for c in res["reconstructed"]["gate"]["cells"].values()),
           "NEGATIVE: the 2026-12-10 design grades insufficient_n")
     sh = control_shapes(g.load_capture(old, 0, "machine-1")["records"])
-    check(sh["longest_chain"] < 9 and sh["one_late_leaf_child"] == 0,
-          f"NEGATIVE: the 2026-12-10 design has no deep chain and no late single leaf child ({sh})")
-    flat, _ = build_capture(tmp / "flat", "KITHOST-A", churn_units=10, deep_chains=0, first_child_delay_ms=0)
+    check(sh["longest_chain"] < 9 and sh["swap"] == 0,
+          f"NEGATIVE: the 2026-12-10 design has no deep chain and no swap pair ({sh})")
+    flat, _ = build_capture(tmp / "flat", "KITHOST-A", churn_units=10, deep_chains=0, swap_shapes=False)
     sh = control_shapes(g.load_capture(flat, 0, "machine-1")["records"])
-    check(sh["longest_chain"] < 9 and sh["one_late_leaf_child"] == 0,
-          f"NEGATIVE: without deep chains and the first-child delay both shapes are gone ({sh})")
+    check(sh["longest_chain"] < 9 and sh["swap"] == 0,
+          f"NEGATIVE: without deep chains and swap shapes neither shape is there, even counted loosely ({sh})")
+    gone, _ = build_capture(tmp / "gone", "KITHOST-A", churn_units=10, holder_exits=True)
+    sh = control_shapes(g.load_capture(gone, 0, "machine-1")["records"])
+    check(sh["swap"] == 0, f"NEGATIVE: a holder that exits in the capture gives no swap pair ({sh})")
     # The kit's design with the warm-up cut to 10 s: the workload starts inside the cold-host guard.
     early, early_wl = build_capture(tmp / "early", "KITHOST-A", warmup_s=10, churn_units=SIM_UNITS)
     t = g.grade([g.load_capture(early, 0, "machine-1")], with_controls=False)["reconstructed"]["tracker"]

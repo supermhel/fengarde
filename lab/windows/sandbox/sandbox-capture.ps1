@@ -8,8 +8,8 @@
 param(
   [int]$FlushSeconds = 25,
   [int]$WarmupSeconds = 0,        # 0 = the plan's warmup_seconds (75): the wait after FBLAB-W01, past the 60 s guard
-  [int]$Storylines = 0,           # 0 = the plan's count
-  [int]$ChurnUnits = 0,           # 0 = the plan's units
+  [ValidateRange(0, 20)][int]$Storylines = 0,       # 0 = the plan's count
+  [ValidateRange(0, 20000)][int]$ChurnUnits = 0,    # 0 = the plan's units
   [int]$ChurnMaxSeconds = 0,      # 0 = the plan's max_seconds
   [int]$DrainMaxSeconds = 300,    # longest wait for Fluent Bit to reach the record that follows the workload
   [switch]$NoExitAudit,           # no 4689 in this capture: a host for the lifetime_untracked grade
@@ -77,5 +77,6 @@ catch {
   if (Get-Command Log -ErrorAction SilentlyContinue) { Log "FAILED: $($_.Exception.Message)" | Out-Null }
   Set-Content "$outD\ERROR.txt" ($_ | Out-String)
   Copy-Item "$lab\capture.log" $outD -ErrorAction SilentlyContinue
+  Set-Content -LiteralPath "$work\FBLAB-X-stop" -Value stop -ErrorAction SilentlyContinue   # let a swap-shape holder exit
   Write-Warning "Capture failed: $($_.Exception.Message). The sandbox stays open; the error is in $outD\ERROR.txt."
 }

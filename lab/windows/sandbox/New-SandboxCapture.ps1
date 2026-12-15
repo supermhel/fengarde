@@ -4,7 +4,7 @@
 # and maps staging\ (read-only) plus one new empty output\run-<time>\ folder into the sandbox. It reads nothing else.
 # -NoExitAudit: the sandbox switches Process Termination auditing OFF (no 4689), for the lifetime_untracked grade.
 # -Storylines / -ChurnUnits: override the counts in ..\fblab-plan.json for this run (0 = the plan's value).
-param([switch]$NoLaunch, [switch]$NoExitAudit, [int]$Storylines = 0, [int]$ChurnUnits = 0)
+param([switch]$NoLaunch, [switch]$NoExitAudit, [ValidateRange(0, 20)][int]$Storylines = 0, [ValidateRange(0, 20000)][int]$ChurnUnits = 0)
 $ErrorActionPreference = 'Stop'
 
 $here   = Split-Path -Parent $MyInvocation.MyCommand.Path     # lab\windows\sandbox

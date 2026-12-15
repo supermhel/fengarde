@@ -50,20 +50,28 @@ guard. The redesigned capture:
    Each storyline gives 10 parent/child pairs where both ends raise a FENGARDE rule.
    Everything is local and harmless: the task, user and service are deleted again,
    the event log and shadow copy names do not exist, `wevtutil` and `vssadmin`
-   fail on purpose. Each `powershell.exe` waits 2.5 s before its first child, so
-   the third one is a parent with exactly one leaf child started over 2 s after it.
-   The grader's swap control needs that shape. A child with two alerted ancestors
-   at two depths (`wevtutil` under two encoded `powershell.exe`) is also in every
-   storyline; the `ancestor_chain` control needs one.
-4. **Deep chains** (3): `cmd.exe` nested 12 levels deep, the leaf echoing
-   `FBLAB-K<n>`. The `ancestor_chain` control needs a chain of 9 or more levels
-   whose starts are all in the stream.
-5. **Nested churn under the workload**: 600 units of a `cmd.exe` chain 1, 2 or 3
+   fail on purpose. Every storyline also holds a child with two alerted ancestors
+   at two depths (`wevtutil` under two encoded `powershell.exe`), which the
+   real-record `ancestor_chain` control (d) needs.
+4. **Swap shapes** (2), for the real-record swap control, shaped the way the twin's
+   `pick_swap_pairs` picks its pair: a holder `powershell.exe` that keeps running
+   until Fluent Bit has stopped (so its exit is not in the capture), and under it,
+   per shape `FBLAB-X<n>`, an unalerted `powershell.exe` whose only child, `whoami.exe`
+   (an unalerted leaf), starts 2.5 s after it.
+5. **Deep chains** (3), for the real-record `ancestor_chain` control (c): an encoded
+   `powershell.exe`, 10 nested `cmd.exe` and a `wevtutil.exe cl FBLAB-K<n>-nolog`
+   leaf, 12 levels alerted at both ends and nowhere between (both rules are tied to
+   their image, so the `cmd.exe` levels raise none).
+6. **Nested churn under the workload**: 600 units of a `cmd.exe` chain 1, 2 or 3
    deep, run from 12 renamed copies of `cmd.exe` and `whoami.exe`
    (`fblab-g-c<nn>.exe`, `fblab-g-w<nn>.exe`) so one image name is never restarted
-   within 3.2 s. That keeps the tracker's same-second redelivery check from
-   dropping a reused pid.
-6. **A host without 4689.** `-NoExitAudit` turns Process Termination auditing
+   within 3.2 s. That keeps each 4688 paired with exactly one Sysmon 1 (the grader
+   pairs on process id and image within about 2 s). It does **not** stop Windows from
+   handing a process id to a different image within the same second; the tracker
+   reads a start with the same process id and whole-second time as one it already
+   holds as a redelivery, whatever the image. The 2026-12-10 capture had no such
+   reuse; a real run will show whether the kit's churn does.
+7. **A host without 4689.** `-NoExitAudit` turns Process Termination auditing
    **off** for the capture, so the host grades as `lifetime_untracked`. The
    reconstructed gate needs both cells (`lifetime_tracked`, `lifetime_untracked`),
    each from 2 or more machines.
@@ -71,7 +79,9 @@ guard. The redesigned capture:
 The capture ends with `DONE.txt` only if its own checks pass, among them: the
 workload's 4688 is in the records and started at least 65 s after the first
 Security record; every planned storyline node has its Sysmon 1 and Security 4688
-under the storyline root; every deep chain level is in both channels; the churn reached at least 300 units and each churn
+under the storyline root; each swap shape's parent has exactly one leaf child
+started at least 2 s later and the holder has no exit record; every deep chain
+level is in both channels; the churn reached at least 300 units and each churn
 process has its start (and, with exit audit, exit) records; under `-NoExitAudit`
 no 4689 was captured. Otherwise it writes `INCOMPLETE.txt` with the reason.
 
@@ -136,7 +146,10 @@ audit-policy backup (`auditpol /backup`). `-Undo` restores the audit policy from
 that backup, restores or removes the registry value, restores the log sizes,
 uninstalls Sysmon only if the script installed it, and deletes what a run may have
 left: `fblabuser`, `fblabs1` to `fblabs20`, the `FBLAB-S<n>-task` and `FBLAB-F04`
-scheduled tasks and the `FBLAB-S<n>-svc` services. Capture folders in `C:\fb-lab`
+scheduled tasks, the `FBLAB-S<n>-svc` services and a swap-shape holder still running.
+`-Storylines` is limited to 20 so that list covers every run. A log that was larger
+than 256 MB is never shrunk. If `auditpol /backup` fails on the first run, the
+script stops before it changes anything. Capture folders in `C:\fb-lab`
 are left in place.
 
 ## Checking the kit without Windows Sandbox
@@ -151,12 +164,19 @@ builds simulated captures from the plan (Fluent Bit lines for 4688, 4689, Sysmon
 and 5) and grades them with the real grader: both reconstructed cells reach
 n >= 300 from 2 machines with no cold-host children; the per-storyline causal
 grade clears the n, storyline and share bars, leaving only the second basis; every
-planned storyline node raises its planned rule. It also runs the kit's own
-`DONE`/`INCOMPLETE` checks on good and broken captures, and shows that the
-2026-12-10 design and a 10 s warm-up both fail.
+planned storyline node raises its planned rule, the deep chains raise one at each
+end only and the swap shapes none; after the guard the capture holds a 12-level
+chain alerted only at its ends, children with two alerted ancestors, and the swap
+pairs the twin's picker would take. It compares every script the workload writes
+with the model's. It also runs the kit's own `DONE`/`INCOMPLETE` checks on good and
+broken captures (short chain, swap child too soon, holder exiting, missing churn
+records, 4689 present or missing), and shows that the 2026-12-10 design and a 10 s
+warm-up both fail.
 
-What the simulation cannot show: Windows' own pid allocation, timing under load,
-Defender, or whether a step behaves as planned on a real host.
+What the simulation cannot show: Windows' own pid allocation (the simulation never
+reuses a process id within a second, by construction), timing under load,
+Defender, or whether a step behaves as planned on a real host. The real-record
+controls that will use these shapes are not written yet (a separate work item).
 
 ## Before sharing a capture
 

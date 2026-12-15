@@ -10,8 +10,10 @@
 #      acts are harmless or undone at once: a disabled account without a password (deleted), a task and a service that
 #      are created and deleted, a log clear and a shadow delete that name nothing that exists, and an "-ma lsass" that
 #      is only text in an echo. Nothing is downloaded and nothing is dumped.
-#   K  deep chains: cmd.exe nested <depth> levels deep (default 12), the leaf echoes FBLAB-K<n>. The real-record
-#      ancestor_chain control needs a chain of 9 or more levels whose starts are all in the stream.
+#   X  swap shapes: a holder powershell.exe that outlives the capture, and under it per shape FBLAB-X<n> one unalerted
+#      parent whose only child (a leaf) starts child_delay_ms later: what the real-record swap control picks.
+#   K  deep chains: an encoded powershell.exe, cmd.exe nested below it, a wevtutil.exe cl leaf (default 12 levels in
+#      all, alerted only at both ends): what the real-record ancestor_chain control (c) needs.
 #   G  churn: short-lived chains under THIS process, depth 1 to 3 (workload -> [cmd copy -> [cmd copy ->]] whoami
 #      copy), from <copies> renamed copies of cmd.exe and whoami.exe in the work folder. A copy is started again only
 #      after min_image_gap_ms, so a 4688 and its Sysmon 1 always pair one to one (the grader pairs on pid + image within
@@ -28,9 +30,14 @@ param(
   [int]$ChurnUnits = 0,          # 0 = the plan's units
   [int]$ChurnMaxSeconds = 0,     # 0 = the plan's max_seconds
   [string]$WindowsDir = $env:windir,
-  [switch]$PlanOnly
+  [switch]$PlanOnly,
+  [switch]$ConfirmLabRun          # set by fblab-common.ps1 only: a real run changes the machine (accounts, tasks, services)
 )
 $ErrorActionPreference = 'Stop'
+if (-not $PlanOnly -and -not $ConfirmLabRun) {
+  throw 'Refusing to run: fblab-workload.ps1 creates accounts, scheduled tasks and services. It is started by sandbox-capture.ps1 or run-lab.ps1 (-ConfirmLabMachine); use -PlanOnly to print the plan.'
+}
+if ($Storylines -lt 0 -or $Storylines -gt 20) { throw "-Storylines must be 0 to 20 (-Undo cleans FBLAB-S1..S20), got $Storylines" }
 if (-not $WindowsDir) { $WindowsDir = 'C:\Windows' }   # -PlanOnly off Windows (the kit test on a Linux runner)
 
 $plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
@@ -48,9 +55,8 @@ function Expand-Text([string]$s, [int]$n) {
 # The command line a node runs, children included. A ps node's -EncodedCommand payload only runs its own script file
 # (written next to the work files): nesting whole payloads would grow ~2.7x per level and pass cmd.exe's 8191-character
 # limit. The script starts one child per line, each through the stop-parsing token so its arguments reach the program
-# exactly as written. It waits first_child_delay_ms before its first child (so p3 -> ps_clear is a parent with exactly
-# one leaf child started over 2 s after it, which the real-record swap control needs) and gap_ms between children (so
-# no image restarts on a reused pid within the pairing window). A cmd node chains its one child with &.
+# exactly as written, with a pause of gap_ms between children so no image restarts on a reused pid within the pairing
+# window. A cmd node chains its one child with &.
 function Get-NodeLine($node, [int]$n, $byParent) {
   $exe = Resolve-Exe $node.exe
   $kids = @($byParent[$node.id] | Where-Object { $_.kind -ne 'implicit' })
@@ -60,8 +66,7 @@ function Get-NodeLine($node, [int]$n, $byParent) {
       [void]$lines.Add("`$ErrorActionPreference = 'Continue'")
       $first = $true
       foreach ($k in $kids) {
-        $pause = if ($first) { [int]$plan.storylines.first_child_delay_ms } else { [int]$plan.storylines.gap_ms }
-        [void]$lines.Add("Start-Sleep -Milliseconds $pause")
+        if (-not $first) { [void]$lines.Add("Start-Sleep -Milliseconds $([int]$plan.storylines.gap_ms)") }
         $first = $false
         $kl = Get-NodeLine $k $n $byParent
         [void]$lines.Add('& ' + $kl.exe + ' --% ' + $kl.args)
@@ -99,14 +104,44 @@ function Get-StorylinePlan([int]$n) {
   [ordered]@{ marker = "FBLAB-S$n"; root_exe = $rl.exe; root_args = $rl.args; nodes = $nodes }
 }
 
-# Deep chain k: cmd.exe /d /c cmd.exe /d /c ... /d /c echo FBLAB-K<k> deep chain leaf (depth cmd.exe processes).
+$psExe = Resolve-Exe 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+# Deep chain k: powershell.exe -EncodedCommand (runs its script) -> cmd.exe /d /c cmd.exe ... /d /c wevtutil.exe cl
+# FBLAB-K<k>-nolog. depth processes in all: the encoded root and the wevtutil leaf raise a rule, the depth-2 cmd.exe
+# between them none (every cmd.exe line holds the rest of the chain, but both rules also need their own image).
 function Get-DeepChain([int]$k) {
   $depth = [int]$plan.deep_chains.depth
   $cmd = Resolve-Exe 'System32\cmd.exe'
   $tail = @()
-  for ($d = 1; $d -lt $depth; $d++) { $tail += @('/d', '/c', $cmd) }
-  $tail += @('/d', '/c', 'echo', "FBLAB-K$k", 'deep', 'chain', 'leaf')
-  [ordered]@{ marker = "FBLAB-K$k"; depth = $depth; exe = $cmd; args = ($tail -join ' ') }
+  for ($d = 2; $d -lt $depth - 1; $d++) { $tail += @('/d', '/c', $cmd) }
+  $tail += @('/d', '/c', (Resolve-Exe 'System32\wevtutil.exe'), 'cl', "FBLAB-K$k-nolog")
+  $path = '{0}{1}FBLAB-K{2}.ps1' -f $WorkDir, $sep, $k
+  $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("& '$path'"))
+  [ordered]@{ marker = "FBLAB-K$k"; depth = $depth; exe = $psExe; args = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64"
+    script_path = $path; script = ("`$ErrorActionPreference = 'Continue'`r`n& " + $cmd + ' --% ' + ($tail -join ' ') + "`r`n") }
+}
+
+# Swap shapes: the holder script starts each parent (an unalerted powershell.exe -Command that waits child_delay_ms,
+# then runs whoami.exe), writes the done file, then waits for the stop file the capture writes once Fluent Bit has
+# stopped, so the holder's exit is not in the capture.
+function Get-SwapPlan() {
+  $holder = '{0}{1}FBLAB-X-holder.ps1' -f $WorkDir, $sep
+  $done = '{0}{1}FBLAB-X-done' -f $WorkDir, $sep
+  $stop = '{0}{1}FBLAB-X-stop' -f $WorkDir, $sep
+  $who = Resolve-Exe 'System32\whoami.exe'
+  $parents = @()
+  $lines = New-Object System.Collections.ArrayList
+  [void]$lines.Add("`$ErrorActionPreference = 'Continue'")
+  for ($k = 1; $k -le [int]$plan.swap_shapes.count; $k++) {
+    $a = "-NoProfile -NonInteractive -Command `$null='FBLAB-X$k'; Start-Sleep -Milliseconds $([int]$plan.swap_shapes.child_delay_ms); & $who"
+    $parents += [ordered]@{ marker = "FBLAB-X$k"; exe = $psExe; args = $a }
+    if ($k -gt 1) { [void]$lines.Add("Start-Sleep -Milliseconds $([int]$plan.swap_shapes.between_ms)") }
+    [void]$lines.Add('& ' + $psExe + ' --% ' + $a)
+  }
+  [void]$lines.Add("Set-Content -LiteralPath '$done' -Value done")
+  [void]$lines.Add("`$t = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path -LiteralPath '$stop') -and `$t.Elapsed.TotalSeconds -lt $([int]$plan.swap_shapes.holder_max_seconds)) { Start-Sleep 2 }")
+  [ordered]@{ holder_path = $holder; done_path = $done; stop_path = $stop; exe = $psExe
+    args = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $holder"; parents = $parents; script = (($lines -join "`r`n") + "`r`n") }
 }
 
 # Churn unit i: depth from depth_cycle; image copies chosen round robin ($cursor is a hashtable, changed in place).
@@ -127,6 +162,8 @@ function Get-ChurnUnit([int]$i, [int]$copies, $cycle, [hashtable]$cursor) {
 }
 
 $storyPlans = @(1..$Storylines | ForEach-Object { Get-StorylinePlan $_ })
+$swapPlan = $null
+if ([int]$plan.swap_shapes.count -gt 0) { $swapPlan = Get-SwapPlan }
 $deepPlans = @()
 if ([int]$plan.deep_chains.count -gt 0) { $deepPlans = @(1..([int]$plan.deep_chains.count) | ForEach-Object { Get-DeepChain $_ }) }
 $copies = [int]$plan.churn.copies
@@ -136,12 +173,12 @@ if ($PlanOnly) {
   $cursor = @{ cmd = 0; who = 0 }
   $units = @(0..([Math]::Min($ChurnUnits, 3 * $copies) - 1) | ForEach-Object { Get-ChurnUnit $_ $copies $cycle $cursor })
   [ordered]@{ schema = 'fengarde.rd1-kit-planonly/1'; windows_dir = $WindowsDir; work_dir = $WorkDir
-    storylines = $storyPlans; deep_chains = $deepPlans; churn_units_sample = $units; churn_units = $ChurnUnits } | ConvertTo-Json -Depth 8
+    storylines = $storyPlans; swap = $swapPlan; deep_chains = $deepPlans; churn_units_sample = $units; churn_units = $ChurnUnits } | ConvertTo-Json -Depth 8
   return
 }
 
 # ---------------------------------------------------------------------------- real run
-$result = [ordered]@{ started_utc = (Get-Date).ToUniversalTime().ToString('o'); pid = $PID; storylines = @(); deep_chains = @(); churn = $null; errors = @() }
+$result = [ordered]@{ started_utc = (Get-Date).ToUniversalTime().ToString('o'); pid = $PID; storylines = @(); swap_shapes = @(); deep_chains = @(); churn = $null; errors = @() }
 function Save-Result { $result | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 -LiteralPath $ResultPath }
 try {
   New-Item -ItemType Directory -Force $WorkDir | Out-Null
@@ -166,9 +203,28 @@ try {
   $result.storylines = @($stories)
   Save-Result
 
+  # ---- X: swap shapes (the holder keeps running; the workload waits only for its done file) ----
+  if ($swapPlan) {
+    Remove-Item -LiteralPath $swapPlan.done_path, $swapPlan.stop_path -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath $swapPlan.holder_path -Value $swapPlan.script -Encoding ASCII -NoNewline
+    $t0 = (Get-Date).ToUniversalTime()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $swapPlan.exe; $psi.Arguments = $swapPlan.args; $psi.UseShellExecute = $false
+    $h = [Diagnostics.Process]::Start($psi)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath $swapPlan.done_path) -and -not $h.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 500 }
+    $ok = Test-Path -LiteralPath $swapPlan.done_path
+    $result.swap_shapes = @($swapPlan.parents | ForEach-Object { [ordered]@{ marker = $_.marker; holder_pid = $h.Id; start_utc = $t0.ToString('o')
+          end_utc = (Get-Date).ToUniversalTime().ToString('o'); finished = $ok; holder_running = (-not $h.HasExited) } })
+    $h.Dispose()
+    Start-Sleep -Milliseconds ([int]$plan.swap_shapes.between_ms)
+    Save-Result
+  }
+
   # ---- K: deep chains ----
   $deep = New-Object System.Collections.ArrayList
   foreach ($dc in $deepPlans) {
+    Set-Content -LiteralPath $dc.script_path -Value $dc.script -Encoding ASCII -NoNewline
     $t0 = (Get-Date).ToUniversalTime()
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $dc.exe; $psi.Arguments = $dc.args; $psi.UseShellExecute = $false
