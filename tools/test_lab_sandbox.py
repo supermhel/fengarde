@@ -189,7 +189,8 @@ def test_process_exit_auditing_and_workload():
     check(f"$guidProcEnd = '{end_guid}'" in s, "fblab-common.ps1 must name the Process Termination subcategory by GUID")
     check("if ($exitAudit) { Native \"auditpol set $guidProcEnd\" { auditpol /set /subcategory:$guidProcEnd /success:enable } }" in s,
           "process termination auditing must be enabled with exit audit")
-    check("else { Native \"auditpol unset $guidProcEnd\" { auditpol /set /subcategory:$guidProcEnd /success:disable /failure:disable } }" in s,
+    check("else { Native \"auditpol unset $guidProcEnd\" { auditpol /set /subcategory:$guidProcEnd "
+          "/success:disable /failure:disable } }" in s,
           "-NoExitAudit must switch process termination auditing off explicitly")
     # the churn runs in the workload, bounded by count and by time, releases each handle and shares the console
     w = code(LAB / "fblab-workload.ps1")
@@ -330,7 +331,8 @@ def main() -> int:
     print("[OK] lab sandbox kit: wsb isolation, sandbox-only guard before any change, elevation check, SID-resolved group, "
           "no network or host access, derived step ids match the README, DONE/shutdown only after checks, password redaction, "
           "exit auditing on or explicitly off, capture order (guard warm-up before phases and workload), bounded churn, "
-          "host script free of state changes and passing only switches and integers, gitignore, README" + (", ps1 parse" if parsed else " (ps1 parse skipped)")
+          "host script free of state changes and passing only switches and integers, gitignore, README"
+          + (", ps1 parse" if parsed else " (ps1 parse skipped)")
           + (", functions executed" if ran else " (functions not executed)"))
     return 0
 
