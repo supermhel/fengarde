@@ -841,8 +841,10 @@ jobs:
         # Waits for the incident count to grow past what the earlier steps left, so the incident this attack
         # makes is in OpenSearch (not just any earlier one) before check.mjs opens one.
         run: |
+          # The baseline must be read, not assumed: a failed read stops the step (bash -eo pipefail) instead of
+          # counting as 0, which would let any earlier incident pass the wait.
+          before=$(curl -sf 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(int(json.load(sys.stdin)["count"]))')
           count() { curl -s 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' || echo 0; }
-          before=$(count)
           python tools/console_tour_traffic.py 127.0.0.1 5514 192.0.2.150
           for _ in $(seq 1 60); do
             n=$(count)
@@ -887,7 +889,8 @@ jobs:
         run: node tools/console_e2e/mfa.mjs
       - name: Start Prometheus (observability profile) and wait until every target in infra/prometheus.yml is up
         run: |
-          want=$(grep -cE '^\s*-\s*ws[0-9]+-[a-z]+:[0-9]+\s*$' infra/prometheus.yml)
+          # Every "- host:port" list item in infra/prometheus.yml, the same pattern prom.mjs reads.
+          want=$(grep -cE '^\s*-\s*[A-Za-z][A-Za-z0-9._-]*:[0-9]+\s*$' infra/prometheus.yml)
           docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus
           for _ in $(seq 1 40); do
             up=$(curl -s http://127.0.0.1:9090/api/v1/targets | python -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(sum(x.get("health") == "up" for x in t))' || echo 0)

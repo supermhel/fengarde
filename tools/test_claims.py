@@ -412,6 +412,14 @@ def recorded_date_must_be_iso():
 
 
 @case
+def recorded_backtick_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(cmd="make `demo`"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "must not contain a backtick" in out, out
+
+
+@case
 def recorded_fields_on_an_automated_row_fail():
     t = make_tree()
     edit_register(t, lambda rows: next(r for r in rows if r["runs_in"] == "gate").update(why_manual="planted"))

@@ -704,6 +704,9 @@ claims:
     minute window overlaps. First run: CI run 49471941192, job container-smoke,
     2026-12-15 on PR #320 head bfb3953b: scenarios=40 lost=0 duplicated=0
     distinct_alert_ids=0, 7 services killed mid-replay, PASS.
+    "Every pipeline service" means the seven in KILL_TARGETS (ws1, ws2, ws3, ws4, ws5,
+    ws8, ws9). ws10-sealer is left out because nothing feeds it yet (chaos_test.py says
+    why); once WS-3 feeds it (ADR-013 WP-3) it has to join the list or the claim narrows.
   exit: "CI job container-smoke's chaos step fails (a lost or duplicated alert)."
 
 - id: cap-ha
@@ -1339,7 +1342,7 @@ claims:
 
 - id: notdone-s7
   area: parsers
-  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); Siemens network components (SCALANCE, RUGGEDCOM) are covered by the siemens_netsyslog parser instead."
+  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog instead (tested on synthetic lines only)."
   source: README.md
   readme: "S7/PROFINET parser"
   quote: "| S7/PROFINET parser | 🚧 Deferred |"
@@ -1359,7 +1362,10 @@ claims:
     synthetic lines only). The reason "no fixed vocabulary" rests on the cited Siemens
     document (51929235, read 2026-12-08), not on a test. The parser check goes by names
     (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
-    Before H1 the row was NOT TESTED with runs_in none.
+    Before H1 the row was NOT TESTED with runs_in none. The summary names what the
+    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
+    Parsers row says); the README's Deferred line still says "SCALANCE, RUGGEDCOM",
+    which reads wider (RUGGEDCOM ROS devices are not parsed).
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
     user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
@@ -1441,7 +1447,9 @@ claims:
     2026-12-14, main 13d18dd9, mismatches=0 on both lanes (splunk: 59 files, 1,264
     supported records). The repository variable NIGHTLY_EVAL_MODE=quality-only would skip
     the corpus lanes; it was not set in that run (both steps ran). The full corpus
-    (full-corpus.yml) stays on demand.
+    (full-corpus.yml) stays on demand. A scheduled run that fails, or a schedule that
+    GitHub turns off after 60 days without repository activity, blocks nothing: someone
+    has to notice (GitHub notifies the user who last changed the workflow's schedule).
     Dataset-gated: third-party corpora are fetched, not vendored; not part of
     the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
     nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the

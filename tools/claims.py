@@ -83,6 +83,9 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
         if not str(rec.get("cmd") or "").strip():
             errs.append(f"{where}: recorded.cmd (the command that was run) is missing")
         out = str(rec.get("output") or "").strip()
+        if "`" in str(rec.get("cmd") or "") + out:
+            errs.append(f"{where}: recorded.cmd and recorded.output must not contain a backtick (docs/CLAIMS.md "
+                        "shows both inside a code span)")
         if not out:
             errs.append(f"{where}: recorded.output (where the run's output is kept) is missing")
         elif not (root / out).exists():

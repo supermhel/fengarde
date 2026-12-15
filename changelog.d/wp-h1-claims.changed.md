@@ -3,8 +3,9 @@
   `notdone-parsers`, `notdone-s7`, `cap-static-demo`, `intro-limits`. CI: `hero-siem-anchor`, `cap-console`,
   `notdone-prometheus` and `cap-chaos` in CI job `container-smoke`, `eval-detection` in the scheduled Nightly Eval
   workflow. `notdone-parsers` and `notdone-s7` move from NOT TESTED to PASS, because a gate check now shows
-  that the parsers are still missing. `notdone-s7`'s summary now uses the README's own wording; the old
-  summary still gave the outdated Siemens-login reason. No README claim changed.
+  that the parsers are still missing. `notdone-s7`'s summary now gives the README's reason (the old one
+  still gave the outdated Siemens-login reason) and names what `siemens_netsyslog` reads: SCALANCE and RUGGEDCOM
+  RX1400, synthetic lines only. No README claim changed.
 - `tools/claims.py --check`: a `runs_in: manual` row must name its last recorded run (`recorded:` date,
   command, an output path that exists) and say why it is not automated (`why_manual`). A row that is not
   manual may not carry either field. Six rows that other work packages own are exempt, and the
@@ -19,5 +20,5 @@
   failure instead of a skipped check. CI job `console` also builds the demo mode from source and checks its
   recorded-data labels.
   `prom.mjs` now reads the scrape targets from `infra/prometheus.yml` (eight since `ws10-sealer`; it expected
-  seven and missed two-digit service names). The chaos step runs on its own IP block (`CHAOS_IP_OFFSET`). The
+  seven and missed two-digit service names; any `- host:port` item now counts). The chaos step runs on its own IP block (`CHAOS_IP_OFFSET`). The
   first run (CI run 49471941192, 2026-12-15) passed every new step; the four rows cite it.
