@@ -18,7 +18,8 @@ sys.path.insert(0, str(HERE.parent))
 
 import shared.tenant_allowlist as ta  # noqa: E402
 from shared.tenant_allowlist import (  # noqa: E402
-    ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, PERSIST_NAME, TenantAllowList, TenantListError, default_file,
+    ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, PERSIST_NAME, TenantAllowList, TenantListError,
+    TenantListSaveError, default_file,
 )
 
 FAILS: list[str] = []
@@ -200,6 +201,36 @@ def main() -> int:
     except TenantListError as exc:
         unsaved = "cannot save" in str(exc)
     check(unsaved, "a last good list that cannot be saved is an error")
+
+    # a save that fails on refresh (review of #329, D2-1): the new list is in use, the failure is its own
+    # error, and the save is retried on every refresh until it works; a restart then restores the new list
+    store3 = tmp / "store3"
+    store3.mkdir()
+    saved3 = store3 / PERSIST_NAME
+    lf3 = tmp / "list3.txt"
+    lf3.write_text("default\nalpha\n", encoding="utf-8")
+    q = TenantAllowList({ENV_FILE: str(lf3)}, persist=saved3)
+    lf3.write_text("default\nalpha\ngamma\n", encoding="utf-8")
+    outcomes = []
+    with mock.patch.object(ta.os, "replace", side_effect=OSError(28, "No space left on device")):
+        for _ in range(2):
+            try:
+                q.refresh()
+                outcomes.append("ok")
+            except TenantListSaveError:
+                outcomes.append("save")
+            except TenantListError:
+                outcomes.append("list")
+    check(outcomes == ["save", "save"] and q.allows("gamma") and q.stale is None and q.unsaved is not None,
+          f"a failed save: the new list is in use, a save error (not a bad list), retried ({outcomes})")
+    check(json.loads(saved3.read_text(encoding="utf-8"))["tenants"] == ["alpha", "default"],
+          "while the save fails, the saved copy is the previous one")
+    check(q.refresh() is False and q.unsaved is None
+          and json.loads(saved3.read_text(encoding="utf-8"))["tenants"] == ["alpha", "default", "gamma"],
+          "the next refresh saves the list in use once the disk works")
+    lf3.unlink()
+    q2 = TenantAllowList({ENV_FILE: str(lf3)}, persist=saved3)
+    check(q2.allows("gamma") and q2.stale is not None, "a restart without the file then restores the newer list")
 
     # where the file is looked for
     d = default_file()

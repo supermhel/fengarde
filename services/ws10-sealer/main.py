@@ -15,21 +15,24 @@ Startup, in this order; any failure refuses to start:
   3. the production allow-list (design note DN-7): every signer is an
      `Ed25519Signer`, and verification is `TrustedKeys.verify` over the own
      key plus any retired keys in `SEAL_TRUSTED_KEYS_FILE`;
-  4. the tenant allow-list (`shared.tenant_allowlist`: `FENGARDE_TENANTS`, else
-     `FENGARDE_TENANTS_FILE`, else `default` plus `TENANT_ID`); an unusable list
-     refuses to start;
-  5. the OS lock on the store (one writer, DN-3), then the `Sealer`, which opens
+  4. the OS lock on the store (one writer, DN-3), then the `Sealer`, which opens
      every tenant log fast (`defer_verify=True`): sizes, the tree's frontier
      and the last checkpoint are checked, and a log that fails even that is
-     refused, as before.
+     refused, as before;
+  5. the tenant allow-list (`shared.tenant_allowlist`: `FENGARDE_TENANTS`, else
+     `FENGARDE_TENANTS_FILE`, else `default` plus `TENANT_ID`), after the lock
+     because it keeps its last good copy in the store and, with the file
+     missing or unusable, starts on that copy (stale); an unusable list with no
+     saved copy refuses to start.
 
 Then the shared runner consumes `seal.leaves` at once (leaves are fsynced and
 acked), a timer thread runs `SealerService.tick()` every `SEAL_TICK_S`
 seconds, and a verify thread checks every log in full (`verify_all`). No
 checkpoint is signed or published for a log before its full verify passes
 (owner decision 2026-12-15); a log that fails it halts the service (exit 3)
-and gets a `HALT` file. After that the same thread re-checks every log every
-`SEAL_REVERIFY_S` seconds (default one day) at low priority
+and gets a `HALT` file. After that the same thread re-checks each log
+`SEAL_REVERIFY_S` seconds (default one day) after its last full verify, each on
+its own schedule, at low priority
 (`SEAL_REVERIFY_PAUSE_S` of sleep per 1 MiB read) and halts on any mismatch.
 `/health` reports `ingesting` and `vouching` apart; `/metrics` the progress. A log that no longer verifies
 after a failed write stops the service (exit 3); it then refuses to start
@@ -226,29 +229,32 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
     service (`SealerService.verify_tenant`, fail closed); an I/O error
     un-vouches the log, so the loop goes back to the quick retries for it and
     nothing is signed meanwhile."""
-    periodic = False
     retry_s = START_RETRY_S
+    announced = False
     while not shutdown.is_set():
         res: dict[str, str] = {}
         try:
-            res = service.verify_all(periodic=periodic, pause_s=pause_s if periodic else 0.0, stop=shutdown)
-            if not periodic and all(r in ("ok", "skipped", "rebuilt", "stale") for r in res.values()):
-                _log.info("every log verified in full", tenants=len(res))
+            # each log on its own schedule (review of #329): one log failing with I/O errors does not
+            # hold back the periodic re-check of the others
+            res = service.verify_all(pause_s=pause_s, stop=shutdown, reverify_s=reverify_s)
             if "halted" in res.values():
                 return
         except Exception as exc:  # noqa: BLE001 -- fail closed: the sealer stops, nothing more is signed
             service.fail_verify(f"the background verify failed unexpectedly: {repr(exc)[:300]}")
             return
-        periodic = service.vouching()
+        vouching = service.vouching()
+        if vouching and not announced:
+            _log.info("every log verified in full", tenants=len(res))
+            announced = True
         # An I/O error that persists (a bad sector) would re-read the log back to back: back off,
         # doubling up to SEAL_REVERIFY_S and at most MAX_VERIFY_BACKOFF_S; any pass without an
         # error starts again at START_RETRY_S. The wait is the `verify_backoff_s` metric.
-        if "error" in res.values():
-            retry_s = min(retry_s * 2, reverify_s, MAX_VERIFY_BACKOFF_S)
-        else:
-            retry_s = START_RETRY_S
-        service.verify_backoff_s = retry_s if "error" in res.values() else 0.0
-        if shutdown.wait(reverify_s if periodic else retry_s):
+        failing = "error" in res.values()
+        retry_s = min(retry_s * 2, reverify_s, MAX_VERIFY_BACKOFF_S) if failing else START_RETRY_S
+        service.verify_backoff_s = retry_s if failing else 0.0
+        due_s = service.next_due_s(reverify_s)
+        wait = due_s if vouching else min(retry_s, due_s)
+        if shutdown.wait(max(wait, min(START_RETRY_S, reverify_s))):
             return
 
 

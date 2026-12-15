@@ -78,7 +78,7 @@ from typing import Any, Callable
 
 from shared import sealing
 from shared.log import get_logger
-from shared.tenant_allowlist import TenantAllowList, TenantListError
+from shared.tenant_allowlist import TenantAllowList, TenantListError, TenantListSaveError
 
 import log_store
 from sealer import Sealer
@@ -192,6 +192,9 @@ class SealerService:
         # background verify: tenant -> (leaves done, leaves to check) of the running check
         self.verify_progress: dict[str, tuple[int, int]] = {}
         self.last_full_verify_ms: dict[str, int] = {}
+        # per-tenant schedule of the periodic re-check (time.monotonic(): the passed-in clock may be fake)
+        self._started_at = time.monotonic()
+        self._verified_at: dict[str, float] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
@@ -386,10 +389,18 @@ class SealerService:
         now = self.clock()
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
         if self.tenants_allowed is not None:
+            was_unsaved = self.tenants_allowed.unsaved
             try:
                 if self.tenants_allowed.refresh():
                     _log.info("tenant allow-list changed", source=self.tenants_allowed.source,
                               tenants=len(self.tenants_allowed.tenants))
+                if was_unsaved is not None and self.tenants_allowed.unsaved is None:
+                    _log.info("the tenant allow-list in use is saved as the last good list again")
+            except TenantListSaveError as save_exc:
+                if was_unsaved is None:       # once per failure, not on every retry
+                    self.counters["tenant_list_errors"] += 1
+                    _log.error("the tenant allow-list is in use but could not be saved as the last good list; "
+                               "retrying every tick", error=str(save_exc), tenants=len(self.tenants_allowed.tenants))
             except TenantListError as list_exc:
                 self.counters["tenant_list_errors"] += 1
                 _log.error("the tenant allow-list file is not usable; keeping the previous list",
@@ -504,6 +515,7 @@ class SealerService:
                               checkpoints=job.checkpoints)
                 log.vouched = True
                 self.last_full_verify_ms[tenant] = self.clock()
+                self._verified_at[tenant] = time.monotonic()
                 return "ok"
             if res.kind == "stopped":
                 return "stopped"
@@ -532,6 +544,7 @@ class SealerService:
                     return "error"
                 self._reset_tenant(tenant)
                 self.last_full_verify_ms[tenant] = self.clock()
+                self._verified_at[tenant] = time.monotonic()
                 return "rebuilt"
             self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed: {res.reason}")
             return "halted"
@@ -551,17 +564,31 @@ class SealerService:
         self._fail(f"{reason}; {note}")
 
     def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
-                   stop: threading.Event | None = None) -> dict[str, str]:
+                   stop: threading.Event | None = None, reverify_s: float | None = None) -> dict[str, str]:
         """`verify_tenant` for every open log, one at a time; stops at the
-        first halt or when `stop` is set."""
+        first halt or when `stop` is set.
+
+        With `reverify_s` (the verify thread) each log is scheduled on its own
+        (review of #329): a log not vouched for gets a start-up verify at once,
+        a vouched one a low-priority re-check (`pause_s`) when its last full
+        verify is `reverify_s` old, else "not-due". So one log failing with
+        I/O errors does not hold back the re-checks of the others."""
         results: dict[str, str] = {}
         with self.lock:
             tenants = self.sealer.tenants()
         for tenant in tenants:
             if stop is not None and stop.is_set():
                 break
+            this_periodic, this_pause = periodic, pause_s
+            if reverify_s is not None:
+                log = self.sealer.open_log(tenant)
+                this_periodic = log is not None and log.vouched
+                this_pause = pause_s if this_periodic else 0.0
+                if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
+                    results[tenant] = "not-due"
+                    continue
             try:
-                results[tenant] = self.verify_tenant(tenant, periodic=periodic, pause_s=pause_s, stop=stop)
+                results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause, stop=stop)
             except Exception as exc:  # noqa: BLE001 -- fail closed, as for a failed verify
                 with self.lock:
                     log = self.sealer.open_log(tenant)
@@ -575,6 +602,21 @@ class SealerService:
             if results[tenant] == "halted":
                 break
         return results
+
+    def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
+        """Seconds until `tenant`'s periodic re-check is due (0: due now)."""
+        last = self._verified_at.get(tenant, self._started_at)
+        return max(0.0, last + reverify_s - time.monotonic())
+
+    def next_due_s(self, reverify_s: float) -> float:
+        """Seconds until the next vouched log's re-check is due (`reverify_s` if none)."""
+        try:
+            tenants = self.sealer.tenants()
+        except RuntimeError:
+            return 0.0
+        waits = [self.seconds_until_due(t, reverify_s) for t in tenants
+                 if (log := self.sealer.open_log(t)) is not None and log.vouched]
+        return min(waits, default=reverify_s)
 
     def vouching(self) -> bool:
         """True when every open log has passed its full verify. Reads the
@@ -621,5 +663,7 @@ class SealerService:
                 "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None,
                 # 1 while the allow-list file is missing or unusable and the last good list is in use
                 "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None),
+                # 1 while the list in use could not be saved as the last good list (retried every tick)
+                "tenant_list_unsaved": int(self.tenants_allowed is not None and self.tenants_allowed.unsaved is not None),
                 # seconds until the next verify while a log fails with I/O errors (backs off; 0: none)
                 "verify_backoff_s": self.verify_backoff_s}

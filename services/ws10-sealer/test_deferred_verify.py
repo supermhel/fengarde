@@ -485,6 +485,28 @@ def test_requeue_and_stale_list(tmp: Path) -> None:
         refused_start = True
     check(refused_start, "a configured file missing with nothing saved still refuses the start")
 
+    # a failed save of the last good list (review of #329, D2-1): logged and counted once as a save
+    # failure, the new list in use, `tenant_list_unsaved` while it lasts, retried every tick
+    store4 = tmp / "s10-store4"
+    store4.mkdir()
+    lst4 = tmp / "s10-list4.txt"
+    lst4.write_text("default\n", encoding="utf-8")
+    allowed4 = ws10main.load_tenants({"FENGARDE_TENANTS_FILE": str(lst4)}, store=store4)
+    service4 = svc.SealerService(sealer(tmp / "s10-root4", defer=True), Bus(), clock=Clock(), tenants=allowed4)
+    service4.verify_all()
+    lst4.write_text("default\ngamma\n", encoding="utf-8")
+    import shared.tenant_allowlist as ta
+    with mock.patch.object(ta.os, "replace", side_effect=OSError(28, "No space left on device")):
+        service4.tick()
+        service4.tick()
+        m4 = service4.metrics()
+    check(allowed4.allows("gamma") and m4["tenant_list_unsaved"] == 1 and m4["tenant_list_stale"] == 0
+          and m4["tenant_list_errors"] == 1, f"a failed save is counted once and shown ({m4['tenant_list_errors']})")
+    service4.tick()
+    check(service4.metrics()["tenant_list_unsaved"] == 0
+          and "gamma" in (store4 / ws10main.PERSIST_NAME).read_text(encoding="utf-8"),
+          "the next tick saves it once the disk works")
+
     # the list file goes away: the last good list stays, an error is counted, the metric says stale
     lst.unlink()
     service.tick()
@@ -597,13 +619,13 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
 
     service = svc.SealerService(s, Bus(), clock=Clock(), on_fatal=on_fatal)
     calls: list[bool] = []
-    real_all = service.verify_all
+    real_tenant = service.verify_tenant
 
-    def spy(**kw: Any) -> dict:
+    def spy(tenant: str, **kw: Any) -> str:
         calls.append(kw.get("periodic", False))
-        return real_all(**kw)
+        return real_tenant(tenant, **kw)
 
-    service.verify_all = spy  # type: ignore[method-assign]
+    service.verify_tenant = spy  # type: ignore[method-assign]
     th = threading.Thread(target=ws10main.verify_loop, args=(service, shutdown, 0.05, 0.0), daemon=True)
     with mock.patch.object(ws10main, "START_RETRY_S", 0.05):
         th.start()
@@ -680,6 +702,34 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         stop12.set()
         th12.join(timeout=5)
     check(service10.vouching() and cleared == 0.0, f"a clean verify clears the back-off ({cleared})")
+
+    # each log on its own schedule (review of #329, D2-2): a log failing with I/O errors does not hold back
+    # the periodic re-check of another
+    two = tmp / "s9-two"
+    build(two, "acme")
+    build(two, "beta")
+    service13 = svc.SealerService(sealer(two, defer=True), Bus(), clock=Clock())
+    per_tenant: dict[str, int] = {"acme": 0, "beta": 0}
+    real_verify = log_store.TenantLog.verify_files
+
+    def acme_fails(self: Any, *a: Any, **kw: Any) -> Any:
+        per_tenant[self.tenant_id] += 1
+        if self.tenant_id == "acme":
+            return log_store.VerifyResult(False, "error", "simulated read error")
+        return real_verify(self, *a, **kw)
+
+    stop13 = threading.Event()
+    with mock.patch.object(log_store.TenantLog, "verify_files", acme_fails), \
+            mock.patch.object(ws10main, "START_RETRY_S", 0.02):
+        th13 = threading.Thread(target=ws10main.verify_loop, args=(service13, stop13, 0.2, 0.0), daemon=True)
+        th13.start()
+        time.sleep(2.0)
+        stop13.set()
+        th13.join(timeout=5)
+    beta_log = service13.sealer.open_log("beta")
+    check(per_tenant["beta"] >= 4 and per_tenant["acme"] >= 4 and beta_log is not None and beta_log.vouched
+          and service13.fatal is None,
+          f"beta is re-checked on its own schedule while acme fails (beta {per_tenant['beta']}, acme {per_tenant['acme']})")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)

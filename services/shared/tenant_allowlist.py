@@ -54,6 +54,11 @@ class TenantListError(ValueError):
     """The tenant list cannot be used; the message says where and why."""
 
 
+class TenantListSaveError(TenantListError):
+    """The list in use could not be saved as the last good list (it IS in use;
+    :meth:`TenantAllowList.refresh` retries the save on every call until it works)."""
+
+
 def default_file() -> Path:
     """`contracts/tenants/allowed-tenants.txt` beside the services: the repo
     layout (services/shared -> repo root) or the image layout (/app/shared
@@ -111,6 +116,7 @@ class TenantAllowList:
         self.path: Path | None = None
         self.persist = Path(persist) if persist is not None else None
         self.stale: str | None = None        # why the file in place is not the list in use (None: it is)
+        self.unsaved: str | None = None      # why the list in use is not the saved last good list (None: it is)
         self.tenants, self.source = self._initial()
         self._save()
 
@@ -165,7 +171,9 @@ class TenantAllowList:
                 os.fsync(f.fileno())
             os.replace(tmp, self.persist)
         except OSError as exc:
-            raise TenantListError(f"{self.persist}: cannot save the last good list ({exc})") from None
+            self.unsaved = f"{self.persist}: cannot save the last good list ({exc})"
+            raise TenantListSaveError(self.unsaved) from None
+        self.unsaved = None
 
     def _load(self) -> tuple[frozenset[str], str]:
         listed = [t.strip() for t in self._env.get(ENV_LIST, "").split(",") if t.strip()]
@@ -213,6 +221,8 @@ class TenantAllowList:
         except TenantListError:
             stamp = "unreadable"
         if stamp == self._stamp:
+            if self.unsaved is not None:
+                self._save()                 # the list in use was never kept: retry (raises while it fails)
             return False
         if stamp is None and self.source != "default":
             self._stamp = None               # report it once; the file coming back is a change again
