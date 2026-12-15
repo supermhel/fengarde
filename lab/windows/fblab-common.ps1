@@ -230,7 +230,7 @@ function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSecon
     foreach ($x in @($wl.swap_shapes)) {
       if (-not $x) { continue }
       [void]$manifest.Add([ordered]@{ id = $x.marker; phase = 'X-swap-shape'; what = 'unalerted powershell.exe under the holder; its only child whoami.exe starts after child_delay_ms'
-          start_utc = $x.start_utc; end_utc = $x.end_utc; exit_code = 0; nonzero_exit_expected = $false; error = $(if ($x.finished) { $null } else { 'did not finish' }) })
+          start_utc = $x.start_utc; end_utc = $x.end_utc; exit_code = $null; nonzero_exit_expected = $false; error = $(if ($x.finished) { $null } else { 'did not finish' }) })
       if (-not $x.finished) { Problem "swap shape $($x.marker) did not finish" }
       if (-not $x.holder_running) { Problem "swap shape $($x.marker): the holder exited during the capture" }
       Edge 'FBLAB-X-holder.ps1 (powershell.exe, runs until Fluent Bit stops)' "$($x.marker) (powershell.exe) -> whoami.exe" 'one leaf child, started child_delay_ms after its parent'

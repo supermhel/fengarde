@@ -60,6 +60,10 @@ function Run($label, [scriptblock]$cmd) {
 if ($Undo) {
   $state = $null
   if (Test-Path $stateFile) { $state = Get-Content $stateFile -Raw | ConvertFrom-Json }
+  # log sizes first: once Sysmon is uninstalled its channel is gone and cannot be resized
+  if ($state -and $state.logSizes) {
+    foreach ($p in $state.logSizes.PSObject.Properties) { Run "restore size of $($p.Name)" { wevtutil sl $p.Name /ms:$($p.Value) } }
+  }
   if ($state -and $state.sysmonPresent) {
     Write-Warning 'Sysmon was installed before the first run, so it stays installed (now with the lab config). Re-apply your own config with: Sysmon64.exe -c <your-config.xml>'
   } else {
@@ -79,9 +83,6 @@ if ($Undo) {
   } else {
     Remove-ItemProperty $polKey -Name $cmdLineName -ErrorAction SilentlyContinue
     "ok: removed $cmdLineName (it did not exist before the first run)"
-  }
-  if ($state -and $state.logSizes) {
-    foreach ($p in $state.logSizes.PSObject.Properties) { Run "restore size of $($p.Name)" { wevtutil sl $p.Name /ms:$($p.Value) } }
   }
   # Leftovers of an interrupted capture (each is deleted by the capture itself when it runs to the end).
   net user $labUser /delete 2>&1 | Out-Null
