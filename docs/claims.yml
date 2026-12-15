@@ -1256,7 +1256,7 @@ claims:
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt (a rollback to an earlier sealed version still has one until WP-4). Evidence packages do not use this yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, nothing signed for a log before it has been verified in full, tenants limited to an allow-list) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt. A receipt shows the content was sealed at some point, not that it is the newest version (a rollback to an earlier sealed version still has one; WP-4's verifier reports it as superseded). Evidence packages do not use this yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
   quote: "ws3 publishes a leaf for every event and alert it stores and indexes the signed checkpoints and receipts (WP-3)"
@@ -1273,6 +1273,12 @@ claims:
       cmd: python services/ws10-sealer/test_service_e2e.py
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
+    - path: services/ws10-sealer/test_tile_store.py
+      cmd: python services/ws10-sealer/test_tile_store.py
+    - path: services/ws10-sealer/test_deferred_verify.py
+      cmd: python services/ws10-sealer/test_deferred_verify.py
+    - path: services/shared/test_tenant_allowlist.py
+      cmd: python services/shared/test_tenant_allowlist.py
     - path: services/ws3-indexer/test_seal.py
       cmd: python services/ws3-indexer/test_seal.py
     - path: tools/integration_e2e.py
@@ -1307,8 +1313,19 @@ claims:
     a document changed in the store to content no sealed version had does not. Every version
     WS-3 writes is sealed (in a batch, only the payload actually written), so a document rolled
     back to an earlier sealed version (the normalized copy of a scored event, an earlier
-    emission of an alert with fewer event_ids) still has a receipt: detecting that needs
-    WP-4's verifier to report a document's sealed versions (ADR-013, WP-3 note).
+    emission of an alert with fewer event_ids) still has a receipt: a receipt shows the
+    content was sealed at some point, not that it is the newest version. The owner confirmed
+    this reading on 2026-12-15; WP-4's verifier reports a document's sealed versions and gives
+    such a copy its own "superseded" result naming the newest sealed hash (ADR-013, WP-3 note).
+    Follow-up to WP-3 (owner decisions 2026-12-15): the sealer starts fast and takes, fsyncs
+    and acks leaves at once, but signs and publishes nothing for a log until a background
+    verify has recomputed every leaf, node and checkpoint (test_deferred_verify.py: nothing
+    signed before it passes, leaves acked during it, a changed leaf halts and writes HALT, a
+    rewrite of leaves.bin and nodes.bin together is refused by the fast open itself); a
+    low-priority re-check of every log runs daily and halts on any mismatch. Tenants are
+    limited to an allow-list (FENGARDE_TENANTS, contracts/tenants/allowed-tenants.txt, or
+    default plus TENANT_ID): a message for another tenant is dead-lettered with a metric and
+    an error line, opens no log and costs no memory (a 20,000-id flood in the test).
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
