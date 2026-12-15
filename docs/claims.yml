@@ -1333,7 +1333,8 @@ claims:
     (memory bus; dlq_peek on Redis not run). A list file that
     goes missing or bad keeps the last good list and raises a metric, at runtime and across a
     restart (the list is saved in the seal store); a configured file missing with nothing saved
-    refuses the start. A log failing with I/O errors is re-verified with a capped back-off.
+    refuses the start; a failed save is retried every tick. A log failing with I/O errors is
+    re-verified with a capped back-off, and the other logs keep their own re-check schedule.
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat

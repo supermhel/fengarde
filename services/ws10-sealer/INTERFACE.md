@@ -11,7 +11,7 @@ There is no Helm chart in this repository, so there is no Helm entry.
 
 | File | What it does |
 |---|---|
-| `main.py` | The entrypoint (WP-2b). Startup order: the prod gate; the signing key from a file; the production allow-list; the tenant allow-list; the store lock; then the `Sealer`, which opens every log fast (`defer_verify=True`). Then the shared runner consumes `seal.leaves` at once, a timer thread runs the checkpoint tick, and a verify thread checks every log in full before anything is signed for it, then re-checks every log every `SEAL_REVERIFY_S` (see Deferred signing). Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure. |
+| `main.py` | The entrypoint (WP-2b). Startup order: the prod gate; the signing key from a file; the production allow-list; the store lock; then the `Sealer`, which opens every log fast (`defer_verify=True`); then the tenant allow-list (after the lock: it keeps its last good copy in the store). Then the shared runner consumes `seal.leaves` at once, a timer thread runs the checkpoint tick, and a verify thread checks every log in full before anything is signed for it, then re-checks every log every `SEAL_REVERIFY_S` (see Deferred signing). Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure. |
 | `service.py` | `SealerService`: the `seal.leaves` handler (single and batch) and the checkpoint tick. Validation, dedupe, append, fsync, receipts, checkpoint publishing, poison handling, health and metrics. Details below. |
 | `store_lock.py` | `StoreLock`: an exclusive, non-blocking OS lock on `<store>/.lock` (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows), held for the life of the process. A second sealer on the same store gets `StoreLocked` (design note DN-3). |
 | `keygen.py` | Writes the signing key once: a new Ed25519 key as a PKCS#8 PEM, mode 0400, via an O_EXCL temporary file and a hard link that never overwrites an existing key. Prints only the key id and the public key. Runs as the one-shot compose service `ws10-seal-keygen`. |
@@ -83,7 +83,9 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   `.allowed-tenants.last-good.json` (atomic replace, after the store lock is taken). At runtime a missing or
   unusable file keeps the list in use; on a restart with the file missing or unusable, the sealer starts
   on the saved list. Either way it logs an error, counts `tenant_list_errors` and sets the
-  `tenant_list_stale` metric to 1 until a good file is back; it never comes up with `default` alone.
+  `tenant_list_stale` metric to 1 until a good file is back; it never comes up with `default` alone. A save
+  of the last good list that fails (a full disk) is its own error, logged and counted once: the new list is
+  in use, `tenant_list_unsaved` is 1, and the save is retried every tick until it works.
   With nothing saved, a configured `FENGARDE_TENANTS_FILE` that does not exist refuses the start; a saved
   copy that cannot be read refuses it too (remove it, or restore the file). A list from
   `FENGARDE_TENANTS`, or the built-in default, is not saved. To go back to `default` on purpose, remove
@@ -101,7 +103,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   its stored checkpoints is published. Leaves or checkpoints that do not verify halt the service (exit 3) and
   write `HALT` into the tenant's directory, so every later start refuses that log until an operator looks;
   a `nodes.bin` that alone differs is rebuilt by reopening the log in full, as a full start would. After the
-  start pass, the same thread re-checks every log every `SEAL_REVERIFY_S` seconds (default one day) at low
+  start pass, the same thread re-checks each log `SEAL_REVERIFY_S` seconds (default one day) after its last
+  full verify, each log on its own schedule (a log failing with I/O errors does not hold back the others), at low
   priority (`SEAL_REVERIFY_PAUSE_S` of sleep after each 1 MiB read) and halts on any mismatch, `nodes.bin`
   included, since a vouched log's files may only grow. A checkpoint line the verify cannot read (not JSON,
   nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
