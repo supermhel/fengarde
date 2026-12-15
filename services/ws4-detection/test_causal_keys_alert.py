@@ -123,7 +123,17 @@ def run():
           "S2: two senders behind the SAME gateway ip with different tokens never share a key")
     check([k["h"] for k in alert_for(authed("host-a", ip="10.9.9.9"))["causal_keys"]] == [k["h"] for k in ks2],
           "S2: the same authenticated sender from another address keeps its keys (the ip is not the identity)")
-    for label, ev in (("unaccepted method mtls (no ws1 listener verifies it yet)", authed("host-a", method="mtls")),
+    # S2-M: the two client-certificate methods ws1 verifies are accepted, each its own identity (the method is hashed)
+    for method in ("mtls", "syslog_tls"):
+        got = alert_for(authed("host-a", method=method))["causal_keys"]
+        check(len(got) == 4 and all(k["scope_trust"] == "observed" for k in got)
+              and set(k["h"] for k in got).isdisjoint(k["h"] for k in ks2)
+              and any(k["ns"] == "proc" and k["role"] == "self"
+                      and k["h"] == ck.key_hash("t1", "proc", json.dumps([method, "host-a"], separators=(",", ":")),
+                                                "WS01", GUID_A) for k in got),
+              f"S2-M: method {method}: observed, hashed with [method, id], distinct from the token identity")
+    for label, ev in (("unaccepted method proxy_mtls (no ws1 listener verifies it)",
+                       authed("host-a", method="proxy_mtls")),
                       ("unknown method", authed("host-a", method="shared")),
                       ("empty id", authed("  ")),
                       ("non-string id", authed(7)),

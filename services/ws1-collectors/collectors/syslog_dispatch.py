@@ -15,6 +15,7 @@ so no existing test or caller changes).
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from collections import OrderedDict
 from typing import Optional
 
 from shared.envelope import stamp_meta
+from shared import sender_auth as _sender_auth
 from .spool import BoundedSpool
 
 
@@ -123,27 +125,38 @@ class TenantTokenBuckets:
 DEFAULT_SOURCE_TYPE = "generic_syslog"
 
 
-def _deterministic_ingest_id(line: str) -> str:
-    """SHA-256-derived UUID-like id (mirrors WS-2's generic_syslog parser)."""
-    digest = hashlib.sha256(line.encode("utf-8", errors="replace")).hexdigest()
+def _deterministic_ingest_id(line: str, *, prefix: bytes = b"") -> str:
+    """SHA-256-derived UUID-like id (mirrors WS-2's generic_syslog parser). ``prefix`` separates domains: a byte
+    such as 0xFF never occurs in UTF-8, so no line alone can hash to a prefixed id."""
+    digest = hashlib.sha256(prefix + line.encode("utf-8", errors="replace")).hexdigest()
     return f"{digest[0:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:32]}"
 
 
 def build_raw_event(line: str, *, deterministic_id: bool = False,
-                    source_type: str = DEFAULT_SOURCE_TYPE) -> dict:
+                    source_type: str = DEFAULT_SOURCE_TYPE, sender_auth: Optional[tuple] = None) -> dict:
     """Wrap a decoded syslog line into a WS-2-parseable raw event.
 
     ``source_type`` is ``generic_syslog`` on the main ports. An extra listener
     (``SYSLOG_EXTRA_LISTENERS``, ``extra_listeners.py``) passes the type its
-    operator declared for that port; the line itself is never inspected here."""
-    if deterministic_id:
+    operator declared for that port; the line itself is never inspected here.
+
+    ``sender_auth = (method, id, key)`` is passed ONLY by the syslog-over-TLS listener for a connection whose client
+    certificate it verified (ADR-012 S2-M). The event then carries ``meta.sender_auth = {method, id}`` and ws1's
+    signature over it (``shared/sender_auth.py``), exactly like an HTTP per-sender token; a deterministic id also
+    hashes the sender, so another sender cannot produce the same id with the same line."""
+    if deterministic_id and sender_auth:
+        # The 0xFF prefix never occurs in a line's UTF-8, so no plaintext line can hash to a sender-bound id.
+        ingest_id = _deterministic_ingest_id(json.dumps(
+            ["sender-v1", sender_auth[0], sender_auth[1], source_type, line], separators=(",", ":")),
+            prefix=b"\xff")
+    elif deterministic_id:
         # A declared type is part of the digest, so one line received on two differently declared ports keeps two
         # ids; the generic_syslog digest is unchanged (byte-identical to before).
         ingest_id = _deterministic_ingest_id(
             line if source_type == DEFAULT_SOURCE_TYPE else f"{source_type}\x00{line}")
     else:
         ingest_id = str(uuid.uuid4())
-    return {
+    event = {
         "source_type": source_type,
         "raw": line,
         "meta": stamp_meta({
@@ -151,6 +164,14 @@ def build_raw_event(line: str, *, deterministic_id: bool = False,
             "ingest_id": ingest_id,
         }),
     }
+    if sender_auth:
+        # Signed after stamp_meta: the signature covers the tenant_id and received_at the event carries. A str line
+        # always encodes (ASCII-escaped JSON), so signing cannot fail here.
+        method, sender_id, key = sender_auth
+        meta = event["meta"]
+        meta["sender_auth"] = {"method": method, "id": sender_id}
+        meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(key, method, sender_id, meta, source_type, line)
+    return event
 
 
 # FENGARDE E6: the per-source (/metrics) breakdown is a bounded map -- cap on
@@ -214,11 +235,14 @@ class SyslogDispatcher:
         # events_produced). Keys come from the extra-listener allowlist, so the map is bounded by it.
         self.declared_produced: "dict[str, int]" = {}
 
-    def handle_line(self, line: str, peer_ip: str, source_type: str = DEFAULT_SOURCE_TYPE) -> None:
+    def handle_line(self, line: str, peer_ip: str, source_type: str = DEFAULT_SOURCE_TYPE,
+                    sender_auth: Optional[tuple] = None) -> None:
         """Dispatch one decoded syslog line from ``peer_ip`` (no exceptions).
 
         ``source_type`` is stamped on the event as given: the caller (an extra listener) is responsible for having
-        checked it against the allowlist when it was configured."""
+        checked it against the allowlist when it was configured. ``sender_auth = (method, id, key)`` comes only from
+        the syslog-over-TLS listener after it verified the connection's client certificate (``build_raw_event``);
+        the per-source rate bucket is then keyed by that sender, not by the peer address (ADR-012 S2 L4)."""
         if not line:
             # An empty frame/datagram carries no event but still costs a real
             # collect cycle. Consume a rate-limit token and count it so a flood
@@ -241,9 +265,13 @@ class SyslogDispatcher:
         # separate brute-force attempts counted as 1 and the threshold rule
         # silently never fired. Honor the configured flag (default False =
         # per-event uuid4).
-        event = build_raw_event(line, deterministic_id=self.deterministic_id, source_type=source_type)
+        event = build_raw_event(line, deterministic_id=self.deterministic_id, source_type=source_type,
+                                sender_auth=sender_auth)
         tenant_id = event.get("meta", {}).get("tenant_id")
-        if not self._buckets.take(tenant_id or "", source_ip=peer_ip):
+        # Canonical JSON starts with '[', which no peer address can: the two bucket key spaces never meet.
+        rate_key = (json.dumps([sender_auth[0], sender_auth[1]], separators=(",", ":")) if sender_auth
+                    else peer_ip)
+        if not self._buckets.take(tenant_id or "", source_ip=rate_key):
             if self._try_spool(peer_ip, event):
                 with self._shed_lock:
                     self.events_spooled += 1

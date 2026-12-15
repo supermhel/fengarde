@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import math
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +32,8 @@ from collectors.http_json_collector import (  # noqa: E402  # WP-1.1: HTTP/JSON 
     DEFAULT_MAX_EVENTS_PER_SEC as INGEST_DEFAULT_MAX_EVENTS_PER_SEC,
 )
 from collectors.syslog_tcp_server import (  # noqa: E402  # WP-1.2: TCP syslog
-    SyslogTCPServer, FRAMING_NEWLINE, DEFAULT_HOST as TCP_DEFAULT_HOST, DEFAULT_PORT as TCP_DEFAULT_PORT,
+    SyslogTCPServer, FRAMING_NEWLINE, FRAMING_OCTET, DEFAULT_HOST as TCP_DEFAULT_HOST,
+    DEFAULT_PORT as TCP_DEFAULT_PORT,
     DEFAULT_MAX_FRAME_BYTES as TCP_DEFAULT_MAX_FRAME_BYTES,
     DEFAULT_MAX_CONNECTIONS as TCP_DEFAULT_MAX_CONNECTIONS,
     DEFAULT_IDLE_TIMEOUT_S as TCP_DEFAULT_IDLE_TIMEOUT_S,
@@ -39,6 +41,24 @@ from collectors.syslog_tcp_server import (  # noqa: E402  # WP-1.2: TCP syslog
 from collectors.extra_listeners import (  # noqa: E402  # per-port declared source_type
     ENV_VAR as EXTRA_LISTENERS_ENV, build_listener as build_extra_listener, parse_extra_listeners,
 )
+from collectors.tls_identity import build_server_context, crl_next_update  # noqa: E402  # ADR-012 S2-M
+
+#: ADR-012 S2-M defaults: the client-certificate HTTPS ingest port and the IANA syslog-over-TLS port (RFC 5425).
+MTLS_DEFAULT_PORT = 8555
+SYSLOG_TLS_DEFAULT_PORT = 6514
+#: Setting any of these turns the listener on (and a missing companion setting then stops ws1 with status 2).
+MTLS_ENV = ("INGEST_MTLS_CERT_FILE", "INGEST_MTLS_KEY_FILE", "INGEST_MTLS_CLIENT_CA_FILE")
+SYSLOG_TLS_ENV = ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLIENT_CA_FILE")
+# Any of these set means the operator wants the listener: a missing certificate setting then stops ws1 (status 2)
+# instead of leaving the listener silently off.
+MTLS_SWITCH_ENV = MTLS_ENV + ("INGEST_MTLS_CRL_FILE", "INGEST_MTLS_HOST", "INGEST_MTLS_PORT",
+                              "INGEST_MTLS_MAX_CONN_PER_PEER")
+SYSLOG_TLS_SWITCH_ENV = SYSLOG_TLS_ENV + ("SYSLOG_TLS_CRL_FILE", "SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT",
+                                          "SYSLOG_TLS_MAX_CONN_PER_PEER")
+#: Open connections one address may hold on the client-certificate HTTP listener (INGEST_MTLS_MAX_CONN_PER_PEER).
+#: Off (0) by default: behind NAT or a Docker Desktop gateway every sender shares one address, and a cap there would
+#: let one host lock all of them out. Set it where ws1 sees the senders' own addresses.
+MTLS_DEFAULT_MAX_CONN_PER_PEER = 0
 
 MOCKS = HERE / "mocks"
 
@@ -173,12 +193,13 @@ def _listener_label(listener) -> str:
     return f"{port}/{proto}" if port is not None else "?"
 
 
-def listener_health_check(udp, http=None, tcp=None, extras=()):
+def listener_health_check(udp, http=None, tcp=None, extras=(), cert_listeners=()):
     """Zero-arg check for ``serve(health_check=...)``: the reason a required ingest listener is down, else None.
 
     UDP is always required; HTTP and TCP only when present. ``None`` = not configured or refused at construction on
     purpose (for example no ingest token, logged at start); a ``FailedListener`` or a stopped listener is down.
-    ``extras`` are the ``SYSLOG_EXTRA_LISTENERS`` listeners: each one configured is required."""
+    ``extras`` are the ``SYSLOG_EXTRA_LISTENERS`` listeners: each one configured is required. So is each
+    client-certificate listener in ``cert_listeners`` (ADR-012 S2-M: ``(label, listener)`` pairs)."""
 
     def check():
         if udp is None or not udp.is_running():
@@ -190,14 +211,17 @@ def listener_health_check(udp, http=None, tcp=None, extras=()):
         for extra in extras:
             if not extra.is_running():
                 return f"extra syslog listener {_listener_label(extra)} is not running"
+        for label, listener in cert_listeners:
+            if not listener.is_running():
+                return f"{label} ingest listener is not running"
         return None
 
     return check
 
 
-def build_health_handlers(udp, http=None, tcp=None, extras=()):
+def build_health_handlers(udp, http=None, tcp=None, extras=(), cert_listeners=()):
     """Runner handler map for the ws1 daemon (see _HEALTH_TOPIC docstring)."""
-    check = listener_health_check(udp, http, tcp, extras)
+    check = listener_health_check(udp, http, tcp, extras, cert_listeners)
 
     def handler(payload):
         # A real worker that must both reach the bus AND prove the ingest
@@ -230,7 +254,7 @@ def _start_syslog_liveness_producer(bus, log, shutdown, *, interval_s: float = 5
     return t
 
 
-def _syslog_metrics(udp, http=None, tcp=None, extras=()) -> dict:
+def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> dict:
     """WS-1's ingest-edge metrics, FLAT (gap-hunt #71/#76).
 
     /metrics/prom (shared.runner.render_prometheus) only renders top-level
@@ -276,6 +300,8 @@ def _syslog_metrics(udp, http=None, tcp=None, extras=()) -> dict:
         m.update(http.metrics())
     if tcp is not None:
         m.update(tcp.metrics())
+    for _label, listener in cert_listeners:  # ADR-012 S2-M: own metric prefixes (mtls_http_*, tls_syslog_*)
+        m.update(listener.metrics())
     if extras:
         # SYSLOG_EXTRA_LISTENERS: how many are configured / up, and the events produced per declared type (flat
         # numeric leaves, so /metrics/prom renders them). The events themselves are already in events_produced
@@ -328,6 +354,98 @@ def start_extra_listeners(bus, log, *, udp=None, tcp=None, spec=None, reserved=(
         log.info("extra syslog listener up", listener=s.label, source_type=s.source_type)
         out.append(listener)
     return out
+
+
+class ClientCertStartError(Exception):
+    """A client-certificate listener the operator configured did not start (ws1 exits with status 2)."""
+
+
+def _crl_due(crl_file) -> str:
+    """The CRL file's earliest nextUpdate as UTC ISO time for the start log ('' without a CRL): past it, OpenSSL
+    refuses every sender until a fresh CRL is in place and ws1 restarted."""
+    when = crl_next_update(crl_file) if crl_file else None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) if when else ""
+
+
+def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: float = 0) -> list:
+    """ADR-012 S2-M: start the optional client-certificate listeners; returns ``[(label, listener), ...]``.
+
+    * ``mtls-http``: HTTPS ingest (``POST /v1/ingest``) that requires a client certificate chained to
+      ``INGEST_MTLS_CLIENT_CA_FILE``; the certificate's CN is the sender (method ``mtls``). Server certificate and key
+      in ``INGEST_MTLS_CERT_FILE`` / ``INGEST_MTLS_KEY_FILE``, optional ``INGEST_MTLS_CRL_FILE``, bind
+      ``INGEST_MTLS_HOST`` (127.0.0.1) : ``INGEST_MTLS_PORT`` (8555). Body, rate and concurrency limits are the
+      ``INGEST_HTTP_*`` ones, plus ``INGEST_MTLS_MAX_CONN_PER_PEER`` open connections per address (default 0 = no
+      cap; see ``MTLS_DEFAULT_MAX_CONN_PER_PEER``). No spool and no bearer tokens on this port.
+    * ``syslog-tls``: RFC 5425 syslog over TLS with octet-counting framing, same certificate rules with the
+      ``SYSLOG_TLS_*`` settings, bind ``SYSLOG_TLS_HOST`` (127.0.0.1) : ``SYSLOG_TLS_PORT`` (6514), method
+      ``syslog_tls``. Frame, connection and idle limits are the ``SYSLOG_TCP_*`` ones. It has a dispatcher, rate budget
+      and event counters (``tls_events_*``) of its OWN: unauthenticated UDP or TCP traffic must not be able to spend
+      the budget of verified senders. It writes to ``spool`` (the UDP listener's) when one is given and runs a drain
+      loop of its own on it, next to the UDP one (``BoundedSpool.drain_into`` serialises them).
+
+    A listener is on when any of its settings (``MTLS_SWITCH_ENV``, ``SYSLOG_TLS_SWITCH_ENV``) is set. Both need
+    ``FENGARDE_SENDER_AUTH_KEY`` (to sign ``meta.sender_auth``). Any failure (a missing companion setting, an
+    unreadable or non-PEM file, a CA file with no CA, a CRL file with no CRL, a certificate in it, a CRL past its
+    nextUpdate, a CA without a CRL, no usable key, a bind failure) raises ``ClientCertStartError`` after stopping what
+    this call already started: the operator asked for authenticated ingest, so ws1 must not run without it."""
+    env = os.environ
+    started: list = []
+
+    def fail(what: str, exc: Exception):
+        for _label, listener in started:
+            listener.stop()
+        log.error(f"{what} not started", error=str(exc))
+        raise ClientCertStartError(what) from None
+
+    if any(env.get(k) for k in MTLS_SWITCH_ENV):
+        try:
+            ctx = build_server_context(env.get("INGEST_MTLS_CERT_FILE"), env.get("INGEST_MTLS_KEY_FILE"),
+                                       env.get("INGEST_MTLS_CLIENT_CA_FILE"), env.get("INGEST_MTLS_CRL_FILE"),
+                                       what="client-certificate HTTP ingest (INGEST_MTLS_*)", warn=log.warn)
+            listener = HttpJsonCollector(
+                bus, ingest_token=None, tls_context=ctx, metrics_prefix="mtls_http_",
+                host=env.get("INGEST_MTLS_HOST", INGEST_DEFAULT_HOST),
+                port=_int_env("INGEST_MTLS_PORT", MTLS_DEFAULT_PORT, log, crash_on_bad=True),
+                max_body_bytes=_int_env("INGEST_HTTP_MAX_BODY_BYTES", INGEST_DEFAULT_MAX_BODY_BYTES, log),
+                max_events_per_sec=_float_env("INGEST_HTTP_MAX_EVENTS_PER_SEC",
+                                              INGEST_DEFAULT_MAX_EVENTS_PER_SEC, log),
+                max_concurrent=_int_env("INGEST_HTTP_MAX_CONCURRENT", 16, log),
+                max_events_per_sec_per_source=_float_env("INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE", 0, log),
+                max_connections_per_peer=_int_env("INGEST_MTLS_MAX_CONN_PER_PEER", MTLS_DEFAULT_MAX_CONN_PER_PEER,
+                                                  log),
+                extra_source_types=[s for s in env.get("INGEST_HTTP_EXTRA_SOURCE_TYPES", "").split(",")],
+                logger=log)
+            listener.start()
+        except (ValueError, OSError) as exc:
+            fail("client-certificate HTTP ingest", exc)
+        started.append(("mtls-http", listener))
+        log.info("client-certificate HTTP ingest listening", host=listener.host, port=listener.port,
+                 crl=bool(env.get("INGEST_MTLS_CRL_FILE")), crl_next_update=_crl_due(env.get("INGEST_MTLS_CRL_FILE")))
+    if any(env.get(k) for k in SYSLOG_TLS_SWITCH_ENV):
+        try:
+            tls_max_conns = _int_env("SYSLOG_TCP_MAX_CONNECTIONS", TCP_DEFAULT_MAX_CONNECTIONS, log)
+            ctx = build_server_context(env.get("SYSLOG_TLS_CERT_FILE"), env.get("SYSLOG_TLS_KEY_FILE"),
+                                       env.get("SYSLOG_TLS_CLIENT_CA_FILE"), env.get("SYSLOG_TLS_CRL_FILE"),
+                                       what="syslog over TLS (SYSLOG_TLS_*)", warn=log.warn)
+            tls_listener = SyslogTCPServer(
+                bus, tls_context=ctx, metrics_prefix="tls_", framing=FRAMING_OCTET,
+                host=env.get("SYSLOG_TLS_HOST", TCP_DEFAULT_HOST),
+                port=_int_env("SYSLOG_TLS_PORT", SYSLOG_TLS_DEFAULT_PORT, log, crash_on_bad=True),
+                max_frame_bytes=_int_env("SYSLOG_TCP_MAX_FRAME_BYTES", TCP_DEFAULT_MAX_FRAME_BYTES, log),
+                max_events_per_sec=max_events_per_sec,
+                max_connections=tls_max_conns,
+                idle_timeout_s=_float_env("SYSLOG_TCP_IDLE_TIMEOUT_S", TCP_DEFAULT_IDLE_TIMEOUT_S, log),
+                # its own per-address cap, defaulting to the connection cap (= no per-address limit): behind NAT or
+                # a Docker Desktop gateway every sender shares one address (review of #322)
+                max_connections_per_peer=_int_env("SYSLOG_TLS_MAX_CONN_PER_PEER", tls_max_conns, log),
+                spool=spool, logger=log)
+            tls_listener.start()
+        except (ValueError, OSError) as exc:
+            fail("syslog over TLS", exc)
+        started.append(("syslog-tls", tls_listener))
+        log.info("syslog over TLS listening", host=tls_listener.host, port=tls_listener.port,
+                 crl=bool(env.get("SYSLOG_TLS_CRL_FILE")), crl_next_update=_crl_due(env.get("SYSLOG_TLS_CRL_FILE")))
+    return started
 
 
 def _seed_mock_enabled(log=None) -> bool:
@@ -519,12 +637,26 @@ def main() -> None:
         if tcp is None:  # failed in construction (bind, framing, spool); a failed start() keeps its own object
             tcp = FailedListener()
 
+    # ADR-012 S2-M: client-certificate listeners (HTTPS ingest, syslog over TLS), each on only when configured. The
+    # operator asked for authenticated ingest, so one that does not start stops ws1 with status 2.
+    try:
+        cert_listeners = start_client_cert_listeners(
+            bus, log, spool=getattr(udp, "_spool", None) if udp is not None else None,
+            max_events_per_sec=_float_env("SYSLOG_TCP_MAX_EVENTS_PER_SEC", DEFAULT_MAX_EVENTS_PER_SEC, log))
+    except ClientCertStartError as exc:
+        log.error(f"exiting: {exc} is configured but did not start", exit_code=2)
+        for listener in (udp, http, tcp):
+            if listener is not None:
+                listener.stop()
+        raise SystemExit(2) from None
+
     # Per-port declared source_type (SYSLOG_EXTRA_LISTENERS="5516/udp=linux_ssh,..."): extra sockets on the same
-    # dispatcher. The main ports, the HTTP ingest port and the health port are reserved.
+    # dispatcher. The main ports, the HTTP ingest port, the client-certificate ports and the health port are reserved.
     reserved = [(syslog_port, "udp"),
                 (_int_env("SYSLOG_TCP_PORT", TCP_DEFAULT_PORT, log, crash_on_bad=True), "tcp"),
                 (_int_env("INGEST_HTTP_PORT", INGEST_DEFAULT_PORT, log, crash_on_bad=True), "tcp"),
                 (_int_env("PORT", 8001, log, crash_on_bad=True), "tcp")]
+    reserved += [(listener.port, "tcp") for _label, listener in cert_listeners]
     extras = start_extra_listeners(
         bus, log, udp=udp, tcp=tcp if isinstance(tcp, SyslogTCPServer) else None, reserved=reserved,
         max_events_per_sec=max_events_per_sec,
@@ -546,15 +678,17 @@ def main() -> None:
     # hardcoded-200 lie; the liveness producer feeds the self-check worker.
     liveness_thread = _start_syslog_liveness_producer(bus, log, shutdown)
     try:
-        serve(build_health_handlers(udp, http, tcp, extras),
+        serve(build_health_handlers(udp, http, tcp, extras, cert_listeners),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
-              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras),
+              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras, cert_listeners),
               bus_factory=lambda: bus,
-              health_check=listener_health_check(udp, http, tcp, extras))
+              health_check=listener_health_check(udp, http, tcp, extras, cert_listeners))
     finally:
         for extra in extras:
             extra.stop()
+        for _label, listener in cert_listeners:
+            listener.stop()
         if udp is not None:
             udp.stop()
         if http is not None:
