@@ -93,14 +93,14 @@ def _ident(raw: dict):
     for key in ("SYSLOG_IDENTIFIER", "_COMM"):
         v = raw.get(key)
         if isinstance(v, str) and v and v != "-":
-            return v if _IDENT_RE.match(v) else _BAD
+            return v if _IDENT_RE.fullmatch(v) else _BAD
     return None
 
 
 def _pid(raw: dict) -> Optional[str]:
     v = raw.get("_PID")
     s = str(v) if v is not None and not isinstance(v, bool) else ""
-    return s if _PID_RE.match(s) else None
+    return s if _PID_RE.fullmatch(s) else None
 
 
 def _receipt_usec(meta) -> Optional[int]:
@@ -137,7 +137,7 @@ def adapt(payload: dict) -> dict:
     if not isinstance(message, str):
         return payload
     host = raw.get("_HOSTNAME")
-    host = host if isinstance(host, str) and _HOST_RE.match(host) and host != "-" else None
+    host = host if isinstance(host, str) and _HOST_RE.fullmatch(host) and host != "-" else None
     if host is None:
         return payload  # no honest host for the header: leave the record unchanged (never put the program in the host slot)
     ident = _ident(raw)

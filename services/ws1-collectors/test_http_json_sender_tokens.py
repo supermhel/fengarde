@@ -168,6 +168,13 @@ def main() -> int:
     check(raises(lambda: validate_sender_tokens({"host-a": [f"rot-token-{i:030d}" for i in range(5)]}, None)),
           "more than MAX_TOKENS_PER_SENDER tokens is refused")
     check(raises(lambda: validate_sender_tokens({"host-a": []}, None)), "a sender with no token is refused")
+    # Whole-value match: a line ending after a valid sender id or token is refused; the plain pair still passes.
+    check(validate_sender_tokens({"host-a": TOK_A}, None) == {"host-a": (TOK_A,)}, "a plain id and token pass")
+    for end in ("\n", "\r\n", "\r"):
+        check(raises(lambda e=end: validate_sender_tokens({"host-a" + e: TOK_A}, None)),
+              f"a sender id ending {end!r} is refused")
+        check(raises(lambda e=end: validate_sender_tokens({"host-a": TOK_A + e}, None)),
+              f"a token ending {end!r} is refused")
 
     # 2. maps that identify nobody
     check(raises(lambda: validate_sender_tokens({"host-a": "short"}, None)), "a short token is refused")

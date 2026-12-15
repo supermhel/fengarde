@@ -484,6 +484,30 @@ class TestFilenameFamily(unittest.TestCase):
             self.assertEqual(validate_filename(path.name), [], path.name)
 
 
+class TestWholeValueFields(unittest.TestCase):
+    """id, mitre.technique and mitre.tactic match as whole values: a line ending after a valid value is refused."""
+    ENDS = ("\n", "\r\n", "\r")
+
+    def _errs(self, mutate):
+        rule = _base_rule()
+        mutate(rule)
+        return validate_rule(rule)
+
+    def test_id(self):
+        rid = _base_rule()["id"]
+        self.assertEqual(self._errs(lambda r: r.update(id=rid)), [])
+        for end in self.ENDS:
+            self.assertTrue(any("UUID" in e for e in self._errs(lambda r, x=end: r.update(id=rid + x))), repr(end))
+
+    def test_mitre_technique_and_tactic(self):
+        good = {"tactic": "TA0006", "technique": "T1110.003"}
+        self.assertEqual(self._errs(lambda r: r.update(mitre=dict(good))), [])
+        for end in self.ENDS:
+            for key in ("technique", "tactic"):
+                errs = self._errs(lambda r, x=end, k=key: r.update(mitre={**good, k: good[k] + x}))
+                self.assertTrue(any(f"mitre.{key}" in e for e in errs), f"{key} ending {end!r}: {errs}")
+
+
 class TestShippedRules(unittest.TestCase):
     def test_all_shipped_rules_pass(self):
         for path in sorted(RULES_DIR.glob("*.yml")):

@@ -317,9 +317,9 @@ _TOKEN_RULE = (f"a token must be {MIN_SENDER_TOKEN_LEN}-{MAX_SENDER_TOKEN_LEN} p
 
 
 def _check_pair(where: str, sid, tok) -> None:
-    if not isinstance(sid, str) or not _SENDER_ID_RE.match(sid):
+    if not isinstance(sid, str) or not _SENDER_ID_RE.fullmatch(sid):
         raise ValueError(f"{where}: {_ID_RULE} (is the line written as '<sender_id> <token>'?)")
-    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.match(tok):
+    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.fullmatch(tok):
         raise ValueError(f"{where}: {_TOKEN_RULE}")
 
 

@@ -131,6 +131,9 @@ def test_create_user_validation_csrf_audit():
                          ({**new, "role": "root"}, "unknown role"),
                          ({**new, "is_admin": True}, "unknown field"),
                          ({**new, "username": "../x"}, "bad username"),
+                         ({**new, "username": "bob\n"}, "username ending in LF"),
+                         ({**new, "username": "bob\r\n"}, "username ending in CRLF"),
+                         ({**new, "username": "bob\r"}, "username ending in CR"),
                          ({**new, "tenant_id": "a/b"}, "bad tenant")):
             code, body, _ = _request(port, "POST", "/users", bad, cookie=ck, csrf=cs)
             check(code == 400, f"POST /users with {why} must 400, got {code} {body}")
