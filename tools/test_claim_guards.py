@@ -1,0 +1,198 @@
+"""Zero-infra checks behind register rows that used to have no automated evidence (roadmap H1).
+
+Each case names the docs/claims.yml row it backs. A case fails when the repository stops matching what the
+row's claim says, so the README and the register have to change in the same PR.
+
+    python tools/test_claim_guards.py
+
+  callout-opensearch  every compose file stores in OpenSearch; no Elasticsearch image, no Elastic client
+  notdone-parsers     no SNMP, NetFlow, custom-JSON or proxy parser is registered; SNMP/NetFlow read mock files
+  notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
+  cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
+  intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop or CI runner
+
+Zero infra; pyyaml only (already the gate's one dependency).
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES: list[Callable[[], None]] = []
+
+
+def case(fn: Callable[[], None]) -> Callable[[], None]:
+    CASES.append(fn)
+    return fn
+
+
+def _compose_files() -> list[Path]:
+    return sorted((ROOT / "infra").glob("docker-compose*.yml"))
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that reads Compose's merge tags (!override, !reset) as the plain node under them."""
+
+
+def _untagged(loader, _suffix, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_multi_constructor("!", _untagged)
+
+
+def _images() -> dict[str, list[str]]:
+    """compose file name -> every service image it names."""
+    out: dict[str, list[str]] = {}
+    for f in _compose_files():
+        doc = yaml.load(f.read_text(encoding="utf-8"), Loader=_ComposeLoader) or {}  # noqa: S506 (SafeLoader subclass)
+        out[f.name] = [str(s["image"]) for s in (doc.get("services") or {}).values()
+                       if isinstance(s, dict) and s.get("image")]
+    return out
+
+
+@case
+def opensearch_is_the_only_storage_engine():
+    """callout-opensearch: OpenSearch, not Elasticsearch, in every compose file and in WS-3's storage code."""
+    images = _images()
+    assert "docker-compose.yml" in images, "infra/docker-compose.yml not found"
+    elastic = [(f, i) for f, imgs in images.items() for i in imgs
+               if "elastic" in i.lower() and "opensearch" not in i.lower()]
+    assert not elastic, f"an Elastic image is in a compose file: {elastic}"
+    base = images["docker-compose.yml"]
+    assert any(i.startswith("opensearchproject/opensearch:") for i in base), \
+        f"the base stack has no opensearchproject/opensearch image: {base}"
+    # Every search-engine image anywhere is OpenSearch's own (base, HA, hardened overlays).
+    for f, imgs in images.items():
+        for i in imgs:
+            if "search" in i.lower():
+                assert i.startswith("opensearchproject/"), f"{f}: storage image is not OpenSearch's: {i}"
+    # WS-3's storage code talks to OpenSearch or memory only; no Elasticsearch client is imported.
+    for py in sorted((ROOT / "services" / "ws3-indexer" / "storage").glob("*.py")):
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mods = [node.module]
+            bad = [m for m in mods if m.split(".")[0] in ("elasticsearch", "elasticsearch_dsl", "elastic_transport")]
+            assert not bad, f"{py.relative_to(ROOT)} imports an Elastic client: {bad}"
+    main = (ROOT / "services" / "ws3-indexer" / "main.py").read_text(encoding="utf-8")
+    assert 'os.getenv("STORAGE_BACKEND", "memory").lower() == "opensearch"' in main, \
+        "WS-3's STORAGE_BACKEND switch changed: re-check row callout-opensearch"
+
+
+def _registered_source_types() -> set[str]:
+    """Built-in WS-2 source types, read from the registry module without importing the service."""
+    text = (ROOT / "services" / "ws2-normalization" / "parsers" / "__init__.py").read_text(encoding="utf-8")
+    m = re.search(r"_REGISTRY: dict\[str, Parser\] = \{(.*?)\n\}", text, re.S)
+    assert m, "parser registry literal not found in parsers/__init__.py"
+    classes = set(re.findall(r"\b([A-Z][A-Za-z0-9]+Parser)\(\)", m.group(1)))
+    types = set()
+    for py in (ROOT / "services" / "ws2-normalization" / "parsers").glob("*.py"):
+        src = py.read_text(encoding="utf-8")
+        for cls in classes:
+            cm = re.search(rf"class {cls}\b.*?\n\s+SOURCE_TYPE\s*=\s*['\"]([^'\"]+)['\"]", src, re.S)
+            if cm:
+                types.add(cm.group(1))
+    assert len(types) == len(classes), f"could not read SOURCE_TYPE for every registered parser: {sorted(types)}"
+    return types
+
+
+def _parser_modules() -> set[str]:
+    return {p.stem for p in (ROOT / "services" / "ws2-normalization" / "parsers").glob("*.py")}
+
+
+@case
+def planned_parsers_are_not_registered_and_snmp_netflow_read_mocks():
+    """notdone-parsers: the README's 'Planned' row stays true while none of the four parsers exists."""
+    planned = re.compile(r"snmp|netflow|ipfix|sflow|custom[_-]?json|json[_-]?custom|proxy|squid", re.I)
+    hits = sorted(t for t in _registered_source_types() | _parser_modules() if planned.search(t))
+    assert not hits, (f"a planned parser now exists ({hits}): move the README 'Not done' row and register row "
+                      "notdone-parsers to what it does, with its contract test")
+    ws1 = ROOT / "services" / "ws1-collectors"
+    for name in ("snmp_collector.py", "netflow_collector.py"):
+        src = (ws1 / "collectors" / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s*(import socket|from socket\b|import pysnmp|from pysnmp)", src, re.M), \
+            f"{name} opens a socket or SNMP session now: the README's 'read mock files today' is stale"
+    main = (ws1 / "main.py").read_text(encoding="utf-8")
+    assert 'SnmpCollector(devices_file=str(MOCKS / "sample_snmp.json"))' in main, "ws1 SNMP is no longer the mock file"
+    assert 'NetflowCollector(flows_file=str(MOCKS / "sample_netflow.json"))' in main, \
+        "ws1 NetFlow is no longer the mock file"
+    for mock in ("sample_snmp.json", "sample_netflow.json"):
+        assert (ws1 / "mocks" / mock).is_file(), f"mock file missing: {mock}"
+
+
+@case
+def s7_profinet_parser_is_deferred_and_netsyslog_covers_siemens_network_gear():
+    """notdone-s7: no S7/PROFINET parser; the Siemens network components go to siemens_netsyslog."""
+    types = _registered_source_types()
+    hits = sorted(t for t in types | _parser_modules() if re.search(r"(^|_)s7(_|$)|s7comm|profinet", t, re.I))
+    assert not hits, f"an S7/PROFINET parser exists now ({hits}): move the README row and row notdone-s7"
+    assert "siemens_netsyslog" in types, "siemens_netsyslog is no longer registered: README row S7/PROFINET is stale"
+
+
+@case
+def static_demo_bundle_labels_recorded_data():
+    """cap-static-demo: docs/console is a built console whose demo bar says the data is recorded (EN and DE)."""
+    console = ROOT / "docs" / "console"
+    assert (console / "index.html").is_file(), "docs/console/index.html missing: the static demo is not built"
+    bundle = "".join(p.read_text(encoding="utf-8") for p in sorted((console / "assets").glob("*.js")))
+    for label in ("recorded lab data", "Recorded from a local lab run", "aufgezeichnete Labordaten",
+                  "Aufzeichnung eines lokalen Laborlaufs"):
+        assert label in bundle, f"the built demo no longer says {label!r}: the 'labelled as recorded data' claim breaks"
+    src = (ROOT / "services" / "ws7-dashboard" / "app" / "src" / "demo" / "DemoBar.tsx").read_text(encoding="utf-8")
+    assert "recorded lab data" in src and "aufgezeichnete Labordaten" in src, "DemoBar.tsx dropped the recorded label"
+
+
+# benchmark/loadtest.md: every numbered measurement section and the host it ran on. A new section must be
+# classified here; a section on server hardware means the README's "not yet on server hardware" (row intro-limits)
+# has to change in the same PR.
+LOADTEST_HOSTS = {1: "laptop", 2: "laptop", 3: "laptop", 4: "laptop", 5: "laptop", 6: "laptop", 7: "laptop",
+                  8: "ci-runner", 9: "laptop"}
+
+
+@case
+def loadtest_sections_are_laptop_or_ci_runner():
+    """intro-limits: every throughput number comes from the one laptop or a GitHub-hosted runner."""
+    text = (ROOT / "benchmark" / "loadtest.md").read_text(encoding="utf-8")
+    sections = [int(n) for n in re.findall(r"^## (\d+)\. ", text, re.M)]
+    assert sections, "no numbered sections found in benchmark/loadtest.md"
+    unknown = sorted(set(sections) - set(LOADTEST_HOSTS))
+    assert not unknown, (f"benchmark/loadtest.md has new section(s) {unknown}: classify the host in LOADTEST_HOSTS; "
+                         "server hardware changes README 'not yet on server hardware' and row intro-limits")
+    gone = sorted(set(LOADTEST_HOSTS) - set(sections))
+    assert not gone, f"LOADTEST_HOSTS lists sections no longer in loadtest.md: {gone}"
+    assert "Intel Core i5-8365U" in text.split("## 1.")[0], "the Machine table no longer names the laptop"
+    sec8 = text.split("## 8.")[1].split("\n## ")[0]
+    assert "GitHub-hosted" in sec8, "section 8 no longer says it ran on a GitHub-hosted runner"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
+
+
+def main() -> int:
+    failed = 0
+    for fn in CASES:
+        try:
+            fn()
+            print(f"  ok   {fn.__name__}")
+        except Exception as e:  # an unreadable input fails its case, it does not crash the others
+            failed += 1
+            print(f"  FAIL {fn.__name__}: {type(e).__name__}: {e}")
+    print(f"[{'FAIL' if failed else 'OK'}] claim guards: {len(CASES) - failed}/{len(CASES)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
