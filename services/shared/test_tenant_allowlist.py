@@ -6,6 +6,7 @@ Run: python services/shared/test_tenant_allowlist.py
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -17,7 +18,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import shared.tenant_allowlist as ta  # noqa: E402
 from shared.tenant_allowlist import (  # noqa: E402
-    ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, TenantAllowList, TenantListError, default_file,
+    ENV_FILE, ENV_LIST, FILE_NAME, MAX_TENANTS, PERSIST_NAME, TenantAllowList, TenantListError, default_file,
 )
 
 FAILS: list[str] = []
@@ -139,6 +140,67 @@ def main() -> int:
     b = TenantAllowList({ENV_LIST: "default"})
     check(b.refresh() is False, f"a list from {ENV_LIST} is never reloaded")
 
+    # the last good list, kept in a service's store (review of #329, M1)
+    store = tmp / "store"
+    store.mkdir()
+    saved = store / PERSIST_NAME
+    lf = tmp / "persisted-list.txt"
+    lf.write_text("default\nacme\nbeta\n", encoding="utf-8")
+    p1 = TenantAllowList({ENV_FILE: str(lf)}, persist=saved)
+    doc = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
+    check(p1.stale is None and doc.get("tenants") == ["acme", "beta", "default"],
+          f"a list read from the file is saved as the last good list ({doc})")
+    lf.unlink()
+    p2 = TenantAllowList({ENV_FILE: str(lf)}, persist=saved)
+    check(p2.tenants == frozenset({"default", "acme", "beta"}) and p2.stale is not None
+          and "last good" in p2.source and "does not exist" in p2.stale,
+          f"restart with the configured file missing: the saved list, stale ({p2.source}, {p2.stale})")
+    lf.write_text("Not A Tenant\n", encoding="utf-8")
+    p3 = TenantAllowList({ENV_FILE: str(lf)}, persist=saved)
+    check(p3.tenants == p2.tenants and p3.stale is not None and "not a valid tenant id" in p3.stale,
+          f"restart with the file unusable: the saved list, stale ({p3.stale})")
+    check(p3.refresh() is False and p3.stale is not None, "the same bad file does not clear the stale flag")
+    lf.write_text("default\nacme\n", encoding="utf-8")
+    check(p3.refresh() is True and p3.tenants == frozenset({"default", "acme"}) and p3.stale is None
+          and json.loads(saved.read_text(encoding="utf-8"))["tenants"] == ["acme", "default"],
+          "the file fixed: its list is used and saved, the list is no longer stale")
+    lf.unlink()
+    p4 = TenantAllowList({}, persist=saved)               # the default path (patched: holds no file)
+    check(p4.tenants == frozenset({"default", "acme"}) and p4.stale is not None and "does not exist" in p4.stale,
+          f"restart with no file at the default path: the saved list, never default alone ({p4.tenants})")
+    check(json.loads(saved.read_text(encoding="utf-8"))["tenants"] == ["acme", "default"],
+          "a stale start does not overwrite the saved list")
+    fresh_store = tmp / "store2" / PERSIST_NAME
+    fresh_store.parent.mkdir()
+    p5 = TenantAllowList({}, persist=fresh_store)
+    check(p5.source == "default" and p5.stale is None and not fresh_store.exists(),
+          "nothing saved and no file: the built-in default, and the default is not saved")
+    check(refused({ENV_FILE: str(lf)}) is not None, "nothing saved and a configured file missing: refused")
+    p6 = TenantAllowList({ENV_LIST: "default,zeta"}, persist=fresh_store)
+    check(p6.stale is None and not fresh_store.exists(), f"a list from {ENV_LIST} is neither saved nor replaced")
+    for bad in (b"{not json", b'{"version": 1, "tenants": ["Bad Id"]}', b'{"version": 9, "tenants": ["a"]}',
+                b'{"version": 1, "tenants": []}', b"[" * 100_000):
+        saved.write_bytes(bad)
+        msg = None
+        try:
+            TenantAllowList({ENV_FILE: str(lf)}, persist=saved)
+        except TenantListError as exc:
+            msg = str(exc)
+        check(msg is not None and str(saved) in msg, f"an unusable saved list is refused, never skipped ({bad[:30]!r})")
+    lf.write_text("default\n", encoding="utf-8")
+    try:
+        p7 = TenantAllowList({ENV_FILE: str(lf)}, persist=saved)
+        good_file_wins = p7.stale is None and p7.tenants == frozenset({"default"})
+    except TenantListError:
+        good_file_wins = False
+    check(good_file_wins, "a good file is used even when the saved copy is broken (and replaces it)")
+    try:
+        TenantAllowList({ENV_FILE: str(lf)}, persist=tmp / "no-such-dir" / PERSIST_NAME)
+        unsaved = False
+    except TenantListError as exc:
+        unsaved = "cannot save" in str(exc)
+    check(unsaved, "a last good list that cannot be saved is an error")
+
     # where the file is looked for
     d = default_file()
     check(d.name == FILE_NAME and d.parent.name == "tenants" and d.parent.parent.name == "contracts",
@@ -149,7 +211,7 @@ def main() -> int:
         return 1
     print("[OK] shared tenant allow-list: FENGARDE_TENANTS, then contracts/tenants/allowed-tenants.txt, then "
           "default plus TENANT_ID; invalid, empty or oversized lists refused; reload on change keeps the old "
-          "list on a bad file")
+          "list on a bad file; the last good list is saved and used, stale, on a restart without a usable file")
     return 0
 
 

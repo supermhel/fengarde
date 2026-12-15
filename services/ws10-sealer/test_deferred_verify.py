@@ -37,7 +37,8 @@ Covers:
      JSON nesting, an over-long line) and any unexpected exception, at start
      or in the periodic re-check, halt and write HALT; nothing more is
      signed. An I/O error is not a verdict: the log is un-vouched (nothing
-     signed) until the next full verify passes.
+     signed) until the next full verify passes; the retries back off (doubling,
+     capped) and `verify_backoff_s` shows the wait.
   9. `main.verify_loop`: the start pass, then periodic re-checks; a halt
      ends the loop; an exception escaping `verify_all` stops the sealer.
      `main.interval_problems` refuses NaN, infinity, zero and values past
@@ -47,7 +48,8 @@ Covers:
   10. Requeue: a dead-lettered leaf re-produced verbatim to `seal.leaves`
      (`tools/dlq_peek.py --requeue`) is sealed once its tenant is allowed;
      one wrapper level only. A list file that goes away keeps the last good
-     list, counts `tenant_list_errors` and sets `tenant_list_stale`.
+     list, counts `tenant_list_errors` and sets `tenant_list_stale`; so does a
+     restart while it is missing (the last good list is saved in the store).
 Run: python services/ws10-sealer/test_deferred_verify.py
 """
 from __future__ import annotations
@@ -453,6 +455,36 @@ def test_requeue_and_stale_list(tmp: Path) -> None:
           and all(d["reason"] != svc.UNKNOWN_REASON for d in dead2),
           f"only one wrapper level, and only seal.leaves' own wrapper, is unwrapped ({[d['reason'] for d in dead2]})")
 
+    # restart while the list file is missing (review of #329, M1): main loads the last good list kept in the
+    # store, stale, with the metric and an error count, never `default` alone
+    store = tmp / "s10-store"
+    store.mkdir()
+    lst2 = tmp / "s10-list2.txt"
+    lst2.write_text("default\nacme\n", encoding="utf-8")
+    first = ws10main.load_tenants({"FENGARDE_TENANTS_FILE": str(lst2)}, store=store)
+    check(first.stale is None and (store / ws10main.PERSIST_NAME).exists(), "the first start keeps the list in the store")
+    lst2.unlink()
+    for env in ({"FENGARDE_TENANTS_FILE": str(lst2)}, {}):
+        with mock.patch("shared.tenant_allowlist.default_file", return_value=lst2):
+            again = ws10main.load_tenants(env, store=store)
+        root2 = tmp / f"s10-restart-{len(env)}"
+        restarted = svc.SealerService(sealer(root2, defer=True), Bus(), clock=Clock(), tenants=again)
+        restarted.verify_all()
+        res3 = restarted.handle_batch([leaf_msg("acme", f"r{len(env)}")])
+        m3 = restarted.metrics()
+        check(again.allows("acme") and m3["tenant_list_stale"] == 1 and m3["tenant_list_errors"] == 1
+              and res3 == [None] and restarted.counters["unknown_tenant_deadlettered"] == 0,
+              f"restart with the list file missing ({'configured' if env else 'default path'}): the last good list, "
+              f"stale, acme still sealed ({again.source}, {m3['tenant_list_stale']})")
+    nothing = tmp / "s10-empty-store"
+    nothing.mkdir()
+    try:
+        ws10main.load_tenants({"FENGARDE_TENANTS_FILE": str(lst2)}, store=nothing)
+        refused_start = False
+    except ws10main.StartupRefused:
+        refused_start = True
+    check(refused_start, "a configured file missing with nothing saved still refuses the start")
+
     # the list file goes away: the last good list stays, an error is counted, the metric says stale
     lst.unlink()
     service.tick()
@@ -617,9 +649,37 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         time.sleep(1.5)
         stop10.set()
         th10.join(timeout=5)
+        backoff_during = service10.metrics()["verify_backoff_s"]
     gaps = [b - a for a, b in zip(runs, runs[1:])]
-    check(3 <= len(runs) <= 9 and gaps == sorted(gaps) and not service10.vouching() and service10.fatal is None,
-          f"a persistent I/O error backs off, doubling up to SEAL_REVERIFY_S ({len(runs)} runs in 1.5 s)")
+    check(3 <= len(runs) <= 9 and gaps == sorted(gaps) and not service10.vouching() and service10.fatal is None
+          and backoff_during > 0.02,
+          f"a persistent I/O error backs off, doubling up to SEAL_REVERIFY_S ({len(runs)} runs in 1.5 s, "
+          f"verify_backoff_s={backoff_during})")
+    runs.clear()
+    stop11 = threading.Event()
+    with mock.patch.object(log_store.TenantLog, "verify_files", io_error), \
+            mock.patch.object(ws10main, "START_RETRY_S", 0.02), mock.patch.object(ws10main, "MAX_VERIFY_BACKOFF_S", 0.08):
+        th11 = threading.Thread(target=ws10main.verify_loop, args=(service10, stop11, 60.0, 0.0), daemon=True)
+        th11.start()
+        time.sleep(1.0)
+        capped = service10.metrics()["verify_backoff_s"]
+        stop11.set()
+        th11.join(timeout=5)
+    gaps = [b - a for a, b in zip(runs, runs[1:])]
+    check(capped == 0.08 and len(runs) >= 8 and max(gaps, default=1.0) < 0.5,
+          f"the back-off stops at MAX_VERIFY_BACKOFF_S ({len(runs)} runs, verify_backoff_s={capped})")
+    with mock.patch.object(ws10main, "START_RETRY_S", 0.02):
+        stop12 = threading.Event()
+        th12 = threading.Thread(target=ws10main.verify_loop, args=(service10, stop12, 60.0, 0.0), daemon=True)
+        th12.start()
+        deadline = time.monotonic() + 10
+        while not service10.vouching() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        cleared = service10.metrics()["verify_backoff_s"]
+        stop12.set()
+        th12.join(timeout=5)
+    check(service10.vouching() and cleared == 0.0, f"a clean verify clears the back-off ({cleared})")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)

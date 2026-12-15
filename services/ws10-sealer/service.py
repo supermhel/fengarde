@@ -185,6 +185,9 @@ class SealerService:
                          "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
                          "requeued_leaves": 0}
         self.tenants_allowed = tenants
+        if tenants is not None and tenants.stale is not None:
+            self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
+        self.verify_backoff_s = 0.0                      # set by main.verify_loop; a metric
         self._unknown_log: tuple[int, int] = (0, 0)       # (minute window start ms, lines logged in it)
         # background verify: tenant -> (leaves done, leaves to check) of the running check
         self.verify_progress: dict[str, tuple[int, int]] = {}
@@ -617,4 +620,6 @@ class SealerService:
                 "last_full_verify_ms": min((x or 0 for x in last), default=0),
                 "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None,
                 # 1 while the allow-list file is missing or unusable and the last good list is in use
-                "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None)}
+                "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None),
+                # seconds until the next verify while a log fails with I/O errors (backs off; 0: none)
+                "verify_backoff_s": self.verify_backoff_s}

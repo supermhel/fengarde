@@ -62,7 +62,7 @@ import log_store  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap, Sealer  # noqa: E402
 from service import DEFAULT_DEDUPE_WINDOW, GROUP, TOPIC_IN, SealerService  # noqa: E402
-from shared.tenant_allowlist import TenantAllowList, TenantListError  # noqa: E402
+from shared.tenant_allowlist import PERSIST_NAME, TenantAllowList, TenantListError  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
 
 SERVICE = "ws10-sealer"
@@ -152,11 +152,18 @@ def check_production_keys(keys: KeyMap, trusted: TrustedKeys) -> None:
         raise StartupRefused(f"signing key(s) not in the trusted set: {', '.join(untrusted)}")
 
 
-def load_tenants(env: dict[str, str] | None = None) -> TenantAllowList:
+def load_tenants(env: dict[str, str] | None = None, store: Path | None = None) -> TenantAllowList:
+    """The allow-list, keeping its last good copy in the store (review of #329):
+    a restart while the file is missing or unusable uses that copy, marked
+    stale, with an error line and the `tenant_list_stale` metric."""
     try:
-        return TenantAllowList(env)
+        tenants = TenantAllowList(env, persist=Path(store) / PERSIST_NAME if store is not None else None)
     except TenantListError as exc:
         raise StartupRefused(f"the tenant allow-list is not usable ({exc})") from None
+    if tenants.stale is not None:
+        _log.error("the tenant allow-list file is missing or unusable; using the last good list",
+                   reason=tenants.stale, allowed_tenants=len(tenants.tenants))
+    return tenants
 
 
 def open_sealer(store: Path, keys: KeyMap, *, defer_verify: bool = True) -> tuple[StoreLock, Sealer]:
@@ -194,6 +201,7 @@ def tick_loop(service: SealerService, shutdown: threading.Event, tick_s: float) 
 
 
 START_RETRY_S = 5.0
+MAX_VERIFY_BACKOFF_S = 3600.0               # the longest wait between verifies of a log failing with I/O errors
 MAX_INTERVAL_S = 30 * 86_400.0       # well below threading.TIMEOUT_MAX on every platform
 
 
@@ -233,8 +241,13 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
             return
         periodic = service.vouching()
         # An I/O error that persists (a bad sector) would re-read the log back to back: back off,
-        # doubling up to SEAL_REVERIFY_S; any pass without an error starts again at START_RETRY_S.
-        retry_s = min(retry_s * 2, reverify_s) if "error" in res.values() else START_RETRY_S
+        # doubling up to SEAL_REVERIFY_S and at most MAX_VERIFY_BACKOFF_S; any pass without an
+        # error starts again at START_RETRY_S. The wait is the `verify_backoff_s` metric.
+        if "error" in res.values():
+            retry_s = min(retry_s * 2, reverify_s, MAX_VERIFY_BACKOFF_S)
+        else:
+            retry_s = START_RETRY_S
+        service.verify_backoff_s = retry_s if "error" in res.values() else 0.0
         if shutdown.wait(reverify_s if periodic else retry_s):
             return
 
@@ -264,8 +277,12 @@ def main() -> int:
         trusted = load_trusted(signer, Path(trusted_file) if trusted_file else None)
         keys = KeyMap(signer, trusted.verify)
         check_production_keys(keys, trusted)
-        tenants = load_tenants()
         lock, sealer = open_sealer(store, keys)
+        try:
+            tenants = load_tenants(store=store)      # after the lock: it writes the last good list into the store
+        except StartupRefused:
+            lock.release()
+            raise
     except StartupRefused as exc:
         _log.error("refusing to start", reason=str(exc))
         print(f"ws10-sealer: refusing to start: {exc}", file=sys.stderr)

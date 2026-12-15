@@ -19,13 +19,21 @@ tenant" (contracts/tenants/README.md).
 
 Every id must pass ``shared.envelope.valid_tenant_id``. A bad entry, or a file
 or variable that names no tenant, is an error (:class:`TenantListError`), never
-a silently smaller or larger list. Today ws10-sealer reads it (unknown tenants
+a silently smaller or larger list.
+
+A service can keep the last good list read from the file (``persist``, ws10:
+``.allowed-tenants.last-good.json`` in its store). Started while that file is
+missing or unusable, it uses the saved list, marked :attr:`stale`, instead of
+refusing (configured file) or coming up with ``default`` only (default path),
+review of #329. With nothing saved, a configured file that is missing still
+refuses the start. Today ws10-sealer reads it (unknown tenants
 are dead-lettered before any log is opened); ws3 and ws4 can read the same
 list later.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Mapping
@@ -38,6 +46,8 @@ FILE_NAME = "allowed-tenants.txt"
 DEFAULT_TENANT = "default"
 MAX_TENANTS = 10_000                       # a list is read whole; this bounds a broken file
 MAX_FILE_BYTES = 1024 * 1024
+PERSIST_NAME = ".allowed-tenants.last-good.json"
+PERSIST_VERSION = 1
 
 
 class TenantListError(ValueError):
@@ -95,12 +105,67 @@ def _read(path: Path) -> bytes:
 class TenantAllowList:
     """The allowed tenant ids, re-read when the file changes (:meth:`refresh`)."""
 
-    def __init__(self, env: Mapping[str, str] | None = None):
+    def __init__(self, env: Mapping[str, str] | None = None, persist: Path | None = None):
         self._env = dict(os.environ if env is None else env)
         self._stamp: str | None = None
         self.path: Path | None = None
+        self.persist = Path(persist) if persist is not None else None
         self.stale: str | None = None        # why the file in place is not the list in use (None: it is)
-        self.tenants, self.source = self._load()
+        self.tenants, self.source = self._initial()
+        self._save()
+
+    def _initial(self) -> tuple[frozenset[str], str]:
+        """The list at start: the file's, else the last good list saved in
+        `persist` (stale), else the built-in default where no file is configured."""
+        try:
+            tenants, source = self._load()
+        except TenantListError as exc:
+            saved = self._restore() if self.path is not None else None
+            if saved is None:
+                raise
+            self.stale = f"{exc}; using the last good list saved in {self.persist}"
+            return saved, f"{self.persist} (last good list)"
+        if source == "default":                  # no file at the default path
+            saved = self._restore()
+            if saved is not None:
+                self.stale = (f"{self.path} does not exist; using the last good list saved in "
+                              f"{self.persist} (remove that file to go back to the default)")
+                return saved, f"{self.persist} (last good list)"
+        return tenants, source
+
+    def _restore(self) -> frozenset[str] | None:
+        """The saved list; None if there is none. A saved file that exists but
+        cannot be used is an error, never skipped."""
+        if self.persist is None:
+            return None
+        try:
+            data = _read(self.persist)
+        except FileNotFoundError:
+            return None
+        try:
+            doc = json.loads(data.decode("utf-8"))
+            ok = (isinstance(doc, dict) and doc.get("version") == PERSIST_VERSION
+                  and isinstance(doc.get("tenants"), list) and all(isinstance(t, str) for t in doc["tenants"]))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            ok = False
+        if not ok:
+            raise TenantListError(f"{self.persist}: not a saved tenant list (remove it, or restore the list file)")
+        return _check(doc["tenants"], f"{self.persist}")
+
+    def _save(self) -> None:
+        """Keep a list read from the file as the last good list (atomic replace)."""
+        if self.persist is None or self.stale is not None or self.path is None or self.source != str(self.path):
+            return
+        doc = {"version": PERSIST_VERSION, "source": self.source, "tenants": sorted(self.tenants)}
+        tmp = self.persist.with_name(self.persist.name + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.persist)
+        except OSError as exc:
+            raise TenantListError(f"{self.persist}: cannot save the last good list ({exc})") from None
 
     def _load(self) -> tuple[frozenset[str], str]:
         listed = [t.strip() for t in self._env.get(ENV_LIST, "").split(",") if t.strip()]
@@ -162,4 +227,5 @@ class TenantAllowList:
             raise
         changed = tenants != self.tenants
         self.tenants, self.source, self.stale = tenants, source, None
+        self._save()                         # raises if it cannot be kept; the new list is in use either way
         return changed
