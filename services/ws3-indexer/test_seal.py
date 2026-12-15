@@ -511,7 +511,19 @@ def test_seal_bulk_requests_bounded():
 
 # --- 4. end to end with WS-10 --------------------------------------------------
 
+SKIPPED: list[str] = []
+
+
 def test_end_to_end_with_ws10():
+    # WS-10 signs with PyCA `cryptography`. CI's coverage job (quality) installs
+    # no service dependencies, so this one test is skipped there, visibly. The
+    # gate itself cannot pass without it: every ws10-sealer suite in
+    # run_all_tests.sh imports `cryptography` directly and fails when it is missing.
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        SKIPPED.append("end to end with WS-10 (cryptography not installed)")
+        return
     ws10_dir = SERVICES / "ws10-sealer"
     sys.path.insert(0, str(ws10_dir))
     try:
@@ -603,9 +615,11 @@ def main() -> int:
         for f in FAILS:
             print("  -", f)
         return 1
+    e2e = ("end to end with WS-10: every stored event and alert verifies, a tampered one does not"
+           if not SKIPPED else "[SKIP] " + "; ".join(SKIPPED))
     print("[OK] ws3 sealing (ADR-013 WP-3): leaves after the write and before the ack, triage unsealed, "
           "versions sealed, checkpoints/receipts indexed create-only per tenant (forks kept), shape checks, "
-          "end to end with WS-10: every stored event and alert verifies, a tampered one does not")
+          + e2e)
     return 0
 
 
