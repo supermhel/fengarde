@@ -111,13 +111,20 @@ class TestPKI:
     def client(self, cn: str, ca: Optional[Issued] = None, **kw) -> Issued:
         return self.leaf(ca or self.ca_a, cn, **kw)
 
-    def crl_pem(self, ca: Optional[Issued] = None, revoked=(), *, last=-DAY, next_=7 * DAY) -> str:
+    def ca(self, cn: str) -> Issued:
+        """Another CA (a rollover reusing a subject name passes the same ``cn``; the key is always new)."""
+        return self._ca(cn)
+
+    def crl_pem(self, ca: Optional[Issued] = None, revoked=(), *, last=-DAY, next_=7 * DAY, issuer_name=None,
+                aki: bool = True) -> str:
         ca = ca or self.ca_a
         ca_ski = ca.cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
-        b = (x509.CertificateRevocationListBuilder().issuer_name(ca.cert.subject)
+        b = (x509.CertificateRevocationListBuilder().issuer_name(issuer_name or ca.cert.subject)
              .last_update(self.now + last).next_update(self.now + next_)
-             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False)
              .add_extension(x509.CRLNumber(1), critical=False))
+        if aki:
+            b = b.add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski),
+                                critical=False)
         for issued in revoked:
             b = b.add_revoked_certificate(x509.RevokedCertificateBuilder().serial_number(issued.serial)
                                           .revocation_date(self.now - DAY).build())

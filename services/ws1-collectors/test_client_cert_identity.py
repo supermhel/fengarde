@@ -209,6 +209,35 @@ def main() -> int:
     check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, two_cas, crl_file=crl)))
           and not refused(lambda: build_server_context(S.pem, S.key_pem, two_cas, crl_file=both_crls)),
           "1 two CAs in the client CA file: a CRL of only one is refused, a CRL of each is accepted")
+    # review of #322 (re-review): key identifiers decide, not raw name bytes
+    ca_a2 = pki.ca(pki.ca_a.cert.subject.rfc4514_string().split("=", 1)[1])   # rollover reusing CA A's name
+    rollover = str(Path(tmp.name) / "rollover-cas.pem")
+    Path(rollover).write_bytes(Path(pki.ca_a.pem).read_bytes() + Path(ca_a2.pem).read_bytes())
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, rollover, crl_file=crl))),
+          "1 a CA rollover reusing the subject name, with only the old CA's CRL: refused at start (key identifiers)")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
+                                                    crl_file=pki.crl_pem(last=DAY, next_=8 * DAY)))),
+          "1 a CRL that is not valid yet (thisUpdate in the future) is refused at start")
+    from cryptography import x509 as cx509  # noqa: PLC0415
+    from cryptography.x509.name import _ASN1Type  # noqa: PLC0415
+    from cryptography.x509.oid import NameOID  # noqa: PLC0415
+    printable = cx509.Name([cx509.NameAttribute(NameOID.COMMON_NAME, pki.ca_a.cert.subject.get_attributes_for_oid(
+        NameOID.COMMON_NAME)[0].value, _type=_ASN1Type.PrintableString)])
+    warned = []
+    check(not refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
+                                                   crl_file=pki.crl_pem(issuer_name=printable))),
+          "1 the CRL's issuer name in another string type than the CA's, same key identifier: accepted (no false "
+          "refusal)")
+    check(not refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
+                                                   crl_file=pki.crl_pem(issuer_name=printable, aki=False),
+                                                   warn=warned.append)) and len(warned) == 1,
+          "1 the same without key identifiers: accepted with a start warning (cannot be decided without "
+          "OpenSSL's name normalisation)")
+    trusted = str(Path(tmp.name) / "trusted-ca-b.pem")
+    Path(trusted).write_text(Path(pki.ca_a.pem).read_text() + Path(pki.ca_b.pem).read_text().replace(
+        "CERTIFICATE-----", "TRUSTED CERTIFICATE-----"))
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, trusted, crl_file=crl))),
+          "1 a CA stored as TRUSTED CERTIFICATE is counted too: without its CRL, refused at start")
     ctx = build_server_context(S.pem, S.key_pem, pki.ca_a.pem)
     check(ctx.verify_mode == ssl.CERT_REQUIRED and ctx.minimum_version >= ssl.TLSVersion.TLSv1_2,
           "1 the server context requires a client certificate and TLS >= 1.2")
@@ -470,18 +499,22 @@ def main() -> int:
                   and "tls_events_produced" in got["syslog-tls"].metrics(),
                   "6 the daemon's syslog-TLS listener owns its dispatcher: its rate budget and counters "
                   "(tls_events_*) are not the unauthenticated listeners'")
-            check(got["mtls-http"].max_connections_per_peer == 0,
-                  "6 the per-address cap on the mTLS listener is off by default (NAT / gateway senders share one)")
+            check(got["mtls-http"].max_connections_per_peer == 0
+                  and got["syslog-tls"].max_connections_per_peer == got["syslog-tls"].max_connections,
+                  "6 the per-address caps on both certificate listeners are off by default (NAT / gateway senders "
+                  "share one address)")
         finally:
             for _l, listener in started:
                 listener.stop()
         os.environ["INGEST_MTLS_MAX_CONN_PER_PEER"] = "3"
+        os.environ["SYSLOG_TLS_MAX_CONN_PER_PEER"] = "5"
         os.environ["INGEST_MTLS_PORT"] = str(_free_port())
         os.environ["SYSLOG_TLS_PORT"] = str(_free_port())
         started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
         try:
-            check(dict(started)["mtls-http"].max_connections_per_peer == 3,
-                  "6 INGEST_MTLS_MAX_CONN_PER_PEER=3 reaches the mTLS listener")
+            check(dict(started)["mtls-http"].max_connections_per_peer == 3
+                  and dict(started)["syslog-tls"].max_connections_per_peer == 5,
+                  "6 INGEST_MTLS_MAX_CONN_PER_PEER=3 and SYSLOG_TLS_MAX_CONN_PER_PEER=5 reach their listeners")
         finally:
             for _l, listener in started:
                 listener.stop()

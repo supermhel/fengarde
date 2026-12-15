@@ -66,7 +66,7 @@ DEFAULT_HANDSHAKE_TIMEOUT_S = 10.0
 
 
 def build_server_context(cert_file: Optional[str], key_file: Optional[str], client_ca_file: Optional[str],
-                         crl_file: Optional[str] = None, *, what: str = "TLS") -> ssl.SSLContext:
+                         crl_file: Optional[str] = None, *, what: str = "TLS", warn=None) -> ssl.SSLContext:
     """A server ``SSLContext`` that REQUIRES a client certificate chained to ``client_ca_file``.
 
     Raises ValueError (a setting is missing, the CA file holds no CA certificate, the CRL file holds no CRL) or
@@ -99,7 +99,9 @@ def build_server_context(cert_file: Optional[str], key_file: Optional[str], clie
             # load_verify_locations would trust a certificate found in the CRL file like one in the CA file
             raise ValueError(f"{what}: the CRL file holds a certificate (CRLs only; CA certificates go in the "
                              "client CA file)")
-        check_crl_coverage(client_ca_file, crl_file, what=what)
+        for message in check_crl_coverage(client_ca_file, crl_file, what=what):
+            if warn is not None:
+                warn(message)
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
     return ctx
 
@@ -127,22 +129,59 @@ def _der(buf: bytes, pos: int) -> Tuple[int, int, int]:
     return tag, start, start + length
 
 
-def _pem_ders(path: str, label: str) -> List[bytes]:
-    text = open(path, "rb").read().decode("ascii", "replace")
-    return [base64.b64decode("".join(b.split()))
-            for b in re.findall(rf"-----BEGIN {label}-----(.*?)-----END {label}-----", text, re.S)]
+def _pem_ders(path: str, *labels: str) -> List[bytes]:
+    with open(path, "rb") as fh:
+        text = fh.read().decode("ascii", "replace")
+    out: List[bytes] = []
+    for label in labels:
+        out += [base64.b64decode("".join(b.split()))
+                for b in re.findall(rf"-----BEGIN {label}-----(.*?)-----END {label}-----", text, re.S)]
+    return out
 
 
-def _subject_name(cert_der: bytes) -> bytes:
-    _, cs, _ = _der(cert_der, 0)              # Certificate
-    tag, p, _ = _der(cert_der, cs)            # tbsCertificate
+_OID_SKI = bytes.fromhex("06 03 55 1d 0e")   # 2.5.29.14 subjectKeyIdentifier
+_OID_AKI = bytes.fromhex("06 03 55 1d 23")   # 2.5.29.35 authorityKeyIdentifier
+
+
+def _extensions(buf: bytes, start: int, end: int) -> dict:
+    """``{oid_tlv_bytes: extnValue content}`` of a DER ``Extensions`` SEQUENCE spanning ``buf[start:end]``."""
+    out = {}
+    p = start
+    while p < end:
+        _, es, ee = _der(buf, p)                  # Extension
+        oid_end = _der(buf, es)[2]
+        q = oid_end
+        tag, vs, ve = _der(buf, q)
+        if tag == 0x01:                           # critical BOOLEAN
+            q = ve
+            tag, vs, ve = _der(buf, q)
+        out[buf[es:oid_end]] = buf[vs:ve]
+        p = ee
+    return out
+
+
+def _ca_subject_and_ski(cert_der: bytes) -> Tuple[bytes, Optional[bytes]]:
+    _, cs, _ = _der(cert_der, 0)              # Certificate (a TRUSTED CERTIFICATE starts the same way)
+    _, p, tbs_end = _der(cert_der, cs)        # tbsCertificate
     tag, _, end = _der(cert_der, p)
     if tag == 0xA0:                           # [0] version
         p = end
     for _skip in range(4):                    # serialNumber, signature, issuer, validity
         p = _der(cert_der, p)[2]
     _, _, end = _der(cert_der, p)             # subject
-    return cert_der[p:end]
+    subject, p = cert_der[p:end], end
+    p = _der(cert_der, p)[2]                  # subjectPublicKeyInfo
+    ski = None
+    while p < tbs_end:
+        tag, s, e = _der(cert_der, p)
+        if tag == 0xA3:                       # [3] extensions
+            _, xs, xe = _der(cert_der, s)
+            value = _extensions(cert_der, xs, xe).get(_OID_SKI)
+            if value is not None:
+                _, ks, ke = _der(value, 0)    # OCTET STRING keyIdentifier
+                ski = value[ks:ke]
+        p = e
+    return subject, ski
 
 
 def _der_time(tag: int, raw: bytes) -> float:
@@ -155,7 +194,8 @@ def _der_time(tag: int, raw: bytes) -> float:
     return float(calendar.timegm(time.strptime(s[:14], "%Y%m%d%H%M%S")))
 
 
-def _crl_issuer_next_update(crl_der: bytes) -> Tuple[bytes, Optional[float]]:
+def _crl_fields(crl_der: bytes) -> Tuple[bytes, float, Optional[float], Optional[bytes]]:
+    """``(issuer Name DER, thisUpdate, nextUpdate or None, authority key id or None)``."""
     _, cs, _ = _der(crl_der, 0)               # CertificateList
     _, p, tbs_end = _der(crl_der, cs)         # tbsCertList
     tag, _, end = _der(crl_der, p)
@@ -164,41 +204,79 @@ def _crl_issuer_next_update(crl_der: bytes) -> Tuple[bytes, Optional[float]]:
     p = _der(crl_der, p)[2]                   # signature
     _, _, end = _der(crl_der, p)              # issuer
     issuer, p = crl_der[p:end], end
-    p = _der(crl_der, p)[2]                   # thisUpdate
-    if p < tbs_end:
+    tag, s, e = _der(crl_der, p)              # thisUpdate
+    this_update, p = _der_time(tag, crl_der[s:e]), e
+    next_update = aki = None
+    while p < tbs_end:
         tag, s, e = _der(crl_der, p)
-        if tag in (0x17, 0x18):
-            return issuer, _der_time(tag, crl_der[s:e])
-    return issuer, None
+        if tag in (0x17, 0x18) and next_update is None:
+            next_update = _der_time(tag, crl_der[s:e])
+        elif tag == 0xA0:                     # [0] crlExtensions
+            _, xs, xe = _der(crl_der, s)
+            value = _extensions(crl_der, xs, xe).get(_OID_AKI)
+            if value is not None:
+                _, qs, qe = _der(value, 0)    # AuthorityKeyIdentifier SEQUENCE
+                q = qs
+                while q < qe:
+                    t, ks, ke = _der(value, q)
+                    if t == 0x80:             # [0] keyIdentifier
+                        aki = value[ks:ke]
+                    q = ke
+        p = e
+    return issuer, this_update, next_update, aki
 
 
 def check_crl_coverage(client_ca_file: str, crl_file: str, *, what: str = "TLS",
-                       now: Optional[float] = None) -> None:
-    """Raise ValueError unless every certificate in the client-CA file has a CRL in the CRL file and no CRL is past
-    its nextUpdate (or has none). Messages name the problem, never a certificate value."""
+                       now: Optional[float] = None) -> List[str]:
+    """Refuse (ValueError) what would make OpenSSL refuse EVERY sender while ws1 looks healthy, as far as it can be
+    known without verifying signatures: a CRL past its nextUpdate or not yet valid (thisUpdate in the future); and a
+    CA in the client-CA file that certainly has no CRL: its subject key identifier matches no CRL's authority key
+    identifier although every CRL carries one (a CA rollover that reuses the subject name). Returns
+    warnings for what it cannot decide (no key identifiers to compare and no byte-equal issuer name: names may
+    match after OpenSSL's normalisation). Not checked: a CRL's signature (one signed by another key than its CA's is
+    accepted here and refused by OpenSSL). A CRL without nextUpdate is a warning (OpenSSL accepts it, RFC 5280 asks
+    for one). Messages name the problem, never a certificate value."""
     now = time.time() if now is None else now
     try:
-        subjects = [_subject_name(d) for d in _pem_ders(client_ca_file, "CERTIFICATE")]
-        crls = [_crl_issuer_next_update(d) for d in _pem_ders(crl_file, "X509 CRL")]
+        cas = [_ca_subject_and_ski(d) for d in _pem_ders(client_ca_file, "CERTIFICATE", "TRUSTED CERTIFICATE")]
+        crls = [_crl_fields(d) for d in _pem_ders(crl_file, "X509 CRL")]
     except (ValueError, IndexError, UnicodeDecodeError) as exc:
         raise ValueError(f"{what}: cannot read the client CA or CRL file ({type(exc).__name__})") from None
-    for _issuer, next_update in crls:
+    warnings: List[str] = []
+    for _issuer, this_update, next_update, _aki in crls:
         if next_update is None:
-            raise ValueError(f"{what}: a CRL in the CRL file has no nextUpdate")
-        if next_update <= now:
+            warnings.append(f"{what}: a CRL in the CRL file has no nextUpdate (ws1 cannot tell when it goes stale)")
+        elif next_update <= now:
             raise ValueError(f"{what}: a CRL in the CRL file is past its nextUpdate: OpenSSL would refuse every "
                              "sender; publish a fresh CRL")
-    issuers = {issuer for issuer, _ in crls}
-    uncovered = sum(1 for s in subjects if s not in issuers)
-    if uncovered:
-        raise ValueError(f"{what}: {uncovered} CA certificate(s) in the client CA file have no CRL in the CRL file: "
-                         "OpenSSL would refuse every sender of those CAs")
+        if this_update > now:
+            raise ValueError(f"{what}: a CRL in the CRL file is not valid yet (thisUpdate in the future): OpenSSL "
+                             "would refuse every sender")
+    akis = {aki for _i, _t, _n, aki in crls if aki is not None}
+    all_have_aki = bool(crls) and len(akis) == len(crls)
+    issuers = {issuer for issuer, _t, _n, _a in crls}
+    missing = undecided = 0
+    for subject, ski in cas:
+        if ski is not None and ski in akis:
+            continue
+        if ski is not None and all_have_aki:
+            missing += 1          # key identifiers on both sides, none matches: certainly no CRL for this CA
+        elif subject not in issuers:
+            undecided += 1
+    if missing:
+        raise ValueError(f"{what}: {missing} CA certificate(s) in the client CA file have no CRL in the CRL file "
+                         "(no CRL carries their key identifier): OpenSSL would refuse every sender of those CAs")
+    if undecided:
+        warnings.append(f"{what}: {undecided} CA certificate(s) in the client CA file may have no CRL in the CRL "
+                        "file (no key identifier or byte-equal issuer name to compare); their senders are refused "
+                        "if so")
+    return warnings
 
 
 def crl_next_update(crl_file: str) -> Optional[float]:
     """The earliest nextUpdate in the CRL file (epoch seconds), for the start log; None if unreadable."""
     try:
-        times = [n for _i, n in (_crl_issuer_next_update(d) for d in _pem_ders(crl_file, "X509 CRL")) if n]
+        times = [n for _i, _t, n, _a in (_crl_fields(d) for d in _pem_ders(crl_file, "X509 CRL")) if n]
     except (OSError, ValueError, IndexError, UnicodeDecodeError):
         return None
     return min(times) if times else None

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import math
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +41,7 @@ from collectors.syslog_tcp_server import (  # noqa: E402  # WP-1.2: TCP syslog
 from collectors.extra_listeners import (  # noqa: E402  # per-port declared source_type
     ENV_VAR as EXTRA_LISTENERS_ENV, build_listener as build_extra_listener, parse_extra_listeners,
 )
-from collectors.tls_identity import build_server_context  # noqa: E402  # ADR-012 S2-M
+from collectors.tls_identity import build_server_context, crl_next_update  # noqa: E402  # ADR-012 S2-M
 
 #: ADR-012 S2-M defaults: the client-certificate HTTPS ingest port and the IANA syslog-over-TLS port (RFC 5425).
 MTLS_DEFAULT_PORT = 8555
@@ -52,7 +53,8 @@ SYSLOG_TLS_ENV = ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLI
 # instead of leaving the listener silently off.
 MTLS_SWITCH_ENV = MTLS_ENV + ("INGEST_MTLS_CRL_FILE", "INGEST_MTLS_HOST", "INGEST_MTLS_PORT",
                               "INGEST_MTLS_MAX_CONN_PER_PEER")
-SYSLOG_TLS_SWITCH_ENV = SYSLOG_TLS_ENV + ("SYSLOG_TLS_CRL_FILE", "SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT")
+SYSLOG_TLS_SWITCH_ENV = SYSLOG_TLS_ENV + ("SYSLOG_TLS_CRL_FILE", "SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT",
+                                          "SYSLOG_TLS_MAX_CONN_PER_PEER")
 #: Open connections one address may hold on the client-certificate HTTP listener (INGEST_MTLS_MAX_CONN_PER_PEER).
 #: Off (0) by default: behind NAT or a Docker Desktop gateway every sender shares one address, and a cap there would
 #: let one host lock all of them out. Set it where ws1 sees the senders' own addresses.
@@ -358,6 +360,13 @@ class ClientCertStartError(Exception):
     """A client-certificate listener the operator configured did not start (ws1 exits with status 2)."""
 
 
+def _crl_due(crl_file) -> str:
+    """The CRL file's earliest nextUpdate as UTC ISO time for the start log ('' without a CRL): past it, OpenSSL
+    refuses every sender until a fresh CRL is in place and ws1 restarted."""
+    when = crl_next_update(crl_file) if crl_file else None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) if when else ""
+
+
 def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: float = 0) -> list:
     """ADR-012 S2-M: start the optional client-certificate listeners; returns ``[(label, listener), ...]``.
 
@@ -392,7 +401,7 @@ def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: flo
         try:
             ctx = build_server_context(env.get("INGEST_MTLS_CERT_FILE"), env.get("INGEST_MTLS_KEY_FILE"),
                                        env.get("INGEST_MTLS_CLIENT_CA_FILE"), env.get("INGEST_MTLS_CRL_FILE"),
-                                       what="client-certificate HTTP ingest (INGEST_MTLS_*)")
+                                       what="client-certificate HTTP ingest (INGEST_MTLS_*)", warn=log.warn)
             listener = HttpJsonCollector(
                 bus, ingest_token=None, tls_context=ctx, metrics_prefix="mtls_http_",
                 host=env.get("INGEST_MTLS_HOST", INGEST_DEFAULT_HOST),
@@ -411,28 +420,31 @@ def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: flo
             fail("client-certificate HTTP ingest", exc)
         started.append(("mtls-http", listener))
         log.info("client-certificate HTTP ingest listening", host=listener.host, port=listener.port,
-                 crl=bool(env.get("INGEST_MTLS_CRL_FILE")))
+                 crl=bool(env.get("INGEST_MTLS_CRL_FILE")), crl_next_update=_crl_due(env.get("INGEST_MTLS_CRL_FILE")))
     if any(env.get(k) for k in SYSLOG_TLS_SWITCH_ENV):
         try:
+            tls_max_conns = _int_env("SYSLOG_TCP_MAX_CONNECTIONS", TCP_DEFAULT_MAX_CONNECTIONS, log)
             ctx = build_server_context(env.get("SYSLOG_TLS_CERT_FILE"), env.get("SYSLOG_TLS_KEY_FILE"),
                                        env.get("SYSLOG_TLS_CLIENT_CA_FILE"), env.get("SYSLOG_TLS_CRL_FILE"),
-                                       what="syslog over TLS (SYSLOG_TLS_*)")
+                                       what="syslog over TLS (SYSLOG_TLS_*)", warn=log.warn)
             listener = SyslogTCPServer(
                 bus, tls_context=ctx, metrics_prefix="tls_", framing=FRAMING_OCTET,
                 host=env.get("SYSLOG_TLS_HOST", TCP_DEFAULT_HOST),
                 port=_int_env("SYSLOG_TLS_PORT", SYSLOG_TLS_DEFAULT_PORT, log, crash_on_bad=True),
                 max_frame_bytes=_int_env("SYSLOG_TCP_MAX_FRAME_BYTES", TCP_DEFAULT_MAX_FRAME_BYTES, log),
                 max_events_per_sec=max_events_per_sec,
-                max_connections=_int_env("SYSLOG_TCP_MAX_CONNECTIONS", TCP_DEFAULT_MAX_CONNECTIONS, log),
+                max_connections=tls_max_conns,
                 idle_timeout_s=_float_env("SYSLOG_TCP_IDLE_TIMEOUT_S", TCP_DEFAULT_IDLE_TIMEOUT_S, log),
-                max_connections_per_peer=_int_env("SYSLOG_TCP_MAX_CONN_PER_PEER", 16, log),
+                # its own per-address cap, defaulting to the connection cap (= no per-address limit): behind NAT or
+                # a Docker Desktop gateway every sender shares one address (review of #322)
+                max_connections_per_peer=_int_env("SYSLOG_TLS_MAX_CONN_PER_PEER", tls_max_conns, log),
                 spool=spool, logger=log)
             listener.start()
         except (ValueError, OSError) as exc:
             fail("syslog over TLS", exc)
         started.append(("syslog-tls", listener))
         log.info("syslog over TLS listening", host=listener.host, port=listener.port,
-                 crl=bool(env.get("SYSLOG_TLS_CRL_FILE")))
+                 crl=bool(env.get("SYSLOG_TLS_CRL_FILE")), crl_next_update=_crl_due(env.get("SYSLOG_TLS_CRL_FILE")))
     return started
 
 

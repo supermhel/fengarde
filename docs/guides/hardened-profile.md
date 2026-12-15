@@ -196,16 +196,21 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
   **With a CRL the check fails closed:** once the CRL is past its `nextUpdate`, every sender is
   refused, so replace it (and restart ws1) before that date; and `crl.pem` needs a CRL of every CA
   in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). ws1 stops at start
-  (status 2) on a CRL past its `nextUpdate`, a CA without a CRL, or a certificate in `crl.pem`; a CRL
-  that goes stale while ws1 runs is not detected (watch `mtls_http_tls_handshake_failed` and
-  `tls_syslog_tls_handshake_failed`).
+  (status 2) on a CRL past its `nextUpdate` or not valid yet, a certificate in `crl.pem`, or a CA
+  whose key identifier no CRL carries (CRLs and CAs matched by key identifier, so a rollover that
+  reuses the CA's name is caught). Where key identifiers are missing it only warns at start. ws1 does
+  not check a CRL's signature: one signed by another key is refused by OpenSSL at every handshake.
+  The start log shows the CRL's `crl_next_update`; a CRL that goes stale while ws1 runs is not
+  detected (watch `mtls_http_tls_handshake_failed` and `tls_syslog_tls_handshake_failed`).
 - **CA rollover.** Put both CAs in `client-ca.pem` (with a CRL: both CAs' CRLs in `crl.pem`), move
   the senders, then remove the old CA and restart.
 - **Load.** Any host that can reach 8555 can hold its `INGEST_HTTP_MAX_CONCURRENT` slots (default
   16) with handshakes it never finishes, 10 s at a time. Where ws1 sees each sender's own address,
   set `INGEST_MTLS_MAX_CONN_PER_PEER` (for example 4; `mtls_http_conn_refused_peer` counts
   refusals). Leave it off (the default) behind NAT or Docker Desktop, where every sender arrives
-  from one gateway address and the cap would let one host lock all of them out. Syslog over TLS has its own rate
+  from one gateway address and the cap would let one host lock all of them out. The same holds for
+  6514 with `SYSLOG_TLS_MAX_CONN_PER_PEER` (default: the connection cap, i.e. no per-address
+  limit). Syslog over TLS has its own rate
   budget (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, counters `tls_events_*`): plain UDP and TCP traffic
   cannot spend it. Setting any `INGEST_MTLS_*` or `SYSLOG_TLS_*` variable switches that listener on:
   without its certificate files ws1 stops with status 2.

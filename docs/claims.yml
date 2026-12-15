@@ -1547,9 +1547,10 @@ claims:
     403 (HTTP) or a closed connection (syslog); a refused syslog-TLS
     handshake leaves no socket behind; with INGEST_MTLS_MAX_CONN_PER_PEER
     set (off by default) one address cannot hold more connections; the
-    syslog-TLS listener has its own rate budget; a CRL past its nextUpdate,
-    from another CA, or missing for a CA in the client-CA file stops ws1
-    at start; headers,
+    syslog-TLS listener has its own rate budget; a CRL past its nextUpdate
+    or not yet valid, or a CA in the client-CA file whose key identifier no
+    CRL carries (incl. a rollover reusing the CA name), stops ws1 at start,
+    while a name encoded differently does not; headers,
     a bearer token, X-Forwarded-For and a body claim never change the
     sender; a syslog connection is closed when its certificate expires;
     the sender id is signed like a token identity, so WS-2's check is the

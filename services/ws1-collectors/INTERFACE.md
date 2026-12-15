@@ -127,13 +127,14 @@
     (optional `SYSLOG_TLS_CRL_FILE`, `SYSLOG_TLS_HOST`, `SYSLOG_TLS_PORT` default
     6514) a syslog-over-TLS listener (RFC 5425, octet-counting framing) does the
     same per connection: `method: "syslog_tls"`, the id re-checked against the
-    certificate's expiry on every read (`tls_syslog_tls_cert_expired`). It has
+    certificate's expiry on every read (`tls_syslog_tls_cert_expired`); per-address
+    cap `SYSLOG_TLS_MAX_CONN_PER_PEER` (default: the connection cap). It has
     its own dispatcher and rate budget (`tls_events_*`), writing to the UDP
     listener's spool when there is one. Any `INGEST_MTLS_*` / `SYSLOG_TLS_*`
     variable switches its listener on; a half-configured listener, an
     unreadable file, a CA file without a CA, or a CRL file without a CRL, with
-    a certificate, past its nextUpdate or missing a CA's CRL stops ws1 with
-    status 2.
+    a certificate, past its nextUpdate, not yet valid, or missing a CA's CRL
+    (by key identifier) stops ws1 with status 2.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)
