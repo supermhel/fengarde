@@ -44,6 +44,7 @@ Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure.
 """
 from __future__ import annotations
 
+import math
 import os
 import stat
 import sys
@@ -192,10 +193,30 @@ def tick_loop(service: SealerService, shutdown: threading.Event, tick_s: float) 
             return
 
 
+START_RETRY_S = 5.0
+MAX_INTERVAL_S = 30 * 86_400.0       # well below threading.TIMEOUT_MAX on every platform
+
+
+def interval_problems(tick_s: float, reverify_s: float, pause_s: float) -> str | None:
+    """Why the timing settings cannot be used, or None. NaN, infinity and
+    values past 30 days are refused: an Event.wait on them fails or never
+    returns, which would silently stop the tick or the periodic re-check."""
+    for name, value, low_ok in (("SEAL_TICK_S", tick_s, False), ("SEAL_REVERIFY_S", reverify_s, False),
+                                ("SEAL_REVERIFY_PAUSE_S", pause_s, True)):
+        if not math.isfinite(value) or value > MAX_INTERVAL_S or value < 0 or (value == 0 and not low_ok):
+            return (f"{name} must be a finite number of seconds, {'at least 0' if low_ok else 'above 0'} "
+                    f"and at most {int(MAX_INTERVAL_S)} (got {value!r})")
+    if pause_s > 60:
+        return f"SEAL_REVERIFY_PAUSE_S must be at most 60 seconds per 1 MiB read (got {pause_s!r})"
+    return None
+
+
 def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: float, pause_s: float) -> None:
-    """Verify every fast-opened log in full at once, then re-check every log
-    every `reverify_s` seconds at low priority. A failure halts the service
-    (`SealerService.verify_tenant`); an error is logged and the loop goes on."""
+    """Verify every log not vouched for at once (retrying every few seconds
+    until all are), then re-check every log every `reverify_s` seconds at low
+    priority. A failure halts the service (`SealerService.verify_tenant`);
+    a verify that fails unexpectedly un-vouches its log, so the loop goes
+    back to the quick retries for it and nothing is signed meanwhile."""
     periodic = False
     while not shutdown.is_set():
         try:
@@ -206,9 +227,8 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
                 return
         except Exception as exc:  # noqa: BLE001 -- logged; /metrics shows no new full verify
             _log.error("background verify failed", error=repr(exc))
-        if not periodic and service.vouching():
-            periodic = True
-        if shutdown.wait(reverify_s if periodic else 5.0):
+        periodic = service.vouching()
+        if shutdown.wait(reverify_s if periodic else START_RETRY_S):
             return
 
 
@@ -225,9 +245,9 @@ def main() -> int:
     reverify_pause_s = float(os.getenv("SEAL_REVERIFY_PAUSE_S", str(DEFAULT_REVERIFY_PAUSE_S)))
     dedupe = int(os.getenv("SEAL_DEDUPE_WINDOW", str(DEFAULT_DEDUPE_WINDOW)))
     port = int(os.getenv("PORT", str(DEFAULT_PORT)))
-    if tick_s <= 0 or reverify_s <= 0 or reverify_pause_s < 0:
-        print("ws10-sealer: SEAL_TICK_S and SEAL_REVERIFY_S must be positive, SEAL_REVERIFY_PAUSE_S not negative",
-              file=sys.stderr)
+    problem = interval_problems(tick_s, reverify_s, reverify_pause_s)
+    if problem:
+        print(f"ws10-sealer: {problem}", file=sys.stderr)
         return EXIT_REFUSED
 
     prod_or_die(SERVICE, rbac=False,
@@ -247,6 +267,9 @@ def main() -> int:
     shutdown = threading.Event()
     service = SealerService(sealer, Bus(), dedupe_window=dedupe, on_fatal=lambda reason: shutdown.set(),
                             tenants=tenants)
+    if service.tenants_allowed is None:      # None accepts every tenant: tests only, never the service
+        print("ws10-sealer: refusing to start: no tenant allow-list", file=sys.stderr)
+        return EXIT_REFUSED
     fast = [t for t in sealer.tenants() if not sealer.tenant(t).vouched]
     _log.info("sealer started", key_id=signer.key_id, store=sealer.store_kind, warning=sealer.warning,
               tenants=len(sealer.tenants()), awaiting_full_verify=len(fast), skipped_entries=sealer.skipped_entries,

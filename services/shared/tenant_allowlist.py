@@ -25,6 +25,7 @@ list later.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 from typing import Mapping
@@ -36,6 +37,7 @@ ENV_FILE = "FENGARDE_TENANTS_FILE"
 FILE_NAME = "allowed-tenants.txt"
 DEFAULT_TENANT = "default"
 MAX_TENANTS = 10_000                       # a list is read whole; this bounds a broken file
+MAX_FILE_BYTES = 1024 * 1024
 
 
 class TenantListError(ValueError):
@@ -75,12 +77,27 @@ def parse_file(text: str, where: str) -> frozenset[str]:
     return _check(ids, where)
 
 
+def _read(path: Path) -> bytes:
+    """The file's bytes; FileNotFoundError passes through, anything else
+    unusable is a TenantListError."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise TenantListError(f"{path}: unreadable ({exc})") from None
+    if len(data) > MAX_FILE_BYTES:
+        raise TenantListError(f"{path} is larger than {MAX_FILE_BYTES} bytes")
+    return data
+
+
 class TenantAllowList:
     """The allowed tenant ids, re-read when the file changes (:meth:`refresh`)."""
 
     def __init__(self, env: Mapping[str, str] | None = None):
         self._env = dict(os.environ if env is None else env)
-        self._stamp: tuple[int, int] | None = None
+        self._stamp: str | None = None
         self.path: Path | None = None
         self.tenants, self.source = self._load()
 
@@ -92,7 +109,7 @@ class TenantAllowList:
         path = Path(self._env.get(ENV_FILE) or default_file())
         self.path = path
         try:
-            st = path.stat()
+            data = _read(path)
         except FileNotFoundError:
             self._stamp = None
             ids = [DEFAULT_TENANT]
@@ -100,29 +117,37 @@ class TenantAllowList:
             if extra and extra != DEFAULT_TENANT:
                 ids.append(extra)
             return _check(ids, "the built-in default (default, TENANT_ID)"), "default"
+        self._stamp = hashlib.sha256(data).hexdigest()
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
             raise TenantListError(f"{path}: unreadable ({exc})") from None
-        self._stamp = (st.st_mtime_ns, st.st_size)
         return parse_file(text, str(path)), str(path)
 
     def allows(self, tenant_id: str) -> bool:
         return tenant_id in self.tenants
 
     def refresh(self) -> bool:
-        """Re-read the file if it appeared, changed or went away; returns True
-        if the list changed. Raises TenantListError and keeps the old list
-        when the new file is not usable."""
+        """Re-read the file if it appeared or its content changed (compared by
+        hash, so a same-size edit within the mtime granularity is seen);
+        returns True if the list changed. Raises TenantListError and keeps
+        the old list when the new file is not usable, and when a file that
+        was loaded has gone away: the built-in default applies only when no
+        file was ever read, never as a silently smaller list."""
         if self.source == ENV_LIST or self.path is None:
             return False
         try:
-            st = self.path.stat()
-            stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+            stamp: str | None = hashlib.sha256(_read(self.path)).hexdigest()
         except FileNotFoundError:
             stamp = None
+        except TenantListError:
+            stamp = "unreadable"
         if stamp == self._stamp:
             return False
+        if stamp is None and self.source != "default":
+            self._stamp = None               # report it once; the file coming back is a change again
+            raise TenantListError(f"{self.path} is gone; keeping the previous list of {len(self.tenants)} "
+                                  "tenants (restore the file, or restart to use the built-in default)")
         try:
             tenants, source = self._load()
         except TenantListError:

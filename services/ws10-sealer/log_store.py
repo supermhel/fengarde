@@ -104,6 +104,11 @@ class LogIntegrityError(RuntimeError):
     must not start on it: appending would extend a tampered or corrupt log."""
 
 
+# A checkpoint line is about 600 bytes plus a consistency proof of at most 64 hashes; a longer line is not
+# one the sealer wrote, so the background verify refuses it instead of reading it whole.
+MAX_CHECKPOINT_LINE = 64 * 1024
+
+
 class VerifyJob(NamedTuple):
     """A snapshot for `TenantLog.verify_files`: tree size, the frontier the
     open log holds at that size, and how many checkpoints to check."""
@@ -533,7 +538,10 @@ class TenantLog:
             if job.checkpoints:
                 with open(self.dir / CHECKPOINTS, "rb") as f:
                     for n in range(1, job.checkpoints + 1):
-                        line = f.readline()
+                        line = f.readline(MAX_CHECKPOINT_LINE + 1)
+                        if len(line) > MAX_CHECKPOINT_LINE:
+                            return VerifyResult(False, "log", f"{who}: {CHECKPOINTS} line {n} is longer than "
+                                                              f"{MAX_CHECKPOINT_LINE} bytes")
                         if not line.endswith(b"\n"):
                             return VerifyResult(False, "log", f"{who}: {CHECKPOINTS} line {n} is gone")
                         cp = self._parse_line(line[:-1], n)
@@ -616,8 +624,9 @@ class TenantLog:
             body = json.loads(body_text)
             if not isinstance(body, dict):
                 raise TypeError("body is not a JSON object")
-        except (ValueError, KeyError, TypeError) as exc:      # UnicodeError is a ValueError
-            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {CHECKPOINTS} line {n} unreadable ({exc})") from None
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:   # UnicodeError is a ValueError
+            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {CHECKPOINTS} line {n} unreadable "
+                                    f"({type(exc).__name__}: {str(exc)[:200]})") from None
         return {**body, "_body": body_bytes, "_sig": sig, "_line": n}
 
     def _load_stored(self, line: bytes, n: int) -> dict:

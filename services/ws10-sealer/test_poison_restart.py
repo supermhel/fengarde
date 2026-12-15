@@ -278,6 +278,8 @@ def main() -> None:
         started = True
     except ws10.StartupRefused as exc:      # the fast open may already see the change and fall back to the full one
         started, f6 = False, [str(exc)]
+    check(started, f"the change is under the last checkpoint's frontier, so the fast open accepts the log and "
+                   f"only the background verify can catch it ({f6})")
     if started:
         s6 = svc.SealerService(sealer6, Bus(), clock=lambda: now[0], on_fatal=f6.append)
         check(s6.tick()["written"] == 0, "nothing is signed before the full verify")

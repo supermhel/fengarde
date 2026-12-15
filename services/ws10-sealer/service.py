@@ -287,7 +287,8 @@ class SealerService:
         if lines < UNKNOWN_LOG_PER_MIN:
             _log.error("seal.leaves for a tenant not on the allow-list dead-lettered: its documents are NOT sealed; "
                        "add the tenant to the allow-list (FENGARDE_TENANTS or allowed-tenants.txt) and requeue",
-                       tenant=tenant[:64], total=self.counters["unknown_tenant_deadlettered"],
+                       tenant=ascii(tenant[:64]),   # escaped: the id is unchecked input, and a console may not encode it
+               total=self.counters["unknown_tenant_deadlettered"],
                        allow_list=self.tenants_allowed.source if self.tenants_allowed is not None else None)
             lines += 1
         self._unknown_log = (start, lines)
@@ -454,13 +455,27 @@ class SealerService:
         def progress(done: int) -> None:
             self.verify_progress[tenant] = (done, job.size)
 
-        res = log.verify_files(job, on_progress=progress, pause_s=pause_s, stop=stop)
-        with self.lock:
+        unexpected: BaseException | None = None
+        try:
+            res = log.verify_files(job, on_progress=progress, pause_s=pause_s, stop=stop)
+        except Exception as exc:  # noqa: BLE001 -- not a kind verify_files reports; fail closed below
+            unexpected, res = exc, log_store.VerifyResult(False, "unexpected", repr(exc)[:300])
+        finally:
             self.verify_progress.pop(tenant, None)
+        with self.lock:
             if self.fatal is not None:
                 return "halted"
             if self.sealer.open_log(tenant) is not log:
                 return "stale"
+            if unexpected is not None:
+                # The verify did not finish, so the log is not vouched for: nothing more is signed for it
+                # until a later full verify passes (verify_loop retries unvouched logs every few seconds).
+                was = log.vouched
+                log.vouched = False
+                self.counters["verify_errors"] += 1
+                _log.error("verifying a log failed unexpectedly; no checkpoint is signed for it until a full "
+                           "verify passes", tenant=tenant, was_vouched=was, error=res.reason)
+                return "error"
             if res.ok:
                 if not log.vouched:
                     _log.info("log verified in full; signing checkpoints", tenant=tenant, leaves=job.size,
@@ -508,18 +523,32 @@ class SealerService:
         """`verify_tenant` for every open log, one at a time; stops at the
         first halt or when `stop` is set."""
         results: dict[str, str] = {}
-        for tenant in self.sealer.tenants():
+        with self.lock:
+            tenants = self.sealer.tenants()
+        for tenant in tenants:
             if stop is not None and stop.is_set():
                 break
-            results[tenant] = self.verify_tenant(tenant, periodic=periodic, pause_s=pause_s, stop=stop)
+            try:
+                results[tenant] = self.verify_tenant(tenant, periodic=periodic, pause_s=pause_s, stop=stop)
+            except Exception as exc:  # noqa: BLE001 -- one tenant never keeps the rest from being checked
+                self.counters["verify_errors"] += 1
+                _log.error("verifying a log failed", tenant=tenant, error=repr(exc))
+                results[tenant] = "error"
             if results[tenant] == "halted":
                 break
         return results
 
     def vouching(self) -> bool:
-        """True when every open log has passed its full verify."""
-        with self.lock:
-            return self.fatal is None and all(self.sealer.tenant(t).vouched for t in self.sealer.tenants())
+        """True when every open log has passed its full verify. Reads the
+        flags without the service lock, so `/health` answers at once even
+        while a full reopen holds it (a race only gives a momentary False)."""
+        if self.fatal is not None:
+            return False
+        try:
+            logs = [self.sealer.open_log(t) for t in self.sealer.tenants()]
+        except RuntimeError:        # the tenant map changed while it was read
+            return False
+        return all(log is not None and log.vouched for log in logs)
 
     def health_info(self) -> dict:
         """The /health split: `ingesting` (leaves are taken, fsynced and acked)

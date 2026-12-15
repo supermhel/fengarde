@@ -90,8 +90,32 @@ def main() -> int:
     check(raised and a.tenants == frozenset({"default", "acme"}), "a bad new file raises and keeps the old list")
     check(a.refresh() is False, "the same bad file is reported once, not on every refresh")
     f.unlink()
-    check(a.refresh() is True and a.tenants == frozenset({"default"}) and a.source == "default",
-          "a removed file falls back to the built-in default")
+    try:
+        a.refresh()
+        raised = False
+    except TenantListError as exc:
+        raised = "is gone" in str(exc)
+    check(raised and a.tenants == frozenset({"default", "acme"}),
+          "a loaded file that goes away raises and keeps the previous list (never a silently smaller one)")
+    check(a.refresh() is False and a.tenants == frozenset({"default", "acme"}), "a gone file is reported once")
+    f.write_text("default\nbeta\n", encoding="utf-8")
+    check(a.refresh() is True and a.tenants == frozenset({"default", "beta"}), "the file coming back is read")
+    st = f.stat()
+    f.write_text("default\ngamm\n", encoding="utf-8")            # same size as "beta", mtime put back
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    check(f.stat().st_size == st.st_size and a.refresh() is True and a.tenants == frozenset({"default", "gamm"}),
+          "a same-size edit with the same mtime is still seen (content hash)")
+    fresh = TenantAllowList({ENV_FILE: str(tmp / "never-there.txt")})
+    check(fresh.source == "default" and fresh.refresh() is False,
+          "with no file ever read, a missing file keeps the built-in default without an error")
+    big = tmp / "big.txt"
+    big.write_bytes(b"default\n" + b"#" * (1024 * 1024 + 1))
+    try:
+        TenantAllowList({ENV_FILE: str(big)})
+        too_big = False
+    except TenantListError:
+        too_big = True
+    check(too_big, "a file over 1 MiB is refused")
     b = TenantAllowList({ENV_LIST: "default"})
     check(b.refresh() is False, f"a list from {ENV_LIST} is never reloaded")
 

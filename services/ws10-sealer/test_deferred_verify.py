@@ -30,6 +30,17 @@ Covers:
      leaves the store and the memory where they were and logs at most
      UNKNOWN_LOG_PER_MIN lines a minute; adding the tenant to the file lets its
      next message through after a tick; a bad file keeps the old list.
+     Near-miss ids (case, whitespace, fullwidth, zero-width, empty) are
+     dead-lettered too.
+  8. A verify that fails in a way `verify_files` does not report (review
+     F1): an unparseable checkpoint line (deep JSON nesting, an over-long
+     line) halts like any other mismatch, and any other exception un-vouches
+     the log, so nothing more is signed until a full verify passes.
+  9. `main.verify_loop`: the start pass, then periodic re-checks; an
+     un-vouched log brings back the quick retries; a halt ends the loop.
+     `main.interval_problems` refuses NaN, infinity, zero and values past
+     30 days (review F4), and `/health`'s `vouching` answers while the
+     service lock is held (review F3).
 
 Run: python services/ws10-sealer/test_deferred_verify.py
 """
@@ -40,6 +51,8 @@ import hashlib
 import os
 import sys
 import tempfile
+import threading
+import time
 import tracemalloc
 from pathlib import Path
 from typing import Any
@@ -56,6 +69,7 @@ from shared.tenant_allowlist import TenantAllowList  # noqa: E402
 
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
+import main as ws10main  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
 import tile_store  # noqa: E402
@@ -337,6 +351,11 @@ def test_allow_list(tmp: Path) -> None:
           and service.counters["unknown_tenant_deadlettered"] == 1
           and not log_store.tenant_dir(root, "evil").exists(),
           f"the unknown tenant goes to {svc.DEADLETTER} with the reason, counted, and gets no directory ({dead})")
+    near = ["ACME", " acme", "acme ", "\uff41cme", "acme\u200b", "", "acme\n", "Default"]
+    res_near = service.handle_batch([leaf_msg(t, f"n{i}") for i, t in enumerate(near)])
+    dead_near = unread(bus, svc.DEADLETTER)
+    check(res_near == [None] * len(near) and len(dead_near) == len(near) and s.tenants() == ["acme", "default"],
+          f"near-miss tenant ids are dead-lettered and get no log ({res_near}, {len(dead_near)}, {s.tenants()})")
 
     # a flood of made-up tenant ids: no directory, no log, no memory, few log lines
     flood_root = tmp / "s7-flood"
@@ -391,6 +410,153 @@ def test_allow_list(tmp: Path) -> None:
     check(file_list.tenants == frozenset({"default", "beta"}), f"a bad file keeps the previous list ({file_list.tenants})")
 
 
+def test_unexpected_failures(tmp: Path) -> None:
+    # an unparseable checkpoint line (deep nesting: RecursionError in json) halts the periodic re-check
+    for what in ("nested", "long"):
+        root = tmp / f"s8-{what}"
+        build(root)
+        s = sealer(root, defer=True)
+        fatal: list[str] = []
+        clock = Clock()
+        service = svc.SealerService(s, Bus(), clock=clock, on_fatal=fatal.append)
+        check(service.verify_all() == {"acme": "ok"}, "the start-up verify passes")
+        cps = log_store.tenant_dir(root, "acme") / log_store.CHECKPOINTS
+        lines = cps.read_bytes().split(b"\n")
+        lines[1] = (b"[" * 5000 + b"]" * 5000) if what == "nested" else b" " * (log_store.MAX_CHECKPOINT_LINE + 10)
+        cps.write_bytes(b"\n".join(lines))
+        res = service.verify_all(periodic=True)
+        check(res == {"acme": "halted"} and fatal and (log_store.tenant_dir(root, "acme") / log_store.HALT).exists()
+              and not service.verify_progress,
+              f"an unparseable checkpoint line ({what}) halts the periodic re-check and writes HALT ({res}, {fatal})")
+        if what == "nested":
+            (log_store.tenant_dir(root, "acme") / log_store.HALT).unlink()
+            try:
+                log_store.TenantLog(root, "acme", its.verifier(K1))
+                refused = ""
+            except log_store.LogIntegrityError as exc:
+                refused = str(exc)
+            check("line 2 unreadable" in refused, f"the full open refuses the line cleanly ({refused[:120]})")
+
+    # any other exception out of verify_files un-vouches the log: nothing more is signed until a verify passes
+    root = tmp / "s8-raise"
+    build(root)
+    s = sealer(root, defer=True)
+    clock = Clock()
+    bus = Bus()
+    fatal = []
+    service = svc.SealerService(s, bus, clock=clock, on_fatal=fatal.append)
+    check(service.verify_all() == {"acme": "ok"} and service.vouching(), "the start-up verify passes")
+    service.handle_batch([leaf_msg("acme", "late1")])
+    real = log_store.TenantLog.verify_files
+
+    def boom(self: Any, *a: Any, **kw: Any) -> Any:
+        raise MemoryError("simulated")
+
+    with mock.patch.object(log_store.TenantLog, "verify_files", boom):
+        res = service.verify_all(periodic=True)
+    clock.now += 10 * 60_000
+    out = service.tick()
+    check(res == {"acme": "error"} and not s.tenant("acme").vouched and not service.vouching()
+          and not fatal and not service.verify_progress and service.counters["verify_errors"] == 1
+          and out["written"] == 0,
+          f"an unexpected verify failure un-vouches the log and nothing is signed ({res}, {out}, {fatal})")
+    with mock.patch.object(log_store.TenantLog, "verify_files", real):
+        res2 = service.verify_all()
+    clock.now += 10 * 60_000
+    out2 = service.tick()
+    check(res2 == {"acme": "ok"} and service.vouching() and out2["written"] == 1,
+          f"the next full verify vouches again and signing resumes ({res2}, {out2})")
+
+    # one tenant's failure does not keep the others from being checked
+    build(root, tenant="beta")
+    s2 = sealer(root, defer=True)
+    service2 = svc.SealerService(s2, Bus(), clock=Clock())
+
+    def picky(self: Any, *a: Any, **kw: Any) -> Any:
+        if self.tenant_id == "acme":
+            raise RuntimeError("simulated")
+        return real(self, *a, **kw)
+
+    with mock.patch.object(log_store.TenantLog, "verify_files", picky):
+        res3 = service2.verify_all()
+    check(res3 == {"acme": "error", "beta": "ok"}, f"a failing tenant does not stop the rest ({res3})")
+
+
+def test_verify_loop_and_settings(tmp: Path) -> None:
+    root = tmp / "s9"
+    build(root)
+    s = sealer(root, defer=True)
+    fatal: list[str] = []
+    shutdown = threading.Event()
+
+    def on_fatal(reason: str) -> None:
+        fatal.append(reason)
+        shutdown.set()
+
+    service = svc.SealerService(s, Bus(), clock=Clock(), on_fatal=on_fatal)
+    calls: list[bool] = []
+    real_all = service.verify_all
+
+    def spy(**kw: Any) -> dict:
+        calls.append(kw.get("periodic", False))
+        return real_all(**kw)
+
+    service.verify_all = spy  # type: ignore[method-assign]
+    th = threading.Thread(target=ws10main.verify_loop, args=(service, shutdown, 0.05, 0.0), daemon=True)
+    with mock.patch.object(ws10main, "START_RETRY_S", 0.05):
+        th.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and calls.count(True) < 2:
+            time.sleep(0.02)
+        check(calls[:1] == [False] and calls.count(True) >= 2 and service.vouching(),
+              f"verify_loop runs the start pass, then periodic re-checks ({calls[:6]})")
+        real_files = log_store.TenantLog.verify_files
+        fail_once = threading.Event()
+        fail_once.set()
+
+        def flaky(self: Any, *a: Any, **kw: Any) -> Any:
+            if fail_once.is_set():
+                fail_once.clear()
+                raise MemoryError("simulated")
+            return real_files(self, *a, **kw)
+
+        with mock.patch.object(log_store.TenantLog, "verify_files", flaky):
+            n = len(calls)
+            while time.monotonic() < deadline and (fail_once.is_set() or not service.vouching()
+                                                   or False not in calls[n:]):
+                time.sleep(0.02)
+        check(not fail_once.is_set() and False in calls[n:] and service.vouching()
+              and service.counters["verify_errors"] >= 1,
+              f"a verify that fails unexpectedly brings back the start pass, which vouches again ({calls[n:n + 4]})")
+        flip(log_store.tenant_dir(root, "acme") / log_store.LEAVES, 0)
+        th.join(timeout=20)
+    check(not th.is_alive() and fatal and "periodic verify failed" in fatal[0],
+          f"a halt ends the loop ({th.is_alive()}, {fatal})")
+    shutdown.set()
+
+    # /health's vouching does not wait for the service lock (a long reopen holds it)
+    s2 = sealer(tmp / "s9-lock", defer=True)
+    service2 = svc.SealerService(s2, Bus(), clock=Clock())
+    got: list[Any] = []
+    with service2.lock:
+        t = threading.Thread(target=lambda: got.append(service2.health_info()), daemon=True)
+        t.start()
+        t.join(timeout=2)
+    check(got == [{"ingesting": True, "vouching": True}], f"/health answers while the lock is held ({got})")
+
+    bad = [(float("inf"), "SEAL_TICK_S"), (float("nan"), "SEAL_TICK_S")]
+    for tick_s, name in bad:
+        check(name in (ws10main.interval_problems(tick_s, 60.0, 0.1) or ""), f"{name}={tick_s} is refused")
+    for reverify in (float("inf"), float("nan"), 0.0, -1.0, 31 * 86_400.0):
+        check("SEAL_REVERIFY_S" in (ws10main.interval_problems(5.0, reverify, 0.1) or ""),
+              f"SEAL_REVERIFY_S={reverify} is refused")
+    for pause in (float("nan"), -0.1, 61.0):
+        check("SEAL_REVERIFY_PAUSE_S" in (ws10main.interval_problems(5.0, 60.0, pause) or ""),
+              f"SEAL_REVERIFY_PAUSE_S={pause} is refused")
+    check(ws10main.interval_problems(5.0, 86_400.0, 0.0) is None
+          and ws10main.interval_problems(5.0, 30 * 86_400.0, 60.0) is None, "the defaults and the bounds are accepted")
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ws10-deferred-"))
     for name, fn in list(globals().items()):
@@ -407,8 +573,10 @@ def main() -> int:
           "nothing signed or published before it passes, /health and /metrics split ingesting from vouching; "
           "a changed leaf halts (HALT, next start refused), a consistent rewrite refused by the fast open, nodes.bin "
           "alone rebuilt; periodic re-check halts on a changed leaf or node; torn files fall back to the full open; "
-          "a reopen makes a verify stale; tenant allow-list: unknown tenants dead-lettered, no log, a 20,000-id flood "
-          "costs no memory, log lines capped, the file reloaded on a tick")
+          "a reopen makes a verify stale; tenant allow-list: unknown and near-miss tenants dead-lettered, no log, a "
+          "20,000-id flood costs no memory, log lines capped, the file reloaded on a tick; an unparseable checkpoint "
+          "line halts, any other verify failure un-vouches; verify_loop start/periodic/retry/halt; bad intervals "
+          "refused; /health answers under the lock")
     return 0
 
 
