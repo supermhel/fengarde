@@ -796,19 +796,57 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    earlier local B7 slices (61 s, no 4689) gave no grade either. Path: churn from a parent started after the capture
    begins and after the cold-host guard, a second machine (`run-lab.ps1` on a lab VM), and a host without 4689 for
    `lifetime_untracked`.
-   On that capture `mirror` fails the twin's pooled bar: 9 links against a baseline of 2, all wrong, each to a later
-   `cmd.exe` on the real parent's PID. The two sides cover different children. The baseline is held down by the 60 s
-   cold-host guard, mirroring moves that window to the end of the capture, and all 9 mirrored children are ones the
-   baseline guard suppressed. On the 1527 children outside the guard in both runs, mirror emits 0 links against a
-   baseline of 1. At a baseline of 2 the bar (≤ 0.1 links) cannot be met at all. The mechanism is in the tracker, not
-   the bar: under mirror a 4689 arrives before its own 4688, an exit with no earlier start is dropped, and the reused
-   lifetime stays open. Real arrival reordering (limit 2) can do the same. Only 3 of the 12 proposal 6.3 controls ran
-   on the real records (`shift_1h`, `mirror`, `drop_exits`); the grader keeps `controls_ok` false until all have run.
-   Reported, not re-tuned. Path: re-measure `mirror` on a baseline the guard does not suppress; decide whether an
-   exit that arrives before its start is held briefly so the late start is closed; run the other 9 controls on real
-   records. Every fact here is in the committed JSON (`facts`, `controls.mirror`).
-2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
-   clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
+   On that capture the first grade (PR #321) found `mirror` failing the twin's pooled bar, 9 links against a baseline
+   of 2, with the two sides covering different children (the 60 s cold-host guard holds the baseline down and
+   mirroring moves that window to the end). The mechanism was in the tracker: under mirror a 4689 arrives before its
+   own 4688, an exit with no earlier start was dropped, and the reused lifetime stayed open.
+
+   **Held exits (design note, 2026-12-15).** An exit that finds no start at or before it on its PID, or only one that
+   is already closed, is now HELD instead of dropped: for `EXIT_HOLD_MS` = 10 s of the host's event time (the jitter
+   the twin holds at, limit 2), at most `EXIT_HOLD_CAP` = 512 per host (the oldest arrival is forgotten,
+   `lineage_exit_held_capped_total`), and counted against `MAX_LIFETIMES` with lifetimes and tombstones (limit 9).
+   When a start of that PID arrives at or before a held exit, the held exit closes it (oldest first,
+   `lineage_exit_held_applied_total`); a held exit naming another image tombstones the PID, as an in-order exit does.
+   A held exit is only applied within `EXIT_HOLD_MS` of the host's present: a clock step back forgets the held exits
+   dated past the new present and expiry works on both sides (external review of PR #325, F1: before that, an exit
+   held from the clock left behind, or dated a day ahead, closed the next start of its PID in the new epoch far too
+   late, its real exit was then held and expired, and a child long after the real exit linked `lifetime_tracked`).
+   Two more rules make the bound hold for every exit, not only held ones: an exit EARLIER than the one a lifetime was
+   closed with ends it there, and the later exit is held again for its own unseen holder
+   (`lineage_exit_displaced_total`); an exit after a lifetime's `end_unknown` (another image held the PID by then) is
+   held, never applied (review F6, also on main before: it used to make the dead lifetime alive until that exit). So
+   every exit only ends a lifetime earlier, tombstones a PID or waits; it cannot add a link. Its cost is recall, when
+   it belongs to a holder whose start is never seen and closes the next start instead. A redelivered held exit is
+   dropped. Contract tests: `services/ws4-detection/test_lineage.py` (`held_exit_cases`, 12 cases: same-second
+   reorder, the mirror mechanism, a 5 s reorder, image mismatch, expiry, cap, memory guard, in-order exits never held,
+   a 1 h step back and an exit dated +1 day, a displaced exit, an exit after `end_unknown`, compaction with a held
+   exit, redelivery caught by the held table; the four NEGATIVE review cases link on the tracker before the fix).
+   Twin, seed 7: every ratchet atom and gating control unchanged (`mirror` 127 of 2921); 60 s jitter lower bound
+   0.950, recall 0.025 (was 0.949 and 0.02); `pid_compress_overlap` (reported) untracked precision 0.942 (was 0.941).
+
+   Re-measured on the RD1 capture: under `mirror` 3678 exits held and 3583 applied (the baseline run: 5 held, none
+   applied); the baseline is unchanged (2 of 2 correct with the guard; 22 of 22 with the guard off,
+   `guard_off_counterfactual`). `mirror` now emits 3 links, all wrong, with the guard on and with it off (9 with the
+   tracker before held exits, measured locally). On the guard-off baseline of 22 (a baseline the guard does not
+   suppress) the bar is 1.1 links, so `mirror` still FAILS; the bar is unchanged. Residual mechanism (traced on the
+   capture): under mirror a lifetime's own exit precedes its start by the whole lifetime, so every exit of a reused
+   PID is applied one holder off: it arrives while the PID's previous holder (earlier in mirrored time) is still open
+   and closes that one instead of its own process. The wrong parent then ends exactly at the child's whole second,
+   counts as alive at the child, and the 3 links are graded `lifetime_tracked`. A hold long enough to wait for the
+   right start would also close real PID reuses, so the hold does not reach these. All 12 proposal 6.3 controls now
+   run on the real records with the twin's bars (results in the committed JSON, `controls`); a control with nothing
+   to exercise is never a pass. `controls_ok` stays false because `mirror` fails and `swap`, `pid_compress`,
+   `clock_step` and `ancestor_chain` c / d cannot be exercised on this capture (no swappable pair, no cell with
+   n >= 300, no baseline link straddling the step point, no chain deeper than 8 hops, no child with two alerted
+   ancestors). Path: the kit change above, which raises the baseline the same 5 % bar is measured on and adds a deep
+   chain, a double-alerted chain, a swappable pair and a link across the middle of the capture; and, if the residual
+   stays above 5 % there, a tracker decision for a parent whose exit falls on the child's own second (the
+   one-holder-off case), taken only if the twin shows it costs no recall. Every real-capture count here is in the
+   committed JSON except the one marked local; the mechanism trace was a local probe on the capture.
+2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.950 and recall 0.025, because reordered records read
+   as clock steps and no hop crosses an epoch (held exits, limit 1, only cover an exit delivered before its start).
+   On the RD1 capture (limit 1) no jitter level emits a link with the guard on. Path: a bounded reorder buffer per
+   host before `observe`.
 3. A lost parent start whose PID and image match an older process with no exit record links to that older process.
    On a host without 4689 that link is graded `lifetime_untracked` (10 wrong of 1924 links with 20 % of starts
    dropped). On a host WITH 4689 it needs the old process's exit to be lost too (or delivered after the child), and it
@@ -817,7 +855,7 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon, and a
    `drop_exits_and_starts` control that measures the tracked-grade case.
 4. Two live holders of one PID (impossible on a real host, `pid_compress_overlap`, reported) drop untracked precision
-   to 0.941.
+   to 0.942.
 5. Scope asserted: without a per-sender token two streams under one host name share one tracker (10 cross-stream
    links in `cross_host` at asserted scope). Path: S2 per-sender tokens (observed scope: 0).
 6. Memory backend only: lineage is off when `FENGARDE_WS4_REPLICAS` > 1 or `FENGARDE_LINEAGE` is falsy (owner answer
@@ -839,7 +877,8 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    process started before the drop still never links, because no start for its parent is held (rule 6); only
    processes started after the drop can be parents again. Eviction is FAIR-SHARE per sender (re-reviews of PR #311,
    S6, S7 and S9; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its
-   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones. The sender is the
+   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones plus held exits (at
+   most `EXIT_HOLD_CAP` = 512 per host, limit 1). The sender is the
    authenticated token when bound, else the peer address, else the source label, always per tenant: token ids are
    chosen per ws1 instance (one `TENANT_ID` each), so the same id in two tenants is two senders (S9: merging them let
    tenant t2's "collector" burst take tenant t1's "collector" from 3 000/3 000 links to 0/3 000, reserved or not; per
