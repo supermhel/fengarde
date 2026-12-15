@@ -42,11 +42,14 @@ count as ONE host. The computer name inside a capture cannot tell (every sandbox
 is DECLARED per capture (``--capture DIR=MACHINE``). An undeclared capture is put on machine ``machine-1``: by default
 every capture counts as the same machine (fail closed, never an inflated host count).
 
-CONTROLS on real data: ``shift_1h`` (every time + 1 h: every child's outcome identical), ``mirror`` (times reversed per
-host and delivered in that order: emitted links <= 5 % of baseline, the twin's bar unchanged; also reported on the
-children outside the cold-host window in BOTH runs, since mirroring moves that window to the end of the capture),
-``drop_exits`` (every 4689 removed: every emitted link ``lifetime_untracked``). The other proposal 6.3 controls are NOT
-run here; they are listed in ``controls_not_run`` and keep ``controls_ok`` False, so no cell can pass until they run.
+CONTROLS on real data: all 12 raw controls of proposal 6.3, each with the twin's bar unchanged (``controls``):
+``shift_1h``, ``mirror`` (times reversed per host and delivered in that order: emitted links <= 5 % of baseline; also on
+the children outside the cold-host window in BOTH runs, and re-measured with the guard off on both sides, a baseline the
+guard does not suppress: ``ok`` needs both), ``drop_exits``, ``swap``, ``pid_shuffle``, ``pid_compress``,
+``drop_parent_starts``, ``arrival_jitter`` (reported), ``state_loss``, ``clock_step``, ``cross_host`` and
+``ancestor_chain``. A control whose bar needs something the capture does not hold (a cell with n >= 300, a chain to
+break, a pair to swap) is NOT ok: it ran and could not be exercised, which is never a pass. The whole set also runs on
+the guard-off counterfactual (``guard_off_counterfactual``, reported only, state_loss not applicable).
 
 Usage::
 
@@ -333,32 +336,56 @@ def _key_of_event(event_id) -> Optional[tuple]:
 _SPY = None
 
 
-def run(captures: list, records_of, *, delivery=None, label: str = "") -> dict:
+def run(captures: list, records_of, *, delivery=None, label: str = "", lag_guard_ms: Optional[int] = None,
+        restart_at_ms: Optional[dict] = None, auth: bool = True) -> dict:
     """Feed each capture's records through ws2 -> ws4 (its own Detector and sender token) and collect, per 4688, the
-    tracker's 1-hop parent, plus every alert. ``records_of(capture)`` picks and may rewrite the records."""
+    tracker's 1-hop parent and its whole ancestor chain, plus every alert. ``records_of(capture)`` picks and may rewrite
+    the records; a record may carry its own ``sender`` (token id) and ``shipper_ip`` (the cross_host copy).
+
+    ``lag_guard_ms`` overrides the tracker's cold-host guard (the guard-off counterfactual; None keeps the shipped
+    60 s). ``restart_at_ms`` ({capture index: ms}) replaces the Detector by a fresh one at the first record at or after
+    that event time (state_loss); ``warm`` then holds that record's time. ``auth`` False sends no token (asserted)."""
     ws2, ws4 = rl.ws2_module(), rl.ws4_module()
     pred: dict = {}
+    chains: dict = {}
     seen: set = set()
     alerts: list = []
     dlq: Counter = Counter()
     metrics: list = []
-    for cap in captures:
+    warm: dict = {}
+
+    def detector():
         det = ws4.Detector(plugin_rule_dirs=[])
+        if lag_guard_ms is not None and det.lineage is not None:
+            det.lineage.lag_guard_ms = lag_guard_ms
+        return det
+
+    for cap in captures:
+        det = detector()
+        restart_at = (restart_at_ms or {}).get(cap["index"])
+        restarted = False
         selfmap: dict = {}
         recs = records_of(cap)
         for r in (delivery(recs) if delivery else recs):
             if _SPY is not None:
                 _SPY(label, r)
+            t = time_4688_ms(r)
+            if restart_at is not None and not restarted and t is not None and t >= restart_at:
+                metrics.append({k: v for k, v in det.metrics().items() if k.startswith("lineage_")})
+                det = detector()
+                restarted = True
+                warm[cap["index"]] = t
             payload = {"raw": copy.deepcopy(r["rec"]),
                        "meta": {"shipper": SHIPPER, "received_at": int(r["read_ts"]) if isinstance(
                            r["read_ts"], (int, float)) else 0, "ingest_id": _ingest_id(r),
-                           "shipper_ip": f"10.77.0.{cap['index'] + 1}"}}
+                           "shipper_ip": r.get("shipper_ip", f"10.77.0.{cap['index'] + 1}")}}
             e, errs = ws2.normalize_one(payload)
             if e is None:
                 dlq[f"{r['rec'].get('Channel')}|{r['rec'].get('EventID')}"] += 1
                 continue
-            e.setdefault("siem", {}).setdefault("sender", {})["auth"] = {"method": "token",
-                                                                       "id": f"rd1-capture-{cap['index']}"}
+            if auth:
+                e.setdefault("siem", {}).setdefault("sender", {})["auth"] = {
+                    "method": "token", "id": r.get("sender", f"rd1-capture-{cap['index']}")}
             e2, matched, _ = det.process(e)
             lin = det.alert_lineage(e2) if _is(r, SECURITY, 4688) else None
             if _is(r, SECURITY, 4688):
@@ -368,10 +395,12 @@ def run(captures: list, records_of, *, delivery=None, label: str = "") -> dict:
                 if lin["ancestors"]:
                     a0 = lin["ancestors"][0]
                     pred[_key(r)] = (selfmap.get(a0["h"]), a0["grade"])
+                    chains[_key(r)] = [(selfmap.get(a["h"]), a["hops"], a["grade"]) for a in lin["ancestors"]]
             for rule in matched:
                 alerts.append(ws4.make_alert(e2, rule, e2["siem"]["score"], lineage=lin))
         metrics.append({k: v for k, v in det.metrics().items() if k.startswith("lineage_")})
-    return {"pred": pred, "seen": seen, "alerts": alerts, "dlq": dict(sorted(dlq.items())), "metrics": metrics}
+    return {"pred": pred, "chains": chains, "seen": seen, "alerts": alerts, "dlq": dict(sorted(dlq.items())),
+            "metrics": metrics, "warm": warm}
 
 
 def security_only(cap: dict) -> list:
@@ -519,10 +548,192 @@ def ctl_drop_exits(recs: list) -> list:
     return [r for r in recs if not _is(r, SECURITY, 4689)]
 
 
+def _with_ed(r: dict, **fields) -> dict:
+    """``r`` with its EventData fields replaced (the record itself is never changed in place)."""
+    rec = dict(r["rec"])
+    rec["EventData"] = {**_ed(r), **fields}
+    return {**r, "rec": rec}
+
+
+def _pid_of(r: dict) -> Optional[int]:
+    """The pid a Security 4688 starts or a 4689 ends."""
+    return _hexint(_ed(r).get("NewProcessId" if _is(r, SECURITY, 4688) else "ProcessId"))
+
+
+def instances(recs: list) -> list:
+    """Process instances of a Security stream, per host in EventRecordID order: ``{host, pid, start, exit}`` (record
+    keys). A 4689 ends the latest open instance of its pid; a 4689 with none open is an instance of its own whose start
+    is not in the stream (``start`` None). Truth-free: built from the records under test, as the twin's builder knows its
+    processes."""
+    out: list = []
+    streams = defaultdict(list)
+    for r in recs:
+        if _is(r, SECURITY, 4688) or _is(r, SECURITY, 4689):
+            streams[_host(r)].append(r)
+    for host, rs in sorted(streams.items()):
+        rs = sorted(rs, key=lambda r: (_hexint(r["rec"].get("EventRecordID")) or 0, r["line"]))
+        live: dict = {}
+        for r in rs:
+            pid = _pid_of(r)
+            if _is(r, SECURITY, 4688):
+                live[pid] = len(out)
+                out.append({"host": host, "pid": pid, "start": r, "exit": None})
+            elif pid in live:
+                out[live.pop(pid)]["exit"] = r
+            else:
+                out.append({"host": host, "pid": pid, "start": None, "exit": r})
+    return out
+
+
+def _creator_instance(recs: list) -> dict:
+    """``{4688 key: index into instances() of the process its creator pid named then, or None}`` in record order."""
+    out: dict = {}
+    streams = defaultdict(list)
+    for r in recs:
+        if _is(r, SECURITY, 4688) or _is(r, SECURITY, 4689):
+            streams[_host(r)].append(r)
+    inst = instances(recs)
+    by_start = {_key(i["start"]): n for n, i in enumerate(inst) if i["start"] is not None}
+    for rs in streams.values():
+        rs = sorted(rs, key=lambda r: (_hexint(r["rec"].get("EventRecordID")) or 0, r["line"]))
+        live: dict = {}
+        for r in rs:
+            if _is(r, SECURITY, 4689):
+                live.pop(_pid_of(r), None)
+                continue
+            out[_key(r)] = live.get(_hexint(_ed(r).get("ProcessId")))
+            live[_pid_of(r)] = by_start[_key(r)]
+    return out
+
+
+def _rewrite_pids(recs: list, inst: list, new_pid: dict, creator: Optional[dict] = None) -> list:
+    """Records with each instance's start / exit carrying ``new_pid[instance index]``; with ``creator`` a 4688's
+    ProcessId becomes the new pid of the instance it named (``creator[key]``), else ``new_pid['unseen', old pid]``."""
+    at: dict = {}
+    for n, i in enumerate(inst):
+        for r in (i["start"], i["exit"]):
+            if r is not None:
+                at[_key(r)] = n
+    out = []
+    for r in recs:
+        n = at.get(_key(r))
+        if n is None:
+            out.append(r)
+            continue
+        field = "NewProcessId" if _is(r, SECURITY, 4688) else "ProcessId"
+        fields = {field: hex(new_pid[n])}
+        if creator is not None and _is(r, SECURITY, 4688):
+            c = creator.get(_key(r))
+            old = _hexint(_ed(r).get("ProcessId"))
+            fields["ProcessId"] = hex(new_pid[c] if c is not None else new_pid[("unseen", old)])
+        out.append(_with_ed(r, **fields))
+    return out
+
+
+def ctl_pid_shuffle(recs: list, seed: int) -> list:
+    """Every process instance of a host takes another instance's pid (its 4688 and 4689 carry it); a child's creator
+    ProcessId keeps the OLD value, so it now names whatever instance holds that value (twin ``ctl_pid_shuffle``)."""
+    import random  # noqa: PLC0415
+    inst = instances(recs)
+    rng = random.Random(seed * 31 + 5)
+    new: dict = {}
+    for host in sorted({i["host"] for i in inst}):
+        idx = [n for n, i in enumerate(inst) if i["host"] == host]
+        pids = [inst[n]["pid"] for n in idx]
+        rng.shuffle(pids)
+        new.update(zip(idx, pids))
+    return _rewrite_pids(recs, inst, new)
+
+
+#: Fresh values for processes outside the compressed pool: a holder whose start is not in the stream (keyed by its old
+#: pid, so its 4689 and its children's creator pid agree) and pool spills. Above every pool value, below 2**32.
+_FRESH = 0x10000000
+
+
+def ctl_pid_compress(recs: list) -> tuple:
+    """Re-allocate every process's pid from ``rl.COMPRESS_VALUES`` values per host in start order, the most recently
+    freed value first, using each process's real end (its 4689; none = never freed): the harshest legitimate reuse
+    (twin ``ctl_pid_compress``). A child's creator pid names the new pid of the instance it named in record order.
+    Returns (records, spills)."""
+    inst = instances(recs)
+    creator = _creator_instance(recs)
+    new: dict = {}
+    spills = 0
+    for n, i in enumerate(inst):
+        if i["start"] is None:
+            new[n] = _FRESH + i["pid"]
+    for host in sorted({i["host"] for i in inst}):
+        free = [4 * (k + 1) for k in range(rl.COMPRESS_VALUES)][::-1]
+        busy: list = []   # (end ms, pid)
+        extra = _FRESH // 2
+        order = sorted((n for n, i in enumerate(inst) if i["host"] == host and i["start"] is not None),
+                       key=lambda n: (time_4688_ms(inst[n]["start"]) or 0, inst[n]["start"]["line"]))
+        for n in order:
+            t = time_4688_ms(inst[n]["start"]) or 0
+            busy.sort()
+            while busy and busy[0][0] < t:
+                free.append(busy.pop(0)[1])
+            if free:
+                pid = free.pop()
+            else:
+                pid, extra, spills = extra, extra + 4, spills + 1
+            new[n] = pid
+            end = inst[n]["exit"]
+            busy.append(((time_4688_ms(end) or 0) if end is not None else 10 ** 15, pid))
+    for r in recs:
+        if _is(r, SECURITY, 4688) and creator.get(_key(r)) is None:
+            old = _hexint(_ed(r).get("ProcessId")) or 0
+            new[("unseen", old)] = _FRESH + old
+    return _rewrite_pids(recs, inst, new, creator), spills
+
+
+def ctl_drop_starts(recs: list, seed: int) -> tuple:
+    """Delete a seeded ``rl.DROP_START_FRACTION`` of the 4688s (twin ``ctl_drop_starts``). Returns (records, dropped)."""
+    import random  # noqa: PLC0415
+    rng = random.Random(seed * 37 + 11)
+    starts = sorted(_key(r) for r in recs if _is(r, SECURITY, 4688))
+    dropped = set(rng.sample(starts, int(len(starts) * rl.DROP_START_FRACTION)))
+    return [r for r in recs if _key(r) not in dropped], dropped
+
+
+def jitter_delivery(level_s: int, seed: int):
+    """Delivery reordered per record by up to ``level_s`` seconds; event times unchanged (twin ``jitter_delivery``)."""
+    import random  # noqa: PLC0415
+
+    def order(recs: list) -> list:
+        rng = random.Random(seed * 41 + level_s)
+        keyed = [((time_4688_ms(r) or 0) + rng.randint(0, level_s * 1000), r["line"], r) for r in recs]
+        return [r for _t, _l, r in sorted(keyed, key=lambda x: (x[0], x[1]))]
+    return order
+
+
+def ctl_clock_step(recs: list, at_ms: int, back_ms: int = 30_000) -> list:
+    """Every record at or after ``at_ms`` is dated ``back_ms`` earlier; delivery order unchanged (twin)."""
+    return [_with_time(r, t - back_ms) if (t := time_4688_ms(r)) is not None and t >= at_ms else r for r in recs]
+
+
+#: The cross_host copy: another capture index (so its record keys differ) and another sender token / peer address.
+COPY_OFFSET = 1000
+
+
+def ctl_cross_host(recs: list) -> list:
+    """The host's stream copied under the SAME host name from a second sender, interleaved record by record. The
+    capture has one host, so the copy names that host itself: the hardest case (a sender replaying host A as A)."""
+    out = []
+    for r in recs:
+        out.append(r)
+        out.append({**r, "cap": r["cap"] + COPY_OFFSET, "sender": f"rd1-copy-{r['cap']}",
+                    "shipper_ip": f"10.78.0.{r['cap'] + 1}"})
+    return out
+
+
 #: The raw-level controls of proposal 6.3. Proposal 6.4 passes a cell only when EVERY one behaves as stated, so a cell can
 #: never pass while one of them has not run on the real records (review F3 on PR #321): ``controls_ok`` stays False.
 REQUIRED_CONTROLS = ("mirror", "swap", "shift_1h", "pid_shuffle", "pid_compress", "drop_exits", "drop_parent_starts",
                      "arrival_jitter", "state_loss", "clock_step", "cross_host", "ancestor_chain")
+#: Reported, not gated (as in the twin: proposal 6.3 asks the claim to NAME the jitter it holds at). Such a control has
+#: ``ok`` None and ``reported`` True; it counts as run.
+REPORTED_CONTROLS = ("arrival_jitter",)
 
 
 def mirror_ok(emitted: int, baseline: int) -> bool:
@@ -531,9 +742,13 @@ def mirror_ok(emitted: int, baseline: int) -> bool:
 
 
 def controls_ok(ctl: dict) -> bool:
-    """True only when every REQUIRED control ran and held."""
-    return (not ctl.get("controls_not_run")
-            and all(ctl.get(c, {}).get("ok") is True for c in REQUIRED_CONTROLS))
+    """True only when every REQUIRED control ran and every gating one held (a reported control ran: ok None)."""
+    def held(c: str) -> bool:
+        v = ctl.get(c) or {}
+        if c in REPORTED_CONTROLS:
+            return v.get("reported") is True and v.get("ok") is None
+        return v.get("ok") is True
+    return not ctl.get("controls_not_run") and all(held(c) for c in REQUIRED_CONTROLS)
 
 
 def _img(r: Optional[dict], field: str = "NewProcessName") -> str:
@@ -565,19 +780,199 @@ def guard_windows(records: list) -> dict:
     return out
 
 
-def controls(captures: list, base: dict, truth: Optional[dict] = None, records: Optional[list] = None) -> dict:
-    """The raw controls on the real records. Bars are the twin's (reconstructed_links), never re-tuned here: a control
-    that does not behave is reported with ``ok`` False and what the links were, as a finding. Controls of proposal 6.3
-    not run here are listed in ``controls_not_run`` and keep ``all_ok`` False."""
+def _correct(res: dict, truth: dict) -> int:
+    return sum(1 for k, (p, _g) in res["pred"].items() if p is not None and truth.get(k, (None, ""))[0] == p)
+
+
+def _precision(res: dict, truth: dict) -> dict:
+    """Strict pooled precision of a run against the Sysmon truth (an unlabelled link counts as wrong)."""
+    return rl._rate(_correct(res, truth), len(res["pred"]))
+
+
+def _p(rate: dict) -> float:
+    """The twin's pooled precision: no emitted link counts as 0 (``reconstructed_links._pooled_precision``)."""
+    return rate["value"] or 0.0
+
+
+def _recall_over(res: dict, truth: dict, gradable: list) -> dict:
+    return rl._rate(sum(1 for k in gradable if k in res["pred"] and res["pred"][k][0] == truth[k][0]), len(gradable))
+
+
+def _lineage_metric(res: dict, name: str) -> int:
+    return sum(int(m.get(f"lineage_{name}") or 0) for m in res["metrics"])
+
+
+def _first_security_ms(records: list) -> dict:
+    first: dict = {}
+    for r in records:
+        if r["rec"].get("Channel") == SECURITY and (t := time_4688_ms(r)) is not None:
+            first.setdefault(_host(r), t)
+    return first
+
+
+def _mid_ms(records: list) -> dict:
+    """``{capture index: median of its Security event times}``. The median, not the middle of the span: a stream with
+    a long quiet gap would put the span's middle in the gap, and a 30 s step back from there could land after every
+    earlier record, so the step would go unseen (the fixture's case)."""
+    times: dict = {}
+    for r in records:
+        if r["rec"].get("Channel") == SECURITY and (t := time_4688_ms(r)) is not None:
+            times.setdefault(r["cap"], []).append(t)
+    return {c: sorted(ts)[len(ts) // 2] for c, ts in times.items()}
+
+
+def pick_swap_pairs(records: list, truth: dict, base: dict, guard_ms: int) -> list:
+    """One (parent, child) 4688 pair per host, as the twin picks it: the baseline linked the child to its true parent;
+    the parent has exactly one truth child in the stream and the child none; both are outside the cold-host window; the
+    child starts at least 2 s after the parent; and no other 4688 of either pid falls between them (so the swap makes
+    no impossible overlap)."""
+    index = {_key(r): r for r in records}
+    kids = Counter(tp for tp, _w in truth.values() if tp is not None)
+    first = _first_security_ms(records)
+    starts = defaultdict(list)
+    for r in records:
+        if _is(r, SECURITY, 4688):
+            starts[(_host(r), _pid_of(r))].append(r)
+    pairs: dict = {}
+    for k, (p, _g) in sorted(base["pred"].items()):
+        if p is None or truth.get(k, (None, ""))[0] != p or kids[p] != 1 or kids[k] or p not in index:
+            continue
+        rc, rp = index[k], index[p]
+        host = _host(rc)
+        tc, tp = time_4688_ms(rc), time_4688_ms(rp)
+        if host in pairs or tc is None or tp is None or tc - tp < 2000 or tp < first[host] + guard_ms:
+            continue
+        clash = [r for pid in (_pid_of(rc), _pid_of(rp)) for r in starts[(host, pid)]
+                 if _key(r) not in (k, p) and tp <= (time_4688_ms(r) or 0) <= tc]
+        if not clash:
+            pairs[host] = (p, k)
+    return sorted(pairs.values())
+
+
+def ctl_swap(recs: list, pairs: list) -> list:
+    """Exchange the start times AND stream positions of each (parent, child) 4688 pair (twin ``ctl_swap``; delivery
+    stays in time order, so the swap is not also a clock step)."""
+    pos = {_key(r): i for i, r in enumerate(recs)}
+    out = list(recs)
+    for p, c in pairs:
+        if p not in pos or c not in pos:
+            continue
+        rp, rc = recs[pos[p]], recs[pos[c]]
+        tp, tc = time_4688_ms(rp), time_4688_ms(rc)
+        out[pos[p]], out[pos[c]] = _with_time(rc, tp), _with_time(rp, tc)
+    return out
+
+
+def _past_broken(records: list, pairing: dict, truth: dict, pairs: list, broken: set) -> list:
+    """Emitted (ancestor, child) pairs whose TRUE chain passes a broken process strictly between them, or whose child
+    is itself broken (twin ``_links_past``)."""
+    out = []
+    for f, t in pairs:
+        if f is None or t is None:
+            continue
+        inter = []
+        for par in sysmon_chain(records, pairing, truth, t, rl.MAX_HOPS + 1):
+            if par == f:
+                break
+            inter.append(par)
+        if t in broken or any(x in broken for x in inter):
+            out.append((f, t))
+    return out
+
+
+def _chain_pairs(res: dict) -> list:
+    return [(a, k) for k, ch in res["chains"].items() for a, _h, _g in ch]
+
+
+def _ws8_pairs(res: dict) -> list:
+    links, _graphs = rl.correlate(res["alerts"])
+    return [(_key_of_event(lk.get("from_event_id")), _key_of_event(lk.get("to_event_id")), lk.get("hops"))
+            for lk in links if lk.get("basis") == rl.BASIS]
+
+
+#: ancestor_chain (b): the wrong ParentProcessName given to an intermediate (no real image has this name).
+WRONG_PARENT = "C:\\Windows\\System32\\fengarde-wrong-parent.exe"
+
+
+def ancestor_chain(captures: list, records: list, pairing: dict, truth: dict, base: dict, run_kw: dict,
+                   label: str) -> dict:
+    """Proposal 6.3 ancestor_chain on the real records, at the tracker chain AND at ws8 ``links[]``. Each sub-check
+    needs the capture to hold what it breaks; one that has nothing to break is ``exercised`` False and NOT ok (a vacuous
+    pass would claim a check that never ran):
+      (a) delete the start of every hop-1 ancestor of a baseline chain with >= 2 hops: nothing links past it;
+      (b) give that intermediate a wrong ParentProcessName: nothing links past it, and it has no ancestor itself;
+      (c) a truth chain >= 9 levels deep: no tracker chain entry and no ws8 link beyond 8 hops;
+      (d) a child with two alerted truth ancestors within 8 hops: ws8 links only the nearer."""
+    out: dict = {}
+    broken = {ch[0][0] for ch in base["chains"].values() if len(ch) >= 2 and ch[0][0] is not None}
+    for tag, kind in (("a", "delete"), ("b", "rename")):
+        if not broken:
+            out[tag] = {"ok": False, "exercised": False, "reason": "no baseline chain with >= 2 hops to break"}
+            continue
+        if kind == "delete":
+            pick = lambda c: [r for r in security_only(c) if _key(r) not in broken]  # noqa: E731
+        else:
+            pick = lambda c: [_with_ed(r, ParentProcessName=WRONG_PARENT) if _key(r) in broken else r  # noqa: E731
+                              for r in security_only(c)]
+        res = run(captures, pick, label=f"{label}:ancestor_chain_{tag}", **run_kw)
+        past = _past_broken(records, pairing, truth, _chain_pairs(res), broken)
+        past_ws8 = _past_broken(records, pairing, truth, [(f, t) for f, t, _h in _ws8_pairs(res)], broken)
+        out[tag] = {"ok": not past and not past_ws8, "exercised": True, "broken": len(broken),
+                    "tracker_links_past_broken_hop": len(past), "ws8_links_past_broken_hop": len(past_ws8)}
+    deep = [k for k in base["seen"] if len(sysmon_chain(records, pairing, truth, k, rl.MAX_HOPS + 1)) > rl.MAX_HOPS]
+    over = [k for k, ch in base["chains"].items() if any(h > rl.MAX_HOPS for _a, h, _g in ch)]
+    over_ws8 = [t for _f, t, h in _ws8_pairs(base) if isinstance(h, int) and h > rl.MAX_HOPS]
+    out["c"] = {"ok": bool(deep) and not over and not over_ws8, "exercised": bool(deep), "deep_children": len(deep),
+                "chain_entries_past_8_hops": len(over), "ws8_links_past_8_hops": len(over_ws8)}
+    alerted = set()
+    for a in base["alerts"]:
+        k = _key_of_event((a.get("event_ids") or [None])[0])
+        if k is not None and k in truth:
+            alerted.add(k)
+    links = _ws8_pairs(base)
+    far = near = 0
+    two = 0
+    for x in sorted(alerted):
+        anc = [a for a in sysmon_chain(records, pairing, truth, x) if a in alerted]
+        if len(anc) < 2:
+            continue
+        two += 1
+        near += sum(1 for f, t, _h in links if t == x and f == anc[0])
+        far += sum(1 for f, t, _h in links if t == x and f in anc[1:])
+    out["d"] = {"ok": two > 0 and not far and near > 0, "exercised": two > 0, "children_with_two_alerted_ancestors": two,
+                "nearer_links": near, "farther_links": far}
+    return {"ok": all(v["ok"] for v in out.values()), **out}
+
+
+def controls(captures: list, base: dict, truth: Optional[dict] = None, records: Optional[list] = None,
+             pairing: Optional[dict] = None, *, lag_guard_ms: Optional[int] = None, seed: int = 7,
+             base_off: Optional[dict] = None) -> dict:
+    """All 12 raw controls of proposal 6.3 on the real records. Bars are the twin's (reconstructed_links), never
+    re-tuned here: a control that does not behave is reported with ``ok`` False and what the links were, as a finding.
+    A control whose bar needs something this capture does not hold (a graded cell, a chain to break) is NOT ok: it ran
+    and could not be exercised, which is not a pass.
+
+    ``lag_guard_ms`` None runs the tracker as shipped (the GATING set). 0 runs the guard-off counterfactual (reported
+    only): the 60 s cold-host guard suppressed 20 of the 22 gradable children on this capture, so most bars are
+    degenerate on the shipped baseline; state_loss tests the guard itself and does not apply there. ``base_off`` (the
+    guard-off baseline) adds the guard-off mirror re-measure to the gating mirror, whose ``ok`` then needs both."""
     out: dict = {}
     truth = truth or {}
     records = records or []
+    pairing = pairing or {"pairs": {}, "rev": {}}
     index = {_key(r): r for r in records}
-    shifted = run(captures, lambda c: ctl_shift(security_only(c)), label="reconstructed:shift_1h")
+    kw = {"lag_guard_ms": lag_guard_ms}
+    tag = "reconstructed" if lag_guard_ms is None else f"reconstructed_guard_{lag_guard_ms}"
+    guard_ms = rl.LAG_GUARD_MS if lag_guard_ms is None else lag_guard_ms
+    base_prec = _precision(base, truth)
+    gradable = sorted(k for k in base["seen"] if truth.get(k, (None, ""))[0] is not None)
+    base_recall = _recall_over(base, truth, gradable)
+
+    shifted = run(captures, lambda c: ctl_shift(security_only(c)), label=f"{tag}:shift_1h", **kw)
     out["shift_1h"] = {"emitted": len(shifted["pred"]), "baseline": len(base["pred"]),
                        "ok": shifted["pred"] == base["pred"], "must": "every child's outcome and grade identical"}
 
-    mirrored = run(captures, security_only, delivery=ctl_mirror, label="reconstructed:mirror")
+    mirrored = run(captures, security_only, delivery=ctl_mirror, label=f"{tag}:mirror", **kw)
     guard = guard_windows(records)
     both = {k for k, (b, m) in guard.items() if b and m}
     wrong_links = []
@@ -590,25 +985,158 @@ def controls(captures: list, base: dict, truth: Optional[dict] = None, records: 
             "true_parent_image": _img(index.get(tp)) if tp else None,
             "parent_later_than_child_in_stream": p is not None and p[1] > k[1],
             "child_outside_guard_in_baseline": guard.get(k, (False, False))[0]})
-    out["mirror"] = {
+    mir = {
         "emitted": len(mirrored["pred"]), "baseline": len(base["pred"]),
         "ok": mirror_ok(len(mirrored["pred"]), len(base["pred"])),
         "must": f"emitted <= {rl.MIRROR_MAX_FRACTION} x baseline",
         "wrong_vs_sysmon_truth": len(wrong_links),
         "wrong_links": wrong_links,
+        "exits_held": _lineage_metric(mirrored, "exit_held_total"),
+        "exits_held_applied": _lineage_metric(mirrored, "exit_held_applied_total"),
+    }
+    if lag_guard_ms is None:
         # Same children on both sides: only those outside the cold-host window in BOTH runs (review F2).
-        "children_outside_guard_in_both": {
+        mir["children_outside_guard_in_both"] = {
             "children": len(both),
             "baseline_links": sum(1 for k in base["pred"] if k in both),
-            "mirror_links": sum(1 for k in mirrored["pred"] if k in both)},
-    }
-    dropped = run(captures, lambda c: ctl_drop_exits(security_only(c)), label="reconstructed:drop_exits")
+            "mirror_links": sum(1 for k in mirrored["pred"] if k in both)}
+    if base_off is not None:
+        # Re-measured on a baseline the cold-host guard does not suppress (RD1 path to yes item 3): guard off on BOTH
+        # sides. The gating mirror needs this one to hold too; the bar is unchanged.
+        m_off = run(captures, security_only, delivery=ctl_mirror, label=f"{tag}:mirror_guard_off", lag_guard_ms=0)
+        mir["guard_off"] = {"emitted": len(m_off["pred"]), "baseline": len(base_off["pred"]),
+                            "baseline_correct": _correct(base_off, truth),
+                            "wrong_vs_sysmon_truth": len(m_off["pred"]) - _correct(m_off, truth),
+                            "ok": mirror_ok(len(m_off["pred"]), len(base_off["pred"]))}
+        mir["ok_shipped_guard"] = mir["ok"]
+        mir["ok"] = mir["ok"] and mir["guard_off"]["ok"]
+    out["mirror"] = mir
+
+    dropped = run(captures, lambda c: ctl_drop_exits(security_only(c)), label=f"{tag}:drop_exits", **kw)
     grades = Counter(g for _p, g in dropped["pred"].values())
     out["drop_exits"] = {"emitted": len(dropped["pred"]), "grades": dict(sorted(grades.items())),
                          "ok": set(grades) <= {"lifetime_untracked"},
                          "must": "every emitted link lifetime_untracked"}
+
+    # swap
+    pairs = pick_swap_pairs(records, truth, base, guard_ms)
+    hosts = sorted({_host(r) for r in records if r["rec"].get("Channel") == SECURITY})
+    sw = run(captures, lambda c: ctl_swap(security_only(c), pairs), label=f"{tag}:swap", **kw)
+    swapped = {c for _p, c in pairs}
+    still = [c for p, c in pairs if sw["pred"].get(c, (None,))[0] == p]
+    changed = sorted(k for k in set(base["pred"]) | set(sw["pred"])
+                     if k not in swapped and base["pred"].get(k) != sw["pred"].get(k))
+    out["swap"] = {"ok": bool(pairs) and len(pairs) == len(hosts) and not still and not changed,
+                   "pairs": len(pairs), "hosts": len(hosts), "pair_still_linked": len(still),
+                   "swapped_child_linked_elsewhere": sum(1 for c in swapped if c in sw["pred"]),
+                   "others_changed": len(changed),
+                   "must": "one pair per host; that pair not linked; every other child's outcome unchanged"}
+
+    # pid_shuffle
+    sh = run(captures, lambda c: ctl_pid_shuffle(security_only(c), seed), label=f"{tag}:pid_shuffle", **kw)
+    sp = _precision(sh, truth)
+    out["pid_shuffle"] = {"ok": _p(sp) <= rl.SHUFFLE_COLLAPSE_FRACTION * _p(base_prec), "emitted": len(sh["pred"]),
+                          "precision": sp["value"], "baseline_precision": base_prec["value"],
+                          "must": f"pooled precision <= {rl.SHUFFLE_COLLAPSE_FRACTION} x baseline"}
+
+    # pid_compress
+    spills: list = []
+
+    def compressed(c):
+        recs, n = ctl_pid_compress(security_only(c))
+        spills.append(n)
+        return recs
+    pc = run(captures, compressed, label=f"{tag}:pid_compress", **kw)
+    cells = rl.gate(grade_reconstructed(captures, records, pairing, truth, pc), True)["cells"]
+    graded = {k: v for k, v in cells.items() if v["verdict"] != "insufficient_n"}
+    out["pid_compress"] = {
+        "ok": bool(graded) and all(v["verdict"] == "pass" for v in graded.values()),
+        "emitted": len(pc["pred"]), "precision": _precision(pc, truth)["value"], "spills": sum(spills),
+        "cells": {k: {"verdict": v["verdict"], "n": v["n"], "precision": v["precision"]} for k, v in cells.items()},
+        "rejects": {k[len("lineage_reject_"):-len("_total")]: v for m in pc["metrics"] for k, v in sorted(m.items())
+                    if k.startswith("lineage_reject_")},
+        "must": "every cell with n >= 300 keeps the precision gate; at least one cell graded"}
+
+    # drop_parent_starts
+    gone: set = set()
+
+    def thinned(c):
+        recs, d = ctl_drop_starts(security_only(c), seed)
+        gone.update(d)
+        return recs
+    dp = run(captures, thinned, label=f"{tag}:drop_parent_starts", **kw)
+    dprec = _precision(dp, truth)
+    drec = _recall_over(dp, truth, gradable)
+    out["drop_parent_starts"] = {
+        "ok": (drec["value"] or 0) < (base_recall["value"] or 0) and _p(dprec) >= _p(base_prec) - rl.PRECISION_TOLERANCE,
+        "dropped_starts": len(gone), "recall_vs_baseline_gradable": drec["value"], "baseline_recall": base_recall["value"],
+        "precision": dprec["value"], "baseline_precision": base_prec["value"], "emitted": len(dp["pred"]),
+        "wrong_links": len(dp["pred"]) - _correct(dp, truth),
+        "must": f"recall vs the baseline gradable set drops; pooled precision drops by <= {rl.PRECISION_TOLERANCE}"}
+
+    # arrival_jitter (reported)
+    levels = {}
+    for lv in rl.JITTER_LEVELS_S:
+        jr = run(captures, security_only, delivery=jitter_delivery(lv, seed), label=f"{tag}:arrival_jitter_{lv}s", **kw)
+        jp = _precision(jr, truth)
+        lb = (jp["wilson95"] or (None,))[0]
+        levels[f"{lv}s"] = {"emitted": len(jr["pred"]), "precision": jp["value"],
+                            "precision_lb": None if lb is None else round(lb, 4),
+                            "recall": _recall_over(jr, truth, gradable)["value"],
+                            "clock_steps": _lineage_metric(jr, "clock_step_total"),
+                            "exits_held_applied": _lineage_metric(jr, "exit_held_applied_total")}
+    holds = [lv for lv in rl.JITTER_LEVELS_S if levels[f"{lv}s"]["emitted"] >= rl.MIN_N
+             and (levels[f"{lv}s"]["precision_lb"] or 0) >= rl.MIN_PRECISION_LB]
+    out["arrival_jitter"] = {"ok": None, "reported": True, "levels": levels, "holds_at_s": max(holds) if holds else None,
+                             "note": "reported, not gated (proposal 6.3): the claim names the jitter it holds at; "
+                                     "holds_at_s needs n >= 300 at that level"}
+
+    # state_loss
+    mids = _mid_ms(records)
+    if lag_guard_ms is not None:
+        out["state_loss"] = {"ok": None, "not_applicable": "the cold-host guard is what state_loss tests; it is off here"}
+    else:
+        sl = run(captures, security_only, label=f"{tag}:state_loss", restart_at_ms=mids, **kw)
+        early = [k for k in sl["pred"] if (t := time_4688_ms(index[k])) is not None and k[0] in sl["warm"]
+                 and sl["warm"][k[0]] <= t < sl["warm"][k[0]] + rl.LAG_GUARD_MS]
+        slp = _precision(sl, truth)
+        out["state_loss"] = {"ok": not early and _p(slp) >= _p(base_prec) - rl.PRECISION_TOLERANCE,
+                             "links_inside_lag_guard_after_restart": len(early), "emitted": len(sl["pred"]),
+                             "precision": slp["value"], "baseline_precision": base_prec["value"],
+                             "must": "no link for a child inside 60 s after the restart; precision drops <= "
+                                     f"{rl.PRECISION_TOLERANCE}"}
+
+    # clock_step
+    cs = run(captures, lambda c: ctl_clock_step(security_only(c), mids.get(c["index"], 0)), label=f"{tag}:clock_step",
+             **kw)
+    across = [k for k, (p, _g) in cs["pred"].items() if p is not None and k in index and p in index
+              and (time_4688_ms(index[p]) or 0) < mids.get(k[0], 0) <= (time_4688_ms(index[k]) or 0)]
+    steps = _lineage_metric(cs, "clock_step_total")
+    out["clock_step"] = {"ok": not across and steps >= 1, "links_across_step": len(across), "clock_steps": steps,
+                         "emitted": len(cs["pred"]),
+                         "must": "no link across the 30 s step back; lineage_clock_step_total >= 1"}
+
+    # cross_host (observed gates; asserted reported)
+    ch: dict = {}
+    for scope, auth in (("observed", True), ("asserted", False)):
+        xr = run(captures, lambda c: ctl_cross_host(security_only(c)), label=f"{tag}:cross_host_{scope}", auth=auth,
+                 **kw)
+        cross = [k for k, (p, _g) in xr["pred"].items() if p is not None and (k[0] >= COPY_OFFSET) != (p[0] >= COPY_OFFSET)]
+        ch[scope] = {"cross_stream_links": len(cross), "emitted": len(xr["pred"]),
+                     "redelivered": _lineage_metric(xr, "redelivered_total")}
+    out["cross_host"] = {"ok": ch["observed"]["cross_stream_links"] == 0 and ch["observed"]["emitted"] > 0, **ch,
+                         "must": "observed scope (per-sender tokens): zero links between the two streams",
+                         "note": "one host per capture: the copy names that same host from a second sender; asserted "
+                                 "scope (no token) sees the copy as at-least-once redelivery (reported)"}
+
+    out["ancestor_chain"] = ancestor_chain(captures, records, pairing, truth, base, kw, tag)
     out["controls_not_run"] = [c for c in REQUIRED_CONTROLS if c not in out]
-    out["all_ok"] = controls_ok(out)
+    if lag_guard_ms is None:
+        out["all_ok"] = controls_ok(out)
+    else:
+        out["gating"] = False
+        out["held"] = sorted(c for c in REQUIRED_CONTROLS if (out.get(c) or {}).get("ok") is True)
+        out["failed"] = sorted(c for c in REQUIRED_CONTROLS if (out.get(c) or {}).get("ok") is False)
     return out
 
 
@@ -699,7 +1227,7 @@ def facts(records: list, pairing: dict, truth: dict, base: dict, links_c: list) 
     }
 
 
-def grade(captures: list, *, with_controls: bool = True) -> dict:
+def grade(captures: list, *, with_controls: bool = True, guard_off_controls: bool = True) -> dict:
     records = [r for c in captures for r in c["records"]]
     pairing = pair_sysmon(records)
     truth = sysmon_truth(records, pairing)
@@ -708,8 +1236,17 @@ def grade(captures: list, *, with_controls: bool = True) -> dict:
     tracker = grade_reconstructed(captures, records, pairing, truth, base)
     links_r, _graphs_r = rl.correlate(base["alerts"])
     ancestors = grade_reconstructed_links(records, pairing, truth, links_r)
-    ctl = (controls(captures, base, truth, records) if with_controls
-           else {"all_ok": False, "skipped": True, "controls_not_run": list(REQUIRED_CONTROLS)})
+    # The guard-off counterfactual (reported, never gated): the tracker with a 0 s cold-host guard, so the first 60 s of
+    # the capture are graded too. The shipped tracker keeps its guard; this only shows what the guard held back.
+    base_off = run(captures, security_only, label="reconstructed_guard_0", lag_guard_ms=0)
+    tracker_off = grade_reconstructed(captures, records, pairing, truth, base_off)
+    if with_controls:
+        ctl = controls(captures, base, truth, records, pairing, base_off=base_off)
+        ctl_off = (controls(captures, base_off, truth, records, pairing, lag_guard_ms=0) if guard_off_controls
+                   else {"skipped": True})
+    else:
+        ctl = {"all_ok": False, "skipped": True, "controls_not_run": list(REQUIRED_CONTROLS)}
+        ctl_off = {"skipped": True}
     r_gate = rl.gate(tracker, ctl["all_ok"])
 
     full = run(captures, every_record, label="causal")
@@ -733,6 +1270,13 @@ def grade(captures: list, *, with_controls: bool = True) -> dict:
             "ws8_links": ancestors,
             "controls": ctl,
             "gate": r_gate,
+            "guard_off_counterfactual": {
+                "note": ("reported, never gated: the tracker with lag_guard_ms 0 on the same records, so the children of "
+                         "the first 60 s are graded too; state_loss does not apply"),
+                "tracker": {k: tracker_off[k] for k in ("children", "gradable", "emitted", "precision", "recall",
+                                                        "cells")},
+                "controls": ctl_off,
+            },
         },
         "causal": {
             "stream": ("every record (Security + Sysmon); a per-capture sender token stamped by this harness "

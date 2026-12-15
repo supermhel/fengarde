@@ -11,6 +11,9 @@ folder (host ``LABHOST-A``, account ``labuser``; both invented). The checks:
     record deleted from the capture);
   * can say no: a capture whose Sysmon truth disagrees with the tracker drops precision; one host or thin data stays
     ``insufficient_n`` in both gates; undeclared captures count as ONE machine (fail closed);
+  * controls: all 12 proposal 6.3 controls run on the records (mirror also with the guard off); one that has nothing
+    to exercise (no graded cell, no chain to break, no swap pair) is not ok; swap, ancestor_chain a/b, cross_host and
+    clock_step are exercised on the fixture and their bars can say no;
   * causal half: a Sysmon process_tree link is mapped to its process step through the 4688 twin and graded against
     the Security audit trail in record order;
   * privacy: every host / account string of the input is found by ``scrub_findings``; the committed aggregate
@@ -103,14 +106,15 @@ def G(n: int) -> str:
 
 def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False, forge_net1_parent: bool = False,
           unlabelled: bool = False, audit_cases: bool = False, ambiguous_4688: bool = False,
-          tail: bool = False) -> Path:
+          tail: bool = False, swap_pair: bool = False) -> Path:
     """svchost (parent unseen, warms the host) ... 65 s later: powershell -> net -> net1 (net user /add, both alert),
     powershell -> cmd -> whoami, the cmd exits, a NEW cmd reuses its pid and starts another whoami.
 
     Variants: ``forge_net1_parent`` (net1's Sysmon ParentProcessGuid names schtasks: the keyed link changes, the
     Security audit does not), ``unlabelled`` (a child with no Sysmon twin that the tracker links), ``audit_cases`` (a
     child of an exited pid; a child naming a live pid with another image), ``ambiguous_4688`` (two 4688 claim one
-    Sysmon 1), ``tail`` (a late record 120 s on, so the mirrored cold-host window no longer covers the attack)."""
+    Sysmon 1), ``tail`` (a late record 120 s on, so the mirrored cold-host window no longer covers the attack),
+    ``swap_pair`` (powershell -> cmd -> ping 3 s apart: a parent with one leaf child, the swap control's pair)."""
     c = _Cap()
     s = lambda sec: T0 + timedelta(seconds=sec)  # noqa: E731
     c.start(s(0), 0x40, "svchost.exe", 0x4, "services.exe", "svchost.exe -k netsvcs", G(1), G(99))
@@ -147,6 +151,9 @@ def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False, f
         c.start(s(78), 0x300, "whoami.exe", 0x100, "cmd.exe", "whoami", sysmon=False)
     c.exit(s(79), 0x300, "whoami.exe")
     c.exit(s(80), 0x100, "cmd.exe")
+    if swap_pair:
+        c.start(s(81), 0xD00, "cmd.exe", 0x500, "WindowsPowerShell\\v1.0\\powershell.exe", "cmd.exe /c ping", G(13), G(2))
+        c.start(s(84), 0xE00, "PING.EXE", 0xD00, "cmd.exe", "ping -n 1 127.0.0.1", G(14), G(13))
     if tail:
         c.start(s(200), 0x44, "svchost.exe", 0x4, "services.exe", "svchost.exe -k netsvcs", G(12), G(99))
     return c.write(folder)
@@ -180,7 +187,15 @@ def test_truth_and_reconstructed(tmp: Path):
     whoamis = sorted(k for (img, _p, _l), k in by_cmd.items() if img == "whoami.exe")
     check(truth[whoamis[1]][0] == cmds[1] and truth[whoamis[0]][0] == cmds[0],
           "ProcessGuid truth follows the PID reuse: the second whoami's parent is the SECOND cmd")
-    res = g.grade([cap])
+    # Independence (review F1): spy on what grade() itself hands to ws2. No Sysmon record may reach a reconstructed run
+    # (baseline or any control, guard-off counterfactual included); the causal run must see Sysmon (else the spy
+    # proves nothing).
+    seen: dict = {}
+    g._SPY = lambda label, r: seen.setdefault(label, set()).add(r["rec"].get("Channel"))
+    try:
+        res = g.grade([cap])
+    finally:
+        g._SPY = None
     t = res["reconstructed"]["tracker"]
     check(t["gradable"] == 8 and t["emitted"] == 8 and t["precision"]["value"] == 1.0,
           f"clean capture: 8 gradable children, 8 links, all correct ({t['gradable']}, {t['emitted']}, {t['precision']})")
@@ -190,32 +205,86 @@ def test_truth_and_reconstructed(tmp: Path):
           "the one-host reason is printed")
     ctl = res["reconstructed"]["controls"]
     check(ctl["shift_1h"]["ok"] and ctl["drop_exits"]["ok"], f"shift_1h and drop_exits behave on real-shaped data ({ctl})")
-
-    # Independence (review F1): spy on what grade() itself hands to ws2. No Sysmon record may reach a reconstructed run
-    # (baseline or control); the causal run must see Sysmon (else the spy proves nothing).
-    seen: dict = {}
-    g._SPY = lambda label, r: seen.setdefault(label, set()).add(r["rec"].get("Channel"))
-    try:
-        g.grade([cap])
-    finally:
-        g._SPY = None
     recon = {k: v for k, v in seen.items() if k.startswith("reconstructed")}
-    check(set(recon) == {"reconstructed", "reconstructed:shift_1h", "reconstructed:mirror", "reconstructed:drop_exits"},
+    want = {"shift_1h", "mirror", "mirror_guard_off", "drop_exits", "swap", "pid_shuffle", "pid_compress",
+            "drop_parent_starts", "arrival_jitter_1s", "arrival_jitter_10s", "arrival_jitter_60s", "state_loss",
+            "clock_step", "cross_host_observed", "cross_host_asserted", "ancestor_chain_a", "ancestor_chain_b"}
+    check({f"reconstructed:{w}" for w in want} | {"reconstructed", "reconstructed_guard_0"} <= set(recon),
           f"every reconstructed run is observed by the spy ({sorted(seen)})")
+    check(any(k.startswith("reconstructed_guard_0:") for k in recon), "the guard-off control runs are spied on too")
     check(all(g.SYSMON not in v for v in recon.values()), "NEGATIVE: no Sysmon record reaches a reconstructed run")
     check(g.SYSMON in seen.get("causal", set()), "the causal run does receive Sysmon (the spy can see it)")
 
-    # Controls (review F3): only 3 of the 12 proposal 6.3 controls run here, so the cell can never pass.
-    check(ctl["controls_not_run"] and not ctl["all_ok"], "NEGATIVE: controls not run keep all_ok False")
-    check(set(ctl["controls_not_run"]) | {"shift_1h", "mirror", "drop_exits"} == set(g.REQUIRED_CONTROLS),
-          "controls_not_run names every proposal 6.3 control that did not run")
-    check(ctl["mirror"]["ok"] == g.mirror_ok(ctl["mirror"]["emitted"], ctl["mirror"]["baseline"]),
-          "mirror.ok is the twin's bar")
+    # All 12 proposal 6.3 controls run on the records (RD1 path to yes item 4).
+    check(ctl["controls_not_run"] == [] and all(c in ctl for c in g.REQUIRED_CONTROLS),
+          f"every proposal 6.3 control ran ({ctl['controls_not_run']})")
+    check(ctl["all_ok"] is g.controls_ok(ctl), "all_ok is controls_ok of the control set")
+    check(ctl["mirror"]["ok"] == (g.mirror_ok(ctl["mirror"]["emitted"], ctl["mirror"]["baseline"])
+                                  and ctl["mirror"]["guard_off"]["ok"]),
+          "mirror.ok is the twin's bar, on the shipped guard AND re-measured with the guard off")
+    check(ctl["mirror"]["guard_off"]["baseline"] >= ctl["mirror"]["baseline"],
+          "the guard-off mirror baseline is not suppressed by the guard")
     check(not g.mirror_ok(1, 2) and g.mirror_ok(0, 2) and g.mirror_ok(5, 100) and not g.mirror_ok(6, 100),
           "NEGATIVE: the mirror bar (<= 5 % of baseline) refuses one link on a baseline of 2")
+    off = res["reconstructed"]["guard_off_counterfactual"]
+    check(off["controls"].get("gating") is False and "all_ok" not in off["controls"]
+          and off["controls"]["state_loss"]["ok"] is None, "the guard-off control set is reported, never gating")
+    check(off["tracker"]["emitted"] >= t["emitted"], "the guard-off tracker emits at least the shipped links")
+    # Can say no on what the fixture cannot exercise: no cell reaches n 300 (pid_compress), no 9-level chain and no
+    # child with two alerted ancestors (ancestor_chain c, d): ran, not exercised, NOT ok.
+    check(ctl["pid_compress"]["ok"] is False and all(c["verdict"] == "insufficient_n"
+                                                      for c in ctl["pid_compress"]["cells"].values()),
+          f"NEGATIVE: pid_compress with no graded cell is not ok ({ctl['pid_compress']})")
+    ac = ctl["ancestor_chain"]
+    check(ac["c"]["exercised"] is False and ac["c"]["ok"] is False and ac["ok"] is False,
+          f"NEGATIVE: an ancestor_chain sub-check with nothing to break is not ok ({ac['c']})")
+    # ancestor_chain (a)/(b) ARE exercised: net1 -> net -> powershell is a 2-hop chain; breaking net stops it.
+    check(ac["a"]["exercised"] and ac["a"]["ok"] and ac["b"]["exercised"] and ac["b"]["ok"],
+          f"ancestor_chain a/b: the 2-hop chain is broken at net and nothing links past it ({ac['a']}, {ac['b']})")
+    recs_sec = [r for r in recs if r["rec"].get("Channel") == g.SECURITY]
+    net = [g._key(r) for r in recs_sec if g._is(r, g.SECURITY, 4688) and g._img(r) == "net.exe"][0]
+    net1 = [g._key(r) for r in recs_sec if g._is(r, g.SECURITY, 4688) and g._img(r) == "net1.exe"][0]
+    psh = [g._key(r) for r in recs_sec if g._is(r, g.SECURITY, 4688) and g._img(r) == "powershell.exe"][0]
+    check(g._past_broken(recs, pairing, truth, [(psh, net1)], {net}) == [(psh, net1)] and
+          g._past_broken(recs, pairing, truth, [(net, net1)], {net}) == [],
+          "NEGATIVE: a link from powershell to net1 past the broken net is caught; net -> net1 is not")
+    check(ctl["cross_host"]["ok"] and ctl["cross_host"]["observed"]["cross_stream_links"] == 0
+          and ctl["cross_host"]["asserted"]["redelivered"] > 0,
+          f"cross_host: no link between two senders' copies; unauthenticated, the copy is redelivery ({ctl['cross_host']})")
+    check(ctl["clock_step"]["clock_steps"] >= 1 and ctl["clock_step"]["links_across_step"] == 0,
+          f"clock_step: the step is seen and nothing links across it ({ctl['clock_step']})")
+    check(ctl["arrival_jitter"]["reported"] is True and ctl["arrival_jitter"]["ok"] is None
+          and set(ctl["arrival_jitter"]["levels"]) == {"1s", "10s", "60s"}, "arrival_jitter is reported per level")
+
+    # swap can say no: the fixture's swap pair is linked in the baseline, and not after its start times are exchanged.
+    base = g.run([cap], g.security_only)
+    extra = _load(build(tmp / "swap", swap_pair=True))
+    xrecs = extra["records"]
+    xp = g.pair_sysmon(xrecs)
+    xt = g.sysmon_truth(xrecs, xp)
+    xbase = g.run([extra], g.security_only)
+    pairs = g.pick_swap_pairs(xrecs, xt, xbase, g.rl.LAG_GUARD_MS)
+    check(len(pairs) == 1 and xbase["pred"][pairs[0][1]][0] == pairs[0][0],
+          f"one swap pair per host, linked in the baseline ({pairs})")
+    sw = g.run([extra], lambda c: g.ctl_swap(g.security_only(c), pairs))
+    check(pairs and sw["pred"].get(pairs[0][1], (None,))[0] != pairs[0][0],
+          "NEGATIVE: after the swap the pair is no longer linked")
+    check(g.pick_swap_pairs(recs, truth, base, g.rl.LAG_GUARD_MS) == [] and ctl["swap"]["ok"] is False,
+          "NEGATIVE: a capture with no eligible pair fails swap (not a vacuous pass)")
+
+    # controls_ok: every control must have run; a gating one must hold; a reported one counts as run.
+    full = {c: {"ok": True} for c in g.REQUIRED_CONTROLS}
+    full["arrival_jitter"] = {"ok": None, "reported": True}
+    check(g.controls_ok({**full, "controls_not_run": []}), "all 12 controls ran, every gating one held -> controls_ok")
+    check(not g.controls_ok({**full, "controls_not_run": ["pid_shuffle"]}) and
+          not g.controls_ok({**{c: v for c, v in full.items() if c != "swap"}, "controls_not_run": []}) and
+          not g.controls_ok({**full, "mirror": {"ok": False}, "controls_not_run": []}) and
+          not g.controls_ok({**full, "state_loss": {"ok": None}, "controls_not_run": []}) and
+          not g.controls_ok({**full, "arrival_jitter": {"ok": None}, "controls_not_run": []}),
+          "NEGATIVE: a missing, unrun, failing or unreported-None control -> not controls_ok")
     # Mirror can say no (review F4, M7/M9): with the attack outside the mirrored cold-host window, the reused cmd pid
     # gives a wrong mirrored link to the LATER cmd, as on the real capture.
-    mt = g.grade([_load(build(tmp / "mirror_tail", tail=True))])["reconstructed"]["controls"]
+    mt = g.grade([_load(build(tmp / "mirror_tail", tail=True))], guard_off_controls=False)["reconstructed"]["controls"]
     mw = mt["mirror"]["wrong_links"]
     check(mt["mirror"]["emitted"] >= 1 and mt["mirror"]["ok"] is False and mt["all_ok"] is False,
           f"NEGATIVE: a wrong mirrored link fails mirror and all_ok ({mt['mirror']['emitted']})")
@@ -223,12 +292,6 @@ def test_truth_and_reconstructed(tmp: Path):
           f"the mirrored wrong link points at the later cmd.exe on the reused pid ({mw})")
     check(mt["mirror"]["children_outside_guard_in_both"]["mirror_links"] >= 1,
           "the guard-matched mirror count sees the wrong link too")
-    full = {c: {"ok": True} for c in g.REQUIRED_CONTROLS}
-    check(g.controls_ok({**full, "controls_not_run": []}), "all 12 controls held -> controls_ok")
-    check(not g.controls_ok({**full, "controls_not_run": ["pid_shuffle"]}) and
-          not g.controls_ok({**{c: v for c, v in full.items() if c != "swap"}, "controls_not_run": []}) and
-          not g.controls_ok({**full, "mirror": {"ok": False}, "controls_not_run": []}),
-          "NEGATIVE: a missing, unrun or failing control -> not controls_ok")
     plenty = {"cells": {"win_security/lifetime_tracked": {
         "n": 400, "precision": g.rl._rate(400, 400), "hosts": {"machine-1": 200, "machine-2": 200}}}}
     verdict = g.rl.gate(plenty, g.controls_ok(ctl))["cells"]["win_security/lifetime_tracked"]["verdict"]
@@ -328,8 +391,12 @@ def test_committed_result():
           "committed result: both gates insufficient_n (one host) -- a PASS claim needs a new capture, not an edit")
     check(res["machines"] == ["machine-1"], "committed result: one machine")
     ctl = res["reconstructed"]["controls"]
-    check(ctl.get("controls_not_run") and ctl.get("all_ok") is False,
-          "committed result: unrun proposal 6.3 controls are listed and keep all_ok False")
+    check(ctl.get("controls_not_run") == [] and all(c in ctl for c in g.REQUIRED_CONTROLS),
+          "committed result: all 12 proposal 6.3 controls ran on the real records")
+    check(ctl.get("all_ok") is g.controls_ok(ctl) and "guard_off" in ctl.get("mirror", {}),
+          "committed result: all_ok is what the controls say; mirror re-measured with the guard off")
+    check(res["reconstructed"].get("guard_off_counterfactual", {}).get("controls", {}).get("gating") is False,
+          "committed result: the guard-off control set is marked reported, not gating")
     check("facts" in res and res["facts"]["causal_links"], "committed result carries the facts the claim rows cite")
 
 
