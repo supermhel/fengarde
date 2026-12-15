@@ -96,7 +96,7 @@ ws10-sealer`) and do the same check before starting it again.
 - **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint. Nothing is
   pruned, as ADR-013 keeps the log.
 - **Start time:** grows with the log. Every start re-verifies every checkpoint against the stored leaves:
-  4 to 8 s per million leaves (two runs on a development laptop, 2026-12-15, 1 MiB peak; reproduce with
+  4 to 8 s per million leaves (three runs on a development laptop, 2026-12-15, 1 MiB peak; reproduce with
   `python services/ws10-sealer/test_tile_store.py --bench 1000000`). At about 2 leaves per event that is up to
   about 14 s per day of history at 10 events/s and 140 s per day at 100 events/s **[estimate]**: after a year,
   about 85 minutes or 14 hours. The service shows `unhealthy` until the start is done; no other service waits
@@ -105,11 +105,12 @@ ws10-sealer`) and do the same check before starting it again.
   the same way, while holding the service lock: every tenant's leaves wait for that time, and a disk that keeps
   failing repeats it on each retry.
 - **Checkpoints read back after open** (publishing, proofs) are re-parsed, re-checked for signature and tenant,
-  and must still grow in size; they are not re-checked against the leaves. Only a writer on the host can
+  and their sizes must not go back (as at open); they are not re-checked against the leaves. Only a writer on the host can
   change them after open (Storage guarantee, below).
 - **The dedupe map** is filled from `leaves.bin` after the log has verified, without verifying again; a leaf
   changed in between can only make a delivery look new (a second leaf) or a duplicate of a leaf the host
-  writer changed, which the next open refuses.
+  writer changed. The next open refuses that change only where a checkpoint covers the leaf; a leaf after the
+  last checkpoint is signed as it stands by the next one (the local-store limit, Storage guarantee).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants).
 - **Still open:** the number of tenants is not capped (below). At the default dedupe window, about 10
   active tenants fill the homelab profile's 256 MiB limit.

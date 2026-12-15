@@ -263,6 +263,19 @@ def _checkpoints_from_file():
             check("out of order" in str(exc), f"reordered read-back names the line ({exc})")
 
 
+def test_equal_size_checkpoints_read_back():
+    """Open and read-back apply the same order rule: a size may repeat, never go back."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        s = fresh(root)
+        s.tenant("t1").append(hashes(5))
+        s.checkpoint("t1", T0)
+        s.checkpoint("t1", T0 + 1)                         # same size, a later time
+        log = fresh(root).tenant("t1")
+        sizes = [c["tree_size"] for c in log.checkpoints.iter_from(0)]
+        check(sizes == [5, 5], f"two checkpoints at one size open and read back ({sizes})")
+
+
 # --- 5. bounded memory -------------------------------------------------------------------
 
 def _measure(fn):
@@ -373,11 +386,9 @@ def bench(n: int) -> None:
         root = Path(tmp)
         s = fresh(root)
         log = s.tenant("t1")
-        for b in range(0, n, 10_000):
+        for b in range(0, n, 10_000):                 # one checkpoint per 10,000 leaves, as the policy cuts
             log.append(hashes(min(10_000, n - b), b))
-            if b % 100_000 == 0:
-                s.checkpoint("t1", T0 + b)
-        s.checkpoint("t1", T0 + n)
+            s.checkpoint("t1", T0 + b)
         sizes = {p.name: p.stat().st_size for p in log.dir.iterdir()}
         t = time.perf_counter()
         open_log(root)

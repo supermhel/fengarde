@@ -236,7 +236,7 @@ class CheckpointIndex:
             return
         mark = start // self.MARK_EVERY
         n = mark * self.MARK_EVERY
-        prev = -1                                   # read-back lines must still grow in size
+        prev = -1                                   # read-back sizes must not go back (as in _validate)
         with open(self.path, "rb") as f:
             f.seek(self._marks[mark])
             while n < stop:
@@ -251,7 +251,7 @@ class CheckpointIndex:
                         n += 1
                         continue
                     cp = self._load(line[:-1], n + 1)
-                if cp["tree_size"] <= prev:
+                if cp["tree_size"] < prev:
                     raise LogIntegrityError(f"{self.path.name} changed under the open log "
                                             f"(line {n + 1} is out of order)")
                 prev = cp["tree_size"]
