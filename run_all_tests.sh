@@ -623,6 +623,9 @@ echo
 echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
 $PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws1 ADR-012 S2-M: client-certificate identity (mTLS HTTP ingest, syslog over TLS; no cert / wrong CA / expired / revoked / bad CN / spoofed address never write sender_auth; real daemon exits 2 on a bad config) =="; LAST_HEADER="== ws1 ADR-012 S2-M: client-certificate identity =="
+$PY services/ws1-collectors/test_client_cert_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="; LAST_HEADER="== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="
 $PY tools/test_sender_trust_s2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

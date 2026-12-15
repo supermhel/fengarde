@@ -38,10 +38,12 @@ MAX_KEYS = 6
 _TRUE = ("1", "true", "yes", "on")
 
 #: ADR-012 S2: channel-authentication methods whose ``siem.sender.auth`` marker makes a key ``observed``. Only
-#: methods some ws1 listener really verifies belong here: ``token`` (per-sender HTTP ingest token). ``mtls`` and
-#: ``syslog_tls`` are named in the amendment but no ws1 listener terminates TLS, so they are NOT accepted (fail
-#: closed) until one does and has its own test.
-AUTHENTICATED_METHODS = frozenset({"token"})
+#: methods some ws1 listener really verifies belong here: ``token`` (per-sender HTTP ingest token), ``mtls`` (the
+#: ws1 client-certificate HTTP listener verified the certificate against the operator's client CA) and
+#: ``syslog_tls`` (RFC 5425 syslog over TLS, same verification); S2-M, tests in
+#: ``ws1-collectors/test_client_cert_identity.py``. ``proxy_mtls`` (a certificate verified by a reverse proxy and
+#: forwarded in a header) is named in the amendment but not built, so it is NOT accepted (fail closed).
+AUTHENTICATED_METHODS = frozenset({"token", "mtls", "syslog_tls"})
 
 
 def ws1_direct_is_set() -> bool:

@@ -149,6 +149,78 @@ prints the sender id only. Give the shipper that token as its `Authorization: Be
   good list (ws1's own loader reads the result) and on each bad class (skipped where no POSIX `sh`
   exists).
 
+### Sender identity by client certificate (ADR-012 S2-M)
+
+A per-sender token travels as a bearer header. A TLS client certificate is the alternative: ws1
+verifies it itself, so the shipper's private key never leaves the shipper. Opt-in overlay
+`infra/docker-compose.mtls.yml`:
+
+```sh
+# in infra/hardened.env
+FENGARDE_MTLS_DIR=/srv/fengarde/mtls      # server.pem, server.key, client-ca.pem (and crl.pem, optional)
+FENGARDE_MTLS_CRL_FILE=/run/fengarde/mtls/crl.pem   # optional
+FENGARDE_MTLS_BIND=10.0.5.2               # optional; default 127.0.0.1
+make up-hardened MTLS=1                   # also: make rotate-hardened MTLS=1, make check-surfaces MTLS=1
+```
+
+ws1 then listens on 8555/tcp (HTTPS `POST /v1/ingest`, the same query parameters and headers as the
+token listener, no `Authorization` header) and 6514/tcp (syslog over TLS, RFC 5425, octet-counting
+framing only: a newline-framed sender's first line closes the connection). rsyslog: `omfwd` with
+`StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
+`TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
+driver with `transport("tls")`, which frames by octet count (the `network()` driver does not).
+Not tested with either shipper yet. Both require a
+client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
+(`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`
+like a token id. These ports are not behind Caddy: a proxy that terminates TLS would hide the
+certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
+
+- **The client CA is the sender registry.** Use a CA that issues FENGARDE sender certificates and
+  nothing else: any certificate it signed names a sender by its CN. The CN must be 1-64 characters
+  of `A-Z a-z 0-9 . _ : @ -`, exactly one per certificate; others are refused (HTTP 403, syslog
+  connection closed). Give each sender certificate the `clientAuth` extended key usage; one that
+  lists only `serverAuth` is refused. **Issue no intermediate CA from it** (`pathLenConstraint=0` on
+  the sender CA): OpenSSL accepts a chain through a sub-CA, so a sub-CA could name any sender, and
+  ws1 does not limit the chain length.
+- **Files.** `server.pem` / `server.key` are ws1's own certificate for these two ports (its SAN must
+  match the name senders connect to). The directory is mounted read-only; ws1 runs as uid 10001, so
+  make the key readable for it (`chown 10001 server.key; chmod 0400 server.key`). A missing or
+  unreadable file, a `client-ca.pem` with no CA certificate, or a CRL file with no CRL stops ws1
+  with status 2; the strict check reports a listener missing one of its settings as OPEN first
+  (row `client-cert-ingest`).
+- **Rotation.** Issue the new certificate with the same CN, switch the shipper, let the old one
+  expire. Both name the same sender, so its evidence keys stay equal.
+- **Revocation.** Revoke at the CA, replace `crl.pem`, restart ws1 (`make up-hardened MTLS=1`
+  does not restart it for a file change: `docker compose ... restart ws1-collectors`). ws1 reads the
+  CRL only at start. Without a CRL, a certificate stays valid until it expires or the CA is replaced.
+  **With a CRL the check fails closed:** once the CRL is past its `nextUpdate`, every sender is
+  refused, so replace it (and restart ws1) before that date; and `crl.pem` needs a CRL of every CA
+  in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). ws1 stops at start
+  (status 2) on a CRL past its `nextUpdate` or not valid yet (unless a current CRL of the same CA
+  sits next to it), a certificate in `crl.pem`, or a CA
+  whose key identifier no CRL carries (CRLs and CAs matched by key identifier, so a rollover that
+  reuses the CA's name is caught). Where key identifiers are missing it only warns at start. ws1 does
+  not check a CRL's signature: one signed by another key is refused by OpenSSL at every handshake.
+  The start log shows the CRL's `crl_next_update`; a CRL that goes stale while ws1 runs is not
+  detected (watch `mtls_http_tls_handshake_failed` and `tls_syslog_tls_handshake_failed`).
+- **CA rollover.** Put both CAs in `client-ca.pem` (with a CRL: both CAs' CRLs in `crl.pem`), move
+  the senders, then remove the old CA and restart.
+- **Load.** Any host that can reach 8555 can hold its `INGEST_HTTP_MAX_CONCURRENT` slots (default
+  16) with handshakes it never finishes, 10 s at a time. Where ws1 sees each sender's own address,
+  set `INGEST_MTLS_MAX_CONN_PER_PEER` (for example 4; `mtls_http_conn_refused_peer` counts
+  refusals). Leave it off (the default) behind NAT or Docker Desktop, where every sender arrives
+  from one gateway address and the cap would let one host lock all of them out. The same holds for
+  6514 with `SYSLOG_TLS_MAX_CONN_PER_PEER` (default: the connection cap, i.e. no per-address
+  limit). Syslog over TLS has its own rate
+  budget (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, counters `tls_events_*`): plain UDP and TCP traffic
+  cannot spend it. Setting any `INGEST_MTLS_*` or `SYSLOG_TLS_*` variable switches that listener on:
+  without its certificate files ws1 stops with status 2.
+- **Tested zero-infra only** (`services/ws1-collectors/test_client_cert_identity.py`,
+  `tools/test_sender_trust_s2.py` section g, the overlay in `tools/test_check_open_surfaces.py`). The
+  overlay has not been booted on a live stack, and no real shipper has been tested as a client.
+- Bus outage: the certificate HTTP listener has no spool; it answers 503 and the shipper retries.
+  Syslog over TLS shares the syslog spool (`SYSLOG_SPOOL_PATH`) like the plain TCP listener.
+
 ### Evidence sealer (ADR-013 WP-2b)
 
 `ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. WS-3 publishes a `seal.leaves` message
@@ -247,6 +319,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
 | 2 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
+| 2 | Client-certificate ingest (ADR-012 S2-M) | off | off; `make up-hardened MTLS=1` adds ws1's HTTPS (8555) and syslog-over-TLS (6514) listeners, loopback unless `FENGARDE_MTLS_BIND`, a client certificate from the operator's client CA required (row `client-cert-ingest`) |
 | 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
 | 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
 | 4 | Demo credentials | the demo has defaults | no default credential anywhere; secrets come from `infra/hardened.env` (git-ignored) |
