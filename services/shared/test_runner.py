@@ -436,6 +436,39 @@ def _test_health_degraded():
 
 
 # --------------------------------------------------------------------------- #
+# health_info (ws10 follow-up, 2026-12-15): extra state on a 200 /health; it never changes the status,
+# cannot overwrite "status"/"service", and a broken provider is ignored.
+def _test_health_info():
+    import json
+    from http.server import ThreadingHTTPServer
+    state = runner.HealthState()
+    info = {"value": {"ingesting": True, "vouching": False, "status": "nope"}}
+
+    def provider():
+        if info["value"] is None:
+            raise RuntimeError("broken provider")
+        return info["value"]
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), runner._make_health_handler("t", state, health_info=provider))
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t", "ingesting": True, "vouching": False},
+              f"health_info adds its keys to a 200 answer without overwriting status/service ({body})")
+        info["value"] = None
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t"},
+              f"a broken health_info provider is ignored ({body})")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# --------------------------------------------------------------------------- #
 # P2.3: Metrics counts _process_message outcomes per topic, snapshot() is a
 # plain dict (JSON-able for /metrics).
 def _test_metrics_counts_outcomes():
@@ -602,6 +635,7 @@ def _test_depth_watchdog():
 # --------------------------------------------------------------------------- #
 def main():
     _test_health_degraded()
+    _test_health_info()
     _test_metrics_counts_outcomes()
     _test_topic_worker_bus_error_increments_metrics()
     _test_topic_worker_bus_error_each_path_counts()
