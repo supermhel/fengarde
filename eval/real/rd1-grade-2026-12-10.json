@@ -1,0 +1,488 @@
+{
+  "captures": [
+    {
+      "bad_lines": 0,
+      "capture": "run-20261210-173415",
+      "checksums_ok": true,
+      "computer_names": 1,
+      "event_counts": {
+        "Microsoft-Windows-Sysmon/Operational|1": 4059,
+        "Microsoft-Windows-Sysmon/Operational|11": 8,
+        "Microsoft-Windows-Sysmon/Operational|3": 9,
+        "Microsoft-Windows-Sysmon/Operational|5": 4056,
+        "Security|4624": 6,
+        "Security|4625": 9,
+        "Security|4634": 3,
+        "Security|4648": 3,
+        "Security|4672": 4,
+        "Security|4688": 4060,
+        "Security|4689": 4057,
+        "Security|4720": 1,
+        "Security|4722": 1,
+        "Security|4724": 1,
+        "Security|4726": 1,
+        "Security|4728": 1,
+        "Security|4729": 1,
+        "Security|4732": 2,
+        "Security|4733": 2,
+        "Security|4738": 1,
+        "Security|4798": 3,
+        "Security|4799": 4,
+        "Security|5379": 24,
+        "System|10016": 1,
+        "System|7023": 1
+      },
+      "files": {
+        "auditpol.txt": "826263448b5bdf409bec584f33ed386255f7c46b721a8a96f274f005eab4d371",
+        "capture.log": "336cd0a2da28631cda1809ea81927a4ea53d194631c08874fbdc523189a1e4ff",
+        "environment.json": "5732fc41252d2b9ad13bf52d6df65fd13347eba8896313f80cd07dd95d92dc17",
+        "fluentbit.stderr.txt": "c8f23f21b16c7894ee01a95aad6075081ee05c3a3795cbdd5417b75d704eb2e6",
+        "records.ndjson": "15fe7aed11c1d198f586841318b7d2f55d7c8201c58d3cd9017e9fcc2a119522",
+        "sequence-manifest.json": "a82eb191529e9ed132488cf0604682af36bb829819009cb69efbee1b3c2b74cb",
+        "sysmon-install.txt": "1860cf2e915e883146efbd018ac33a45b6f007c32e3d7aa4bb479d5b3c3d41c1"
+      },
+      "machine": "machine-1",
+      "records": 16318
+    }
+  ],
+  "causal": {
+    "alerts": 12,
+    "alerts_keyed": 4,
+    "gate": {
+      "bases_below_min": [
+        "process_tree"
+      ],
+      "claimable_bases": [],
+      "failures": [],
+      "key_shuffle": null,
+      "max_storyline_share": 1.0,
+      "reasons": [
+        "gradable links 1 < 40",
+        "storylines contributing 1 < 4",
+        "bases with >= 15 gradable links: 0 < 2",
+        "largest storyline share 1.000 > 0.4"
+      ],
+      "verdict": "insufficient_n"
+    },
+    "graded": {
+      "coverage": {
+        "k": 4,
+        "n": 12,
+        "value": 0.3333,
+        "wilson95": [
+          0.1381,
+          0.6094
+        ]
+      },
+      "declared_excluded": 0,
+      "direction_accuracy": {
+        "k": 1,
+        "n": 1,
+        "value": 1.0,
+        "wilson95": [
+          0.2065,
+          1.0
+        ]
+      },
+      "intra_step": 0,
+      "matched": 1,
+      "n_emitted_event_links": 1,
+      "n_gradable": 1,
+      "n_predicted": 1,
+      "n_truth": 1,
+      "order_counts": {
+        "concurrent": 1
+      },
+      "per_basis": {
+        "process_tree": {
+          "gradable": 1,
+          "matched": 1,
+          "predicted": 1
+        }
+      },
+      "precision": {
+        "k": 1,
+        "n": 1,
+        "value": 1.0,
+        "wilson95": [
+          0.2065,
+          1.0
+        ]
+      },
+      "recall": {
+        "k": 1,
+        "n": 1,
+        "value": 1.0,
+        "wilson95": [
+          0.2065,
+          1.0
+        ]
+      },
+      "reconstructed_excluded": 0,
+      "storyline": "rd1-capture",
+      "unmapped": 0
+    },
+    "incidents": 3,
+    "links_by_basis": {
+      "process_tree": 1
+    },
+    "non_gradable_by_reason": {},
+    "stream": "every record (Security + Sysmon); a per-capture sender token stamped by this harness (scope observed as the twin measures it; ws1 is not in the path)",
+    "truth": "Security 4688/4689 in EventRecordID order (independent of ProcessGuid)"
+  },
+  "dlq": {
+    "causal_run": {
+      "Security|4724": 1,
+      "Security|4729": 1,
+      "Security|4733": 2,
+      "Security|4738": 1,
+      "Security|4798": 3,
+      "Security|4799": 4,
+      "Security|5379": 24,
+      "System|10016": 1,
+      "System|7023": 1
+    },
+    "reconstructed_run": {
+      "Security|4724": 1,
+      "Security|4729": 1,
+      "Security|4733": 2,
+      "Security|4738": 1,
+      "Security|4798": 3,
+      "Security|4799": 4,
+      "Security|5379": 24
+    }
+  },
+  "facts": {
+    "causal_links": [
+      {
+        "basis": "process_tree",
+        "from_image": "net.exe",
+        "order": "concurrent",
+        "to_image": "net1.exe",
+        "trust": "observed"
+      }
+    ],
+    "children_whose_parent_start_is_not_in_stream_by_parent_image": {
+      "msedgewebview2.exe": 1,
+      "powershell.exe": 3495,
+      "services.exe": 6,
+      "svchost.exe": 10,
+      "winlogon.exe": 1
+    },
+    "reconstructed_links": [
+      {
+        "child_image": "conhost.exe",
+        "grade": "lifetime_tracked",
+        "parent_image": "appidpolicyconverter.exe"
+      },
+      {
+        "child_image": "conhost.exe",
+        "grade": "lifetime_tracked",
+        "parent_image": "mpcmdrun.exe"
+      }
+    ],
+    "same_pid_same_image_restart_gap_s": {
+      "1": 283,
+      "2": 489,
+      "3+": 2659
+    },
+    "top_images_4688": {
+      "cmd.exe": {
+        "distinct_pids": 575,
+        "starts": 4006
+      },
+      "conhost.exe": {
+        "distinct_pids": 5,
+        "starts": 5
+      },
+      "net.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "net1.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "powershell.exe": {
+        "distinct_pids": 5,
+        "starts": 5
+      },
+      "svchost.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "taskhostw.exe": {
+        "distinct_pids": 4,
+        "starts": 4
+      },
+      "whoami.exe": {
+        "distinct_pids": 3,
+        "starts": 3
+      }
+    },
+    "truths_agree": {
+      "children_with_both_truths": 22,
+      "same_parent": 22
+    }
+  },
+  "machines": [
+    "machine-1"
+  ],
+  "pairing": {
+    "ambiguous": 524,
+    "paired": 3535,
+    "starts": 4060,
+    "sysmon_1": 4059,
+    "sysmon_1_unpaired": 524,
+    "unpaired": 1
+  },
+  "reconstructed": {
+    "controls": {
+      "all_ok": false,
+      "controls_not_run": [
+        "swap",
+        "pid_shuffle",
+        "pid_compress",
+        "drop_parent_starts",
+        "arrival_jitter",
+        "state_loss",
+        "clock_step",
+        "cross_host",
+        "ancestor_chain"
+      ],
+      "drop_exits": {
+        "emitted": 2,
+        "grades": {
+          "lifetime_untracked": 2
+        },
+        "must": "every emitted link lifetime_untracked",
+        "ok": true
+      },
+      "mirror": {
+        "baseline": 2,
+        "children_outside_guard_in_both": {
+          "baseline_links": 1,
+          "children": 1527,
+          "mirror_links": 0
+        },
+        "emitted": 9,
+        "must": "emitted <= 0.05 x baseline",
+        "ok": false,
+        "wrong_links": [
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "hostname.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "ipconfig.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "ping.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "conhost.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "net.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "net.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          }
+        ],
+        "wrong_vs_sysmon_truth": 9
+      },
+      "shift_1h": {
+        "baseline": 2,
+        "emitted": 2,
+        "must": "every child's outcome and grade identical",
+        "ok": true
+      }
+    },
+    "gate": {
+      "cells": {
+        "win_security/lifetime_tracked": {
+          "failures": [],
+          "hosts": 1,
+          "max_host_share": 1.0,
+          "n": 2,
+          "precision": 1.0,
+          "precision_lb": 0.3424,
+          "reasons": [
+            "n 2 < 300",
+            "hosts 1 < 2",
+            "max host share 1.0 > 0.6"
+          ],
+          "verdict": "insufficient_n"
+        },
+        "win_security/lifetime_untracked": {
+          "failures": [],
+          "hosts": 0,
+          "max_host_share": null,
+          "n": 0,
+          "precision": null,
+          "precision_lb": null,
+          "reasons": [
+            "n 0 < 300",
+            "hosts 0 < 2"
+          ],
+          "verdict": "insufficient_n"
+        }
+      },
+      "controls_ok": false,
+      "thresholds": {
+        "max_host_share": 0.6,
+        "min_hosts": 2,
+        "min_n": 300,
+        "min_precision_lb": 0.95
+      }
+    },
+    "lineage_metrics": [
+      {
+        "lineage_chains_emitted": 2,
+        "lineage_clock_step_total": 0,
+        "lineage_compacted_hosts_total": 0,
+        "lineage_dropped_floors_forgotten_total": 0,
+        "lineage_dropped_hosts_held": 0,
+        "lineage_evicted_hosts_lifetime_cap_total": 0,
+        "lineage_evicted_hosts_tomb_cap_total": 0,
+        "lineage_evicted_hosts_total": 0,
+        "lineage_evicted_pid_units_total": 0,
+        "lineage_hosts": 1,
+        "lineage_lifetimes": 4060,
+        "lineage_missed_exit_total": 0,
+        "lineage_observed_exit": 4057,
+        "lineage_observed_start": 4060,
+        "lineage_pruned_lifetimes_total": 0,
+        "lineage_redelivered_total": 0,
+        "lineage_reject_host_cold_total": 599,
+        "lineage_reject_parent_start_unseen_total": 3461,
+        "lineage_reserved_unseen": 0,
+        "lineage_reuse_tombstone_total": 0,
+        "lineage_tombstones": 0
+      }
+    ],
+    "stream": "Security channel only, Fluent Bit write order; Sysmon removed (truth only)",
+    "tracker": {
+      "cells": {
+        "win_security/lifetime_tracked": {
+          "hosts": {
+            "machine-1": 2
+          },
+          "n": 2,
+          "precision": {
+            "k": 2,
+            "n": 2,
+            "value": 1.0,
+            "wilson95": [
+              0.3424,
+              1.0
+            ]
+          },
+          "unlabelled": 0
+        },
+        "win_security/lifetime_untracked": {
+          "hosts": {},
+          "n": 0,
+          "precision": {
+            "k": 0,
+            "n": 0,
+            "value": null,
+            "wilson95": null
+          },
+          "unlabelled": 0
+        }
+      },
+      "children": 4060,
+      "coverage": {
+        "k": 2,
+        "n": 4060,
+        "value": 0.0005,
+        "wilson95": [
+          0.0001,
+          0.0018
+        ]
+      },
+      "emitted": 2,
+      "emitted_unlabelled_counted_wrong": 0,
+      "gradable": 22,
+      "gradable_in_cold_host_window": 20,
+      "not_gradable_by_reason": {
+        "child_not_paired": 525,
+        "parent_sysmon_start_not_in_stream": 3513
+      },
+      "precision": {
+        "k": 2,
+        "n": 2,
+        "value": 1.0,
+        "wilson95": [
+          0.3424,
+          1.0
+        ]
+      },
+      "recall": {
+        "k": 2,
+        "n": 22,
+        "value": 0.0909,
+        "wilson95": [
+          0.0253,
+          0.2782
+        ]
+      }
+    },
+    "ws8_links": {
+      "by_hop": {},
+      "emitted": 0,
+      "precision": {
+        "k": 0,
+        "n": 0,
+        "value": null,
+        "wilson95": null
+      }
+    }
+  },
+  "schema": "fengarde.rd1-capture-grade/1"
+}
