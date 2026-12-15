@@ -272,7 +272,7 @@
           "10s": {
             "clock_steps": 2913,
             "emitted": 0,
-            "exits_held_applied": 1616,
+            "exits_held_applied": 1916,
             "precision": null,
             "precision_lb": null,
             "recall": 0.0
@@ -288,7 +288,7 @@
           "60s": {
             "clock_steps": 3734,
             "emitted": 0,
-            "exits_held_applied": 174,
+            "exits_held_applied": 12,
             "precision": null,
             "precision_lb": null,
             "recall": 0.0
@@ -299,11 +299,13 @@
         "reported": true
       },
       "clock_step": {
+        "baseline_links_across": 0,
         "clock_steps": 1,
         "emitted": 2,
+        "exercised": false,
         "links_across_step": 0,
-        "must": "no link across the 30 s step back; lineage_clock_step_total >= 1",
-        "ok": true
+        "must": "a baseline link across the step point; none across the 30 s step back; lineage_clock_step_total >= 1",
+        "ok": false
       },
       "controls_not_run": [],
       "cross_host": {
@@ -323,10 +325,11 @@
       },
       "drop_exits": {
         "emitted": 2,
+        "exercised": true,
         "grades": {
           "lifetime_untracked": 2
         },
-        "must": "every emitted link lifetime_untracked",
+        "must": "at least one link emitted (twin bar), and every emitted link lifetime_untracked",
         "ok": true
       },
       "drop_parent_starts": {
@@ -411,7 +414,8 @@
       "pid_shuffle": {
         "baseline_precision": 1.0,
         "emitted": 0,
-        "must": "pooled precision <= 0.25 x baseline",
+        "exercised": true,
+        "must": "a non-empty baseline; pooled precision <= 0.25 x baseline",
         "ok": true,
         "precision": null
       },
@@ -422,10 +426,12 @@
         "ok": true
       },
       "state_loss": {
+        "baseline_links_inside_window": 1,
         "baseline_precision": 1.0,
         "emitted": 1,
+        "exercised": true,
         "links_inside_lag_guard_after_restart": 0,
-        "must": "no link for a child inside 60 s after the restart; precision drops <= 0.01",
+        "must": "a baseline link inside 60 s after the restart point; no link there after the restart; precision drops <= 0.01",
         "ok": true,
         "precision": 1.0
       },
@@ -516,7 +522,7 @@
             "10s": {
               "clock_steps": 2913,
               "emitted": 1,
-              "exits_held_applied": 1616,
+              "exits_held_applied": 1916,
               "precision": 1.0,
               "precision_lb": 0.2065,
               "recall": 0.0455
@@ -532,7 +538,7 @@
             "60s": {
               "clock_steps": 3734,
               "emitted": 0,
-              "exits_held_applied": 174,
+              "exits_held_applied": 12,
               "precision": null,
               "precision_lb": null,
               "recall": 0.0
@@ -543,11 +549,13 @@
           "reported": true
         },
         "clock_step": {
+          "baseline_links_across": 0,
           "clock_steps": 1,
           "emitted": 22,
+          "exercised": false,
           "links_across_step": 0,
-          "must": "no link across the 30 s step back; lineage_clock_step_total >= 1",
-          "ok": true
+          "must": "a baseline link across the step point; none across the 30 s step back; lineage_clock_step_total >= 1",
+          "ok": false
         },
         "controls_not_run": [],
         "cross_host": {
@@ -567,10 +575,11 @@
         },
         "drop_exits": {
           "emitted": 22,
+          "exercised": true,
           "grades": {
             "lifetime_untracked": 22
           },
-          "must": "every emitted link lifetime_untracked",
+          "must": "at least one link emitted (twin bar), and every emitted link lifetime_untracked",
           "ok": true
         },
         "drop_parent_starts": {
@@ -586,13 +595,13 @@
         },
         "failed": [
           "ancestor_chain",
+          "clock_step",
           "mirror",
           "pid_compress",
           "swap"
         ],
         "gating": false,
         "held": [
-          "clock_step",
           "cross_host",
           "drop_exits",
           "drop_parent_starts",
@@ -656,7 +665,8 @@
         "pid_shuffle": {
           "baseline_precision": 1.0,
           "emitted": 0,
-          "must": "pooled precision <= 0.25 x baseline",
+          "exercised": true,
+          "must": "a non-empty baseline; pooled precision <= 0.25 x baseline",
           "ok": true,
           "precision": null
         },
@@ -745,7 +755,9 @@
         "lineage_evicted_hosts_tomb_cap_total": 0,
         "lineage_evicted_hosts_total": 0,
         "lineage_evicted_pid_units_total": 0,
+        "lineage_exit_displaced_total": 0,
         "lineage_exit_held_applied_total": 0,
+        "lineage_exit_held_capped_total": 0,
         "lineage_exit_held_expired_total": 5,
         "lineage_exit_held_total": 5,
         "lineage_exits_held": 0,

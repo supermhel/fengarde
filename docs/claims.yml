@@ -1626,7 +1626,7 @@ claims:
     reported not gated: delivery jitter (holds at 10 s; at 60 s the lower bound is 0.950 and recall 0.025,
     because reordering reads as clock steps; an exit delivered before its own start is held 10 s and closes
     it, ADR-012 S13 limit 1); two live holders of one PID (impossible on a real host)
-    drop the untracked precision to 0.941; without a per-sender token two streams under one host name share
+    drop the untracked precision to 0.942; without a per-sender token two streams under one host name share
     a tracker (10 cross-stream links); a lost parent start whose PID and image match an older process with
     no exit record links to that process (on a host without 4689 graded lifetime_untracked, 10 wrong of
     1924 under 20 % dropped starts; on a host with 4689 only when the old exit is lost too, and then graded
@@ -1663,27 +1663,33 @@ claims:
     insufficient_n (n 2 and 0 < 300, hosts 1 < 2; several sandbox runs on one machine count as one host,
     proposal 6.4).
     Tracker change since the first grade: an exit (4689) that arrives before its own start is held 10 s and
-    closes the late start (ADR-012 S13 limit 1); on this capture 3678 exits were held and 3583 applied, and
-    the baseline did not move. All 12 raw controls of proposal 6.3 now run on the real records with the
-    twin's bars. Hold: shift_1h, drop_exits, pid_shuffle (0 links), drop_parent_starts (recall 0.09 -> 0.05,
-    precision 1.0), state_loss, clock_step (1 step, 0 links across) and cross_host at observed scope (0
-    cross-stream links; 2 at asserted scope, reported). arrival_jitter is reported: no level emits a link
-    with the guard on. mirror FAILS, also re-measured with the cold-host guard off on both sides, a baseline
-    the guard does not suppress (22 links, 22 correct): 3 mirrored links, all wrong, against a bar of 1.1
-    (5 %, unchanged); before held exits it was 9. Residual mechanism (traced locally): under mirror each exit
-    of a reused PID arrives while the PID's previous holder is still open and closes that one instead of its
-    own process, so the wrong parent ends at the child's own second and the link is graded lifetime_tracked. Cannot be exercised on this capture, so not ok: swap (no swappable pair),
-    pid_compress (no cell with n >= 300) and ancestor_chain c and d (no chain past 8 hops, no child with two
-    alerted ancestors; a and b hold with the guard off). controls_ok is false. Every control also ran on the
-    guard-off counterfactual (reported, never gated).
+    closes the late start, within 10 s of the host's present only (ADR-012 S13 limit 1). Under the mirror
+    control 3678 exits were held and 3583 applied; the baseline run held 5, applied 0, and did not move.
+    All 12 raw controls of proposal 6.3 now run on the real records with the twin's bars, and a control
+    with nothing to exercise is not ok. Hold: shift_1h, drop_exits, pid_shuffle (2 links -> 0, little
+    power at n 2), drop_parent_starts (recall 0.09 -> 0.05, precision 1.0), state_loss (the one baseline
+    link inside the restart window is suppressed) and cross_host at observed scope (0 cross-stream links;
+    2 at asserted scope, reported). arrival_jitter is reported: no level emits a link with the guard on.
+    mirror FAILS, also re-measured with the cold-host guard off on both sides, a baseline the guard does
+    not suppress (22 links, 22 correct): 3 mirrored links, all wrong, against a bar of 1.1 (5 %,
+    unchanged); with the tracker before held exits it was 9 (measured locally, not in the JSON). Residual
+    mechanism (traced locally): under mirror each exit of a reused PID arrives while the PID's previous
+    holder is still open and closes that one instead of its own process, so the wrong parent ends at the
+    child's own second and the link is graded lifetime_tracked. Cannot be exercised on this capture, so
+    not ok: swap (no swappable pair), pid_compress (no cell with n >= 300), clock_step (no baseline link
+    straddles the step point, so "no link across" held before any step) and ancestor_chain c and d (no
+    chain past 8 hops, no child with two alerted ancestors; a and b hold with the guard off).
+    controls_ok is false. Every control also ran on the guard-off counterfactual (reported, never gated).
   exit: >-
-    Path to yes: (1) kit change: churn children (and nested children) from a parent started after the capture
-    begins reading and after the 60 s cold-host guard, plus a chain deeper than 8 hops, a child with two alerted
-    ancestors and a swappable one-child pair; (2) a capture from a second machine or OS install (run-lab.ps1 on a
-    lab VM) and a host without 4689 for the lifetime_untracked grade; (3) mirror on that larger baseline with the
-    same 5 % bar and, if the residual stays above it, a tracker decision for a parent whose exit falls on the
-    child's own second (the one-holder-off case), taken only if the twin shows it costs no recall. Then n >= 300 per grade from >= 2 hosts, no
-    host above 60 %, Wilson lower bound >= 0.95 and all 12 controls holding -> PASS.
+    Path to yes: (1) kit change: churn children (and nested children) from a parent started after the
+    capture begins reading and after the 60 s cold-host guard, plus a chain deeper than 8 hops, a child
+    with two alerted ancestors, a swappable one-child pair and a parent -> child pair straddling the
+    middle of the capture; (2) a capture from a second machine or OS install (run-lab.ps1 on a lab VM)
+    and a host without 4689 for the lifetime_untracked grade; (3) mirror on that larger baseline with the
+    same 5 % bar and, if the residual stays above it, a tracker decision for a parent whose exit falls on
+    the child's own second (the one-holder-off case), taken only if the twin shows it costs no recall.
+    Then n >= 300 per grade from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12
+    controls holding -> PASS.
 
 - id: evidence-tamper-evident
   area: evidence
