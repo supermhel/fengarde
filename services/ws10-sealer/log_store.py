@@ -9,6 +9,9 @@ Layout, one directory per tenant under the store root:
                                                collide on a case-insensitive
                                                file system)
     <root>/<...>/leaves.bin                    32-byte leaf hashes, appended in order
+    <root>/<...>/nodes.bin                     the tree's interior hashes (tile_store.py):
+                                               derived from leaves.bin, rebuilt at open
+                                               where it does not match
     <root>/<...>/checkpoints.jsonl             one signed checkpoint per line:
                                                {"body": <canonical JSON text>, "sig": <hex>}
 
@@ -42,6 +45,13 @@ Opening a log fsyncs `leaves.bin`, so every leaf an open log holds is
 `durable_size` (an fsync that fails at open refuses the log).
 Before each write the file size must equal what the in-memory tree expects.
 
+Memory is bounded (the tile store, ADR-013): the tree lives in `leaves.bin` and
+`nodes.bin` with only its O(log n) right frontier in memory (`tile_store`), and
+the checkpoints stay in `checkpoints.jsonl` with the last one and one offset
+per 256 lines in memory (:class:`CheckpointIndex`). Opening a log streams both
+files once, so a restart needs constant memory however large the log is; its
+time grows with the log.
+
 `<root>/<...>/published` holds how many of the tenant's checkpoints were
 published to the bus. It is a hint, not evidence, and is replaced rather than
 appended: a lost or stale value only republishes checkpoints, which ws3
@@ -71,10 +81,13 @@ from typing import Any, BinaryIO, Callable
 
 from shared import sealing
 
+import tile_store
+
 STORE_KIND = "local"
 WARNING = sealing.LOCAL_STORE_WARNING
 
 LEAVES = "leaves.bin"
+NODES = "nodes.bin"
 CHECKPOINTS = "checkpoints.jsonl"
 TENANT_FILE = "tenant"
 PUBLISHED = "published"
@@ -169,8 +182,78 @@ def _write_all(f: BinaryIO, data: bytes) -> None:
         view = view[n:]
 
 
+class CheckpointIndex:
+    """A tenant's stored checkpoints, read from `checkpoints.jsonl` on demand.
+
+    A list-like view (`len`, indexing, slicing, iteration) that keeps only the
+    last checkpoint and the byte offset of every 256th line in memory. A line
+    read back is parsed and its signature checked again (`load`), so a line
+    changed on disk after the log was opened is refused, never published."""
+
+    MARK_EVERY = 256
+
+    def __init__(self, path: Path, load: Callable[[bytes, int], dict]):
+        self.path = path
+        self._load = load
+        self._marks: list[int] = []
+        self._n = 0
+        self._last: dict | None = None
+
+    def _add(self, offset: int, rec: dict) -> None:
+        """Record line `len(self) + 1`, which starts at byte `offset`."""
+        if self._n % self.MARK_EVERY == 0:
+            self._marks.append(offset)
+        self._n += 1
+        self._last = rec
+
+    def __len__(self) -> int:
+        return self._n
+
+    def __bool__(self) -> bool:
+        return self._n > 0
+
+    def __iter__(self) -> Iterator[dict]:
+        return self.iter_from(0)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            start, stop, step = i.indices(self._n)
+            items = list(self.iter_from(start, stop)) if step > 0 else list(self)[i]
+            return items[::step] if step > 1 else items
+        if i < 0:
+            i += self._n
+        if not 0 <= i < self._n:
+            raise IndexError("checkpoint index out of range")
+        if i == self._n - 1:
+            assert self._last is not None
+            return self._last
+        return next(self.iter_from(i, i + 1))
+
+    def iter_from(self, start: int, stop: int | None = None) -> Iterator[dict]:
+        """Checkpoints `[start, stop)` in order, read from the file."""
+        stop = self._n if stop is None else min(stop, self._n)
+        if start >= stop:
+            return
+        mark = start // self.MARK_EVERY
+        n = mark * self.MARK_EVERY
+        with open(self.path, "rb") as f:
+            f.seek(self._marks[mark])
+            while n < stop:
+                if n == self._n - 1:
+                    assert self._last is not None
+                    yield self._last
+                    return
+                line = f.readline()
+                if not line.endswith(b"\n"):
+                    raise LogIntegrityError(f"{self.path.name} changed under the open log (line {n + 1} is gone)")
+                if n >= start:
+                    yield self._load(line[:-1], n + 1)
+                n += 1
+
+
 class TenantLog:
-    """One tenant's Merkle log on disk plus its in-memory tree.
+    """One tenant's Merkle log on disk (`leaves.bin`, `nodes.bin`,
+    `checkpoints.jsonl`), with O(log n) of it in memory.
 
     Not thread-safe: one writer per tenant log, one process per store root.
     """
@@ -180,10 +263,11 @@ class TenantLog:
         self._tenant_raw = _tenant_bytes(tenant_id)
         self.dir = tenant_dir(Path(root), tenant_id)
         self._verify = verify
-        self.log = sealing.MerkleLog()
-        self.checkpoints: list[dict] = []
+        self.log = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
+        self.checkpoints = CheckpointIndex(self.dir / CHECKPOINTS, self._load_stored)
         self.repaired_bytes = 0
         self.repairs: list[str] = []
+        self.nodes_rebuilt = 0                   # nodes.bin hashes rewritten or cut at open (derived data)
         self._poisoned: str | None = None
         self.durable_size = 0                    # leaves the last successful fsync of leaves.bin covered
         self.cut_back_failed: str | None = None
@@ -216,48 +300,64 @@ class TenantLog:
                                     f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
                                     f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
 
-        # 1. read, without changing anything
+        # 1. stream the leaves and checkpoints, changing nothing: every complete
+        # checkpoint is verified as the leaf stream passes its tree size.
         leaves_path = self.dir / LEAVES
-        data = leaves_path.read_bytes() if leaves_path.exists() else b""
         cps_path = self.dir / CHECKPOINTS
-        cps_data = cps_path.read_bytes() if cps_path.exists() else b""
-        keep = cps_data.rfind(b"\n") + 1
-        records = [self._parse_line(line, n) for n, line in enumerate(cps_data[:keep].split(b"\n")[:-1], 1)]
-        tail = cps_data[keep:]
-        covered = records[-1]["tree_size"] if records else 0
-        whole = len(data) - len(data) % sealing.HASH_SIZE
-        if whole < covered * sealing.HASH_SIZE:
-            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {LEAVES} holds {whole // 32} leaves, "
-                                    f"but checkpoint covers {covered}")
-        for i in range(0, whole, sealing.HASH_SIZE):
-            self.log.append_hash(data[i:i + sealing.HASH_SIZE])
+        lsize = leaves_path.stat().st_size if leaves_path.exists() else 0
+        whole = lsize - lsize % sealing.HASH_SIZE
+        n_leaves = whole // sealing.HASH_SIZE
+        stream = self.log.stream(n_leaves, self.dir / f".{NODES}.rebuild")
+        tail, keep, tail_cp = b"", 0, None
+        try:
+            prev = None
+            n = 0
+            if cps_path.exists():
+                with open(cps_path, "rb") as f:
+                    while True:
+                        offset = f.tell()
+                        line = f.readline()
+                        if not line:
+                            break
+                        if not line.endswith(b"\n"):
+                            tail = line
+                            break
+                        n += 1
+                        cp = self._parse_line(line[:-1], n)
+                        self._verify_streamed(cp, prev, stream, n_leaves)
+                        self.checkpoints._add(offset, cp)
+                        prev = cp
+                    keep = offset if tail else f.tell()
+            # 2. a crash-torn last checkpoint line is kept only if it verifies too
+            if tail:
+                tail_cp = self._try_parse_line(tail, n + 1)
+                if tail_cp is not None:
+                    try:
+                        self._verify_streamed(tail_cp, prev, stream, n_leaves)
+                    except LogIntegrityError:
+                        tail_cp = None
+            stream.finish()
+        except BaseException:
+            stream.abort()
+            raise
 
-        # 2. verify every complete checkpoint (raises LogIntegrityError)
-        prev = None
-        for cp in records:
-            self._validate(cp, prev)
-            prev = cp
-
-        # 3. only now repair a crash-torn tail
-        if whole != len(data):
-            self._quarantine(leaves_path, data[whole:], whole, "a partial leaf hash")
+        # 3. only now repair: nodes.bin (derived), a torn leaf, a torn checkpoint line
+        self.nodes_rebuilt = stream.commit()
+        if whole != lsize:
+            with open(leaves_path, "rb") as f:
+                f.seek(whole)
+                torn = f.read()
+            self._quarantine(leaves_path, torn, whole, "a partial leaf hash")
         if tail:
-            tail_cp = self._try_parse_line(tail, len(records) + 1)
             if tail_cp is not None:
-                try:
-                    self._validate(tail_cp, prev)
-                except LogIntegrityError:
-                    tail_cp = None
-            if tail_cp is not None:
-                with _open_append(cps_path) as f:
-                    _write_all(f, b"\n")
-                    os.fsync(f.fileno())
-                records.append(tail_cp)
+                with _open_append(cps_path) as fa:
+                    _write_all(fa, b"\n")
+                    os.fsync(fa.fileno())
+                self.checkpoints._add(keep, tail_cp)
                 self.repairs.append(f"{CHECKPOINTS}: kept a complete, correctly signed checkpoint "
                                     f"(line {tail_cp['_line']}) that lacked its newline")
             else:
                 self._quarantine(cps_path, tail, keep, "a partial checkpoint line")
-        self.checkpoints = records
 
         # 4. the leaves a previous process appended may never have been fsynced
         # (it died between append and sync): fsync them now, so every leaf an
@@ -271,6 +371,18 @@ class TenantLog:
                 raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {LEAVES} at open failed ({exc!r}); "
                                         "what is on disk is unknown") from None
         self.durable_size = self.size
+
+    def _verify_streamed(self, cp: dict, prev: dict | None, stream: tile_store.TreeStream, n_leaves: int) -> None:
+        """Advance the leaf stream to `cp`'s tree size, then run every check a
+        stored checkpoint must pass."""
+        size = cp.get("tree_size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            if size > n_leaves:
+                raise LogIntegrityError(f"tenant {self.tenant_id!r}: {LEAVES} holds {n_leaves} leaves, "
+                                        f"but checkpoint {cp['_line']} covers {size}")
+            if size >= stream.tree.size:
+                stream.advance_to(size)
+        self._validate(cp, prev)
 
     def _quarantine(self, path: Path, torn: bytes, keep: int, what: str) -> None:
         q = path.with_name(f"{path.name}.torn-{time.time_ns()}")
@@ -306,8 +418,15 @@ class TenantLog:
             raise LogIntegrityError(f"tenant {self.tenant_id!r}: {CHECKPOINTS} line {n} unreadable ({exc})") from None
         return {**body, "_body": body_bytes, "_sig": sig, "_line": n}
 
-    def _validate(self, cp: dict, prev: dict | None) -> None:
-        """Every check a stored checkpoint must pass, at load and before a write."""
+    def _load_stored(self, line: bytes, n: int) -> dict:
+        """A stored checkpoint line read back after open (CheckpointIndex):
+        parsed and its form, tenant and signature checked again."""
+        cp = self._parse_line(line, n)
+        self._check_signed(cp)
+        return cp
+
+    def _check_signed(self, cp: dict) -> None:
+        """Canonical form, tenant, signature and store of one checkpoint."""
         n = cp["_line"]
         who = f"tenant {self.tenant_id!r}: checkpoint {n}"
         try:
@@ -324,6 +443,12 @@ class TenantLog:
             raise LogIntegrityError(f"{who} signature does not verify")
         if cp["store"] != STORE_KIND:
             raise LogIntegrityError(f"{who} claims store {cp['store']!r}, but this store is {STORE_KIND!r}")
+
+    def _validate(self, cp: dict, prev: dict | None) -> None:
+        """Every check a stored checkpoint must pass, at load and before a write."""
+        self._check_signed(cp)
+        n = cp["_line"]
+        who = f"tenant {self.tenant_id!r}: checkpoint {n}"
         if prev is not None and (cp["tree_size"] < prev["tree_size"] or cp["time_ms"] < prev["time_ms"]):
             raise LogIntegrityError(f"{who} goes backwards")
         if cp["tree_size"] > self.size:
@@ -477,7 +602,10 @@ class TenantLog:
         if new_file:
             with self._poison_on_error(f"fsync of the directory entry for a new {LEAVES}"):
                 _fsync_dir(self.dir)
-        return [self.log.append_hash(h) for h in leaf_hashes]
+        # The leaves are in the file; a failure adding their nodes poisons the
+        # log, and the reopen rebuilds nodes.bin from leaves.bin.
+        with self._poison_on_error(f"writing {NODES}"):
+            return self.log.append_hashes(leaf_hashes)
 
     def write_checkpoint(self, body: bytes, sig: bytes) -> dict:
         """Persist a signed checkpoint. It must pass exactly the checks a stored
@@ -512,5 +640,5 @@ class TenantLog:
         if new_file:
             with self._poison_on_error(f"fsync of the directory entry for a new {CHECKPOINTS}"):
                 _fsync_dir(self.dir)
-        self.checkpoints.append(cp)
+        self.checkpoints._add(start, cp)
         return cp

@@ -2,8 +2,13 @@
 
 Consumes `seal.leaves` (group `cg-seal`) and produces `seal.receipts` and
 `seal.checkpoints` (contracts/bus-topics.md, "Evidence sealing"). `raw.events`
-is not consumed yet: raw leaves are WP-5. Nothing produces `seal.leaves` until
-WP-3 (ws3), so in a running stack this service is idle until then.
+is not consumed yet: raw leaves are WP-5. WS-3 produces `seal.leaves` (WP-3).
+
+Memory is bounded per tenant: the tree and the checkpoints stay on disk
+(`tile_store`, `log_store.CheckpointIndex`), and the dedupe map holds at most
+`dedupe_window` entries. A tick publishes at most `PUBLISH_MAX_PER_TICK`
+checkpoints per tenant, read from the file as it goes, so a lost watermark
+republishes the backlog over several ticks instead of loading it at once.
 
 Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 
@@ -70,6 +75,7 @@ TOPIC_CHECKPOINTS = "seal.checkpoints"
 DEADLETTER = f"{TOPIC_IN}.deadletter"
 RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 leaves per message
 DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
+PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
 
 _log = get_logger("ws10-sealer")
 
@@ -102,11 +108,16 @@ def parse_leaf(payload: Any) -> dict:
             "leaf_hash": sealing.leaf_hash(leaf_input)}
 
 
-def checkpoint_message(log: log_store.TenantLog, cp: dict) -> dict:
+_LOOKUP = object()
+
+
+def checkpoint_message(log: log_store.TenantLog, cp: dict, prev: Any = _LOOKUP) -> dict:
     """The `seal.checkpoints` payload for a stored checkpoint, with the
-    consistency proof from the tenant's previous checkpoint."""
-    idx = cp["_line"] - 1
-    prev = log.checkpoints[idx - 1] if idx > 0 else None
+    consistency proof from the tenant's previous checkpoint (`prev`; read
+    from the log when not given)."""
+    if prev is _LOOKUP:
+        idx = cp["_line"] - 1
+        prev = log.checkpoints[idx - 1] if idx > 0 else None
     prev_size = prev["tree_size"] if prev else 0
     proof = log.log.consistency_proof(prev_size, cp["tree_size"]) if 0 < prev_size < cp["tree_size"] else []
     return {"v": 1, "tenant_id": cp["tenant_id"], "kind": cp["kind"], "tree_size": cp["tree_size"],
@@ -146,8 +157,9 @@ class SealerService:
     def _reset_tenant(self, tenant: str) -> None:
         log = self.sealer.tenant(tenant)
         d: OrderedDict[bytes, int] = OrderedDict()
-        for i in range(max(0, log.size - self.dedupe_window), log.size):
-            d[log.log.leaf_hash_at(i)] = i
+        lo = max(0, log.size - self.dedupe_window)
+        for i, h in enumerate(log.log.leaf_hashes(lo, log.size), lo):
+            d[h] = i
         self._dedupe[tenant] = d
         stored = log.read_published()
         if stored is None and log.checkpoints:
@@ -312,8 +324,16 @@ class SealerService:
             for tenant in self.sealer.tenants():
                 log = self.sealer.tenant(tenant)
                 done = self._published.get(tenant, 0)
-                todo.extend((tenant, n, checkpoint_message(log, cp))
-                            for n, cp in enumerate(log.checkpoints[done:], done + 1))
+                if done >= len(log.checkpoints):
+                    continue
+                try:
+                    prev = log.checkpoints[done - 1] if done > 0 else None
+                    for n, cp in enumerate(log.checkpoints.iter_from(done, done + PUBLISH_MAX_PER_TICK), done + 1):
+                        todo.append((tenant, n, checkpoint_message(log, cp, prev)))
+                        prev = cp
+                except log_store.LogIntegrityError as exc:   # a stored line changed on disk
+                    self._fail(f"tenant {tenant!r}: {exc}")
+                    return out
             self.last_tick_ms = now
         # In order per tenant; the first failure stops that tenant's run, so the
         # watermark never passes a checkpoint that did not go out.
@@ -359,7 +379,7 @@ class SealerService:
         with self.lock:
             tenants = self.sealer.tenants()
             pending = sum(self.sealer.pending(t) for t in tenants)
-            # every leaf is held in memory (MerkleLog, about 150 bytes each): the capacity bound
+            # leaves on disk (64 bytes each with nodes.bin); memory does not grow with it
             total = sum(self.sealer.tenant(t).size for t in tenants)
         return {**self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING}

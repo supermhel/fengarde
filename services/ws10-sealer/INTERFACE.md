@@ -15,13 +15,15 @@ There is no Helm chart in this repository, so there is no Helm entry.
 | `service.py` | `SealerService`: the `seal.leaves` handler (single and batch) and the checkpoint tick. Validation, dedupe, append, fsync, receipts, checkpoint publishing, poison handling, health and metrics. Details below. |
 | `store_lock.py` | `StoreLock`: an exclusive, non-blocking OS lock on `<store>/.lock` (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows), held for the life of the process. A second sealer on the same store gets `StoreLocked` (design note DN-3). |
 | `keygen.py` | Writes the signing key once: a new Ed25519 key as a PKCS#8 PEM, mode 0400, via an O_EXCL temporary file and a hard link that never overwrites an existing key. Prints only the key id and the public key. Runs as the one-shot compose service `ws10-seal-keygen`. |
-| `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes) and `checkpoints.jsonl` (signed checkpoints). On open it re-checks every checkpoint: canonical body, tenant, signature, store kind, order, and root against the stored leaves; a mismatch raises `LogIntegrityError`. `write_checkpoint` runs the same checks before writing. A write that fails part-way is truncated back to the last good size; if that fails, the log is poisoned (`LogPoisoned`) and refuses writes until reopened. Any failed fsync (`sync()`, which `write_checkpoint` runs first and the service runs per batch), and any failure after data has reached a file, poisons the log the same way, because a later fsync can report success over pages the kernel dropped. A failed fsync of `leaves.bin` also cuts it back to `durable_size` (the leaves the last successful fsync covered) and fsyncs the cut, so a reopen cannot read leaves whose write failed back from the page cache; if the cut fails, `cut_back_failed` says why. Opening a log fsyncs `leaves.bin` (leaves a dead process appended), and an fsync that fails at open refuses the log. `published` holds how many checkpoints went out on the bus: a hint, not evidence (a lost value only republishes). Crash repair runs only after verification: a torn tail is moved to a `*.torn-<ns>` file, an unterminated line that is a complete signed checkpoint is kept, and every repair is listed in `repairs`. |
+| `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes), `nodes.bin` (the tree's interior hashes, `tile_store.py`) and `checkpoints.jsonl` (signed checkpoints, read back on demand through `CheckpointIndex`). On open it streams the files and re-checks every checkpoint: canonical body, tenant, signature, store kind, order, and root against the stored leaves; a mismatch raises `LogIntegrityError`. `write_checkpoint` runs the same checks before writing. A write that fails part-way is truncated back to the last good size; if that fails, the log is poisoned (`LogPoisoned`) and refuses writes until reopened. Any failed fsync (`sync()`, which `write_checkpoint` runs first and the service runs per batch), and any failure after data has reached a file, poisons the log the same way, because a later fsync can report success over pages the kernel dropped. A failed fsync of `leaves.bin` also cuts it back to `durable_size` (the leaves the last successful fsync covered) and fsyncs the cut, so a reopen cannot read leaves whose write failed back from the page cache; if the cut fails, `cut_back_failed` says why. Opening a log fsyncs `leaves.bin` (leaves a dead process appended), and an fsync that fails at open refuses the log. `published` holds how many checkpoints went out on the bus: a hint, not evidence (a lost value only republishes). Crash repair runs only after verification: a torn tail is moved to a `*.torn-<ns>` file, an unterminated line that is a complete signed checkpoint is kept, and every repair is listed in `repairs`. |
+| `tile_store.py` | The tile store: `DiskTree`, the tenant's Merkle tree on disk. `leaves.bin` plus `nodes.bin`, which holds every complete interior subtree hash in the order appends complete them, at an offset computed from its height and index; roots and proofs read O(log n) hashes. In memory only the right frontier (one hash per set bit of the size). `nodes.bin` is derived: never fsynced, recomputed from `leaves.bin` at every open (`TreeStream`, 1 MiB reads) and rebuilt from the first hash that does not match, into a temporary file that is moved in only after the log has verified. |
 | `sealer.py` | `Sealer`: opens and verifies every tenant log under its root at construction (`open_all`) and raises if any one fails, so it does not start on a log it cannot vouch for; leaves recovered without a checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries (such as `.lock`) are listed in `skipped_entries`. `tick` runs each tenant on its own and returns a `TickResult`: the checkpoints written and each failing tenant's error, so one bad tenant does not stop the rest. `reopen` drops a tenant's log and opens it again from disk, the only way past `LogPoisoned`. Also the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
 | `insecure_test_signer.py` | `InsecureTestSigner`: **test only, not a signature**. It is an HMAC-SHA256 that stands in so the store can be tested without a crypto dependency. Anyone holding its secret can forge it, and nobody else can check it. |
 | `ed25519_signer.py` | `Ed25519Signer` (from a seed, a PKCS#8 PEM or a generated key) and `TrustedKeys` (key id to public key; refuses the published small-order key encodings, non-canonical encodings (y >= p) and a second key under an existing id; `verify` returns False, never raises, for an unknown id, a non-bytes body or signature, or a wrong signature). |
 | `Dockerfile` | python:3.12-slim (digest-pinned), hash-pinned requirements, runs as uid 10001. The image has `/var/lib/fengarde/seal` (the logs) and `/run/fengarde/seal-key` (the key), both 0700. |
 | `test_sealer_core.py`, `test_ed25519_signer.py` | Core tests (WP-2a). |
 | `test_service_e2e.py` | WP-2b, memory bus: a `seal.leaves` message in through the shared runner, a signed `seal.checkpoints` message out. It checks the signature from the message fields and the public key alone, an inclusion proof built from `leaves.bin` on disk against the signed root, and a consistency proof between two checkpoints. Also receipts, dedupe, dead letters, chunking and metrics. |
+| `test_tile_store.py` | The tile store: the same layout, roots and proofs as the in-memory reference (`shared.sealing.MerkleLog`); a restart restores size, roots, proofs and checkpoints; `nodes.bin` missing, cut, too long or changed is rebuilt at open; a refused log is left as found; checkpoints read back from the file (a line changed after open is refused); memory measured with `tracemalloc` stays flat at 4x the leaves (open, reopen, append); the service rebuilds its dedupe map from disk and republishes a lost backlog at most `PUBLISH_MAX_PER_TICK` per tick. |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
 
 Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/shared/sealing.py` (WP-1).
@@ -56,7 +58,7 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   stored checkpoints are published in order; a failed publish stops that tenant's run until the next tick, so
   none is skipped. How many went out is kept in the tenant's `published` file, so a restart or a reopen
   publishes exactly the ones not yet out; a missing file republishes them all (WS-3 is idempotent on
-  `(tenant_id, tree_size)`).
+  `(tenant_id, tree_size)`), at most 500 per tenant per tick (`PUBLISH_MAX_PER_TICK`), read from the file.
 - **Bad input never blocks a log.** A message that fails validation goes to `seal.leaves.deadletter` with a
   reason that names the field (never the content), is counted, and is acked.
 - **A poisoned log** fails that tenant's messages (unacked, so they are redelivered) and is reopened at once,
@@ -85,11 +87,19 @@ the error says were fsynced, then delete `HALT`; the next start re-verifies the 
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** Every leaf hash of every tenant is held in memory: the Merkle tree costs about 150 bytes per
-leaf, and the dedupe map about 200 bytes per remembered leaf (up to `SEAL_DEDUPE_WINDOW`, so about 19 MiB per
-active tenant at the default). Measured with `tracemalloc` on 200,000 leaves (2026-12-10). In the homelab
-profile's 256 MiB limit that is roughly 1.3 million leaves in total for one tenant, less per extra tenant.
-`/metrics` reports `leaves_total` (all tenants) so the bound can be watched. Tiles on disk (below) lift it.
+**Capacity.** Memory no longer grows with the log (the tile store, `tile_store.py`).
+- **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
+  256 checkpoints. The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
+  19 MiB per active tenant at the default.
+- **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
+  and 160,000 leaves; reopening peaks at the 1 MiB read buffer either way.
+- **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint. Nothing is
+  pruned, as ADR-013 keeps the log.
+- **Start time:** grows with the log. Every start re-verifies every checkpoint against the stored leaves,
+  about 8 s per million leaves (measured on a development laptop, 2026-12-15: 1,000,000 leaves reopened in 8.4 s with a 1 MiB peak). The service reports healthy once that is done; nothing waits for it, and WS-3's leaves
+  queue on the bus meanwhile.
+- **Watching it:** `/metrics` reports `leaves_total` (all tenants).
+- **Still open:** the number of tenants is not capped (below).
 
 ## The signing key
 
@@ -155,8 +165,11 @@ The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like e
 
 ## Not built yet
 
-- **Tiles.** WS-10 writes no tile store; `leaves.bin` is the proof source, and the whole tree is held in memory
-  (see Capacity). WS-3 reading proofs (tiles, or `leaves.bin` read-only) is a follow-up before WP-4.
+- **WS-3 reading proofs.** WS-10 keeps the tree on disk (`leaves.bin`, `nodes.bin`); WS-3 reading proofs from
+  them (a read-only mount, ADR-013) or asking WS-10 for them is a follow-up before WP-4.
+- **A faster start.** Every start re-reads every leaf (see Capacity). Verifying in the background after the
+  start, from a trusted `nodes.bin`, would bound the start time; it changes when the sealer vouches for a log,
+  so it is an owner decision.
 - **A tenant cap or allow-list.** Any valid `tenant_id` on `seal.leaves` gets a log; which tenants may (the
   tenants config, or a cap) is an open decision. Since WP-3 the producer sends only tenant ids WS-3's router
   accepts (lowercase letters, digits and hyphens, at most 63 characters, or `default`), which bounds their
