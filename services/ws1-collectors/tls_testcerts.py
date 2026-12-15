@@ -26,7 +26,7 @@ DAY = dt.timedelta(days=1)
 @dataclass
 class Issued:
     cert: x509.Certificate
-    key: object
+    key: ec.EllipticCurvePrivateKey
     pem: str        # certificate file
     key_pem: str    # private key file
 

@@ -196,7 +196,8 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
   **With a CRL the check fails closed:** once the CRL is past its `nextUpdate`, every sender is
   refused, so replace it (and restart ws1) before that date; and `crl.pem` needs a CRL of every CA
   in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). ws1 stops at start
-  (status 2) on a CRL past its `nextUpdate` or not valid yet, a certificate in `crl.pem`, or a CA
+  (status 2) on a CRL past its `nextUpdate` or not valid yet (unless a current CRL of the same CA
+  sits next to it), a certificate in `crl.pem`, or a CA
   whose key identifier no CRL carries (CRLs and CAs matched by key identifier, so a rollover that
   reuses the CA's name is caught). Where key identifiers are missing it only warns at start. ws1 does
   not check a CRL's signature: one signed by another key is refused by OpenSSL at every handshake.

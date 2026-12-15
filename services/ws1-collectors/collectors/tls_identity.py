@@ -71,10 +71,12 @@ def build_server_context(cert_file: Optional[str], key_file: Optional[str], clie
 
     Raises ValueError (a setting is missing, the CA file holds no CA certificate, the CRL file holds no CRL) or
     OSError / ssl.SSLError (a file is unreadable or not PEM). Messages name the setting, never file contents."""
-    for label, path in (("server certificate", cert_file), ("server key", key_file),
-                        ("client CA", client_ca_file)):
-        if not path or not str(path).strip():
-            raise ValueError(f"{what}: the {label} file is not set")
+    if not cert_file or not str(cert_file).strip():
+        raise ValueError(f"{what}: the server certificate file is not set")
+    if not key_file or not str(key_file).strip():
+        raise ValueError(f"{what}: the server key file is not set")
+    if not client_ca_file or not str(client_ca_file).strip():
+        raise ValueError(f"{what}: the client CA file is not set")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.verify_mode = ssl.CERT_REQUIRED
@@ -243,17 +245,28 @@ def check_crl_coverage(client_ca_file: str, crl_file: str, *, what: str = "TLS",
     except (ValueError, IndexError, UnicodeDecodeError) as exc:
         raise ValueError(f"{what}: cannot read the client CA or CRL file ({type(exc).__name__})") from None
     warnings: List[str] = []
-    for _issuer, this_update, next_update, _aki in crls:
+
+    def current(this_update: float, next_update: Optional[float]) -> bool:
+        return this_update <= now and (next_update is None or next_update > now)
+
+    for issuer, this_update, next_update, aki in crls:
         if next_update is None:
             warnings.append(f"{what}: a CRL in the CRL file has no nextUpdate (ws1 cannot tell when it goes stale)")
-        elif next_update <= now:
-            raise ValueError(f"{what}: a CRL in the CRL file is past its nextUpdate: OpenSSL would refuse every "
-                             "sender; publish a fresh CRL")
+        if current(this_update, next_update):
+            continue
+        # OpenSSL uses the best CRL of an issuer: a stale or early one next to a current one of the SAME issuer is
+        # harmless (same key identifier, or same issuer name when neither has one)
+        if any(current(t, n) for i, t, n, k in crls
+               if (k == aki if aki is not None and k is not None else i == issuer)):
+            continue
         if this_update > now:
             raise ValueError(f"{what}: a CRL in the CRL file is not valid yet (thisUpdate in the future): OpenSSL "
                              "would refuse every sender")
+        raise ValueError(f"{what}: a CRL in the CRL file is past its nextUpdate: OpenSSL would refuse every "
+                         "sender; publish a fresh CRL")
     akis = {aki for _i, _t, _n, aki in crls if aki is not None}
-    all_have_aki = bool(crls) and len(akis) == len(crls)
+    # every CRL carries a key identifier (several CRLs of one CA share one: compare per CRL, not set size)
+    all_have_aki = bool(crls) and all(aki is not None for _i, _t, _n, aki in crls)
     issuers = {issuer for issuer, _t, _n, _a in crls}
     missing = undecided = 0
     for subject, ski in cas:

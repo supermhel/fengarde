@@ -748,8 +748,8 @@ def evaluate(cfg: dict) -> list[Finding]:
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
         on, broken = [], []
-        for label, names, crl, extra in CERT_LISTENERS:
-            if not _cert_listener_on(ws1, names, crl, extra):
+        for label, names, crl, switch in CERT_LISTENERS:
+            if not _cert_listener_on(ws1, names, crl, switch):
                 continue
             missing = [n for n in names if not ws1.get(n, "").strip()]
             if missing:

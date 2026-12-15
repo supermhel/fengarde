@@ -215,6 +215,15 @@ def main() -> int:
     Path(rollover).write_bytes(Path(pki.ca_a.pem).read_bytes() + Path(ca_a2.pem).read_bytes())
     check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, rollover, crl_file=crl))),
           "1 a CA rollover reusing the subject name, with only the old CA's CRL: refused at start (key identifiers)")
+    two_old = str(Path(tmp.name) / "two-old-crls.pem")
+    Path(two_old).write_bytes(Path(crl).read_bytes() + Path(pki.crl_pem()).read_bytes())
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, rollover, crl_file=two_old))),
+          "1 the same rollover with TWO CRLs of the old CA: still refused (key ids compared per CRL, not as a set)")
+    stale_and_fresh = str(Path(tmp.name) / "stale-and-fresh.pem")
+    Path(stale_and_fresh).write_bytes(Path(pki.crl_pem(last=-10 * DAY, next_=-DAY)).read_bytes()
+                                      + Path(crl).read_bytes())
+    check(not refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=stale_and_fresh)),
+          "1 a stale CRL next to a current one of the SAME CA: accepted (OpenSSL uses the current one)")
     check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
                                                     crl_file=pki.crl_pem(last=DAY, next_=8 * DAY)))),
           "1 a CRL that is not valid yet (thisUpdate in the future) is refused at start")
@@ -223,7 +232,7 @@ def main() -> int:
     from cryptography.x509.oid import NameOID  # noqa: PLC0415
     printable = cx509.Name([cx509.NameAttribute(NameOID.COMMON_NAME, pki.ca_a.cert.subject.get_attributes_for_oid(
         NameOID.COMMON_NAME)[0].value, _type=_ASN1Type.PrintableString)])
-    warned = []
+    warned: list = []
     check(not refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
                                                    crl_file=pki.crl_pem(issuer_name=printable))),
           "1 the CRL's issuer name in another string type than the CA's, same key identifier: accepted (no false "
@@ -431,9 +440,10 @@ def main() -> int:
               "6 a CN that is no sender id (a space, a trailing newline): connection closed before any frame, counted, "
               "nothing produced")
         real_time = tcp_mod.time
-        tcp_mod.time = type("_Later", (), {"time": staticmethod(lambda: real_time.time() + 3650 * 86400),
-                                           "sleep": staticmethod(real_time.sleep),
-                                           "monotonic": staticmethod(real_time.monotonic)})
+        later = type("_Later", (), {"time": staticmethod(lambda: real_time.time() + 3650 * 86400),
+                                    "sleep": staticmethod(real_time.sleep),
+                                    "monotonic": staticmethod(real_time.monotonic)})
+        tcp_mod.time = later  # type: ignore[assignment]
         try:
             syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE)])
             expired_closed = wait_for(lambda: s.events_tls_cert_expired == 1)
@@ -447,17 +457,17 @@ def main() -> int:
               "metrics: the syslog TLS counters are exported")
     finally:
         s.stop()
-    a = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
-    b = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "beta", KEY.encode()))
-    a2 = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
-    plain = build_raw_event("same line", deterministic_id=True)
-    check(a["meta"]["ingest_id"] == a2["meta"]["ingest_id"] != b["meta"]["ingest_id"]
-          and plain["meta"]["ingest_id"] not in (a["meta"]["ingest_id"], b["meta"]["ingest_id"])
-          and "sender_auth" not in plain["meta"],
+    ev_a = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
+    ev_b = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "beta", KEY.encode()))
+    ev_a2 = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
+    ev_plain = build_raw_event("same line", deterministic_id=True)
+    check(ev_a["meta"]["ingest_id"] == ev_a2["meta"]["ingest_id"] != ev_b["meta"]["ingest_id"]
+          and ev_plain["meta"]["ingest_id"] not in (ev_a["meta"]["ingest_id"], ev_b["meta"]["ingest_id"])
+          and "sender_auth" not in ev_plain["meta"],
           "6 deterministic ids: the same sender repeats its id, another sender (or no sender) gets another")
     forged_line = json.dumps(["sender-v1", "syslog_tls", "alpha", "generic_syslog", "same line"],
                              separators=(",", ":"))
-    check(build_raw_event(forged_line, deterministic_id=True)["meta"]["ingest_id"] != a["meta"]["ingest_id"],
+    check(build_raw_event(forged_line, deterministic_id=True)["meta"]["ingest_id"] != ev_a["meta"]["ingest_id"],
           "6 a plaintext line spelling out alpha's digest input does not get alpha's ingest_id (domain separated)")
     bus = Bus()
     s = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=ctx,
@@ -576,11 +586,11 @@ def main() -> int:
                            "SYSLOG_TLS_CRL_FILE": ""})):
         env = daemon_env(**extra)
         env = {k: v for k, v in env.items() if v}
-        proc = subprocess.run([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-        out = proc.stdout + proc.stderr
-        check(proc.returncode == 2 and KEY not in out and "is configured but did not start" in out,
-              f"7 {label}: the daemon exits with status 2, saying which listener did not start ({proc.returncode})")
+        ran = subprocess.run([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        out = ran.stdout + ran.stderr
+        check(ran.returncode == 2 and KEY not in out and "is configured but did not start" in out,
+              f"7 {label}: the daemon exits with status 2, saying which listener did not start ({ran.returncode})")
 
     tmp.cleanup()
     print()

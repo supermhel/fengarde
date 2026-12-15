@@ -427,7 +427,7 @@ def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: flo
             ctx = build_server_context(env.get("SYSLOG_TLS_CERT_FILE"), env.get("SYSLOG_TLS_KEY_FILE"),
                                        env.get("SYSLOG_TLS_CLIENT_CA_FILE"), env.get("SYSLOG_TLS_CRL_FILE"),
                                        what="syslog over TLS (SYSLOG_TLS_*)", warn=log.warn)
-            listener = SyslogTCPServer(
+            tls_listener = SyslogTCPServer(
                 bus, tls_context=ctx, metrics_prefix="tls_", framing=FRAMING_OCTET,
                 host=env.get("SYSLOG_TLS_HOST", TCP_DEFAULT_HOST),
                 port=_int_env("SYSLOG_TLS_PORT", SYSLOG_TLS_DEFAULT_PORT, log, crash_on_bad=True),
@@ -439,11 +439,11 @@ def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: flo
                 # a Docker Desktop gateway every sender shares one address (review of #322)
                 max_connections_per_peer=_int_env("SYSLOG_TLS_MAX_CONN_PER_PEER", tls_max_conns, log),
                 spool=spool, logger=log)
-            listener.start()
+            tls_listener.start()
         except (ValueError, OSError) as exc:
             fail("syslog over TLS", exc)
-        started.append(("syslog-tls", listener))
-        log.info("syslog over TLS listening", host=listener.host, port=listener.port,
+        started.append(("syslog-tls", tls_listener))
+        log.info("syslog over TLS listening", host=tls_listener.host, port=tls_listener.port,
                  crl=bool(env.get("SYSLOG_TLS_CRL_FILE")), crl_next_update=_crl_due(env.get("SYSLOG_TLS_CRL_FILE")))
     return started
 

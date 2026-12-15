@@ -319,7 +319,7 @@ class SyslogTCPServer:
 
     def _conn_loop(self, conn: socket.socket, peer_ip: str) -> None:
         buffer = bytearray()
-        state = {"lf": False, "sender": None}
+        state: dict = {"lf": False, "sender": None}
         not_after = None
         try:
             if self.tls_context is not None:
@@ -410,7 +410,7 @@ class SyslogTCPServer:
 
     def _drain_octet(self, peer_ip: str, buffer: bytearray, state: Optional[dict] = None) -> bool:
         """Dispatch every complete ``MSG-LEN SP MSG`` frame in ``buffer`` (consumed in place). False = violation."""
-        st = state if state is not None else {"lf": False}
+        st: dict = state if state is not None else {"lf": False}
         pos = 0
         while True:
             if st["lf"] and pos < len(buffer):
