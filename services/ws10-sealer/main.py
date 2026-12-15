@@ -229,14 +229,15 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
     service (`SealerService.verify_tenant`, fail closed); an I/O error
     un-vouches the log, so the loop goes back to the quick retries for it and
     nothing is signed meanwhile."""
-    retry_s = START_RETRY_S
     announced = False
     while not shutdown.is_set():
         res: dict[str, str] = {}
         try:
-            # each log on its own schedule (review of #329): one log failing with I/O errors does not
-            # hold back the periodic re-check of the others
-            res = service.verify_all(pause_s=pause_s, stop=shutdown, reverify_s=reverify_s)
+            # each log on its own schedule (review of #329): a log failing with I/O errors backs off on
+            # its own (doubling from START_RETRY_S, at most MAX_VERIFY_BACKOFF_S; `verify_backoff_s`),
+            # and every other log keeps its periodic re-check
+            res = service.verify_all(pause_s=pause_s, stop=shutdown, reverify_s=reverify_s,
+                                     retry_s=START_RETRY_S, max_backoff_s=MAX_VERIFY_BACKOFF_S)
             if "halted" in res.values():
                 return
         except Exception as exc:  # noqa: BLE001 -- fail closed: the sealer stops, nothing more is signed
@@ -246,14 +247,7 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
         if vouching and not announced:
             _log.info("every log verified in full", tenants=len(res))
             announced = True
-        # An I/O error that persists (a bad sector) would re-read the log back to back: back off,
-        # doubling up to SEAL_REVERIFY_S and at most MAX_VERIFY_BACKOFF_S; any pass without an
-        # error starts again at START_RETRY_S. The wait is the `verify_backoff_s` metric.
-        failing = "error" in res.values()
-        retry_s = min(retry_s * 2, reverify_s, MAX_VERIFY_BACKOFF_S) if failing else START_RETRY_S
-        service.verify_backoff_s = retry_s if failing else 0.0
-        due_s = service.next_due_s(reverify_s)
-        wait = due_s if vouching else min(retry_s, due_s)
+        wait = service.next_wake_s(reverify_s)       # the next re-check due or back-off ending
         if shutdown.wait(max(wait, min(START_RETRY_S, reverify_s))):
             return
 

@@ -187,7 +187,7 @@ class SealerService:
         self.tenants_allowed = tenants
         if tenants is not None and tenants.stale is not None:
             self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
-        self.verify_backoff_s = 0.0                      # set by main.verify_loop; a metric
+        self.verify_backoff_s = 0.0                      # longest back-off of a failing log (verify_all); a metric
         self._unknown_log: tuple[int, int] = (0, 0)       # (minute window start ms, lines logged in it)
         # background verify: tenant -> (leaves done, leaves to check) of the running check
         self.verify_progress: dict[str, tuple[int, int]] = {}
@@ -195,6 +195,8 @@ class SealerService:
         # per-tenant schedule of the periodic re-check (time.monotonic(): the passed-in clock may be fake)
         self._started_at = time.monotonic()
         self._verified_at: dict[str, float] = {}
+        # per-tenant back-off of a log failing with I/O errors: tenant -> (wait s, monotonic retry time)
+        self._backoff: dict[str, tuple[float, float]] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
@@ -564,15 +566,18 @@ class SealerService:
         self._fail(f"{reason}; {note}")
 
     def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
-                   stop: threading.Event | None = None, reverify_s: float | None = None) -> dict[str, str]:
+                   stop: threading.Event | None = None, reverify_s: float | None = None,
+                   retry_s: float = 5.0, max_backoff_s: float = 3600.0) -> dict[str, str]:
         """`verify_tenant` for every open log, one at a time; stops at the
         first halt or when `stop` is set.
 
         With `reverify_s` (the verify thread) each log is scheduled on its own
         (review of #329): a log not vouched for gets a start-up verify at once,
         a vouched one a low-priority re-check (`pause_s`) when its last full
-        verify is `reverify_s` old, else "not-due". So one log failing with
-        I/O errors does not hold back the re-checks of the others."""
+        verify is `reverify_s` old, else "not-due". A log whose verify ended
+        in an I/O error is retried after `retry_s`, then twice as long each
+        time, at most `max_backoff_s` ("backing-off" meanwhile), on its own:
+        it neither holds back nor is woken by the re-checks of the others."""
         results: dict[str, str] = {}
         with self.lock:
             tenants = self.sealer.tenants()
@@ -587,6 +592,9 @@ class SealerService:
                 if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
                     results[tenant] = "not-due"
                     continue
+                if not this_periodic and tenant in self._backoff and self._backoff[tenant][1] > time.monotonic():
+                    results[tenant] = "backing-off"
+                    continue
             try:
                 results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause, stop=stop)
             except Exception as exc:  # noqa: BLE001 -- fail closed, as for a failed verify
@@ -599,8 +607,16 @@ class SealerService:
                         self.counters["verify_failures"] += 1
                         self._fail(reason)
                 results[tenant] = "halted"
+            if results[tenant] == "error":
+                prev = self._backoff.get(tenant, (0.0, 0.0))[0]
+                wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
+                self._backoff[tenant] = (wait, time.monotonic() + wait)
+            elif results[tenant] in ("ok", "rebuilt"):
+                self._backoff.pop(tenant, None)
             if results[tenant] == "halted":
                 break
+        # the longest current back-off of a failing log (0: none failing)
+        self.verify_backoff_s = max((w for w, _ in self._backoff.values()), default=0.0)
         return results
 
     def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
@@ -608,14 +624,23 @@ class SealerService:
         last = self._verified_at.get(tenant, self._started_at)
         return max(0.0, last + reverify_s - time.monotonic())
 
-    def next_due_s(self, reverify_s: float) -> float:
-        """Seconds until the next vouched log's re-check is due (`reverify_s` if none)."""
+    def next_wake_s(self, reverify_s: float) -> float:
+        """Seconds until the verify thread has work: a vouched log's re-check
+        due, or a failing log's back-off ending (`reverify_s` if neither)."""
         try:
             tenants = self.sealer.tenants()
         except RuntimeError:
             return 0.0
-        waits = [self.seconds_until_due(t, reverify_s) for t in tenants
-                 if (log := self.sealer.open_log(t)) is not None and log.vouched]
+        now = time.monotonic()
+        waits = []
+        for t in tenants:
+            log = self.sealer.open_log(t)
+            if log is None:
+                continue
+            if log.vouched:
+                waits.append(self.seconds_until_due(t, reverify_s))
+            else:
+                waits.append(max(0.0, self._backoff[t][1] - now) if t in self._backoff else 0.0)
         return min(waits, default=reverify_s)
 
     def vouching(self) -> bool:
@@ -665,5 +690,5 @@ class SealerService:
                 "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None),
                 # 1 while the list in use could not be saved as the last good list (retried every tick)
                 "tenant_list_unsaved": int(self.tenants_allowed is not None and self.tenants_allowed.unsaved is not None),
-                # seconds until the next verify while a log fails with I/O errors (backs off; 0: none)
+                # the longest per-log back-off while a log fails with I/O errors (0: none failing)
                 "verify_backoff_s": self.verify_backoff_s}

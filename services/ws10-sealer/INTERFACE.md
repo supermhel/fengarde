@@ -110,9 +110,10 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
   of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not a verdict:
   it un-vouches the log, so nothing more is signed for it, and the thread retries it until a full verify
-  passes, after 5 s and then backing off (doubling, at most `SEAL_REVERIFY_S` and one hour) while the
-  error persists (`verify_errors`, `tenants_unvouched`, and `verify_backoff_s`, the current wait, 0 when
-  no log is failing). `/health` answers 200 with `ingesting` and
+  passes, after 5 s and then backing off on its own (doubling, at most one hour) while the error persists;
+  the other logs keep their periodic re-checks, and those do not wake the failing log early
+  (`verify_errors`, `tenants_unvouched`, and `verify_backoff_s`, the longest current wait of a failing
+  log, 0 when none is failing). `/health` answers 200 with `ingesting` and
   `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
   `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
   and `last_full_verify_ms` (the oldest full verify of any open log).

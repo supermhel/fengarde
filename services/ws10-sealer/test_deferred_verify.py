@@ -37,8 +37,9 @@ Covers:
      JSON nesting, an over-long line) and any unexpected exception, at start
      or in the periodic re-check, halt and write HALT; nothing more is
      signed. An I/O error is not a verdict: the log is un-vouched (nothing
-     signed) until the next full verify passes; the retries back off (doubling,
-     capped) and `verify_backoff_s` shows the wait.
+     signed) until the next full verify passes; its retries back off on their
+     own (doubling, capped; `verify_backoff_s`), and the other logs keep their
+     periodic re-checks (review of #329, D2-2).
   9. `main.verify_loop`: the start pass, then periodic re-checks; a halt
      ends the loop; an exception escaping `verify_all` stops the sealer.
      `main.interval_problems` refuses NaN, infinity, zero and values past
@@ -678,6 +679,7 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
           f"a persistent I/O error backs off, doubling up to SEAL_REVERIFY_S ({len(runs)} runs in 1.5 s, "
           f"verify_backoff_s={backoff_during})")
     runs.clear()
+    service10._backoff.clear()           # start the cap run from a fresh back-off (it is kept per tenant)
     stop11 = threading.Event()
     with mock.patch.object(log_store.TenantLog, "verify_files", io_error), \
             mock.patch.object(ws10main, "START_RETRY_S", 0.02), mock.patch.object(ws10main, "MAX_VERIFY_BACKOFF_S", 0.08):
@@ -710,26 +712,34 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
     build(two, "beta")
     service13 = svc.SealerService(sealer(two, defer=True), Bus(), clock=Clock())
     per_tenant: dict[str, int] = {"acme": 0, "beta": 0}
+    acme_at: list[float] = []
     real_verify = log_store.TenantLog.verify_files
 
     def acme_fails(self: Any, *a: Any, **kw: Any) -> Any:
         per_tenant[self.tenant_id] += 1
         if self.tenant_id == "acme":
+            acme_at.append(time.monotonic())
             return log_store.VerifyResult(False, "error", "simulated read error")
         return real_verify(self, *a, **kw)
 
     stop13 = threading.Event()
+    # beta every 0.1 s; acme backs off 0.05, 0.1, 0.2, 0.4, 0.8 s (cap patched to 1 s) on its own,
+    # so beta's re-checks must neither stop nor wake acme early (the reviewer's probe)
     with mock.patch.object(log_store.TenantLog, "verify_files", acme_fails), \
-            mock.patch.object(ws10main, "START_RETRY_S", 0.02):
-        th13 = threading.Thread(target=ws10main.verify_loop, args=(service13, stop13, 0.2, 0.0), daemon=True)
+            mock.patch.object(ws10main, "START_RETRY_S", 0.05), mock.patch.object(ws10main, "MAX_VERIFY_BACKOFF_S", 1.0):
+        th13 = threading.Thread(target=ws10main.verify_loop, args=(service13, stop13, 0.1, 0.0), daemon=True)
         th13.start()
         time.sleep(2.0)
+        backoff13 = service13.metrics()["verify_backoff_s"]
         stop13.set()
         th13.join(timeout=5)
     beta_log = service13.sealer.open_log("beta")
-    check(per_tenant["beta"] >= 4 and per_tenant["acme"] >= 4 and beta_log is not None and beta_log.vouched
-          and service13.fatal is None,
-          f"beta is re-checked on its own schedule while acme fails (beta {per_tenant['beta']}, acme {per_tenant['acme']})")
+    acme_gaps = [b - a for a, b in zip(acme_at, acme_at[1:])]
+    check(per_tenant["beta"] >= 8 and 3 <= per_tenant["acme"] <= 8 and beta_log is not None and beta_log.vouched
+          and service13.fatal is None and all(b >= a * 0.9 for a, b in zip(acme_gaps, acme_gaps[1:]))
+          and backoff13 >= 0.4,
+          f"beta keeps its re-checks while acme backs off on its own (beta {per_tenant['beta']}, "
+          f"acme {per_tenant['acme']}, gaps {[round(g, 2) for g in acme_gaps]}, verify_backoff_s={backoff13})")
 
     # /health's vouching does not wait for the service lock (a long reopen holds it)
     s2 = sealer(tmp / "s9-lock", defer=True)
