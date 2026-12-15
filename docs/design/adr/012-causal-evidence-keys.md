@@ -741,10 +741,18 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 
 **Honest limits (each with its path to yes).**
 
-1. Synthetic only. No real capture has been graded: the proposal 6.1 Sysmon-paired grading is NOT TESTED (claims row
-   `reconstructed-real-capture`). The local B7 slices are 61 s long and carry no 4689, so the cold-host guard rejects
-   nearly every start (Step 0, measured locally, nothing committed). Path: an RD1 capture of at least 15 minutes with
-   Sysmon 1 + 4688 + 4689 on 2 machines and a PID-churn phase.
+1. Synthetic pass only. The first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) was graded with the
+   proposal 6.1 Sysmon pairing by `eval/real/rd1_capture_grade.py` (aggregate in `eval/real/rd1-grade-2026-12-10.json`,
+   claims row `reconstructed-real-capture`: INSUFFICIENT). The tracker emitted 2 links, both correct, so each grade is
+   `insufficient_n`: one host, and 22 gradable children of 4060. The churn's parent (the capture script) started
+   before the capture began reading, and 20 of the 22 gradable children fall in the 60 s cold-host window. The
+   earlier local B7 slices (61 s, no 4689) gave no grade either. Path: churn from a parent started after the capture
+   begins and after the cold-host guard, a second machine (`run-lab.ps1` on a lab VM), and a host without 4689 for
+   `lifetime_untracked`.
+   On that capture the `mirror` control did not collapse (9 links against a baseline of 2, all wrong, each to a later
+   churn `cmd.exe` that reused the real parent's PID): mirroring puts every 4689 before its own 4688, so a reused
+   same-image lifetime looks open. The 5 % bar assumes little same-image reuse. Reported, not re-tuned. Path: an
+   owner decision on the `mirror` bar for real captures with same-image PID churn, before a real-capture pass.
 2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
    clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
 3. A lost parent start whose PID and image match an older process with no exit record links to that older process.
