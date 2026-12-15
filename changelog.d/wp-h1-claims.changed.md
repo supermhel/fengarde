@@ -7,7 +7,7 @@
   summary still gave the outdated Siemens-login reason. No README claim changed.
 - `tools/claims.py --check`: a `runs_in: manual` row must name its last recorded run (`recorded:` date,
   command, an output path that exists) and say why it is not automated (`why_manual`). A row that is not
-  manual may not carry either field. Four rows that other work packages are moving are exempt, and the
+  manual may not carry either field. Six rows that other work packages own are exempt, and the
   exemption list may only shrink. `docs/CLAIMS.md` shows both fields in the evidence column. Tests:
   `tools/test_claims.py` (ten new cases). Still manual, with a reason: `cap-ha`, `intro-built-for`,
   `perf-ci-envelope`, `try-make-demo`.

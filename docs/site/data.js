@@ -16,7 +16,7 @@ window.FG = {
   "fail": 3,
   "insufficient": 8,
   "mitre": 57,
-  "not_tested": 4,
+  "not_tested": 2,
   "ot_rules": 10,
   "parsers": 22,
   "pass": 63,
