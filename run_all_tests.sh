@@ -76,6 +76,7 @@ $PY tools/check_lane_coverage.py --self-test || { fail=1; FAILED="${FAILED} ${LA
 $PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
 $PY tools/validate_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
