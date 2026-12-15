@@ -51,12 +51,19 @@ PROFILES = {
 # ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
 MTLS_OVERLAY = "docker-compose.mtls.yml"
 # per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
+# (label, required files, CRL setting, every setting that switches the listener on: ws1's MTLS_SWITCH_ENV /
+# SYSLOG_TLS_SWITCH_ENV, so the check and ws1 agree on when a listener is on and must have its files)
 CERT_LISTENERS = (
     ("HTTPS ingest with a client certificate", ("INGEST_MTLS_CERT_FILE", "INGEST_MTLS_KEY_FILE",
-                                               "INGEST_MTLS_CLIENT_CA_FILE"), "INGEST_MTLS_CRL_FILE"),
+                                               "INGEST_MTLS_CLIENT_CA_FILE"), "INGEST_MTLS_CRL_FILE",
+     ("INGEST_MTLS_HOST", "INGEST_MTLS_PORT", "INGEST_MTLS_MAX_CONN_PER_PEER")),
     ("syslog over TLS", ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLIENT_CA_FILE"),
-     "SYSLOG_TLS_CRL_FILE"),
+     "SYSLOG_TLS_CRL_FILE", ("SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT")),
 )
+
+
+def _cert_listener_on(env: dict, names, crl, extra) -> bool:
+    return any(env.get(n, "").strip() for n in (*names, crl, *extra))
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
@@ -714,7 +721,7 @@ def evaluate(cfg: dict) -> list[Finding]:
         base = "a sender id written onto the bus without ws1's signature is ignored"
         # S2-M: client-certificate listeners make sender ids too, under the same key and the same ws1/ws2 rule
         creds = (["per-sender ingest tokens"] if ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip() else []) + [
-            label for label, names, _crl in CERT_LISTENERS if any(ws1.get(n, "").strip() for n in names)]
+            label for label, names, crl, extra in CERT_LISTENERS if _cert_listener_on(ws1, names, crl, extra)]
         what = " and ".join(creds)
         if not creds:
             add("CLOSED", "sender-auth-integrity", "2",
@@ -741,8 +748,8 @@ def evaluate(cfg: dict) -> list[Finding]:
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
         on, broken = [], []
-        for label, names, crl in CERT_LISTENERS:
-            if not any(ws1.get(n, "").strip() for n in names):
+        for label, names, crl, extra in CERT_LISTENERS:
+            if not _cert_listener_on(ws1, names, crl, extra):
                 continue
             missing = [n for n in names if not ws1.get(n, "").strip()]
             if missing:

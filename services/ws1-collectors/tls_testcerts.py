@@ -111,11 +111,11 @@ class TestPKI:
     def client(self, cn: str, ca: Optional[Issued] = None, **kw) -> Issued:
         return self.leaf(ca or self.ca_a, cn, **kw)
 
-    def crl_pem(self, ca: Optional[Issued] = None, revoked=()) -> str:
+    def crl_pem(self, ca: Optional[Issued] = None, revoked=(), *, last=-DAY, next_=7 * DAY) -> str:
         ca = ca or self.ca_a
         ca_ski = ca.cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
         b = (x509.CertificateRevocationListBuilder().issuer_name(ca.cert.subject)
-             .last_update(self.now - DAY).next_update(self.now + 7 * DAY)
+             .last_update(self.now + last).next_update(self.now + next_)
              .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False)
              .add_extension(x509.CRLNumber(1), critical=False))
         for issued in revoked:
@@ -130,6 +130,7 @@ class TestPKI:
     def client_context(self, issued: Optional[Issued] = None) -> ssl.SSLContext:
         """What a sender uses: trusts CA A for the server certificate, presents ``issued`` (or no certificate)."""
         ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=self.ca_a.pem)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         if issued is not None:
             ctx.load_cert_chain(issued.pem, issued.key_pem)
         return ctx

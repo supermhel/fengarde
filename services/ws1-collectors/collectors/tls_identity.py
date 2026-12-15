@@ -46,11 +46,13 @@ Not built: OCSP, CRL reload without a restart, certificate pinning by fingerprin
 """
 from __future__ import annotations
 
+import base64
+import calendar
 import re
 import socket
 import ssl
 import time
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 #: ADR-012 S2 method names stamped into ``meta.sender_auth`` by the two listeners.
 METHOD_MTLS = "mtls"
@@ -97,8 +99,109 @@ def build_server_context(cert_file: Optional[str], key_file: Optional[str], clie
             # load_verify_locations would trust a certificate found in the CRL file like one in the CA file
             raise ValueError(f"{what}: the CRL file holds a certificate (CRLs only; CA certificates go in the "
                              "client CA file)")
+        check_crl_coverage(client_ca_file, crl_file, what=what)
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
     return ctx
+
+
+# -- CRL sanity at start (review of #322) ------------------------------------------------------------------------
+# With VERIFY_CRL_CHECK_LEAF, OpenSSL refuses EVERY certificate of a CA that has no current CRL: a stale CRL (past
+# nextUpdate) or one issued by another CA would leave ws1 up and healthy while it refuses all senders. ws1 checks both
+# at start and refuses to start instead. Stdlib only (the image has no cryptography package): a minimal DER walk over
+# the fields needed, the issuer Name compared byte for byte with each CA's subject Name.
+
+def _der(buf: bytes, pos: int) -> Tuple[int, int, int]:
+    """``(tag, content_start, content_end)`` of the DER element at ``pos``."""
+    if pos + 2 > len(buf):
+        raise ValueError("truncated DER")
+    tag, first = buf[pos], buf[pos + 1]
+    if first < 0x80:
+        start, length = pos + 2, first
+    else:
+        n = first & 0x7F
+        if not 1 <= n <= 4 or pos + 2 + n > len(buf):
+            raise ValueError("bad DER length")
+        start, length = pos + 2 + n, int.from_bytes(buf[pos + 2:pos + 2 + n], "big")
+    if start + length > len(buf):
+        raise ValueError("truncated DER")
+    return tag, start, start + length
+
+
+def _pem_ders(path: str, label: str) -> List[bytes]:
+    text = open(path, "rb").read().decode("ascii", "replace")
+    return [base64.b64decode("".join(b.split()))
+            for b in re.findall(rf"-----BEGIN {label}-----(.*?)-----END {label}-----", text, re.S)]
+
+
+def _subject_name(cert_der: bytes) -> bytes:
+    _, cs, _ = _der(cert_der, 0)              # Certificate
+    tag, p, _ = _der(cert_der, cs)            # tbsCertificate
+    tag, _, end = _der(cert_der, p)
+    if tag == 0xA0:                           # [0] version
+        p = end
+    for _skip in range(4):                    # serialNumber, signature, issuer, validity
+        p = _der(cert_der, p)[2]
+    _, _, end = _der(cert_der, p)             # subject
+    return cert_der[p:end]
+
+
+def _der_time(tag: int, raw: bytes) -> float:
+    s = raw.decode("ascii")
+    if tag == 0x17:                           # UTCTime YYMMDDHHMMSSZ
+        year = int(s[:2])
+        s = ("19" if year >= 50 else "20") + s
+    if not s.endswith("Z") or len(s) != 15:
+        raise ValueError("unsupported time encoding")
+    return float(calendar.timegm(time.strptime(s[:14], "%Y%m%d%H%M%S")))
+
+
+def _crl_issuer_next_update(crl_der: bytes) -> Tuple[bytes, Optional[float]]:
+    _, cs, _ = _der(crl_der, 0)               # CertificateList
+    _, p, tbs_end = _der(crl_der, cs)         # tbsCertList
+    tag, _, end = _der(crl_der, p)
+    if tag == 0x02:                           # version
+        p = end
+    p = _der(crl_der, p)[2]                   # signature
+    _, _, end = _der(crl_der, p)              # issuer
+    issuer, p = crl_der[p:end], end
+    p = _der(crl_der, p)[2]                   # thisUpdate
+    if p < tbs_end:
+        tag, s, e = _der(crl_der, p)
+        if tag in (0x17, 0x18):
+            return issuer, _der_time(tag, crl_der[s:e])
+    return issuer, None
+
+
+def check_crl_coverage(client_ca_file: str, crl_file: str, *, what: str = "TLS",
+                       now: Optional[float] = None) -> None:
+    """Raise ValueError unless every certificate in the client-CA file has a CRL in the CRL file and no CRL is past
+    its nextUpdate (or has none). Messages name the problem, never a certificate value."""
+    now = time.time() if now is None else now
+    try:
+        subjects = [_subject_name(d) for d in _pem_ders(client_ca_file, "CERTIFICATE")]
+        crls = [_crl_issuer_next_update(d) for d in _pem_ders(crl_file, "X509 CRL")]
+    except (ValueError, IndexError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{what}: cannot read the client CA or CRL file ({type(exc).__name__})") from None
+    for _issuer, next_update in crls:
+        if next_update is None:
+            raise ValueError(f"{what}: a CRL in the CRL file has no nextUpdate")
+        if next_update <= now:
+            raise ValueError(f"{what}: a CRL in the CRL file is past its nextUpdate: OpenSSL would refuse every "
+                             "sender; publish a fresh CRL")
+    issuers = {issuer for issuer, _ in crls}
+    uncovered = sum(1 for s in subjects if s not in issuers)
+    if uncovered:
+        raise ValueError(f"{what}: {uncovered} CA certificate(s) in the client CA file have no CRL in the CRL file: "
+                         "OpenSSL would refuse every sender of those CAs")
+
+
+def crl_next_update(crl_file: str) -> Optional[float]:
+    """The earliest nextUpdate in the CRL file (epoch seconds), for the start log; None if unreadable."""
+    try:
+        times = [n for _i, n in (_crl_issuer_next_update(d) for d in _pem_ders(crl_file, "X509 CRL")) if n]
+    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        return None
+    return min(times) if times else None
 
 
 def require_client_cert(ctx) -> None:

@@ -828,6 +828,12 @@ def test_client_cert_ingest() -> None:
         r = by_surface(cos.evaluate(ocfg))["client-cert-ingest"]
         check(r.status == "OPEN" and "WILL EXIT" in r.detail and drop in r.detail,
               f"mtls overlay without {drop}: OPEN WILL EXIT, got {r}")
+    # only a port set (no files): ws1 switches the listener on and exits -> the check must say so (review of #322)
+    ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=False)
+    ocfg["services"]["ws1-collectors"]["environment"] = {**cos._env(ocfg, "ws1-collectors"), "SYSLOG_TLS_PORT": "6514"}
+    r = by_surface(cos.evaluate(ocfg))["client-cert-ingest"]
+    check(r.status == "OPEN" and "WILL EXIT" in r.detail and "SYSLOG_TLS_CERT_FILE" in r.detail,
+          f"only SYSLOG_TLS_PORT set: OPEN WILL EXIT (ws1 switches the listener on), got {r}")
     # certificate listeners alone (no tokens file) still need the key in ws1 and the same one in ws2
     for svc, want in (("ws1-collectors", "WILL EXIT"), ("ws2-normalization", "WILL COPY NO sender id")):
         ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)

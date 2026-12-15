@@ -651,9 +651,12 @@ tests: `services/ws1-collectors/test_client_cert_identity.py` and section (g) of
   would let any holder of any certificate it signed speak as that certificate's CN. The same holds for any sub-CA
   below it (OpenSSL accepts the chain), so the sender CA carries `pathLenConstraint=0` and issues no intermediates;
   ws1 does not limit the chain length (Python before 3.13 cannot read the verified chain; the image runs 3.12).
-- *Load.* One address holds at most `INGEST_MTLS_MAX_CONN_PER_PEER` (4) connections on the HTTPS listener, so a host
-  that never finishes its handshake cannot take every slot. The syslog-over-TLS listener has its own dispatcher and
-  rate budget: unauthenticated UDP or TCP traffic cannot spend the budget of verified senders.
+- *Load.* `INGEST_MTLS_MAX_CONN_PER_PEER` caps the connections one address holds on the HTTPS listener, so a host
+  that never finishes its handshake cannot take every slot. It is off by default: behind NAT or a Docker Desktop
+  gateway every sender shares one address, and the cap would let one host lock all of them out. Without it, a host
+  that can reach the port can hold the `INGEST_HTTP_MAX_CONCURRENT` slots for the handshake timeout (10 s) at a
+  time. The syslog-over-TLS listener has its own dispatcher and rate budget: unauthenticated UDP or TCP traffic
+  cannot spend the budget of verified senders.
 - *On the bus.* Exactly like a token identity: `meta.sender_auth = {method, CN}` plus ws1's signature under
   `FENGARDE_SENDER_AUTH_KEY` (next section), so WS-2's check stays the single gate. Without a usable key a certificate
   listener refuses to start. A configured listener that does not start (missing setting, unreadable file, a CA file
@@ -663,8 +666,10 @@ tests: `services/ws1-collectors/test_client_cert_identity.py` and section (g) of
   read at start; the restart also closes open syslog connections). Without a CRL, a certificate stays valid until it
   expires or the CA is replaced. With a CRL file, OpenSSL needs a current CRL for every CA in the client-CA file: a
   certificate from a CA without one, and every certificate once the CRL is past its nextUpdate, is refused, so the
-  CRL is replaced before nextUpdate. A certificate in the CRL file is refused at start (it would become a trust
-  anchor). *CA rollover.* Put both CAs in the client-CA file (with a CRL file: a CRL of each), move the senders,
+  CRL is replaced before nextUpdate. ws1 refuses to start (status 2) with a CRL past its nextUpdate, a CA in the
+  client-CA file without a CRL (issuer Name compared byte for byte), or a certificate in the CRL file (it would become
+  a trust anchor). A CRL that goes stale while ws1 runs is not detected: every handshake then fails
+  (`*_tls_handshake_failed` rises). *CA rollover.* Put both CAs in the client-CA file (with a CRL file: a CRL of each), move the senders,
   remove the old CA, restart.
 - *Not built.* `proxy_mtls` (a certificate verified by the Caddy edge and forwarded in a header); OCSP; CRL reload
   without a restart; certificate pinning; a spool on the certificate HTTP listener (a bus outage answers 503 and the

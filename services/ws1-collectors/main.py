@@ -54,7 +54,9 @@ MTLS_SWITCH_ENV = MTLS_ENV + ("INGEST_MTLS_CRL_FILE", "INGEST_MTLS_HOST", "INGES
                               "INGEST_MTLS_MAX_CONN_PER_PEER")
 SYSLOG_TLS_SWITCH_ENV = SYSLOG_TLS_ENV + ("SYSLOG_TLS_CRL_FILE", "SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT")
 #: Open connections one address may hold on the client-certificate HTTP listener (INGEST_MTLS_MAX_CONN_PER_PEER).
-MTLS_DEFAULT_MAX_CONN_PER_PEER = 4
+#: Off (0) by default: behind NAT or a Docker Desktop gateway every sender shares one address, and a cap there would
+#: let one host lock all of them out. Set it where ws1 sees the senders' own addresses.
+MTLS_DEFAULT_MAX_CONN_PER_PEER = 0
 
 MOCKS = HERE / "mocks"
 
@@ -363,18 +365,19 @@ def start_client_cert_listeners(bus, log, *, spool=None, max_events_per_sec: flo
       ``INGEST_MTLS_CLIENT_CA_FILE``; the certificate's CN is the sender (method ``mtls``). Server certificate and key
       in ``INGEST_MTLS_CERT_FILE`` / ``INGEST_MTLS_KEY_FILE``, optional ``INGEST_MTLS_CRL_FILE``, bind
       ``INGEST_MTLS_HOST`` (127.0.0.1) : ``INGEST_MTLS_PORT`` (8555). Body, rate and concurrency limits are the
-      ``INGEST_HTTP_*`` ones, plus ``INGEST_MTLS_MAX_CONN_PER_PEER`` (default 4) open connections per address, so
-      one host that never finishes its handshake cannot hold every slot. No spool and no bearer tokens on this port.
+      ``INGEST_HTTP_*`` ones, plus ``INGEST_MTLS_MAX_CONN_PER_PEER`` open connections per address (default 0 = no
+      cap; see ``MTLS_DEFAULT_MAX_CONN_PER_PEER``). No spool and no bearer tokens on this port.
     * ``syslog-tls``: RFC 5425 syslog over TLS with octet-counting framing, same certificate rules with the
       ``SYSLOG_TLS_*`` settings, bind ``SYSLOG_TLS_HOST`` (127.0.0.1) : ``SYSLOG_TLS_PORT`` (6514), method
       ``syslog_tls``. Frame, connection and idle limits are the ``SYSLOG_TCP_*`` ones. It has a dispatcher, rate budget
       and event counters (``tls_events_*``) of its OWN: unauthenticated UDP or TCP traffic must not be able to spend
-      the budget of verified senders. It writes to ``spool`` (the UDP listener's, drained by the UDP loop) when one
-      is given.
+      the budget of verified senders. It writes to ``spool`` (the UDP listener's) when one is given and runs a drain
+      loop of its own on it, next to the UDP one (``BoundedSpool.drain_into`` serialises them).
 
-    A listener is on when any of its settings (``MTLS_SWITCH_ENV``, ``SYSLOG_TLS_SWITCH_ENV``) is set. Both need ``FENGARDE_SENDER_AUTH_KEY`` (to sign
-    ``meta.sender_auth``). Any failure (a missing companion setting, an unreadable or non-PEM file, a CA file with no
-    CA, a CRL file with no CRL, no usable key, a bind failure) raises ``ClientCertStartError`` after stopping what
+    A listener is on when any of its settings (``MTLS_SWITCH_ENV``, ``SYSLOG_TLS_SWITCH_ENV``) is set. Both need
+    ``FENGARDE_SENDER_AUTH_KEY`` (to sign ``meta.sender_auth``). Any failure (a missing companion setting, an
+    unreadable or non-PEM file, a CA file with no CA, a CRL file with no CRL, a certificate in it, a CRL past its
+    nextUpdate, a CA without a CRL, no usable key, a bind failure) raises ``ClientCertStartError`` after stopping what
     this call already started: the operator asked for authenticated ingest, so ws1 must not run without it."""
     env = os.environ
     started: list = []

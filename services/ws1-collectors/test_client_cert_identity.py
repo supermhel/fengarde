@@ -34,7 +34,6 @@ Zero-infra: memory bus, real listeners on ephemeral loopback ports, a test PKI g
 """
 from __future__ import annotations
 
-import datetime as dt
 import http.client
 import json
 import os
@@ -197,6 +196,19 @@ def main() -> int:
     Path(crl_plus_ca).write_bytes(Path(crl).read_bytes() + Path(pki.ca_b.pem).read_bytes())
     check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=crl_plus_ca))),
           "1 a CRL file that also holds a certificate is refused (it would become a trust anchor)")
+    stale = pki.crl_pem(last=-10 * DAY, next_=-DAY)
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=stale))),
+          "1 a CRL past its nextUpdate is refused at start (OpenSSL would refuse every sender while ws1 looks up)")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem,
+                                                    crl_file=pki.crl_pem(pki.ca_b)))),
+          "1 a CRL issued by another CA than the client CA is refused at start")
+    two_cas = str(Path(tmp.name) / "two-cas.pem")
+    Path(two_cas).write_bytes(Path(pki.ca_a.pem).read_bytes() + Path(pki.ca_b.pem).read_bytes())
+    both_crls = str(Path(tmp.name) / "both-crls.pem")
+    Path(both_crls).write_bytes(Path(crl).read_bytes() + Path(pki.crl_pem(pki.ca_b)).read_bytes())
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, two_cas, crl_file=crl)))
+          and not refused(lambda: build_server_context(S.pem, S.key_pem, two_cas, crl_file=both_crls)),
+          "1 two CAs in the client CA file: a CRL of only one is refused, a CRL of each is accepted")
     ctx = build_server_context(S.pem, S.key_pem, pki.ca_a.pem)
     check(ctx.verify_mode == ssl.CERT_REQUIRED and ctx.minimum_version >= ssl.TLSVersion.TLSv1_2,
           "1 the server context requires a client certificate and TLS >= 1.2")
@@ -329,7 +341,7 @@ def main() -> int:
     try:
         st = post(c.port, pki.client_context(None))
         check(st[0] == 403 and not fresh.new(),
-              f"5 with no certificate on a CERT_OPTIONAL context the real CN check refuses (403, nothing produced)")
+              "5 with no certificate on a CERT_OPTIONAL context the real CN check refuses (403, nothing produced)")
         real_check = http_mod.cert_sender_id
         http_mod.cert_sender_id = lambda peercert, now=None: ("alpha", "")
         try:
@@ -370,6 +382,19 @@ def main() -> int:
             time.sleep(0.1)
             check(counted and not fresh.new(),
                   f"6 {label}: handshake refused, counted, nothing produced")
+        before = s.events_tls_handshake_failed
+        for _ in range(20):
+            with socket.create_connection(("127.0.0.1", s.port), timeout=5) as plain:
+                plain.sendall(frame(SYSLOG_LINE))
+                plain.settimeout(2)
+                try:
+                    plain.recv(64)
+                except OSError:
+                    pass
+        counted = wait_for(lambda: s.events_tls_handshake_failed == before + 20)
+        check(counted and not fresh.new() and wait_for(lambda: not s._conns),
+              "6 20 plaintext clients on the TLS port: refused, counted, nothing produced, and no socket left "
+              f"behind in the connection set ({len(s._conns)})")
         before = s.events_tls_cert_rejected
         syslog_send(s.port, pki.client_context(bad_cn), [frame(SYSLOG_LINE)])
         syslog_send(s.port, pki.client_context(nl_cn), [frame(SYSLOG_LINE)])
@@ -433,15 +458,30 @@ def main() -> int:
             os.environ.pop(k, None)
         os.environ.update({"SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
                            "SYSLOG_TLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_HOST": "127.0.0.1",
-                           "SYSLOG_TLS_PORT": str(_free_port())})
+                           "SYSLOG_TLS_PORT": str(_free_port()), "INGEST_MTLS_CERT_FILE": S.pem,
+                           "INGEST_MTLS_KEY_FILE": S.key_pem, "INGEST_MTLS_CLIENT_CA_FILE": pki.ca_a.pem,
+                           "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": str(_free_port())})
         udp_side = SyslogTCPServer(Bus(), port=0, max_events_per_sec=1)
         started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
         try:
-            (label, tls_listener), = started
-            check(label == "syslog-tls" and tls_listener.dispatcher is not udp_side.dispatcher
-                  and "tls_events_produced" in tls_listener.metrics(),
+            got = dict(started)
+            check(set(got) == {"mtls-http", "syslog-tls"}
+                  and got["syslog-tls"].dispatcher is not udp_side.dispatcher
+                  and "tls_events_produced" in got["syslog-tls"].metrics(),
                   "6 the daemon's syslog-TLS listener owns its dispatcher: its rate budget and counters "
                   "(tls_events_*) are not the unauthenticated listeners'")
+            check(got["mtls-http"].max_connections_per_peer == 0,
+                  "6 the per-address cap on the mTLS listener is off by default (NAT / gateway senders share one)")
+        finally:
+            for _l, listener in started:
+                listener.stop()
+        os.environ["INGEST_MTLS_MAX_CONN_PER_PEER"] = "3"
+        os.environ["INGEST_MTLS_PORT"] = str(_free_port())
+        os.environ["SYSLOG_TLS_PORT"] = str(_free_port())
+        started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
+        try:
+            check(dict(started)["mtls-http"].max_connections_per_peer == 3,
+                  "6 INGEST_MTLS_MAX_CONN_PER_PEER=3 reaches the mTLS listener")
         finally:
             for _l, listener in started:
                 listener.stop()

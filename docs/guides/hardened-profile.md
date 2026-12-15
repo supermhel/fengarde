@@ -195,13 +195,17 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
   CRL only at start. Without a CRL, a certificate stays valid until it expires or the CA is replaced.
   **With a CRL the check fails closed:** once the CRL is past its `nextUpdate`, every sender is
   refused, so replace it (and restart ws1) before that date; and `crl.pem` needs a CRL of every CA
-  in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). `crl.pem` holds CRLs
-  only: a certificate in it stops ws1 at start.
+  in `client-ca.pem`, or that CA's senders are refused ("unable to get CRL"). ws1 stops at start
+  (status 2) on a CRL past its `nextUpdate`, a CA without a CRL, or a certificate in `crl.pem`; a CRL
+  that goes stale while ws1 runs is not detected (watch `mtls_http_tls_handshake_failed` and
+  `tls_syslog_tls_handshake_failed`).
 - **CA rollover.** Put both CAs in `client-ca.pem` (with a CRL: both CAs' CRLs in `crl.pem`), move
   the senders, then remove the old CA and restart.
-- **Load.** One address holds at most 4 connections on 8555 (`INGEST_MTLS_MAX_CONN_PER_PEER`), so
-  a host that never finishes its handshake cannot take every slot (`INGEST_HTTP_MAX_CONCURRENT`,
-  default 16; `mtls_http_conn_refused_peer` counts refusals). Syslog over TLS has its own rate
+- **Load.** Any host that can reach 8555 can hold its `INGEST_HTTP_MAX_CONCURRENT` slots (default
+  16) with handshakes it never finishes, 10 s at a time. Where ws1 sees each sender's own address,
+  set `INGEST_MTLS_MAX_CONN_PER_PEER` (for example 4; `mtls_http_conn_refused_peer` counts
+  refusals). Leave it off (the default) behind NAT or Docker Desktop, where every sender arrives
+  from one gateway address and the cap would let one host lock all of them out. Syslog over TLS has its own rate
   budget (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, counters `tls_events_*`): plain UDP and TCP traffic
   cannot spend it. Setting any `INGEST_MTLS_*` or `SYSLOG_TLS_*` variable switches that listener on:
   without its certificate files ws1 stops with status 2.

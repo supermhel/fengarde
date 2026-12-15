@@ -1541,9 +1541,12 @@ claims:
     server-only certificate, and a plaintext client are refused at the
     handshake and write nothing, on both listeners; a verified certificate
     without exactly one usable CN (incl. one with a trailing newline) gets
-    403 (HTTP) or a closed connection (syslog); one address cannot hold
-    more than INGEST_MTLS_MAX_CONN_PER_PEER unfinished handshakes; the
-    syslog-TLS listener has its own rate budget; headers,
+    403 (HTTP) or a closed connection (syslog); a refused syslog-TLS
+    handshake leaves no socket behind; with INGEST_MTLS_MAX_CONN_PER_PEER
+    set (off by default) one address cannot hold more connections; the
+    syslog-TLS listener has its own rate budget; a CRL past its nextUpdate,
+    from another CA, or missing for a CA in the client-CA file stops ws1
+    at start; headers,
     a bearer token, X-Forwarded-For and a body claim never change the
     sender; a syslog connection is closed when its certificate expires;
     the sender id is signed like a token identity, so WS-2's check is the

@@ -117,8 +117,9 @@
     CRL checked when set). The subject CN (exactly one, `[A-Za-z0-9._:@-]{1,64}`)
     is the sender: `meta.sender_auth = {method: "mtls", id: <CN>}`, signed like a
     token id (so `FENGARDE_SENDER_AUTH_KEY` is required). No shared token, no
-    proxy headers, no spool (503 when the bus is down), at most
-    `INGEST_MTLS_MAX_CONN_PER_PEER` (4) connections per address. A certificate
+    proxy headers, no spool (503 when the bus is down), optionally at most
+    `INGEST_MTLS_MAX_CONN_PER_PEER` connections per address (default 0 = off:
+    NAT senders share one address). A certificate
     without a usable CN gets 403; a failed handshake never reaches HTTP. Metrics
     `mtls_http_*` (incl. `mtls_http_tls_handshake_failed`, `_tls_cert_rejected`,
     `_conn_refused_peer`).
@@ -130,8 +131,9 @@
     its own dispatcher and rate budget (`tls_events_*`), writing to the UDP
     listener's spool when there is one. Any `INGEST_MTLS_*` / `SYSLOG_TLS_*`
     variable switches its listener on; a half-configured listener, an
-    unreadable file, a CA file without a CA or a CRL file without a CRL (or
-    with a certificate) stops ws1 with status 2.
+    unreadable file, a CA file without a CA, or a CRL file without a CRL, with
+    a certificate, past its nextUpdate or missing a CA's CRL stops ws1 with
+    status 2.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)

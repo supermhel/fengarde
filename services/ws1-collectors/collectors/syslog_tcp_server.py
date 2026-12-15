@@ -281,14 +281,22 @@ class SyslogTCPServer:
         """ADR-012 S2-M: handshake, then the sender named by the verified certificate. Returns ``(tls_socket,
         sender_auth, not_after)``, or ``(None, None, None)`` when the connection must be closed (counted, logged
         without any certificate value). The tls socket replaces ``conn`` in the set ``stop()`` closes."""
+        wrapped = []
+
         def track(tls_sock):
             # wrapping detaches conn: stop() must close the TLS socket, also during a slow handshake
+            wrapped.append(tls_sock)
             with self._conn_lock:
                 self._conns.discard(conn)
                 self._conns.add(tls_sock)
         try:
             tls = server_handshake(conn, self.tls_context, self.handshake_timeout_s, on_wrapped=track)
         except (OSError, ValueError):
+            # review of #322: the caller's finally only discards conn; a failed handshake must not leave its
+            # (closed) TLS socket in _conns, or every refused client grows the set until stop()
+            with self._conn_lock:
+                for tls_sock in wrapped:
+                    self._conns.discard(tls_sock)
             self._bump("events_tls_handshake_failed")
             return None, None, None
         peercert = tls.getpeercert()
