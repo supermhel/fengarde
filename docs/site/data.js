@@ -14,7 +14,7 @@ window.FG = {
   "claims": 76,
   "experimental": 7,
   "fail": 3,
-  "insufficient": 6,
+  "insufficient": 8,
   "mitre": 57,
   "not_tested": 4,
   "ot_rules": 10,
