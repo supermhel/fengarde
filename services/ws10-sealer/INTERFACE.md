@@ -1,9 +1,10 @@
 # WS-10 Sealer: interface (ADR-013)
 
-**Status: a running service, not fed yet (WP-2b).** It consumes `seal.leaves` and produces signed
-`seal.checkpoints` and `seal.receipts`, and it is in the compose stack and the hardened profile. Nothing produces
-`seal.leaves` until WS-3 does (WP-3), so in a running stack it idles and cuts no checkpoints. The evidence package
-and `fengarde-verify` do not cite checkpoints yet (WP-4). The claim row `evidence-tamper-evident` stays NOT TESTED.
+**Status: a running service, fed by WS-3 (WP-2b, WP-3).** It consumes `seal.leaves` and produces signed
+`seal.checkpoints` and `seal.receipts`, and it is in the compose stack and the hardened profile. Since WP-3, WS-3
+publishes a leaf for every event and alert it stores and indexes the checkpoints and receipts
+(`services/ws3-indexer/seal.py`). The evidence package and `fengarde-verify` do not cite checkpoints yet (WP-4).
+The claim row `evidence-tamper-evident` stays NOT TESTED.
 There is no Helm chart in this repository, so there is no Helm entry.
 
 ## What exists
@@ -29,7 +30,7 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 
 | Direction | Topic | Group / key | Notes |
 |---|---|---|---|
-| in | `seal.leaves` | `cg-seal` | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}`. Produced by WS-3 from WP-3; nothing produces it yet. |
+| in | `seal.leaves` | `cg-seal` | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}`. Produced by WS-3 (WP-3, `ws3-indexer/seal.py`): one per stored event or alert version. |
 | out | `seal.receipts` | key `tenant_id` | `{v: 1, tenant_id, tree_size, leaves: [{leaf_kind: "doc", doc_type, id, sha256, leaf_index}…]}`, at most 1,000 entries per message. |
 | out | `seal.checkpoints` | key `tenant_id` | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}`. |
 | out | `seal.leaves.deadletter` | key `tenant_id` | `{topic, group, reason, payload}` for a message that fails validation. |
@@ -157,7 +158,9 @@ The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like e
 - **Tiles.** WS-10 writes no tile store; `leaves.bin` is the proof source, and the whole tree is held in memory
   (see Capacity). WS-3 reading proofs (tiles, or `leaves.bin` read-only) is a follow-up before WP-4.
 - **A tenant cap or allow-list.** Any valid `tenant_id` on `seal.leaves` gets a log; which tenants may (the
-  tenants config, or a cap) is an open decision.
-- **Inputs.** `seal.leaves` from WS-3 is WP-3; `raw.events` raw leaves are WP-5.
+  tenants config, or a cap) is an open decision. Since WP-3 the producer sends only tenant ids WS-3's router
+  accepts (lowercase letters, digits and hyphens, at most 63 characters, or `default`), which bounds their
+  form but not their number.
+- **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
 - **The evidence package and `fengarde-verify` v2** (WP-4), which is what moves `evidence-tamper-evident`.
 - **Helm.** There is no Helm chart in this repository.

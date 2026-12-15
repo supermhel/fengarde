@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "services"))
 
 import canonical  # noqa: E402
 import reporting  # noqa: E402
+import seal  # noqa: E402
 from router import route, template_for  # noqa: E402
 
 MAPPINGS = ROOT / "contracts" / "opensearch-mappings"
@@ -44,7 +45,8 @@ LEGACY_FLAT = ("incident-graphs", "incident-graphs-acme", "incident-graphs-acme-
                "entities-acme-corp")
 
 # The hardened fengarde_indexer role's index_patterns (infra/opensearch/hardened-entrypoint.sh), pinned.
-ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*"]
+# "seal-*" (ADR-013 WP-3): WS-3 writes seal-checkpoints-* and seal-receipts-*.
+ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*", "seal-*"]
 
 FAILS: list[str] = []
 
@@ -67,6 +69,14 @@ def written_indices() -> set[str]:
         names.add(route({"incident_id": "i1", "first_seen": t, "member_alert_ids": ["a1"], **tid})[0])
         names.add(route({"incident_id": "i1", "nodes": [], "edges": [], **tid})[0])
         names.add(route({"entity_id": "u1", "entity_type": "user", **tid})[0])
+        # ADR-013 WP-3: the sealer's checkpoints and receipts, named by seal.py
+        cp = {"v": 1, "tenant_id": tenant or "default", "kind": "regular", "store": "local", "tree_size": 1,
+              "prev_tree_size": 0, "time_ms": t, "root_hash": "0" * 64, "key_id": "0" * 16,
+              "signature": "0" * 128, "consistency_proof": []}
+        names.add(seal.checkpoint_doc(cp)[0])
+        rc = {"v": 1, "tenant_id": tenant or "default", "tree_size": 1,
+              "leaves": [{"leaf_kind": "doc", "doc_type": "event", "id": "e1", "sha256": "0" * 64, "leaf_index": 0}]}
+        names.add(seal.receipt_docs(rc, t)[0][0])
     names.add(reporting._report_index())
     return names
 
@@ -184,7 +194,7 @@ def main() -> int:
     # the policies keep their documented lifetimes (a typo here silently changes retention)
     expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
                    "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400,
-                   "incident-graphs-365d": 365, "entities-365d": 365}
+                   "incident-graphs-365d": 365, "entities-365d": 365, "seal-400d": 400}
     for name, days in expect_days.items():
         pf = MAPPINGS / f"ism-{name}.json"
         if not pf.exists():

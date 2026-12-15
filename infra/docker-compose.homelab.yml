@@ -79,6 +79,15 @@ services:
     mem_limit: 512m
   ws3-indexer:
     mem_limit: 768m
+    environment:
+      # ADR-013 WP-3: sealing is OFF here by default. ws10-sealer holds every leaf in memory
+      # (about 150 bytes each, plus its dedupe map) and the homelab gives it 256 MiB: at one
+      # leaf per stored event version (an event's normalized and scored copies are two) a busy
+      # home install reaches the limit in days to weeks and then restarts in a loop, because a
+      # restart reads every leaf back in. Turn it on (WS3_SEAL_LEAVES=1) only with a higher
+      # ws10-sealer mem_limit and an eye on its /metrics leaves_total; the tile store that lifts
+      # the bound is a WS-10 follow-up (services/ws10-sealer/INTERFACE.md, Capacity).
+      - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-0}
     # ISM policies attach at index CREATION (ism_template), so ws3 must not create an
     # index before `provision` has installed them. provision is one-shot (restart "no",
     # exits 0 when done); if it fails, ws3-indexer does not start -- loud, on purpose.

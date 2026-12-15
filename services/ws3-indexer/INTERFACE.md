@@ -6,6 +6,8 @@
   last two are Phase 5 (2026-09-04) — see `contracts/bus-topics.md`, both
   existed on the bus since Phase 2/3 with WS-3 only reaper-trimming the
   stream, no real consumer, until this.
+- `seal.checkpoints` and `seal.receipts` (group `cg-index`, ADR-013 WP-3), from WS-10; see
+  "Evidence sealing" below.
 - Contracts: A (events), E (index templates / ILM), B (bus).
 
 ## Produces
@@ -30,6 +32,48 @@
   Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
+
+## Evidence sealing (ADR-013 WP-3, `seal.py`)
+WS-3 never holds the signing key and never checks a signature (ADR-013 decision 1).
+- **Produces `seal.leaves`** (key `tenant_id`): `{v: 1, tenant_id, doc_type, doc_id, doc_sha256,
+  recorded_at_ms}` for every message on `normalized.events`, `scored.events`, `alerts` and `ai.results`
+  that routes to an `events-*` (`doc_type: event`) or `alerts*` (`doc_type: alert`) index, hash only,
+  never content. Incidents, incident graphs, entities and reports are not sealed.
+  - **Order:** the write, then the leaf, then the ack. A failed write publishes nothing; a failed publish
+    leaves the message unacked, and its redelivery rewrites the document (idempotent on `siem.ingest_id` /
+    `alert_id`) and publishes the same leaf again (WS-10 dedupes on the leaf hash). A benign no-op (a
+    create-only 409, an alert skipped for routing drift) still publishes, because an earlier delivery may
+    have written and then failed to publish. So no event or alert message is acked before its leaf is on
+    the bus.
+  - **What is sealed:** `doc_sha256 = shared.sealing.doc_sha256(doc without the unsealed fields)`. The
+    unsealed list (`seal.UNSEALED_FIELDS`) is exactly `("triage",)`: the only field changed on a stored
+    document outside the bus write (`POST /alerts/{id}/triage`, carried across re-emissions by the CAS
+    merge). Every version WS-3 writes from the bus is sealed on its own: an event's normalized copy and its
+    scored copy (with `siem.score`) are two leaves, and so is each re-emission of an alert. A verifier
+    hashes the stored document minus `triage` and looks for a receipt with that hash; a change made in
+    OpenSearch afterwards has none.
+  - A document that is not canonical JSON (NaN or infinity) is counted (`leaves_unhashable`) and logged,
+    and has no leaf: the evidence package will report it unsealed.
+  - `WS3_SEAL_LEAVES=0` switches leaf publishing off (default on). `/metrics` reports `seal`
+    (`leaves_published`, `leaf_publish_errors`, `leaves_unhashable`) and, per seal topic, `seal_docs` and
+    `seal_invalid`.
+- **Indexes `seal.checkpoints` and `seal.receipts`**, create-only, per tenant:
+  `seal-checkpoints[-{tenant}]-YYYY.MM.DD` (day of `time_ms`, id `{tree_size}-{digest}`) and
+  `seal-receipts[-{tenant}]-YYYY.MM.DD` (day WS-3 stored it; one document per leaf, id
+  `{leaf_index}-{digest}`). The digest covers the stored fields (a receipt's without `tree_size`), so a
+  redelivery is idempotent, and a different checkpoint at the same `(tenant_id, tree_size)`, a forked or
+  forged log, is stored beside the first instead of over it. A redelivered receipt processed on a later
+  day is an identical copy in that day's index; readers dedupe on the fields. Each message is checked
+  for shape (version, tenant id, kinds, sizes, hex formats, `leaf_index < tree_size`, at most 1,000
+  leaves); a message that fails is dropped, counted and logged with the field's name, never its content.
+  Templates `seal-checkpoints.json` / `seal-receipts.json`, retention `ism-seal-400d.json` (400 days, the
+  longest document retention, so a document's leaf and checkpoint outlive it).
+- **What these indices are, and are not.** They are a lookup aid, not evidence: anyone who can write
+  OpenSearch can edit them too. A changed or deleted receipt or checkpoint can make a document unprovable
+  (reported unsealed), never falsely proven: WP-4's verifier checks the checkpoint signature against a
+  pinned key and an inclusion proof against the signed root.
+- Not here yet: the evidence package does not cite them (WP-4), so `evidence-tamper-evident` stays
+  NOT TESTED; proofs need WS-10's `leaves.bin` or tiles read-only (a WP-4 prerequisite).
 
 ## Triage API — HTTP, separate listener (grown well past v0.3 C1; refreshed 2026-07-21)
 - `TRIAGE_PORT` (default `8013`), on its own thread alongside the bus consumer.
@@ -151,6 +195,7 @@
 
 ## Environment (read by `main.py` / `triage_api.py` / `audit.py` / `reporting.py`)
 - `STORAGE_BACKEND` (`memory` default | `opensearch`) — which storage adapter `main.py` builds.
+- `WS3_SEAL_LEAVES` (default on; `0`/`false`/`no`/`off` = off) — publish `seal.leaves` (ADR-013 WP-3).
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules
   opted in for every tenant; rules shipped in plugin packs). WS-4 reads the same two
@@ -181,6 +226,9 @@
 
 ## Contract tests
 - `python test_contract.py`  (MemoryStore; routing + idempotency)
+- `python test_seal.py`  (ADR-013 WP-3: leaf order and content, triage unsealed, checkpoint/receipt
+  indexing and shape checks, and end to end with the real WS-10 service: every stored event and alert
+  verifies against a signed checkpoint, a document changed in the store does not)
 
 ## Run locally
 - `python main.py`  (memory store + memory bus by default)

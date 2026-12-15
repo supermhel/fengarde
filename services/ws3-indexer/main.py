@@ -19,6 +19,7 @@ sys.path.insert(0, str(SERVICES))
 from router import route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
+import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
@@ -82,9 +83,12 @@ class BatchIndexHandler:
 
     def __init__(self, store, *, create_only: bool = False,
                  batch_max: int | None = None, retries: int | None = None,
-                 backoff_s: float = 0.2):
+                 backoff_s: float = 0.2, leaves: "seal.LeafPublisher | None" = None):
         self.store = store
         self.create_only = create_only
+        # ADR-013 WP-3: when set, every event/alert message gets its seal.leaves
+        # message after its write and before its ack (seal.py, "Leaves out").
+        self.leaves = leaves
         self.batch_max = batch_max if batch_max is not None else int(
             os.getenv("WS3_BULK_MAX", "500"))
         self.retries = retries if retries is not None else int(
@@ -98,7 +102,9 @@ class BatchIndexHandler:
         try:
             index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
-            pass  # unroutable doc -> drop, matches run()
+            return  # unroutable doc -> drop, matches run()
+        if self.leaves is not None:
+            self.leaves.publish(payload)  # raises -> unacked -> redelivered
 
     def handle_batch(self, payloads: list) -> list:
         results: list = [None] * len(payloads)
@@ -150,6 +156,18 @@ class BatchIndexHandler:
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
+        if self.leaves is not None:
+            # ADR-013 WP-3: a leaf per message about to be acked (written, or a
+            # benign no-op), never for one left unacked. A failed publish leaves
+            # the message unacked; its redelivery rewrites idempotently and
+            # publishes the same leaf again (WS-10 dedupes on the leaf hash).
+            for i, payload, _proposed, _doc_id in routed:
+                if results[i] is not None:
+                    continue
+                try:
+                    self.leaves.publish(payload)
+                except Exception as exc:  # noqa: BLE001 - bus down -> unacked
+                    results[i] = exc
         return results
 
     @staticmethod
@@ -244,7 +262,56 @@ class BatchIndexHandler:
                 attempt += 1
 
 
-def build_handlers(store, group: str = "cg-index") -> dict:
+class SealIndexHandler(BatchIndexHandler):
+    """``seal.checkpoints`` / ``seal.receipts`` (ADR-013 WP-3): shape-check each
+    message (seal.py), then store its documents create-only in the tenant's
+    ``seal-*`` index. A redelivery 409s (success); an invalid message is dropped,
+    counted and logged by the failing field's name. Batch results follow
+    :class:`BatchIndexHandler`'s contract (a receipt message is acked only when
+    every one of its documents is stored)."""
+
+    def __init__(self, store, topic: str, *, clock=None, **kw):
+        if topic not in seal.SEAL_TOPICS:
+            raise ValueError(f"not a seal topic: {topic}")
+        super().__init__(store, create_only=True, **kw)
+        self.topic = topic
+        self.clock = clock or seal._now_ms
+        self.stats.update({"seal_docs": 0, "seal_invalid": 0})
+
+    def _expand(self, payload) -> list:
+        try:
+            if self.topic == seal.CHECKPOINT_TOPIC:
+                return [seal.checkpoint_doc(payload)]
+            return seal.receipt_docs(payload, self.clock())
+        except seal.InvalidSeal as exc:
+            self.stats["seal_invalid"] += 1
+            from shared.log import get_logger  # noqa: E402
+            get_logger("ws3-indexer").warn("seal message dropped: failed the shape check",
+                                           topic=self.topic, reason=str(exc))
+            return []
+
+    def __call__(self, payload: dict) -> None:
+        for index, doc_id, doc in self._expand(payload):
+            self.store.index_if_absent(index, doc_id, doc)
+            self.stats["seal_docs"] += 1
+
+    def handle_batch(self, payloads: list) -> list:
+        results: list = [None] * len(payloads)
+        pending: list = []
+        for i, payload in enumerate(payloads):
+            for index, doc_id, doc in self._expand(payload):
+                pending.append([[i], "create", index, doc_id, doc, None, doc])
+        pending = self._coalesce(pending)
+        self.stats["seal_docs"] += len(pending)
+        self._flush(pending, results, [])  # create-only: no CAS fallback
+        return results
+
+
+# Topics whose documents are sealed (ADR-013 WP-3: events and alerts).
+SEALED_TOPICS = ("normalized.events", "scored.events", "alerts", "ai.results")
+
+
+def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None) -> dict:
     """Per-topic ``{topic: (group, handler)}`` map for the live daemon.
 
     Extracted from ``main()`` so the topic->handler wiring is testable on its
@@ -265,7 +332,13 @@ def build_handlers(store, group: str = "cg-index") -> dict:
         and callable(getattr(store, "bulk_write", None))
     out = {}
     for t in TOPICS:
-        h = BatchIndexHandler(store, create_only=(t == "normalized.events"))
+        h = BatchIndexHandler(store, create_only=(t == "normalized.events"),
+                              leaves=leaves if t in SEALED_TOPICS else None)
+        if not bulk:
+            h = _single_only(h)
+        out[t] = (group, h)
+    for t in seal.SEAL_TOPICS:  # ADR-013 WP-3: index what WS-10 publishes
+        h = SealIndexHandler(store, t)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
@@ -406,7 +479,7 @@ def index_doc(store, doc: dict, *, create_only: bool = False, strict: bool = Fal
     return store.index(index, doc_id, doc)
 
 
-def run(bus, store) -> dict:
+def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dict:
     """Drain every topic and index every message.
 
     P1-4 (2026-07-21 audit): when the store supports batch indexing
@@ -419,12 +492,18 @@ def run(bus, store) -> dict:
     indexes one doc per call -- see storage/opensearch.py's module
     docstring for why that path is NOT batched this pass).
     """
-    stats = {"indexed": 0, "duplicates": 0, "unroutable": 0}
+    stats = {"indexed": 0, "duplicates": 0, "unroutable": 0, "seal_docs": 0, "seal_invalid": 0}
+    # ADR-013 WP-3, same rule as the daemon: a leaf after each event/alert write.
+    # None = WS3_SEAL_LEAVES (default on); False = off; or a LeafPublisher.
+    if leaves is None:
+        leaves = seal.LeafPublisher(bus) if seal.leaves_enabled() else False
+    publisher = leaves or None
     bulk_index = getattr(store, "bulk_index", None)
     for topic in TOPICS:
         msgs = list(bus.consume(topic, group="cg-index"))
         if not msgs:
             continue
+        sealed = publisher if topic in SEALED_TOPICS else None
         if bulk_index is None:
             for msg in msgs:
                 try:
@@ -433,6 +512,8 @@ def run(bus, store) -> dict:
                     stats["unroutable"] += 1
                     continue
                 stats["indexed" if created else "duplicates"] += 1
+                if sealed is not None:
+                    sealed.publish(msg.payload)
             continue
 
         items = []
@@ -456,19 +537,30 @@ def run(bus, store) -> dict:
                 created = _index_alert_preserving_triage(
                     store, routed_index, doc_id, payload)
                 stats["indexed" if created else "duplicates"] += 1
+                if sealed is not None:
+                    sealed.publish(payload)
             else:
                 items.append((routed_index, doc_id, payload))
         if not items:
             continue
         result = bulk_index(items)
-        for r in result["results"]:
+        for (_i, _d, payload), r in zip(items, result["results"]):
             stats["indexed" if r["created"] else "duplicates"] += 1
+            if sealed is not None and r.get("ok", True):
+                sealed.publish(payload)  # a rejected item is not sealed
         # A per-item /_bulk failure (e.g. a mapping conflict on one doc) is
         # NOT an "unroutable" document -- it routed fine, OpenSearch itself
         # rejected the write. Distinct failure class; not silently folded
         # into either existing counter.
         if result["errors"]:
             stats["bulk_errors"] = stats.get("bulk_errors", 0) + len(result["errors"])
+    # ADR-013 WP-3: index what WS-10 published (checkpoints, receipts).
+    for topic in seal.SEAL_TOPICS:
+        handler = SealIndexHandler(store, topic)
+        for msg in bus.consume(topic, group="cg-index"):
+            handler(msg.payload)
+        stats["seal_docs"] += handler.stats["seal_docs"]
+        stats["seal_invalid"] += handler.stats["seal_invalid"]
     return stats
 
 
@@ -489,9 +581,13 @@ def run(bus, store) -> dict:
 # GET /incidents/{id}/graph) -- this list stays because the reaper's job
 # (bound the RAW STREAM length) is orthogonal to whether a queryable
 # document exists; a consumer group ack doesn't trim the stream itself.
+#
+# seal.* (ADR-013 WP-3): seal.leaves is consumed by WS-10 (cg-seal), the other
+# two by WS-3 itself; all three are trimmed here once every group has acked.
 _ALL_BUS_TOPICS = ["raw.events", "normalized.events", "scored.events",
                    "ai.requests", "ai.results", "alerts", "assets.updates",
-                   "incidents", "entity.updates", "incident.graph"]
+                   "incidents", "entity.updates", "incident.graph",
+                   "seal.leaves", "seal.checkpoints", "seal.receipts"]
 
 
 def main():
@@ -565,11 +661,17 @@ def main():
     reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
                                  interval_s=reap_interval)
 
-    handlers = build_handlers(store)
+    # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
+    leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None
+    log.info("evidence sealing: seal.leaves " + ("on" if leaves else "OFF (WS3_SEAL_LEAVES=0)"))
+    handlers = build_handlers(store, leaves=leaves)
     try:
         def bulk_metrics() -> dict:
-            return {"bulk": {t: dict(h.stats) for t, (_g, h) in handlers.items()
-                             if isinstance(h, BatchIndexHandler)}}
+            out = {"bulk": {t: dict(h.stats) for t, (_g, h) in handlers.items()
+                            if isinstance(h, BatchIndexHandler)}}
+            if leaves is not None:
+                out["seal"] = dict(leaves.stats)
+            return out
 
         serve(handlers, health_port=int(os.getenv("PORT", "8003")),
               service_name="ws3-indexer", shutdown=shutdown,
