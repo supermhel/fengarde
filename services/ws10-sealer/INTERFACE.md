@@ -72,8 +72,13 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   to start (exit 2), as does a service started without a list. A valid message for any other tenant goes to `seal.leaves.deadletter` with reason
   `tenant_id is not on the deployment's tenant allow-list`, is acked, counted (`unknown_tenant_deadlettered`)
   and logged at error level (at most 10 lines a minute, the id escaped): no directory, log or dedupe map is created, so a
-  flood of made-up ids costs neither memory nor disk. Those documents are not sealed: add the tenant and
-  requeue. A log already on disk for a tenant later removed from the list is still opened, verified and
+  flood of made-up ids costs neither memory nor disk. Those documents are not sealed until the tenant is
+  added and the entries requeued: `tools/dlq_peek.py --requeue seal.leaves.deadletter` re-produces each entry
+  verbatim to `seal.leaves`, and the sealer seals the leaf inside its own dead-letter wrapper
+  (`unwrap_requeued`, one level, counted in `requeued_leaves`; a repeat is absorbed by the dedupe map).
+  A configured `FENGARDE_TENANTS_FILE` that does not exist refuses the start; at runtime a missing or
+  unusable file keeps the last good list, counts `tenant_list_errors` and sets the `tenant_list_stale`
+  metric to 1 until a good file is back. A log already on disk for a tenant later removed from the list is still opened, verified and
   published; only new leaves are refused.
 - **Deferred signing** (owner decision 2026-12-15). Each stored log opens fast: the sizes of `leaves.bin`,
   `nodes.bin` and `checkpoints.jsonl`, the tree's frontier read from `nodes.bin`, and the last checkpoint
@@ -89,8 +94,9 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   priority (`SEAL_REVERIFY_PAUSE_S` of sleep after each 1 MiB read) and halts on any mismatch, `nodes.bin`
   included, since a vouched log's files may only grow. A checkpoint line the verify cannot read (not JSON,
   nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
-  of memory) un-vouches the log: nothing more is signed for it, and the thread retries it every 5 s until a
-  full verify passes (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
+  of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not a verdict:
+  it un-vouches the log, so nothing more is signed for it, and the thread retries it every 5 s until a full
+  verify passes (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
   `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
   `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
   and `last_full_verify_ms` (the oldest full verify of any open log).
@@ -106,8 +112,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   fails verification and the service stops (fail closed); leaves after the last checkpoint have no signed
   root to be checked against until the next checkpoint is cut over them.
 - **Fail closed, never dead-letter a valid leaf.** The shared runner normally dead-letters a message after 5
-  failed deliveries, and `tools/dlq_peek.py --requeue` cannot replay a `seal.leaves.deadletter` entry (it
-  re-produces the dead-letter wrapper, which fails validation). So `main.py` passes `MAX_REDELIVERIES`
+  failed deliveries, and its generic wrapper does not replay (only the sealer's own entries do, above). So
+  `main.py` passes `MAX_REDELIVERIES`
   (unbounded): while a tenant's disk fails, its messages stay unacked and are redelivered until the log works
   again. Only invalid messages reach `seal.leaves.deadletter`.
 
@@ -230,8 +236,6 @@ The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like e
   them (a read-only mount, ADR-013) or asking WS-10 for them is a follow-up before WP-4.
 - **ws3 and ws4 on the allow-list.** Only ws10 reads `shared/tenant_allowlist.py` today; WS-3 still indexes
   any tenant its router accepts, whose documents ws10 then dead-letters (counted, logged).
-- **Requeueing dead-lettered leaves.** A tenant added to the list after its leaves were dead-lettered needs
-  them produced again; `tools/dlq_peek.py --requeue` re-produces the wrapper, which fails validation.
 - **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
 - **The evidence package and `fengarde-verify` v2** (WP-4), which is what moves `evidence-tamper-evident`.
 - **Helm.** There is no Helm chart in this repository.

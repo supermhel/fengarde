@@ -1322,12 +1322,16 @@ claims:
     verify has recomputed every leaf, node and checkpoint (test_deferred_verify.py: nothing
     signed before it passes, leaves acked during it, a changed leaf halts and writes HALT, a
     rewrite of leaves.bin and nodes.bin together is refused by the fast open itself); a
-    low-priority re-check of every log runs daily and halts on any mismatch (an unreadable
-    checkpoint line included; a verify that fails any other way un-vouches the log until a
-    full verify passes, so nothing is signed meanwhile). Tenants are
+    low-priority re-check of every log runs daily and halts on any mismatch. Any unexpected
+    failure of the start or periodic verify (an unreadable checkpoint line included) halts the
+    same way; an I/O error un-vouches the log until a full verify passes, so nothing is signed
+    meanwhile. Tenants are
     limited to an allow-list (FENGARDE_TENANTS, contracts/tenants/allowed-tenants.txt, or
     default plus TENANT_ID): a message for another tenant is dead-lettered with a metric and
-    an error line, opens no log and costs no memory (a 20,000-id flood in the test).
+    an error line, opens no log and costs no memory (a 20,000-id flood in the test); its
+    dead-letter entry is sealed when requeued after the tenant is listed. A list file that
+    goes missing or bad at runtime keeps the last good list and raises a metric; a configured
+    file that is missing refuses the start.
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat

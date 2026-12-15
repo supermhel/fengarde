@@ -79,8 +79,11 @@ dead-lettered and get no seal log (`services/ws10-sealer/INTERFACE.md`). A
 multi-tenant install must list every tenant here before its documents are
 sealed. In Compose this directory is the `tenants-config` volume, which
 ws10-sealer mounts read-only and re-reads when the file's content changes.
-If the file is removed while the sealer runs, it keeps the list it had (and
-logs an error) instead of falling back to `default`.
+If the file is removed or unusable while the sealer runs, it keeps the last
+good list, logs an error and sets its `tenant_list_stale` metric, instead of
+falling back to `default`. If `FENGARDE_TENANTS_FILE` is set, the file must
+exist at start. Leaves dead-lettered before a tenant was listed can be
+replayed with `tools/dlq_peek.py --requeue seal.leaves.deadletter`.
 
 ```text
 # contracts/tenants/allowed-tenants.txt
