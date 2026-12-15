@@ -44,9 +44,14 @@ tombstones the pid. HELD EXITS (RD1 grade, PR #321 mirror finding): a 4689 that 
 to it. Such an exit is now HELD for ``EXIT_HOLD_MS`` of the host's event time (at most ``EXIT_HOLD_CAP`` per host, oldest
 arrival forgotten first; held exits count against MAX_LIFETIMES like tombstones) and REPLAYED, by the same rule as an
 in-order exit, whenever a start of that pid arrives: it closes the latest start at or before it if that one is open
-(``exit_held_applied_total``). A held exit can only close a lifetime or tombstone a pid, never open one, so it can
-remove or downgrade a link but never create one. Whole-second 4688/4689 times make a same-second pid reuse after an
-unseen holder's exit look like a late start: that start is closed too (recall loss, never a false link).
+(``exit_held_applied_total``). A held exit is only ever applied within EXIT_HOLD_MS of the host's present: a clock step
+back forgets the held exits dated past the new present, and expiry works on both sides (review of PR #325, F1: a held
+exit from the clock left behind kept a dead lifetime alive). An exit EARLIER than the one a lifetime was closed with
+ends it there instead, and the later exit is held again for its own holder (``exit_displaced_total``); an exit after a
+lifetime's ``end_unknown`` (another image held the pid by then) is held, never applied (F6). So every exit only ends a
+lifetime earlier, tombstones a pid or waits: it can remove or downgrade a link but never create one. Whole-second
+4688/4689 times make a same-second pid reuse after an unseen holder's exit look like a late start: that start is
+closed too (recall loss, never a false link). Cap overflow is counted apart (``exit_held_capped_total``).
 CLOCK STEP (4.3): a host record more than EPS earlier than that host's latest record opens a new clock epoch for the
 host (``clock_step_total``); a hop never joins two lifetimes of different epochs, so no link straddles the step.
 A REDELIVERED record (at-least-once delivery: the same start or exit again) is dropped before the clock check, so it
@@ -307,6 +312,7 @@ class LineageTracker:
         self._seen: dict[tuple, None] = {}                   # insertion-ordered recent record identities
         self.stats = {"observed_start": 0, "observed_exit": 0, "missed_exit_total": 0, "clock_step_total": 0,
                       "exit_held_total": 0, "exit_held_applied_total": 0, "exit_held_expired_total": 0,
+                      "exit_held_capped_total": 0, "exit_displaced_total": 0,
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
                       "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
                       "compacted_hosts_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
@@ -567,6 +573,11 @@ class LineageTracker:
             h.hi = max(h.hi, h.max_ts) if h.max_ts - ts <= self.horizon_ms else 0
             h.max_ts = ts
             h.last_prune = ts
+            # A held exit dated more than EXIT_HOLD_MS past the new present belongs to the clock just left (or was
+            # future-dated): replayed into this epoch it would close a start far too late (review of PR #325, F1).
+            for hk in [hk for hk in h.held if hk[1] > ts + self.exit_hold_ms]:
+                self._unhold(h, hk)
+                self.stats["exit_held_expired_total"] += 1
             if h.warm_since > ts:
                 # The host was first seen at a LATER time than this epoch starts (a future-dated first record, or a
                 # step back past first sight): it is cold from here as if first seen now, not until that later time
@@ -582,7 +593,7 @@ class LineageTracker:
             self._start(h, fact)
         else:
             self._exit(h, fact)
-        h.peak = max(h.peak, len(h.procs) + len(h.tomb))
+        h.peak = max(h.peak, len(h.procs) + len(h.tomb) + len(h.held))
         if h.max_ts - h.last_prune >= 10_000:
             h.last_prune = h.max_ts
             self._prune(h)
@@ -641,20 +652,38 @@ class LineageTracker:
 
     def _close(self, h: _Host, pid: int, ts: int, image: Optional[int]) -> bool:
         """Apply one exit of ``pid`` at ``ts`` to the latest start at or before it. False (nothing changed) when there
-        is no such start or it already has its exit: the exit is then held (HELD EXITS) for a start that comes late."""
+        is no such start, it ended at or before ``ts``, or it was dead by then (``end_unknown`` before ``ts``): the
+        exit belongs to a holder whose start was not seen and is held (HELD EXITS) for a start that comes late.
+        Every branch only ends a lifetime earlier, tombstones or holds: none makes a parent alive longer."""
         cand = [lf for lf in h.procs.get(pid) or () if lf.start <= ts]
-        if not cand or cand[-1].end is not None:
+        if not cand:
             return False
         lf = cand[-1]
+        if lf.end is not None and ts >= lf.end:
+            return False
         if image is not None and lf.image is not None and image != lf.image:
             # The exiting process is not the one we hold for this pid: a reuse we did not see. The held one was dead
-            # by then (end unknown before this exit) and nothing up to this exit is known: block the pid.
+            # by then (end unknown before this exit) and nothing up to this exit, or up to the exit it was closed
+            # with, is known: block the pid.
             if lf.end_unknown is None or lf.end_unknown > ts:
                 lf.end_unknown = ts
-            self._tombstone(h, pid, ts)
+            self._tombstone(h, pid, ts if lf.end is None else lf.end)
             self.stats["reuse_tombstone_total"] += 1
             self._touch_pid(h, pid)
             return True
+        if lf.end is not None:
+            # An exit EARLIER than the one this lifetime was closed with (a replayed held exit, or reordered
+            # delivery): a process exits once, so the later exit was an unseen later holder's. This lifetime ends at
+            # the earlier one, and the later exit is held again for that holder's late start (review of PR #325).
+            later, lf.end = lf.end, ts
+            self.stats["exit_displaced_total"] += 1
+            self._hold(h, pid, later, None)
+            self._touch_pid(h, pid)
+            return True
+        if lf.end_unknown is not None and ts > lf.end_unknown:
+            # Dead by end_unknown (another image held the pid then): this exit is a later unseen holder's, and
+            # closing this lifetime with it would make it alive until then (review of PR #325, F6).
+            return False
         lf.end = ts
         self._touch_pid(h, pid)
         return True
@@ -671,7 +700,7 @@ class LineageTracker:
         self.stats["exit_held_total"] += 1
         while len(h.held) > self.exit_hold_cap:
             self._unhold(h, next(iter(h.held)))
-            self.stats["exit_held_expired_total"] += 1
+            self.stats["exit_held_capped_total"] += 1
 
     def _unhold(self, h: _Host, k: tuple) -> None:
         pid, ts, image = k
@@ -689,8 +718,10 @@ class LineageTracker:
         held = h.held_pid.get(pid)
         if not held:
             return
-        due = sorted((x for x in held if x[0] >= start), key=lambda x: x[0])
+        due = sorted((x for x in held if start <= x[0] <= h.max_ts + self.exit_hold_ms), key=lambda x: x[0])
         for ts, image in due:
+            if (pid, ts, image) not in h.held:
+                continue                            # forgotten at EXIT_HOLD_CAP by a re-hold during this replay
             if self._close(h, pid, ts, image):
                 self._unhold(h, (pid, ts, image))
                 self.stats["exit_held_applied_total"] += 1
@@ -740,14 +771,15 @@ class LineageTracker:
         for pid in [p for p, t in h.tomb.items() if t < cutoff and p not in h.procs]:
             del h.tomb[pid]  # nothing older than the horizon is ever looked up again
             self._tombs -= 1
-        # Held exits past EXIT_HOLD_MS are forgotten; O(len(h.held)) every 10 s of event time, bounded by EXIT_HOLD_CAP.
-        for hk in [hk for hk in h.held if hk[1] < h.max_ts - self.exit_hold_ms]:
+        # Held exits more than EXIT_HOLD_MS from the host's present (either side) are forgotten; O(len(h.held)) every
+        # 10 s of event time, bounded by EXIT_HOLD_CAP.
+        for hk in [hk for hk in h.held if abs(hk[1] - h.max_ts) > self.exit_hold_ms]:
             self._unhold(h, hk)
             self.stats["exit_held_expired_total"] += 1
         # Python dicts never shrink on delete: a host that filled and then emptied kept its peak-sized tables (about
         # 2.4 MiB) while the guard counted only what it holds (review S5). Rebuild them once the host holds less than
         # a quarter of its peak; amortised O(1) per deleted entry.
-        live = len(h.procs) + len(h.tomb)
+        live = len(h.procs) + len(h.tomb) + len(h.held)
         if h.peak >= COMPACT_MIN and 4 * live < h.peak:
             h.procs, h.act, h.tomb = dict(h.procs), dict(h.act), dict(h.tomb)
             h.held, h.held_pid = dict(h.held), dict(h.held_pid)

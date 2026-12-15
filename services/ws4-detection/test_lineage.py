@@ -824,8 +824,9 @@ def held_exit_cases() -> None:
     for i in range(3):
         tr.observe(ev("exit", 800 + 4 * i, T0 + i, image=cmd))
     h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
-    check(len(h.held) == 2 and 800 not in h.held_pid and tr.stats["exit_held_expired_total"] == 1,
-          f"past EXIT_HOLD_CAP the oldest held exit is forgotten: {list(h.held)}")
+    check(len(h.held) == 2 and 800 not in h.held_pid and tr.stats["exit_held_capped_total"] == 1
+          and tr.stats["exit_held_expired_total"] == 0,
+          f"past EXIT_HOLD_CAP the oldest held exit is forgotten (counted as capped): {list(h.held)}")
     tr.observe(ev("exit", 808, T0 + 2, image=cmd))
     check(tr.stats["redelivered_total"] == 1 and len(h.held) == 2, "a redelivered held exit is dropped once")
     check(consistent(tr) == "", f"counters consistent with held exits: {consistent(tr)}")
@@ -845,6 +846,77 @@ def held_exit_cases() -> None:
     tr.observe(ev("start", 1000, T0, image=cmd))
     tr.observe(ev("exit", 1000, T0 + S, image=cmd))
     check(tr.metrics()["exits_held"] == 0 and tr.stats["exit_held_total"] == 0, "an in-order exit is never held")
+
+    # 8. Review of PR #325, F1: a held exit from another clock epoch, or dated in the future, is never replayed into
+    #    the present. It used to close the next start of its pid far too late, so that start's real exit was held
+    #    and expired and a child long after it linked lifetime_tracked (the pre-#325 tracker rejected it).
+    for label, ahead in (("1 h step back", 3601 * S), ("exit dated +1 day", 86_400 * S)):
+        tr = L.LineageTracker()
+        warm(tr)
+        tr.observe(ev("exit", 100, T0 + ahead, image=cmd))          # no start: held; the host's clock jumps ahead
+        tr.observe(ev("start", 100, T0, image=cmd))                 # the clock steps back: a new epoch
+        tr.observe(ev("exit", 100, T0 + 5 * S, image=cmd))          # its real exit
+        kid = ev("start", 200, T0 + 60 * S, ppid=100, parent_image=cmd)
+        tr.observe(kid)
+        check(chain(tr, kid) == [] and tr.reject_counts.get("parent_exited") == 1
+              and tr.stats["exit_held_expired_total"] == 1 and tr.stats["exit_held_applied_total"] == 0,
+              f"NEGATIVE ({label}): a held exit from the clock left behind never closes a start of the new epoch: "
+              f"{chain(tr, kid)} {tr.reject_counts} {tr.stats['exit_held_expired_total']}")
+        check(consistent(tr) == "", f"counters consistent after a clock step drops held exits: {consistent(tr)}")
+
+    # 9. An exit EARLIER than the one a lifetime was closed with (a replayed held exit first, the real exit later):
+    #    the lifetime ends at the earlier exit and the later one is held again for its own (unseen) holder.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 110, T0 + 6 * S, image=cmd))              # a later holder's exit, held
+    tr.observe(ev("start", 110, T0, image=cmd))                     # 6 s late (a clock step within EXIT_HOLD_MS)
+    tr.observe(ev("exit", 110, T0 + 2 * S, image=cmd))              # this process's own exit
+    kid = ev("start", 210, T0 + 4 * S, ppid=110, parent_image=cmd)
+    tr.observe(kid)
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    check(chain(tr, kid) == [] and h.procs[110][0].end == T0 + 2 * S and tr.stats["exit_displaced_total"] == 1
+          and tr.metrics()["exits_held"] == 1,
+          f"NEGATIVE: the earlier exit ends the lifetime, the later one is held again: {chain(tr, kid)} "
+          f"{[(lf.start, lf.end) for lf in h.procs[110]]} {tr.reject_counts}")
+    check(consistent(tr) == "", f"counters consistent after a displaced exit: {consistent(tr)}")
+
+    # 10. Review of PR #325, F6 (also on main before): an exit of another image marks the lifetime dead; a later exit
+    #     of the right image belongs to an unseen later holder and must not make the dead lifetime alive until then.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("start", 120, T0, image=cmd))
+    tr.observe(ev("exit", 120, T0 + S, image=r"c:\w\b.exe"))          # another image: dead by T0 + 1 s
+    tr.observe(ev("exit", 120, T0 + 5 * S, image=cmd))             # a later holder's exit
+    kid = ev("start", 220, T0 + 4500, ppid=120, parent_image=cmd)
+    tr.observe(kid)
+    check(chain(tr, kid) == [] and tr.reject_counts.get("parent_dead") == 1 and tr.metrics()["exits_held"] == 1,
+          f"NEGATIVE: an exit after end_unknown does not revive the dead lifetime: {chain(tr, kid)} {tr.reject_counts}")
+
+    # 11. Compaction keeps held exits (both indexes) and counts them in the peak (review of PR #325, F7/F8).
+    tr = L.LineageTracker()
+    warm(tr)
+    for i in range(12):
+        tr.observe(ev("start", 1100 + 4 * i, T0, image=cmd))
+        tr.observe(ev("exit", 1100 + 4 * i, T0, image=cmd))
+    late = T0 + 16 * 60 * S
+    tr.observe(ev("exit", 1300, late, image=cmd))                   # held; the prune here drops the 12 lifetimes
+    tr.observe(ev("start", 1400, late, image=cmd))
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    check(tr.stats["compacted_hosts_total"] >= 1 and list(h.held) == [(1300, late, L._img(cmd))]
+          and list(h.held_pid) == [1300] and consistent(tr) == "",
+          f"compaction keeps the held exit: {tr.stats['compacted_hosts_total']} {list(h.held)} {consistent(tr)}")
+    tr.observe(ev("start", 1300, late - S, image=cmd))
+    check(tr.stats["exit_held_applied_total"] == 1 and h.procs[1300][0].end == late,
+          "a held exit kept through compaction still closes its late start")
+
+    # 12. A redelivered held exit is caught by the held table itself, not only by the recent-record set (seen_cap=1).
+    tr = L.LineageTracker(seen_cap=1)
+    warm(tr)
+    tr.observe(ev("exit", 1500, T0, image=cmd))
+    tr.observe(ev("start", 1501, T0 + S, image=cmd))               # pushes the exit out of the recent-record set
+    tr.observe(ev("exit", 1500, T0, image=cmd))
+    check(tr.stats["redelivered_total"] == 1 and tr.stats["exit_held_total"] == 1 and tr.metrics()["exits_held"] == 1,
+          f"a redelivered held exit is dropped by the held table: {tr.stats['redelivered_total']}")
 
 
 def main() -> int:
