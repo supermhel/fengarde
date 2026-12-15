@@ -1322,7 +1322,9 @@ claims:
     verify has recomputed every leaf, node and checkpoint (test_deferred_verify.py: nothing
     signed before it passes, leaves acked during it, a changed leaf halts and writes HALT, a
     rewrite of leaves.bin and nodes.bin together is refused by the fast open itself); a
-    low-priority re-check of every log runs daily and halts on any mismatch. Tenants are
+    low-priority re-check of every log runs daily and halts on any mismatch (an unreadable
+    checkpoint line included; a verify that fails any other way un-vouches the log until a
+    full verify passes, so nothing is signed meanwhile). Tenants are
     limited to an allow-list (FENGARDE_TENANTS, contracts/tenants/allowed-tenants.txt, or
     default plus TENANT_ID): a message for another tenant is dead-lettered with a metric and
     an error line, opens no log and costs no memory (a 20,000-id flood in the test).

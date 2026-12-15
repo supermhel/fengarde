@@ -66,10 +66,12 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   comes from `shared/tenant_allowlist.py`: `FENGARDE_TENANTS` (comma-separated) if set, else the file
   `FENGARDE_TENANTS_FILE` (default `contracts/tenants/allowed-tenants.txt`, one id per line, `#` comments; in
   Compose the `tenants-config` volume, mounted read-only), else `default` plus `TENANT_ID`. The file is re-read
-  on the tick when it changes; a bad file is logged and the previous list kept; an unusable list at start
-  refuses to start (exit 2). A valid message for any other tenant goes to `seal.leaves.deadletter` with reason
+  on the tick when its content changes (compared by hash, at most 1 MiB); a bad file, and a file that was read
+  once and has gone away, are logged at error level and the previous list is kept (the built-in default
+  applies only when no file was ever read: never a silently smaller list); an unusable list at start refuses
+  to start (exit 2), as does a service started without a list. A valid message for any other tenant goes to `seal.leaves.deadletter` with reason
   `tenant_id is not on the deployment's tenant allow-list`, is acked, counted (`unknown_tenant_deadlettered`)
-  and logged at error level (at most 10 lines a minute): no directory, log or dedupe map is created, so a
+  and logged at error level (at most 10 lines a minute, the id escaped): no directory, log or dedupe map is created, so a
   flood of made-up ids costs neither memory nor disk. Those documents are not sealed: add the tenant and
   requeue. A log already on disk for a tenant later removed from the list is still opened, verified and
   published; only new leaves are refused.
@@ -85,8 +87,12 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   a `nodes.bin` that alone differs is rebuilt by reopening the log in full, as a full start would. After the
   start pass, the same thread re-checks every log every `SEAL_REVERIFY_S` seconds (default one day) at low
   priority (`SEAL_REVERIFY_PAUSE_S` of sleep after each 1 MiB read) and halts on any mismatch, `nodes.bin`
-  included, since a vouched log's files may only grow. `/health` answers 200 with `ingesting` and `vouching`
-  (all logs verified); `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
+  included, since a vouched log's files may only grow. A checkpoint line the verify cannot read (not JSON,
+  nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
+  of memory) un-vouches the log: nothing more is signed for it, and the thread retries it every 5 s until a
+  full verify passes (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
+  `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
+  `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
   and `last_full_verify_ms` (the oldest full verify of any open log).
 - **A poisoned log** fails that tenant's messages (unacked, so they are redelivered) and is reopened at once,
   which re-reads and re-verifies it. If the reopen finds a log that no longer verifies, the service stops (exit
@@ -126,7 +132,10 @@ ws10-sealer`) and do the same check before starting it again.
   pruned, as ADR-013 keeps the log.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl`, see Deferred signing above): 8 to 28 ms
-  at a million leaves. What grows with the log is the time until it **vouches**: the background verify re-reads
+  at a million leaves with one checkpoint per 10,000 leaves (100 lines). Below about 167 leaves/s the 60 s
+  policy cuts more: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB)
+  **[estimate]**, which the fast open scans once and the background verify checks one signature each; that
+  case is not measured. What grows with the log is the time until it **vouches**: the background verify re-reads
   every leaf, 3.5 to 5.3 s per million leaves (the full open, used after a fallback or a reopen, 3.9 to 6.9 s;
   three runs on a development laptop, 2026-12-15, 1 MiB peak; reproduce with
   `python services/ws10-sealer/test_tile_store.py --bench 1000000`). At about 2 leaves per event that is up to
@@ -203,10 +212,10 @@ One writer per store root: `StoreLock` refuses a second.
 | `SEAL_STORE_DIR` | `/var/lib/fengarde/seal` | The per-tenant logs. |
 | `SEAL_KEY_FILE` | `/run/fengarde/seal-key/signing-key.pem` | The signing key (PKCS#8 PEM). |
 | `SEAL_TRUSTED_KEYS_FILE` | unset | Retired public keys that still verify. |
-| `SEAL_TICK_S` | `5` | Seconds between checkpoint ticks. |
+| `SEAL_TICK_S` | `5` | Seconds between checkpoint ticks (finite, above 0, at most 30 days). |
 | `SEAL_DEDUPE_WINDOW` | `100000` | Leaf hashes remembered per tenant for dedupe. |
-| `SEAL_REVERIFY_S` | `86400` | Seconds between the periodic full re-checks of every log (after the start pass). |
-| `SEAL_REVERIFY_PAUSE_S` | `0.1` | Sleep after each 1 MiB read of a periodic re-check (the start pass does not pause). |
+| `SEAL_REVERIFY_S` | `86400` | Seconds between the periodic full re-checks of every log (after the start pass); finite, above 0, at most 30 days. |
+| `SEAL_REVERIFY_PAUSE_S` | `0.1` | Sleep after each 1 MiB read of a periodic re-check (the start pass does not pause); 0 to 60. |
 | `FENGARDE_TENANTS` | unset | Allowed tenant ids, comma-separated; overrides the file. |
 | `FENGARDE_TENANTS_FILE` | `contracts/tenants/allowed-tenants.txt` | The allow-list file; if missing, `default` plus `TENANT_ID`. |
 | `TENANT_ID` | `default` | Added to the built-in list when no file or variable names the tenants. |

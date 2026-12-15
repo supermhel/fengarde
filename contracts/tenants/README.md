@@ -78,7 +78,9 @@ Today `ws10-sealer` uses it: leaves for a tenant not on the list are
 dead-lettered and get no seal log (`services/ws10-sealer/INTERFACE.md`). A
 multi-tenant install must list every tenant here before its documents are
 sealed. In Compose this directory is the `tenants-config` volume, which
-ws10-sealer mounts read-only and re-reads when the file changes.
+ws10-sealer mounts read-only and re-reads when the file's content changes.
+If the file is removed while the sealer runs, it keeps the list it had (and
+logs an error) instead of falling back to `default`.
 
 ```text
 # contracts/tenants/allowed-tenants.txt
