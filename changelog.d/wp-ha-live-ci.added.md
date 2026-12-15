@@ -4,12 +4,13 @@
   checks that WS-4's window counter keeps its state, and `tools/chaos_failover_test.py` checks that every acked
   write survives. Last, it kills one OpenSearch node and checks that WS-3's multi-node store still indexes
   through a survivor (`test_opensearch_ha_failover_live.py`). The job runs on pushes to main, on manual runs, and on PRs that touch
-  what the profile boots (new `changes` output `ha`). It is not a required check. On failure it uploads the
-  service logs, with the Redis password scrubbed.
+  what the profile boots: infra, mappings, any service, the HA tools (new `changes` output `ha`). It is not a
+  required check. On failure or cancel it uploads the service logs, with the Redis password scrubbed.
 - The two `ha-verify` tools now time each promotion (new `tools/ha_promotion.py`). The clock runs from the
   killed container's exit to the first Sentinel `+switch-master`, both stamped by the Docker daemon. A
-  promotion of 8 s or more fails, since the README claims 5-7 s. A faster one passes with a warning. Before
-  each kill, the tools wait until the master has both replicas attached, as the recorded runs did. Under
+  promotion of 8 s or more fails, since the README claims 5-7 s. Under 5 s, or from 7 s up to 8 s, it passes
+  with a GitHub `::warning::` annotation. Before each kill, the tools wait until the master lists both replicas
+  as `online`, as the recorded runs waited for them. Under
   `FENGARDE_E2E_STRICT=1`, the two tools and the OpenSearch kill test treat a skip as a failure. Tests:
   `tools/test_ha_promotion.py` (gate, tier fast).
 - Claim register (`docs/claims.yml`): `cap-ha` and `intro-built-for` move from a recorded run (`manual`) to

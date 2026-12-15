@@ -668,13 +668,14 @@ echo "== S3b e: make rotate-hardened (services first, rollback, no value on a co
 $PY tools/test_rotate_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b g hardened live check: a healthy fake stack passes, each regression fails (the real boot is CI job hardened-boot) =="; LAST_HEADER="== S3b g hardened live check =="
 $PY tools/test_hardened_live_check.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
-echo "== HA live lane host side: promotion timed on the daemon clock (fails at 8 s or more), 2 replicas before a kill, strict skips fail (the real run is CI job ha-live) =="; LAST_HEADER="== HA live lane host side =="
-$PY tools/test_ha_promotion.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== S3b f hardened.env owner-only from creation (fake Win32 API here; the real one on Windows) =="; LAST_HEADER="== S3b f hardened.env =="
 $PY tools/test_hardened_env.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S3b h per-sender ingest tokens: only the renderer sees them, add/revoke owner-only, no token printed =="; LAST_HEADER="== S3b h per-sender ingest tokens =="
 $PY tools/test_sender_tokens_hardened.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== HA live lane host side: promotion timed on the daemon clock (fails at 8 s or more), 2 online replicas before a kill, strict skips fail (the real run is CI job ha-live) =="; LAST_HEADER="== HA live lane host side =="
+$PY tools/test_ha_promotion.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

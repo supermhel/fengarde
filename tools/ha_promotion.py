@@ -11,14 +11,16 @@ does the CLI's own delay. `+switch-master` is when clients are pointed at the ne
 `+promoted-slave` and after the other replicas are reconfigured, so it is the later, conservative end.
 
 Bound: 8 s or more fails, because "5-7 s" counted in whole seconds no longer holds. Under 5 s passes with a
-warning: it does not break the claim, and the repo has recorded it at the same settings (Sentinel counts its
-5 s down-after from the master's last good reply, up to a ping period before the kill;
-docs/design/ws8-shared-correlator-state.md lists 2.9 s under load), but it means the README's range is
-out of date.
+warning, and so does 7 s up to 8 s (the upper edge); both warnings are also printed as GitHub `::warning::`
+annotations, so a green CI run still shows them on its summary page. Under 5 s does not break the claim, and
+the repo has recorded it at the same settings (Sentinel counts its 5 s down-after from the master's last good
+reply, up to a ping period before the kill; docs/design/ws8-shared-correlator-state.md lists 2.9 s under
+load), but it means the README's range is out of date.
 
 Replicas: the 2026-10-23 rounds waited for `connected_slaves:2` before each kill. A node restarted after the
 previous kill boots as a master and is re-synced as a replica only after Sentinel converts it; a kill before
-that leaves the election waiting on a replica that is still syncing. `replicas_attached` waits for it.
+that leaves the election waiting on a replica that is still syncing. `replicas_attached` waits until the master
+lists two replicas whose link state is `online` (a replica still in its initial sync is listed, but not online).
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ from typing import Callable, Iterable
 SENTINELS = ("siem-sentinel-ha-1", "siem-sentinel-ha-2", "siem-sentinel-ha-3")
 FAIL_AT_S = 8.0
 WARN_UNDER_S = 5.0
+WARN_FROM_S = 7.0
 
 # RFC 3339 with up to nanoseconds, UTC "Z", as `docker logs -t` and `docker inspect` print it.
 _TS = r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z"
@@ -111,6 +114,11 @@ def report(container: str, host_kill_epoch: float, run: Runner = subprocess.run)
         return 1
     if seconds < WARN_UNDER_S:
         print(f"[OK] {what}. WARNING: faster than the README's 5-7 s; the claim holds, its range is out of date.")
+        print(f"::warning title=HA promotion under 5 s::{what}; README row cap-ha says 5-7 s")
+        return 0
+    if seconds >= WARN_FROM_S:
+        print(f"[OK] {what}, inside the claimed 5-7 s. WARNING: at the upper edge ({FAIL_AT_S:.0f} s fails).")
+        print(f"::warning title=HA promotion at the upper edge::{what}; {FAIL_AT_S:.0f} s or more fails")
         return 0
     print(f"[OK] {what}, inside the claimed 5-7 s.")
     return 0
@@ -118,8 +126,8 @@ def report(container: str, host_kill_epoch: float, run: Runner = subprocess.run)
 
 def replicas_attached(ws4: str, want: int = 2, wait_s: float = 90.0, run: Runner = subprocess.run,
                       sleep: Callable[[float], None] = time.sleep) -> int | None:
-    """Wait until the current master reports `want` connected replicas, asked from inside `ws4` (the HA Redis
-    nodes are not host-published). Returns the last count seen, or None if it could never be read."""
+    """Wait until the current master lists `want` replicas with link state `online`, asked from inside `ws4`
+    (the HA Redis nodes are not host-published). Returns the last count seen, or None if it could never be read."""
     code = (
         "import os;from redis.sentinel import Sentinel;"
         "h=[(p.split(':')[0],int(p.split(':')[1])) "
@@ -127,7 +135,8 @@ def replicas_attached(ws4: str, want: int = 2, wait_s: float = 90.0, run: Runner
         "pw=os.environ.get('REDIS_PASSWORD') or None;"
         "s=Sentinel(h,password=pw,socket_timeout=1);"
         "m=s.master_for(os.getenv('REDIS_SENTINEL_MASTER','mymaster'),password=pw,socket_timeout=2);"
-        "print(m.info('replication')['connected_slaves'])"
+        "i=m.info('replication');"
+        "print(sum(1 for k,v in i.items() if k.startswith('slave') and isinstance(v,dict) and v.get('state')=='online'))"
     )
     deadline = time.monotonic() + wait_s
     seen: int | None = None

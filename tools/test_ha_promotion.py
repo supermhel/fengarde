@@ -102,6 +102,7 @@ def report_times_from_the_daemon_clock_and_fails_only_at_eight_seconds():
     exit_at = TS.format(s=1, frac="0")
     assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 6)) == 0      # 5.5 s
     assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 5)) == 0      # 4.5 s: warns, passes
+    assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 8)) == 0      # 7.5 s: upper-edge warning
     assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 9)) == 1      # 8.5 s: fails
     # FinishedAt unreadable: falls back to the host epoch.
     assert ha_promotion.report("c", KILL, run=_docker(None, 7)) == 0               # 7.5 s
@@ -112,6 +113,25 @@ def report_times_from_the_daemon_clock_and_fails_only_at_eight_seconds():
         assert ha_promotion.report("c", KILL, run=_docker(exit_at, 6)) == 1        # untimed
     finally:
         ha_promotion.measure = orig  # type: ignore[assignment]
+
+
+@case
+def warnings_are_github_annotations_and_only_outside_five_to_seven():
+    import contextlib
+    import io
+    exit_at = TS.format(s=1, frac="0")
+    for switch, want in ((5, True), (6, False), (8, True)):     # 4.5 s, 5.5 s, 7.5 s
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert ha_promotion.report("c", KILL, run=_docker(exit_at, switch)) == 0
+        assert ("::warning " in buf.getvalue()) is want, (switch, buf.getvalue())
+
+
+@case
+def replica_probe_counts_only_online_links():
+    code = []
+    ha_promotion.replicas_attached("ws4", wait_s=0, run=lambda cmd, **k: code.append(cmd[-1]) or _done(0, "2\n"))
+    assert "state')=='online'" in code[0] and "connected_slaves" not in code[0], code
 
 
 @case

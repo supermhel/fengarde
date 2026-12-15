@@ -91,13 +91,13 @@ jobs:
             exit 0
           fi
           # Fail closed, as above: a diff that cannot be read runs the job. The paths: every compose file and
-          # infra script, the index mappings provision-ha installs, the bus and window code (services/shared), the
-          # Sentinel client in WS-4, WS-3's multi-node writer and what it imports, any service image, the HA tools
-          # and probes, this workflow, its pinned requirements and the Makefile.
+          # infra script, the index mappings provision-ha installs, all service code (the profile boots every
+          # service, and the job takes about 4 minutes), the HA tools and probes, this workflow, its pinned
+          # requirements and the Makefile.
           # -z keeps unusual file names intact (grep -z reads NUL-separated names; ^ and $ anchor each name).
           run_ha=true
           if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/ha-changed.z"; then
-            if grep -qzE '^(infra/|contracts/opensearch-mappings/|services/shared/|services/ws4-detection/|services/ws3-indexer/storage/|services/ws3-indexer/canonical\.py$|services/[^/]+/(Dockerfile|requirements[^/]*\.txt)$|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|\.github/ci-requirements/|Makefile$)' "$RUNNER_TEMP/ha-changed.z"; then
+            if grep -qzE '^(infra/|contracts/opensearch-mappings/|services/|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|\.github/ci-requirements/|Makefile$)' "$RUNNER_TEMP/ha-changed.z"; then
               run_ha=true
             else
               run_ha=false
@@ -1097,8 +1097,8 @@ jobs:
   # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
   # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
   # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
-  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails ("5-7 s" in the README), under 5 s is a
-  # warning. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails ("5-7 s" in the README), under 5 s and
+  # 7-8 s are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
   # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
   # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a
   # job skipped by `if` is not a pending check. Not a required check (the owner decides that).
@@ -1153,8 +1153,8 @@ jobs:
           FENGARDE_E2E_STRICT: "1"
           OPENSEARCH_URL: http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203
         run: python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
-      - name: Collect service logs on failure (Redis password scrubbed)
-        if: failure()
+      - name: Collect service logs on failure or cancel (Redis password scrubbed)
+        if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/ha-logs"
           docker compose ps -a > "$RUNNER_TEMP/ha-logs/ps.txt" 2>&1 || true
@@ -1164,8 +1164,8 @@ jobs:
             sed -i "s/${REDIS_PASSWORD}/***/g" "$RUNNER_TEMP/ha-logs/ps.txt" "$RUNNER_TEMP/ha-logs/compose.log"
           fi
           docker compose logs --tail=200 || true
-      - name: Upload service logs on failure
-        if: failure()
+      - name: Upload service logs on failure or cancel
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ha-live-logs
