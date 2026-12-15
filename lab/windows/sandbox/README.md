@@ -22,12 +22,22 @@ an administrator and a reboot.)
 > record in both channels, also when counted again on the host by separate code.
 > CI cannot run a sandbox: it checks this folder statically and runs the counting
 > and waiting functions on made-up lines.
+>
+> **Redesigned 2026-12-15, not run yet.** The 2026-12-10 run graded
+> `insufficient_n` for RD1: almost all churn descended from the capture script,
+> which started before Fluent Bit read anything. The capture now waits out the
+> tracker's cold-host guard, then starts a fresh workload process that plays five
+> attack-like storylines and nested churn (why and how:
+> [`../README.md`](../README.md#why-the-kit-is-shaped-this-way)). It is checked on
+> simulated captures by `../test_capture_kit.py`; the next sandbox run is the first
+> real one.
 
 ## What goes in and what comes out
 
 **In (nothing from the host except these):**
 
-- the lab files of this repo: `sandbox-capture.ps1`, `../sysmon-lab.xml`, `../fb-lab.conf`;
+- the lab files of this repo: `sandbox-capture.ps1`, `../fblab-common.ps1`,
+  `../fblab-workload.ps1`, `../fblab-plan.json`, `../sysmon-lab.xml`, `../fb-lab.conf`;
 - two vendor tools you download yourself and place under `tools\` (below).
 
 They are copied into `staging\` and mapped into the sandbox **read-only** as
@@ -45,12 +55,14 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
 - `DONE.txt`: every check passed (audit policy, log size and Sysmon install exit
   codes, no scripted step threw or failed unexpectedly, a non-empty
   `records.ndjson`, at least one record for each of Security
-  4624, 4625, 4648, 4688, 4689, 4720, 4726, 4732 and Sysmon 1, 3, 5, 11, records
-  that name `fblabuser` (8 of 4625, 2 of 4624, 1 of 4648), and the
-  PID churn checks: at least 2000 processes, at least one reused process id, and
-  for every churn process its start record (4688, Sysmon 1) and its own exit record
-  (4689, paired by process id; Sysmon 5, paired by ProcessGuid); the counts are
-  in `environment.json`). The sandbox then shuts down.
+  4624, 4625, 4648, 4688, 4720, 4726, 4732 (and 4689 unless `-NoExitAudit`) and
+  Sysmon 1, 3, 5, 11, records that name `fblabuser` (8 of 4625, 2 of 4624, 1 of
+  4648), and the RD1 checks: the workload's own 4688 is in the records and started
+  at least 65 s after the first Security record; every planned node of at least 4
+  storylines has its Sysmon 1 and Security 4688 under the storyline root; at least
+  300 churn units ran and each churn process has its start records and, with exit
+  audit, its exit records; under `-NoExitAudit` no 4689 was captured; the counts
+  are in `environment.json`). The sandbox then shuts down.
 - `INCOMPLETE.txt`: a check failed; it lists what is missing. The sandbox stays
   open so you can read `C:\fb-lab\capture.log` inside it before closing.
 - `ERROR.txt`: the script stopped (for example Fluent Bit did not start or the
@@ -83,9 +95,18 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
 Double-click **`start-capture.cmd`**. It stages the inputs (refusing a Sysmon that
 is not Microsoft-signed), writes `fengarde-capture.generated.wsb` with the absolute
 paths of this folder, prints the hashes of the staged tools and starts Windows Sandbox. Only one sandbox can run at a time. The
-capture runs Fluent Bit, 21 scripted steps and a flush wait. The PID churn step
-alone may take up to 4 minutes and the wait for Fluent Bit to catch up up to 5
-more, so allow up to 15 minutes (the first two runs took about 5 to 7). The sandbox
+capture runs Fluent Bit, a 75 s warm-up, 21 scripted steps (phases W, A to F and Z), the workload (five
+storylines, then up to 200 s of churn) and the wait for Fluent Bit to catch up
+(up to 5 minutes), so allow up to 15 minutes. For the host without 4689 that RD1
+also needs, run from PowerShell in this folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\New-SandboxCapture.ps1 -NoExitAudit
+```
+
+`-Storylines <n>` and `-ChurnUnits <n>` override the plan (`../fblab-plan.json`).
+The four captures RD1 needs and the grading command are in
+[`../README.md`](../README.md#owner-run-steps). The sandbox
 then shuts itself down if every check passed
 (`shutdown /a` inside it cancels that). Do not close the window before `DONE.txt`
 appears in the output folder. Closing the sandbox wipes everything that is not in the output folder.
@@ -103,7 +124,9 @@ command line, file name or manifest entry:
 | D files | write a file, copy `whoami.exe` to a work path and run it, delete the file | Sysmon 11 (paths containing `fb-lab` only), Sysmon 1 from an unusual path |
 | E logons | create `fblabuser`, 2 failed then 1 successful network logon (`LogonUser`, no SMB), a burst of 6 failures, then a process started as that user | Security 4720, 4625 and 4624 with logon type 3, then 4648 and 4624 with logon type 2 |
 | F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
-| G PID churn | up to 4000 short-lived `cmd.exe` processes, one after another, for at most 4 minutes, then one marker process | Security 4688 and 4689, Sysmon 1 and 5, in bulk, with process ids handed out again |
+| W warm-up | before phase A: marker `FBLAB-W01`, then 75 s so nothing graded falls in the tracker's 60 s cold-host guard | Security 4688 and Sysmon 1 for the marker |
+| WL workload | a fresh `powershell.exe` runs five storylines `FBLAB-S1` to `FBLAB-S5` (encoded PowerShell, `schtasks /create`, `net user /add`, `wevtutil cl`, `vssadmin delete shadows`, `sc create`, a `-ma lsass` string, `Clear-EventLog`; all on names that are deleted again or do not exist) | Security 4688 and Sysmon 1 trees, 10 parent/child pairs per storyline where both ends raise a rule |
+| G PID churn | under the workload: 600 units of a `cmd.exe` chain 1 to 3 deep from 12 renamed copies, for at most 200 s, then one marker process | Security 4688 (and 4689), Sysmon 1 and 5, in bulk, with process ids handed out again |
 
 The ATT&CK ids are labels for the simulated action, not a claim that the sandbox was
 attacked. Sysmon 3 is loopback only because the sandbox has no network by design;

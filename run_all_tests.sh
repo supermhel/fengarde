@@ -91,6 +91,9 @@ echo
 echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
 $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== RD1 capture kit plan: warm-up past the guard, storylines and churn grade on simulated captures, old design says no =="; LAST_HEADER="== RD1 capture kit plan =="
+$PY lab/windows/test_capture_kit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== S7 ISM coverage: every index WS-3 writes has a retention policy (or a reasoned exemption), one index template and a hardened role pattern =="; LAST_HEADER="== S7 ISM coverage =="
 $PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws3-indexer/test_canonical_bucketing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
