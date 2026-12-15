@@ -2,9 +2,10 @@
 
     python tools/test_ha_promotion.py
 
-  tools/ha_promotion.py      reads +switch-master from `docker logs -t`, times kill -> switch, bound 5 <= t < 8 s
-  sentinel_failover_live.py  a skip is 0, or 1 under FENGARDE_E2E_STRICT; nothing is killed on a skip;
-  chaos_failover_test.py     after the probe's [OK] the promotion verdict decides the exit code
+  tools/ha_promotion.py      times container exit (State.FinishedAt) -> earliest +switch-master, both on the
+                             daemon's clock; fails at 8 s or more, warns under 5 s; waits for 2 replicas
+  sentinel_failover_live.py  a skip is 0, or 1 under FENGARDE_E2E_STRICT; nothing is killed on a skip or
+  chaos_failover_test.py     with fewer than 2 replicas; after the probe's [OK] the promotion verdict decides
 
 No Docker: every `docker` call goes to a fake. Stdlib only.
 """
@@ -61,9 +62,20 @@ def earliest_switch_after_the_kill_across_sentinels():
 
 
 @case
-def bound_is_five_to_under_eight_seconds():
-    assert ha_promotion.in_bound(5.0) and ha_promotion.in_bound(7.99)
-    assert not ha_promotion.in_bound(4.99) and not ha_promotion.in_bound(8.0)
+def stamps_parse_and_docker_zero_time_is_none():
+    assert ha_promotion.parse_stamp("2026-06-15T18:00:00.25Z\n") == KILL + 0.25
+    assert ha_promotion.parse_stamp("2026-06-15T18:00:00Z") == KILL
+    assert ha_promotion.parse_stamp("0001-01-01T00:00:00Z") is None
+    assert ha_promotion.parse_stamp("") is None
+
+
+def _docker(finished: str | None, switch_sec: int | None):
+    """Fake `docker` for report(): inspect gives FinishedAt (or fails), logs give one switch line (or none)."""
+    def run(cmd, **_kw):
+        if cmd[1] == "inspect":
+            return _done(0, finished + "\n") if finished else _done(1)
+        return _done(0, _switch(switch_sec) if switch_sec is not None else "")
+    return run
 
 
 @case
@@ -85,15 +97,32 @@ def measure_reads_every_sentinel_and_retries_until_a_switch():
 
 
 @case
-def report_fails_when_untimed_or_out_of_bound():
-    assert ha_promotion.report(KILL, run=lambda *a, **k: _done(0, _switch(6))) == 0
-    assert ha_promotion.report(KILL, run=lambda *a, **k: _done(0, _switch(9))) == 1
+def report_times_from_the_daemon_clock_and_fails_only_at_eight_seconds():
+    # The host clock (KILL + 100) is far off; FinishedAt (the daemon clock) is what the switch is timed from.
+    exit_at = TS.format(s=1, frac="0")
+    assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 6)) == 0      # 5.5 s
+    assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 5)) == 0      # 4.5 s: warns, passes
+    assert ha_promotion.report("c", KILL + 100, run=_docker(exit_at, 9)) == 1      # 8.5 s: fails
+    # FinishedAt unreadable: falls back to the host epoch.
+    assert ha_promotion.report("c", KILL, run=_docker(None, 7)) == 0               # 7.5 s
+    assert ha_promotion.report("c", KILL, run=_docker(None, 8)) == 1               # 8.5 s
     orig = ha_promotion.measure
     try:
         ha_promotion.measure = lambda *_a, **_k: None  # type: ignore[assignment]
-        assert ha_promotion.report(KILL) == 1
+        assert ha_promotion.report("c", KILL, run=_docker(exit_at, 6)) == 1        # untimed
     finally:
         ha_promotion.measure = orig  # type: ignore[assignment]
+
+
+@case
+def replicas_wait_until_two_or_gives_up():
+    answers = iter(["1\n", "garbage", "2\n"])
+    got = ha_promotion.replicas_attached("ws4", run=lambda *a, **k: _done(0, next(answers)), sleep=lambda _s: None)
+    assert got == 2, got
+    got = ha_promotion.replicas_attached("ws4", wait_s=0, run=lambda *a, **k: _done(0, "1\n"))
+    assert got == 1, got
+    got = ha_promotion.replicas_attached("ws4", wait_s=0, run=lambda *a, **k: _done(1))
+    assert got is None, got
 
 
 class _FakeDocker:
@@ -122,15 +151,17 @@ class _FakeDocker:
         return _done(0)
 
 
-def _run_tool(mod, fake: _FakeDocker, strict: bool, promotion_rc: int = 0) -> int:
-    saved = (mod.sh, mod._STRICT, mod.time.sleep, mod.ha_promotion.report)
+def _run_tool(mod, fake: _FakeDocker, strict: bool, promotion_rc: int = 0, replicas: int | None = 2) -> int:
+    hp = mod.ha_promotion
+    saved = (mod.sh, mod._STRICT, mod.time.sleep, hp.report, hp.replicas_attached)
     try:
         mod.sh, mod._STRICT = fake.sh, strict
         mod.time.sleep = lambda _s: None
-        mod.ha_promotion.report = lambda _kill: promotion_rc
+        hp.report = lambda _container, _kill: promotion_rc
+        hp.replicas_attached = lambda _ws4: replicas
         return mod.main()
     finally:
-        mod.sh, mod._STRICT, mod.time.sleep, mod.ha_promotion.report = saved
+        mod.sh, mod._STRICT, mod.time.sleep, hp.report, hp.replicas_attached = saved
 
 
 TOOLS = (sentinel_failover_live, chaos_failover_test)
@@ -143,6 +174,16 @@ def missing_stack_skips_or_fails_under_strict_and_kills_nothing():
             fake = _FakeDocker(stack_up=False)
             assert _run_tool(mod, fake, strict) == want, (mod.__name__, strict)
             assert not any(c[1] in ("kill", "start") for c in fake.cmds), (mod.__name__, fake.cmds)
+
+
+@case
+def fewer_than_two_replicas_is_a_skip_and_kills_nothing():
+    for mod in TOOLS:
+        for replicas in (1, None):
+            for strict, want in ((False, 0), (True, 1)):
+                fake = _FakeDocker(stack_up=True)
+                assert _run_tool(mod, fake, strict, replicas=replicas) == want, (mod.__name__, replicas, strict)
+                assert not any(c[1] in ("kill", "start", "cp") for c in fake.cmds), (mod.__name__, fake.cmds)
 
 
 @case

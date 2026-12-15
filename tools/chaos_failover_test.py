@@ -7,8 +7,8 @@ for the contract under test and why refused writes are not violations.
 
 Requires the HA profile (`make ha-up`). Skips cleanly without it; with
 FENGARDE_E2E_STRICT=1 (CI job ha-live, which boots the profile itself) a skip
-fails instead. Also times the promotion (tools/ha_promotion.py) and fails
-outside the 5-7 s README row cap-ha claims.
+fails instead. Also times the promotion (tools/ha_promotion.py) and fails at
+8 s or more (README row cap-ha: 5-7 s).
 """
 from __future__ import annotations
 
@@ -70,6 +70,13 @@ def main() -> int:
         return _skip(f"failover chaos: master {master_ip} is not a known HA node "
                      f"{sorted(IP_CONTAINER)} -- refusing to kill an unidentified container.")
 
+    # The recorded runs killed only with both replicas attached; a node restarted after an earlier kill
+    # re-syncs first (tools/ha_promotion.py says why).
+    attached = ha_promotion.replicas_attached(WS4)
+    if attached is None or attached < 2:
+        return _skip(f"failover chaos: the master has {attached} connected replicas after 90 s, need 2 "
+                     f"before a kill.")
+
     if sh("docker", "cp", PROBE_SRC, f"{WS4}:{PROBE_DST}").returncode != 0:
         return _skip("failover chaos: could not copy the probe into the container.")
 
@@ -114,7 +121,7 @@ def main() -> int:
               "election did not move the master (no-promotion is a failover "
               "failure, not a skip).")
     else:
-        rc = ha_promotion.report(kill_epoch)
+        rc = ha_promotion.report(container, kill_epoch)
 
     print(f"[host] restarting {container}")
     if sh("docker", "start", container).returncode != 0:

@@ -2,11 +2,19 @@
   a Redis primary with two replicas and three Sentinels, a 3-node OpenSearch cluster, and the app services on
   Sentinel. It then runs `make ha-verify`, which kills the Redis master twice. `tools/sentinel_failover_live.py`
   checks that WS-4's window counter keeps its state, and `tools/chaos_failover_test.py` checks that every acked
-  write survives. Last, it kills one OpenSearch node while WS-3 keeps indexing
-  (`test_opensearch_ha_failover_live.py`). The job runs on pushes to main, on manual runs, and on PRs that touch
+  write survives. Last, it kills one OpenSearch node and checks that WS-3's multi-node store still indexes
+  through a survivor (`test_opensearch_ha_failover_live.py`). The job runs on pushes to main, on manual runs, and on PRs that touch
   what the profile boots (new `changes` output `ha`). It is not a required check. On failure it uploads the
   service logs, with the Redis password scrubbed.
-- The two `ha-verify` tools now time each promotion, from the `docker kill` to Sentinel's `+switch-master`
-  (new `tools/ha_promotion.py`, which reads the Docker daemon's log timestamps). They fail outside the 5-7 s the
-  README claims (5 <= t < 8 s). Under `FENGARDE_E2E_STRICT=1`, the two tools and the OpenSearch kill test treat
-  a skip as a failure. Tests: `tools/test_ha_promotion.py` (gate, tier fast).
+- The two `ha-verify` tools now time each promotion (new `tools/ha_promotion.py`). The clock runs from the
+  killed container's exit to the first Sentinel `+switch-master`, both stamped by the Docker daemon. A
+  promotion of 8 s or more fails, since the README claims 5-7 s. A faster one passes with a warning. Before
+  each kill, the tools wait until the master has both replicas attached, as the recorded runs did. Under
+  `FENGARDE_E2E_STRICT=1`, the two tools and the OpenSearch kill test treat a skip as a failure. Tests:
+  `tools/test_ha_promotion.py` (gate, tier fast).
+- Claim register (`docs/claims.yml`): `cap-ha` and `intro-built-for` move from a recorded run (`manual`) to
+  `live-ci`, citing CI job `ha-live`. The README's 5-7 s and "five consecutive master kills" stay the 2026-10-23
+  recorded run's numbers; on its two kills per run the job checks the upper end (under 8 s). No README claim
+  changed.
+  `check_lane_coverage.py` drops `test_opensearch_ha_failover_live.py` from its not-in-CI allowlist; the
+  comments in `ci.yml` and `SSOT.md` that said `make ha-verify` stays out of CI now say it runs in `ha-live`.

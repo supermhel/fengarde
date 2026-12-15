@@ -19,7 +19,7 @@ FENGARDE_E2E_STRICT=1 (CI job ha-live, which boots the profile itself) a skip
 fails instead: there, it can only mean the job is broken.
 
 After the kill it also times the promotion (kill to Sentinel's +switch-master,
-tools/ha_promotion.py) and fails outside the 5-7 s README row cap-ha claims.
+tools/ha_promotion.py) and fails at 8 s or more (README row cap-ha: 5-7 s).
 """
 from __future__ import annotations
 
@@ -87,6 +87,13 @@ def main() -> int:
                      f"known HA nodes {sorted(IP_CONTAINER)} -- refusing to kill an "
                      f"unidentified container.")
 
+    # The recorded runs killed only with both replicas attached; a node restarted after an earlier kill
+    # re-syncs first (tools/ha_promotion.py says why).
+    attached = ha_promotion.replicas_attached(WS4)
+    if attached is None or attached < 2:
+        return _skip(f"sentinel failover: the master has {attached} connected replicas after 90 s, need 2 "
+                     f"before a kill.")
+
     if sh("docker", "cp", PROBE_SRC, f"{WS4}:{PROBE_DST}").returncode != 0:
         return _skip("sentinel failover: could not copy the probe into the container.")
 
@@ -140,7 +147,7 @@ def main() -> int:
               "election did not move the master (a no-promotion IS a failover "
               "failure, not a skip).")
     else:
-        rc = ha_promotion.report(kill_epoch)
+        rc = ha_promotion.report(container, kill_epoch)
 
     print(f"[host] restarting {container}")
     if sh("docker", "start", container).returncode != 0:

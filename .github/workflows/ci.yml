@@ -91,11 +91,13 @@ jobs:
             exit 0
           fi
           # Fail closed, as above: a diff that cannot be read runs the job. The paths: every compose file and
-          # infra script, the bus and window code (services/shared), the Sentinel client in WS-4, WS-3's
-          # multi-node writer, any service image, the HA tools and probes, this workflow and the Makefile.
+          # infra script, the index mappings provision-ha installs, the bus and window code (services/shared), the
+          # Sentinel client in WS-4, WS-3's multi-node writer and what it imports, any service image, the HA tools
+          # and probes, this workflow, its pinned requirements and the Makefile.
+          # -z keeps unusual file names intact (grep -z reads NUL-separated names; ^ and $ anchor each name).
           run_ha=true
-          if files=$(git -c core.quotePath=false diff --name-only --no-renames "origin/${BASE_REF}...HEAD"); then
-            if grep -qE '^(infra/|services/shared/|services/ws4-detection/|services/ws3-indexer/storage/|services/[^/]+/(Dockerfile|requirements[^/]*\.txt)$|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|Makefile$)' <<< "$files"; then
+          if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/ha-changed.z"; then
+            if grep -qzE '^(infra/|contracts/opensearch-mappings/|services/shared/|services/ws4-detection/|services/ws3-indexer/storage/|services/ws3-indexer/canonical\.py$|services/[^/]+/(Dockerfile|requirements[^/]*\.txt)$|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|\.github/ci-requirements/|Makefile$)' "$RUNNER_TEMP/ha-changed.z"; then
               run_ha=true
             else
               run_ha=false
@@ -570,11 +572,11 @@ jobs:
       # test-live, never actually run automatically" shape as the CAS test
       # above before this session fixed it. Needs only a single reachable
       # OPENSEARCH_URL (skips cleanly otherwise), so it belongs here --
-      # unlike test_opensearch_ha_failover_live.py (make test-live only,
-      # deliberately NOT wired here: it needs `docker compose kill` against
-      # a real 3-node HA profile, the same "needs actual multi-container
-      # orchestration control, not just a services: container" reason
-      # `make chaos`/`make ha-verify` also stay out of CI).
+      # unlike test_opensearch_ha_failover_live.py, which kills a node of a
+      # real 3-node HA cluster and so cannot run against a services:
+      # container. It runs in job ha-live (2026-12-15), which boots the HA
+      # profile itself, next to `make ha-verify`; `make chaos` runs in
+      # container-smoke.
       - name: Shared OpenSearchStore survives real concurrent request/response cycles
         env:
           OPENSEARCH_URL: http://localhost:9200
@@ -1094,9 +1096,10 @@ jobs:
   # on fresh volumes (Redis primary + 2 replicas + 3 Sentinels, 3-node OpenSearch, the app services on Sentinel),
   # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
   # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
-  # survives). Each promotion is timed from Sentinel's +switch-master (tools/ha_promotion.py) and must be 5-7 s
-  # (5 <= t < 8). Then one OpenSearch node is killed while WS-3's writer keeps indexing (round-robin to the
-  # survivors). FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
+  # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails ("5-7 s" in the README), under 5 s is a
+  # warning. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
+  # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
   # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a
   # job skipped by `if` is not a pending check. Not a required check (the owner decides that).
   ha-live:
@@ -1115,8 +1118,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install deps (hash-locked PyYAML; the OpenSearch kill test imports WS-3's storage package)
-        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
       - name: OpenSearch needs vm.max_map_count >= 262144
         run: sudo sysctl -w vm.max_map_count=262144
       - name: Generate the run's Redis password (masked, never printed)
@@ -1143,11 +1144,11 @@ jobs:
           echo "stack did not reach healthy within 10 minutes"
           docker compose ps -a
           exit 1
-      - name: make ha-verify (two Redis master kills; promotion 5-7 s, window state and acked writes kept)
+      - name: make ha-verify (two Redis master kills; promotion under 8 s, window state and acked writes kept)
         env:
           FENGARDE_E2E_STRICT: "1"
         run: make ha-verify PYTHON=python
-      - name: OpenSearch writer survives a node kill (round-robin to the two survivors)
+      - name: OpenSearch store indexes through a survivor after a node kill (round-robin)
         env:
           FENGARDE_E2E_STRICT: "1"
           OPENSEARCH_URL: http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203

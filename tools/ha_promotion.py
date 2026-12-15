@@ -1,15 +1,24 @@
-"""Time a Redis Sentinel promotion from the host: `docker kill` of the master to Sentinel's `+switch-master`.
+"""Host-side helpers for the HA kill tools: time a Redis Sentinel promotion, and wait for the replicas first.
 
 The two HA host tools (tools/sentinel_failover_live.py, tools/chaos_failover_test.py) each kill the current
-master. README row cap-ha (docs/claims.yml) says the promotion takes 5-7 s; the 2026-10-23 recorded runs
-counted it in whole seconds by polling. This module reads it from Sentinel's own log instead: the Docker
-daemon stamps every log line (`docker logs --timestamps`) with its clock, and on a Linux host (the CI job
-ha-live) that is the clock `time.time()` reads just before the kill. On Docker Desktop the daemon runs in a
-VM whose clock can drift from the host's, so a laptop measurement is less exact.
+master. README row cap-ha (docs/claims.yml) says the promotion took 5-7 s; the 2026-10-23 recorded runs counted
+it in whole seconds by polling Sentinel for the new master.
 
-Bound: 5.0 <= seconds < 8.0, which is "5-7 s" counted in whole seconds as the recorded runs did. Under 5 s
-cannot happen with the profile's down-after-milliseconds of 5000, so it means the config or the measurement
-changed; 8 s or more means the claim no longer holds.
+Timing: from the killed container's exit (`docker inspect` State.FinishedAt) to the earliest `+switch-master`
+any Sentinel logs (`docker logs --timestamps`). Both ends are stamped by the Docker daemon, so a host clock that
+drifts from the daemon's (Docker Desktop and WSL2 run the daemon in a VM) does not enter the number, and neither
+does the CLI's own delay. `+switch-master` is when clients are pointed at the new master; it comes after
+`+promoted-slave` and after the other replicas are reconfigured, so it is the later, conservative end.
+
+Bound: 8 s or more fails, because "5-7 s" counted in whole seconds no longer holds. Under 5 s passes with a
+warning: it does not break the claim, and the repo has recorded it at the same settings (Sentinel counts its
+5 s down-after from the master's last good reply, up to a ping period before the kill;
+docs/design/ws8-shared-correlator-state.md lists 2.9 s under load), but it means the README's range is
+out of date.
+
+Replicas: the 2026-10-23 rounds waited for `connected_slaves:2` before each kill. A node restarted after the
+previous kill boots as a master and is re-synced as a replica only after Sentinel converts it; a kill before
+that leaves the election waiting on a replica that is still syncing. `replicas_attached` waits for it.
 """
 from __future__ import annotations
 
@@ -20,13 +29,29 @@ import time
 from typing import Callable, Iterable
 
 SENTINELS = ("siem-sentinel-ha-1", "siem-sentinel-ha-2", "siem-sentinel-ha-3")
-BOUND_S = (5.0, 8.0)
+FAIL_AT_S = 8.0
+WARN_UNDER_S = 5.0
 
-# `docker logs -t` prefix (RFC 3339, nanoseconds, UTC "Z"), then Sentinel's own line, e.g.
-# 2026-12-15T18:00:06.123456789Z 1:X 15 Dec 2026 18:00:06.120 # +switch-master mymaster 172.28.0.11 6379 ...
-_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z\s.*\+switch-master\s")
+# RFC 3339 with up to nanoseconds, UTC "Z", as `docker logs -t` and `docker inspect` print it.
+_TS = r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z"
+# e.g. 2026-12-15T18:00:06.123456789Z 1:X 15 Dec 2026 18:00:06.120 # +switch-master mymaster 172.28.0.11 6379 ...
+_LINE = re.compile(r"^" + _TS + r"\s.*\+switch-master\s")
+_STAMP = re.compile(r"^" + _TS + r"$")
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+def _epoch(date_s: str, frac: str | None) -> float:
+    base = _dt.datetime.strptime(date_s, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=_dt.timezone.utc)
+    return base.timestamp() + (float("0." + frac) if frac else 0.0)
+
+
+def parse_stamp(text: str) -> float | None:
+    """Epoch seconds of one RFC 3339 UTC timestamp, or None (also for Docker's zero time, year 0001)."""
+    m = _STAMP.match(text.strip())
+    if not m or m.group(1).startswith("0001-"):
+        return None
+    return _epoch(m.group(1), m.group(2))
 
 
 def switch_times(text: str) -> list[float]:
@@ -34,11 +59,8 @@ def switch_times(text: str) -> list[float]:
     out = []
     for line in text.splitlines():
         m = _LINE.match(line.strip())
-        if not m:
-            continue
-        base = _dt.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=_dt.timezone.utc)
-        frac = float("0." + m.group(2)) if m.group(2) else 0.0
-        out.append(base.timestamp() + frac)
+        if m:
+            out.append(_epoch(m.group(1), m.group(2)))
     return out
 
 
@@ -48,8 +70,11 @@ def first_switch_after(kill_epoch: float, logs: Iterable[str]) -> float | None:
     return min(times) - kill_epoch if times else None
 
 
-def in_bound(seconds: float) -> bool:
-    return BOUND_S[0] <= seconds < BOUND_S[1]
+def killed_at(container: str, run: Runner = subprocess.run) -> float | None:
+    """When `container` exited, on the Docker daemon's clock (State.FinishedAt), or None."""
+    r = run(["docker", "inspect", "-f", "{{.State.FinishedAt}}", container],
+            capture_output=True, text=True, timeout=30)
+    return parse_stamp(r.stdout) if r.returncode == 0 else None
 
 
 def measure(kill_epoch: float, wait_s: float = 30.0, run: Runner = subprocess.run,
@@ -69,17 +94,49 @@ def measure(kill_epoch: float, wait_s: float = 30.0, run: Runner = subprocess.ru
         sleep(1)
 
 
-def report(kill_epoch: float, run: Runner = subprocess.run) -> int:
-    """Print the measured promotion and its verdict; 0 when inside BOUND_S, 1 otherwise."""
-    seconds = measure(kill_epoch, run=run)
-    lo, hi = BOUND_S
+def report(container: str, host_kill_epoch: float, run: Runner = subprocess.run) -> int:
+    """Print the measured promotion and its verdict: 1 when untimed or >= FAIL_AT_S, else 0."""
+    start = killed_at(container, run=run)
+    clock = "container exit (daemon clock)"
+    if start is None:
+        start, clock = host_kill_epoch, "host clock before docker kill (FinishedAt unreadable)"
+    seconds = measure(start, run=run)
     if seconds is None:
         print("[FAIL] promotion time: no Sentinel logged +switch-master after the kill, so it could not be "
               "timed (README row cap-ha claims 5-7 s).")
         return 1
-    if not in_bound(seconds):
-        print(f"[FAIL] promotion took {seconds:.2f} s (kill to +switch-master); README row cap-ha claims 5-7 s "
-              f"(pass bound {lo:.0f} <= t < {hi:.0f} s).")
+    what = f"promotion took {seconds:.2f} s ({clock} to +switch-master)"
+    if seconds >= FAIL_AT_S:
+        print(f"[FAIL] {what}; README row cap-ha claims 5-7 s (fails at {FAIL_AT_S:.0f} s or more).")
         return 1
-    print(f"[OK] promotion took {seconds:.2f} s (kill to +switch-master), inside the claimed 5-7 s.")
+    if seconds < WARN_UNDER_S:
+        print(f"[OK] {what}. WARNING: faster than the README's 5-7 s; the claim holds, its range is out of date.")
+        return 0
+    print(f"[OK] {what}, inside the claimed 5-7 s.")
     return 0
+
+
+def replicas_attached(ws4: str, want: int = 2, wait_s: float = 90.0, run: Runner = subprocess.run,
+                      sleep: Callable[[float], None] = time.sleep) -> int | None:
+    """Wait until the current master reports `want` connected replicas, asked from inside `ws4` (the HA Redis
+    nodes are not host-published). Returns the last count seen, or None if it could never be read."""
+    code = (
+        "import os;from redis.sentinel import Sentinel;"
+        "h=[(p.split(':')[0],int(p.split(':')[1])) "
+        "for p in os.environ['REDIS_SENTINEL_HOSTS'].split(',')];"
+        "pw=os.environ.get('REDIS_PASSWORD') or None;"
+        "s=Sentinel(h,password=pw,socket_timeout=1);"
+        "m=s.master_for(os.getenv('REDIS_SENTINEL_MASTER','mymaster'),password=pw,socket_timeout=2);"
+        "print(m.info('replication')['connected_slaves'])"
+    )
+    deadline = time.monotonic() + wait_s
+    seen: int | None = None
+    while True:
+        r = run(["docker", "exec", ws4, "python", "-c", code], capture_output=True, text=True, timeout=30)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            seen = int(r.stdout.strip())
+            if seen >= want:
+                return seen
+        if time.monotonic() >= deadline:
+            return seen
+        sleep(2)
