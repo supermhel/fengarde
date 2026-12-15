@@ -1097,8 +1097,8 @@ jobs:
   # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
   # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
   # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
-  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails ("5-7 s" in the README), under 5 s and
-  # 7-8 s are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails (the README's CI-enforced bound); under 5 s
+  # and 7-8 s, outside the 5-7 s seen so far, are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
   # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
   # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a
   # job skipped by `if` is not a pending check. Not a required check (the owner decides that).
