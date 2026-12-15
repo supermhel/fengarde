@@ -49,12 +49,12 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # another work package at the time this check landed. The set is meant to shrink only: remove an id when its row
 # gets either field or leaves `manual`. The check fails for a listed id that is no row, no longer manual, or has
 # started to carry `recorded` / `why_manual`; adding an id is not caught here and is a review matter.
-# causal-real-capture and reconstructed-real-capture joined at the resync with main 5ee6142e (#321, RD1): the
-# rows came in manual after this check was written, and H1 leaves RD1's rows as RD1 wrote them. Their last run
-# (2026-12-10) is already in their evidence (eval/real/rd1-grade-2026-12-10.json); the follow-up is to add
-# `recorded` / `why_manual` there and drop the two ids.
+# causal-real-capture joined at the resync with main 5ee6142e (#321, RD1): the row came in manual after this check
+# was written, and H1 leaves RD1's rows as RD1 wrote them. Its last run (2026-12-10) is already in its evidence
+# (eval/real/rd1-grade-2026-12-10.json); the follow-up is to add `recorded` / `why_manual` there and drop the id.
+# reconstructed-real-capture left the set in PR #325, which records its 2026-12-15 regrade.
 RECORD_PENDING = frozenset({"why-ai-quality", "cap-ai-triage", "perf-live", "perf-zero-infra",
-                            "causal-real-capture", "reconstructed-real-capture"})
+                            "causal-real-capture"})
 
 
 def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:

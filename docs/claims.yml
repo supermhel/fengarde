@@ -1881,6 +1881,14 @@ claims:
     straddles the step point, so "no link across" held before any step) and ancestor_chain c and d (no
     chain past 8 hops, no child with two alerted ancestors; a and b hold with the guard off).
     controls_ok is false. Every control also ran on the guard-off counterfactual (reported, never gated).
+  recorded:
+    date: "2026-12-15"
+    cmd: "python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json"
+    output: eval/real/rd1-grade-2026-12-10.json
+  why_manual: >-
+    The capture holds raw lab records and identifiers, which are never committed, so no gate or CI job can
+    read it; it is graded locally and only the scrubbed aggregate is committed. The grader itself runs in
+    the gate on a fabricated capture (eval/real/test_rd1_capture_grade.py).
   exit: >-
     Path to yes: (1) kit change: churn children (and nested children) from a parent started after the
     capture begins reading and after the 60 s cold-host guard, plus a chain deeper than 8 hops, a child
