@@ -70,12 +70,14 @@ def written_indices() -> set[str]:
         names.add(route({"incident_id": "i1", "nodes": [], "edges": [], **tid})[0])
         names.add(route({"entity_id": "u1", "entity_type": "user", **tid})[0])
         # ADR-013 WP-3: the sealer's checkpoints and receipts, named by seal.py
-        cp = {"v": 1, "tenant_id": tenant or "default", "kind": "regular", "store": "local", "tree_size": 1,
-              "prev_tree_size": 0, "time_ms": t, "root_hash": "0" * 64, "key_id": "0" * 16,
-              "signature": "0" * 128, "consistency_proof": []}
+        cp: dict[str, object] = {
+            "v": 1, "tenant_id": tenant or "default", "kind": "regular", "store": "local", "tree_size": 1,
+            "prev_tree_size": 0, "time_ms": t, "root_hash": "0" * 64, "key_id": "0" * 16,
+            "signature": "0" * 128, "consistency_proof": []}
         names.add(seal.checkpoint_doc(cp)[0])
-        rc = {"v": 1, "tenant_id": tenant or "default", "tree_size": 1,
-              "leaves": [{"leaf_kind": "doc", "doc_type": "event", "id": "e1", "sha256": "0" * 64, "leaf_index": 0}]}
+        rc: dict[str, object] = {
+            "v": 1, "tenant_id": tenant or "default", "tree_size": 1,
+            "leaves": [{"leaf_kind": "doc", "doc_type": "event", "id": "e1", "sha256": "0" * 64, "leaf_index": 0}]}
         names.add(seal.receipt_docs(rc, t)[0][0])
     names.add(reporting._report_index())
     return names

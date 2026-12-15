@@ -496,8 +496,14 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dic
     # ADR-013 WP-3, same rule as the daemon: a leaf after each event/alert write.
     # None = WS3_SEAL_LEAVES (default on); False = off; or a LeafPublisher.
     if leaves is None:
-        leaves = seal.LeafPublisher(bus) if seal.leaves_enabled() else False
-    publisher = leaves or None
+        leaves = seal.leaves_enabled()
+    publisher: "seal.LeafPublisher | None"
+    if leaves is True:
+        publisher = seal.LeafPublisher(bus)
+    elif leaves is False:
+        publisher = None
+    else:
+        publisher = leaves
     bulk_index = getattr(store, "bulk_index", None)
     for topic in TOPICS:
         msgs = list(bus.consume(topic, group="cg-index"))
