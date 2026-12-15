@@ -300,6 +300,21 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
 | 5 | B (TSA) and/or C (Rekor)? | Both built as opt-ins, off by default; the docs say an eIDAS-qualified TSA is needed for legal weight, and that Rekor publicly reveals that a deployment exists and when it is active |
 | 6 | Backfill? | An opt-in command whose checkpoints are labelled "state at backfill time, not arrival" |
 
+## WP-3 implementation note (2026-12-15, owner confirmation pending)
+
+WP-3 (PR #319) reads "the document **as first recorded**" (decision, document leaves) as **each version
+WS-3 writes from the bus**: an event's normalized copy and its scored copy (with `siem.score`) are two
+leaves, and each alert re-emission WS-3 writes is one. In a batch, repeats of one id coalesce to one write
+and one leaf, for the payload written. The unsealed fields are exactly `triage`.
+
+Consequence: a document rolled back in OpenSearch to an EARLIER sealed version (the normalized copy of a
+scored event; an earlier emission of an alert, with fewer `event_ids`) still has a receipt. "Has a
+receipt" therefore proves only that the content was sealed at some point, not that it is the latest
+version. WP-4's verifier must report a document's sealed versions (receipts by `doc_id`, in leaf order),
+and the package must show a stored copy that is not the newest sealed version. Sealing only the first
+version instead would leave every scored event and every re-emitted alert unverifiable. The owner confirms
+this reading, or picks another, before WP-4.
+
 ## Owner sign-off checklist
 
 - [x] 1. Threat model and the four "what sealed means" properties accepted.

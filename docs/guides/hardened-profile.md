@@ -223,8 +223,14 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
 
 ### Evidence sealer (ADR-013 WP-2b)
 
-`ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. Nothing publishes `seal.leaves` until
-WS-3 does (ADR-013 WP-3), so it runs idle; see `services/ws10-sealer/INTERFACE.md`.
+`ws10-sealer` keeps the per-tenant sealing logs and signs checkpoints. WS-3 publishes a `seal.leaves` message
+per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by default here); see
+`services/ws10-sealer/INTERFACE.md`.
+
+- **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
+  disk: about 130 bytes per event on the `seal-log` volume, and every start re-verifies every leaf (4 to
+  8 s per million; it shows `unhealthy` until done). Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
+  from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
   network) writes `signing-key.pem` into the named volume `seal-key`, mode 0400, owned by uid 10001, and
@@ -303,7 +309,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
-| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-graphs*`, `reports*`, `entities*`, `assets*` only). The image's demo users with published passwords are not created. |
+| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-graphs*`, `reports*`, `entities*`, `assets*`, `seal-*` only; `seal-*` holds the sealer's checkpoints and receipts, ADR-013 WP-3). The image's demo users with published passwords are not created. |
 | 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |

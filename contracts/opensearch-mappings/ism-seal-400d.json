@@ -1,0 +1,23 @@
+{
+  "policy": {
+    "description": "FENGARDE retention: ADR-013 sealing records (WS-10 checkpoints and receipts, indexed by WS-3), delete 400 days after index creation. ADR-013 keeps leaves for the incident retention or longer; 400 d is the longest document retention (events-bank-*), so a package rebuilt for any stored or aged-out document can still find its leaf and checkpoint. Age-based only (daily date-suffixed indices, no write alias).",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          { "state_name": "delete", "conditions": { "min_index_age": "400d" } }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [ { "delete": {} } ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["seal-checkpoints-*", "seal-receipts-*"], "priority": 100 }
+    ]
+  }
+}

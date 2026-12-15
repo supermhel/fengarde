@@ -221,6 +221,11 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - STORAGE_BACKEND=opensearch
+      # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
+      # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
+      # disk, so its memory stays flat; its disk and start time grow with the log
+      # (services/ws10-sealer/INTERFACE.md, Capacity).
+      - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
       # Default-off rules (siem.default_enabled: false) are opted in with this variable on BOTH
       # ws4-detection (which evaluates them) and ws3-indexer (whose /rules view reports them);
       # keep the two values identical. Empty = no opt-in. Per-tenant opt-in uses enabled_rules in

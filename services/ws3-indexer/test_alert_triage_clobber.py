@@ -117,8 +117,10 @@ def test_retry_exhaustion_under_sustained_contention_preserves_triage():
     finally:
         store.index_cas = original_cas  # type: ignore[method-assign]
 
-    # Must return False (duplicate / no-write) rather than True (new write).
-    check(result is False,
+    # Must report no-write (falsy; NOT_WRITTEN since ADR-013 WP-3, so no seal
+    # leaf goes out for it) rather than True (new write).
+    from main import NOT_WRITTEN  # noqa: E402
+    check(result is NOT_WRITTEN,
           "retry exhaustion must not produce a new write (got %r)" % (result,))
     _, stored, version_after = store.find_alert_versioned("alert-clobber-1")
     check(stored.get("triage", {}).get("status") == "true_positive",

@@ -1,6 +1,6 @@
 """End-to-end integration smoke test over a single shared (memory) bus.
 
-Pipes WS-1 -> WS-2 -> WS-4 -> WS-3 to prove the frozen contracts compose:
+Pipes WS-1 -> WS-2 -> WS-4 -> WS-3 (and, ADR-013 WP-3, WS-3 -> WS-10 -> WS-3 sealing) to prove the frozen contracts compose:
 collectors emit raw -> normalization emits valid OCSF -> detection scores &
 alerts -> indexer routes to the right indices. Zero infrastructure.
 """
@@ -96,7 +96,28 @@ def main():
         sys.modules.pop(m, None)
     ws3 = _import("ws3-indexer")
     store = ws3.make_store()
-    c3 = ws3.run(bus, store)
+    c3 = ws3.run(bus, store)  # also publishes seal.leaves (WS3_SEAL_LEAVES, default on)
+
+    # ADR-013 WP-3: WS-3 published one seal.leaves message per event/alert it
+    # stored. WS-10 (its real service, an Ed25519 key, a temp store) seals them
+    # and cuts a checkpoint; WS-3 then indexes the receipts and the checkpoint.
+    import tempfile
+    import time
+    seal = _import("ws3-indexer", "seal")
+    ws10 = _import("ws10-sealer", "service")
+    from ed25519_signer import Ed25519Signer, TrustedKeys
+    from sealer import KeyMap, Sealer
+    from shared.runner import run_once
+    from router import route_with_tenant
+    signer = Ed25519Signer.generate()
+    sealer = Sealer(Path(tempfile.mkdtemp(prefix="e2e-seal-")),
+                    KeyMap(signer, TrustedKeys([signer.public_key]).verify))
+    clock = [int(time.time() * 1000)]
+    sealer_svc = ws10.SealerService(sealer, bus, clock=lambda: clock[0])
+    c10 = run_once(bus, {ws10.TOPIC_IN: (ws10.GROUP, sealer_svc)})[ws10.TOPIC_IN]
+    clock[0] += 61_000
+    c10_tick = sealer_svc.tick()
+    c3_seal = ws3.run(bus, store)
 
     print(f"WS-1 raw={c1['raw.events']} assets={c1['assets.updates']}")
     print(f"WS-2 normalized={c2['normalized']} dropped={c2['dropped']}")
@@ -122,10 +143,36 @@ def main():
         fails.append(f"no events-* index populated: {indices}")
     print("indices:", indices)
 
+    # ADR-013 WP-3: every stored event and alert has a receipt naming the hash
+    # of the stored document (without the unsealed fields), under a checkpoint
+    # that covers its leaf index.
+    sealed_docs = [d for i in indices if seal.doc_type_for(i) for d in store.all_docs(i)]
+    receipts = [d for i in indices if i.startswith("seal-receipts-") for d in store.all_docs(i)]
+    checkpoints = [d for i in indices if i.startswith("seal-checkpoints-") for d in store.all_docs(i)]
+    receipted = {(r["tenant_id"], r["doc_type"], r["doc_id"], r["sha256"]): r["leaf_index"] for r in receipts}
+    unproven = 0
+    for d in sealed_docs:
+        index, doc_id, tenant = route_with_tenant(d)
+        key = (tenant, seal.doc_type_for(index), doc_id, seal.sealed_sha256(d))
+        leaf_index = receipted.get(key)
+        if leaf_index is None or not any(c["tenant_id"] == tenant and c["tree_size"] > leaf_index
+                                         for c in checkpoints):
+            unproven += 1
+    print(f"WS-10 leaves acked={c10['acked']} failed={c10['failed']} checkpoints={c10_tick['published']}; "
+          f"WS-3 seal docs={c3_seal['seal_docs']} invalid={c3_seal['seal_invalid']}; "
+          f"sealed docs={len(sealed_docs)} with receipt+checkpoint={len(sealed_docs) - unproven}")
+    if not sealed_docs:
+        fails.append("no event or alert was stored, so nothing was sealed")
+    if c10["failed"] or c10["deadlettered"] or c3_seal["seal_invalid"]:
+        fails.append(f"sealing path rejected messages: ws10={c10} ws3 invalid={c3_seal['seal_invalid']}")
+    if unproven:
+        fails.append(f"{unproven}/{len(sealed_docs)} stored events/alerts have no receipt+checkpoint (ADR-013 WP-3)")
+
     if fails:
         print("[FAIL] e2e:", *fails, sep="\n  - ")
         sys.exit(1)
-    print("[OK] end-to-end pipeline composes across WS-1->2->4->3")
+    print("[OK] end-to-end pipeline composes across WS-1->2->4->3, and WS-3 -> WS-10 -> WS-3 seals every "
+          "stored event and alert (receipt + signed checkpoint)")
 
 
 if __name__ == "__main__":
