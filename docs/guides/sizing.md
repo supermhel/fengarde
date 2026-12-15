@@ -111,13 +111,11 @@ covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
 
-**Sealing (ADR-013 WP-3).** Two costs grow with event volume.
-- **Sealer memory.** `ws10-sealer` holds every leaf in memory (about 150 bytes each, `services/ws10-sealer/INTERFACE.md`, Capacity) and reads them all back at start. It never frees them until its tile store lands.
-  - With about 2 leaves per event plus one per alert write, that is about 300 bytes per event, for as long as the sealer runs.
-  - At 10 events/s that is about 260 MB a day; at 100 events/s, about 2.6 GB a day **[estimate]**.
-  - Watch `leaves_total` on the sealer's `/metrics`.
-  - The homelab profile turns leaves off (`WS3_SEAL_LEAVES=0`, 256 MiB limit there).
-  - The demo and hardened profiles leave them on and set no memory limit on the sealer. Either give it a `mem_limit` sized from these figures and restart it before it fills, or set `WS3_SEAL_LEAVES=0`.
+**Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
+- **Sealer memory: flat.** `ws10-sealer` keeps its tree and checkpoints on disk (`services/ws10-sealer/INTERFACE.md`, Capacity). It holds about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has; `test_tile_store.py` measures that. The number of tenants is not capped.
+- **Sealer disk: grows.** 64 bytes per leaf (`leaves.bin` and `nodes.bin` on the `seal-log` volume), with about 2 leaves per event plus one per alert write: about 130 bytes per event. At 10 events/s that is about 110 MB a day; at 100 events/s, about 1.1 GB a day **[estimate]**. Nothing is pruned.
+- **Sealer start time: grows.** Every start re-verifies every leaf: about 8 s per million leaves on a development laptop (2026-12-15), so about 15 s per day of history at 100 events/s **[estimate]**. WS-3's leaves wait on the bus meanwhile; nothing else waits for the sealer.
+  - Watch `leaves_total` on the sealer's `/metrics`. `WS3_SEAL_LEAVES=0` turns leaves off in any profile.
 - **Shards.** Each `seal-checkpoints-*` and `seal-receipts-*` index is one day per tenant (1 primary + 1 replica) kept 400 days. That makes about 800 shard copies per family per tenant, even though a checkpoint index holds only a handful of documents. Count them on a small cluster.
 
 ### Entities and incident graphs (day-bucketed since S7b)

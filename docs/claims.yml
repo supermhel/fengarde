@@ -1209,9 +1209,11 @@ claims:
     back to an earlier sealed version (the normalized copy of a scored event, an earlier
     emission of an alert with fewer event_ids) still has a receipt: detecting that needs
     WP-4's verifier to report a document's sealed versions (ADR-013, WP-3 note).
-    tools/integration_e2e.py runs the same leg after WS-1 to WS-4. Not proven: a live-stack run (Redis, OpenSearch); the homelab profile turns
-    sealing off (WS3_SEAL_LEAVES=0) because the sealer holds every leaf in memory (256 MiB
-    there), until its tile store lands. The store is local, not write-once. Evidence packages
+    tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
+    and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
+    against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
+    at four times the leaves (tracemalloc), so sealing is on in every profile, homelab
+    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence packages
     are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-4
     (sealed package and fengarde-verify v2), which moves evidence-tamper-evident for sealed
     blocks; a live run of the sealing path (L1 lane).
