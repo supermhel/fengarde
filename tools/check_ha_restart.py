@@ -1,4 +1,7 @@
-"""Gate: every service the HA profile runs has a restart policy (review-327 R3-2).
+"""Gate: every service docker-compose.ha.yml runs or overrides has a restart policy (review-327 R3-2).
+
+Scope: services the HA file defines. Base-only services it never mentions (today the one-shot init jobs) are not
+checked here.
 
 Without one, a Docker daemon or host restart brings the app services back (they carry `unless-stopped`) but not the
 Redis nodes, Sentinels or OpenSearch nodes, so every bus service crash-loops. `depends_on` ordering does not apply to
