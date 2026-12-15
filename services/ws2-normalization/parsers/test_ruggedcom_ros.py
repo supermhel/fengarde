@@ -10,7 +10,9 @@ Run with:
 """
 from __future__ import annotations
 
+import re
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -114,7 +116,8 @@ class TestAccountChange(_Base):
                          "Success", "tech1")
 
     def test_account_deleted_by_emptying_the_name(self):
-        for new in ("new: - MODIFIED.", "new:- MODIFIED.", "new:-MODIFIED."):
+        # the manual breaks the line after "new:-": the dash may be a hyphenation artefact, so all readings count
+        for new in ("new: - MODIFIED.", "new:- MODIFIED.", "new:-MODIFIED.", "new:MODIFIED."):
             ev = self.assertEvent(HDR + PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: "
                                   f"viewer2, {new}", 3003, 4, "Success", "tech1", "198.51.100.7")
             self.assertEqual(ev["unmapped"]["target_user"], {"name": "viewer2"})
@@ -193,6 +196,35 @@ class TestRejects(unittest.TestCase):
         line = HDR + PFX + "Failed SSH user '" + "'" * 3000 + " login attempt"
         self.assertIsNone(_parse(line))
 
+    def test_long_blank_runs_stay_linear(self):
+        """PR #326 review, finding 1: "\\s*,?\\s*" before "Passwords" backtracked quadratically (0.3-0.5 s for one 4 KB
+        line). Every blank of every template is inflated to a long run of spaces or tabs, completed and truncated,
+        through parse() and through resolve() from generic_syslog; each line must stay well under the bound."""
+        templates = [
+            "Console user 'tech1' logged in with admin level",
+            "SSH user 'tech1' logged in with admin level 198.51.100.7",
+            "SSH user tech1 (pub id 1 fingerprint:5e:1d) logged in with admin access 198.51.100.7",
+            "Failed SSH user 'mallory' login attempt 203.0.113.66",
+            "SSH user 'tech1' (198.51.100.7), cmd: Logged out",
+            "HTTPS user 'tech1' logged out (IP:198.51.100.7).",
+            "HTTPS user 'tech1' (198.51.100.7) Passwords Admin Password - MODIFIED.",
+            "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: viewer2, new: - MODIFIED.",
+        ]
+        worst, worst_line = 0.0, ""
+        for tpl in templates:
+            gaps = [m.start() for m in re.finditer(r" ", tpl)]
+            for gap in gaps:
+                for blank in (" " * 3000, "\t" * 3000):
+                    full = PFX + tpl[:gap] + blank + tpl[gap + 1:]
+                    for line in (full, full[:-4]):
+                        for call in (lambda x: _parse(x), lambda x: _routed(x)):
+                            t0 = time.perf_counter()
+                            call(line)
+                            took = time.perf_counter() - t0
+                            if took > worst:
+                                worst, worst_line = took, line
+        self.assertLess(worst, 0.05, f"{worst * 1000:.1f} ms for {worst_line[:60]!r}...{worst_line[-40:]!r}")
+
 
 class TestRouting(unittest.TestCase):
 
@@ -209,6 +241,26 @@ class TestRouting(unittest.TestCase):
                      HDR + PFX + "Failed SSH user 'mallory' login attempt",
                      HDR + "web[3]: user 'bob' logged in with admin level privileges today"):
             self.assertEqual(_routed(line), "generic_syslog", line)
+
+    def test_account_name_cannot_hand_a_ros_line_to_another_parser(self):
+        """PR #326 review, finding 2: an account name carrying another product's sniff marker used to send the line
+        to that parser (dead-letter, or a forged cisco_asa 4001 Accept). The ROS claim is tried first."""
+        for name in ("sshd[1", "pam_unix(sshd:", "x%ASA-4-1:y", "username: a usid: 1 started x",
+                     "login failed, user='a', reason='b', user ipaddr='c', context='d', proto='e'",
+                     "q query[A] x from y"):
+            line = HDR + PFX + f"Failed SSH user '{name}' login attempt 203.0.113.66"
+            for st in ("generic_syslog", ""):
+                parser = resolve({"source_type": st, "raw": line, "meta": {}})
+                self.assertEqual(parser.SOURCE_TYPE, "ruggedcom_ros", (name, st))
+                ev = parser.parse({"source_type": st, "raw": line, "meta": {}})
+                self.assertEqual((ev["class_uid"], ev["activity_id"], ev["actor"]["user"]["name"]), (3002, 4, name))
+
+    def test_unknown_source_type_lookalike_is_not_dead_lettered(self):
+        """PR #326 review, nit 3: with no source_type, a line matching only the ROS pre-filter stays generic."""
+        for line in ("ticket 42: Passwords Admin Password was rotated by ops",
+                     "ticket 43: Passwords Admin Password - MODIFIED by the change board",
+                     "web[3]: user 'bob' logged in with admin level privileges today"):
+            self.assertEqual(_routed(line, source_type=""), "generic_syslog", line)
 
     def test_other_sources_keep_their_parser(self):
         self.assertEqual(_routed("<38>Dec 15 10:00:00 bastion sshd[811]: Failed password for root from 203.0.113.66 "

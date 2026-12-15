@@ -200,9 +200,11 @@ facility: the documented templates carry a quoted account next to ROS wording (`
 line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
 (`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). HTTP ingest refuses `source_type=ruggedcom_ros` (400).
 
-What is mapped: console and network logons (password or SSH public key), failed logons and logouts (Authentication,
-3002), password changes per access level and an account deleted by emptying its user name (Account Change, 3003).
-The brute-force lockout (`Excessive failed ... service locked.`), session locks, 802.1X, RADIUS, `clearlogs`,
+What is mapped: console and network logons (password or SSH public key), failed logons and logouts, manual or
+timed out (Authentication, 3002; ROS prints the console session-locked-after-inactivity entry with the logout's own
+text, so it maps as a logout), password changes per access level and an account deleted by emptying its user name
+(Account Change, 3003). The brute-force lockout (`Excessive failed ... service locked.`), `closing connection`, 802.1X,
+RADIUS, `clearlogs`,
 configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
 The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines, but the rules
 `ot_netdevice_failed_logon_burst` and `ot_netdevice_default_credential_logon` select `siemens_netsyslog` only; ROS
@@ -214,7 +216,8 @@ for the `{date} {time} LEVEL {temperature}` prefix and does not say whether the 
 parser accepts the message with or without that prefix.
 
 **Not verified:** no ROS device was available. The parser and its routing are tested on synthetic lines written from
-the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`), not on real firmware output.
+the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`, and `test_ruggedcom_ros_e2e.py` for
+ws1's syslog dispatcher -> WS-2 -> WS-4 with `common_bruteforce` firing), not on real firmware output.
 
 ## Not covered
 

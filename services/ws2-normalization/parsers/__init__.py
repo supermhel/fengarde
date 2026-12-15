@@ -68,17 +68,18 @@ _SIEMENS_SNIFF_RE = re.compile(
     r"\b(?:ACCEPT|REJECT|DROP)\(\d{1,10}\)\s+in:\S{0,32}\s+out:\S{0,32}\s+len:\d"
     r"|login failed,\s*(?:reason='|user[:=]\s*')[^\n]*user ipaddr='"
     r"|username:\s*\S{1,128}\s+usid:\s*\d{1,10}\s+(?:started|stopped)\s")
-# Siemens RUGGEDCOM ROS (ruggedcom_ros.py): the documented login / logout / password templates. Each pattern needs
-# a quoted account next to ROS-specific wording ("logged in with <admin|operator|guest> level", "login attempt",
-# "cmd: Logged out", "(pub id", "Passwords <Admin|Operator|Guest> Password|Username"). Only a pre-filter: the line is
-# handed over only when the ROS parser fully parses it (_claiming_text_parser), so a look-alike stays generic.
+# Siemens RUGGEDCOM ROS (ruggedcom_ros.py): the documented login / logout / password templates, by their ROS-specific
+# wording ("user '<u>' logged in with <admin|operator|guest> level", "Failed <proto> user '<u>' login attempt",
+# "user '<u>, cmd: Logged out", "user '<u>' logged out", "(pub id <n> fingerprint:", "Passwords <Admin|Operator|Guest>
+# Password - MODIFIED" or "... Username, old:"). Only a pre-filter, and never routed on by itself: ruggedcom_ros is
+# reached only when it fully parses the line (_claiming_text_parser), so a look-alike stays generic.
 _ROS_SNIFF_RE = re.compile(
     r"\buser\s+'[^\r\n]{1,128}?'\s+logged in with\s+(?:admin|operator|guest)\s+level\b"
     r"|\bFailed\s+\S{1,16}\s+user\s+'[^\r\n]{1,128}?'\s+login attempt\b"
     r"|\buser\s+'[^\r\n]{1,128}?,\s*cmd:\s*(?:logged|loggd)\s+out\b"
     r"|\buser\s+'[^\r\n]{1,128}?'\s+logged out\b"
     r"|\buser\s+\S{1,128}\s+\(pub id\s+\d{1,5}\s+fingerprint:"
-    r"|\bPasswords\s+(?:Admin|Operator|Guest)\s+(?:Password|Username)\b",
+    r"|\bPasswords\s+(?:Admin|Operator|Guest)\s+(?:Password\s*-\s*MODIFIED|Username\s*,\s*old:)",
     re.IGNORECASE)
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
@@ -216,43 +217,57 @@ def _resolve_structured(rec: dict) -> Optional[Parser]:
     return None
 
 
-def _sniff_text(raw: str) -> Optional[Parser]:
-    """Product-specific parser for a text (syslog) line, or None."""
+def _sniffed(raw: str) -> list[Parser]:
+    """Every product parser whose content sniff matches a text (syslog) line, in precedence order."""
+    out = []
     if raw.startswith("CEF:") or _unwrap_syslog_message(raw).startswith("CEF:"):
-        return _REGISTRY["cef"]
+        out.append(_REGISTRY["cef"])
     # sshd is checked first: a bare "%ASA" substring (no strict tag) can
     # appear inside attacker-controlled content (e.g. a crafted SSH
     # username) and must never outrank a real sshd marker.
     if "sshd[" in raw or "pam_unix(sshd:" in raw:
-        return _REGISTRY["linux_ssh"]
+        out.append(_REGISTRY["linux_ssh"])
     if _ASA_TAG_RE.search(raw):
-        return _REGISTRY["cisco_asa"]
+        out.append(_REGISTRY["cisco_asa"])
     if "query[" in raw and " from " in raw:
-        return _REGISTRY["dns_query"]
+        out.append(_REGISTRY["dns_query"])
     if _SIEMENS_SNIFF_RE.search(raw[:4096]):
-        return _REGISTRY["siemens_netsyslog"]
-    if _ROS_SNIFF_RE.search(raw[:4096]):
-        return _REGISTRY["ruggedcom_ros"]
-    return None
+        out.append(_REGISTRY["siemens_netsyslog"])
+    return out
+
+
+def _sniff_text(raw: str) -> Optional[Parser]:
+    """Product-specific parser for a text (syslog) line, or None."""
+    hits = _sniffed(raw)
+    return hits[0] if hits else None
+
+
+def _claim_candidates(raw: str) -> list[Parser]:
+    """The parsers a claim tries, in order. ruggedcom_ros comes first when its pre-filter matches: it claims only a
+    message that is ONE anchored ROS template end to end, which no other product writes, and trying it first keeps an
+    account name typed into a ROS line ("sshd[1", "x%ASA-4-1:y", a Siemens RX1400 shape) from handing the line to
+    another parser (PR #326 review, finding 2). It is reached only through a claim, never as the bare sniff result."""
+    ros = [_REGISTRY["ruggedcom_ros"]] if _ROS_SNIFF_RE.search(raw[:4096]) else []
+    return ros + _sniffed(raw)
 
 
 def _claiming_text_parser(raw_payload: dict, raw: str) -> Optional[Parser]:
-    """The sniffed specific parser, only if it really parses this line.
+    """The first sniffed specific parser that really parses this line (``_claim_candidates`` order), or None.
 
     A sniff hit the parser then declines (an sshd "Connection closed" line, an
     app message merely mentioning "sshd[") must keep today's generic_syslog
-    result instead of becoming a new dead-letter.
+    result instead of becoming a new dead-letter; when several sniffs match, a
+    declining parser no longer hides a later one that parses the line.
     shortcut: claimed lines are parsed twice (here + normalize_one); regex-cheap,
     revisit only if WS-2 profiling shows it.
     """
-    candidate = _sniff_text(raw)
-    if candidate is None:
-        return None
-    try:
-        claimed = candidate.parse(raw_payload) is not None
-    except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
-        claimed = False
-    return candidate if claimed else None
+    for candidate in _claim_candidates(raw):
+        try:
+            if candidate.parse(raw_payload) is not None:
+                return candidate
+        except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
+            continue
+    return None
 
 
 def _claimed_scalance_sentence(raw_payload: dict, raw: str) -> Optional[Parser]:
@@ -299,8 +314,8 @@ def resolve(raw_payload: dict) -> Optional[Parser]:
     # Text-line sources (raw is a syslog string, not JSON).
     if isinstance(raw, str) and not raw.lstrip().startswith("{"):
         # catch-all syslog is now reachable
-        return (_sniff_text(raw) or _claimed_scalance_sentence(raw_payload, raw)
-                or _REGISTRY["generic_syslog"])
+        return (_claiming_text_parser(raw_payload, raw) or _sniff_text(raw)
+                or _claimed_scalance_sentence(raw_payload, raw) or _REGISTRY["generic_syslog"])
     rec = _as_record(raw)
     if rec is None:
         return None
@@ -329,14 +344,15 @@ def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[tuple]:
     raw = raw_payload.get("raw")
     if not isinstance(raw, str) or raw.lstrip().startswith("{"):
         return None
-    candidate = _sniff_text(raw)
-    if candidate is not None and candidate is not declined:
+    for candidate in _claim_candidates(raw):
+        if candidate is declined:
+            continue
         try:
             event = candidate.parse(raw_payload)
             if event is not None:
                 return candidate, event
         except Exception:  # noqa: BLE001 -- hostile line must not escape the fallback
-            pass
+            continue
     return _REGISTRY["generic_syslog"], None
 
 

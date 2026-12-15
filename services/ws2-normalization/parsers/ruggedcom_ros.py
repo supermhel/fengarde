@@ -25,8 +25,14 @@ What the documents leave open, and how this parser reads it:
   when present its date must be a numeric date (``2026-12-15``, ``15/12/2026``, ...) and its time ``hh:mm:ss``.
 * The Console templates carry no address and every network-protocol template carries one; a line that breaks
   that pairing is not read as a template (``None``).
-* The table's own typesetting is not uniform (a missing closing quote around a user name, ``loggd out``, a space
-  before a comma, user names with and without quotes). The parser accepts those variants and nothing wider.
+* The table's own typesetting is not uniform (a missing closing quote around a user name, ``loggd out``, user names
+  with and without quotes). The parser accepts those variants and nothing wider.
+* Some forms are inferred, not printed: the table shows the password and user-name lines for the Admin and Guest
+  accounts, with a network protocol; the Operator account (the Passwords form has Admin, Operator and Guest
+  fields) and the Console form (no address, like every other Console template) are read the same way. The
+  public-key logon's ``{role}`` is read as one of the three access levels.
+* The account-delete template prints ``new:-`` at a line break, so the dash may be a hyphenation artefact:
+  ``new: - MODIFIED.``, ``new:- MODIFIED.`` and ``new:MODIFIED.`` all read as an emptied user name.
 
 Covered (everything else returns ``None``, so WS-2 dead-letters it instead of guessing):
 
@@ -36,7 +42,10 @@ Covered (everything else returns ``None``, so WS-2 dead-letters it instead of gu
                                                                   -> 3002/1 (key / certificate logon)
     Failed Console user '<u>' login attempt                      -> 3002/4 Failure
     Failed <proto> user '<u>' login attempt <ip>                 -> 3002/4 (network)
-    Console user '<u>', cmd: Logged out                          -> 3002/2 Logoff
+    Console user '<u>', cmd: Logged out                          -> 3002/2 Logoff (manual or timed out; the
+                                                                     session-locked-after-inactivity entry is
+                                                                     printed with this same text, so it maps
+                                                                     here too)
     <proto> user '<u>' (<ip>), cmd: Logged out                   -> 3002/2 (network)
     <proto> user '<u>' logged out (IP:<ip>).                     -> 3002/2 (remote session timed out)
     <proto> user '<u>' (<ip>) Passwords <Admin|Operator|Guest> Password - MODIFIED.
@@ -55,7 +64,7 @@ Deliberately not mapped (``None``):
   change but carries no acting user; mapping both would count one change twice.
 * A user name renamed to a non-empty value (``new: <name>``): no Account Change activity in
   contracts/ocsf-classes.md fits a rename.
-* ``Excessive failed <proto> access/login attempts, service locked.`` (the brute-force lockout), session locks,
+* ``Excessive failed <proto> access/login attempts, service locked.`` (the brute-force lockout),
   ``closing connection``, 802.1X port authorisation, RADIUS unreachable, ``clearlogs``, configuration changes,
   factory reset, firmware-signature failures and backups: the same choice as the siemens_netsyslog parser (no
   class in contracts/ocsf-classes.md fits them without stretching it). Path to yes: map each when a class (or a
@@ -113,19 +122,22 @@ _LOGON_KEY = re.compile(_PROTO + r"\s+user\s+(?P<user>[^\s'()]{1,128})\s+\(pub i
                         + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*\.?", _I)
 _FAILED = re.compile(r"Failed\s+" + _PROTO + r"\s+user\s+" + _QUSER + r"\s+login attempt"
                      + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*\.?", _I)
-# "console user 'u', cmd: Logged out" -- the table also prints it with the closing quote missing and with a space
-# before the comma; the network form carries "(ip)" (once without parentheses) and once reads "loggd out".
+# "console user 'u', cmd: Logged out" -- the table also prints it with the closing quote missing, and (as its
+# session-locked-after-inactivity example) with a space before the comma; the network form carries "(ip)" (once
+# without parentheses) and once reads "loggd out".
 _LOGOFF_CMD = re.compile(_PROTO + r"\s+user\s+'(?P<user>[^\r\n']{1,128}?)'?"
                          + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*,\s*cmd:\s*(?:logged|loggd)\s+out\s*\.?", _I)
 _LOGOFF_TIMEOUT = re.compile(_PROTO + r"\s+user\s+" + _QUSER + r"\s+logged out"
                              + r"(?:\s+\(IP:\s*(?P<ip>" + _IP + r")\))?\s*\.?", _I)
 _PASSWORD = re.compile(_PROTO + r"\s+user\s+(?:" + _QUSER + r"|(?P<user_bare>[^\s'(),]{1,128}))"
-                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*,?\s*Passwords\s+" + _ACCT_LEVEL
+                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
                        + r"\s+Password\s*-\s*MODIFIED\s*\.?", _I)
 _USERNAME = re.compile(_PROTO + r"\s+user\s+(?:" + _QUSER + r"|(?P<user_bare>[^\s'(),]{1,128}))"
-                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*,?\s*Passwords\s+" + _ACCT_LEVEL
-                       + r"\s+Username\s*,\s*old:\s*(?P<old>[^\s,]{0,128}),\s*new:\s*(?P<new>[^\s,]{0,128}?)"
-                       + r"\s*-\s*MODIFIED\s*\.?", _I)
+                       + r"(?:\s+\(?(?P<ip>" + _IP + r")\)?)?\s*(?:,\s*)?Passwords\s+" + _ACCT_LEVEL
+                       + r"\s+Username\s*,\s*old:\s*(?P<old>[^\s,]{0,128}),\s*new:"
+                       # the new name, when there is one, cannot start with the dash of " - MODIFIED"; keeping it in an
+                       # optional group leaves no two blank runs side by side (PR #326 review: no quadratic backtracking)
+                       + r"(?:[ \t]*(?P<new>[^\s,-][^\s,]{0,127}))?\s*(?:-\s*)?MODIFIED\s*\.?", _I)
 
 
 class RuggedcomRosParser(Parser):
