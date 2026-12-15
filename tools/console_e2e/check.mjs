@@ -1,11 +1,14 @@
 // Live click-through of the rebuilt console as admin / analyst / read_only.
 // Usage: node check.mjs [shotDir]   (shotDir: where to write Pages screenshots; default none)
+// FENGARDE_E2E_STRICT=1 (CI job container-smoke): the stack is known to hold an alarm and an incident with an
+// edge, so "nothing to open" is a failure there, not a skipped check.
 import dgram from "node:dgram";
 import fs from "node:fs";
 import path from "node:path";
 import { BASE, OUT, ROUTES, creds, launch, login, sleep } from "./lib.mjs";
 
 const shotDir = process.argv[2] || "";
+const STRICT = process.env.FENGARDE_E2E_STRICT === "1";
 const C = creds();
 const results = [];
 const note = [];
@@ -90,7 +93,7 @@ for (const role of ["admin", "analyst", "readonly"]) {
     await page.goto(`${BASE}/#/alarms`); await sleep(1200);
     const first = await page.$("table.data tbody tr.clk");
     if (first) { await first.click(); await sleep(500); ok("readonly: triage is read-only", (await page.textContent("main")).includes("Read-only role")); }
-    else ok("readonly: (no alarm row to open)", true);
+    else ok("readonly: (no alarm row to open)", !STRICT);
     // ADR-012 WP 9: the incident graph's edge/link evidence panel (read side, so read_only is enough)
     await page.goto(`${BASE}/#/incidents`); await sleep(1200);
     const inc = await page.$("table.data tbody tr.clk");
@@ -103,7 +106,7 @@ for (const role of ["admin", "analyst", "readonly"]) {
         await edge.click(); await sleep(400);
         ok("readonly: an edge opens its evidence panel as entity-linked with a not-causal reason",
           (await page.getAttribute(".evidence-detail", "data-kind")) === "entity-linked" && !!(await page.$('.evidence-detail li[data-reason="entityEdge"]')));
-      } else ok("readonly: (the incident graph has no edge to open)", true);
+      } else ok("readonly: (the incident graph has no edge to open)", !STRICT);
       const link = await page.$("table.links tbody tr.clk");
       if (link) {
         await link.click(); await sleep(400);
@@ -111,7 +114,7 @@ for (const role of ["admin", "analyst", "readonly"]) {
         const reasons = await page.$$(".evidence-detail li[data-reason]");
         ok(`readonly: a link opens its panel (${kind}) and says why when it is not causal`, ["key-linked", "causal", "entity-linked"].includes(kind) && (kind === "causal" || reasons.length > 0));
       } else ok("readonly: no key link on this incident, and the panel section says so", !!(await page.$(".links-empty")) || !(await page.$(".graph")));
-    } else ok("readonly: (no incident to open)", true);
+    } else ok("readonly: (no incident to open)", !STRICT);
   }
 
   // dark + DE + mobile overflow, on a representative view
