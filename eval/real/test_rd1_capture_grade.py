@@ -12,8 +12,10 @@ folder (host ``LABHOST-A``, account ``labuser``; both invented). The checks:
   * can say no: a capture whose Sysmon truth disagrees with the tracker drops precision; one host or thin data stays
     ``insufficient_n`` in both gates; undeclared captures count as ONE machine (fail closed);
   * controls: all 12 proposal 6.3 controls run on the records (mirror also with the guard off); one that has nothing
-    to exercise (no graded cell, no chain to break, no swap pair) is not ok; swap, ancestor_chain a/b, cross_host and
-    clock_step are exercised on the fixture and their bars can say no;
+    to exercise (no graded cell, no chain to break, no swap pair, an empty baseline, no link straddling the step) is
+    not ok; swap, ancestor_chain a/b, cross_host, clock_step and state_loss are exercised on the fixture, and swap,
+    ancestor_chain a/b, cross_host (a copy under the SAME token links across) and clock_step (an epoch-blind tracker
+    links across) are shown to say no; ``ctl_pid_compress`` and ``_mid_ms`` are checked directly;
   * causal half: a Sysmon process_tree link is mapped to its process step through the 4688 twin and graded against
     the Security audit trail in record order;
   * privacy: every host / account string of the input is found by ``scrub_findings``; the committed aggregate
@@ -218,7 +220,8 @@ def test_truth_and_reconstructed(tmp: Path):
     # All 12 proposal 6.3 controls run on the records (RD1 path to yes item 4).
     check(ctl["controls_not_run"] == [] and all(c in ctl for c in g.REQUIRED_CONTROLS),
           f"every proposal 6.3 control ran ({ctl['controls_not_run']})")
-    check(ctl["all_ok"] is g.controls_ok(ctl), "all_ok is controls_ok of the control set")
+    check(ctl["all_ok"] is False and ctl["swap"]["ok"] is False,
+          "NEGATIVE: the fixture's control set is not all_ok (swap and pid_compress cannot be exercised)")
     check(ctl["mirror"]["ok"] == (g.mirror_ok(ctl["mirror"]["emitted"], ctl["mirror"]["baseline"])
                                   and ctl["mirror"]["guard_off"]["ok"]),
           "mirror.ok is the twin's bar, on the shipped guard AND re-measured with the guard off")
@@ -251,8 +254,67 @@ def test_truth_and_reconstructed(tmp: Path):
     check(ctl["cross_host"]["ok"] and ctl["cross_host"]["observed"]["cross_stream_links"] == 0
           and ctl["cross_host"]["asserted"]["redelivered"] > 0,
           f"cross_host: no link between two senders' copies; unauthenticated, the copy is redelivery ({ctl['cross_host']})")
-    check(ctl["clock_step"]["clock_steps"] >= 1 and ctl["clock_step"]["links_across_step"] == 0,
-          f"clock_step: the step is seen and nothing links across it ({ctl['clock_step']})")
+    check(ctl["clock_step"]["exercised"] and ctl["clock_step"]["baseline_links_across"] >= 1
+          and ctl["clock_step"]["clock_steps"] >= 1 and ctl["clock_step"]["links_across_step"] == 0
+          and ctl["clock_step"]["ok"],
+          f"clock_step: a baseline link straddles the step, the step is seen, nothing links across ({ctl['clock_step']})")
+    check(ctl["state_loss"]["exercised"] and ctl["state_loss"]["ok"],
+          f"state_loss: a baseline link inside the restart window is suppressed by the restart ({ctl['state_loss']})")
+    check(ctl["pid_shuffle"]["exercised"] and ctl["drop_exits"]["exercised"],
+          "pid_shuffle and drop_exits run on a non-empty baseline")
+    # cross_host can say no: the same copy under the SAME sender token shares the tracker and links across streams.
+    same = g.run([cap], lambda c: [x for r in g.security_only(c) for x in
+                                   (r, {**r, "cap": r["cap"] + g.COPY_OFFSET, "sender": f"rd1-capture-{r['cap']}"})])
+    check(len(g.cross_stream(same)) >= 1 and ctl["cross_host"]["observed"]["cross_stream_links"] == 0,
+          f"NEGATIVE: under one token the copy links across streams ({len(g.cross_stream(same))}); per-sender: none")
+    # clock_step can say no: an epoch-blind tracker (EPS so large no step is ever seen) links across the step. On the
+    # fixture every parent starts < 30 s before its child, so a 30 s step puts each child before its parent; a 5 s
+    # step (still > EPS) keeps them in order, with the cold-host guard off so the earlier times stay gradable.
+    index = {g._key(r): r for r in recs}
+    mids = g._mid_ms(recs)
+
+    def stepped(c):
+        return g.ctl_clock_step(g.security_only(c), mids[c["index"]], back_ms=5000)
+    real_cs = g.run([cap], stepped, lag_guard_ms=0)
+    lin = sys.modules["lineage"]
+    init = lin.LineageTracker.__init__
+
+    def blind(self, *a, **k):
+        init(self, *a, **k)
+        self.eps_ms = 10 ** 12
+    lin.LineageTracker.__init__ = blind
+    try:
+        cs = g.run([cap], stepped, lag_guard_ms=0)
+    finally:
+        lin.LineageTracker.__init__ = init
+    check(len(g.straddling(cs, index, mids)) >= 1 and g._lineage_metric(cs, "clock_step_total") == 0
+          and g.straddling(real_cs, index, mids) == [] and g._lineage_metric(real_cs, "clock_step_total") >= 1,
+          f"NEGATIVE: a tracker that never sees the step links across it ({len(g.straddling(cs, index, mids))}); "
+          f"the real one sees it and links none ({len(g.straddling(real_cs, index, mids))})")
+    # _mid_ms is the (upper) median of the Security times, not the middle of the span.
+    sec = [r for r in recs if r["rec"].get("Channel") == g.SECURITY][:4]
+    t0 = g.time_4688_ms(sec[0]) or 0
+    fake = [g._with_time(r, t0 + d) for r, d in zip(sec, (0, 1000, 2000, 100_000))]
+    check(g._mid_ms(fake) == {0: t0 + 2000}, f"_mid_ms is the median record time ({g._mid_ms(fake)}, {t0})")
+    # ctl_pid_compress: pids drawn from the 64-value pool, reused most-recently-freed first, never two live holders,
+    # and each child's creator pid follows its creator (the tracker still links every gradable child correctly).
+    comp, spills = g.ctl_pid_compress(g.security_only(cap))
+    pool = {4 * (k + 1) for k in range(g.rl.COMPRESS_VALUES)}
+    insts = g.instances(comp)
+    started = [i for i in insts if i["start"] is not None]
+    check(spills == 0 and all(i["pid"] in pool for i in started)
+          and len({i["pid"] for i in started}) < len(started),
+          f"pid_compress: every started process gets a pool pid and some pid is reused ({spills}, {len(started)})")
+    lives: dict = {}
+    for i in started:
+        lives.setdefault(i["pid"], []).append(
+            (g.time_4688_ms(i["start"]) or 0, g.time_4688_ms(i["exit"]) if i["exit"] is not None else None))
+    overlap = [p for p, ls in lives.items() for a, b in zip(sorted(ls, key=lambda x: x[0]), sorted(ls, key=lambda x: x[0])[1:])
+               if a[1] is None or a[1] > b[0]]
+    check(not overlap, f"pid_compress: no two live holders of one pid ({overlap})")
+    pc = g.run([cap], lambda c: comp)
+    check(len(pc["pred"]) == len(base_pred := g.run([cap], g.security_only)["pred"]) and g._correct(pc, truth) == len(pc["pred"]),
+          f"pid_compress keeps every link correct on the fixture ({len(pc['pred'])} vs {len(base_pred)})")
     check(ctl["arrival_jitter"]["reported"] is True and ctl["arrival_jitter"]["ok"] is None
           and set(ctl["arrival_jitter"]["levels"]) == {"1s", "10s", "60s"}, "arrival_jitter is reported per level")
 

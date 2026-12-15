@@ -48,7 +48,9 @@ the children outside the cold-host window in BOTH runs, and re-measured with the
 guard does not suppress: ``ok`` needs both), ``drop_exits``, ``swap``, ``pid_shuffle``, ``pid_compress``,
 ``drop_parent_starts``, ``arrival_jitter`` (reported), ``state_loss``, ``clock_step``, ``cross_host`` and
 ``ancestor_chain``. A control whose bar needs something the capture does not hold (a cell with n >= 300, a chain to
-break, a pair to swap) is NOT ok: it ran and could not be exercised, which is never a pass. The whole set also runs on
+break, a pair to swap, a baseline link for ``pid_shuffle``, a baseline link inside the restart window for
+``state_loss``, a baseline link straddling the step for ``clock_step``, any link for ``drop_exits``) is NOT ok: it ran
+and could not be exercised, which is never a pass (the twin's bars plus this requirement). The whole set also runs on
 the guard-off counterfactual (``guard_off_counterfactual``, reported only, state_loss not applicable).
 
 Usage::
@@ -802,6 +804,17 @@ def _lineage_metric(res: dict, name: str) -> int:
     return sum(int(m.get(f"lineage_{name}") or 0) for m in res["metrics"])
 
 
+def straddling(res: dict, index: dict, at_ms: dict) -> list:
+    """Links of ``res`` whose parent starts before the step point of its capture and whose child at or after it."""
+    return [k for k, (p, _g) in res["pred"].items() if p is not None and k in index and p in index
+            and (time_4688_ms(index[p]) or 0) < at_ms.get(k[0], 0) <= (time_4688_ms(index[k]) or 0)]
+
+
+def cross_stream(res: dict) -> list:
+    """Links between the original stream and its ``ctl_cross_host`` copy (capture index offset by COPY_OFFSET)."""
+    return [k for k, (p, _g) in res["pred"].items() if p is not None and (k[0] >= COPY_OFFSET) != (p[0] >= COPY_OFFSET)]
+
+
 def _first_security_ms(records: list) -> dict:
     first: dict = {}
     for r in records:
@@ -1015,8 +1028,9 @@ def controls(captures: list, base: dict, truth: Optional[dict] = None, records: 
     dropped = run(captures, lambda c: ctl_drop_exits(security_only(c)), label=f"{tag}:drop_exits", **kw)
     grades = Counter(g for _p, g in dropped["pred"].values())
     out["drop_exits"] = {"emitted": len(dropped["pred"]), "grades": dict(sorted(grades.items())),
-                         "ok": set(grades) <= {"lifetime_untracked"},
-                         "must": "every emitted link lifetime_untracked"}
+                         "exercised": bool(dropped["pred"]),
+                         "ok": bool(dropped["pred"]) and set(grades) <= {"lifetime_untracked"},
+                         "must": "at least one link emitted (twin bar), and every emitted link lifetime_untracked"}
 
     # swap
     pairs = pick_swap_pairs(records, truth, base, guard_ms)
@@ -1035,9 +1049,10 @@ def controls(captures: list, base: dict, truth: Optional[dict] = None, records: 
     # pid_shuffle
     sh = run(captures, lambda c: ctl_pid_shuffle(security_only(c), seed), label=f"{tag}:pid_shuffle", **kw)
     sp = _precision(sh, truth)
-    out["pid_shuffle"] = {"ok": _p(sp) <= rl.SHUFFLE_COLLAPSE_FRACTION * _p(base_prec), "emitted": len(sh["pred"]),
+    out["pid_shuffle"] = {"ok": bool(base["pred"]) and _p(sp) <= rl.SHUFFLE_COLLAPSE_FRACTION * _p(base_prec),
+                          "exercised": bool(base["pred"]), "emitted": len(sh["pred"]),
                           "precision": sp["value"], "baseline_precision": base_prec["value"],
-                          "must": f"pooled precision <= {rl.SHUFFLE_COLLAPSE_FRACTION} x baseline"}
+                          "must": f"a non-empty baseline; pooled precision <= {rl.SHUFFLE_COLLAPSE_FRACTION} x baseline"}
 
     # pid_compress
     spills: list = []
@@ -1100,29 +1115,35 @@ def controls(captures: list, base: dict, truth: Optional[dict] = None, records: 
         early = [k for k in sl["pred"] if (t := time_4688_ms(index[k])) is not None and k[0] in sl["warm"]
                  and sl["warm"][k[0]] <= t < sl["warm"][k[0]] + rl.LAG_GUARD_MS]
         slp = _precision(sl, truth)
-        out["state_loss"] = {"ok": not early and _p(slp) >= _p(base_prec) - rl.PRECISION_TOLERANCE,
+        # Exercised only when the baseline links a child inside that window: the restart must then suppress it.
+        base_in = [k for k in base["pred"] if (t := time_4688_ms(index[k])) is not None and k[0] in sl["warm"]
+                   and sl["warm"][k[0]] <= t < sl["warm"][k[0]] + rl.LAG_GUARD_MS]
+        out["state_loss"] = {"ok": bool(base_in) and not early and _p(slp) >= _p(base_prec) - rl.PRECISION_TOLERANCE,
+                             "exercised": bool(base_in), "baseline_links_inside_window": len(base_in),
                              "links_inside_lag_guard_after_restart": len(early), "emitted": len(sl["pred"]),
                              "precision": slp["value"], "baseline_precision": base_prec["value"],
-                             "must": "no link for a child inside 60 s after the restart; precision drops <= "
-                                     f"{rl.PRECISION_TOLERANCE}"}
+                             "must": "a baseline link inside 60 s after the restart point; no link there after the "
+                                     f"restart; precision drops <= {rl.PRECISION_TOLERANCE}"}
 
     # clock_step
     cs = run(captures, lambda c: ctl_clock_step(security_only(c), mids.get(c["index"], 0)), label=f"{tag}:clock_step",
              **kw)
-    across = [k for k, (p, _g) in cs["pred"].items() if p is not None and k in index and p in index
-              and (time_4688_ms(index[p]) or 0) < mids.get(k[0], 0) <= (time_4688_ms(index[k]) or 0)]
+    across, base_across = straddling(cs, index, mids), straddling(base, index, mids)
     steps = _lineage_metric(cs, "clock_step_total")
-    out["clock_step"] = {"ok": not across and steps >= 1, "links_across_step": len(across), "clock_steps": steps,
-                         "emitted": len(cs["pred"]),
-                         "must": "no link across the 30 s step back; lineage_clock_step_total >= 1"}
+    # Exercised only when the baseline has a link the step would cut (review of PR #325, F2): with none, "no link
+    # across" holds before any step is applied.
+    out["clock_step"] = {"ok": bool(base_across) and not across and steps >= 1, "exercised": bool(base_across),
+                         "baseline_links_across": len(base_across), "links_across_step": len(across),
+                         "clock_steps": steps, "emitted": len(cs["pred"]),
+                         "must": "a baseline link across the step point; none across the 30 s step back; "
+                                 "lineage_clock_step_total >= 1"}
 
     # cross_host (observed gates; asserted reported)
     ch: dict = {}
     for scope, auth in (("observed", True), ("asserted", False)):
         xr = run(captures, lambda c: ctl_cross_host(security_only(c)), label=f"{tag}:cross_host_{scope}", auth=auth,
                  **kw)
-        cross = [k for k, (p, _g) in xr["pred"].items() if p is not None and (k[0] >= COPY_OFFSET) != (p[0] >= COPY_OFFSET)]
-        ch[scope] = {"cross_stream_links": len(cross), "emitted": len(xr["pred"]),
+        ch[scope] = {"cross_stream_links": len(cross_stream(xr)), "emitted": len(xr["pred"]),
                      "redelivered": _lineage_metric(xr, "redelivered_total")}
     out["cross_host"] = {"ok": ch["observed"]["cross_stream_links"] == 0 and ch["observed"]["emitted"] > 0, **ch,
                          "must": "observed scope (per-sender tokens): zero links between the two streams",
