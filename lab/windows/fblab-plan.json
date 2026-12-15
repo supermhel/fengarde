@@ -1,0 +1,74 @@
+{
+  "schema": "fengarde.rd1-kit-plan/1",
+  "about": "What fblab-workload.ps1 runs after the capture is reading and the 60 s cold-host guard has passed. Read by the workload (PowerShell) and by test_capture_kit.py (which pushes the same plan through the real RD1 grader). Placeholders: @MARKER@ (FBLAB-S<n>), @USER@ (fblabs<n>), @WORK@ (work folder). Paths are relative to the Windows folder and never contain a space, so no command line here needs quoting. A ps node waits gap_ms between its children.",
+  "guard": {
+    "lag_guard_seconds": 60,
+    "warmup_seconds": 75,
+    "warmup_minimum_seconds": 65
+  },
+  "storylines": {
+    "count": 5,
+    "count_minimum": 4,
+    "gap_ms": 3500,
+    "between_storylines_ms": 4000,
+    "template": [
+      {"id": "root", "parent": null, "exe": "System32\\cmd.exe", "kind": "cmd",
+       "args": "/d /c echo @MARKER@ storyline root>nul", "rule": null},
+      {"id": "p1", "parent": "root", "exe": "System32\\WindowsPowerShell\\v1.0\\powershell.exe", "kind": "ps",
+       "rule": "win_powershell_encoded_command"},
+      {"id": "task_create", "parent": "p1", "exe": "System32\\schtasks.exe", "kind": "leaf",
+       "args": "/create /tn @MARKER@-task /tr \"cmd.exe /d /c echo @MARKER@\" /sc once /st 23:59 /ru SYSTEM /f",
+       "rule": "win_scheduled_task_created"},
+      {"id": "task_delete", "parent": "p1", "exe": "System32\\schtasks.exe", "kind": "leaf",
+       "args": "/delete /tn @MARKER@-task /f", "rule": null},
+      {"id": "user_add", "parent": "p1", "exe": "System32\\net.exe", "kind": "leaf",
+       "args": "user @USER@ /add /active:no /comment:@MARKER@", "rule": "win_local_account_created"},
+      {"id": "user_add_net1", "parent": "user_add", "exe": "System32\\net1.exe", "kind": "implicit",
+       "args": " user @USER@ /add /active:no /comment:@MARKER@", "rule": "win_local_account_created"},
+      {"id": "user_delete", "parent": "p1", "exe": "System32\\net.exe", "kind": "leaf",
+       "args": "user @USER@ /delete", "rule": null},
+      {"id": "user_delete_net1", "parent": "user_delete", "exe": "System32\\net1.exe", "kind": "implicit",
+       "args": " user @USER@ /delete", "rule": null},
+      {"id": "p2", "parent": "p1", "exe": "System32\\WindowsPowerShell\\v1.0\\powershell.exe", "kind": "ps",
+       "rule": "win_powershell_encoded_command"},
+      {"id": "log_clear", "parent": "p2", "exe": "System32\\wevtutil.exe", "kind": "leaf",
+       "args": "cl @MARKER@-nolog", "rule": "win_event_log_cleared_cmdline"},
+      {"id": "shadow_delete", "parent": "p2", "exe": "System32\\vssadmin.exe", "kind": "leaf",
+       "args": "delete shadows /shadow={00000000-0000-0000-0000-000000000000} /quiet", "rule": "win_shadow_copy_deleted"},
+      {"id": "svc_create", "parent": "p2", "exe": "System32\\sc.exe", "kind": "leaf",
+       "args": "create @MARKER@-svc binpath= @WORK@\\@MARKER@-svc.exe start= demand", "rule": "win_service_created_cmdline"},
+      {"id": "svc_delete", "parent": "p2", "exe": "System32\\sc.exe", "kind": "leaf",
+       "args": "delete @MARKER@-svc", "rule": null},
+      {"id": "c1", "parent": "p2", "exe": "System32\\cmd.exe", "kind": "cmd",
+       "args": "/d /c echo @MARKER@ -ma lsass string only, nothing is dumped>nul", "rule": "win_lsass_dump_cmdline"},
+      {"id": "p3", "parent": "c1", "exe": "System32\\WindowsPowerShell\\v1.0\\powershell.exe", "kind": "ps",
+       "rule": "win_powershell_encoded_command"},
+      {"id": "ps_clear", "parent": "p3", "exe": "System32\\WindowsPowerShell\\v1.0\\powershell.exe", "kind": "leaf",
+       "args": "-NoProfile -NonInteractive -Command Clear-EventLog -LogName @MARKER@-nolog -ErrorAction SilentlyContinue",
+       "rule": "win_event_log_cleared_cmdline"}
+    ]
+  },
+  "swap_shapes": {
+    "about": "For the real-record swap control, shaped like the twin's pick_swap_pairs: a holder powershell.exe (unalerted, started by the workload) that does not exit before Fluent Bit stops, and under it per shape one unalerted powershell.exe parent whose only child, whoami.exe (a leaf, unalerted), starts child_delay_ms after it.",
+    "count": 2,
+    "child_delay_ms": 2500,
+    "between_ms": 4000,
+    "holder_max_seconds": 3600
+  },
+  "deep_chains": {
+    "about": "For the real-record ancestor_chain control (c), a chain alerted only at both ends: an encoded powershell.exe, cmd.exe nested depth-2 levels, and a wevtutil.exe cl leaf naming a log that does not exist (both rules are tied to their image, so the cmd.exe levels in between raise none).",
+    "count": 3,
+    "depth": 12,
+    "between_ms": 4000,
+    "timeout_ms": 60000
+  },
+  "churn": {
+    "units": 600,
+    "units_minimum": 300,
+    "max_seconds": 200,
+    "copies": 12,
+    "min_image_gap_ms": 3200,
+    "depth_cycle": [1, 2, 3],
+    "unit_timeout_ms": 10000
+  }
+}
