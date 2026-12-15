@@ -81,10 +81,12 @@ sealed. In Compose this directory is the `tenants-config` volume, which
 ws10-sealer mounts read-only and re-reads when the file's content changes.
 If the file is removed or unusable while the sealer runs, it keeps the last
 good list, logs an error and sets its `tenant_list_stale` metric, instead of
-falling back to `default`. If `FENGARDE_TENANTS_FILE` is set, the file must
-exist at start, so a multi-tenant install should set it (in Compose,
-`FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt`): without
-it, a restart while the file is missing starts with `default` only. Leaves dead-lettered before a tenant was listed can be
+falling back to `default`. It also saves the last good list in its store
+and, restarted while the file is missing or unusable, starts on that copy
+(stale, with the metric and an error line). A multi-tenant install must set
+`FENGARDE_TENANTS_FILE` (in Compose,
+`FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt`), so that a
+first start without the file is refused instead of running on `default`. Leaves dead-lettered before a tenant was listed can be
 replayed with `tools/dlq_peek.py --requeue seal.leaves.deadletter`.
 
 ```text

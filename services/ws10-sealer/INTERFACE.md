@@ -78,12 +78,18 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   (`unwrap_requeued`, one level, counted in `requeued_leaves`; a repeat is absorbed by the dedupe map). A
   requeued leaf is sealed, and time-stamped by its checkpoint, when it is requeued: later than the write,
   with the hash WS-3 computed at the write. Tested on the memory bus; `dlq_peek` on Redis is not run in
-  the gate. Multi-tenant installs should set `FENGARDE_TENANTS_FILE` explicitly (in Compose,
-  `/app/contracts/tenants/allowed-tenants.txt`): then a file missing at a restart refuses the start, while
-  without the variable a restart without the file starts with `default` only (and dead-letters the rest).
-  A configured `FENGARDE_TENANTS_FILE` that does not exist refuses the start; at runtime a missing or
-  unusable file keeps the last good list, counts `tenant_list_errors` and sets the `tenant_list_stale`
-  metric to 1 until a good file is back. A log already on disk for a tenant later removed from the list is still opened, verified and
+  the gate.
+- **The last good list survives a restart.** Every list read from the file is saved in the store as
+  `.allowed-tenants.last-good.json` (atomic replace, after the store lock is taken). At runtime a missing or
+  unusable file keeps the list in use; on a restart with the file missing or unusable, the sealer starts
+  on the saved list. Either way it logs an error, counts `tenant_list_errors` and sets the
+  `tenant_list_stale` metric to 1 until a good file is back; it never comes up with `default` alone.
+  With nothing saved, a configured `FENGARDE_TENANTS_FILE` that does not exist refuses the start; a saved
+  copy that cannot be read refuses it too (remove it, or restore the file). A list from
+  `FENGARDE_TENANTS`, or the built-in default, is not saved. To go back to `default` on purpose, remove
+  both the file and the saved copy. **Multi-tenant installs must set `FENGARDE_TENANTS_FILE`** (in
+  Compose, `/app/contracts/tenants/allowed-tenants.txt`), so that a first start without the file is
+  refused instead of running on `default`. A log already on disk for a tenant later removed from the list is still opened, verified and
   published; only new leaves are refused.
 - **Deferred signing** (owner decision 2026-12-15). Each stored log opens fast: the sizes of `leaves.bin`,
   `nodes.bin` and `checkpoints.jsonl`, the tree's frontier read from `nodes.bin`, and the last checkpoint
@@ -101,8 +107,9 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
   of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not a verdict:
   it un-vouches the log, so nothing more is signed for it, and the thread retries it until a full verify
-  passes, after 5 s and then backing off (doubling, at most `SEAL_REVERIFY_S`) while the error persists
-  (`verify_errors`, `tenants_unvouched`). `/health` answers 200 with `ingesting` and
+  passes, after 5 s and then backing off (doubling, at most `SEAL_REVERIFY_S` and one hour) while the
+  error persists (`verify_errors`, `tenants_unvouched`, and `verify_backoff_s`, the current wait, 0 when
+  no log is failing). `/health` answers 200 with `ingesting` and
   `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
   `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
   and `last_full_verify_ms` (the oldest full verify of any open log).
