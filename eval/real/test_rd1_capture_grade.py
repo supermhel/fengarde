@@ -102,14 +102,15 @@ def G(n: int) -> str:
 
 
 def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False, forge_net1_parent: bool = False,
-          unlabelled: bool = False, audit_cases: bool = False, ambiguous_4688: bool = False) -> Path:
+          unlabelled: bool = False, audit_cases: bool = False, ambiguous_4688: bool = False,
+          tail: bool = False) -> Path:
     """svchost (parent unseen, warms the host) ... 65 s later: powershell -> net -> net1 (net user /add, both alert),
     powershell -> cmd -> whoami, the cmd exits, a NEW cmd reuses its pid and starts another whoami.
 
     Variants: ``forge_net1_parent`` (net1's Sysmon ParentProcessGuid names schtasks: the keyed link changes, the
     Security audit does not), ``unlabelled`` (a child with no Sysmon twin that the tracker links), ``audit_cases`` (a
     child of an exited pid; a child naming a live pid with another image), ``ambiguous_4688`` (two 4688 claim one
-    Sysmon 1)."""
+    Sysmon 1), ``tail`` (a late record 120 s on, so the mirrored cold-host window no longer covers the attack)."""
     c = _Cap()
     s = lambda sec: T0 + timedelta(seconds=sec)  # noqa: E731
     c.start(s(0), 0x40, "svchost.exe", 0x4, "services.exe", "svchost.exe -k netsvcs", G(1), G(99))
@@ -146,6 +147,8 @@ def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False, f
         c.start(s(78), 0x300, "whoami.exe", 0x100, "cmd.exe", "whoami", sysmon=False)
     c.exit(s(79), 0x300, "whoami.exe")
     c.exit(s(80), 0x100, "cmd.exe")
+    if tail:
+        c.start(s(200), 0x44, "svchost.exe", 0x4, "services.exe", "svchost.exe -k netsvcs", G(12), G(99))
     return c.write(folder)
 
 
@@ -210,6 +213,16 @@ def test_truth_and_reconstructed(tmp: Path):
           "mirror.ok is the twin's bar")
     check(not g.mirror_ok(1, 2) and g.mirror_ok(0, 2) and g.mirror_ok(5, 100) and not g.mirror_ok(6, 100),
           "NEGATIVE: the mirror bar (<= 5 % of baseline) refuses one link on a baseline of 2")
+    # Mirror can say no (review F4, M7/M9): with the attack outside the mirrored cold-host window, the reused cmd pid
+    # gives a wrong mirrored link to the LATER cmd, as on the real capture.
+    mt = g.grade([_load(build(tmp / "mirror_tail", tail=True))])["reconstructed"]["controls"]
+    mw = mt["mirror"]["wrong_links"]
+    check(mt["mirror"]["emitted"] >= 1 and mt["mirror"]["ok"] is False and mt["all_ok"] is False,
+          f"NEGATIVE: a wrong mirrored link fails mirror and all_ok ({mt['mirror']['emitted']})")
+    check(mw and all(w["parent_later_than_child_in_stream"] and w["parent_image"] == "cmd.exe" for w in mw),
+          f"the mirrored wrong link points at the later cmd.exe on the reused pid ({mw})")
+    check(mt["mirror"]["children_outside_guard_in_both"]["mirror_links"] >= 1,
+          "the guard-matched mirror count sees the wrong link too")
     full = {c: {"ok": True} for c in g.REQUIRED_CONTROLS}
     check(g.controls_ok({**full, "controls_not_run": []}), "all 12 controls held -> controls_ok")
     check(not g.controls_ok({**full, "controls_not_run": ["pid_shuffle"]}) and
