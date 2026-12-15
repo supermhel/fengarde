@@ -1,0 +1,442 @@
+"""ADR-012 S2-M: a TLS client certificate that ws1 verified identifies the sender (mTLS HTTP ingest, syslog over TLS).
+
+Zero-infra: memory bus, real listeners on ephemeral loopback ports, a test PKI generated at run time
+(``tls_testcerts.py``, nothing committed). Every connection is a real TLS handshake through Python's ssl module
+(OpenSSL). Run: python services/ws1-collectors/test_client_cert_identity.py
+
+  1. configuration refused at start (fail closed, before any port is bound): a missing setting, an unreadable file,
+     a client-CA file with no CA, a CRL file with no CRL, a context that does not REQUIRE a client certificate, a
+     bearer token or the dev switch next to the certificate, no usable FENGARDE_SENDER_AUTH_KEY, syslog over TLS with
+     newline framing; no error text quotes the key
+  2. HTTP mTLS: two certificates from ONE peer address (and behind one X-Forwarded-For gateway) give two senders,
+     ``meta.sender_auth = {"method": "mtls", "id": <CN>}``, each signed so WS-2's check accepts it
+  3. HTTP negatives, none of which ever writes a sender_auth: no client certificate, a certificate from another CA
+     with the same CN, an expired one, one not yet valid, one without the clientAuth usage, a revoked one (CRL), a
+     plaintext client on the TLS port (handshake refused, counted); a verified certificate whose subject has no CN,
+     two CNs or a CN outside the id character class (403, counted)
+  4. spoofed identity on a valid connection: X-Forwarded-For, X-Fengarde-Source, a bearer token of another sender,
+     a ``sender_auth`` in the record body: the sender stays the certificate's CN, the body claim stays body data
+  5. NEGATIVE CONTROLS: with ws1's CN check replaced by "accept anything", a connection that carries no verified
+     certificate (a CERT_OPTIONAL context forced past the constructor) is accepted as a sender (the check is
+     load-bearing); the real check refuses the same connection with 403
+  6. syslog over TLS (RFC 5425, octet-counting): two certificates give ``syslog_tls`` senders alpha and beta, signed;
+     no certificate / another CA / expired: handshake refused, nothing produced; a CN that is no id: connection
+     closed before any frame, nothing produced; a certificate that expires while the connection is open: closed,
+     no frame after that produced; a sender's deterministic ingest_id differs from another sender's for the same line
+  7. the REAL ws1 daemon (subprocess): with INGEST_MTLS_* and SYSLOG_TLS_* set it stays up (/health 200) and the
+     mTLS port accepts a certificate POST; a missing client CA, or no FENGARDE_SENDER_AUTH_KEY, makes it EXIT with
+     status 2 (the operator asked for authenticated ingest); the key never reaches its output
+"""
+from __future__ import annotations
+
+import datetime as dt
+import http.client
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+KEY = "ws1-test-client-cert-key-0123456789-abcdef"  # >= 32 characters, >= 8 distinct
+os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
+
+from shared.bus import Bus  # noqa: E402
+from shared import sender_auth  # noqa: E402
+from collectors import http_json_collector as http_mod  # noqa: E402
+from collectors import syslog_tcp_server as tcp_mod  # noqa: E402
+from collectors.http_json_collector import HttpJsonCollector  # noqa: E402
+from collectors.syslog_dispatch import build_raw_event  # noqa: E402
+from collectors.syslog_tcp_server import SyslogTCPServer  # noqa: E402
+from collectors.tls_identity import build_server_context, cert_sender_id  # noqa: E402
+from tls_testcerts import DAY, TestPKI  # noqa: E402
+from cryptography.x509.oid import ExtendedKeyUsageOID  # noqa: E402
+
+FAILS: list = []
+URL = "/v1/ingest?source_type=windows_eventlog"
+REC = {"EventID": 4625, "Computer": "WIN-DEV-01"}
+SYSLOG_LINE = b"<134>Jun 10 13:55:36 wks-a app[1]: hello over tls"
+GATEWAY = "172.21.0.1"
+
+
+def check(cond, msg):
+    print(f"[{'OK' if cond else 'FAIL'}] {msg}")
+    if not cond:
+        FAILS.append(msg)
+
+
+def refused(fn, exc=ValueError) -> str:
+    """The error text when ``fn`` raises ``exc``, else '' (so a missing refusal fails the check)."""
+    try:
+        fn()
+    except exc as e:
+        return str(e) or type(e).__name__
+    return ""
+
+
+def wait_for(cond, timeout=5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+def post(port, ctx, record=None, headers=None):
+    """POST one record over TLS; (status, body) or (None, exception name) when the handshake or the read fails."""
+    conn = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=10)
+    try:
+        conn.request("POST", URL, body=json.dumps(record or REC).encode(), headers=headers or {})
+        r = conn.getresponse()
+        return r.status, r.read()
+    except (OSError, http.client.HTTPException) as exc:
+        return None, type(exc).__name__
+    finally:
+        conn.close()
+
+
+def plaintext_post(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("POST", URL, body=json.dumps(REC).encode())
+        return conn.getresponse().status
+    except (OSError, http.client.HTTPException) as exc:
+        return type(exc).__name__
+    finally:
+        conn.close()
+
+
+def frame(line: bytes) -> bytes:
+    return str(len(line)).encode() + b" " + line
+
+
+def syslog_send(port, ctx, frames, *, pause=0.0):
+    """Connect, send octet-counted frames, close. Returns None, or the exception name when the server refused."""
+    raw = socket.create_connection(("127.0.0.1", port), timeout=10)
+    try:
+        tls = ctx.wrap_socket(raw, server_hostname="127.0.0.1")
+    except OSError as exc:
+        raw.close()
+        return type(exc).__name__
+    try:
+        for f in frames:
+            tls.sendall(f)
+            if pause:
+                time.sleep(pause)
+        try:
+            tls.settimeout(0.5)
+            tls.recv(1)  # TLS 1.3: a refused client certificate arrives as an alert on the first read
+        except (socket.timeout, ssl.SSLWantReadError):
+            pass
+        return None
+    except OSError as exc:
+        return type(exc).__name__
+    finally:
+        tls.close()
+
+
+class Fresh:
+    """The memory bus keeps a topic's history (``drain`` is not destructive): ``new()`` returns only the messages
+    produced since the previous call."""
+
+    def __init__(self, bus):
+        self.bus, self.seen = bus, 0
+
+    def new(self) -> list:
+        msgs = self.bus.drain("raw.events")
+        out, self.seen = msgs[self.seen:], len(msgs)
+        return out
+
+
+def signed_ok(meta, payload) -> bool:
+    return sender_auth.verified_sender_auth(sender_auth.load_key(KEY), payload) == (
+        meta["sender_auth"]["method"], meta["sender_auth"]["id"])
+
+
+def main() -> int:
+    tmp = tempfile.TemporaryDirectory()
+    pki = TestPKI(tmp.name)
+    alpha, beta = pki.client("alpha"), pki.client("beta")
+    rogue = pki.client("alpha", ca=pki.ca_b)
+    expired = pki.client("alpha", before=-30 * DAY, after=-DAY)
+    future = pki.client("alpha", before=DAY, after=30 * DAY)
+    server_only = pki.client("alpha", eku=ExtendedKeyUsageOID.SERVER_AUTH)
+    revoked = pki.client("alpha")
+    no_cn = pki.leaf(pki.ca_a, org="FENGARDE test")
+    two_cn = pki.leaf(pki.ca_a, "alpha", "beta")
+    bad_cn = pki.client("alpha beta")
+    crl = pki.crl_pem(revoked=[revoked])
+    S = pki.server
+
+    # 1. configuration refused at start ----------------------------------------------------------------------
+    check(bool(refused(lambda: build_server_context(None, S.key_pem, pki.ca_a.pem))),
+          "1 a missing server certificate setting is refused")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, ""))),
+          "1 a missing client CA setting is refused")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, str(Path(tmp.name) / "nope.pem")),
+                       OSError)), "1 an unreadable client CA file is refused (OSError)")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, alpha.pem))),
+          "1 a client CA file that holds only a leaf certificate (no CA) is refused")
+    check(bool(refused(lambda: build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=pki.ca_b.pem))),
+          "1 a CRL file that holds no CRL is refused")
+    ctx = build_server_context(S.pem, S.key_pem, pki.ca_a.pem)
+    check(ctx.verify_mode == ssl.CERT_REQUIRED and ctx.minimum_version >= ssl.TLSVersion.TLSv1_2,
+          "1 the server context requires a client certificate and TLS >= 1.2")
+    optional = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    optional.verify_mode = ssl.CERT_OPTIONAL
+    check(bool(refused(lambda: HttpJsonCollector(Bus(), ingest_token=None, tls_context=optional, port=0))),
+          "1 HTTP: a context with CERT_OPTIONAL is refused")
+    check(bool(refused(lambda: HttpJsonCollector(Bus(), ingest_token="shared-ingest-token-000", tls_context=ctx,
+                                                 port=0))), "1 HTTP: a bearer token next to the certificate is refused")
+    check(bool(refused(lambda: HttpJsonCollector(Bus(), ingest_token=None, tls_context=ctx, dev_loopback=True,
+                                                 port=0))), "1 HTTP: the dev switch next to the certificate is refused")
+    os.environ.pop("FENGARDE_SENDER_AUTH_KEY")
+    try:
+        msg = refused(lambda: HttpJsonCollector(Bus(), ingest_token=None, tls_context=ctx, port=0))
+        check(bool(msg) and KEY not in msg, "1 HTTP: no usable FENGARDE_SENDER_AUTH_KEY is refused (key not quoted)")
+        msg = refused(lambda: SyslogTCPServer(Bus(), port=0, framing="octet-counting", tls_context=ctx))
+        check(bool(msg), "1 syslog TLS: no usable FENGARDE_SENDER_AUTH_KEY is refused")
+    finally:
+        os.environ["FENGARDE_SENDER_AUTH_KEY"] = KEY
+    check(bool(refused(lambda: SyslogTCPServer(Bus(), port=0, framing="newline", tls_context=ctx))),
+          "1 syslog TLS: newline framing is refused (RFC 5425 is octet-counting)")
+    check(bool(refused(lambda: SyslogTCPServer(Bus(), port=0, framing="octet-counting", tls_context=optional))),
+          "1 syslog TLS: a context with CERT_OPTIONAL is refused")
+
+    # 2.-4. HTTP mTLS --------------------------------------------------------------------------------------
+    bus = Bus()
+    fresh = Fresh(bus)
+    crl_ctx = build_server_context(S.pem, S.key_pem, pki.ca_a.pem, crl_file=crl)
+    c = HttpJsonCollector(bus, ingest_token=None, tls_context=crl_ctx, host="127.0.0.1", port=0,
+                          trusted_proxies="127.0.0.1/32")
+    c.start()
+    try:
+        st_a = post(c.port, pki.client_context(alpha), headers={"X-Forwarded-For": GATEWAY})
+        st_b = post(c.port, pki.client_context(beta), headers={"X-Forwarded-For": GATEWAY})
+        check(st_a[0] == 200 and st_b[0] == 200, f"2 alpha and beta are accepted ({st_a[0]}, {st_b[0]})")
+        msgs = fresh.new()
+        metas = [m.payload["meta"] for m in msgs]
+        check([m.get("sender_auth") for m in metas] == [{"method": "mtls", "id": "alpha"},
+                                                         {"method": "mtls", "id": "beta"}],
+              "2 two certificates behind ONE gateway address give two senders, named by their CN")
+        check(all(m.get("shipper_ip") == GATEWAY for m in metas),
+              "2 both carry the same gateway shipper_ip (the address names nobody)")
+        check(len(msgs) == 2 and all(signed_ok(m.payload["meta"], m.payload) for m in msgs),
+              "2 each sender_auth carries a valid ws1 signature (WS-2's single gate accepts it)")
+
+        cases = [("no client certificate", None), ("another CA, same CN", rogue), ("expired", expired),
+                 ("not yet valid", future), ("serverAuth-only usage", server_only), ("revoked (CRL)", revoked)]
+        for label, issued in cases:
+            before = c.tls_handshake_failed
+            st = post(c.port, pki.client_context(issued))
+            counted = wait_for(lambda: c.tls_handshake_failed == before + 1)
+            check(st[0] is None and counted and not fresh.new(),
+                  f"3 {label}: handshake refused, counted, nothing produced ({st})")
+        before = c.tls_handshake_failed
+        st = plaintext_post(c.port)
+        check(st != 200 and wait_for(lambda: c.tls_handshake_failed == before + 1) and not fresh.new(),
+              f"3 a plaintext HTTP client on the TLS port: refused, counted, nothing produced ({st})")
+        for label, issued in (("no CN", no_cn), ("two CNs", two_cn), ("a CN outside the id class", bad_cn)):
+            before = c.tls_cert_rejected
+            st = post(c.port, pki.client_context(issued))
+            check(st[0] == 403 and c.tls_cert_rejected == before + 1 and not fresh.new(),
+                  f"3 verified certificate with {label}: 403, counted, nothing produced ({st[0]})")
+        check(post(c.port, pki.client_context(pki.client("alpha")))[0] == 200 and len(fresh.new()) == 1,
+              "3 positive control: a fresh unrevoked alpha certificate passes the CRL check")
+
+        spoof = dict(REC, sender_auth={"method": "mtls", "id": "beta"},
+                     siem={"sender": {"auth": {"method": "mtls", "id": "beta"}}})
+        st = post(c.port, pki.client_context(alpha), record=spoof,
+                  headers={"X-Forwarded-For": "10.66.6.6", "X-Fengarde-Source": "beta",
+                           "Authorization": "Bearer per-sender-token-host-b-0002-abcdef0123456789"})
+        msgs = fresh.new()
+        check(st[0] == 200 and len(msgs) == 1 and msgs[0].payload["meta"]["sender_auth"] == {"method": "mtls",
+                                                                                               "id": "alpha"},
+              "4 headers, a bearer token and a body claim naming beta: the sender stays the certificate's alpha")
+        check(len(msgs) == 1 and msgs[0].payload["raw"].get("sender_auth") == {"method": "mtls", "id": "beta"}
+              and signed_ok(msgs[0].payload["meta"], msgs[0].payload),
+              "4 the body claim is only record data (signed as part of the record, never meta)")
+        m = c.metrics()
+        check(m.get("http_tls_handshake_failed") == c.tls_handshake_failed and "http_tls_cert_rejected" in m,
+              "metrics: the TLS counters are exported")
+    finally:
+        c.stop()
+    pm = HttpJsonCollector(Bus(), ingest_token=None, tls_context=ctx, port=0, metrics_prefix="mtls_http_").metrics()
+    check(set(pm) and all(k.startswith("mtls_http_") for k in pm),
+          "metrics: the client-certificate listener's counters carry their own prefix (mtls_http_*)")
+
+    # 5. NEGATIVE CONTROL: the CN check is load-bearing ------------------------------------------------------
+    weak = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    weak.load_cert_chain(S.pem, S.key_pem)
+    weak.load_verify_locations(pki.ca_a.pem)
+    weak.verify_mode = ssl.CERT_OPTIONAL   # forced past the constructor below: no client certificate needed
+    real_require = http_mod.require_client_cert
+    http_mod.require_client_cert = lambda ctx: None
+    try:
+        bus = Bus()
+        fresh = Fresh(bus)
+        c = HttpJsonCollector(bus, ingest_token=None, tls_context=weak, host="127.0.0.1", port=0)
+    finally:
+        http_mod.require_client_cert = real_require
+    c.start()
+    try:
+        st = post(c.port, pki.client_context(None))
+        check(st[0] == 403 and not fresh.new(),
+              f"5 with no certificate on a CERT_OPTIONAL context the real CN check refuses (403, nothing produced)")
+        real_check = http_mod.cert_sender_id
+        http_mod.cert_sender_id = lambda peercert, now=None: ("alpha", "")
+        try:
+            st = post(c.port, pki.client_context(None))
+            leaked = [m.payload["meta"].get("sender_auth") for m in fresh.new()]
+        finally:
+            http_mod.cert_sender_id = real_check
+        check(st[0] == 200 and leaked == [{"method": "mtls", "id": "alpha"}],
+              "5 NEGATIVE CONTROL: with the CN check mutated to accept anything, a certificate-less request becomes "
+              "sender alpha (so the check is load-bearing)")
+    finally:
+        c.stop()
+
+    # 6. syslog over TLS -------------------------------------------------------------------------------------
+    bus = Bus()
+    fresh = Fresh(bus)
+    s = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=ctx, idle_timeout_s=5)
+    s.start()
+    try:
+        check(syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE), frame(SYSLOG_LINE)]) is None
+              and syslog_send(s.port, pki.client_context(beta), [frame(SYSLOG_LINE)]) is None,
+              "6 alpha and beta connect and send")
+        wait_for(lambda: s.events_produced >= 3)
+        msgs = fresh.new()
+        auth = [m.payload["meta"].get("sender_auth") for m in msgs]
+        check(auth == [{"method": "syslog_tls", "id": "alpha"}] * 2 + [{"method": "syslog_tls", "id": "beta"}],
+              f"6 every frame carries its connection's certificate sender (syslog_tls): {auth}")
+        check(len(msgs) == 3 and all(signed_ok(m.payload["meta"], m.payload) for m in msgs)
+              and all(m.payload["raw"] == SYSLOG_LINE.decode() for m in msgs),
+              "6 each frame is signed by ws1 and carries the line unchanged")
+        for label, issued in (("no client certificate", None), ("another CA, same CN", rogue),
+                              ("expired", expired)):
+            before = s.events_tls_handshake_failed
+            syslog_send(s.port, pki.client_context(issued), [frame(SYSLOG_LINE)])
+            counted = wait_for(lambda: s.events_tls_handshake_failed == before + 1)
+            time.sleep(0.1)
+            check(counted and not fresh.new(),
+                  f"6 {label}: handshake refused, counted, nothing produced")
+        before = s.events_tls_cert_rejected
+        syslog_send(s.port, pki.client_context(bad_cn), [frame(SYSLOG_LINE)])
+        check(wait_for(lambda: s.events_tls_cert_rejected == before + 1) and not fresh.new(),
+              "6 a CN that is no sender id: connection closed before any frame, counted, nothing produced")
+        real_time = tcp_mod.time
+        tcp_mod.time = type("_Later", (), {"time": staticmethod(lambda: real_time.time() + 3650 * 86400),
+                                           "sleep": staticmethod(real_time.sleep),
+                                           "monotonic": staticmethod(real_time.monotonic)})
+        try:
+            syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE)])
+            expired_closed = wait_for(lambda: s.events_tls_cert_expired == 1)
+        finally:
+            tcp_mod.time = real_time
+        time.sleep(0.1)
+        check(expired_closed and not fresh.new(),
+              "6 a certificate that expired while the connection was open: closed, its frame not produced")
+        m = s.metrics()
+        check("tcp_syslog_tls_handshake_failed" in m and "tcp_syslog_tls_cert_expired" in m,
+              "metrics: the syslog TLS counters are exported")
+    finally:
+        s.stop()
+    a = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
+    b = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "beta", KEY.encode()))
+    a2 = build_raw_event("same line", deterministic_id=True, sender_auth=("syslog_tls", "alpha", KEY.encode()))
+    plain = build_raw_event("same line", deterministic_id=True)
+    check(a["meta"]["ingest_id"] == a2["meta"]["ingest_id"] != b["meta"]["ingest_id"]
+          and plain["meta"]["ingest_id"] not in (a["meta"]["ingest_id"], b["meta"]["ingest_id"])
+          and "sender_auth" not in plain["meta"],
+          "6 deterministic ids: the same sender repeats its id, another sender (or no sender) gets another")
+    check(cert_sender_id({"subject": ((("commonName", "alpha"),),), "notBefore": "Jan  1 00:00:00 2000 GMT",
+                          "notAfter": "Jan  1 00:00:00 2001 GMT"})[0] is None,
+          "6 cert_sender_id refuses a certificate outside its validity period (resumed-session guard)")
+
+    # 7. the real daemon -------------------------------------------------------------------------------------
+    ports = {}
+
+    def daemon_env(**extra):
+        for k in ("health", "mtls", "tls"):
+            ports[k] = _free_port()
+        env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
+               "PORT": str(ports["health"]), "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0",
+               "SYSLOG_TCP_HOST": "127.0.0.1", "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1",
+               "INGEST_HTTP_PORT": "0", "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": str(ports["mtls"]),
+               "INGEST_MTLS_CERT_FILE": S.pem, "INGEST_MTLS_KEY_FILE": S.key_pem,
+               "INGEST_MTLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_HOST": "127.0.0.1",
+               "SYSLOG_TLS_PORT": str(ports["tls"]), "SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
+               "SYSLOG_TLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_CRL_FILE": crl}
+        for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
+                  "FENGARDE_INGEST_SENDER_TOKENS_FILE", "SYSLOG_EXTRA_LISTENERS"):
+            env.pop(k, None)
+        env.update(extra)
+        return {k: v for k, v in env.items() if v is not None}
+
+    proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=daemon_env(), cwd=str(HERE),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                            errors="replace")
+    try:
+        healthy = wait_for(lambda: _health(ports["health"]) == 200 or proc.poll() is not None, timeout=60)
+        healthy = healthy and proc.poll() is None and _health(ports["health"]) == 200
+        st = post(ports["mtls"], pki.client_context(alpha)) if healthy else (None, "not up")
+        refused_st = post(ports["mtls"], pki.client_context(None)) if healthy else (None, "not up")
+        tls_ok = healthy and syslog_send(ports["tls"], pki.client_context(alpha), [frame(SYSLOG_LINE)]) is None
+    finally:
+        proc.terminate()
+        try:
+            out, _ = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+    check(healthy and st[0] == 200 and refused_st[0] is None and tls_ok,
+          f"7 the real daemon with both listeners: /health 200, a certificate POST 200, a certificate-less one "
+          f"refused, syslog over TLS accepts ({st[0]}, {refused_st}, {tls_ok})")
+    check(KEY not in out, "7 the signing key never reaches the daemon's output")
+    for label, extra in (("a missing client CA (HTTP)", {"INGEST_MTLS_CLIENT_CA_FILE": ""}),
+                         ("a missing server key (syslog TLS)", {"SYSLOG_TLS_KEY_FILE": ""}),
+                         ("no FENGARDE_SENDER_AUTH_KEY", {"FENGARDE_SENDER_AUTH_KEY": None})):
+        env = daemon_env(**extra)
+        env = {k: v for k, v in env.items() if v}
+        proc = subprocess.run([sys.executable, str(HERE / "main.py")], env=env, cwd=str(HERE),
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        check(proc.returncode == 2 and KEY not in proc.stdout + proc.stderr,
+              f"7 {label}: the daemon exits with status 2 ({proc.returncode})")
+
+    tmp.cleanup()
+    print()
+    if FAILS:
+        print(f"FAILED: {len(FAILS)} check(s)")
+        return 1
+    print("[OK] ADR-012 S2-M client-certificate identity: all checks passed")
+    return 0
+
+
+def _free_port() -> int:
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def _health(port) -> int | None:
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", "/health")
+        st = conn.getresponse().status
+        conn.close()
+        return st
+    except OSError:
+        return None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

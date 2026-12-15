@@ -48,6 +48,15 @@ PROFILES = {
     "demo": ["docker-compose.yml"],
     "hardened": ["docker-compose.yml", "docker-compose.tls.yml", "docker-compose.hardened.yml"],
 }
+# ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
+MTLS_OVERLAY = "docker-compose.mtls.yml"
+# per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
+CERT_LISTENERS = (
+    ("HTTPS ingest with a client certificate", ("INGEST_MTLS_CERT_FILE", "INGEST_MTLS_KEY_FILE",
+                                               "INGEST_MTLS_CLIENT_CA_FILE"), "INGEST_MTLS_CRL_FILE"),
+    ("syslog over TLS", ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLIENT_CA_FILE"),
+     "SYSLOG_TLS_CRL_FILE"),
+)
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
@@ -89,7 +98,8 @@ PORT_REASONS = {
     "redis": "bus (see redis-auth)",
     "opensearch": "search store (see opensearch-security)",
     "dashboards": "OpenSearch Dashboards (see dashboards-security)",
-    "ws1-collectors": "ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth)",
+    "ws1-collectors": ("ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth), "
+                       "client-certificate HTTPS and syslog over TLS (see client-cert-ingest)"),
     "ws6-inventory": "inventory API (see inventory-api-auth)",
     "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
     "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
@@ -318,8 +328,8 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def render(profile: str, env: dict[str, str], *, observability: bool = False,
-           renderer: str = "auto", env_file: Path | None = None) -> dict:
-    files = [INFRA / f for f in PROFILES[profile]]
+           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False) -> dict:
+    files = [INFRA / f for f in PROFILES[profile]] + ([INFRA / MTLS_OVERLAY] if mtls else [])
     profiles = {"observability"} if observability else set()
     # compose: variables from the process environment win over the --env-file ones
     full_env = {**(read_env_file(env_file) if env_file else {}), **env}
@@ -702,23 +712,54 @@ def evaluate(cfg: dict) -> list[Finding]:
         k1 = ws1.get(SENDER_AUTH_KEY, "").strip()
         k2 = _env(cfg, "ws2-normalization").get(SENDER_AUTH_KEY, "").strip() if "ws2-normalization" in svcs else ""
         base = "a sender id written onto the bus without ws1's signature is ignored"
-        if not ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip():
+        # S2-M: client-certificate listeners make sender ids too, under the same key and the same ws1/ws2 rule
+        creds = (["per-sender ingest tokens"] if ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip() else []) + [
+            label for label, names, _crl in CERT_LISTENERS if any(ws1.get(n, "").strip() for n in names)]
+        what = " and ".join(creds)
+        if not creds:
             add("CLOSED", "sender-auth-integrity", "2",
-                f"no per-sender ingest tokens: every evidence key stays asserted; {base}")
+                f"no per-sender ingest tokens and no client-certificate listener: every evidence key stays asserted; "
+                f"{base}")
         elif len(k1) < SENDER_AUTH_KEY_MIN or len(set(k1)) < SENDER_AUTH_KEY_MIN_DISTINCT:
             # Not a way in (ws1 refuses), but the authenticated ingest path would be dead: --strict stops it here.
             add("OPEN", "sender-auth-integrity", "2",
-                f"per-sender ingest tokens set but {SENDER_AUTH_KEY} is missing, under {SENDER_AUTH_KEY_MIN} "
+                f"{what} set but {SENDER_AUTH_KEY} is missing, under {SENDER_AUTH_KEY_MIN} "
                 f"characters or under {SENDER_AUTH_KEY_MIN_DISTINCT} distinct ones: ws1 WILL EXIT at start (status 2); "
                 "set it for ws1 and ws2-normalization")
         elif k2 != k1:
             # Not a way in either (ws2 copies nothing), but every per-sender id would be dropped: --strict stops it.
             add("OPEN", "sender-auth-integrity", "2",
-                f"per-sender ingest tokens set but ws2-normalization has no {SENDER_AUTH_KEY} or another value: "
+                f"{what} set but ws2-normalization has no {SENDER_AUTH_KEY} or another value: "
                 "ws2 WILL COPY NO sender id, every evidence key stays asserted; set the same value for both")
         else:
             add("CLOSED", "sender-auth-integrity", "2",
-                f"per-sender ingest tokens: ws1 signs each sender id and ws2 checks it ({SENDER_AUTH_KEY}); {base}")
+                f"{what}: ws1 signs each sender id and ws2 checks it ({SENDER_AUTH_KEY}); {base}")
+
+    # 5d. ADR-012 S2-M: ws1's own client-certificate listeners (overlay docker-compose.mtls.yml). One that is set up
+    # without its certificate, key or client CA makes ws1 exit at start (status 2): OPEN, so --strict stops first.
+    # The client-CA file is the sender registry (every certificate it signed names a sender).
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        on, broken = [], []
+        for label, names, crl in CERT_LISTENERS:
+            if not any(ws1.get(n, "").strip() for n in names):
+                continue
+            missing = [n for n in names if not ws1.get(n, "").strip()]
+            if missing:
+                broken.append(f"{label} without {', '.join(missing)}")
+            else:
+                on.append(label + ("" if ws1.get(crl, "").strip() else " (no CRL: revoking a certificate needs a "
+                                   "new CA or its expiry)"))
+        if broken:
+            add("OPEN", "client-cert-ingest", "2", "; ".join(broken) + ": ws1 WILL EXIT at start (status 2)")
+        elif on:
+            add("CLOSED", "client-cert-ingest", "2",
+                "; ".join(on) + ": ws1 requires a client certificate chained to the client CA (no certificate, no "
+                "connection) and names the sender by its CN; issue sender certificates from a CA used for nothing "
+                "else")
+        else:
+            add("INFO", "client-cert-ingest", "2", "no client-certificate listener (ADR-012 S2-M, opt-in: "
+                "make up-hardened MTLS=1)")
 
     # 6. TLS at the edge
     ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]
@@ -816,6 +857,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--profile", choices=sorted(PROFILES), default="demo")
     ap.add_argument("--env-file", type=Path, help="env file passed to compose (e.g. infra/hardened.env)")
     ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
+    ap.add_argument("--mtls", action="store_true",
+                    help=f"include the client-certificate overlay ({MTLS_OVERLAY}, ADR-012 S2-M)")
     ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
     ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
     ap.add_argument("--json", action="store_true")
@@ -826,7 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = render(args.profile, dict(os.environ), observability=args.observability,
-                     renderer=args.renderer, env_file=env_file)
+                     renderer=args.renderer, env_file=env_file, mtls=args.mtls)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
         return 2
@@ -837,7 +880,8 @@ def main(argv: list[str] | None = None) -> int:
                           "findings": [asdict(f) for f in findings]}, indent=2))
     else:
         label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
-        print(f"FENGARDE open surfaces, {label} profile ({' + '.join(PROFILES[args.profile])})")
+        files = PROFILES[args.profile] + ([MTLS_OVERLAY] if args.mtls else [])
+        print(f"FENGARDE open surfaces, {label} profile ({' + '.join(files)})")
         for f in findings:
             print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")
         print(f"{n_open} OPEN")

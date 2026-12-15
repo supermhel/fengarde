@@ -1,0 +1,140 @@
+"""ADR-012 S2-M: sender identity from a TLS client certificate that ws1 itself verified.
+
+Two ws1 listeners use this module:
+
+* the client-certificate HTTP ingest listener (``INGEST_MTLS_*``, method ``mtls``): a second ``HttpJsonCollector``
+  that speaks HTTPS and requires a client certificate on every connection;
+* syslog over TLS (RFC 5425, ``SYSLOG_TLS_*``, method ``syslog_tls``): a ``SyslogTCPServer`` with octet-counting
+  framing (RFC 5425 section 4.3) and a required client certificate.
+
+What ws1 checks, at the TLS handshake (OpenSSL, before any byte of the request is read):
+
+* the client presented a certificate (``CERT_REQUIRED``: no certificate, no connection);
+* it chains to a CA in the operator's client-CA file, inside its validity period, usable for TLS client
+  authentication (OpenSSL's ``ssl_client`` purpose: a certificate whose extended key usage leaves out ``clientAuth``
+  is refused), and RFC 5280-conformant (``VERIFY_X509_STRICT``);
+* when a CRL file is configured, the leaf is not revoked (``VERIFY_CRL_CHECK_LEAF``).
+
+Then, per request (HTTP) or per connection (syslog), ``cert_sender_id``:
+
+* the sender id is the certificate's subject common name (CN): exactly one, 1-64 characters of
+  ``[A-Za-z0-9._:@-]``. A subject with no CN, two CNs or other characters identifies nobody: the request is refused
+  (HTTP 403) or the connection closed (syslog); ws1 never substitutes another field;
+* the validity period is checked again against the clock, so a resumed TLS session cannot outlive the certificate,
+  and a syslog connection is closed when its certificate expires.
+
+The id never comes from a peer address, a header, the record body or a self-label. On the bus it becomes
+``meta.sender_auth = {"method": "mtls" | "syslog_tls", "id": <CN>}``, signed with ``FENGARDE_SENDER_AUTH_KEY``
+exactly like a token identity (``shared/sender_auth.py``), so WS-2's signature check stays the single gate.
+
+The client-CA file is the sender registry: every certificate it vouches for names a sender. Use a CA that issues
+only FENGARDE sender certificates. A corporate or public CA would let any holder of any certificate it signed speak as
+the CN on that certificate.
+
+Rotation: issue a new certificate with the SAME CN before the old one expires, switch the sender to it; both name the
+same sender, so its evidence keys stay equal across the rollover. Revocation: put the certificate on the CA's CRL,
+replace the CRL file and restart ws1 (the CRL is read at start; a restart also drops open syslog connections). A CA
+rollover: put the old and the new CA in the client-CA file, move senders over, then remove the old CA and restart.
+Not built: OCSP, CRL reload without a restart, certificate pinning by fingerprint.
+"""
+from __future__ import annotations
+
+import re
+import socket
+import ssl
+import time
+from typing import Optional, Tuple
+
+#: ADR-012 S2 method names stamped into ``meta.sender_auth`` by the two listeners.
+METHOD_MTLS = "mtls"
+METHOD_SYSLOG_TLS = "syslog_tls"
+#: X.520 ub-common-name; well under WS-2's 128-character cap on a copied sender id.
+MAX_CERT_SENDER_ID_LEN = 64
+_CERT_ID_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,%d}$" % MAX_CERT_SENDER_ID_LEN)
+#: A client that has not finished the handshake after this long is dropped (it holds a connection slot meanwhile).
+DEFAULT_HANDSHAKE_TIMEOUT_S = 10.0
+
+
+def build_server_context(cert_file: Optional[str], key_file: Optional[str], client_ca_file: Optional[str],
+                         crl_file: Optional[str] = None, *, what: str = "TLS") -> ssl.SSLContext:
+    """A server ``SSLContext`` that REQUIRES a client certificate chained to ``client_ca_file``.
+
+    Raises ValueError (a setting is missing, the CA file holds no CA certificate, the CRL file holds no CRL) or
+    OSError / ssl.SSLError (a file is unreadable or not PEM). Messages name the setting, never file contents."""
+    for label, path in (("server certificate", cert_file), ("server key", key_file),
+                        ("client CA", client_ca_file)):
+        if not path or not str(path).strip():
+            raise ValueError(f"{what}: the {label} file is not set")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.verify_flags |= ssl.VERIFY_X509_STRICT
+    # No session tickets (TLS 1.3 and 1.2): a resumed session would skip certificate verification. It also spares
+    # senders that never read (most syslog senders) unread TLS 1.3 tickets, which made their close arrive as a
+    # connection reset. TLS 1.2 session-id resumption is not configurable from Python: cert_sender_id re-checks the
+    # validity period on every request, and the CRL only changes with a restart, which empties the session cache.
+    ctx.num_tickets = 0
+    ctx.options |= ssl.OP_NO_TICKET
+    ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+    ctx.load_verify_locations(cafile=client_ca_file)
+    if ctx.cert_store_stats().get("x509_ca", 0) < 1:
+        raise ValueError(f"{what}: the client CA file holds no CA certificate")
+    if crl_file:
+        ctx.load_verify_locations(cafile=crl_file)
+        if ctx.cert_store_stats().get("crl", 0) < 1:
+            raise ValueError(f"{what}: the CRL file holds no CRL")
+        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+    return ctx
+
+
+def require_client_cert(ctx) -> None:
+    """Refuse a context that would let a connection through without a verified client certificate."""
+    if not isinstance(ctx, ssl.SSLContext) or ctx.verify_mode != ssl.CERT_REQUIRED:
+        raise ValueError("a client-certificate listener needs an SSLContext with verify_mode CERT_REQUIRED")
+
+
+def cert_validity(peercert) -> Optional[Tuple[float, float]]:
+    """``(not_before, not_after)`` in epoch seconds from ``SSLSocket.getpeercert()``, or None if unreadable."""
+    try:
+        return (ssl.cert_time_to_seconds(peercert["notBefore"]), ssl.cert_time_to_seconds(peercert["notAfter"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def cert_sender_id(peercert, now: Optional[float] = None) -> Tuple[Optional[str], str]:
+    """``(sender_id, "")`` from a VERIFIED peer certificate (``getpeercert()`` of a CERT_REQUIRED socket), else
+    ``(None, reason)``. The reason is a fixed phrase, never a certificate value (it may reach a response or a log)."""
+    if not isinstance(peercert, dict) or not peercert:
+        return None, "no verified client certificate"
+    cns = [value for rdn in peercert.get("subject", ()) for (key, value) in rdn if key == "commonName"]
+    if len(cns) != 1:
+        return None, "the client certificate subject must carry exactly one CN"
+    if not isinstance(cns[0], str) or not _CERT_ID_RE.match(cns[0]):
+        return None, (f"the client certificate CN is not a usable sender id (1-{MAX_CERT_SENDER_ID_LEN} characters "
+                      "of [A-Za-z0-9._:@-])")
+    validity = cert_validity(peercert)
+    if validity is None:
+        return None, "the client certificate validity period is unreadable"
+    now = time.time() if now is None else now
+    if not validity[0] <= now <= validity[1]:
+        return None, "the client certificate is outside its validity period"
+    return cns[0], ""
+
+
+def server_handshake(sock: socket.socket, ctx: ssl.SSLContext,
+                     timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S) -> ssl.SSLSocket:
+    """Wrap an accepted socket and run the server handshake on the CALLING thread (a connection thread, never the
+    accept loop, so a slow client holds only its own slot). Raises OSError (ssl.SSLError, timeout) on failure, with
+    the socket closed."""
+    sock.settimeout(timeout_s)
+    try:
+        tls = ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+    except BaseException:
+        sock.close()
+        raise
+    try:
+        tls.do_handshake()
+    except BaseException:
+        tls.close()
+        raise
+    return tls

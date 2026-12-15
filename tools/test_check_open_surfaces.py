@@ -28,6 +28,10 @@ as a cross-check when the docker CLI is present, starting no container):
   refusal a configuration triggers (no per-sender tokens; ws1 exits without a usable key; ws2 without
   the same key copies no sender id; both keyed), and the base file passes FENGARDE_SENDER_AUTH_KEY to
   ws1 and ws2 only;
+- ADR-012 S2-M: the opt-in overlay infra/docker-compose.mtls.yml (make up-hardened MTLS=1) adds ws1's
+  client-certificate listeners with no OPEN surface, refuses to render without its directory, reports a listener
+  missing its certificate, key or CA (ws1 would exit) and certificate listeners without the key as OPEN, and every
+  hardened make target (up, check, rotate) keeps the overlay when MTLS is set;
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
@@ -776,6 +780,83 @@ def test_sender_auth_integrity() -> None:
               f"sender-auth-integrity ({label}) never prints the key")
 
 
+def test_client_cert_ingest() -> None:
+    """ADR-012 S2-M: the opt-in overlay infra/docker-compose.mtls.yml (make up-hardened MTLS=1)."""
+    env = {**secrets_env(), "FENGARDE_MTLS_DIR": "/srv/fengarde/mtls"}
+    cfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+    f = by_surface(cos.evaluate(cfg))
+    opened = [s for s, x in f.items() if x.status == "OPEN"]
+    check(not opened, f"hardened + mtls overlay must have no OPEN surface, got {opened}")
+    r = f.get("client-cert-ingest")
+    check(r is not None and r.status == "CLOSED" and "HTTPS ingest with a client certificate" in r.detail
+          and "syslog over TLS" in r.detail and "no CRL" in r.detail,
+          f"mtls overlay: client-cert-ingest CLOSED with both listeners and the no-CRL note, got {r}")
+    r = f["sender-auth-integrity"]
+    check(r.status == "CLOSED" and "HTTPS ingest with a client certificate" in r.detail
+          and "per-sender ingest tokens" in r.detail and "ws1 signs each sender id" in r.detail,
+          f"mtls overlay: sender-auth-integrity names the certificate listeners too, got {r}")
+    ws1 = cfg["services"]["ws1-collectors"]
+    pubs = sorted(cos._where(p) for p in cos._ports(ws1))
+    check("127.0.0.1:8555/tcp" in pubs and "127.0.0.1:6514/tcp" in pubs and "127.0.0.1:5514/udp" in pubs,
+          f"mtls overlay: 8555 and 6514 on loopback by default, next to the hardened syslog UDP port, got {pubs}")
+    mounts = [m for m in cos._mounts(ws1) if m["target"] == "/run/fengarde/mtls"]
+    check(len(mounts) == 1 and mounts[0]["ro"], f"mtls overlay: the certificate directory is mounted read-only, {mounts}")
+    e1 = cos._env(cfg, "ws1-collectors")
+    check(e1.get("INGEST_MTLS_HOST") == "0.0.0.0" and e1.get("SYSLOG_TLS_PORT") == "6514"
+          and e1.get("INGEST_MTLS_CLIENT_CA_FILE", "").startswith("/run/fengarde/mtls/")
+          and not e1.get("INGEST_MTLS_CRL_FILE"), f"mtls overlay: ws1 settings, got {sorted(e1)}")
+    # fail closed: the overlay without its directory does not render
+    try:
+        cos.render("hardened", secrets_env(), observability=True, renderer="yaml", mtls=True)
+        check(False, "mtls overlay without FENGARDE_MTLS_DIR must refuse to render")
+    except cos.RenderError:
+        pass
+    # with a CRL the note goes away; an operator bind is reported as such
+    crl = cos.render("hardened", {**env, "FENGARDE_MTLS_CRL_FILE": "/run/fengarde/mtls/crl.pem",
+                                  "FENGARDE_MTLS_BIND": "10.0.5.2"}, observability=True, renderer="yaml", mtls=True)
+    fc = by_surface(cos.evaluate(crl))
+    check(fc["client-cert-ingest"].status == "CLOSED" and "no CRL" not in fc["client-cert-ingest"].detail
+          and cos._env(crl, "ws1-collectors").get("SYSLOG_TLS_CRL_FILE") == "/run/fengarde/mtls/crl.pem",
+          f"mtls overlay with a CRL: no note, both listeners read it, got {fc['client-cert-ingest']}")
+    check(fc["port ws1-collectors 10.0.5.2:8555/tcp"].status == "INFO"
+          and "operator-chosen" in fc["port ws1-collectors 10.0.5.2:8555/tcp"].detail,
+          "mtls overlay with FENGARDE_MTLS_BIND: reported as an operator-chosen address")
+    # an override that drops a companion setting: ws1 would exit -> OPEN, so --strict stops first
+    for drop in ("INGEST_MTLS_CLIENT_CA_FILE", "SYSLOG_TLS_KEY_FILE"):
+        ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+        ocfg["services"]["ws1-collectors"]["environment"] = {**cos._env(ocfg, "ws1-collectors"), drop: ""}
+        r = by_surface(cos.evaluate(ocfg))["client-cert-ingest"]
+        check(r.status == "OPEN" and "WILL EXIT" in r.detail and drop in r.detail,
+              f"mtls overlay without {drop}: OPEN WILL EXIT, got {r}")
+    # certificate listeners alone (no tokens file) still need the key in ws1 and the same one in ws2
+    for svc, want in (("ws1-collectors", "WILL EXIT"), ("ws2-normalization", "WILL COPY NO sender id")):
+        ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+        e = {k: v for k, v in cos._env(ocfg, "ws1-collectors").items() if k != "FENGARDE_INGEST_SENDER_TOKENS_FILE"}
+        ocfg["services"]["ws1-collectors"]["environment"] = e
+        ocfg["services"][svc]["environment"] = {**cos._env(ocfg, svc), "FENGARDE_SENDER_AUTH_KEY": ""}
+        r = by_surface(cos.evaluate(ocfg))["sender-auth-integrity"]
+        check(r.status == "OPEN" and want in r.detail and "per-sender ingest tokens" not in r.detail,
+              f"certificate listeners only, {svc} key emptied: OPEN '{want}', got {r}")
+    # off by default: demo and plain hardened report the listener as not configured
+    for profile, penv in (("demo", {}), ("hardened", secrets_env())):
+        r = by_surface(cos.evaluate(yaml_cfg(profile, penv)))["client-cert-ingest"]
+        check(r.status == "INFO" and "no client-certificate listener" in r.detail, f"{profile}: off, got {r}")
+    # wiring: MTLS=1 adds the overlay to every hardened compose call and --mtls to the check and the rotation
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    check("$(if $(MTLS),-f infra/docker-compose.mtls.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0],
+          "Makefile: HARDENED_COMPOSE adds the mtls overlay when MTLS is set")
+    for target, needle in (("up-hardened", "check_open_surfaces.py"), ("rotate-hardened", "rotate_hardened.py"),
+                           ("check-surfaces", "--profile hardened")):
+        block = mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+        line = next((ln for ln in block.splitlines() if needle in ln), "")
+        check("$(if $(MTLS),--mtls)" in line, f"Makefile {target}: passes --mtls when MTLS is set")
+    import rotate_hardened  # noqa: PLC0415
+    rot = rotate_hardened.Rotation(Path("x.env"), None, mtls=True).compose
+    plain = rotate_hardened.Rotation(Path("x.env"), None).compose
+    check(any(a.endswith("docker-compose.mtls.yml") for a in rot) and not any(a.endswith("docker-compose.mtls.yml") for a in plain),
+          "rotate_hardened --mtls keeps the overlay on restart (else ws1 would lose its certificate listeners)")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -817,7 +898,8 @@ if __name__ == "__main__":
                test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring):
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
+               test_client_cert_ingest):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")
