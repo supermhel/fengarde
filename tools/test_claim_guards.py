@@ -136,11 +136,12 @@ def planned_parsers_are_not_registered_and_snmp_netflow_read_mocks():
 
 @case
 def s7_profinet_parser_is_deferred_and_netsyslog_covers_siemens_network_gear():
-    """notdone-s7: no S7/PROFINET parser; the Siemens network components go to siemens_netsyslog."""
+    """notdone-s7: no S7/PROFINET parser; the Siemens network components go to siemens_netsyslog and ruggedcom_ros."""
     types = _registered_source_types()
     hits = sorted(t for t in types | _parser_modules() if re.search(r"(^|_)s7(_|$)|s7comm|profinet", t, re.I))
     assert not hits, f"an S7/PROFINET parser exists now ({hits}): move the README row and row notdone-s7"
     assert "siemens_netsyslog" in types, "siemens_netsyslog is no longer registered: README row S7/PROFINET is stale"
+    assert "ruggedcom_ros" in types, "ruggedcom_ros is no longer registered: README row S7/PROFINET is stale"
 
 
 @case

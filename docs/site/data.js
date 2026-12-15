@@ -18,7 +18,7 @@ window.FG = {
   "mitre": 57,
   "not_tested": 1,
   "ot_rules": 10,
-  "parsers": 22,
+  "parsers": 23,
   "pass": 64,
   "rules": 60,
   "stable": 53,
