@@ -9,7 +9,7 @@
   command, an output path that exists) and say why it is not automated (`why_manual`). A row that is not
   manual may not carry either field. Four rows that other work packages are moving are exempt, and the
   exemption list may only shrink. `docs/CLAIMS.md` shows both fields in the evidence column. Tests:
-  `tools/test_claims.py` (seven new cases). Still manual, with a reason: `cap-ha`, `intro-built-for`,
+  `tools/test_claims.py` (ten new cases). Still manual, with a reason: `cap-ha`, `intro-built-for`,
   `perf-ci-envelope`, `try-make-demo`.
 - CI job `container-smoke` now runs more steps on the stack it boots. It sends a two-stage lab attack and waits
   for the incident. It turns RBAC on, creates the analyst and read_only accounts with generated, masked

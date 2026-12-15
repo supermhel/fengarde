@@ -353,7 +353,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT; docs/CLAIMS.md lists them with their reasons."
+  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. In docs/CLAIMS.md the four manual rows H1 moved show their recorded run and reason; the four manual rows exempted while other work moves them (RECORD_PENDING in tools/claims.py) and the four none rows do not yet."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -695,9 +695,11 @@ claims:
     that settles the 2026-11-19 "counter quirk". The replay thread overran its join
     budget (warning printed); all 40 scenarios still fired exactly once.
     H1, 2026-12-15: CI job container-smoke now runs it on every PR, on the stack the
-    job built and booted on fresh volumes, as its last step (it kills services). Each
-    scenario is counted inside its own past minute window, so the other steps' alerts
-    (other IPs or other minutes) are not read as duplicates.
+    job built and booted on fresh volumes, as its last step (it kills services). It runs
+    with CHAOS_IP_OFFSET=100 (scenarios from 203.0.113.101-140), because the job's
+    companion e2e step sends from 203.0.113.21 and .77 earlier on the same stack, and a
+    scenario on .21 could otherwise count that alert as a duplicate when its past
+    minute window overlaps.
   exit: "CI job container-smoke's chaos step fails (a lost or duplicated alert)."
 
 - id: cap-ha
@@ -1306,8 +1308,10 @@ claims:
     source type is an SNMP, NetFlow (or IPFIX/sFlow), custom-JSON or proxy parser; WS-1's
     SNMP and NetFlow collectors open no socket and are built from the bundled mock files
     (mocks/sample_snmp.json, mocks/sample_netflow.json). "Planned" itself is intent, shown
-    by the README's good-first-issue link, not by a test. Before H1 the row was NOT TESTED
-    with runs_in none.
+    by the README's good-first-issue link, not by a test. The check goes by module and
+    source-type names (snmp, netflow, ipfix, sflow, custom-json, proxy, squid): a parser
+    named otherwise, e.g. for one proxy product, would pass it, so a new parser's review
+    still has to move this row. Before H1 the row was NOT TESTED with runs_in none.
   exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the README row move)."
 
 - id: notdone-syslog
@@ -1346,8 +1350,9 @@ claims:
     (tier fast): no WS-2 parser module or registered source type is an S7, S7comm or
     PROFINET parser, and siemens_netsyslog is registered (its own tests: row cap-parsers,
     synthetic lines only). The reason "no fixed vocabulary" rests on the cited Siemens
-    document (51929235, read 2026-12-08), not on a test. Before H1 the row was NOT TESTED
-    with runs_in none.
+    document (51929235, read 2026-12-08), not on a test. The parser check goes by names
+    (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
+    Before H1 the row was NOT TESTED with runs_in none.
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
     user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
@@ -1359,7 +1364,7 @@ claims:
 
 - id: notdone-prometheus
   area: console
-  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists every scrape target (seven when proven on 2026-12-02, eight since ws10-sealer) with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
   quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
@@ -1378,8 +1383,15 @@ claims:
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
     H1, 2026-12-15: CI job container-smoke starts the observability profile's
-    prometheus service on the stack it booted, waits until Prometheus reports seven
-    targets up, and runs prom.mjs (signed in as the CI admin) on every PR.
+    prometheus service on the stack it booted, waits until every target in
+    infra/prometheus.yml is up, and runs prom.mjs (signed in as the CI admin) on every PR.
+    The register summary said "the seven scrape targets" in the present tense, but
+    infra/prometheus.yml has scraped eight since ws10-sealer (2026-12-08), and prom.mjs
+    matched only one-digit service names (ws10-sealer:8010 was never counted) and
+    expected exactly seven rows. prom.mjs now reads the expected targets from
+    infra/prometheus.yml and needs each one listed and up. The README's "seven" sits
+    in its dated "Proven live 2026-12-02" sentence, which was true on that date, so it
+    is left as written.
   exit: "CI job container-smoke's prom.mjs step fails."
 
 # --------------------------------------------------- Evaluation & detection quality
@@ -1407,7 +1419,7 @@ claims:
   evidence:
     - path: eval/detection_accuracy/README.md
     - path: .github/workflows/nightly-eval.yml
-      cmd: "CI workflow Nightly Eval, daily 03:00 UTC (steps: EVTX oracle replay, Splunk attack_data oracle replay)"
+      cmd: "CI workflow Nightly Eval, scheduled daily (cron 03:00 UTC; GitHub starts scheduled runs late) (steps: EVTX oracle replay, Splunk attack_data oracle replay)"
     - path: .github/workflows/full-corpus.yml
       cmd: "CI workflow Full corpus (on demand)"
     - path: eval/detection_accuracy/evtx_eval.py

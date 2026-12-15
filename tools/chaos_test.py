@@ -72,6 +72,7 @@ OPENSEARCH_URL = os.getenv("OPENSEARCH_URL", "http://localhost:9200")
 TOPIC = "raw.events"
 
 SCENARIOS = int(os.getenv("CHAOS_SCENARIOS", "40"))
+IP_OFFSET = int(os.getenv("CHAOS_IP_OFFSET", "0"))  # see attacker_ip()
 EVENTS_PER_SCENARIO = int(os.getenv("CHAOS_EVENTS_PER_SCENARIO", "12"))  # >= bruteforce threshold (10)
 BASE_S = int(os.getenv("CHAOS_BASE_S", str(int(time.time()))))
 
@@ -171,7 +172,10 @@ def attacker_ip(i: int) -> str:
     # every `make up`, so a chaos scenario reusing that IP inherits the
     # feeder's alert and reads as a false "duplicate" (this actually happened
     # -- scenario 22's IP collided with the feeder's on the first live runs).
-    return f"203.0.113.{(i % 250) + 1}"
+    # CHAOS_IP_OFFSET shifts the block when the stack already holds alerts from
+    # other 203.0.113.x tests (CI job container-smoke runs live_companion_e2e.py,
+    # which uses .21 and .77, before this script).
+    return f"203.0.113.{((i + IP_OFFSET) % 250) + 1}"
 
 
 def ssh_fail_event(ip: str, seq: int, minute_base: int, user: str) -> dict:

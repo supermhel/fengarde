@@ -46,8 +46,9 @@ REQUIRED = ("id", "claim", "source", "area", "status", "runs_in", "evidence", "e
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # `manual` rows that may still lack `recorded` / `why_manual` (roadmap H1, 2026-12-15): each is being moved by
-# another work package at the time this check landed. The set may only shrink: remove an id when its row gets
-# both fields or leaves `manual`; a listed row that no longer needs the exemption fails the check.
+# another work package at the time this check landed. The set is meant to shrink only: remove an id when its row
+# gets either field or leaves `manual`. The check fails for a listed id that is no row, no longer manual, or has
+# started to carry `recorded` / `why_manual`; adding an id is not caught here and is a review matter.
 RECORD_PENDING = frozenset({"why-ai-quality", "cap-ai-triage", "perf-live", "perf-zero-infra"})
 
 
@@ -64,9 +65,10 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
             errs.append(f"{where}: no longer manual; remove '{rid}' from RECORD_PENDING in tools/claims.py")
         return errs
     if rid in RECORD_PENDING:
-        if rec is not None and why is not None:
-            errs.append(f"{where}: has 'recorded' and 'why_manual' now; remove '{rid}' from RECORD_PENDING")
-        return errs
+        if rec is None and why is None:
+            return errs
+        # Half-done or done: the exemption is stale, and the fields are checked like any other row's.
+        errs.append(f"{where}: carries 'recorded' or 'why_manual' now; remove '{rid}' from RECORD_PENDING")
     if not isinstance(rec, dict):
         errs.append(f"{where}: a manual row needs 'recorded' (date, cmd, output) for its last recorded run")
     else:
@@ -226,6 +228,8 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                 errors.append(f"{where}: count_exception needs 'file' and a 'metrics' mapping")
             elif row.get("status") == "PASS":
                 errors.append(f"{where}: a row that carries a count_exception cannot be PASS")
+    for rid in sorted(RECORD_PENDING - seen):
+        errors.append(f"RECORD_PENDING in tools/claims.py lists '{rid}', which is no register row; remove it")
     anchors = readme_anchors(readme)
     for a in anchors:
         if a not in covered:
@@ -309,7 +313,8 @@ def render(rows: list[dict], areas: list[dict]) -> str:
             ev.append(f"Recorded run {_ws(str(rec.get('date', '')))}: `{_ws(str(rec.get('cmd', '')))}`, "
                       f"output [`{rec.get('output', '')}`]({_href(str(rec.get('output', '')))})")
         if r.get("why_manual"):
-            ev.append(f"*Not automated: {_ws(str(r['why_manual']))}*")
+            why = _ws(str(r["why_manual"])).replace("*", "\\*")  # a literal * would end the italics early
+            ev.append(f"*Not automated: {why}*")
         out.append(
             f"| `{r['id']}` | {claim} | {_esc(where)} | `{r['area']}` | **{r['status']}** | {r['runs_in']} | "
             f"{'<br>'.join(ev).replace('|', chr(92) + '|')} | {_esc(r['exit'])} |"

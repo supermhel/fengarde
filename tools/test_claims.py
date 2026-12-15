@@ -434,6 +434,33 @@ def pending_exemption_must_shrink():
 
 
 @case
+def half_done_pending_row_fails_and_is_checked():
+    pending = sorted(claims.RECORD_PENDING)[0]
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(why_manual="planted half-done"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out and "needs 'recorded'" in out, out
+
+
+@case
+def pending_id_that_is_no_row_fails():
+    pending = sorted(claims.RECORD_PENDING)[0]
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(id="planted-renamed"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"lists '{pending}', which is no register row" in out, out
+
+
+@case
+def why_manual_asterisk_is_escaped():
+    rows = claims.load(ROOT)
+    r = _first_manual(rows)
+    r["why_manual"] = "outputs in raw/run{1,2}.* and more"
+    text = claims.render(rows, claims.load_areas(ROOT))
+    assert "run{1,2}.\\* and more*" in text, "a literal * in why_manual must be escaped"
+
+
+@case
 def recorded_run_is_rendered():
     rows = claims.load(ROOT)
     text = claims.render(rows, claims.load_areas(ROOT))
