@@ -652,7 +652,7 @@ def main(argv: Optional[list] = None) -> int:
         print(f"refusing to write: the output carries {len(leaks)} private string(s) from the capture", file=sys.stderr)
         return 3
     if a.out:
-        Path(a.out).write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        Path(a.out).write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(summary(res))
     return 0
 
