@@ -6,9 +6,9 @@ claims: [reconstructed-real-capture, causal-real-capture, causal-key-linked, cap
 ---
 # First real capture graded through the reconstructed and causal gates: insufficient_n
 
-The RD1 Windows Sandbox capture of 2026-12-10 (one machine, 16 318 records, 4006 cmd.exe churn starts on 575 PIDs) went through
-both gates with `eval/real/rd1_capture_grade.py`. The capture stays local; the aggregate result, file hashes and the facts cited here are in
-`eval/real/rd1-grade-2026-12-10.json`.
+The RD1 Windows Sandbox capture of 2026-12-10 (one machine, 16 318 records, 4006 cmd.exe churn starts on 575
+PIDs) went through both gates with `eval/real/rd1_capture_grade.py`. The capture stays local; the aggregate result,
+file hashes and the facts cited here are in `eval/real/rd1-grade-2026-12-10.json`.
 
 | Item | Evidence | Level |
 |---|---|---|
