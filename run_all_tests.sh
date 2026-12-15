@@ -326,6 +326,10 @@ echo "== ws10 service e2e (ADR-013 WP-2b: seal.leaves in on the memory bus -> si
 $PY services/ws10-sealer/test_service_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 poison/restart (ADR-013 WP-2b: poisoned log reopened, fatal on a changed log, restart, one writer, allow-list, key file) =="; LAST_HEADER="== ws10 poison/restart (ADR-013 WP-2b) =="
 $PY services/ws10-sealer/test_poison_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 tile store (ADR-013: tree and checkpoints on disk, restart restores, nodes.bin rebuilt at open, bounded memory) =="; LAST_HEADER="== ws10 tile store (ADR-013) =="
+$PY services/ws10-sealer/test_tile_store.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 sealing (ADR-013 WP-3: seal.leaves after the write and before the ack, triage unsealed, checkpoints/receipts indexed per tenant, end to end with WS-10) =="; LAST_HEADER="== ws3 sealing (ADR-013 WP-3) =="
+$PY services/ws3-indexer/test_seal.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

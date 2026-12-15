@@ -1256,10 +1256,10 @@ claims:
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs) and the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) are gate-tested: on the memory bus a seal.leaves message goes in and a signed seal.checkpoints message comes out; in the stack it runs idle because nothing publishes seal.leaves yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, every log verified at start) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt (a rollback to an earlier sealed version still has one until WP-4). Evidence packages do not use this yet."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
-  quote: "nothing publishes `seal.leaves` until ws3 does, so it runs idle there, and evidence packages do not cite checkpoints yet"
+  quote: "ws3 publishes a leaf for every event and alert it stores and indexes the signed checkpoints and receipts (WP-3)"
   status: PASS
   runs_in: gate
   evidence:
@@ -1273,10 +1273,15 @@ claims:
       cmd: python services/ws10-sealer/test_service_e2e.py
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
+    - path: services/ws3-indexer/test_seal.py
+      cmd: python services/ws3-indexer/test_seal.py
+    - path: tools/integration_e2e.py
+      cmd: python tools/integration_e2e.py
     - path: services/ws10-sealer/INTERFACE.md
+    - path: services/ws3-indexer/INTERFACE.md
     - path: docs/design/adr/013-evidence-sealing.md
   note: >-
-    PRs #259 (WP-1, library), #264 (WP-2a, sealer core) and WP-2b (the service). The
+    PRs #259 (WP-1, library), #264 (WP-2a, sealer core), #294 (WP-2b, the service) and WP-3 (ws3). The
     library matches the Certificate Transparency reference roots, a naive RFC
     implementation up to 70 leaves, and verifies all inclusion and consistency proofs up to
     40 leaves while rejecting 20,566 tampered variants. The core refuses to start on a
@@ -1291,12 +1296,28 @@ claims:
     the production signer allow-list. The compose wiring (demo and
     hardened profile) is checked by the hardened-boot CI job: the sealer must come up
     healthy, its key file 0400 and owned by its user, with no OpenSearch setting and no key
-    material in any container's configuration. Not proven: sealing of pipeline data, since
-    nothing publishes seal.leaves before WP-3. The store is local, not write-once.
-    Evidence packages are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path
-    to that claim: WP-3 (ws3 publishes leaves), WP-4 (sealed package and fengarde-verify
-    v2), which moves evidence-tamper-evident for sealed blocks.
-  exit: "Any cited test fails, or a README row claims sealing of the pipeline before WP-4 lands."
+    material in any container's configuration. WP-3: ws3 publishes a seal.leaves message for
+    every event and alert message it acks, after the write and before the ack (a failed
+    publish leaves the message unacked), hashing the document without `triage`, the only
+    field changed after the write; it stores seal.checkpoints and seal.receipts create-only
+    per tenant (a second checkpoint at the same size is kept beside the first). test_seal.py
+    runs ws3, the real ws10 service with an Ed25519 key, and ws3 again on one memory bus:
+    every stored event and alert has a receipt with its recomputed hash and a signed
+    checkpoint whose inclusion proof verifies from leaves.bin; a triaged alert still matches;
+    a document changed in the store to content no sealed version had does not. Every version
+    WS-3 writes is sealed (in a batch, only the payload actually written), so a document rolled
+    back to an earlier sealed version (the normalized copy of a scored event, an earlier
+    emission of an alert with fewer event_ids) still has a receipt: detecting that needs
+    WP-4's verifier to report a document's sealed versions (ADR-013, WP-3 note).
+    tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
+    and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
+    against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
+    at four times the leaves (tracemalloc), so sealing is on in every profile, homelab
+    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence packages
+    are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-4
+    (sealed package and fengarde-verify v2), which moves evidence-tamper-evident for sealed
+    blocks; a live run of the sealing path (L1 lane).
+  exit: "Any cited test fails, or a README row claims tamper evidence of packages before WP-4 lands."
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
@@ -1888,7 +1909,7 @@ claims:
   runs_in: none
   evidence:
     - path: services/ws3-indexer/triage_api.py
-  note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain."
+  note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain. Since ADR-013 WP-3 every stored event and alert is sealed (row sealing-core) and a test shows a changed document losing its receipt, but the package neither cites receipts nor checkpoints until WP-4, so this row stays NOT TESTED."
   exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
 
 - id: nis2-draft-causal-heading

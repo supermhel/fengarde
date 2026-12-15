@@ -101,6 +101,15 @@ def _validated_tenant(tenant: str) -> str:
 
 def route(doc: dict) -> tuple[str, str]:
     """Return (index_name, doc_id) for a document. Raises ValueError if unroutable.
+    See :func:`route_with_tenant`, which also returns the tenant the index was chosen for."""
+    index, doc_id, _tenant = route_with_tenant(doc)
+    return index, doc_id
+
+
+def route_with_tenant(doc: dict) -> tuple[str, str, str]:
+    """Return (index_name, doc_id, tenant) for a document. Raises ValueError if unroutable.
+    The tenant is the validated one the index name was built from (ADR-013 WP-3 seals
+    each document under it).
 
     Review-fix (2026-09-04): dispatch is structural key-sniffing, not an
     explicit type discriminator (contrast contracts/ocsf-event.schema.json's
@@ -131,7 +140,7 @@ def route(doc: dict) -> tuple[str, str]:
     if "nodes" in doc and "incident_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "incident-graphs" if tenant == DEFAULT_TENANT else f"incident-graphs-{tenant}"
-        return f"{base}-{_date_suffix(_graph_first_ms(doc))}", str(doc["incident_id"])
+        return f"{base}-{_date_suffix(_graph_first_ms(doc))}", str(doc["incident_id"]), tenant
 
     # entity.updates? (WP-2-B, WS-9, Phase 5 2026-09-04) -- entity_id +
     # entity_type together are unique to this shape. Same as incident.graph
@@ -140,7 +149,7 @@ def route(doc: dict) -> tuple[str, str]:
     if "entity_id" in doc and "entity_type" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "entities" if tenant == DEFAULT_TENANT else f"entities-{tenant}"
-        return f"{base}-{_date_suffix(_plausible_ms(doc.get('first_seen_ms')))}", str(doc["entity_id"])
+        return f"{base}-{_date_suffix(_plausible_ms(doc.get('first_seen_ms')))}", str(doc["entity_id"]), tenant
 
     # incident? (WS-8 correlation, 2026-08-18) -- checked before "alert_id"
     # since an incident document has no alert_id of its own, only a list
@@ -155,13 +164,13 @@ def route(doc: dict) -> tuple[str, str]:
         # last_seen, which would otherwise route a long-lived incident's
         # later updates into a different day's index than its first write
         # and silently fork it into two documents.
-        return f"{base}-{_date_suffix(doc.get('first_seen'))}", str(doc["incident_id"])
+        return f"{base}-{_date_suffix(doc.get('first_seen'))}", str(doc["incident_id"]), tenant
 
     # alert?
     if "alert_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "alerts" if tenant == DEFAULT_TENANT else f"alerts-{tenant}"
-        return f"{base}-{_date_suffix(doc.get('time'))}", str(doc["alert_id"])
+        return f"{base}-{_date_suffix(doc.get('time'))}", str(doc["alert_id"]), tenant
 
     # OCSF event
     siem = doc.get("siem") or {}
@@ -174,7 +183,7 @@ def route(doc: dict) -> tuple[str, str]:
         raise ValueError("event missing siem.ingest_id (needed for idempotency)")
     tenant = _validated_tenant(siem.get("tenant") or DEFAULT_TENANT)
     base = f"events-{family}" if tenant == DEFAULT_TENANT else f"events-{family}-{tenant}"
-    return f"{base}-{_date_suffix(doc.get('time'))}", str(doc_id)
+    return f"{base}-{_date_suffix(doc.get('time'))}", str(doc_id), tenant
 
 
 def template_for(index_name: str) -> str:
@@ -193,4 +202,9 @@ def template_for(index_name: str) -> str:
         return "incident-graphs"
     if index_name.startswith("entities"):
         return "entities"
+    # ADR-013 WP-3: the sealer's checkpoints and receipts (seal.py names these indices)
+    if index_name.startswith("seal-checkpoints-"):
+        return "seal-checkpoints"
+    if index_name.startswith("seal-receipts-"):
+        return "seal-receipts"
     return "unknown"

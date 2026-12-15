@@ -373,7 +373,10 @@ def test_exhausted_alert_cas_is_not_acked():
             raised = type(exc).__name__ == "AlertCasExhausted"
         check(raised, "per-document daemon handler must raise, not ack, on exhausted CAS")
         # the batch/tooling path keeps its documented no-raise behavior
-        check(ws3_main.index_doc(store, _alert(9, 6)) is False, "run()-path index_doc still returns False")
+        # (falsy NOT_WRITTEN, not False: ADR-013 WP-3 seals no leaf for it)
+        lost = ws3_main.index_doc(store, _alert(9, 6))
+        check(not lost and lost is ws3_main.NOT_WRITTEN,
+              "run()-path index_doc returns the falsy NOT_WRITTEN, no raise")
     finally:
         ws3_main._ALERT_CAS_MAX_RETRIES = saved
 
