@@ -1,7 +1,7 @@
 ---
 date: 2026-12-15
 area: [causal-keys]
-prs: []
+prs: [321]
 claims: [reconstructed-real-capture, causal-real-capture, causal-key-linked, cap-causal-graph, why-evidence]
 ---
 # First real capture graded through the reconstructed and causal gates: insufficient_n
