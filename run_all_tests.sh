@@ -42,6 +42,8 @@ echo "== R1: claim register (docs/claims.yml -> docs/CLAIMS.md) + README/page/ru
 $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+# H1: repo facts behind rows callout-opensearch, notdone-parsers, notdone-s7, cap-static-demo, intro-limits.
+$PY tools/test_claim_guards.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
 $PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -618,6 +620,9 @@ $PY services/ws1-collectors/test_port_source_type.py || { fail=1; FAILED="${FAIL
 echo
 echo "== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="; LAST_HEADER="== ws1 ADR-012 S2: per-sender ingest tokens (file format, rotation, refused maps, only a sender token writes meta.sender_auth) =="
 $PY services/ws1-collectors/test_http_json_sender_tokens.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws1 ADR-012 S2-M: client-certificate identity (mTLS HTTP ingest, syslog over TLS; no cert / wrong CA / expired / revoked / bad CN / spoofed address never write sender_auth; real daemon exits 2 on a bad config) =="; LAST_HEADER="== ws1 ADR-012 S2-M: client-certificate identity =="
+$PY services/ws1-collectors/test_client_cert_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="; LAST_HEADER="== ADR-012 S2: observed only for a credential-identified sender (real ws1 -> WS-2 -> ws4; spoofed UDP, gateway HTTP, mutants) =="
 $PY tools/test_sender_trust_s2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

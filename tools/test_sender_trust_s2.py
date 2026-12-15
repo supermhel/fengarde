@@ -28,6 +28,12 @@ cannot come from the retired flag being off.
                       that accepts any ``siem.sender`` as an identity, a rule that accepts any auth method, and a rule
                       that labels authenticated keys observed but hashes without the sender. Every mutant must make
                       at least one claim fail, so this test cannot pass with the rule removed.
+  (g) CLIENT CERT     (S2-M) the same two hosts through the same gateway, each with its OWN TLS client certificate
+                      on ws1's mTLS listener (certificates from a test CA generated at run time): ``observed``
+                      keys, two identities; the forger (beta's certificate, alpha's Computer and GUIDs) shares no
+                      key with alpha; a certificate from another CA with CN alpha produces nothing at all; a syslog
+                      line over TLS (RFC 5425) carries ``syslog_tls`` and ws4 binds it. A ws4 mutant that drops the
+                      certificate methods turns (g) red.
   (f) BUS FORGERY     a producer that writes ``raw.events`` itself (Redis access, no ws1): a ``sender_auth`` naming
                       host-a without ws1's signature, and host-a's genuine signed meta copied onto the forger's own
                       record, both give ``asserted`` keys; WS-2 without ``FENGARDE_SENDER_AUTH_KEY`` keeps even
@@ -66,6 +72,9 @@ def _import(ws_dir: str, mod: str):
 
 http_mod = _import("ws1-collectors", "collectors.http_json_collector")
 dispatch_mod = _import("ws1-collectors", "collectors.syslog_dispatch")
+tls_mod = importlib.import_module("collectors.tls_identity")
+tcp_mod = importlib.import_module("collectors.syslog_tcp_server")
+tls_testcerts = importlib.import_module("tls_testcerts")  # test PKI, generated at run time (services/ws1-collectors)
 ws2 = _import("ws2-normalization", "main")
 ca = _import("ws4-detection", "causal_alert")
 
@@ -99,6 +108,72 @@ def mcp_call() -> dict:
     return {"ts": 1750000000000, "session_id": "sess-1", "agent": "claude-code", "server": "ot-bridge",
             "tool": "read_file", "arguments": {"path": "/opt/ot/keys/id_rsa"}, "outcome": "success",
             "client_ip": "10.0.0.5"}
+
+
+def post_cert(port: int, ctx, record: dict) -> int | None:
+    """(g) POST one Sysmon record over TLS with a client certificate, through the same gateway as post()."""
+    conn = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=10)
+    try:
+        conn.request("POST", "/v1/ingest?source_type=sysmon", body=json.dumps(record).encode(),
+                     headers={"X-Forwarded-For": GATEWAY})
+        r = conn.getresponse()
+        r.read()
+        return r.status
+    except OSError:
+        return None
+    finally:
+        conn.close()
+
+
+def cert_inputs(out: dict) -> None:
+    """(g) the real ws1 client-certificate listeners (HTTP mTLS and syslog over TLS) with a run-time test PKI."""
+    import socket  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as tmp:
+        pki = tls_testcerts.TestPKI(tmp)
+        alpha, beta, rogue = pki.client("alpha"), pki.client("beta"), pki.client("alpha", ca=pki.ca_b)
+        ctx = tls_mod.build_server_context(pki.server.pem, pki.server.key_pem, pki.ca_a.pem)
+        bus = Bus()
+        c = http_mod.HttpJsonCollector(bus, ingest_token=None, tls_context=ctx, host="127.0.0.1", port=0,
+                                       trusted_proxies="127.0.0.1/32")
+        c.start()
+        try:
+            sends = [("cert_a", alpha, sysmon("wks-a")), ("cert_a_again", alpha, sysmon("wks-a")),
+                     ("cert_forger", beta, sysmon("wks-a")),  # beta's own certificate, claims alpha's host
+                     # CN host-a: the SAME id as token sender host-a, same record (review of #322: compare equal ids)
+                     ("cert_host_a", pki.client("host-a"), sysmon("wks-a"))]
+            for name, issued, rec in sends:
+                st = post_cert(c.port, pki.client_context(issued), rec)
+                assert st == 200, f"{name}: the mTLS listener must accept, got {st}"
+            out["cert_rogue_status"] = post_cert(c.port, pki.client_context(rogue), sysmon("wks-a"))
+            msgs = bus.drain("raw.events")
+        finally:
+            c.stop()
+        assert len(msgs) == len(sends), "the rogue-CA certificate must produce nothing"
+        for (name, _, _), m in zip(sends, msgs):
+            out[name + "_meta"] = m.payload["meta"]
+            out[name] = normalized(m.payload)
+        # syslog over TLS: one octet-counted line from alpha
+        bus = Bus()
+        s = tcp_mod.SyslogTCPServer(bus, host="127.0.0.1", port=0, framing="octet-counting", tls_context=ctx)
+        s.start()
+        try:
+            line = b"<134>Jun 10 13:55:36 wks-a sshd[42]: Accepted publickey for jdoe from 10.0.0.5 port 22 ssh2"
+            raw = socket.create_connection(("127.0.0.1", s.port), timeout=10)
+            tls = pki.client_context(alpha).wrap_socket(raw, server_hostname="127.0.0.1")
+            tls.sendall(str(len(line)).encode() + b" " + line)
+            deadline = time.monotonic() + 5
+            while not bus.drain("raw.events") and time.monotonic() < deadline:
+                time.sleep(0.02)
+            tls.close()
+            msgs = bus.drain("raw.events")
+        finally:
+            s.stop()
+        assert len(msgs) == 1, "the syslog-over-TLS line must be produced once"
+        out["syslog_tls_meta"] = msgs[0].payload["meta"]
+        ev, _ = ws2.normalize_one(msgs[0].payload)
+        out["syslog_tls"] = ev
 
 
 def post(port: int, token: str, record: dict, source_type: str = "sysmon") -> int:
@@ -191,6 +266,7 @@ def collect_inputs() -> dict:
         out[name] = normalized(m.payload)
     out["auth_a_payload"] = msgs[2].payload
     out.update(bus_forgeries(out["auth_a_payload"]))
+    cert_inputs(out)
     return out
 
 
@@ -235,10 +311,23 @@ def claims(inp: dict) -> dict:
          bool(agent_h(inp["agent_shared_forger"])) and agent_h(inp["agent_shared_forger"]).isdisjoint(agent_h(inp["agent_a"])))
     need("(e) agent_session: a forger with its OWN token and the same runtime + session gets a DIFFERENT agent key",
          bool(agent_h(inp["agent_auth_forger"])) and agent_h(inp["agent_auth_forger"]).isdisjoint(agent_h(inp["agent_a"])))
-    mtls = json.loads(json.dumps(inp["auth_a"]))
-    mtls["siem"]["sender"]["auth"]["method"] = "mtls"
-    need("(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted",
-         trusts(mtls) == {"asserted"})
+    proxy = json.loads(json.dumps(inp["auth_a"]))
+    proxy["siem"]["sender"]["auth"]["method"] = "proxy_mtls"
+    need("(c) a method no ws1 listener verifies yet (proxy_mtls) is not accepted: asserted",
+         trusts(proxy) == {"asserted"})
+    need("(g) client certificate through the same gateway: every key observed",
+         bool(keys(inp["cert_a"])) and trusts(inp["cert_a"]) == {"observed"})
+    need("(g) the same certificate sender reproduces its keys exactly (positive control)",
+         hashes(inp["cert_a"]) == hashes(inp["cert_a_again"]) and bool(hashes(inp["cert_a"])))
+    need("(g) two certificates behind one gateway are two identities: the forger's own certificate shares NO key",
+         bool(hashes(inp["cert_forger"])) and trusts(inp["cert_forger"]) == {"observed"}
+         and hashes(inp["cert_forger"]).isdisjoint(hashes(inp["cert_a"])))
+    need("(g) a certificate identity never equals a token identity with the same id (method is in the hash)",
+         inp["cert_host_a_meta"].get("sender_auth") == {"method": "mtls", "id": "host-a"}
+         and bool(hashes(inp["cert_host_a"])) and hashes(inp["cert_host_a"]).isdisjoint(hashes(inp["auth_a"])))
+    need("(g) a syslog line over TLS is bound to its certificate's sender by ws4",
+         inp["syslog_tls"] is not None and ca.sender_binding(inp["syslog_tls"])
+         == (json.dumps(["syslog_tls", "alpha"], separators=(",", ":")), True))
     need("(f) a sender_auth written onto the bus without ws1's signature: keys exist and are all asserted",
          bool(keys(inp["forged_unsigned"])) and trusts(inp["forged_unsigned"]) == {"asserted"})
     need("(f) host-a's genuine signed meta copied onto the forger's record: keys exist and are all asserted",
@@ -261,6 +350,14 @@ def main() -> int:
            "sender_auth" not in m["shared_a_meta"] and "sender_auth" not in m["shared_forger_meta"]
            and m["auth_a_meta"].get("sender_auth") == {"method": "token", "id": "host-a"}
            and m["auth_forger_meta"].get("sender_auth") == {"method": "token", "id": "host-b"})
+    _check("setup (g): ws1 wrote sender_auth from the client certificate's CN, signed, behind the gateway address",
+           m["cert_a_meta"].get("sender_auth") == {"method": "mtls", "id": "alpha"}
+           and m["cert_forger_meta"].get("sender_auth") == {"method": "mtls", "id": "beta"}
+           and all("sender_auth_sig" in m[n + "_meta"] and m[n + "_meta"].get("shipper_ip") == GATEWAY
+                   for n in ("cert_a", "cert_a_again", "cert_forger"))
+           and m["syslog_tls_meta"].get("sender_auth") == {"method": "syslog_tls", "id": "alpha"})
+    _check("setup (g): a certificate from another CA with CN alpha is refused at the handshake (no response)",
+           m["cert_rogue_status"] is None)
     _check("setup: the syslog path writes no shipper_ip and no sender_auth (B8: syslog never reaches siem.sender)",
            "shipper_ip" not in m["udp_meta"] and "sender_auth" not in m["udp_meta"])
     _check("setup: WS-2 carried siem.sender.auth from meta, and none for the UDP/body-claimed record",
@@ -306,7 +403,7 @@ def main() -> int:
             ("any siem.sender is an identity", any_sender,
              "(b) gateway-stamped HTTP with the shared token: keys exist and are all asserted"),
             ("any auth method accepted", any_method,
-             "(c) a method no ws1 listener verifies yet (mtls) is not accepted: asserted"),
+             "(c) a method no ws1 listener verifies yet (proxy_mtls) is not accepted: asserted"),
             ("observed label without the sender in the hash", unhashed,
              "(c) a forger with its OWN token and host-a's Computer/GUIDs shares NO key with host-a")):
         ca.sender_binding = mutant
@@ -317,6 +414,32 @@ def main() -> int:
         _check(f"(d) MUTATION {label}: the claim set goes red, incl. '{must_fail[:60]}...'",
                must_fail in got, str(got))
     _check("(d) the real ws4 sender_binding is restored", ca.sender_binding is orig)
+
+    # (g) MUTATION (review of #322): ws4 hashes the sender id without its method
+    orig = ca.sender_binding
+
+    def id_only(event):
+        sender, bound = orig(event)
+        return (json.dumps(json.loads(sender)[1]) if bound else sender), bound
+    ca.sender_binding = id_only
+    try:
+        got = [n for n, ok in claims(inp).items() if not ok]
+    finally:
+        ca.sender_binding = orig
+    _check("(g) MUTATION ws4 drops the method from the sender hash: the token/certificate separation claim goes red",
+           "(g) a certificate identity never equals a token identity with the same id (method is in the hash)" in got,
+           str(got))
+
+    # (g) MUTATION: ws4 back to tokens only (the pre-S2-M allowlist)
+    orig_methods = ca.AUTHENTICATED_METHODS
+    ca.AUTHENTICATED_METHODS = frozenset({"token"})
+    try:
+        got = [n for n, ok in claims(inp).items() if not ok]
+    finally:
+        ca.AUTHENTICATED_METHODS = orig_methods
+    _check("(g) MUTATION ws4 accepts tokens only: the certificate claims go red",
+           "(g) client certificate through the same gateway: every key observed" in got
+           and "(g) a syslog line over TLS is bound to its certificate's sender by ws4" in got, str(got))
 
     # (d) MUTATION S1 (review of #266): the agent key hashed without S2's sender binding
     orig_kh = ca.key_hash

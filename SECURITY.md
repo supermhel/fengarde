@@ -162,6 +162,16 @@ with actual per-user identity and roles:
   **off by default** so `docker compose up` stays zero-prerequisite.
 - **Redis `AUTH`** — opt-in via `REDIS_PASSWORD`; unset = no password,
   matching prior behavior.
+- **Ingest sender identity** (ADR-012 S2, S2-M) — opt-in, ws1 only. A
+  per-sender HTTP ingest token (`FENGARDE_INGEST_SENDER_TOKENS_FILE`) or, with
+  the `infra/docker-compose.mtls.yml` overlay, a TLS client certificate that
+  ws1 verifies itself against the operator's client CA (HTTPS on 8555, syslog
+  over TLS on 6514; strict X.509 checks, `clientAuth` usage, optional CRL read
+  at start) names the sender. ws1 signs the id onto the bus
+  (`FENGARDE_SENDER_AUTH_KEY`), ws2 keeps it only with a valid signature, and
+  only such an id makes a causal key `observed`. The certificate's subject CN
+  is the id, so the client CA must issue sender certificates only. Revocation
+  takes a CRL update and a ws1 restart; OCSP is not built.
 - **OpenSearch's security plugin stays disabled in the demo profile** (see §1);
   the mitigation there is the network boundary (`127.0.0.1`-bound ports, never
   publish beyond localhost). The hardened profile turns it on with operator
@@ -201,6 +211,11 @@ sender verification. Anyone who can reach the port can inject arbitrary log line
 which become events in the pipeline (event spoofing / detection poisoning / noise).
 Bind it only to a trusted network segment or management VLAN; do not expose it to
 untrusted networks. This is a property of the syslog protocol, not a bug.
+The plain TCP listener (`SYSLOG_TCP_PORT`) has no sender verification either.
+Where a sender must be identified, use syslog over TLS with a client
+certificate (opt-in overlay `infra/docker-compose.mtls.yml`, port 6514,
+`docs/guides/hardened-profile.md`): ws1 then names the sender by its verified
+certificate, never by its source address.
 
 ### 6. LLM triage (WS-5) is advisory and prompt-injectable
 

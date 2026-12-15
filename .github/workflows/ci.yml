@@ -681,12 +681,22 @@ jobs:
         working-directory: services/ws7-dashboard/app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
       - run: npm ci
       - run: npm run build
       - run: npm test
+      # H1 (register row cap-static-demo): the static demo (docs/console) is the demo-mode build. Build it from
+      # source into a scratch folder (the committed docs/console is left alone) and check that it still labels
+      # its data as recorded, in English and German.
+      - name: Demo build (npm run build:demo's vite command, into a scratch folder), labelled as recorded
+        run: |
+          npx vite build --mode demo --outDir "$RUNNER_TEMP/console-demo" --emptyOutDir
+          for label in "recorded lab data" "Recorded from a local lab run" "aufgezeichnete Labordaten" "Aufzeichnung eines lokalen Laborlaufs"; do
+            grep -rqF "$label" "$RUNNER_TEMP/console-demo/assets" || { echo "demo build lacks the label: $label"; exit 1; }
+          done
+          echo "demo build carries the recorded-data labels (EN, DE)"
 
   # M2 code-quality floor (PLAN_C Tier 2.3). Lint blocks; coverage blocks at the
   # MEASURED baseline (see tools/coverage_gate.py) not the unmet-for-WS-3 85%
@@ -787,6 +797,7 @@ jobs:
   # never reported healthy; fixed to 127.0.0.1 in infra/docker-compose.yml).
   container-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -822,12 +833,88 @@ jobs:
         env:
           FENGARDE_E2E_STRICT: "1"
         run: python tools/live_companion_e2e.py
+      # H1 (2026-12-15): the console click-through, the MFA sign-in, the Prometheus panel and the chaos test
+      # were recorded runs by hand (register rows hero-siem-anchor, cap-console, notdone-prometheus, cap-chaos
+      # in docs/claims.yml). They run here, on the stack this job built and booted. The chaos test kills
+      # services, so it is the last step.
+      - name: Lab attack for the console checks (two stages from one source; WS-8 joins them into an incident)
+        # Waits for the incident count to grow past what the earlier steps left, so the incident this attack
+        # makes is in OpenSearch (not just any earlier one) before check.mjs opens one.
+        run: |
+          # The baseline must be read, not assumed: a failed read stops the step (bash -eo pipefail) instead of
+          # counting as 0, which would let any earlier incident pass the wait.
+          before=$(curl -sf 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(int(json.load(sys.stdin)["count"]))')
+          count() { curl -s 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' || echo 0; }
+          python tools/console_tour_traffic.py 127.0.0.1 5514 192.0.2.150
+          for _ in $(seq 1 60); do
+            n=$(count)
+            if [ "${n:-0}" -gt "${before:-0}" ]; then echo "incidents in OpenSearch: $before before the attack, $n after"; exit 0; fi
+            sleep 5
+          done
+          echo "no new incident in OpenSearch 5 minutes after the lab attack ($before before)"
+          exit 1
+      - name: Turn RBAC on (WS-3 recreated with a generated admin password) and write the CI test accounts file
+        # Same steps as tools/console_e2e/README.md. The three passwords are generated for this run, masked,
+        # and kept in the gitignored infra/.env.local-test that the console scripts read; nothing prints them.
+        run: |
+          umask 077
+          admin_pw=$(openssl rand -hex 16); analyst_pw=$(openssl rand -hex 16); readonly_pw=$(openssl rand -hex 16)
+          for v in "$admin_pw" "$analyst_pw" "$readonly_pw"; do echo "::add-mask::$v"; done
+          printf '%s\n' "FENGARDE_TEST_ADMIN_USER=admin" "FENGARDE_TEST_ADMIN_PASSWORD=$admin_pw" \
+            "FENGARDE_TEST_ANALYST_USER=ci-analyst" "FENGARDE_TEST_ANALYST_PASSWORD=$analyst_pw" \
+            "FENGARDE_TEST_READONLY_USER=ci-readonly" "FENGARDE_TEST_READONLY_PASSWORD=$readonly_pw" > infra/.env.local-test
+          FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite FENGARDE_ADMIN_PASSWORD="$admin_pw" \
+            docker compose -f infra/docker-compose.yml up -d --no-deps ws3-indexer
+          for _ in $(seq 1 60); do
+            if [ "$(docker compose -f infra/docker-compose.yml ps ws3-indexer --format '{{.Health}}')" = healthy ]; then
+              echo "ws3-indexer healthy with RBAC on"; exit 0
+            fi
+            sleep 3
+          done
+          echo "ws3-indexer did not report healthy after the RBAC restart"
+          docker compose -f infra/docker-compose.yml ps -a
+          exit 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"
+      - name: Console e2e deps (playwright-core only; it drives the runner's preinstalled Google Chrome)
+        run: npm ci --prefix tools/console_e2e --no-audit --no-fund
+      - name: Analyst and read_only accounts through the admin API
+        run: node tools/console_e2e/ci_accounts.mjs
+      - name: Console check.mjs, strict (three roles; no alarm row or no incident to open fails)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+        run: node tools/console_e2e/check.mjs
+      - name: Console MFA sign-in through the form (mfa.mjs)
+        run: node tools/console_e2e/mfa.mjs
+      - name: Start Prometheus (observability profile) and wait until every target in infra/prometheus.yml is up
+        run: |
+          # Every "- host:port" list item in infra/prometheus.yml, the same pattern prom.mjs reads.
+          want=$(grep -cE '^\s*-\s*[A-Za-z][A-Za-z0-9._-]*:[0-9]+\s*$' infra/prometheus.yml)
+          docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus
+          for _ in $(seq 1 40); do
+            up=$(curl -s http://127.0.0.1:9090/api/v1/targets | python -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(sum(x.get("health") == "up" for x in t))' || echo 0)
+            if [ "${up:-0}" -ge "$want" ]; then echo "prometheus targets up: $up of $want configured"; exit 0; fi
+            sleep 3
+          done
+          echo "prometheus did not report all $want configured targets up within 2 minutes"
+          curl -s http://127.0.0.1:9090/api/v1/targets || true
+          exit 1
+      - name: Console Prometheus panel (prom.mjs)
+        run: node tools/console_e2e/prom.mjs
+      - name: Install the chaos test's deps (hash-locked PyYAML + redis)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-redis.txt
+      - name: Chaos test (40 scenarios, pipeline services SIGKILLed mid-replay; zero lost, zero duplicate alerts)
+        # CHAOS_IP_OFFSET=100: scenarios use 203.0.113.101-140, clear of the companion e2e's .21 and .77 above.
+        env:
+          CHAOS_IP_OFFSET: "100"
+        run: python tools/chaos_test.py
       - name: Dump service logs on failure
         if: failure()
-        run: docker compose -f infra/docker-compose.yml logs --tail=200
+        run: docker compose -f infra/docker-compose.yml --profile observability logs --tail=200
       - name: Teardown
         if: always()
-        run: docker compose -f infra/docker-compose.yml down -v
+        run: docker compose -f infra/docker-compose.yml --profile observability down -v
 
   # Roadmap S3b item g: the hardened profile (docs/guides/hardened-profile.md) had been booted only by hand.
   # This job boots it on fresh volumes with secrets generated for the run, as an operator would

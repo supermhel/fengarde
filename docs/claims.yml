@@ -151,7 +151,7 @@ claims:
   readme: hero
   quote: "An open-source SIEM alternative that keeps going after the alert"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
     - path: tools/demo_e2e.py
       cmd: make e2e
@@ -159,23 +159,31 @@ claims:
       cmd: python tools/integration_e2e.py
     - path: tools/test_fengarde_demo.py
       cmd: python tools/test_fengarde_demo.py
+    - path: .github/workflows/ci.yml
+      cmd: "CI job container-smoke (steps: lab attack, console check.mjs strict)"
     - path: tools/console_e2e/check.mjs
-      cmd: node tools/console_e2e/check.mjs
+      cmd: FENGARDE_E2E_STRICT=1 node tools/console_e2e/check.mjs
     - path: docs/reports/live-verification-2026-12-02.md
   note: >-
     Positioning decision (d), 2026-12-01 (roadmap P2): FENGARDE's own category
     leads ("security evidence pipeline") and "SIEM" is the comparison anchor. The
-    row claims the job, not the scale or the breadth. Two kinds of proof, so the
-    row is "manual": the pipeline core runs in every gate (raw line -> OCSF ->
-    correlated alert -> indexed, and on to incident, evidence package and NIS2
-    draft in the one-minute path), but there the index is the in-memory store and
-    no console is involved. Indexing into OpenSearch and reading it in the console
-    are proven by the recorded L1 live run (live-verification-2026-12-02.md: the
-    first alert read back from OpenSearch in section 1; check.mjs 93/93 against the
-    live console in section 3, row cap-console). Scale and breadth are stated as
-    limits in the next row (intro-limits) and in perf-live. Internal siem.*
-    contract fields and siem-* container names stay as they are.
-  exit: "The README drops the job-not-scale qualification (row intro-limits); make e2e, integration_e2e or test_fengarde_demo goes red; or a live re-run (L1 procedure) no longer reads the alert from OpenSearch in the console. Moves to runs_in live-ci once a CI job drives the console against the live stack."
+    row claims the job, not the scale or the breadth. Two kinds of proof: the
+    pipeline core runs in every gate (raw line -> OCSF -> correlated alert ->
+    indexed, and on to incident, evidence package and NIS2 draft in the one-minute
+    path), but there the index is the in-memory store and no console is involved.
+    Indexing into OpenSearch and reading it in the console were first proven by the
+    recorded L1 live run (live-verification-2026-12-02.md: the first alert read back
+    from OpenSearch in section 1; check.mjs 93/93 against the live console in section
+    3, row cap-console). H1, 2026-12-15: CI job container-smoke now does the same on
+    every PR: it builds and boots the stack, sends a two-stage lab attack over UDP
+    syslog, waits until WS-8's incident is in OpenSearch, and runs check.mjs with
+    FENGARDE_E2E_STRICT=1, where a missing alarm row or incident fails instead of
+    being skipped. First run: CI run 49471941192, job container-smoke, 2026-12-15 on
+    PR #320 head bfb3953b: incidents in OpenSearch 0 before the attack and 1 after,
+    check.mjs strict 95/95. Scale and breadth are stated as limits in the next row
+    (intro-limits) and in perf-live. Internal siem.* contract fields and siem-*
+    container names stay as they are.
+  exit: "The README drops the job-not-scale qualification (row intro-limits); make e2e, integration_e2e or test_fengarde_demo goes red; or CI job container-smoke no longer reads the alert and incident from OpenSearch in the console (check.mjs strict)."
 
 - id: intro-limits
   area: performance
@@ -184,9 +192,11 @@ claims:
   readme: intro
   quote: "Throughput is measured at laptop scale, not yet on server hardware"
   status: PASS
-  runs_in: manual
+  runs_in: gate
   evidence:
     - path: benchmark/loadtest.md
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
     - path: eval/attack/fire_check.py
       cmd: python eval/attack/fire_check.py
   note: >-
@@ -199,6 +209,13 @@ claims:
     through fire_check, which already requires each MITRE-tagged rule to fire on
     its own sample log (its producer fixture). The README's next steps are in the
     intro sentence itself and in the "Next" line under Performance.
+    H1, 2026-12-15: gate-checked (tools/test_claim_guards.py, tier fast). Every
+    numbered measurement section of benchmark/loadtest.md is classified there as
+    laptop or CI runner; a new section fails the gate until its host is classified,
+    and a server-hardware section means this sentence changes in the same PR. The
+    Machine table must still name the laptop, section 8 the GitHub-hosted runner,
+    and the README the sentence. fire_check runs in the gate (tier fast) and in CI
+    job attack-scorecard.
   exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
@@ -236,7 +253,12 @@ claims:
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
     - path: services/ws3-indexer/test_nis2_template.py
     - path: services/ws3-indexer/test_rbac_api.py
-  note: "Each part has its own row below; HA is a recorded live run, not a CI job."
+  note: "Each part has its own row below; HA is a recorded live run, not a CI job. The row runs where its weakest part runs, and that is HA: the recorded run of row cap-ha."
+  recorded:
+    date: "2026-10-23"
+    cmd: "docker compose -p lpha -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d, then the master-kill rounds (items 1, 2 and 5)"
+    output: docs/archive/handoff/live-proof-ha-2026-10-23.md
+  why_manual: "Because of the HA part: no CI job boots the HA profile (row cap-ha says why and names the path to one). The other parts are covered by their own rows."
   exit: "Any part's own row leaves PASS."
 
 # ----------------------------------------------------------------- Why FENGARDE
@@ -333,7 +355,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads."
+  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. In docs/CLAIMS.md the four manual rows H1 moved show their recorded run and reason; the six manual rows exempted while other work moves them (RECORD_PENDING in tools/claims.py) and the four none rows do not yet."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -344,11 +366,14 @@ claims:
   readme: "OpenSearch, not Elastic:"
   quote: "no license asterisk on the storage engine"
   status: PASS
-  runs_in: none
+  runs_in: gate
   evidence:
     - path: docs/design/adr/003-opensearch-not-elasticsearch.md
     - path: infra/docker-compose.yml
-  exit: "The compose stack switches storage engine."
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
+  note: "H1, 2026-12-15: gate-checked (tier fast). Every infra/docker-compose*.yml file's search image is opensearchproject/*, none is an Elastic image, WS-3's storage package imports no Elasticsearch client, and WS-3's STORAGE_BACKEND switch is memory or opensearch."
+  exit: "The compose stack switches storage engine (tools/test_claim_guards.py goes red)."
 
 - id: callout-no-ai
   area: pipeline-core
@@ -502,6 +527,16 @@ claims:
     separately). On Windows `make` does not exist, so both commands fail as typed.
     Re-measured 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
     Re-measured 2026-12-11 on main 5004f333 (docs/reports/live-checks-2026-12-11.md section 4), quiet host (no test gate running, 2.5-6.0 GB RAM free), start_period 180s in place, fresh volumes, images built beforehand (16-20 s, not timed): first alert 50.9 s, 44.6 s and 54.2 s after `compose up`, `up` exit 0 every time, OpenSearch healthy at 38.6-46.5 s. FAIL stays by the owner's decision until the console itself, a cold build and a fresh clone are measured; the alert was read from OpenSearch.
+  recorded:
+    date: "2026-12-11"
+    cmd: "docker compose -p <project> build, then docker compose -p <project> up -d with a once-a-second poller for the first alert in alerts-* (3 runs, fresh volumes)"
+    output: docs/reports/live-checks-2026-12-11.md
+  why_manual: >-
+    The claim is a person's first `make demo` on their own machine, timed until the alert is in the
+    console, and the owner's FAIL stands until the console itself, a cold build and a fresh clone are
+    measured. A CI runner measures a different machine with a warm Docker layer cache, so a CI number
+    could not move this row. Path: a timed fresh-clone run that reads the alert in the console
+    (check.mjs, now in CI job container-smoke), recorded per release.
   exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
 
 # --------------------------------------------------- What is real: pipeline/detection
@@ -646,8 +681,10 @@ claims:
   readme: "Chaos-tested delivery"
   quote: "| Chaos-tested delivery | ✅ Works |"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job container-smoke (step: chaos test, the job's last step before teardown)"
     - path: tools/chaos_test.py
       cmd: python tools/chaos_test.py
     - path: docs/reports/live-verification-2026-12-02.md
@@ -658,9 +695,19 @@ claims:
     mid-replay (live-verification-2026-12-02.md section 2). distinct_alert_ids=0 is a
     failure counter (scenarios with more than one alert_id), so 0 is the passing value;
     that settles the 2026-11-19 "counter quirk". The replay thread overran its join
-    budget (warning printed); all 40 scenarios still fired exactly once. Manual only:
-    no CI job starts the compose stack.
-  exit: "Stays PASS while a recorded re-run on a fresh cluster exits 0; a CI job running it would move runs_in to live-ci."
+    budget (warning printed); all 40 scenarios still fired exactly once.
+    H1, 2026-12-15: CI job container-smoke now runs it on every PR, on the stack the
+    job built and booted on fresh volumes, as its last step (it kills services). It runs
+    with CHAOS_IP_OFFSET=100 (scenarios from 203.0.113.101-140), because the job's
+    companion e2e step sends from 203.0.113.21 and .77 earlier on the same stack, and a
+    scenario on .21 could otherwise count that alert as a duplicate when its past
+    minute window overlaps. First run: CI run 49471941192, job container-smoke,
+    2026-12-15 on PR #320 head bfb3953b: scenarios=40 lost=0 duplicated=0
+    distinct_alert_ids=0, 7 services killed mid-replay, PASS.
+    "Every pipeline service" means the seven in KILL_TARGETS (ws1, ws2, ws3, ws4, ws5,
+    ws8, ws9). ws10-sealer is left out because nothing feeds it yet (chaos_test.py says
+    why); once WS-3 feeds it (ADR-013 WP-3) it has to join the list or the claim narrows.
+  exit: "CI job container-smoke's chaos step fails (a lost or duplicated alert)."
 
 - id: cap-ha
   area: ha
@@ -681,6 +728,18 @@ claims:
     holds (700 produced, 0 lost, window missing=0) but one run saw 420 deliveries
     refused with NOREPLICAS while replicas re-attached; all were reclaimed.
     Recorded live runs on one laptop, not a CI job.
+  recorded:
+    date: "2026-10-23"
+    cmd: "docker compose -p lpha -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d, then five Redis master kills over 11 min 40 s with 700 alerts at 1/s (item 2), and one of three OpenSearch nodes stopped while indexing (item 5)"
+    output: docs/archive/handoff/live-proof-ha-2026-10-23.md
+  why_manual: >-
+    No CI job boots the HA profile (three OpenSearch nodes, a Redis master with replicas and three
+    Sentinels); the live CI jobs run the single-node base stack, and ha-compose-config only resolves the
+    HA file. The run kills containers and times the promotion, which a services: container cannot do.
+    Nothing makes it impossible: a GitHub-hosted runner (16 GB) can hold the profile. Path: a scheduled
+    or on-demand CI job that boots the HA profile and runs `make ha-verify`
+    (tools/sentinel_failover_live.py and tools/chaos_failover_test.py), with the 5-7 s promotion range
+    as its pass bound.
   exit: "A re-run measures a promotion time outside 5-7 s or loses messages."
 
 # ------------------------------------------------------ What is real: analyst workflow
@@ -691,12 +750,16 @@ claims:
   readme: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job container-smoke (steps: RBAC on, CI accounts, console check.mjs strict, console MFA sign-in)"
     - path: tools/console_e2e/check.mjs
-      cmd: node tools/console_e2e/check.mjs
+      cmd: FENGARDE_E2E_STRICT=1 node tools/console_e2e/check.mjs
     - path: tools/console_e2e/mfa.mjs
       cmd: node tools/console_e2e/mfa.mjs
+    - path: tools/console_e2e/ci_accounts.mjs
+      cmd: node tools/console_e2e/ci_accounts.mjs
     - path: docs/reports/fresh-clone-2026-12-02.md
     - path: docs/reports/live-verification-2026-12-02.md
   note: >-
@@ -714,7 +777,17 @@ claims:
     1.5 s wait for a rule label that flips after ~2 s) and after RBAC plus three test
     accounts were set up, which the project page does not mention. mfa.mjs was not
     run on the fresh clone.
-  exit: "Stays PASS while a dated re-run on current main passes both scripts."
+    H1, 2026-12-15: CI job container-smoke runs both scripts on every PR against the
+    stack it built: WS-3 is recreated with RBAC on and a generated admin password,
+    tools/console_e2e/ci_accounts.mjs creates the analyst and read_only accounts with
+    generated passwords (masked, never printed), a two-stage lab attack makes a real
+    incident, then check.mjs runs with FENGARDE_E2E_STRICT=1 (no alarm row or no
+    incident is a failure, not a skipped check) and mfa.mjs signs in through the form
+    with a TOTP code. The runner's preinstalled Google Chrome drives it. First run:
+    CI run 49471941192, job container-smoke, 2026-12-15 on PR #320 head bfb3953b:
+    check.mjs strict 95/95, mfa.mjs 7/7. The script has gained checks since the 93
+    counted on 2026-12-02; the summary keeps the dated count.
+  exit: "CI job container-smoke's check.mjs or mfa.mjs step fails."
 
 - id: cap-static-demo
   area: console
@@ -723,11 +796,26 @@ claims:
   readme: "Static console demo (console rebuild)"
   quote: "| **Static console demo** (console rebuild) | ✅ Works |"
   status: PASS
-  runs_in: manual
+  runs_in: gate
   evidence:
     - path: docs/guides/console-demo.md
     - path: docs/console
-  exit: "The demo build breaks or stops labelling recorded data."
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
+    - path: tools/check_console_build.py
+      cmd: python tools/check_console_build.py
+    - path: .github/workflows/ci.yml
+      cmd: "CI job console (step: demo build, labelled as recorded)"
+  note: >-
+    H1, 2026-12-15: gate-checked (tier fast). tools/test_claim_guards.py fails when the
+    committed bundle in docs/console no longer carries the demo bar's recorded-data
+    labels (EN "recorded lab data", DE "aufgezeichnete Labordaten", and both chip
+    titles); tools/check_console_build.py (via its test, tier fast) fails when the
+    console source or docs/console changed without a rebuild. CI job console builds the
+    demo mode from source on every PR into a scratch folder and checks the same labels
+    there. Not shown by either: that docs/console is byte for byte what the source
+    builds to (the owner reproduces that before a merge).
+  exit: "The demo build breaks or stops labelling recorded data (tools/test_claim_guards.py or CI job console goes red)."
 
 - id: cap-triage
   area: console
@@ -1047,6 +1135,18 @@ claims:
     least 95% of the offered rate and the raw plus normalized backlog was under one
     second of input. Runner numbers, labelled as such; the server-hardware run is the
     path named in row intro-limits and perf-live.
+  recorded:
+    date: "2026-12-03"
+    cmd: "GitHub Actions workflow Capacity envelope (.github/workflows/capacity-envelope.yml), runs 47021925131 and 47028314574: python tools/fengarde_loadtest_live.py ramp then a 12-minute 500 events/s soak"
+    output: benchmark/raw/ci-envelope-2026-12-03-run2.envelope.json
+  why_manual: >-
+    It does run in CI, but on demand only, not on every PR or on a schedule: one run is a full stack
+    plus a 60 s-per-step ramp and a 12-minute soak (about 25-30 minutes of a runner), and the claim is
+    the two recorded runs' numbers, which a later runner with another CPU model can move either way (the
+    two runs already drew different CPUs). A recurring run could pass or fail on the draw of the CPU, not
+    on the code. Outputs of both runs are in benchmark/raw/ci-envelope-2026-12-03-run{1,2}.*. Path: a
+    scheduled run whose pass bound is the lower of the two recorded envelopes (800 events/s held, the
+    500 events/s soak held), recorded with the runner's CPU model.
   exit: "A re-run of the workflow on the current main contradicts the numbers, or the README drops 'not server hardware'."
 
 - id: sender-auth-signed
@@ -1205,11 +1305,24 @@ claims:
   source: README.md
   readme: "SNMP, NetFlow, custom-JSON, proxy parsers"
   quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
-  status: NOT TESTED
-  runs_in: none
+  status: PASS
+  runs_in: gate
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
-  exit: "A parser lands with a contract test."
+    - path: services/ws1-collectors/main.py
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
+  note: >-
+    H1, 2026-12-15: a not-done row, so what can be proven is that it is still not done, as
+    for row notdone-syslog. Gate-checked (tier fast): no WS-2 parser module or registered
+    source type is an SNMP, NetFlow (or IPFIX/sFlow), custom-JSON or proxy parser; WS-1's
+    SNMP and NetFlow collectors open no socket and are built from the bundled mock files
+    (mocks/sample_snmp.json, mocks/sample_netflow.json). "Planned" itself is intent, shown
+    by the README's good-first-issue link, not by a test. The check goes by module and
+    source-type names (snmp, netflow, ipfix, sflow, custom-json, proxy, squid): a parser
+    named otherwise, e.g. for one proxy product, would pass it, so a new parser's review
+    still has to move this row. Before H1 the row was NOT TESTED with runs_in none.
+  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the README row move)."
 
 - id: notdone-syslog
   area: pipeline-core
@@ -1229,33 +1342,50 @@ claims:
 
 - id: notdone-s7
   area: parsers
-  claim: "S7/PROFINET parser deferred (vocabulary behind a Siemens support login)."
+  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog instead (tested on synthetic lines only)."
   source: README.md
   readme: "S7/PROFINET parser"
   quote: "| S7/PROFINET parser | 🚧 Deferred |"
-  status: NOT TESTED
-  runs_in: none
+  status: PASS
+  runs_in: gate
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
+    - path: services/ws2-normalization/parsers/siemens_netsyslog.py
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
   note: >-
+    H1, 2026-12-15: the claim text above is the README row's own wording; the register's
+    paraphrase still gave the old reason ("vocabulary behind a Siemens support login"),
+    which the README had already dropped (see the 2026-12-08 sentence below). Gate-checked
+    (tier fast): no WS-2 parser module or registered source type is an S7, S7comm or
+    PROFINET parser, and siemens_netsyslog is registered (its own tests: row cap-parsers,
+    synthetic lines only). The reason "no fixed vocabulary" rests on the cited Siemens
+    document (51929235, read 2026-12-08), not on a test. The parser check goes by names
+    (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
+    Before H1 the row was NOT TESTED with runs_in none. The summary names what the
+    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
+    Parsers row says); the README's Deferred line still says "SCALANCE, RUGGEDCOM",
+    which reads wider (RUGGEDCOM ROS devices are not parsed).
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
     user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
     the message text), so each plant defines its own vocabulary and there is no fixed vendor list to parse.
     The Siemens network components (SCALANCE, RUGGEDCOM RX1400) do publish a fixed security-event list
     (doc 109805218 V1.0); the siemens_netsyslog parser covers those instead, tested on synthetic lines only
-    (row cap-parsers). This row stays NOT TESTED: no S7/PROFINET parser exists.
-  exit: "A parser lands with a contract test."
+    (row cap-parsers). No S7/PROFINET parser exists.
+  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the README row move)."
 
 - id: notdone-prometheus
   area: console
-  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists the seven scrape targets with scrape ages and per-target event rates; no CPU or memory."
+  claim: "Prometheus health panel with data: with the observability profile the Operations panel lists every scrape target (seven when proven on 2026-12-02, eight since ws10-sealer) with scrape ages and per-target event rates; no CPU or memory."
   source: README.md
   readme: "Prometheus health panel with data"
   quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
+    - path: .github/workflows/ci.yml
+      cmd: "CI job container-smoke (steps: start the observability profile's prometheus, console Prometheus panel)"
     - path: tools/console_e2e/prom.mjs
       cmd: node tools/console_e2e/prom.mjs
     - path: docs/reports/live-verification-2026-12-02.md
@@ -1265,7 +1395,19 @@ claims:
     (live-verification-2026-12-02.md section 4): prom.mjs 3/3 twice; the panel lists
     the seven targets, all up, with scrape ages and per-target event rates. CPU and
     memory stay hidden because the runners export no process_* metrics.
-  exit: "Stays PASS while a dated re-run of prom.mjs on current main with the observability profile passes 3/3."
+    H1, 2026-12-15: CI job container-smoke starts the observability profile's
+    prometheus service on the stack it booted, waits until every target in
+    infra/prometheus.yml is up, and runs prom.mjs (signed in as the CI admin) on every PR.
+    The register summary said "the seven scrape targets" in the present tense, but
+    infra/prometheus.yml has scraped eight since ws10-sealer (2026-12-08), and prom.mjs
+    matched only one-digit service names (ws10-sealer:8010 was never counted) and
+    expected exactly seven rows. prom.mjs now reads the expected targets from
+    infra/prometheus.yml and needs each one listed and up. The README's "seven" sits
+    in its dated "Proven live 2026-12-02" sentence, which was true on that date, so it
+    is left as written. First run: CI run 49471941192, job container-smoke,
+    2026-12-15 on PR #320 head bfb3953b: prometheus targets up 8 of 8 configured,
+    prom.mjs 3/3 (the panel lists all 8 targets, all up).
+  exit: "CI job container-smoke's prom.mjs step fails."
 
 # --------------------------------------------------- Evaluation & detection quality
 - id: eval-attack-scorecard
@@ -1288,11 +1430,26 @@ claims:
   readme: "make eval-detection"
   quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
   status: PASS
-  runs_in: manual
+  runs_in: live-ci
   evidence:
     - path: eval/detection_accuracy/README.md
+    - path: .github/workflows/nightly-eval.yml
+      cmd: "CI workflow Nightly Eval, scheduled daily (cron 03:00 UTC; GitHub starts scheduled runs late) (steps: EVTX oracle replay, Splunk attack_data oracle replay)"
     - path: .github/workflows/full-corpus.yml
+      cmd: "CI workflow Full corpus (on demand)"
+    - path: eval/detection_accuracy/evtx_eval.py
+      cmd: python eval/detection_accuracy/evtx_eval.py
   note: >-
+    H1, 2026-12-15: runs_in moved from manual to live-ci. The Q13 corpus subset is
+    replayed by CI on a schedule, not by hand: Nightly Eval fetches the pinned corpora
+    (a failed fetch fails the job) and runs evtx_eval.py and splunk_eval.py, each of which
+    exits 1 on any engine-vs-oracle mismatch. Latest before this change: run 49362644338 on
+    2026-12-14, main 13d18dd9, mismatches=0 on both lanes (splunk: 59 files, 1,264
+    supported records). The repository variable NIGHTLY_EVAL_MODE=quality-only would skip
+    the corpus lanes; it was not set in that run (both steps ran). The full corpus
+    (full-corpus.yml) stays on demand. A scheduled run that fails, or a schedule that
+    GitHub turns off after 60 days without repository activity, blocks nothing: someone
+    has to notice (GitHub notifies the user who last changed the workflow's schedule).
     Dataset-gated: third-party corpora are fetched, not vendored; not part of
     the per-PR gate. Measured on the 58-rule build (benchmark/README.md):
     nightly 2026-12-01 (run 46738677661, Q13 subset, 3,346 records) and the
@@ -1303,7 +1460,7 @@ claims:
     graded by a synthetic fixture only; parser coverage 43.2% of the EVTX
     corpus's Security+Sysmon records. The other 52 have no oracle label
     there (13 fire unlabelled), so this is not a whole-ruleset FP claim.
-  exit: "A corpus run regresses."
+  exit: "A corpus run regresses (a Nightly Eval corpus step fails), or the nightly corpus lane is switched off (NIGHTLY_EVAL_MODE=quality-only), which moves runs_in back to manual."
 
 - id: eval-nis2-demo
   area: nis2
@@ -1478,8 +1635,9 @@ claims:
     behind one shared gateway address, two per-sender tokens give two
     distinct observed identities, the shared token and a spoofed UDP source
     stay asserted; four ws4 mutants (incl. the pre-S2 WS1_DIRECT + ip rule)
-    turn the test red. Client-certificate identity (mTLS, syslog over TLS,
-    proxy-verified cert) is not built.
+    turn the test red. Client-certificate identity by ws1 itself (mTLS
+    HTTP ingest, syslog over TLS) is built since S2-M, zero-infra proven in
+    row sender-identity-client-cert; a proxy-verified certificate is not.
     S2 follow-ups (2026-12-03): under a token a host-less flow key is scoped
     by the sender, not the peer address (L3), and the idempotent ingest_id
     and the per-source rate bucket are per sender (L4); both are in the
@@ -1507,20 +1665,63 @@ claims:
     proposed". Per-sender tokens in the hardened profile (#279; booted with
     two senders in CI job hardened-boot, row hardened-profile-live) and the
     signed sender id (#283, this note) are merged. Path to the stronger
-    claim: observed keys measured on a live stack, the owner's decision on
-    the amendment, then client certificates (row sender-identity-client-cert).
+    claim: observed keys measured on a live stack and the owner's decision on
+    the amendment. Client certificates verified by ws1 (S2-M) are row
+    sender-identity-client-cert.
   exit: "Leaves PASS if any of the cited tests fails."
 
 - id: sender-identity-client-cert
   area: causal-keys
-  claim: "A TLS client certificate (mTLS on ws1, syslog over TLS, or verified by a trusted reverse proxy) identifies a sender for observed trust."
+  claim: >-
+    A TLS client certificate that ws1 itself verified against the operator's
+    client CA (HTTPS ingest with mTLS, or syslog over TLS per RFC 5425)
+    identifies a sender for observed trust; its CN is the sender id. A
+    certificate verified by a reverse proxy does not (not built).
   source: "not claimed publicly (guard row)"
-  status: NOT TESTED
-  runs_in: none
+  status: PASS
+  runs_in: gate
   evidence:
-    - path: docs/design/adr/012-causal-evidence-keys.md
-  note: "ADR-012 amendment S2 names the methods; no ws1 listener verifies a client certificate yet and ws4 rejects the methods (fail closed). Next PR after S2."
-  exit: "A listener verifies the certificate, ws4 accepts the method, and a test shows two certs behind one gateway give two identities."
+    - path: services/ws1-collectors/test_client_cert_identity.py
+      cmd: python services/ws1-collectors/test_client_cert_identity.py
+    - path: tools/test_sender_trust_s2.py
+      cmd: python tools/test_sender_trust_s2.py
+    - path: services/ws4-detection/test_causal_keys_alert.py
+      cmd: python services/ws4-detection/test_causal_keys_alert.py
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: services/ws1-collectors/collectors/tls_identity.py
+  note: >-
+    ADR-012 S2-M (2026-12-15). Zero-infra only: real ws1 listeners on
+    loopback with real TLS handshakes (Python ssl / OpenSSL) and a test PKI
+    generated at run time, then the real WS-2 and ws4. Proven there: two
+    client certificates behind one gateway address give two observed
+    identities (methods mtls and syslog_tls, hashed as [method, CN]); a
+    forger with its own certificate shares no key; no certificate, another
+    CA with the same CN, an expired, not yet valid, revoked (CRL) or
+    server-only certificate, and a plaintext client are refused at the
+    handshake and write nothing, on both listeners; a verified certificate
+    without exactly one usable CN (incl. one with a trailing newline) gets
+    403 (HTTP) or a closed connection (syslog); a refused syslog-TLS
+    handshake leaves no socket behind; with INGEST_MTLS_MAX_CONN_PER_PEER
+    set (off by default) one address cannot hold more connections; the
+    syslog-TLS listener has its own rate budget; a CRL past its nextUpdate
+    or not yet valid, or a CA in the client-CA file whose key identifier no
+    CRL carries (incl. a rollover reusing the CA name), stops ws1 at start,
+    while a name encoded differently does not; headers,
+    a bearer token, X-Forwarded-For and a body claim never change the
+    sender; a syslog connection is closed when its certificate expires;
+    the sender id is signed like a token identity, so WS-2's check is the
+    one gate. Mutants: the CN check accepting anything, ws4 back to tokens
+    only, and ws4 hashing the id without its method, turn the tests red. The real daemon exits with status 2
+    when a configured listener cannot start. The hardened overlay
+    (infra/docker-compose.mtls.yml, make up-hardened MTLS=1) is checked by
+    the open-surface test only. Not proven: a live stack with the overlay,
+    a real shipper (rsyslog, syslog-ng, Fluent Bit, Vector) as the client.
+    Not built: proxy_mtls (certificate verified by Caddy and forwarded),
+    OCSP, CRL reload without a restart, certificate pinning, a limit on the
+    chain length (a sub-CA under the client CA can name any sender: the
+    guide asks for pathLenConstraint=0).
+  exit: "Leaves PASS if any of the cited tests fails. Path to a live claim: boot the hardened profile with the mtls overlay in CI and send one event per method from a real shipper."
 
 
 - id: causal-keyed-coverage

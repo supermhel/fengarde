@@ -25,18 +25,32 @@ Failure modes (all counted, all on the connection that misbehaved):
   * more than ``max_connections`` simultaneous peers -> newest connection
     refused (closed immediately, counted in ``events_conn_refused``).
 
-TLS (RFC 5425) is deliberately NOT here: it is the follow-up PR per the
-roadmap (cert/key env vars, refuse to start on unreadable files).
+TLS (RFC 5425, ADR-012 S2-M): constructed with ``tls_context`` (main.py's
+``SYSLOG_TLS_*`` listener, default port 6514), every connection must complete a
+TLS handshake with a client certificate chained to the operator's client CA
+(``tls_identity``); the handshake runs on the connection's own thread, after it
+took a slot. Framing is octet-counting (RFC 5425 section 4.3; anything else is
+refused at construction). The certificate's subject CN names the sender for the
+whole connection: every frame carries ``meta.sender_auth = {"method":
+"syslog_tls", "id": <CN>}``, signed with ``FENGARDE_SENDER_AUTH_KEY`` like an
+HTTP per-sender token. A connection whose certificate names no usable sender is
+closed before any frame is read, and one whose certificate expires is closed at
+the next read. Failures are counted (``*_tls_handshake_failed``,
+``*_tls_cert_rejected``, ``*_tls_cert_expired``).
 """
 from __future__ import annotations
 
 import socket
+import ssl
 import threading
 import time
 from typing import Optional
 
+from shared import sender_auth as _sender_auth
 from .syslog_dispatch import DEFAULT_SOURCE_TYPE, SyslogDispatcher
 from .spool import BoundedSpool
+from .tls_identity import (METHOD_SYSLOG_TLS, DEFAULT_HANDSHAKE_TIMEOUT_S, cert_sender_id, cert_validity,
+                           require_client_cert, server_handshake)
 
 # Loopback by default: a plaintext, unauthenticated listener must not bind every interface unless the operator asks
 # (SYSLOG_TCP_HOST=0.0.0.0, as the compose file does inside the container behind a host-side publish mapping).
@@ -78,10 +92,29 @@ class SyslogTCPServer:
                  dispatcher: Optional[SyslogDispatcher] = None,
                  deterministic_id: bool = False,
                  logger=None,
-                 source_type: str = DEFAULT_SOURCE_TYPE):
+                 source_type: str = DEFAULT_SOURCE_TYPE,
+                 tls_context=None,
+                 sender_auth_key: Optional[str] = None,
+                 handshake_timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S,
+                 metrics_prefix: str = "tcp_"):
         if framing not in FRAMINGS:
             raise ValueError(f"SYSLOG_TCP_FRAMING must be one of {FRAMINGS}, "
                              f"got {framing!r}")
+        # ADR-012 S2-M: syslog over TLS. Every check below fails closed at construction, before the port is bound.
+        self.tls_context = tls_context
+        self._sender_auth_key = None
+        if tls_context is not None:
+            require_client_cert(tls_context)
+            if framing != FRAMING_OCTET:
+                raise ValueError("syslog over TLS uses octet-counting framing (RFC 5425 section 4.3)")
+            self._sender_auth_key = _sender_auth.load_key(sender_auth_key)
+            if self._sender_auth_key is None:
+                raise ValueError(
+                    f"syslog over TLS needs {_sender_auth.ENV_KEY} (at least {_sender_auth.MIN_KEY_LEN} characters, "
+                    f"{_sender_auth.MIN_KEY_DISTINCT} of them distinct, the same value in ws1 and ws2-normalization) "
+                    "to sign meta.sender_auth")
+        self.handshake_timeout_s = float(handshake_timeout_s)
+        self._metrics_prefix = metrics_prefix
         if max_frame_bytes <= 0:
             raise ValueError("SYSLOG_TCP_MAX_FRAME_BYTES must be > 0")
         self.bus = bus
@@ -121,6 +154,9 @@ class SyslogTCPServer:
         self.events_conn_accepted = 0
         self.events_conn_refused_peer = 0   # per-peer connection cap
         self.events_truncated_frames = 0    # EOF mid-frame (octet mode)
+        self.events_tls_handshake_failed = 0   # no client certificate, wrong CA, expired, revoked, not TLS (S2-M)
+        self.events_tls_cert_rejected = 0      # verified certificate whose subject names no usable sender (S2-M)
+        self.events_tls_cert_expired = 0       # connection closed because its certificate expired meanwhile (S2-M)
 
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -241,14 +277,65 @@ class SyslogTCPServer:
                                  name="syslog-tcp-conn", daemon=True)
             t.start()
 
+    def _tls_accept(self, conn: socket.socket, peer_ip: str):
+        """ADR-012 S2-M: handshake, then the sender named by the verified certificate. Returns ``(tls_socket,
+        sender_auth, not_after)``, or ``(None, None, None)`` when the connection must be closed (counted, logged
+        without any certificate value). The tls socket replaces ``conn`` in the set ``stop()`` closes."""
+        wrapped = []
+
+        def track(tls_sock):
+            # wrapping detaches conn: stop() must close the TLS socket, also during a slow handshake
+            wrapped.append(tls_sock)
+            with self._conn_lock:
+                self._conns.discard(conn)
+                self._conns.add(tls_sock)
+        try:
+            tls = server_handshake(conn, self.tls_context, self.handshake_timeout_s, on_wrapped=track)
+        except (OSError, ValueError):
+            # review of #322: the caller's finally only discards conn; a failed handshake must not leave its
+            # (closed) TLS socket in _conns, or every refused client grows the set until stop()
+            with self._conn_lock:
+                for tls_sock in wrapped:
+                    self._conns.discard(tls_sock)
+            self._bump("events_tls_handshake_failed")
+            return None, None, None
+        peercert = tls.getpeercert()
+        sender_id, reason = cert_sender_id(peercert)
+        if sender_id is None:
+            self._bump("events_tls_cert_rejected")
+            if self.log is not None:
+                self.log.warn("closing syslog tls connection: " + reason, src=peer_ip)
+            self._close_quietly(tls)
+            return tls, None, None
+        validity = cert_validity(peercert)
+        return tls, (METHOD_SYSLOG_TLS, sender_id, self._sender_auth_key), validity[1] if validity else 0.0
+
+    @staticmethod
+    def _close_quietly(sock) -> None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
     def _conn_loop(self, conn: socket.socket, peer_ip: str) -> None:
         buffer = bytearray()
-        state = {"lf": False}
+        state: dict = {"lf": False, "sender": None}
+        not_after = None
         try:
+            if self.tls_context is not None:
+                tls, state["sender"], not_after = self._tls_accept(conn, peer_ip)
+                if tls is not None:
+                    conn = tls
+                if state["sender"] is None:
+                    return
             conn.settimeout(self.idle_timeout_s)
             while self._running.is_set():
                 try:
                     chunk = conn.recv(_RECV_CHUNK)
+                except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
+                    # A TLS sender that closes the TCP connection without a close_notify (most syslog senders do):
+                    # an end of stream like a plain-TCP EOF, not a connection error.
+                    chunk = b""
                 except socket.timeout:
                     self._bump("events_idle_closed")
                     break
@@ -261,9 +348,13 @@ class SyslogTCPServer:
                             if len(buffer) <= self.max_frame_bytes:
                                 self._dispatcher.handle_line(
                                     bytes(buffer).decode("utf-8", errors="replace").rstrip("\r"), peer_ip,
-                                    self.source_type)
+                                    self.source_type, sender_auth=state["sender"])
                         else:
                             self._bump("events_truncated_frames")
+                    break
+                if not_after is not None and time.time() > not_after:
+                    # The certificate expired while the connection was open: no frame after that is attributed to it.
+                    self._bump("events_tls_cert_expired")
                     break
                 buffer += chunk
                 if self.framing == FRAMING_OCTET:
@@ -319,7 +410,7 @@ class SyslogTCPServer:
 
     def _drain_octet(self, peer_ip: str, buffer: bytearray, state: Optional[dict] = None) -> bool:
         """Dispatch every complete ``MSG-LEN SP MSG`` frame in ``buffer`` (consumed in place). False = violation."""
-        st = state if state is not None else {"lf": False}
+        st: dict = state if state is not None else {"lf": False}
         pos = 0
         while True:
             if st["lf"] and pos < len(buffer):
@@ -358,7 +449,7 @@ class SyslogTCPServer:
                     pos += 1
             else:
                 st["lf"] = True
-            self._dispatcher.handle_line(line, peer_ip, self.source_type)
+            self._dispatcher.handle_line(line, peer_ip, self.source_type, sender_auth=st.get("sender"))
 
     # -- counters / metrics -------------------------------------------------
 
@@ -444,4 +535,13 @@ class SyslogTCPServer:
                 "tcp_events_lost": d.events_lost,
                 "tcp_events_empty": d.events_empty,
             })
+        if self.tls_context is not None:
+            m.update({
+                "tcp_syslog_tls_handshake_failed": self.events_tls_handshake_failed,
+                "tcp_syslog_tls_cert_rejected": self.events_tls_cert_rejected,
+                "tcp_syslog_tls_cert_expired": self.events_tls_cert_expired,
+            })
+        if self._metrics_prefix != "tcp_":
+            # the syslog-over-TLS listener: its counters must not overwrite the plain TCP listener's
+            m = {self._metrics_prefix + k[len("tcp_"):]: v for k, v in m.items()}
         return m
