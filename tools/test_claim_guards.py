@@ -19,14 +19,15 @@ import ast
 import re
 import sys
 from pathlib import Path
+from typing import Callable
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = []
+CASES: list[Callable[[], None]] = []
 
 
-def case(fn):
+def case(fn: Callable[[], None]) -> Callable[[], None]:
     CASES.append(fn)
     return fn
 
