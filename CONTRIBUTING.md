@@ -173,6 +173,28 @@ sources, tests outside `eval/`) skips them and `contract-tests` still goes green
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
 
+### Running the gate locally
+
+Owner decision of 2026-12-15: before you push, run only the fast tier, plus the two linters CI's `quality` job runs:
+
+```sh
+GATE_TIER=fast bash run_all_tests.sh
+ruff check services/ tools/
+# mypy: the per-directory loop in ci.yml's "quality" job (mypy <dir> --explicit-package-bases --ignore-missing-imports)
+```
+
+CI gates the eval tiers. It runs them as parallel jobs (table above), so there is no need to run them on your machine
+first. Run one locally only to reproduce a CI failure.
+
+Several gate runs can share one machine. Every test that starts a server binds port 0 and reads the OS-assigned port
+back (`shared.runner.serve(on_health_bound=...)`, `ModbusServer.serve(on_bound=...)`, the ws1 daemon's own log lines),
+and temporary files go to per-run `tempfile` directories, so two runs do not collide on a port or a path.
+`tools/test_gate_concurrency.py` (fast tier) proves it: it starts two copies of each port-binding suite at once and
+needs both to pass. The eval tiers of one checkout share their output files (`eval/twin/out/`,
+`eval/adversarial/out/`, the `*.latest.json` files) and `eval-report` / `eval-gates` read what the earlier tiers wrote,
+so run eval tiers side by side only from separate checkouts or worktrees. The shared lock some contributors use, `~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it
+only to limit CPU load when several runs would start at once.
+
 ### Dependabot relocks
 
 The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them

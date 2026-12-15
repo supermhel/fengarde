@@ -61,6 +61,7 @@ from collectors.syslog_dispatch import build_raw_event  # noqa: E402
 from collectors.syslog_tcp_server import SyslogTCPServer  # noqa: E402
 from collectors.tls_identity import build_server_context, cert_sender_id  # noqa: E402
 from tls_testcerts import DAY, TestPKI  # noqa: E402
+from testkit_daemon import LogTail, stop  # noqa: E402
 from cryptography.x509.oid import ExtendedKeyUsageOID  # noqa: E402
 
 FAILS: list = []
@@ -497,9 +498,9 @@ def main() -> int:
             os.environ.pop(k, None)
         os.environ.update({"SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
                            "SYSLOG_TLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_HOST": "127.0.0.1",
-                           "SYSLOG_TLS_PORT": str(_free_port()), "INGEST_MTLS_CERT_FILE": S.pem,
+                           "SYSLOG_TLS_PORT": "0", "INGEST_MTLS_CERT_FILE": S.pem,
                            "INGEST_MTLS_KEY_FILE": S.key_pem, "INGEST_MTLS_CLIENT_CA_FILE": pki.ca_a.pem,
-                           "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": str(_free_port())})
+                           "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": "0"})
         udp_side = SyslogTCPServer(Bus(), port=0, max_events_per_sec=1)
         started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
         try:
@@ -518,8 +519,6 @@ def main() -> int:
                 listener.stop()
         os.environ["INGEST_MTLS_MAX_CONN_PER_PEER"] = "3"
         os.environ["SYSLOG_TLS_MAX_CONN_PER_PEER"] = "5"
-        os.environ["INGEST_MTLS_PORT"] = str(_free_port())
-        os.environ["SYSLOG_TLS_PORT"] = str(_free_port())
         started = ws1_main.start_client_cert_listeners(Bus(), get_logger("ws1-test"), max_events_per_sec=1)
         try:
             check(dict(started)["mtls-http"].max_connections_per_peer == 3
@@ -539,18 +538,16 @@ def main() -> int:
           "6 cert_sender_id refuses a certificate outside its validity period (resumed-session guard)")
 
     # 7. the real daemon -------------------------------------------------------------------------------------
-    ports = {}
-
+    # Every port is 0: the OS picks them and the daemon's own log lines announce them (no probe-then-bind race, so
+    # concurrent gate runs on one machine cannot collide).
     def daemon_env(**extra):
-        for k in ("health", "mtls", "tls"):
-            ports[k] = _free_port()
         env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
-               "PORT": str(ports["health"]), "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0",
+               "PORT": "0", "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0",
                "SYSLOG_TCP_HOST": "127.0.0.1", "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1",
-               "INGEST_HTTP_PORT": "0", "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": str(ports["mtls"]),
+               "INGEST_HTTP_PORT": "0", "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": "0",
                "INGEST_MTLS_CERT_FILE": S.pem, "INGEST_MTLS_KEY_FILE": S.key_pem,
                "INGEST_MTLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_HOST": "127.0.0.1",
-               "SYSLOG_TLS_PORT": str(ports["tls"]), "SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
+               "SYSLOG_TLS_PORT": "0", "SYSLOG_TLS_CERT_FILE": S.pem, "SYSLOG_TLS_KEY_FILE": S.key_pem,
                "SYSLOG_TLS_CLIENT_CA_FILE": pki.ca_a.pem, "SYSLOG_TLS_CRL_FILE": crl}
         for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
                   "FENGARDE_INGEST_SENDER_TOKENS_FILE", "SYSLOG_EXTRA_LISTENERS"):
@@ -561,19 +558,19 @@ def main() -> int:
     proc = subprocess.Popen([sys.executable, str(HERE / "main.py")], env=daemon_env(), cwd=str(HERE),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace")
+    tail = LogTail(proc)
     try:
-        healthy = wait_for(lambda: _health(ports["health"]) == 200 or proc.poll() is not None, timeout=60)
+        ports = {"mtls": tail.port("client-certificate HTTP ingest listening"),
+                 "tls": tail.port("syslog over TLS listening"),
+                 "health": tail.port("serving", "health_port")}
+        healthy = None not in ports.values() and wait_for(
+            lambda: _health(ports["health"]) == 200 or proc.poll() is not None, timeout=60)
         healthy = healthy and proc.poll() is None and _health(ports["health"]) == 200
         st = post(ports["mtls"], pki.client_context(alpha)) if healthy else (None, "not up")
         refused_st = post(ports["mtls"], pki.client_context(None)) if healthy else (None, "not up")
         tls_ok = healthy and syslog_send(ports["tls"], pki.client_context(alpha), [frame(SYSLOG_LINE)]) is None
     finally:
-        proc.terminate()
-        try:
-            out, _ = proc.communicate(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, _ = proc.communicate()
+        out = stop(proc, tail)
     check(healthy and st[0] == 200 and refused_st[0] is None and tls_ok,
           f"7 the real daemon with both listeners: /health 200, a certificate POST 200, a certificate-less one "
           f"refused, syslog over TLS accepts ({st[0]}, {refused_st}, {tls_ok})")
@@ -599,12 +596,6 @@ def main() -> int:
         return 1
     print("[OK] ADR-012 S2-M client-certificate identity: all checks passed")
     return 0
-
-
-def _free_port() -> int:
-    with socket.socket() as sk:
-        sk.bind(("127.0.0.1", 0))
-        return sk.getsockname()[1]
 
 
 def _health(port) -> int | None:

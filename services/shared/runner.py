@@ -598,7 +598,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
           bus_factory: Callable | None = None,
           metrics_provider: "Callable[[], dict] | None" = None,
           topic_workers: "dict[str, int] | None" = None,
-          health_check: "Callable[[], str | None] | None" = None) -> None:
+          health_check: "Callable[[], str | None] | None" = None,
+          on_health_bound: "Callable[[int], None] | None" = None) -> None:
     """Run the bus consume loop for every topic in ``handlers`` until shutdown.
 
     Args:
@@ -650,6 +651,10 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             is the reason and makes ``/health`` answer 503 ``degraded``. An
             exception in the check also answers 503. Without it ``/health``
             reflects bus reachability only.
+        on_health_bound: optional callable given the port the /health server
+            actually bound, once it is listening. Pass ``health_port=0`` with
+            it to let the OS pick a free port (tests do this so concurrent
+            runs on one machine never collide on a fixed port).
     """
     if shutdown is None:
         shutdown = threading.Event()
@@ -687,6 +692,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
         health_srv = ThreadingHTTPServer(
             ("0.0.0.0", health_port),
             _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check))
+        if on_health_bound is not None:
+            on_health_bound(health_srv.server_address[1])
         health_thread = threading.Thread(
             target=health_srv.serve_forever, name="health", daemon=True)
         health_thread.start()
@@ -711,7 +718,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
 
     from shared.log import get_logger  # noqa: E402
     log = get_logger(service_name)
-    log.info("serving", topics=list(handlers), health_port=health_port,
+    log.info("serving", topics=list(handlers),
+             health_port=health_srv.server_address[1] if health_srv is not None else None,
              max_redeliveries=max_redeliveries)
 
     # Block the main thread until shutdown, then drain workers.

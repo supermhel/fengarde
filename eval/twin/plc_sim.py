@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import struct
 from random import Random
+from typing import Callable
 from socket import AF_INET, SOCK_STREAM, SOL_SOCKET, SO_REUSEADDR, socket
 
 # --------------------------------------------------------------------------
@@ -186,7 +187,7 @@ class ModbusServer:
 
     def __init__(self, sim: PLCSim, port: int = 15020) -> None:
         self.sim = sim
-        self.port = int(port)
+        self.port = int(port)    # 0 = let the OS pick; serve() then records the real port here
 
     @staticmethod
     def _bind_host(host: str) -> str:
@@ -199,17 +200,23 @@ class ModbusServer:
             )
         return host
 
-    def serve(self) -> None:
+    def serve(self, on_bound: Callable[[int], None] | None = None) -> None:
         """Bind loopback, accept one connection at a time, answer requests.
 
         Blocks until the listening socket is closed. The bound address is
-        always 127.0.0.1 (see `_bind_host`).
+        always 127.0.0.1 (see `_bind_host`). After the bind, ``self.port``
+        holds the real port and ``on_bound`` (if given) is called with it, so
+        a caller that passed ``port=0`` learns which port the OS picked (the
+        gate's tests do, so two runs on one machine never collide).
         """
         host = self._bind_host(_LOOPBACK_BIND)      # enforced loopback
         with socket(AF_INET, SOCK_STREAM) as sock:
             sock.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
             sock.bind((host, self.port))
             sock.listen(1)
+            self.port = sock.getsockname()[1]
+            if on_bound is not None:
+                on_bound(self.port)
             while True:
                 conn, _addr = sock.accept()
                 with conn:
@@ -314,12 +321,13 @@ def main(argv=None) -> int:
     parser.add_argument("--serve", action="store_true",
                         help="run the loopback-only Modbus/TCP server instead")
     parser.add_argument("--port", type=int, default=15020,
-                        help="loopback server port (default 15020)")
+                        help="loopback server port (default 15020; 0 = OS-assigned, printed on start)")
     args = parser.parse_args(argv)
 
     sim = PLCSim(seed=args.seed)
     if args.serve:
-        ModbusServer(sim, port=args.port).serve()
+        ModbusServer(sim, port=args.port).serve(
+            on_bound=lambda p: print(f"plc_sim listening on 127.0.0.1:{p}", flush=True))
         return 0
     _print_trace(sim.step(args.ticks))
     return 0
