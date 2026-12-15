@@ -223,8 +223,8 @@ services:
       - STORAGE_BACKEND=opensearch
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
-      # disk, so its memory stays flat; its disk and start time grow with the log
-      # (services/ws10-sealer/INTERFACE.md, Capacity).
+      # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
+      # log (services/ws10-sealer/INTERFACE.md, Capacity).
       - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
       # Default-off rules (siem.default_enabled: false) are opted in with this variable on BOTH
       # ws4-detection (which evaluates them) and ws3-indexer (whose /rules view reports them);
@@ -374,8 +374,12 @@ services:
   ws10-sealer:
     build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem"]
-    volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro"]
+    # Tenant allow-list (services/ws10-sealer/INTERFACE.md): allowed-tenants.txt in the shared tenants-config
+    # volume (read-only here), else FENGARDE_TENANTS, else `default` plus TENANT_ID. Logs open fast; nothing is
+    # signed for a log until its background full verify passes, and every log is re-checked every
+    # SEAL_REVERIFY_S seconds (default one day).
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro", "tenants-config:/app/contracts/tenants:ro"]
     depends_on:
       redis: { condition: service_healthy }
       ws10-seal-keygen: { condition: service_completed_successfully }

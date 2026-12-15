@@ -41,6 +41,20 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   `(tenant_id, tree_size)`).
 - **Bad input never blocks a log.** A message that fails validation is
   produced to `seal.leaves.deadletter` with the reason, counted and acked.
+- **Only allowed tenants get a log** (owner decision 2026-12-15). A valid
+  message for a tenant not on the deployment's allow-list
+  (`shared.tenant_allowlist`) is dead-lettered the same way before anything
+  is opened or stored for it, counted in `unknown_tenant_deadlettered`, and
+  logged at error level (at most `UNKNOWN_LOG_PER_MIN` lines a minute, the
+  rest counted), so a flood of made-up tenant ids costs no memory and no disk.
+- **Deferred signing** (owner decision 2026-12-15). With a sealer opened
+  `defer_verify=True`, logs are opened fast and take, fsync and ack leaves at
+  once, while `verify_all()` (a thread in `main.py`) recomputes each log from
+  `leaves.bin` without the lock. Until a log passes, nothing is signed or
+  published for it. A log whose leaves or checkpoints do not verify halts the
+  sealer and writes `HALT`; one where only `nodes.bin` differs is reopened in
+  full, which rebuilds it, as at a full start. `verify_all(periodic=True)`
+  re-checks every log at low priority and halts on any mismatch.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
   re-reads and re-verifies it. If the reopen finds a log that no longer
@@ -64,6 +78,7 @@ from typing import Any, Callable
 
 from shared import sealing
 from shared.log import get_logger
+from shared.tenant_allowlist import TenantAllowList, TenantListError
 
 import log_store
 from sealer import Sealer
@@ -76,6 +91,8 @@ DEADLETTER = f"{TOPIC_IN}.deadletter"
 RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 leaves per message
 DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
 PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
+UNKNOWN_LOG_PER_MIN = 10                  # error lines a minute for tenants not on the allow-list
+UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
 
 _log = get_logger("ws10-sealer")
 
@@ -132,7 +149,10 @@ class SealerService:
     batch_max = 500
 
     def __init__(self, sealer: Sealer, bus, *, dedupe_window: int = DEFAULT_DEDUPE_WINDOW,
-                 clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None):
+                 clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None,
+                 tenants: TenantAllowList | None = None):
+        """`tenants`: the allow-list. `main.py` always passes one; None takes
+        every tenant and is for tests only."""
         if dedupe_window < 1:
             raise ValueError("dedupe_window must be positive")
         self.sealer = sealer
@@ -145,7 +165,14 @@ class SealerService:
         self.last_tick_ms: int | None = None
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
-                         "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0}
+                         "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0,
+                         "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
+                         "verify_errors": 0, "nodes_rebuild_reopens": 0}
+        self.tenants_allowed = tenants
+        self._unknown_log: tuple[int, int] = (0, 0)       # (minute window start ms, lines logged in it)
+        # background verify: tenant -> (leaves done, leaves to check) of the running check
+        self.verify_progress: dict[str, tuple[int, int]] = {}
+        self.last_full_verify_ms: dict[str, int] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
@@ -230,6 +257,11 @@ class SealerService:
                 self.counters["invalid_deadlettered"] += 1
                 _log.warn("invalid seal.leaves message dead-lettered", reason=str(exc))
                 continue
+            if self.tenants_allowed is not None and not self.tenants_allowed.allows(leaf["tenant_id"]):
+                err = self._deadletter_unknown(payload, leaf["tenant_id"])
+                if err is not None:
+                    results[i] = err
+                continue
             by_tenant.setdefault(leaf["tenant_id"], []).append((i, leaf))
         for tenant, items in by_tenant.items():
             err = self._seal_tenant(tenant, items)
@@ -237,6 +269,29 @@ class SealerService:
                 for i, _ in items:
                     results[i] = err
         return results
+
+    def _deadletter_unknown(self, payload: dict, tenant: str) -> Exception | None:
+        """Dead-letter a valid message whose tenant is not allowed. Nothing is
+        opened or kept for the tenant; the log line is rate-limited."""
+        try:
+            self.bus.produce(DEADLETTER, key=tenant[:128],
+                             payload={"topic": TOPIC_IN, "group": GROUP, "reason": UNKNOWN_REASON,
+                                      "payload": payload})
+        except Exception as exc:  # noqa: BLE001 -- not acked, redelivered
+            return exc
+        self.counters["unknown_tenant_deadlettered"] += 1
+        now = self.clock()
+        start, lines = self._unknown_log
+        if now - start >= 60_000:
+            start, lines = now, 0
+        if lines < UNKNOWN_LOG_PER_MIN:
+            _log.error("seal.leaves for a tenant not on the allow-list dead-lettered: its documents are NOT sealed; "
+                       "add the tenant to the allow-list (FENGARDE_TENANTS or allowed-tenants.txt) and requeue",
+                       tenant=tenant[:64], total=self.counters["unknown_tenant_deadlettered"],
+                       allow_list=self.tenants_allowed.source if self.tenants_allowed is not None else None)
+            lines += 1
+        self._unknown_log = (start, lines)
+        return None
 
     def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]]) -> Exception | None:
         with self.lock:
@@ -305,6 +360,14 @@ class SealerService:
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
+        if self.tenants_allowed is not None:
+            try:
+                if self.tenants_allowed.refresh():
+                    _log.info("tenant allow-list changed", source=self.tenants_allowed.source,
+                              tenants=len(self.tenants_allowed.tenants))
+            except TenantListError as list_exc:
+                _log.error("the tenant allow-list file is not usable; keeping the previous list",
+                           error=str(list_exc))
         with self.lock:
             if self.fatal is not None:
                 return out
@@ -323,6 +386,8 @@ class SealerService:
             todo: list[tuple[str, int, dict]] = []
             for tenant in self.sealer.tenants():
                 log = self.sealer.tenant(tenant)
+                if not log.vouched:                   # nothing goes out before the full verify passes
+                    continue
                 done = self._published.get(tenant, 0)
                 if done >= len(log.checkpoints):
                     continue
@@ -367,6 +432,100 @@ class SealerService:
                     _log.warn("could not store the publish watermark", tenant=tenant, error=repr(exc))
         return out
 
+    # --- background verify ---------------------------------------------------
+    def verify_tenant(self, tenant: str, *, periodic: bool = False, pause_s: float = 0.0,
+                      stop: threading.Event | None = None) -> str:
+        """Run the full verify of one tenant's log without the lock (see the
+        module docstring). Returns "ok", "skipped" (already vouched, start
+        pass), "stale" (reopened meanwhile; the reopen verified it in full),
+        "rebuilt", "halted", "error" or "stopped"."""
+        with self.lock:
+            if self.fatal is not None:
+                return "halted"
+            log = self.sealer.open_log(tenant)
+            if log is None:
+                return "stale"
+            if log.vouched and not periodic:
+                return "skipped"
+            job = log.verify_job()
+            self.verify_progress[tenant] = (0, job.size)
+            self.counters["verify_runs"] += 1
+
+        def progress(done: int) -> None:
+            self.verify_progress[tenant] = (done, job.size)
+
+        res = log.verify_files(job, on_progress=progress, pause_s=pause_s, stop=stop)
+        with self.lock:
+            self.verify_progress.pop(tenant, None)
+            if self.fatal is not None:
+                return "halted"
+            if self.sealer.open_log(tenant) is not log:
+                return "stale"
+            if res.ok:
+                if not log.vouched:
+                    _log.info("log verified in full; signing checkpoints", tenant=tenant, leaves=job.size,
+                              checkpoints=job.checkpoints)
+                log.vouched = True
+                self.last_full_verify_ms[tenant] = self.clock()
+                return "ok"
+            if res.kind == "stopped":
+                return "stopped"
+            if res.kind == "error":
+                self.counters["verify_errors"] += 1
+                _log.error("verifying a log failed with an I/O error; retried on the next run", tenant=tenant,
+                           error=res.reason)
+                return "error"
+            if res.kind == "nodes" and not log.vouched:
+                # only the derived file differs: the full open rebuilds it, as at a full start
+                self.counters["nodes_rebuild_reopens"] += 1
+                _log.warn("nodes.bin does not match the leaves; reopening the log in full to rebuild it",
+                          tenant=tenant, reason=res.reason)
+                try:
+                    self.sealer.reopen(tenant)
+                except log_store.LogIntegrityError as exc:
+                    self._halt(log, f"tenant {tenant!r}: the full reopen refused the log ({exc})")
+                    return "halted"
+                except Exception as exc:  # noqa: BLE001 -- e.g. OSError: the next run retries
+                    self.counters["verify_errors"] += 1
+                    self._dedupe.pop(tenant, None)
+                    _log.error("reopening a log to rebuild nodes.bin failed", tenant=tenant, error=repr(exc))
+                    return "error"
+                self._reset_tenant(tenant)
+                self.last_full_verify_ms[tenant] = self.clock()
+                return "rebuilt"
+            self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed: {res.reason}")
+            return "halted"
+
+    def _halt(self, log: log_store.TenantLog, reason: str) -> None:
+        """A failed background verify (caller holds the lock): write HALT, so
+        no later start opens this log until an operator looks, then stop."""
+        self.counters["verify_failures"] += 1
+        note = log.halt(reason)
+        self._fail(f"{reason}; {note}")
+
+    def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
+                   stop: threading.Event | None = None) -> dict[str, str]:
+        """`verify_tenant` for every open log, one at a time; stops at the
+        first halt or when `stop` is set."""
+        results: dict[str, str] = {}
+        for tenant in self.sealer.tenants():
+            if stop is not None and stop.is_set():
+                break
+            results[tenant] = self.verify_tenant(tenant, periodic=periodic, pause_s=pause_s, stop=stop)
+            if results[tenant] == "halted":
+                break
+        return results
+
+    def vouching(self) -> bool:
+        """True when every open log has passed its full verify."""
+        with self.lock:
+            return self.fatal is None and all(self.sealer.tenant(t).vouched for t in self.sealer.tenants())
+
+    def health_info(self) -> dict:
+        """The /health split: `ingesting` (leaves are taken, fsynced and acked)
+        and `vouching` (every log verified in full, checkpoints are signed)."""
+        return {"ingesting": self.fatal is None, "vouching": self.vouching()}
+
     # --- health and metrics ---------------------------------------------------
     def health(self, tick_s: float) -> str | None:
         if self.fatal is not None:
@@ -381,5 +540,15 @@ class SealerService:
             pending = sum(self.sealer.pending(t) for t in tenants)
             # leaves on disk (64 bytes each with nodes.bin); memory does not grow with it
             total = sum(self.sealer.tenant(t).size for t in tenants)
+            unvouched = sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
+            running = list(self.verify_progress.values())
+            last = [self.last_full_verify_ms.get(t) for t in tenants]
         return {**self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
-                "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING}
+                "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
+                "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,
+                "tenants_unvouched": unvouched,
+                "verify_progress_leaves": sum(done for done, _ in running),
+                "verify_total_leaves": sum(total_ for _, total_ in running),
+                # the oldest full verify of any open log (0: some log has none yet)
+                "last_full_verify_ms": min((x or 0 for x in last), default=0),
+                "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None}

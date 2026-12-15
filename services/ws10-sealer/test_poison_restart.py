@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -94,6 +95,8 @@ class Proc:
         self.fatal: list[str] = []
         self.service = svc.SealerService(self.sealer, self.bus, clock=lambda: now[0], on_fatal=self.fatal.append,
                                          **kw)
+        # main.py opens fast and its verify thread checks every log in full before anything is signed
+        self.verified = self.service.verify_all()
 
     def stop(self) -> None:
         self.lock.release()
@@ -252,19 +255,45 @@ def main() -> None:
     check(q.service.metrics()["fatal"] is True, "metrics report the stop")
     q.stop()
 
-    # --- 6. restart on the tampered store: refused, and the lock is released ---
+    # --- 6. restart on the tampered store -------------------------------------
+    # a full open refuses it, and the lock is released
     try:
-        ws10.open_sealer(store, q.keys)
+        ws10.open_sealer(store, q.keys, defer_verify=False)
         refused = None
     except ws10.StartupRefused as exc:
         refused = str(exc)
-    check(refused is not None and "does not verify" in refused, f"the next start refuses the changed log ({refused})")
+    check(refused is not None and "does not verify" in refused, f"a full start refuses the changed log ({refused})")
     try:
         StoreLock(store).release()
         released = True
     except StoreLocked:
         released = False
     check(released, "a refused start releases the store lock")
+    # the service's fast start opens it, but the background verify halts before anything is signed
+    pristine = tmp / "store-changed-copy"
+    shutil.copytree(store, pristine, ignore=shutil.ignore_patterns(".lock"))
+    f6: list[str] = []
+    try:
+        lock6, sealer6 = ws10.open_sealer(store, q.keys)
+        started = True
+    except ws10.StartupRefused as exc:      # the fast open may already see the change and fall back to the full one
+        started, f6 = False, [str(exc)]
+    if started:
+        s6 = svc.SealerService(sealer6, Bus(), clock=lambda: now[0], on_fatal=f6.append)
+        check(s6.tick()["written"] == 0, "nothing is signed before the full verify")
+        res6 = s6.verify_all()
+        lock6.release()
+        check(res6.get("acme") == "halted" and f6 and "start-up verify failed" in f6[0]
+              and (log_store.tenant_dir(store, "acme") / log_store.HALT).exists(),
+              f"the background verify halts on the changed log and writes HALT ({res6}, {f6})")
+        try:
+            ws10.open_sealer(store, q.keys)
+            refused = None
+        except ws10.StartupRefused as exc:
+            refused = str(exc)
+        check(refused is not None and "is halted" in refused, f"the next start refuses the halted log ({refused})")
+    else:
+        check("does not verify" in f6[0], f"a fast start that falls back refuses the changed log ({f6})")
 
     # --- 7. the DN-7 allow-list -------------------------------------------------
     trusted = ws10.load_trusted(signer)
@@ -379,8 +408,13 @@ def main() -> None:
     check(r.returncode == ws10.EXIT_REFUSED and "not an Ed25519 private key" in r.stderr,
           f"a key file that is not an Ed25519 key refuses to start with exit 2 ({r.returncode}, {r.stderr[-300:]!r})")
     r = run_main({"BUS_BACKEND": "memory", "SEAL_KEY_FILE": str(kpath), "SEAL_STORE_DIR": str(store)})
-    check(r.returncode == ws10.EXIT_REFUSED and "does not verify" in r.stderr,
-          f"a store holding a changed log refuses to start with exit 2 ({r.returncode}, {r.stderr[-300:]!r})")
+    check(r.returncode == ws10.EXIT_REFUSED and ("does not verify" in r.stderr or "is halted" in r.stderr),
+          f"a store holding a changed (halted) log refuses to start with exit 2 ({r.returncode}, {r.stderr[-300:]!r})")
+    r = run_main({"BUS_BACKEND": "memory", "SEAL_KEY_FILE": str(kpath), "SEAL_STORE_DIR": str(pristine)})
+    check(r.returncode in (ws10.EXIT_FATAL, ws10.EXIT_REFUSED)
+          and (log_store.tenant_dir(pristine, "acme") / log_store.HALT).exists() or "does not verify" in r.stderr,
+          f"the real process on a changed log stops (exit 3 after the background verify, or 2 if the fast open "
+          f"already refuses) ({r.returncode}, {r.stderr[-300:]!r})")
 
     # --- 10. the tick loop survives a failing tick and stops on shutdown -------
     class Flaky:

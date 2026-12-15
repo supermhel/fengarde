@@ -77,7 +77,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO, Callable, NamedTuple
 
 from shared import sealing
 
@@ -102,6 +102,21 @@ VerifyFn = Callable[[str, bytes, bytes], bool]
 class LogIntegrityError(RuntimeError):
     """The stored log does not match its own signed checkpoints. The sealer
     must not start on it: appending would extend a tampered or corrupt log."""
+
+
+class VerifyJob(NamedTuple):
+    """A snapshot for `TenantLog.verify_files`: tree size, the frontier the
+    open log holds at that size, and how many checkpoints to check."""
+
+    size: int
+    frontier: tuple
+    checkpoints: int
+
+
+class VerifyResult(NamedTuple):
+    ok: bool
+    kind: str            # "ok", "log", "nodes", "error", "stopped"
+    reason: str
 
 
 class LogPoisoned(LogIntegrityError):
@@ -201,10 +216,15 @@ class CheckpointIndex:
 
     def _add(self, offset: int, rec: dict) -> None:
         """Record line `len(self) + 1`, which starts at byte `offset`."""
+        self._add_offset(offset)
+        self._last = rec
+
+    def _add_offset(self, offset: int) -> None:
+        """Count line `len(self) + 1` (at byte `offset`) without reading it;
+        the fast open sets the last record itself."""
         if self._n % self.MARK_EVERY == 0:
             self._marks.append(offset)
         self._n += 1
-        self._last = rec
 
     def __len__(self) -> int:
         return self._n
@@ -266,9 +286,24 @@ class TenantLog:
     `checkpoints.jsonl`), with O(log n) of it in memory.
 
     Not thread-safe: one writer per tenant log, one process per store root.
+    The one exception is :meth:`verify_files`, which only reads the files and
+    runs beside the writer (the background verify).
+
+    Two ways to open (owner decision, 2026-12-15):
+    - full (the default): every leaf and checkpoint is verified before the
+      constructor returns; `vouched` is True.
+    - fast (`fast=True`, the service's start): sizes are checked and the
+      frontier is read from `nodes.bin` (O(log n) reads); only the last
+      checkpoint is checked (its signature, and its root against the tree as
+      loaded). The log takes leaves at once, but `vouched` stays False, so
+      nothing is signed or published, until :meth:`verify_files` has
+      recomputed every leaf, node and checkpoint. Anything unusual (a torn
+      leaf or checkpoint line, `nodes.bin` of the wrong size, a last
+      checkpoint that does not match) falls back to the full open, which
+      repairs or refuses exactly as before; `fast_fallback` says why.
     """
 
-    def __init__(self, root: Path, tenant_id: str, verify: VerifyFn):
+    def __init__(self, root: Path, tenant_id: str, verify: VerifyFn, *, fast: bool = False):
         self.tenant_id = tenant_id
         self._tenant_raw = _tenant_bytes(tenant_id)
         self.dir = tenant_dir(Path(root), tenant_id)
@@ -281,10 +316,18 @@ class TenantLog:
         self._poisoned: str | None = None
         self.durable_size = 0                    # leaves the last successful fsync of leaves.bin covered
         self.cut_back_failed: str | None = None
-        self._open()
+        self.vouched = True                      # False after a fast open, until verify_files passes
+        self.open_mode = "full"
+        self.fast_fallback: str | None = None    # why a fast open fell back to the full one
+        self._open_dir()
+        if fast:
+            self._open_fast()
+        else:
+            self._open()
 
     # --- startup ---------------------------------------------------------------
-    def _open(self) -> None:
+    def _open_dir(self) -> None:
+        """The tenant directory, its tenant file, and the HALT refusal."""
         new_dir = not self.dir.exists()
         self.dir.mkdir(parents=True, exist_ok=True)
         if new_dir:
@@ -310,6 +353,8 @@ class TenantLog:
                                     f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
                                     f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
 
+    def _open(self) -> None:
+        """The full open: verify everything, then repair."""
         # 1. stream the leaves and checkpoints, changing nothing: every complete
         # checkpoint is verified as the leaf stream passes its tree size.
         leaves_path = self.dir / LEAVES
@@ -369,18 +414,165 @@ class TenantLog:
             else:
                 self._quarantine(cps_path, tail, keep, "a partial checkpoint line")
 
+        self._fsync_at_open()
+
+    def _fsync_at_open(self) -> None:
         # 4. the leaves a previous process appended may never have been fsynced
         # (it died between append and sync): fsync them now, so every leaf an
         # open log holds is durable. A failure here refuses the log: retrying
         # could report success over pages the kernel dropped.
         if self.size:
             try:
-                with _open_append(leaves_path) as f:
+                with _open_append(self.dir / LEAVES) as f:
                     os.fsync(f.fileno())
             except OSError as exc:
                 raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {LEAVES} at open failed ({exc!r}); "
                                         "what is on disk is unknown") from None
         self.durable_size = self.size
+
+    def _open_fast(self) -> None:
+        """The fast open (class docstring). Changes nothing on disk except the
+        fsync of `leaves.bin`; a case it does not handle goes to `_open`."""
+        leaves_path = self.dir / LEAVES
+        lsize = leaves_path.stat().st_size if leaves_path.exists() else 0
+        if lsize == 0:
+            self._open()                         # nothing to verify: the full open is as fast
+            return
+        why = self._load_fast(lsize)
+        if why is not None:
+            self.fast_fallback = why
+            self.log = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
+            self.checkpoints = CheckpointIndex(self.dir / CHECKPOINTS, self._load_stored)
+            self._open()
+            return
+        self._fsync_at_open()
+        self.open_mode = "fast"
+        self.vouched = False
+
+    def _load_fast(self, lsize: int) -> str | None:
+        """Load size, frontier and checkpoint index without verifying them.
+        Returns why the full open must run instead, or None."""
+        if lsize % sealing.HASH_SIZE:
+            return f"a partial leaf hash at the end of {LEAVES}"
+        n = lsize // sealing.HASH_SIZE
+        nodes_path = self.dir / NODES
+        nsize = nodes_path.stat().st_size if nodes_path.exists() else -1
+        if nsize != tile_store.interior_count(n) * sealing.HASH_SIZE:
+            return f"{NODES} does not match {LEAVES} in size"
+        cps_path = self.dir / CHECKPOINTS
+        if cps_path.exists():
+            last_start, line = None, b""
+            with open(cps_path, "rb") as f:
+                pos, line_start = 0, 0
+                while chunk := f.read(tile_store.READ_CHUNK):
+                    i = chunk.find(b"\n")
+                    while i != -1:
+                        self.checkpoints._add_offset(line_start)
+                        last_start, line_start = line_start, pos + i + 1
+                        i = chunk.find(b"\n", i + 1)
+                    pos += len(chunk)
+                if line_start != pos:
+                    return f"a {CHECKPOINTS} line without its newline"
+                if last_start is not None:
+                    f.seek(last_start)
+                    line = f.read(pos - last_start)
+            if last_start is not None:
+                try:
+                    last = self._load_stored(line[:-1], len(self.checkpoints))
+                except LogIntegrityError as exc:
+                    return f"the last checkpoint does not load ({exc})"
+                if last["tree_size"] > n:
+                    return f"the last checkpoint covers {last['tree_size']} leaves, {LEAVES} holds {n}"
+                self.checkpoints._last = last
+        try:
+            self.log.load_frontier(n)
+            top = self.checkpoints._last
+            if top is not None and self.log.root(top["tree_size"]).hex() != top["root_hash"]:
+                return f"the last checkpoint's root does not match {NODES}"
+        except (tile_store.TreeReadError, sealing.ProofError) as exc:
+            return f"reading the tree failed ({exc})"
+        return None
+
+    # --- the background verify (a fast-opened log, and the periodic re-check) ----
+    def verify_job(self) -> "VerifyJob":
+        """What the next :meth:`verify_files` checks: the log as it stands now.
+        Take it under the service lock; run `verify_files` without it."""
+        size, frontier = self.log.frontier()
+        return VerifyJob(size, frontier, len(self.checkpoints))
+
+    def verify_files(self, job: "VerifyJob", *, on_progress: Callable[[int], None] | None = None,
+                     pause_s: float = 0.0, stop: Any = None) -> "VerifyResult":
+        """Recompute the log from `leaves.bin` up to `job.size`: every node
+        against `nodes.bin`, every checkpoint up to `job.checkpoints` (form,
+        tenant, signature, store, order, root), and the frontier the open log
+        holds. Reads only, so it runs beside the writer without the lock (the
+        files are append-only below `job.size`, and a reopen in the meantime
+        makes the caller discard the result). `on_progress(leaves_done)` runs
+        after each 1 MiB read; `pause_s` sleeps there (a low-priority run);
+        `stop` (a threading.Event) ends it early with kind "stopped".
+
+        Result kinds: "ok"; "log" (the leaves or checkpoints do not verify:
+        halt); "nodes" (only `nodes.bin` or the loaded frontier differs);
+        "error" (an I/O error; try again later); "stopped"."""
+        class _Stopped(Exception):
+            pass
+
+        def chunk(done: int) -> None:
+            if on_progress is not None:
+                on_progress(done)
+            if stop is not None and stop.is_set():
+                raise _Stopped
+            if pause_s:
+                time.sleep(pause_s)
+
+        who = f"tenant {self.tenant_id!r}"
+        scratch = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
+        stream = tile_store.TreeStream(scratch, job.size, None, on_chunk=chunk)
+        try:
+            prev: dict | None = None
+            if job.checkpoints:
+                with open(self.dir / CHECKPOINTS, "rb") as f:
+                    for n in range(1, job.checkpoints + 1):
+                        line = f.readline()
+                        if not line.endswith(b"\n"):
+                            return VerifyResult(False, "log", f"{who}: {CHECKPOINTS} line {n} is gone")
+                        cp = self._parse_line(line[:-1], n)
+                        self._check_signed(cp)
+                        if prev is not None and (cp["tree_size"] < prev["tree_size"]
+                                                 or cp["time_ms"] < prev["time_ms"]):
+                            return VerifyResult(False, "log", f"{who}: checkpoint {n} goes backwards")
+                        if cp["tree_size"] > job.size:
+                            return VerifyResult(False, "log", f"{who}: checkpoint {n} covers {cp['tree_size']} "
+                                                              f"leaves, the log held {job.size}")
+                        stream.advance_to(cp["tree_size"])
+                        if scratch.root().hex() != cp["root_hash"]:
+                            return VerifyResult(False, "log", f"{who}: stored leaves do not match checkpoint {n} "
+                                                              f"(tree_size {cp['tree_size']})")
+                        prev = cp
+            stream.finish()
+        except _Stopped:
+            return VerifyResult(False, "stopped", "")
+        except LogIntegrityError as exc:
+            return VerifyResult(False, "log", str(exc))
+        except tile_store.TreeReadError as exc:
+            return VerifyResult(False, "log", f"{who}: {exc}")
+        except OSError as exc:
+            return VerifyResult(False, "error", f"{who}: reading the log failed ({exc!r})")
+        finally:
+            stream.abort()
+        if on_progress is not None:
+            on_progress(job.size)
+        if stream.mismatch_at is not None:
+            return VerifyResult(False, "nodes", f"{who}: {NODES} differs from the hashes recomputed from {LEAVES} "
+                                                f"(node {stream.mismatch_at})")
+        if scratch.frontier() != (job.size, job.frontier):
+            return VerifyResult(False, "nodes", f"{who}: the tree held in memory does not match {LEAVES}")
+        return VerifyResult(True, "ok", "")
+
+    def halt(self, reason: str) -> str:
+        """Write `HALT` (a failed background verify): every later open refuses
+        this log until an operator removes it. Returns a note for the log."""
+        return self._write_halt(reason)
 
     def _verify_streamed(self, cp: dict, prev: dict | None, stream: tile_store.TreeStream, n_leaves: int) -> None:
         """Advance the leaf stream to `cp`'s tree size, then run every check a
