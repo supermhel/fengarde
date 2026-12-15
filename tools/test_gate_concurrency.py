@@ -5,22 +5,29 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
     python tools/test_gate_concurrency.py
 
 Why: several sessions build PRs on one machine. Concurrent ``run_all_tests.sh`` runs used to collide on fixed test
-ports (``services/shared/test_runner.py`` counted health ports up from 8099), so a shared lock,
-``~/.fengarde-gate.lock``, serialised them. The suites below are the ones that bind real sockets for a server whose
-port a client must learn: the runner health server (in process), the real ws1 daemon (subprocess; health, mTLS and
-syslog-TLS ports read back from its log) and the PLC twin's Modbus server. Each now binds port 0 and reads the
-OS-assigned port back, so two copies started together must both pass.
+ports (``services/shared/test_runner.py`` counted health ports up from 8099; on Windows ``SO_REUSEADDR`` let both runs
+bind it and one run's ``/metrics`` request reached the other run's server), so a shared lock,
+``~/.fengarde-gate.lock``, serialised them. The suites below start a server whose port a client must learn: the runner
+health server (in process), the real ws1 daemon (subprocess; health, mTLS and syslog-TLS ports read back from its log)
+and the PLC twin's Modbus server. Each now binds port 0 and reads the OS-assigned port back, so two copies started
+together must both pass.
 
 Checks:
-  (a) every suite passes twice when both copies run at the same time (with wall-clock times)
-  (b) negative control: a server binding a port another process already holds fails loudly, so this harness can see
-      a fixed-port collision, it is not just passing everything
+  (a) every suite passes twice when both copies run at the same time (with each run's wall-clock time)
+  (b) negative control through the SAME harness: two copies of a tiny suite that serves on one FIXED port the old way
+      (``ThreadingHTTPServer``, ``SO_REUSEADDR``) and asks it five times for its own token. At least one copy must
+      fail (Linux: the second bind fails; Windows: both bind and one copy gets the other's answers). So a suite that
+      regresses to a fixed port turns check (a) red; it is not just passing everything.
+
+Child output goes to temporary files, not pipes: a Windows pipe holds 4 KB, and a suite that prints more blocks until
+someone reads it (the first version of this harness only polled, and deadlocked on Windows).
 """
 from __future__ import annotations
 
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -29,11 +36,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # Suites that bind a server socket a client then connects to (the gate runs each from the repo root, as here).
 SUITES = [
     "services/shared/test_runner.py",
+    "services/ws1-collectors/test_main_health_metrics.py",
     "services/ws1-collectors/test_http_json_sender_tokens.py",
+    "services/ws1-collectors/test_client_cert_identity.py",
     "eval/twin/test_plc_server.py",
 ]
 COPIES = 2
-TIMEOUT_S = 240
+TIMEOUT_S = 300
 
 FAILS: list[str] = []
 
@@ -44,62 +53,102 @@ def check(cond: bool, msg: str) -> None:
         FAILS.append(msg)
 
 
-def run_concurrently() -> None:
+def run_at_once(argvs: list[list[str]]) -> list[tuple[int | None, float, str]]:
+    """Start every argv at once; return (returncode or None on timeout, seconds, output) per argv, in order."""
     procs = []
     t0 = time.monotonic()
-    for suite in SUITES:
-        for copy in range(COPIES):
-            p = subprocess.Popen([sys.executable, suite], cwd=str(ROOT), stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            procs.append((suite, copy, p, time.monotonic()))
-    # Each process's own end time: poll them all, so a slow suite does not inflate a fast one's figure. Output is
-    # read only after exit; each suite prints well under a pipe buffer.
+    for argv in argvs:
+        out = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        p = subprocess.Popen(argv, cwd=str(ROOT), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        procs.append((p, out, time.monotonic()))
     ended: dict[int, float] = {}
     while len(ended) < len(procs) and time.monotonic() - t0 < TIMEOUT_S:
-        for i, (_s, _c, p, _t) in enumerate(procs):
+        for i, (p, _out, _t) in enumerate(procs):
             if i not in ended and p.poll() is not None:
                 ended[i] = time.monotonic()
         time.sleep(0.05)
-    for i, (suite, copy, p, started) in enumerate(procs):
+    results = []
+    for i, (p, out, started) in enumerate(procs):
         if i not in ended:
             p.kill()
-        out, _ = p.communicate()
-        took = ended.get(i, time.monotonic()) - started
-        ok = p.returncode == 0
-        check(ok, f"(a) {suite} copy {copy + 1}/{COPIES} rc={p.returncode} in {took:.1f}s")
-        if not ok:
-            print("\n".join("       | " + line for line in out.splitlines()[-25:]))
-    print(f"       all {len(procs)} runs at once: {time.monotonic() - t0:.1f}s wall clock")
+            p.wait()
+        out.seek(0)
+        text = out.read()
+        out.close()
+        results.append((p.returncode if i in ended else None, ended.get(i, time.monotonic()) - started, text))
+    return results
 
 
-_HOLDER = """
-import socket, sys
-s = socket.socket()
+def concurrent_suites() -> None:
+    argvs = [[sys.executable, suite] for suite in SUITES for _ in range(COPIES)]
+    t0 = time.monotonic()
+    results = run_at_once(argvs)
+    for n, (argv, (rc, took, text)) in enumerate(zip(argvs, results)):
+        state = f"rc={rc}" if rc is not None else f"TIMED OUT after {TIMEOUT_S}s (killed)"
+        check(rc == 0, f"(a) {argv[1]} copy {n % COPIES + 1}/{COPIES} {state} in {took:.1f}s")
+        if rc != 0:
+            print("\n".join("       | " + line for line in text.splitlines()[-25:]))
+    print(f"       all {len(argvs)} runs at once: {time.monotonic() - t0:.1f}s wall clock")
+
+
+# The old pattern on purpose: a fixed port shared by both copies, a server with SO_REUSEADDR, a client that trusts
+# whatever answers. Each copy waits until both have tried to bind, asks five times, then waits until both are done
+# asking before it closes, so the two servers overlap for the whole exchange.
+_FIXED_PORT_SUITE = r"""
+import os, sys, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+port, token, sync = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+def mark(name):
+    open(os.path.join(sync, f"{name}.{token}"), "w").close()
+
+def wait_for(name, n=2, timeout=20.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and sum(f.startswith(name + ".") for f in os.listdir(sync)) < n:
+        time.sleep(0.05)
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = token.encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+
 try:
-    s.bind(("127.0.0.1", int(sys.argv[1])))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
 except OSError as exc:
-    print("bind failed:", exc)
-    sys.exit(3)
-sys.exit(0)
+    mark("bound"); mark("asked")
+    print("bind failed:", exc); sys.exit(1)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+mark("bound"); wait_for("bound")
+answers = []
+for _ in range(5):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+        answers.append(r.read().decode())
+mark("asked"); wait_for("asked")
+srv.shutdown(); srv.server_close()
+print("answers:", answers)
+sys.exit(0 if answers == [token] * 5 else 1)
 """
 
 
 def negative_control() -> None:
-    # Hold a port (as a first gate run's fixed-port server would), then start a second process that binds the same
-    # port the old way. It must fail: a real collision is visible to the harness, not silently tolerated.
-    with socket.socket() as held:
-        if sys.platform == "win32":
-            held.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", 0), 1)
-        held.bind(("127.0.0.1", 0))
-        held.listen(1)
-        port = held.getsockname()[1]
-        r = subprocess.run([sys.executable, "-c", _HOLDER, str(port)], capture_output=True, text=True, timeout=60)
-    check(r.returncode == 3 and "bind failed" in r.stdout,
-          f"(b) a second bind of a held port fails loudly (rc={r.returncode}): fixed-port collisions are detectable")
+    with socket.socket() as probe:        # any free port number; both copies then use it as their FIXED port
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with tempfile.TemporaryDirectory() as sync:
+        argvs = [[sys.executable, "-c", _FIXED_PORT_SUITE, str(port), f"copy{i}", sync] for i in (1, 2)]
+        results = run_at_once(argvs)
+    rcs = [rc for rc, _t, _o in results]
+    detail = "; ".join(f"rc={rc}: {(o.strip().splitlines() or [''])[-1][:90]}" for rc, _t, o in results)
+    check(any(rc != 0 for rc in rcs),
+          f"(b) two copies of a fixed-port suite at once: at least one fails, so a fixed-port regression is caught "
+          f"({detail})")
 
 
 def main() -> int:
-    run_concurrently()
+    concurrent_suites()
     negative_control()
     print()
     if FAILS:

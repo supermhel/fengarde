@@ -539,10 +539,11 @@ def main() -> int:
 
     # 7. the real daemon -------------------------------------------------------------------------------------
     # Every port is 0: the OS picks them and the daemon's own log lines announce them (no probe-then-bind race, so
-    # concurrent gate runs on one machine cannot collide).
+    # concurrent gate runs on one machine cannot collide). FENGARDE_LOG_LEVEL=info keeps those info lines printed
+    # whatever level the caller's shell sets.
     def daemon_env(**extra):
         env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
-               "PORT": "0", "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0",
+               "FENGARDE_LOG_LEVEL": "info", "PORT": "0", "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0",
                "SYSLOG_TCP_HOST": "127.0.0.1", "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1",
                "INGEST_HTTP_PORT": "0", "INGEST_MTLS_HOST": "127.0.0.1", "INGEST_MTLS_PORT": "0",
                "INGEST_MTLS_CERT_FILE": S.pem, "INGEST_MTLS_KEY_FILE": S.key_pem,

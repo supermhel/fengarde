@@ -13,7 +13,8 @@ machine never collide. Checked here:
   (c) FC 1 reads the pump-enable coil; FC 5 writes it
   (d) an out-of-range read answers Modbus exception 0x02, not a dropped connection
   (e) the production default is still 15020 (constructor and CLI), and a non-loopback bind is still refused
-  (f) two servers started at once get two different ports (the concurrency property itself)
+
+Two copies of this file running at once is the concurrency proof itself: ``tools/test_gate_concurrency.py`` does that.
 
 Wire format pinned AS IT IS: a successful response carries the data after the function code but not the function-code
 byte itself (``_handle`` sends ``_dispatch``'s result as is); exception responses do carry ``fc | 0x80``. Real Modbus
@@ -46,10 +47,14 @@ def check(cond: bool, msg: str) -> None:
 
 
 def start(sim: PLCSim) -> tuple[ModbusServer, int]:
+    """Serve on an OS-assigned port; the port is 0 if the server did not come up within 5 s (a bind error, say)."""
     srv = ModbusServer(sim, port=0)
     bound: queue.Queue = queue.Queue()
     threading.Thread(target=srv.serve, kwargs={"on_bound": bound.put}, daemon=True).start()
-    return srv, bound.get(timeout=5)
+    try:
+        return srv, bound.get(timeout=5)
+    except queue.Empty:
+        return srv, 0
 
 
 def request(conn: socket.socket, tx: int, pdu: bytes) -> bytes:
@@ -75,6 +80,9 @@ def main() -> int:
     sim.step(10)
     srv, port = start(sim)
     check(port != 0 and srv.port == port, f"(a) port 0 is announced as the real bound port ({port})")
+    if port == 0:
+        print("[FAIL] PLC twin Modbus server: the server did not start, nothing else can be checked")
+        return 1
 
     with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
         resp = request(conn, 1, struct.pack(">BHH", 3, REG_SETPOINT, 2))
@@ -112,9 +120,6 @@ def main() -> int:
     except ValueError:
         refused = True
     check(refused, "(e) a non-loopback bind is still refused")
-
-    _srv2, port2 = start(PLCSim(seed=2))
-    check(port2 not in (0, port), f"(f) a second server started alongside gets its own port ({port} vs {port2})")
 
     print()
     if FAILS:

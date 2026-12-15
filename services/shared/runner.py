@@ -693,7 +693,11 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             ("0.0.0.0", health_port),
             _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check))
         if on_health_bound is not None:
-            on_health_bound(health_srv.server_address[1])
+            try:
+                on_health_bound(health_srv.server_address[1])
+            except BaseException:
+                health_srv.server_close()
+                raise
         health_thread = threading.Thread(
             target=health_srv.serve_forever, name="health", daemon=True)
         health_thread.start()

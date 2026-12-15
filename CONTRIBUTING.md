@@ -186,14 +186,21 @@ ruff check services/ tools/
 CI gates the eval tiers. It runs them as parallel jobs (table above), so there is no need to run them on your machine
 first. Run one locally only to reproduce a CI failure.
 
-Several gate runs can share one machine. Every test that starts a server binds port 0 and reads the OS-assigned port
-back (`shared.runner.serve(on_health_bound=...)`, `ModbusServer.serve(on_bound=...)`, the ws1 daemon's own log lines),
-and temporary files go to per-run `tempfile` directories, so two runs do not collide on a port or a path.
-`tools/test_gate_concurrency.py` (fast tier) proves it: it starts two copies of each port-binding suite at once and
-needs both to pass. The eval tiers of one checkout share their output files (`eval/twin/out/`,
-`eval/adversarial/out/`, the `*.latest.json` files) and `eval-report` / `eval-gates` read what the earlier tiers wrote,
-so run eval tiers side by side only from separate checkouts or worktrees. The shared lock some contributors use, `~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it
-only to limit CPU load when several runs would start at once.
+Several gate runs can share one machine. The tests that start a server and connect to it bind port 0 and read the
+OS-assigned port back (`shared.runner.serve(on_health_bound=...)`, `ModbusServer.serve(on_bound=...)`, the ws1
+daemon's own log lines), and temporary files go to per-run `tempfile` directories. `tools/test_gate_concurrency.py`
+(fast tier) starts two copies of each of those suites at once and needs both to pass; a fixed-port control shows it
+fails when a suite shares a port. Two places still take a free port by probing first, because the code under test
+needs a number: the `SYSLOG_EXTRA_LISTENERS` spec strings in `services/ws1-collectors/test_port_source_type.py` (the
+grammar rejects port 0) and the closed-port URL in `services/ws3-indexer/test_inventory_write.py`. Another process
+would have to take the same port within milliseconds to break one.
+
+A run writes its outputs into the checkout: the fast tier writes `eval/attack/out/`, and the eval tiers write
+`eval/twin/out/`, `eval/adversarial/out/` and the `*.latest.json` files, which `eval-report` and `eval-gates` read
+back. So run the same tier twice, or eval tiers that feed each other, from separate checkouts or worktrees; `fast`
+and `eval-twin` were run side by side in one checkout when this was written (PR #328). The shared lock some contributors use,
+`~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it only to limit CPU load when several runs would
+start at once.
 
 ### Dependabot relocks
 

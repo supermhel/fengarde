@@ -80,8 +80,10 @@ def run_daemon(tokens_path: str, *, expect_exit: bool, timeout: float = 60.0,
     import time  # noqa: PLC0415
     from testkit_daemon import LogTail, stop  # noqa: PLC0415
     # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs).
+    # FENGARDE_LOG_LEVEL=info: the port is read from an info line, so a quieter level in the caller's shell must not
+    # hide it.
     env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
-           "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": "0",
+           "FENGARDE_LOG_LEVEL": "info", "FENGARDE_INGEST_SENDER_TOKENS_FILE": tokens_path, "PORT": "0",
            "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE", *drop_env):

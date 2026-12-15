@@ -261,8 +261,10 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=Non
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
     from testkit_daemon import LogTail, stop  # noqa: PLC0415
-    # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs).
-    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1", "PORT": "0",
+    # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs);
+    # FENGARDE_LOG_LEVEL=info so a quieter level in the caller's shell cannot hide that line.
+    env = {**os.environ, "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1",
+           "FENGARDE_LOG_LEVEL": "info", "PORT": "0",
            "SYSLOG_UDP_HOST": udp_host, "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": tcp_host,
            "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0"}
     for k in ("FENGARDE_INGEST_TOKEN", "FENGARDE_INGEST_DEV_LOOPBACK", "FENGARDE_PROFILE",
