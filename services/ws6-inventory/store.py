@@ -59,7 +59,7 @@ def _validated_tenant(tenant_id) -> str:
         return DEFAULT_TENANT
     if tenant_id == DEFAULT_TENANT:
         return DEFAULT_TENANT
-    if not isinstance(tenant_id, str) or not _TENANT_ID_PATTERN.match(tenant_id):
+    if not isinstance(tenant_id, str) or _TENANT_ID_PATTERN.fullmatch(tenant_id) is None:
         raise InvalidTenantId(
             f"invalid tenant_id {tenant_id!r}: must be lowercase alphanumeric/hyphen, "
             f"1-63 chars, no leading/trailing hyphen")
