@@ -178,7 +178,9 @@ claims:
     every PR: it builds and boots the stack, sends a two-stage lab attack over UDP
     syslog, waits until WS-8's incident is in OpenSearch, and runs check.mjs with
     FENGARDE_E2E_STRICT=1, where a missing alarm row or incident fails instead of
-    being skipped. Scale and breadth are stated as limits in the next row
+    being skipped. First run: CI run 49471941192, job container-smoke, 2026-12-15 on
+    PR #320 head bfb3953b: incidents in OpenSearch 0 before the attack and 1 after,
+    check.mjs strict 95/95. Scale and breadth are stated as limits in the next row
     (intro-limits) and in perf-live. Internal siem.* contract fields and siem-*
     container names stay as they are.
   exit: "The README drops the job-not-scale qualification (row intro-limits); make e2e, integration_e2e or test_fengarde_demo goes red; or CI job container-smoke no longer reads the alert and incident from OpenSearch in the console (check.mjs strict)."
@@ -699,7 +701,9 @@ claims:
     with CHAOS_IP_OFFSET=100 (scenarios from 203.0.113.101-140), because the job's
     companion e2e step sends from 203.0.113.21 and .77 earlier on the same stack, and a
     scenario on .21 could otherwise count that alert as a duplicate when its past
-    minute window overlaps.
+    minute window overlaps. First run: CI run 49471941192, job container-smoke,
+    2026-12-15 on PR #320 head bfb3953b: scenarios=40 lost=0 duplicated=0
+    distinct_alert_ids=0, 7 services killed mid-replay, PASS.
   exit: "CI job container-smoke's chaos step fails (a lost or duplicated alert)."
 
 - id: cap-ha
@@ -776,7 +780,10 @@ claims:
     generated passwords (masked, never printed), a two-stage lab attack makes a real
     incident, then check.mjs runs with FENGARDE_E2E_STRICT=1 (no alarm row or no
     incident is a failure, not a skipped check) and mfa.mjs signs in through the form
-    with a TOTP code. The runner's preinstalled Google Chrome drives it.
+    with a TOTP code. The runner's preinstalled Google Chrome drives it. First run:
+    CI run 49471941192, job container-smoke, 2026-12-15 on PR #320 head bfb3953b:
+    check.mjs strict 95/95, mfa.mjs 7/7. The script has gained checks since the 93
+    counted on 2026-12-02; the summary keeps the dated count.
   exit: "CI job container-smoke's check.mjs or mfa.mjs step fails."
 
 - id: cap-static-demo
@@ -1391,7 +1398,9 @@ claims:
     expected exactly seven rows. prom.mjs now reads the expected targets from
     infra/prometheus.yml and needs each one listed and up. The README's "seven" sits
     in its dated "Proven live 2026-12-02" sentence, which was true on that date, so it
-    is left as written.
+    is left as written. First run: CI run 49471941192, job container-smoke,
+    2026-12-15 on PR #320 head bfb3953b: prometheus targets up 8 of 8 configured,
+    prom.mjs 3/3 (the panel lists all 8 targets, all up).
   exit: "CI job container-smoke's prom.mjs step fails."
 
 # --------------------------------------------------- Evaluation & detection quality

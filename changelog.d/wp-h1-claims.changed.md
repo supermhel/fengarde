@@ -18,3 +18,6 @@
   `check.mjs` gains `FENGARDE_E2E_STRICT=1`: with it set, no alarm row, incident or graph edge to open is a
   failure instead of a skipped check. CI job `console` also builds the demo mode from source and checks its
   recorded-data labels.
+  `prom.mjs` now reads the scrape targets from `infra/prometheus.yml` (eight since `ws10-sealer`; it expected
+  seven and missed two-digit service names). The chaos step runs on its own IP block (`CHAOS_IP_OFFSET`). The
+  first run (CI run 49471941192, 2026-12-15) passed every new step; the four rows cite it.
