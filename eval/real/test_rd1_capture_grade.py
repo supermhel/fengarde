@@ -34,6 +34,7 @@ import rd1_capture_grade as g  # noqa: E402
 FAILS: list = []
 HOST = "LABHOST-A"
 USER = "labuser"
+DOMAIN = "LABDOM"  # differs from HOST, so the Computer field is the only source of HOST (mutant M8)
 T0 = datetime(2026, 1, 15, 10, 0, 0, tzinfo=timezone(timedelta(hours=1)))
 COMMITTED = HERE / "rd1-grade-2026-12-10.json"
 W = "C:\\Windows\\System32\\"
@@ -63,7 +64,7 @@ class _Cap:
 
     def start(self, at, pid, image, creator, parent_image, cmd, guid=None, parent_guid=None, sysmon=True):
         rec = self._base("Security", 4688, at, "Microsoft-Windows-Security-Auditing")
-        rec["EventData"] = {"SubjectUserName": USER, "SubjectDomainName": HOST, "SubjectUserSid": "S-1-5-21-1-2-3-1001",
+        rec["EventData"] = {"SubjectUserName": USER, "SubjectDomainName": DOMAIN, "SubjectUserSid": "S-1-5-21-1-2-3-1001",
                             "NewProcessId": hex(pid), "NewProcessName": W + image, "ProcessId": hex(creator),
                             "ParentProcessName": W + parent_image, "CommandLine": cmd, "TokenElevationType": "%%1936",
                             "TargetUserName": "-", "TargetDomainName": "-", "MandatoryLabel": "S-1-16-12288"}
@@ -75,15 +76,15 @@ class _Cap:
         s = self._base("Microsoft-Windows-Sysmon/Operational", 1, at, "Microsoft-Windows-Sysmon")
         s["EventData"] = {"RuleName": "-", "UtcTime": (at + timedelta(milliseconds=250)).astimezone(
             timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], "ProcessGuid": guid, "ProcessId": str(pid),
-            "Image": W + image, "CommandLine": cmd, "CurrentDirectory": W, "User": f"{HOST}\\{USER}",
+            "Image": W + image, "CommandLine": cmd, "CurrentDirectory": W, "User": f"{DOMAIN}\\{USER}",
             "LogonId": "0x1", "IntegrityLevel": "High", "Hashes": "SHA256=00", "ParentProcessGuid": parent_guid,
             "ParentProcessId": str(creator), "ParentImage": W + parent_image, "ParentCommandLine": parent_image,
-            "ParentUser": f"{HOST}\\{USER}"}
+            "ParentUser": f"{DOMAIN}\\{USER}"}
         self._emit(s, at)
 
     def exit(self, at, pid, image):
         rec = self._base("Security", 4689, at, "Microsoft-Windows-Security-Auditing")
-        rec["EventData"] = {"SubjectUserName": USER, "SubjectDomainName": HOST, "Status": "0x0",
+        rec["EventData"] = {"SubjectUserName": USER, "SubjectDomainName": DOMAIN, "Status": "0x0",
                             "ProcessId": hex(pid), "ProcessName": W + image}
         self._emit(rec, at)
 
@@ -100,9 +101,15 @@ def G(n: int) -> str:
     return "{6C5FE7FC-0000-0000-%04X-000000000100}" % n
 
 
-def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False) -> Path:
+def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False, forge_net1_parent: bool = False,
+          unlabelled: bool = False, audit_cases: bool = False, ambiguous_4688: bool = False) -> Path:
     """svchost (parent unseen, warms the host) ... 65 s later: powershell -> net -> net1 (net user /add, both alert),
-    powershell -> cmd -> whoami, the cmd exits, a NEW cmd reuses its pid and starts another whoami."""
+    powershell -> cmd -> whoami, the cmd exits, a NEW cmd reuses its pid and starts another whoami.
+
+    Variants: ``forge_net1_parent`` (net1's Sysmon ParentProcessGuid names schtasks: the keyed link changes, the
+    Security audit does not), ``unlabelled`` (a child with no Sysmon twin that the tracker links), ``audit_cases`` (a
+    child of an exited pid; a child naming a live pid with another image), ``ambiguous_4688`` (two 4688 claim one
+    Sysmon 1)."""
     c = _Cap()
     s = lambda sec: T0 + timedelta(seconds=sec)  # noqa: E731
     c.start(s(0), 0x40, "svchost.exe", 0x4, "services.exe", "svchost.exe -k netsvcs", G(1), G(99))
@@ -110,7 +117,8 @@ def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False) -
             G(2), G(98))
     c.start(s(70), 0x600, "net.exe", 0x500, "WindowsPowerShell\\v1.0\\powershell.exe", "net user fbtest Pw1 /add",
             G(3), G(2))
-    c.start(s(70), 0x700, "net1.exe", 0x600, "net.exe", "C:\\Windows\\system32\\net1 user fbtest Pw1 /add", G(4), G(3))
+    c.start(s(70), 0x700, "net1.exe", 0x600, "net.exe", "C:\\Windows\\system32\\net1 user fbtest Pw1 /add", G(4),
+            G(10) if forge_net1_parent else G(3))
     c.exit(s(71), 0x700, "net1.exe")
     c.exit(s(71), 0x600, "net.exe")
     # Two more rules on the same host and account, so ws8 promotes an incident (one rule alone never does).
@@ -120,6 +128,12 @@ def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False) -
     c.start(s(73), 0x900, "WindowsPowerShell\\v1.0\\powershell.exe", 0x500, "WindowsPowerShell\\v1.0\\powershell.exe",
             "powershell.exe -enc VwByAGkAdABlAC0ASABvAHMAdAA=", G(11), G(2))
     c.exit(s(74), 0x900, "powershell.exe")
+    if unlabelled:  # its parent (powershell) is tracked, but no Sysmon twin labels it: strict precision counts it wrong
+        c.start(s(74), 0xA00, "conhost.exe", 0x500, "WindowsPowerShell\\v1.0\\powershell.exe", "conhost.exe 0x4",
+                sysmon=False)
+    if audit_cases:  # creator pid 0x600 (net.exe) has exited; creator 0x500 is alive but the named image is wrong
+        c.start(s(74), 0xB00, "conhost.exe", 0x600, "net.exe", "conhost.exe 0x4", sysmon=False)
+        c.start(s(74), 0xC00, "conhost.exe", 0x500, "explorer.exe", "conhost.exe 0x4", sysmon=False)
     c.start(s(75), 0x100, "cmd.exe", 0x500, "WindowsPowerShell\\v1.0\\powershell.exe", "cmd.exe /c whoami", G(5), G(2))
     c.start(s(76), 0x200, "whoami.exe", 0x100, "cmd.exe", "whoami", G(6), G(5))
     c.exit(s(76), 0x200, "whoami.exe")
@@ -128,6 +142,8 @@ def build(folder: Path, *, wrong_truth: bool = False, ambiguous: bool = False) -
     c.start(s(78), 0x300, "whoami.exe", 0x100, "cmd.exe", "whoami", G(8), G(5) if wrong_truth else G(7))
     if ambiguous:  # a second Sysmon 1 for the same pid + image inside 1 s: the 4688 cannot be paired uniquely
         c.sysmon_start(s(78), 0x300, "whoami.exe", 0x100, "cmd.exe", "whoami", G(9), G(7))
+    if ambiguous_4688:  # a second 4688 for the same pid + image in the window, without a twin of its own
+        c.start(s(78), 0x300, "whoami.exe", 0x100, "cmd.exe", "whoami", sysmon=False)
     c.exit(s(79), 0x300, "whoami.exe")
     c.exit(s(80), 0x100, "cmd.exe")
     return c.write(folder)
@@ -172,10 +188,38 @@ def test_truth_and_reconstructed(tmp: Path):
     ctl = res["reconstructed"]["controls"]
     check(ctl["shift_1h"]["ok"] and ctl["drop_exits"]["ok"], f"shift_1h and drop_exits behave on real-shaped data ({ctl})")
 
-    # Independence: the system under test never sees Sysmon (identical output with every Sysmon record deleted).
-    stripped = dict(cap, records=[r for r in recs if r["rec"]["Channel"] == g.SECURITY])
-    check(g.run([cap], g.security_only)["pred"] == g.run([stripped], g.security_only)["pred"],
-          "Sysmon records never reach the reconstructed system under test")
+    # Independence (review F1): spy on what grade() itself hands to ws2. No Sysmon record may reach a reconstructed run
+    # (baseline or control); the causal run must see Sysmon (else the spy proves nothing).
+    seen: dict = {}
+    g._SPY = lambda label, r: seen.setdefault(label, set()).add(r["rec"].get("Channel"))
+    try:
+        g.grade([cap])
+    finally:
+        g._SPY = None
+    recon = {k: v for k, v in seen.items() if k.startswith("reconstructed")}
+    check(set(recon) == {"reconstructed", "reconstructed:shift_1h", "reconstructed:mirror", "reconstructed:drop_exits"},
+          f"every reconstructed run is observed by the spy ({sorted(seen)})")
+    check(all(g.SYSMON not in v for v in recon.values()), "NEGATIVE: no Sysmon record reaches a reconstructed run")
+    check(g.SYSMON in seen.get("causal", set()), "the causal run does receive Sysmon (the spy can see it)")
+
+    # Controls (review F3): only 3 of the 12 proposal 6.3 controls run here, so the cell can never pass.
+    check(ctl["controls_not_run"] and not ctl["all_ok"], "NEGATIVE: controls not run keep all_ok False")
+    check(set(ctl["controls_not_run"]) | {"shift_1h", "mirror", "drop_exits"} == set(g.REQUIRED_CONTROLS),
+          "controls_not_run names every proposal 6.3 control that did not run")
+    check(ctl["mirror"]["ok"] == g.mirror_ok(ctl["mirror"]["emitted"], ctl["mirror"]["baseline"]),
+          "mirror.ok is the twin's bar")
+    check(not g.mirror_ok(1, 2) and g.mirror_ok(0, 2) and g.mirror_ok(5, 100) and not g.mirror_ok(6, 100),
+          "NEGATIVE: the mirror bar (<= 5 % of baseline) refuses one link on a baseline of 2")
+    full = {c: {"ok": True} for c in g.REQUIRED_CONTROLS}
+    check(g.controls_ok({**full, "controls_not_run": []}), "all 12 controls held -> controls_ok")
+    check(not g.controls_ok({**full, "controls_not_run": ["pid_shuffle"]}) and
+          not g.controls_ok({**{c: v for c, v in full.items() if c != "swap"}, "controls_not_run": []}) and
+          not g.controls_ok({**full, "mirror": {"ok": False}, "controls_not_run": []}),
+          "NEGATIVE: a missing, unrun or failing control -> not controls_ok")
+    plenty = {"cells": {"win_security/lifetime_tracked": {
+        "n": 400, "precision": g.rl._rate(400, 400), "hosts": {"machine-1": 200, "machine-2": 200}}}}
+    verdict = g.rl.gate(plenty, g.controls_ok(ctl))["cells"]["win_security/lifetime_tracked"]["verdict"]
+    check(verdict == "fail", f"NEGATIVE: enough data on 2 machines still fails while controls are missing ({verdict})")
 
     # Can say no: Sysmon says the second whoami belongs to the FIRST cmd; the tracker (correctly by 4688) disagrees.
     bad = g.grade([_load(build(tmp / "wrong", wrong_truth=True))], with_controls=False)["reconstructed"]["tracker"]
@@ -184,6 +228,14 @@ def test_truth_and_reconstructed(tmp: Path):
 
     amb = g.pair_sysmon(_load(build(tmp / "amb", ambiguous=True))["records"])
     check(amb["ambiguous"] == 1 and amb["paired"] == 9, f"an ambiguous twin is counted, never used ({amb})")
+    amb2 = g.pair_sysmon(_load(build(tmp / "amb2", ambiguous_4688=True))["records"])
+    check(amb2["ambiguous"] == 2 and amb2["paired"] == 9,
+          f"NEGATIVE: two 4688 claiming one Sysmon 1 are both ambiguous ({amb2})")
+
+    # Strict precision (review F4, M3): a linked child that no Sysmon twin labels counts as wrong.
+    un = g.grade([_load(build(tmp / "unl", unlabelled=True))], with_controls=False)["reconstructed"]["tracker"]
+    check(un["emitted_unlabelled_counted_wrong"] == 1 and un["precision"]["k"] == un["precision"]["n"] - 1,
+          f"NEGATIVE: an unlabelled emitted link counts as wrong ({un['precision']})")
 
 
 def test_causal_half(tmp: Path):
@@ -201,12 +253,31 @@ def test_causal_half(tmp: Path):
     cmd2 = [r for r in starts if g._ed(r)["NewProcessId"] == hex(0x100)][1]
     check(audit[g._key(who2)] == g._key(cmd2), "audit truth in record order picks the reused pid's NEW cmd")
 
+    # Audit truth rules (review F4, M4/M5): an exited creator and a wrong parent image give no truth parent.
+    ac = _load(build(tmp / "audit", audit_cases=True))["records"]
+    at = g.audit_truth(ac)
+    orphan = [r for r in ac if g._is(r, g.SECURITY, 4688) and g._ed(r)["NewProcessId"] == hex(0xB00)][0]
+    misnamed = [r for r in ac if g._is(r, g.SECURITY, 4688) and g._ed(r)["NewProcessId"] == hex(0xC00)][0]
+    check(at[g._key(orphan)] is None, "NEGATIVE: a creator pid with a 4689 before the child is no audit parent")
+    check(at[g._key(misnamed)] is None, "NEGATIVE: a live creator pid with another image is no audit parent")
+
+    # Independence of the causal truth from the key (review F1, M10): Sysmon says net1's parent is schtasks, so ws8's
+    # keyed link becomes schtasks -> net1. The Security audit still says net -> net1: the link must grade as wrong.
+    forged = g.grade([_load(build(tmp / "forge", forge_net1_parent=True))], with_controls=False)["causal"]
+    check(forged["links_by_basis"].get("process_tree") == 1 and forged["graded"]["precision"]["value"] == 0.0,
+          f"NEGATIVE: a forged ProcessGuid link is graded wrong by the audit truth ({forged['graded']['precision']})")
+
 
 def test_machines_fail_closed(tmp: Path):
     folder = build(tmp / "m")
     p, m = g._parse_capture_arg(str(folder))
     check(m == g.DEFAULT_MACHINE and p == folder, "an undeclared capture is machine-1")
-    check(g._parse_capture_arg(f"{folder}=Bad Name")[1] == g.DEFAULT_MACHINE, "an invalid machine label is machine-1")
+    try:
+        g._parse_capture_arg(f"{folder}=Bad Name")
+        check(False, "NEGATIVE: an invalid machine label is refused")
+    except ValueError:
+        pass
+    check(g.main(["--capture", f"{folder}=lab_vm", "--no-controls"]) == 2, "main refuses an invalid machine label (rc 2)")
     one = g.grade([_load(folder, 0), _load(folder, 1)], with_controls=False)
     check(one["machines"] == [g.DEFAULT_MACHINE] and
           one["reconstructed"]["gate"]["cells"]["win_security/lifetime_tracked"]["hosts"] == 1,
@@ -219,7 +290,8 @@ def test_machines_fail_closed(tmp: Path):
 def test_privacy(tmp: Path):
     cap = _load(build(tmp / "priv"))
     private = g.private_strings([cap])
-    check({"labhost-a", "labuser"} <= private, f"host and account names are collected ({sorted(private)[:6]})")
+    check({"labhost-a", "labuser", "labdom"} <= private,
+          f"host (Computer only), account and domain names are collected ({sorted(private)[:6]})")
     check("system" not in private, "built-in principals are not private")
     res = g.grade([cap], with_controls=False)
     check(g.scrub_findings(res, private) == [], "the aggregate output carries no private string")
@@ -242,6 +314,10 @@ def test_committed_result():
           res["causal"]["gate"]["verdict"] == "insufficient_n",
           "committed result: both gates insufficient_n (one host) -- a PASS claim needs a new capture, not an edit")
     check(res["machines"] == ["machine-1"], "committed result: one machine")
+    ctl = res["reconstructed"]["controls"]
+    check(ctl.get("controls_not_run") and ctl.get("all_ok") is False,
+          "committed result: unrun proposal 6.3 controls are listed and keep all_ok False")
+    check("facts" in res and res["facts"]["causal_links"], "committed result carries the facts the claim rows cite")
 
 
 if __name__ == "__main__":

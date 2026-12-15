@@ -127,7 +127,7 @@
       "process_tree": 1
     },
     "non_gradable_by_reason": {},
-    "stream": "every record (Security + Sysmon), per-capture ingest token (scope observed)",
+    "stream": "every record (Security + Sysmon); a per-capture sender token stamped by this harness (scope observed as the twin measures it; ws1 is not in the path)",
     "truth": "Security 4688/4689 in EventRecordID order (independent of ProcessGuid)"
   },
   "dlq": {
@@ -152,6 +152,79 @@
       "Security|5379": 24
     }
   },
+  "facts": {
+    "causal_links": [
+      {
+        "basis": "process_tree",
+        "from_image": "net.exe",
+        "order": "concurrent",
+        "to_image": "net1.exe",
+        "trust": "observed"
+      }
+    ],
+    "children_whose_parent_start_is_not_in_stream_by_parent_image": {
+      "msedgewebview2.exe": 1,
+      "powershell.exe": 3495,
+      "services.exe": 6,
+      "svchost.exe": 10,
+      "winlogon.exe": 1
+    },
+    "reconstructed_links": [
+      {
+        "child_image": "conhost.exe",
+        "grade": "lifetime_tracked",
+        "parent_image": "appidpolicyconverter.exe"
+      },
+      {
+        "child_image": "conhost.exe",
+        "grade": "lifetime_tracked",
+        "parent_image": "mpcmdrun.exe"
+      }
+    ],
+    "same_pid_same_image_restart_gap_s": {
+      "1": 283,
+      "2": 489,
+      "3+": 2659
+    },
+    "top_images_4688": {
+      "cmd.exe": {
+        "distinct_pids": 575,
+        "starts": 4006
+      },
+      "conhost.exe": {
+        "distinct_pids": 5,
+        "starts": 5
+      },
+      "net.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "net1.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "powershell.exe": {
+        "distinct_pids": 5,
+        "starts": 5
+      },
+      "svchost.exe": {
+        "distinct_pids": 6,
+        "starts": 6
+      },
+      "taskhostw.exe": {
+        "distinct_pids": 4,
+        "starts": 4
+      },
+      "whoami.exe": {
+        "distinct_pids": 3,
+        "starts": 3
+      }
+    },
+    "truths_agree": {
+      "children_with_both_truths": 22,
+      "same_parent": 22
+    }
+  },
   "machines": [
     "machine-1"
   ],
@@ -166,6 +239,17 @@
   "reconstructed": {
     "controls": {
       "all_ok": false,
+      "controls_not_run": [
+        "swap",
+        "pid_shuffle",
+        "pid_compress",
+        "drop_parent_starts",
+        "arrival_jitter",
+        "state_loss",
+        "clock_step",
+        "cross_host",
+        "ancestor_chain"
+      ],
       "drop_exits": {
         "emitted": 2,
         "grades": {
@@ -176,10 +260,79 @@
       },
       "mirror": {
         "baseline": 2,
+        "children_outside_guard_in_both": {
+          "baseline_links": 1,
+          "children": 1527,
+          "mirror_links": 0
+        },
         "emitted": 9,
         "must": "emitted <= 0.05 x baseline",
         "ok": false,
-        "parent_is_a_pid_reuse": 9,
+        "wrong_links": [
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "hostname.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "ipconfig.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "ping.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "conhost.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "net.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "net.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          },
+          {
+            "child_image": "whoami.exe",
+            "child_outside_guard_in_baseline": false,
+            "parent_image": "cmd.exe",
+            "parent_later_than_child_in_stream": true,
+            "true_parent_image": "cmd.exe"
+          }
+        ],
         "wrong_vs_sysmon_truth": 9
       },
       "shift_1h": {

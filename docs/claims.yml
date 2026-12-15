@@ -1579,13 +1579,17 @@ claims:
     - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     First real capture graded (RD1, Windows Sandbox, 2026-12-10, one machine; the capture stays local, the
-    aggregate result and file hashes are committed). The full pipeline (Security + Sysmon, per-capture
-    ingest token, scope observed) raised 12 alerts, 4 of them keyed, and ws8 emitted 1 process_tree link
-    (net.exe -> net1.exe). Truth comes from the Security 4688 / 4689 audit trail in record order, so it is
-    independent of the ProcessGuid key under test. That link matches its truth link in the right direction
-    (1 of 1, Wilson 95 % interval 0.21 to 1.0). causal_links.gate verdict insufficient_n: 1 gradable link
-    (needs 40), 1 storyline (needs 4), no basis with 15 links (needs 2). Suricata and Zeek: still nothing
-    real graded. The key_shuffle control was not run, because the gate stops at insufficient_n first.
+    aggregate result, file hashes and the facts cited here are committed in its "facts" section). The full
+    pipeline ran on Security + Sysmon, with a per-capture sender token stamped by the harness as the twin
+    does (scope observed; ws1 is not in the path). It raised 12 alerts, 4 of them keyed, and ws8 emitted
+    1 process_tree link (net.exe -> net1.exe). Truth comes from the Security 4688 / 4689 audit trail in
+    record order, which reads no ProcessGuid; the test shows it by forging a Sysmon parent GUID (the keyed
+    link then grades wrong). On this capture that audit truth and the Sysmon truth agree on 22 of 22
+    children. The one link matches its truth link in the right direction (1 of 1, Wilson 95 % interval
+    0.21 to 1.0). causal_links.gate verdict insufficient_n: 1 gradable link (needs 40), 1 storyline (needs
+    4), no basis with 15 links (needs 2). Suricata and Zeek: still nothing real graded. The key_shuffle
+    control was not run, because the gate stops at insufficient_n first. Known strict choice: a keyed link to
+    a later Sysmon 3/5/11 event of a process would count as a false link (that event is its own step).
   exit: >-
     Real captures with at least 40 gradable links over 4 storylines and 2 bases (process_tree from Sysmon
     on more attack runs, network_flow from a real Suricata or Zeek capture, roadmap RD2) pass the same gate
@@ -1644,26 +1648,36 @@ claims:
     - path: docs/design/proposals/2026-12-reconstructed-process-links.md
   note: >-
     First real capture graded (RD1, Windows Sandbox, 2026-12-10, one machine, 4060 Security 4688 and 4057
-    4689; the capture stays local, the aggregate result and file hashes are committed). The tracker ran on
-    the Security channel only, with Sysmon removed. Truth followed proposal 6.1: 4688 paired with Sysmon 1,
-    3535 pairs one-to-one, 524 ambiguous (4688 times are whole seconds and the churn reuses PIDs within a
-    second), 1 unpaired. The tracker emitted 2 links, both lifetime_tracked and both correct (Wilson 95 %
-    lower bound 0.34). Of 4060 children, 22 are gradable: 3513 have a parent that started before the capture
-    began reading (mostly the capture script itself, the parent of the 4000 churn processes), so its start is
-    not in the stream and the tracker correctly gives no link (no bare-PID guess); 525 are not paired.
-    20 of the 22 gradable children fall in the first 60 s (cold-host guard), so recall is 2 of 22.
-    Verdict per grade: insufficient_n (n 2 and 0 < 300, hosts 1 < 2; several sandbox runs on one machine
-    count as one host, proposal 6.4). Controls: shift_1h and drop_exits behave. mirror does NOT: 9 links
-    against a baseline of 2, all wrong, each to a later churn cmd.exe that reused the real parent's PID.
-    Mirroring puts every 4689 before its own 4688, so a reused lifetime looks open. The 5 % collapse bar
-    assumes little same-image PID reuse; this capture has 4000 cmd.exe on 575 PIDs. This is reported, not
-    re-tuned: before a real pass the owner decides whether mirror keeps this bar on real data.
+    4689; the capture stays local; the aggregate result, file hashes and every fact cited here are in the
+    committed JSON). The tracker ran on the Security channel only; the test checks through grade() that no
+    Sysmon record reaches it. Truth followed proposal 6.1: each 4688 is paired with a Sysmon 1. The pairing
+    window is |dt| <= 1 s against the 4688's whole-second time, so a Sysmon time in [t - 1 s, t + 2 s)
+    pairs. 3535 pairs are one-to-one, 524 are ambiguous and 1 is unpaired. The ambiguous ones come from a
+    process image restarted on the same PID 1 s later (283 times). The tracker emitted 2 links, both
+    lifetime_tracked and both correct (Wilson 95 % lower bound 0.34). Of 4060 children, 22 are gradable. For
+    3513 the parent started before the capture began reading: 3495 of them are children of the capture
+    script's powershell.exe, which started the 4006 cmd.exe churn processes. Their parent's start is not in
+    the stream, and the tracker correctly gives no link (no bare-PID guess). 525 are not paired. 20 of the
+    22 gradable children fall in the first 60 s (cold-host guard), so recall is 2 of 22. Verdict per grade:
+    insufficient_n (n 2 and 0 < 300, hosts 1 < 2; several sandbox runs on one machine count as one host,
+    proposal 6.4).
+    Controls: shift_1h and drop_exits behave. Only these 3 of the 12 raw controls in proposal 6.3 ran
+    (swap, pid_shuffle, pid_compress, drop_parent_starts, arrival_jitter, state_loss, clock_step, cross_host
+    and ancestor_chain did not), and the grader keeps controls_ok false until all have run.
+    mirror fails the twin's pooled bar (9 links against a baseline of 2), but the two sides cover different
+    children. The 60 s cold-host guard holds the baseline down. Mirroring moves that window to the END of
+    the capture, so all 9 mirrored links are on children the baseline guard suppressed (each to a later
+    cmd.exe on the real parent's PID). On the 1527 children outside the guard in both runs, mirror emits 0
+    links against a baseline of 1. Mechanism: under mirror a process's 4689 arrives before its own 4688, and
+    the tracker drops an exit with no earlier start, so the reused lifetime stays open. Real reordering
+    (arrival_jitter, ADR limit 2) could do the same. Reported, not re-tuned; the bar stays as it is.
   exit: >-
     Path to yes: (1) kit change: churn children (and nested children) from a parent started after the capture
     begins reading and after the 60 s cold-host guard; (2) a capture from a second machine or OS install (run-lab.ps1
-    on a lab VM) and a host without 4689 for the lifetime_untracked grade; (3) an owner decision on the mirror
-    bar for same-image PID churn. Then n >= 300 per grade from >= 2 hosts, no host above 60 %, Wilson lower
-    bound >= 0.95, controls holding -> PASS.
+    on a lab VM) and a host without 4689 for the lifetime_untracked grade; (3) mirror re-measured on a baseline the
+    guard does not suppress, and a tracker decision on an exit that arrives before its start (hold it briefly so the
+    late start is closed); (4) the 9 missing proposal 6.3 controls run on the real records. Then n >= 300 per grade
+    from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12 controls holding -> PASS.
 
 - id: evidence-tamper-evident
   area: evidence

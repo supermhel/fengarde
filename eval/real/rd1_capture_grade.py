@@ -6,8 +6,10 @@ INPUT
     ``records.ndjson`` (Fluent Bit ``out_file`` text, one ``<tag>: [<ts>, {record}]`` per line, winevtlog with
     ``Event_Data_As_Map true``) and ``SHA256SUMS.txt``. Captures stay LOCAL: they hold the throwaway computer name,
     account names and SIDs, and nothing from them is committed. Only this tool, its test and the AGGREGATE output
-    (counts, rates, Wilson intervals, file hashes) go into the repo; ``scrub_findings`` refuses an output that
-    contains any computer, account, domain or SID string seen in the input.
+    (counts, rates, Wilson intervals, file hashes, process image basenames) go into the repo. ``scrub_findings``
+    refuses an output that contains any value of the capture's ``Computer`` field or of the identity fields listed in
+    ``_PRIVATE_FIELDS`` (accounts, domains, SIDs, addresses, host names, GUIDs). It is a deny-list over those fields,
+    not a proof that no other field value can leak; hand-written docs are not scrubbed by it.
 
 WHAT IS GRADED
     reconstructed (ADR-012 S13, proposal 6.1 / 6.4)
@@ -30,16 +32,21 @@ WHAT IS GRADED
         parent of 4688 C is the latest earlier 4688 on C's host whose ``NewProcessId`` equals C's creator
         ``ProcessId``, with no 4689 for that pid in between and the same image as C's ``ParentProcessName``;
         otherwise C has no truth parent. An alert maps to a "step" = its process (a Sysmon 1 alert through its
-        unique 4688 twin; an unpaired Sysmon 1 or a non-process event is its own step and has no truth link).
+        unique 4688 twin; an unpaired Sysmon 1 or a non-process event is its own step and has no truth link). Known
+        choice, strict: a keyed link from a process to a later Sysmon 3/5/11 event of a process is graded as a false
+        link, because such an event is its own step. The sender token is stamped by this harness as the twin does
+        (scope observed); ws1 is not in the path.
 
 HOSTS (proposal 6.4, owner amendment): a host is a distinct machine or OS install; several sandbox runs on one machine
 count as ONE host. The computer name inside a capture cannot tell (every sandbox run gets a fresh one), so the machine
 is DECLARED per capture (``--capture DIR=MACHINE``). An undeclared capture is put on machine ``machine-1``: by default
 every capture counts as the same machine (fail closed, never an inflated host count).
 
-CONTROLS on real data (reported; they gate nothing while the cells are below n): ``shift_1h`` (every time + 1 h: every
-child's outcome identical), ``mirror`` (times reversed per host and delivered in that order: emitted links <= 5 % of
-baseline), ``drop_exits`` (every 4689 removed: every emitted link ``lifetime_untracked``).
+CONTROLS on real data: ``shift_1h`` (every time + 1 h: every child's outcome identical), ``mirror`` (times reversed per
+host and delivered in that order: emitted links <= 5 % of baseline, the twin's bar unchanged; also reported on the
+children outside the cold-host window in BOTH runs, since mirroring moves that window to the end of the capture),
+``drop_exits`` (every 4689 removed: every emitted link ``lifetime_untracked``). The other proposal 6.3 controls are NOT
+run here; they are listed in ``controls_not_run`` and keep ``controls_ok`` False, so no cell can pass until they run.
 
 Usage::
 
@@ -74,6 +81,9 @@ import reconstructed_links as rl  # noqa: E402
 SCHEMA = "fengarde.rd1-capture-grade/1"
 SECURITY = "Security"
 SYSMON = "Microsoft-Windows-Sysmon/Operational"
+#: |dt| <= 1 s between the Sysmon time (ms) and the 4688 time. Fluent Bit prints the 4688 in WHOLE seconds, so its real
+#: time lies in [t, t + 1 s): the pair test accepts a Sysmon time in [t - 1 s, t + 2 s) (both floored to the second and
+#: compared within 1 s), i.e. every Sysmon time within 1 s of SOME instant of the 4688's second (review F8 on PR #321).
 PAIR_WINDOW_MS = 1_000
 SHIPPER = "fluentbit-winevtlog"
 DEFAULT_MACHINE = "machine-1"
@@ -81,7 +91,10 @@ _MACHINE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 #: Event-data fields whose values identify the capture host or its accounts; scrub_findings looks for them in the output.
 _PRIVATE_FIELDS = ("SubjectUserName", "SubjectDomainName", "SubjectUserSid", "TargetUserName", "TargetDomainName",
                    "TargetUserSid", "User", "ParentUser", "MemberName", "MemberSid", "SamAccountName", "UserPrincipalName",
-                   "WorkstationName", "TargetSid", "IpAddress")
+                   "WorkstationName", "TargetSid", "IpAddress", "IpPort", "TargetName", "TargetServerName", "TargetInfo",
+                   "SourceIp", "DestinationIp", "SourceHostname", "DestinationHostname", "DisplayName",
+                   "TargetOutboundUserName", "TargetOutboundDomainName", "LogonGuid", "ParentProcessGuid",
+                   "ProcessGuid")
 #: Built-in Windows principals: the same on every install, so not private (and "system" is also a channel name).
 _WELL_KNOWN = frozenset({"system", "local service", "network service", "nt authority", "nt-autorität", "lokaler dienst",
                          "netzwerkdienst", "s-1-5-18", "s-1-5-19", "s-1-5-20", "s-1-0-0", "localhost", "127.0.0.1",
@@ -315,7 +328,12 @@ def _key_of_event(event_id) -> Optional[tuple]:
         return None
 
 
-def run(captures: list, records_of, *, delivery=None) -> dict:
+#: Test hook: called as ``_SPY(label, record)`` for every record ``run`` hands to ws2 (None in normal use). The test uses it
+#: to prove that no Sysmon record reaches a reconstructed run, through ``grade()`` itself.
+_SPY = None
+
+
+def run(captures: list, records_of, *, delivery=None, label: str = "") -> dict:
     """Feed each capture's records through ws2 -> ws4 (its own Detector and sender token) and collect, per 4688, the
     tracker's 1-hop parent, plus every alert. ``records_of(capture)`` picks and may rewrite the records."""
     ws2, ws4 = rl.ws2_module(), rl.ws4_module()
@@ -329,6 +347,8 @@ def run(captures: list, records_of, *, delivery=None) -> dict:
         selfmap: dict = {}
         recs = records_of(cap)
         for r in (delivery(recs) if delivery else recs):
+            if _SPY is not None:
+                _SPY(label, r)
             payload = {"raw": copy.deepcopy(r["rec"]),
                        "meta": {"shipper": SHIPPER, "received_at": int(r["read_ts"]) if isinstance(
                            r["read_ts"], (int, float)) else 0, "ingest_id": _ingest_id(r),
@@ -499,33 +519,96 @@ def ctl_drop_exits(recs: list) -> list:
     return [r for r in recs if not _is(r, SECURITY, 4689)]
 
 
+#: The raw-level controls of proposal 6.3. Proposal 6.4 passes a cell only when EVERY one behaves as stated, so a cell can
+#: never pass while one of them has not run on the real records (review F3 on PR #321): ``controls_ok`` stays False.
+REQUIRED_CONTROLS = ("mirror", "swap", "shift_1h", "pid_shuffle", "pid_compress", "drop_exits", "drop_parent_starts",
+                     "arrival_jitter", "state_loss", "clock_step", "cross_host", "ancestor_chain")
+
+
+def mirror_ok(emitted: int, baseline: int) -> bool:
+    """The twin's mirror bar, unchanged: emitted links <= MIRROR_MAX_FRACTION x baseline."""
+    return emitted <= rl.MIRROR_MAX_FRACTION * baseline
+
+
+def controls_ok(ctl: dict) -> bool:
+    """True only when every REQUIRED control ran and held."""
+    return (not ctl.get("controls_not_run")
+            and all(ctl.get(c, {}).get("ok") is True for c in REQUIRED_CONTROLS))
+
+
+def _img(r: Optional[dict], field: str = "NewProcessName") -> str:
+    return str(_ed(r).get(field) or "").rsplit("\\", 1)[-1].lower() if r is not None else ""
+
+
+def guard_windows(records: list) -> dict:
+    """``{4688 key: (outside the cold-host window in the baseline run, outside it in the mirror run)}``.
+
+    The tracker is cold for LAG_GUARD_MS after the first record it sees from a host (proposal 4.4). In the baseline that
+    is the first record in Fluent Bit order; ``ctl_mirror`` delivers the last record first at the mirrored time, so its
+    cold window covers the END of the original capture (review F2 on PR #321)."""
+    by_host = defaultdict(list)
+    for r in records:
+        if r["rec"].get("Channel") == SECURITY:
+            by_host[_host(r)].append(r)
+    out = {}
+    for rs in by_host.values():
+        ts = [t for r in rs if (t := time_4688_ms(r)) is not None]
+        if not ts:
+            continue
+        lo, hi = min(ts), max(ts)
+        first_base = next(t for r in rs if (t := time_4688_ms(r)) is not None)
+        first_mirror = lo + hi - next(t for r in reversed(rs) if (t := time_4688_ms(r)) is not None)
+        for r in rs:
+            t = time_4688_ms(r)
+            if _is(r, SECURITY, 4688) and t is not None:
+                out[_key(r)] = (t >= first_base + rl.LAG_GUARD_MS, lo + hi - t >= first_mirror + rl.LAG_GUARD_MS)
+    return out
+
+
 def controls(captures: list, base: dict, truth: Optional[dict] = None, records: Optional[list] = None) -> dict:
     """The raw controls on the real records. Bars are the twin's (reconstructed_links), never re-tuned here: a control
-    that does not behave is reported with ``ok`` False and what the links were, as a finding."""
+    that does not behave is reported with ``ok`` False and what the links were, as a finding. Controls of proposal 6.3
+    not run here are listed in ``controls_not_run`` and keep ``all_ok`` False."""
     out: dict = {}
     truth = truth or {}
-    index = {_key(r): r for r in records or []}
-    shifted = run(captures, lambda c: ctl_shift(security_only(c)))
-    same = {k: v for k, v in shifted["pred"].items()} == base["pred"]
-    out["shift_1h"] = {"emitted": len(shifted["pred"]), "baseline": len(base["pred"]), "ok": same,
-                       "must": "every child's outcome and grade identical"}
-    mirrored = run(captures, lambda c: security_only(c), delivery=ctl_mirror)
-    bar = rl.MIRROR_MAX_FRACTION * len(base["pred"])
-    wrong = sum(1 for k, (p, _g) in mirrored["pred"].items() if truth.get(k, (None, ""))[0] != p)
-    # A mirrored link to a parent that is NOT the child's real parent but has the same pid and image: PID reuse
-    # (only meaningful when the records are at hand; aggregate count only).
-    reused = sum(1 for k, (p, _g) in mirrored["pred"].items()
-                 if p is not None and p in index and k in index and truth.get(k, (None, ""))[0] != p
-                 and _hexint(_ed(index[p]).get("NewProcessId")) == _hexint(_ed(index[k]).get("ProcessId")))
-    out["mirror"] = {"emitted": len(mirrored["pred"]), "baseline": len(base["pred"]),
-                     "wrong_vs_sysmon_truth": wrong, "parent_is_a_pid_reuse": reused,
-                     "ok": len(mirrored["pred"]) <= bar, "must": f"emitted <= {rl.MIRROR_MAX_FRACTION} x baseline"}
-    dropped = run(captures, lambda c: ctl_drop_exits(security_only(c)))
+    records = records or []
+    index = {_key(r): r for r in records}
+    shifted = run(captures, lambda c: ctl_shift(security_only(c)), label="reconstructed:shift_1h")
+    out["shift_1h"] = {"emitted": len(shifted["pred"]), "baseline": len(base["pred"]),
+                       "ok": shifted["pred"] == base["pred"], "must": "every child's outcome and grade identical"}
+
+    mirrored = run(captures, security_only, delivery=ctl_mirror, label="reconstructed:mirror")
+    guard = guard_windows(records)
+    both = {k for k, (b, m) in guard.items() if b and m}
+    wrong_links = []
+    for k, (p, _g) in sorted(mirrored["pred"].items()):
+        tp = truth.get(k, (None, ""))[0]
+        if tp == p:
+            continue
+        wrong_links.append({
+            "child_image": _img(index.get(k)), "parent_image": _img(index.get(p)),
+            "true_parent_image": _img(index.get(tp)) if tp else None,
+            "parent_later_than_child_in_stream": p is not None and p[1] > k[1],
+            "child_outside_guard_in_baseline": guard.get(k, (False, False))[0]})
+    out["mirror"] = {
+        "emitted": len(mirrored["pred"]), "baseline": len(base["pred"]),
+        "ok": mirror_ok(len(mirrored["pred"]), len(base["pred"])),
+        "must": f"emitted <= {rl.MIRROR_MAX_FRACTION} x baseline",
+        "wrong_vs_sysmon_truth": len(wrong_links),
+        "wrong_links": wrong_links,
+        # Same children on both sides: only those outside the cold-host window in BOTH runs (review F2).
+        "children_outside_guard_in_both": {
+            "children": len(both),
+            "baseline_links": sum(1 for k in base["pred"] if k in both),
+            "mirror_links": sum(1 for k in mirrored["pred"] if k in both)},
+    }
+    dropped = run(captures, lambda c: ctl_drop_exits(security_only(c)), label="reconstructed:drop_exits")
     grades = Counter(g for _p, g in dropped["pred"].values())
     out["drop_exits"] = {"emitted": len(dropped["pred"]), "grades": dict(sorted(grades.items())),
                          "ok": set(grades) <= {"lifetime_untracked"},
                          "must": "every emitted link lifetime_untracked"}
-    out["all_ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict))
+    out["controls_not_run"] = [c for c in REQUIRED_CONTROLS if c not in out]
+    out["all_ok"] = controls_ok(out)
     return out
 
 
@@ -568,25 +651,75 @@ def manifest(captures: list) -> list:
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+def _event_image(r: Optional[dict]) -> str:
+    if r is None:
+        return ""
+    return _img(r, "Image") if r["rec"].get("Channel") == SYSMON else _img(r)
+
+
+def facts(records: list, pairing: dict, truth: dict, base: dict, links_c: list) -> dict:
+    """Non-private aggregates that the claim rows cite, so a reader can check them without the capture (review F5):
+    image basenames only (no path, account, host or id)."""
+    index = {_key(r): r for r in records}
+    starts = [r for r in records if _is(r, SECURITY, 4688)]
+    per_image: dict = defaultdict(lambda: {"starts": 0, "pids": set()})
+    for r in starts:
+        slot = per_image[_img(r)]
+        slot["starts"] += 1
+        slot["pids"].add((_host(r), _hexint(_ed(r).get("NewProcessId"))))
+    top = sorted(per_image.items(), key=lambda kv: (-kv[1]["starts"], kv[0]))[:8]
+    unseen = Counter()
+    for k, (tp, why) in truth.items():
+        if why == "parent_sysmon_start_not_in_stream":
+            unseen[_img(pairing["pairs"].get(k), "ParentImage")] += 1
+    # Gap between consecutive starts of one (host, pid, image), whole seconds: how close PID reuse comes (pairing).
+    gaps: Counter = Counter()
+    last: dict = {}
+    for r in sorted(starts, key=lambda r: (_hexint(r["rec"].get("EventRecordID")) or 0, r["line"])):
+        k = (_host(r), _hexint(_ed(r).get("NewProcessId")), _img(r))
+        t = time_4688_ms(r)
+        if k in last and t is not None and last[k] is not None:
+            d = (t - last[k]) // 1000
+            gaps["3+" if d >= 3 else str(d)] += 1
+        last[k] = t
+    audit = audit_truth(records)
+    both = [k for k, (tp, _w) in truth.items() if tp is not None and audit.get(k) is not None]
+    return {
+        "top_images_4688": {img: {"starts": v["starts"], "distinct_pids": len(v["pids"])} for img, v in top},
+        "children_whose_parent_start_is_not_in_stream_by_parent_image": dict(unseen.most_common(5)),
+        "same_pid_same_image_restart_gap_s": dict(sorted(gaps.items())),
+        "truths_agree": {"children_with_both_truths": len(both),
+                         "same_parent": sum(1 for k in both if truth[k][0] == audit[k])},
+        "reconstructed_links": [{"child_image": _img(index.get(k)), "parent_image": _img(index.get(p)), "grade": g}
+                                for k, (p, g) in sorted(base["pred"].items())],
+        "causal_links": [{"from_image": _event_image(index.get(_key_of_event(lk.get("from_event_id")))),
+                          "to_image": _event_image(index.get(_key_of_event(lk.get("to_event_id")))),
+                          "basis": lk.get("basis"), "order": lk.get("order"), "trust": lk.get("trust")}
+                         for lk in links_c],
+    }
+
+
 def grade(captures: list, *, with_controls: bool = True) -> dict:
     records = [r for c in captures for r in c["records"]]
     pairing = pair_sysmon(records)
     truth = sysmon_truth(records, pairing)
 
-    base = run(captures, security_only)
+    base = run(captures, security_only, label="reconstructed")
     tracker = grade_reconstructed(captures, records, pairing, truth, base)
     links_r, _graphs_r = rl.correlate(base["alerts"])
     ancestors = grade_reconstructed_links(records, pairing, truth, links_r)
-    ctl = controls(captures, base, truth, records) if with_controls else {"all_ok": False, "skipped": True}
+    ctl = (controls(captures, base, truth, records) if with_controls
+           else {"all_ok": False, "skipped": True, "controls_not_run": list(REQUIRED_CONTROLS)})
     r_gate = rl.gate(tracker, ctl["all_ok"])
 
-    full = run(captures, every_record)
+    full = run(captures, every_record, label="causal")
     links_c, graphs_c = rl.correlate(full["alerts"])
     items = causal_items(records, pairing, full["alerts"])
     audit = audit_truth(records)
     story = cl.grade_storyline("rd1-capture", links_c, causal_truth_links(items, audit), items)
     c_gate = cl.gate([story])
     keyed_bases = Counter(lk.get("basis") for lk in links_c)
+    observed = facts(records, pairing, truth, base, links_c)
 
     return {
         "schema": SCHEMA,
@@ -602,7 +735,8 @@ def grade(captures: list, *, with_controls: bool = True) -> dict:
             "gate": r_gate,
         },
         "causal": {
-            "stream": "every record (Security + Sysmon), per-capture ingest token (scope observed)",
+            "stream": ("every record (Security + Sysmon); a per-capture sender token stamped by this harness "
+                       "(scope observed as the twin measures it; ws1 is not in the path)"),
             "truth": "Security 4688/4689 in EventRecordID order (independent of ProcessGuid)",
             "alerts": len(full["alerts"]),
             "alerts_keyed": sum(1 for a in full["alerts"] if a.get("causal_keys")),
@@ -613,6 +747,7 @@ def grade(captures: list, *, with_controls: bool = True) -> dict:
             "gate": {k: v for k, v in c_gate.items() if k != "pooled"},
         },
         "dlq": {"reconstructed_run": base["dlq"], "causal_run": full["dlq"]},
+        "facts": observed,
     }
 
 
@@ -625,9 +760,13 @@ def summary(res: dict) -> str:
 
 
 def _parse_capture_arg(s: str) -> tuple:
+    """``DIR`` -> (DIR, machine-1); ``DIR=LABEL`` -> (DIR, LABEL). A label outside ``[a-z0-9][a-z0-9-]{0,31}`` is refused
+    with ValueError (never silently read as part of the path)."""
     path, sep, machine = s.rpartition("=")
-    if not sep or not _MACHINE.fullmatch(machine or ""):
+    if not sep:
         return Path(s), DEFAULT_MACHINE
+    if not _MACHINE.fullmatch(machine):
+        raise ValueError(f"machine label {machine!r} must match [a-z0-9][a-z0-9-]{{0,31}}")
     return Path(path), machine
 
 
@@ -640,7 +779,14 @@ def main(argv: Optional[list] = None) -> int:
     a = ap.parse_args(argv)
     caps = []
     for i, s in enumerate(a.capture):
-        path, machine = _parse_capture_arg(s)
+        try:
+            path, machine = _parse_capture_arg(s)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if not (path / "records.ndjson").is_file():
+            print(f"no records.ndjson in {path.name}", file=sys.stderr)
+            return 2
         caps.append(load_capture(path, i, machine))
     bad = [c["name"] for c in caps if not c["checksums_ok"]]
     if bad:
