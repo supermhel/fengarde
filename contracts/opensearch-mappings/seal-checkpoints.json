@@ -4,8 +4,8 @@
     "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
     "mappings": {
       "_meta": {
-        "mapping_version": 1,
-        "_comment": "ADR-013 WP-3: signed checkpoints WS-10 publishes on seal.checkpoints, stored by WS-3 create-only in seal-checkpoints[-{tenant}]-YYYY.MM.DD (day of time_ms), id {tree_size}-{digest}. WS-3 checks the shape, never the signature (the verifier does, WP-4). A second, different checkpoint at the same tree_size is stored beside the first, never over it. Retention 400 days via ism-seal-400d.json, so checkpoints outlive every document they cover (events-bank-* 400 d). dynamic:false: consistency_proof stays in _source only."
+        "mapping_version": 2,
+        "_comment": "ADR-013 WP-3: signed checkpoints WS-10 publishes on seal.checkpoints, stored by WS-3 create-only in seal-checkpoints[-{tenant}]-YYYY.MM.DD (day of time_ms), id {tree_size}-{digest}. WS-3 checks the shape, never the signature (the verifier does, WP-4). A second, different checkpoint at the same tree_size is stored beside the first, never over it. Retention 400 days via ism-seal-400d.json, so checkpoints outlive every document they cover (events-bank-* 400 d). dynamic:false: consistency_proof stays in _source only. v2 (ADR-013 Amendment 1): a v2 checkpoint also carries map_root, map_size and map_from (all three or none), signed with the rest."
       },
       "dynamic": "false",
       "properties": {
@@ -17,7 +17,10 @@
         "root_hash": { "type": "keyword" },
         "time_ms": { "type": "date", "format": "epoch_millis" },
         "key_id": { "type": "keyword" },
-        "signature": { "type": "keyword", "index": false }
+        "signature": { "type": "keyword", "index": false },
+        "map_root": { "type": "keyword" },
+        "map_size": { "type": "long" },
+        "map_from": { "type": "long" }
       }
     }
   }

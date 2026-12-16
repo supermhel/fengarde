@@ -265,6 +265,21 @@ class StorageAdapter(abc.ABC):
         may both come back; the caller dedupes on the fields."""
         return []
 
+    def find_doc_receipts(self, tenant_id: str, doc_type: str, doc_id: str, *, sha256: str | None = None,
+                          below: int | None = None, limit: int = 100) -> list[dict]:
+        """The stored ``seal-receipts`` of one document (``leaf_kind`` doc),
+        newest leaf first: only those with ``sha256`` when given, only leaves
+        below ``below`` when given (the next page), at most ``limit``
+        (ADR-013 Amendment 1: one query per document, so no cap across a
+        package; review finding F5)."""
+        return []
+
+    def find_receipts_below(self, tenant_id: str, below: int, limit: int = 500) -> list[dict]:
+        """The stored ``seal-receipts`` of ``tenant_id`` with a leaf index below
+        ``below``, newest leaf first, at most ``limit`` (the catch-up command's
+        pages)."""
+        return []
+
     def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
         """The stored ``seal-checkpoints`` documents of ``tenant_id`` with the
         largest ``tree_size`` first, at most ``limit`` (a fork at one size

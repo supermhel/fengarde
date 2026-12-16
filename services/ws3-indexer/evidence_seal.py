@@ -1,37 +1,39 @@
-"""WS-3: what an evidence package v2 cites from WS-10's seal (ADR-013 WP-4).
+"""WS-3: what an evidence package cites from WS-10's seal (ADR-013 WP-4,
+Amendment 1 / WP-4b).
 
-For each alert and event of an incident, :func:`plan` finds the document's
-sealed versions (the ``seal-receipts`` WS-3 indexed from ``seal.receipts``),
-picks the signed checkpoint the package cites (``seal-checkpoints``), and
-reads the inclusion proofs from WS-10's tile store, mounted read-only
-(``WS3_SEAL_TILES_DIR``; ``shared/seal_tiles.py``). It checks nothing
-cryptographic: WS-3 never holds or checks a key. It only states, block by
-block, what it found; ``evidence_package.verify_seals`` checks it.
+For each alert and event of an incident, :func:`plan` reads WS-10's store,
+mounted read-only (``WS3_SEAL_TILES_DIR``; ``shared/seal_tiles.py``): the
+checkpoint the package cites is WS-10's newest one from its own
+``checkpoints.jsonl`` (its root checked against the tiles), never one from
+OpenSearch (review finding F6). WS-3 checks nothing cryptographic and never
+holds a key; ``evidence_package.verify_seals`` checks what it states.
 
-Per block (statuses in ``evidence_package.SEAL_STATUSES``):
+With a v2 checkpoint (it signs the per-document map: Amendment 1) a block
+with stored hash ``h`` is, in this order:
 
-* the stored document is hashed as WS-3 sealed it (``seal.sealed_sha256``:
-  without ``triage``) and looked up among its receipts;
-* no receipt at all -> ``unsealed`` (recorded before sealing was enabled,
-  its leaf was dead-lettered, or the receipt is not in the store);
-* receipts, none with this hash -> ``mismatch`` (changed after sealing, or
-  the newest receipt has not arrived yet); the package fails verification;
-* the newest receipt with this hash at leaf ``i``, and a receipt with another
-  hash at a later leaf ``j`` -> ``superseded`` (both proofs carried);
-  otherwise ``sealed``;
-* no checkpoint covers the leaf yet, or no tile store is mounted, or the
-  tiles cannot answer -> ``pending`` (receipted, not provable yet).
+* ``sealed`` when the signed map names ``(L, h)`` for its document: leaf L
+  is this version, and it is the newest as of the checkpoint when
+  ``L >= map_from``; the package carries the map lookup proof (v3);
+* ``pending`` when WS-10 received this version after the checkpoint (its
+  ``inputs.log``, checked against ``leaves.bin``): only WS-10 can say so,
+  not a receipt alone (G5);
+* when the map names another version ``(L', h')``: ``superseded`` if a
+  receipt of an older leaf with ``h`` is on disk, else ``mismatch`` (409:
+  WS-10 has no record of this version);
+* with no map entry (the document's leaves are all below ``map_from``):
+  the WP-4 rules from receipts, below ``map_from`` only.
 
-Receipts are read from OpenSearch, which anyone who can change a document
-can change too. So when the tile store is mounted, a receipt counts only if
-the leaf on disk at its index is the leaf it describes, and the checkpoint
-only if its root equals the tiles' root at its size; a forged receipt or
-checkpoint is skipped, never cited. What the store can still hide is a
-receipt itself: a document whose receipts were all deleted reads
-``unsealed``, and a rollback whose newer receipt was deleted reads
-``sealed`` instead of ``superseded`` (``fengarde-verify`` with a pinned key
-fails the first; the second is a stated limit, docs/claims.yml, and so is
-a superseded block relabelled sealed in the file: superseded is not signed).
+With only v1 checkpoints (a log that has not cut a v2 one yet) the WP-4
+rules apply to every block, and nothing proves a sealed version is the
+newest (the verifier says so, and fails it with a pinned key unless
+--allow-unsealed). Without the mount every block is ``unsealed``: WS-3 then
+has no way to ask WS-10 anything.
+
+Receipts are read from OpenSearch one document at a time, newest first, and
+count only when the leaf on disk at their index is the leaf they describe
+(a forged receipt is skipped). At most ``RECEIPT_PAGES`` pages of
+``RECEIPT_PAGE`` receipts are read per document; past that the document
+reads as having no matching receipt.
 """
 from __future__ import annotations
 
@@ -41,9 +43,13 @@ from typing import Any, Iterable
 import seal
 from router import route_with_tenant
 from shared import sealing
-from shared.seal_tiles import TileError, TileReader
+from shared.seal_tiles import IndexReader, TileError
 
 TILES_ENV = "WS3_SEAL_TILES_DIR"
+RECEIPT_PAGE = 100
+RECEIPT_PAGES = 10
+_CP_FIELDS = ("tenant_id", "kind", "store", "tree_size", "root_hash", "time_ms", "key_id", "signature")
+_MAP_FIELDS = ("map_root", "map_size", "map_from")
 
 
 def tiles_root() -> str | None:
@@ -88,33 +94,167 @@ def _pending(doc_type: str, doc_id: str, h: str, leaf_index: int, reason: str) -
             "leaf_index": leaf_index, "reason": reason}
 
 
-def _pick_checkpoint(cps: list[dict], tiles: TileReader | None) -> dict | None:
-    """The largest checkpoint, and when the tiles are mounted the largest one
-    whose root the tiles reproduce (a forged or forked one is skipped)."""
-    ok = []
-    for cp in cps:
-        size = cp.get("tree_size")
-        if not isinstance(size, int) or isinstance(size, bool) or size < 1:
-            continue
-        ok.append(cp)
-    ok.sort(key=lambda c: (c["tree_size"], str(c.get("signature"))), reverse=True)
-    if tiles is None:
-        return ok[0] if ok else None
-    for cp in ok:
+def _mismatch(doc_type: str, doc_id: str, h: str, versions: list[tuple[int, str]], reason: str) -> dict:
+    return {"status": "mismatch", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
+            "sealed_versions": [{"leaf_index": li, "doc_sha256": sh} for li, sh in versions[:20]],
+            "reason": reason}
+
+
+class _Planner:
+    def __init__(self, store, tenant: str, reader: IndexReader, cp: dict | None):
+        self.store, self.tenant, self.reader, self.cp = store, tenant, reader, cp
+        self.v2 = cp is not None and cp.get("scheme") == sealing.CHECKPOINT_SCHEME_V2
+        self.received = self._received()
+
+    def _received(self) -> dict[tuple[str, str, str], int]:
+        """(doc_type, doc_id, sha) -> the newest leaf WS-10 received after the
+        checkpoint (or since its index began, with no v2 checkpoint)."""
+        cp = self.cp
+        if cp is not None and cp.get("_local"):
+            base = cp
+        else:
+            base = {"tree_size": cp["tree_size"] if cp is not None else 0, "_local": {"inputs_bytes": 0}}
+        out: dict[tuple[str, str, str], int] = {}
         try:
-            if tiles.root(cp["tree_size"]).hex() == cp.get("root_hash"):
-                return cp
+            for index, (tenant, doc_type, doc_id, sh) in self.reader.inputs_after(base):
+                if tenant == self.tenant:
+                    k = (doc_type, doc_id, sh)
+                    out[k] = max(index, out.get(k, -1))
         except TileError:
-            continue
-    return None
+            pass                                        # no index yet: nothing reads as pending from it
+        return out
+
+    def on_disk(self, doc_type: str, doc_id: str, li: int, sh: str) -> bool:
+        """The leaf at `li` is this version's leaf (a forged receipt is not)."""
+        try:
+            return self.reader.leaf_hash_at(li) == sealing.leaf_hash(
+                sealing.doc_leaf_input(self.tenant, doc_type, doc_id, sh))
+        except (TileError, ValueError):
+            return False
+
+    def newest_receipt(self, doc_type: str, doc_id: str, sha: str | None, ok) -> tuple[int, str] | None:
+        """The newest receipt of this document (with `sha` when given) whose
+        leaf passes `ok` and is on disk, paging newest first."""
+        below = None
+        for _ in range(RECEIPT_PAGES):
+            page = self.store.find_doc_receipts(self.tenant, doc_type, doc_id, sha256=sha, below=below,
+                                                limit=RECEIPT_PAGE)
+            for r in page:
+                li, sh = r.get("leaf_index") if isinstance(r, dict) else None, r.get("sha256") if isinstance(r, dict) else None
+                if not isinstance(li, int) or isinstance(li, bool) or li < 0 or not isinstance(sh, str):
+                    continue
+                if r.get("tenant_id") != self.tenant or r.get("doc_type") != doc_type or r.get("doc_id") != doc_id:
+                    continue
+                if (sha is None or sh == sha) and ok(li) and self.on_disk(doc_type, doc_id, li, sh):
+                    return li, sh
+            idx: list[int] = [r["leaf_index"] for r in page
+                              if isinstance(r, dict) and isinstance(r.get("leaf_index"), int)]
+            if len(page) < RECEIPT_PAGE or not idx:
+                return None
+            below = min(idx)
+        return None
+
+    def proof(self, li: int) -> list[str] | None:
+        cp = self.cp
+        if cp is None or li >= cp["tree_size"]:
+            return None
+        try:
+            return sealing.proof_to_hex(self.reader.inclusion_proof(li, cp["tree_size"]))
+        except TileError:
+            return None
+
+    def plan_one(self, doc_type: str, doc_id: str, h: str) -> dict:
+        cp = self.cp
+        pend = self.received.get((doc_type, doc_id, h))
+        if cp is None:
+            if pend is not None:
+                return _pending(doc_type, doc_id, h, pend, "WS-10 holds this version; it has cut no checkpoint "
+                                                         "for this tenant yet")
+            return self.from_receipts(doc_type, doc_id, h, lambda li: True, None)
+        lookup = None
+        if self.v2:
+            try:
+                lk = self.reader.map_lookup(cp, sealing.map_key(self.tenant, doc_type, doc_id))
+            except (TileError, ValueError) as exc:
+                return _unsealed(f"WS-10's per-document map could not be read: {exc}")
+            lookup = sealing.map_lookup_to_wire(lk)
+            found = lk["found"]
+            if found is not None and found[1] == h:
+                p = self.proof(found[0])
+                if p is None:
+                    return _unsealed("the tile store could not give an inclusion proof for the map's leaf")
+                return {"status": "sealed", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
+                        "leaf_index": found[0], "inclusion_proof": p, "map_lookup": lookup}
+            if pend is not None:
+                return _pending(doc_type, doc_id, h, pend, f"WS-10 received this version (leaf {pend}) after its "
+                                                         f"newest checkpoint ({cp['tree_size']} leaves); the next "
+                                                         "checkpoint covers it")
+            if found is not None:
+                n_li, n_sh = found
+                mine = self.newest_receipt(doc_type, doc_id, h, lambda li: li < n_li)
+                if mine is None:
+                    return _mismatch(doc_type, doc_id, h, [found],
+                                     f"changed after sealing: WS-10's signed map names another version (leaf "
+                                     f"{n_li}) as the newest, and WS-10 has no record of this version")
+                return self.superseded(doc_type, doc_id, h, mine[0], (n_li, n_sh), lookup)
+            map_from = cp["map_from"]
+            tree = cp["tree_size"]
+            # absent from the map: every leaf of this document is below map_from (or after the checkpoint)
+            return self.from_receipts(doc_type, doc_id, h, lambda li: li < map_from or li >= tree, lookup)
+        if pend is not None:
+            return _pending(doc_type, doc_id, h, pend, f"WS-10 received this version (leaf {pend}) after its "
+                                                     f"newest checkpoint ({cp['tree_size']} leaves)")
+        return self.from_receipts(doc_type, doc_id, h, lambda li: True, None)
+
+    def superseded(self, doc_type, doc_id, h, mine: int, newest: tuple[int, str], lookup) -> dict:
+        p, np_ = self.proof(mine), self.proof(newest[0])
+        if p is None or np_ is None:
+            return _unsealed("the tile store could not give an inclusion proof")
+        out = {"status": "superseded", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
+               "leaf_index": mine, "inclusion_proof": p,
+               "newest": {"doc_sha256": newest[1], "leaf_index": newest[0], "inclusion_proof": np_}}
+        if lookup is not None:
+            out["map_lookup"] = lookup
+        return out
+
+    def from_receipts(self, doc_type: str, doc_id: str, h: str, ok, lookup) -> dict:
+        """The WP-4 rules: the newest receipt with this hash, and the newest of any."""
+        cp = self.cp
+        top = self.newest_receipt(doc_type, doc_id, None, ok)
+        if top is None:
+            return _unsealed("no receipt for this document: recorded before sealing was enabled, its leaf was "
+                             "not sealed (tenant not allowed, or seal.leaves off), or the receipt is not in the "
+                             "store")
+        mine = top if top[1] == h else self.newest_receipt(doc_type, doc_id, h, ok)
+        if mine is None:
+            return _mismatch(doc_type, doc_id, h, [top], "the stored content matches none of this document's "
+                                                         "sealed versions: changed after sealing")
+        size = cp["tree_size"] if cp is not None else 0
+        if mine[0] >= size:
+            return _pending(doc_type, doc_id, h, mine[0], f"no signed checkpoint covers leaf {mine[0]} yet "
+                                                          f"(the newest covers {size} leaves)")
+        if top[0] > mine[0] and top[1] != h:
+            if top[0] >= size:
+                return _pending(doc_type, doc_id, h, mine[0], f"a newer sealed version (leaf {top[0]}) exists: "
+                                                              f"no signed checkpoint covers it yet")
+            return self.superseded(doc_type, doc_id, h, mine[0], top, lookup)
+        p = self.proof(mine[0])
+        if p is None:
+            return _unsealed("the tile store could not give an inclusion proof")
+        out = {"status": "sealed", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
+               "leaf_index": mine[0], "inclusion_proof": p}
+        if lookup is not None:
+            out["map_lookup"] = lookup
+        return out
 
 
 def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
          tiles_dir: str | None = None) -> SealPlan:
     """Seal information for `docs` (``(block_type, content)`` pairs: the alerts
-    and events of one package) of tenant `tenant_id`."""
+    and events of one package) of tenant `tenant_id`. A document of another
+    tenant gets no seal at all (it is not in the package: F7)."""
     tenant = tenant_id or "default"
-    wanted: dict[tuple[str, str], tuple[str, Any]] = {}
+    wanted: dict[tuple[str, str], str] = {}
     seals: dict[tuple[str, str], dict] = {}
     for block_type, content in docs:
         if not isinstance(content, dict):
@@ -130,100 +270,32 @@ def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
             seals[key] = _unsealed("the document belongs to another tenant than the incident")
             continue
         try:
-            h = seal.sealed_sha256(content)
+            wanted[key] = seal.sealed_sha256(content)
         except (TypeError, ValueError):
             seals[key] = _unsealed("the document is not canonical JSON, so WS-3 could not seal it")
-            continue
-        wanted[key] = (h, content)
+    if not wanted:
+        return SealPlan(None, seals, None)
 
-    tiles: TileReader | None = None
-    note: str | None = None
     root = tiles_dir if tiles_dir is not None else tiles_root()
+    reason = None
+    reader = cp = None
     if root is None:
-        note = f"no tile store mounted ({TILES_ENV} unset): proofs cannot be built"
+        reason = f"WS-10's store is not mounted ({TILES_ENV} unset): WS-3 cannot read what WS-10 sealed"
     else:
         try:
-            tiles = TileReader(root, tenant)
+            reader = IndexReader(root, tenant)
+            cp = reader.latest_checkpoint()
         except TileError as exc:
-            note = f"tile store: {exc}"
+            reason = f"WS-10's store could not be read: {exc}"
+    if reader is None or reason is not None:
+        for key in wanted:
+            seals[key] = _unsealed(str(reason))
+        return SealPlan(None, seals, reason)
 
-    receipts = store.find_seal_receipts(tenant, sorted({k[1] for k in wanted})) if wanted else []
-    checkpoint = _pick_checkpoint(store.find_seal_checkpoints(tenant), tiles) if wanted else None
-
-    by_doc: dict[tuple[str, str], dict[tuple[int, str], dict]] = {}
-    for r in receipts:
-        if not isinstance(r, dict) or r.get("tenant_id") != tenant or r.get("leaf_kind") != "doc":
-            continue
-        li, sh = r.get("leaf_index"), r.get("sha256")
-        if not isinstance(li, int) or isinstance(li, bool) or li < 0 or not isinstance(sh, str):
-            continue
-        r_type, r_id = r.get("doc_type"), r.get("doc_id")
-        if not isinstance(r_type, str) or not isinstance(r_id, str):
-            continue
-        key = (r_type, r_id)
-        if key not in wanted:
-            continue
-        by_doc.setdefault(key, {})[(li, sh)] = r                    # copies on two days dedupe here
-
-    def on_disk(doc_type: str, doc_id: str, li: int, sh: str) -> bool:
-        """With tiles: the leaf at `li` is this receipt's leaf (a forged receipt is not)."""
-        if tiles is None:
-            return True
-        try:
-            leaf = sealing.leaf_hash(sealing.doc_leaf_input(tenant, doc_type, doc_id, sh))
-            return tiles.leaf_hash_at(li) == leaf
-        except (TileError, ValueError):
-            return False
-
-    def proof(li: int) -> list[str] | None:
-        if tiles is None or checkpoint is None or li >= checkpoint["tree_size"]:
-            return None
-        try:
-            return sealing.proof_to_hex(tiles.inclusion_proof(li, checkpoint["tree_size"]))
-        except TileError:
-            return None
-
-    def why_no_proof(li: int) -> str:
-        if tiles is None:
-            return note or "no tile store"
-        if checkpoint is None:
-            return "no signed checkpoint of this tenant matches the tile store yet"
-        if li >= checkpoint["tree_size"]:
-            return f"no signed checkpoint covers leaf {li} yet (the newest covers {checkpoint['tree_size']} leaves)"
-        return "the tile store could not give a proof"
-
-    for key, (h, _content) in wanted.items():
-        doc_type, doc_id = key
-        versions = sorted((li, sh) for (li, sh) in by_doc.get(key, {}) if on_disk(doc_type, doc_id, li, sh))
-        if not versions:
-            seals[key] = _unsealed("no receipt for this document: recorded before sealing was enabled, its leaf "
-                                   "was not sealed (tenant not allowed, or seal.leaves off), or the receipt is "
-                                   "not in the store")
-            continue
-        matches = [li for li, sh in versions if sh == h]
-        if not matches:
-            seals[key] = {"status": "mismatch", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
-                          "sealed_versions": [{"leaf_index": li, "doc_sha256": sh}
-                                              for li, sh in versions[-20:]],
-                          "reason": "the stored content matches none of this document's sealed versions"}
-            continue
-        mine = max(matches)
-        newer = [(li, sh) for li, sh in versions if li > mine and sh != h]
-        p = proof(mine)
-        if p is None:
-            seals[key] = _pending(doc_type, doc_id, h, mine, why_no_proof(mine))
-            continue
-        if not newer:
-            seals[key] = {"status": "sealed", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
-                          "leaf_index": mine, "inclusion_proof": p}
-            continue
-        n_li, n_sh = max(newer)
-        np_ = proof(n_li)
-        if np_ is None:
-            seals[key] = _pending(doc_type, doc_id, h, mine, f"a newer sealed version (leaf {n_li}) exists: "
-                                  + why_no_proof(n_li))
-            continue
-        seals[key] = {"status": "superseded", "doc_type": doc_type, "doc_id": doc_id, "doc_sha256": h,
-                      "leaf_index": mine, "inclusion_proof": p,
-                      "newest": {"doc_sha256": n_sh, "leaf_index": n_li, "inclusion_proof": np_}}
-    return SealPlan(checkpoint, seals, note)
+    planner = _Planner(store, tenant, reader, cp)
+    for (doc_type, doc_id), h in wanted.items():
+        seals[(doc_type, doc_id)] = planner.plan_one(doc_type, doc_id, h)
+    checkpoint = None
+    if cp is not None:
+        checkpoint = {k: cp.get(k) for k in _CP_FIELDS + (_MAP_FIELDS if planner.v2 else ())}
+    return SealPlan(checkpoint, seals, None)

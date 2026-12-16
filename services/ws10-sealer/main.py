@@ -64,7 +64,8 @@ from shared.log import get_logger  # noqa: E402
 import log_store  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap, Sealer  # noqa: E402
-from service import DEFAULT_DEDUPE_WINDOW, GROUP, TOPIC_IN, SealerService  # noqa: E402
+from service import (DEFAULT_DEDUPE_WINDOW, GROUP, GROUP_CATCHUP, TOPIC_CATCHUP, TOPIC_IN,  # noqa: E402
+                     CatchupHandler, SealerService)
 from shared.tenant_allowlist import PERSIST_NAME, TenantAllowList, TenantListError  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
 
@@ -310,7 +311,8 @@ def main() -> int:
     ticker.start()
     verifier.start()
     try:
-        serve({TOPIC_IN: (GROUP, service)}, health_port=port, shutdown=shutdown, service_name=SERVICE,
+        serve({TOPIC_IN: (GROUP, service), TOPIC_CATCHUP: (GROUP_CATCHUP, CatchupHandler(service))},
+              health_port=port, shutdown=shutdown, service_name=SERVICE,
               max_redeliveries=MAX_REDELIVERIES, metrics_provider=service.metrics,
               health_check=lambda: service.health(tick_s), health_info=service.health_info)
     finally:

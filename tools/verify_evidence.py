@@ -70,6 +70,15 @@ serves since then). Everything above still holds, plus:
         document, gets its own result: not a pass and not tamper. It names the newer
         version's hash and leaf index (exit 3 when nothing fails).
 
+  NEWEST   only a v3 package (`fengarde.evidence-package.v3`, ADR-013 Amendment 1) proves
+        a sealed block is the newest version: its checkpoint signs a per-document map
+        (map_root, map_size, map_from), and each sealed or superseded block carries a
+        lookup proof against it. A block stated sealed while the signed map names a newer
+        version fails (exit 1), and so does a superseded block whose stated newer version
+        is not the one the map names. A sealed block whose newest version is not proven
+        (its leaf is below map_from, or any sealed block of a v2 package) is listed as
+        NEWEST NOT PROVEN and fails with a pinned key unless --allow-unsealed is given.
+
   NOT SEALED  pending blocks (sealed, but no checkpoint covers them yet) and unsealed
         blocks (no receipt: recorded before sealing, or the receipt is not in the store)
         are listed, and fail with a pinned key unless --allow-unsealed is given. The
@@ -77,12 +86,10 @@ serves since then). Everything above still holds, plus:
 
   NOT   detected: a change made before the document's checkpoint was signed; a source that
         lied; whoever holds the signing key and can rewrite the checkpoint store (the
-        package says so when the store is "local, not write-once"); a newer sealed
-        version whose receipt was removed from the store, which leaves an older version
-        reading sealed instead of superseded; and a superseded block relabelled sealed by
-        whoever holds the file (drop its `newest`, re-hash). Superseded is stated by the
-        package builder and is not signed, so sealed means "a version FENGARDE recorded",
-        not "the newest version".
+        package says so when the store is "local, not write-once"); and, for a block
+        listed NEWEST NOT PROVEN (accepted only with --allow-unsealed), a newer version
+        sealed in a leaf WS-10 holds no input for. "Newest" means newest as of the cited
+        checkpoint: a genuine older package still passes as of its own checkpoint time.
 
 Exit codes: 0 every file passes, 1 at least one file fails verification (or is
 incomplete under --require-complete, or not fully sealed with a pinned key and without
@@ -127,11 +134,14 @@ marked sealed are proven equal to what FENGARDE recorded, as of a checkpoint the
 signed. Without a trusted key the seals are NOT CHECKED. With one, every alert and event
 block must be sealed or superseded (--allow-unsealed lists pending and unsealed blocks
 instead of failing them), and a v1 package fails: it carries no seals. A sealed version
-that is not the newest one is SUPERSEDED (exit 3).
-Not detected: a change before the checkpoint; a newer version whose receipt was removed
-from the store; a superseded block relabelled sealed by whoever holds the file
-(superseded is not signed: sealed means "a version FENGARDE recorded", not "the newest").
-A "local, not write-once" store does not stop the host admin.
+that is not the newest one is SUPERSEDED (exit 3). A v3 package (ADR-013 Amendment 1)
+also proves each sealed block is the newest version as of its checkpoint (a signed
+per-document map); a block stated sealed while that map names a newer version fails.
+A sealed block whose newest version is not proven (below map_from, or in a v2 package)
+fails with a pinned key unless --allow-unsealed is given.
+Not detected: a change before the checkpoint; with --allow-unsealed, a newer version in
+a leaf WS-10 holds no input for. A "local, not write-once" store does not stop the
+host admin.
 
 exit codes: 0 all pass, 1 a file fails verification (or is incomplete under
 --require-complete, or not fully sealed with a pinned key and without --allow-unsealed,
@@ -267,6 +277,9 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
     if cp is not None:
         lines.append(f"      sealed: {c['sealed']} of {total} alert/event block(s) equal what FENGARDE recorded, as "
                      "of that checkpoint (inclusion proof against the signed root)")
+        if "map_root" in cp:
+            lines.append(f"      newest: proven for every sealed block not listed below, against the signed map "
+                         f"(map_from {cp.get('map_from')}, {cp.get('map_size')} documents)")
     else:
         lines.append(f"      sealed: {c['sealed']} of {total} alert/event block(s): the package carries no "
                      "checkpoint, so no block is proven sealed")
@@ -276,10 +289,12 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
         lines.append(f"      SUPERSEDED: block {sb['block_id']} is sealed version leaf {sb['leaf_index']} "
                      f"({str(sb['doc_sha256'])[:16]}...), but a newer sealed version exists: leaf "
                      f"{sb['newest_leaf_index']} ({str(sb['newest_doc_sha256'])[:16]}...). Not a pass, not tamper.")
-    for kind in ("pending", "unsealed"):
-        items = report[kind]
+    for kind in ("pending", "unsealed", "not_newest"):
+        items = report.get(kind) or []
         if items:
-            lines.append(f"      {kind.upper()}: {len(items)} block(s) not proven sealed")
+            what = "sealed, but the newest version is not proven" if kind == "not_newest" else "not proven sealed"
+            label = "NEWEST NOT PROVEN" if kind == "not_newest" else kind.upper()
+            lines.append(f"      {label}: {len(items)} block(s) {what}")
             lines += [f"        {i['block_id']}: {i['reason']}" for i in items[:20]]
             if len(items) > 20:
                 lines.append(f"        ... {len(items) - 20} more")
@@ -288,6 +303,10 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
         return 1, [f"{c['pending']} pending and {c['unsealed']} unsealed block(s) not proven sealed; a trusted "
                    "key requires every alert and event block sealed or superseded (--allow-unsealed lists them "
                    "instead)"], lines
+    not_newest = report.get("not_newest") or []
+    if require_sealed and not_newest:
+        return 1, [f"{len(not_newest)} sealed block(s) whose newest version is not proven (a v2 package, or a "
+                   "leaf below map_from); a trusted key requires it (--allow-unsealed lists them instead)"], lines
     return (3 if report["superseded"] else 0), [], lines
 
 
@@ -311,7 +330,7 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
         lines = [f"FAIL  {path}: {len(failures)} failure(s)"]
         lines += [f"  - {f}" for f in failures]
         return 1, lines
-    if pkg.get("schema") == getattr(verifier, "SCHEMA_V2", None):
+    if pkg.get("schema") in (getattr(verifier, "SCHEMA_V2", None), getattr(verifier, "SCHEMA_V3", None)):
         return _verify_v2_file(path, pkg, verifier, require_complete, seals, require_sealed)
     if seals is not None and (seals.trusted is not None or seals.unavailable) or require_sealed:
         return 1, [f"FAIL  {path}: 1 failure(s)",
@@ -352,8 +371,9 @@ def _verify_v2_file(path: Path, pkg: dict, verifier: ModuleType, require_complet
         return 1, [f"FAIL  {path}: incomplete ({why}, --require-complete)", *completeness]
     tag = f" (INCOMPLETE: {why})" if incomplete else ""
     head = "SUPERSEDED" if code == 3 else "PASS "
+    version = "v3" if pkg.get("schema") == getattr(verifier, "SCHEMA_V3", None) else "v2"
     return code, [
-        f"{head} {path}: package {pkg.get('package_id')} (v2){tag}",
+        f"{head} {path}: package {pkg.get('package_id')} ({version}){tag}",
         f"      {chain.get('block_count')} blocks, chain head {str(chain.get('head_hash'))[:16]}..., "
         f"incident {pkg.get('incident_id')}, tenant {pkg.get('tenant_id')}",
         *completeness,

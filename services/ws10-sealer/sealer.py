@@ -109,6 +109,8 @@ class Sealer:
         self._logs: dict[str, log_store.TenantLog] = {}
         # tenant -> time of the first leaf not yet covered by a checkpoint
         self._pending_since: dict[str, int] = {}
+        # tenant -> time of the first catch-up line not yet applied (ADR-013 Amendment 1)
+        self._catchup_since: dict[str, int] = {}
         self.open_all()
 
     def open_all(self) -> list[str]:
@@ -160,13 +162,14 @@ class Sealer:
         the tenant then has no open log, and the next use tries again."""
         self._logs.pop(tenant_id, None)
         self._pending_since.pop(tenant_id, None)
+        self._catchup_since.pop(tenant_id, None)
         return self.tenant(tenant_id)
 
     def append(self, tenant_id: str, leaf_inputs: list[bytes], now_ms: int) -> list[int]:
         """Append leaves by their inputs (from `shared.sealing.raw_leaf_input`
         or `doc_leaf_input`); returns their leaf indexes."""
         log = self.tenant(tenant_id)
-        indexes = log.append([sealing.leaf_hash(x) for x in leaf_inputs])
+        indexes = log.append([sealing.leaf_hash(x) for x in leaf_inputs], inputs=list(leaf_inputs))
         if indexes and self.pending(tenant_id) == len(indexes):
             self._pending_since[tenant_id] = now_ms
         return indexes
@@ -177,10 +180,24 @@ class Sealer:
         last = log.last_checkpoint
         return log.size - (last["tree_size"] if last else 0)
 
+    def add_catchup(self, tenant_id: str, records: list[tuple[int, bytes]], now_ms: int) -> list[str]:
+        """The gap-free catch-up into an open tenant log (`TenantLog.add_catchup`).
+        The lines it accepts are applied by the next checkpoint, due one
+        interval after the first of them, like new leaves."""
+        log = self.tenant(tenant_id)
+        out = log.add_catchup(records)
+        if "accepted" in out:
+            self._catchup_since.setdefault(tenant_id, now_ms)
+        return out
+
     def due(self, tenant_id: str, now_ms: int) -> bool:
         n = self.pending(tenant_id)
         if n == 0:
-            return False
+            log = self.tenant(tenant_id)
+            if not log.catchup_unapplied():
+                return False
+            since = self._catchup_since.get(tenant_id)
+            return since is None or now_ms - since >= self.every_ms
         if n >= self.every_leaves:
             return True
         # Leaves recovered from disk after a restart have no in-memory start
@@ -200,11 +217,17 @@ class Sealer:
         signer = self.keys.signer_for(tenant_id)
         if _is_test_signer(signer) and not self.allow_test_signer:   # `keys` can be swapped after __init__
             raise TestSignerRefused(f"refusing to sign with a test-only signer ({insecure_test_signer.LABEL})")
-        body =sealing.checkpoint_body(tenant_id=tenant_id, kind=kind, store=self.store_kind,
-                                       tree_size=log.size, root_hash=log.log.root().hex(),
-                                       time_ms=time_ms, key_id=signer.key_id)
-        rec = log.write_checkpoint(body, signer.sign(body))
+        prep = log.prepare_checkpoint()
+        fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=log.size,
+                      root_hash=log.log.root().hex(), time_ms=time_ms, key_id=signer.key_id)
+        if prep is None:
+            body = sealing.checkpoint_body(**fields)
+        else:   # ADR-013 Amendment 1: the per-document map under the signature
+            body = sealing.checkpoint_body_v2(**fields, map_root=prep.delta.root_hash.hex(),
+                                              map_size=prep.delta.size, map_from=prep.map_from)
+        rec = log.write_checkpoint(body, signer.sign(body), prep)
         self._pending_since.pop(tenant_id, None)
+        self._catchup_since.pop(tenant_id, None)
         return rec
 
     def tick(self, now_ms: int) -> TickResult:

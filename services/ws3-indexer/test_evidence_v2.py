@@ -1,12 +1,12 @@
-"""Evidence package v2 and verifier v2 (ADR-013 WP-4), end to end, zero infra.
+"""Evidence package v2/v3 and verifier (ADR-013 WP-4 and Amendment 1), end to end, zero infra.
 
 The production path throughout: WS-3 (`main.run`) stores events and alerts and
 publishes `seal.leaves`; a real WS-10 (`SealerService`, `Ed25519Signer`) seals
 them on disk and publishes signed checkpoints and receipts; WS-3 indexes those;
 `triage_api._build_incident_evidence` (what `GET /incidents/{id}/evidence`
-serves) builds the v2 package, reading proofs from WS-10's tile store through
-`shared/seal_tiles.py`; and `fengarde-verify --trusted-key` checks it with the
-public key only.
+serves) builds the package (v3: WS-10's checkpoints sign the per-document map),
+reading WS-10's store through `shared/seal_tiles.py`; and
+`fengarde-verify --trusted-key` checks it with the public key only.
 
 Proven:
 1. A fresh package passes, every alert and event block sealed, the signature
@@ -32,8 +32,16 @@ Proven:
 5. Pending (no checkpoint yet) and unsealed (no receipt) blocks are reported,
    not passed under --require-sealed; a forged receipt or checkpoint in the
    store is skipped; the shared tile reader gives WS-10's own proofs.
-6. KNOWN LIMIT, pinned: a newer version whose receipt is removed from the
-   store leaves the older one reading `sealed`.
+6. Amendment 1 (each fails on the WP-4 code): a superseded block relabelled
+   sealed fails (F3, owner answer 3b), and so does a v3 package turned into a
+   v2 one; a rollback still reads superseded with the newer receipt deleted
+   (G1); a version WS-10 received reads pending without its receipt, and
+   without the store mounted nothing reads pending (G5); 10,000 junk receipts
+   do not push the real ones out (F5); a forged checkpoint in the store at a
+   larger size is never cited (F6); an event of another tenant gets no block
+   and is listed missing (F7/G6); a sealed block whose newest version is not
+   proven (below map_from, or a v2 package) fails with a pinned key unless
+   --allow-unsealed (owner answer 3a).
 
 Run: python services/ws3-indexer/test_evidence_v2.py
 """
@@ -65,6 +73,7 @@ import evidence_seal  # noqa: E402
 import main as ws3  # noqa: E402
 import router  # noqa: E402
 import seal  # noqa: E402
+import seal_catchup  # noqa: E402
 import triage_api  # noqa: E402
 import verify_evidence  # noqa: E402
 from shared import runner, seal_tiles, sealing  # noqa: E402
@@ -135,6 +144,7 @@ class World:
         self.bus = Bus()
         self.sealer_svc = w.svc.SealerService(self.sealer, self.bus, clock=lambda: self.clock[0])
         self.store = MemoryStore()
+        self.leaves = seal.LeafPublisher(self.bus)               # WS-3's publisher, its counters kept
         self.incident = {"incident_id": f"{tenant or 'default'}:ip:203.0.113.7:1", "first_seen": NOW,
                          "last_seen": NOW, "member_alert_ids": ["a-1", "a-2"], "entity_type": "ip",
                          "entity_value": "203.0.113.7"}
@@ -146,7 +156,7 @@ class World:
 
     def seal_round(self, checkpoint: bool = True) -> None:
         """WS-3 indexes + publishes leaves; WS-10 seals; optionally a checkpoint; WS-3 indexes it all."""
-        ws3.run(self.bus, self.store)
+        ws3.run(self.bus, self.store, leaves=self.leaves)
         runner.run_once(self.bus, {self.w.svc.TOPIC_IN: (self.w.svc.GROUP, self.sealer_svc)})
         if checkpoint:
             self.clock[0] += 61_000
@@ -247,13 +257,14 @@ def mutant(module, path: Path, old: str, new: str, name: str):
 def test_fresh_package_passes(world: World, tmp: Path):
     pkg, failures = world.build()
     check(failures == [], f"a fresh v2 package verifies structurally: {failures}")
-    check(pkg["schema"] == ep.SCHEMA_V2 and pkg["blocks"][-1]["type"] == "manifest",
-          "the API serves schema v2 with a manifest block last")
+    check(pkg["schema"] == ep.SCHEMA_V3 and pkg["blocks"][-1]["type"] == "manifest",
+          "the API serves schema v3 with a manifest block last")
     statuses = [b["seal"]["status"] for b in pkg["blocks"] if b["type"] in ("alert", "event")]
     check(statuses == ["sealed"] * 6, f"2 alerts + 4 events, all sealed: {statuses}")
     cp = pkg["seal"]["checkpoint"]
-    check(cp is not None and cp["tenant_id"] == "acme" and cp["key_id"] == world.signer.key_id,
-          f"the checkpoint is the tenant's, signed by the deployment key: {cp}")
+    check(cp is not None and cp["tenant_id"] == "acme" and cp["key_id"] == world.signer.key_id
+          and cp["map_from"] == 0 and cp["map_size"] == 6,
+          f"the checkpoint is the tenant's, signed by the deployment key, with its map: {cp}")
     check(pkg["seal"]["warning"] == sealing.LOCAL_STORE_WARNING, "the local-store warning is stated in the package")
     report = ep.verify_seals(pkg, sealing, world.trusted)
     check(report["failures"] == [] and report["signed"] and report["counts"]["sealed"] == 6,
@@ -261,8 +272,9 @@ def test_fresh_package_passes(world: World, tmp: Path):
     check(sealing.LOCAL_STORE_WARNING in report["labels"], "the verifier reports the storage warning")
     path = write(tmp, "fresh.json", pkg)
     code, out = cli("--trusted-key", world.key_hex(), path)
-    check(code == 0 and out.startswith("PASS") and "(v2)" in out and "sealed: 6 of 6" in out
-          and "(verified)" in out and sealing.LOCAL_STORE_WARNING in out, f"CLI PASS with the pinned key: {code} {out}")
+    check(code == 0 and out.startswith("PASS") and "(v3)" in out and "sealed: 6 of 6" in out
+          and "(verified)" in out and sealing.LOCAL_STORE_WARNING in out and "newest: proven" in out
+          and "NEWEST NOT PROVEN" not in out, f"CLI PASS with the pinned key: {code} {out}")
     code, out = cli(path)
     check(code == 0 and "SEALS NOT CHECKED (no --trusted-key given)" in out and "sealed: 6 of 6" not in out,
           f"without a key the seals are NOT CHECKED, never passed: {out}")
@@ -306,6 +318,7 @@ def test_review_fixes(pkg: dict, world: World, tmp: Path):
     # F2 B: no checkpoint at all: fails by default, and never says "as of that checkpoint"
     p = copy.deepcopy(pkg)
     p["seal"]["checkpoint"], p["seal"]["warning"] = None, None
+    p["schema"] = ep.SCHEMA_V2                    # what the builder makes without a checkpoint
     for blk in p["blocks"]:
         if blk["type"] in ep.SEALED_BLOCK_TYPES:
             blk["seal"] = {"status": "unsealed", "reason": "forged"}
@@ -350,6 +363,34 @@ def case_flipped_leaf(pkg: dict) -> dict:
     b = first(p, "event")
     b["content"]["src_endpoint"]["port"] += 1
     b["seal"]["doc_sha256"] = ep.sealed_doc_sha256(b["content"])
+    b["seal"]["map_lookup"]["found"]["doc_sha256"] = b["seal"]["doc_sha256"]   # the forger's best try
+    return rehash(p)
+
+
+def case_changed_map_lookup(pkg: dict) -> dict:
+    p = copy.deepcopy(pkg)
+    sib = first(p, "alert")["seal"]["map_lookup"]["siblings"]
+    sib[-1] = ("0" if sib[-1][0] != "0" else "1") + sib[-1][1:]
+    return rehash(p)
+
+
+def case_changed_map_root(pkg: dict) -> dict:
+    p = copy.deepcopy(pkg)
+    r = p["seal"]["checkpoint"]["map_root"]
+    p["seal"]["checkpoint"]["map_root"] = ("0" if r[0] != "0" else "1") + r[1:]
+    return rehash(p)
+
+
+def case_downgrade_to_v2(pkg: dict) -> dict:
+    """A v3 package turned into a v2 one (drop the map fields and lookups, re-hash):
+    a v2 package does not prove the newest version, so a forger might prefer it."""
+    p = copy.deepcopy(pkg)
+    p["schema"] = ep.SCHEMA_V2
+    for k in ("map_root", "map_size", "map_from"):
+        del p["seal"]["checkpoint"][k]
+    for b in p["blocks"]:
+        if b["type"] in ep.SEALED_BLOCK_TYPES:
+            b["seal"].pop("map_lookup", None)
     return rehash(p)
 
 
@@ -395,6 +436,9 @@ def test_tamper_cases(pkg: dict, world: World, tmp: Path):
         "bad signature": (case_bad_signature, "signature does not verify"),
         "changed checkpoint root": (case_changed_root, "signature does not verify"),
         "missing checkpoint": (case_missing_checkpoint, "missing checkpoint"),
+        "changed map lookup": (case_changed_map_lookup, "map lookup proof does not match"),
+        "changed map root": (case_changed_map_root, "signature does not verify"),
+        "v3 turned into v2": (case_downgrade_to_v2, "signature does not verify"),
     }
     for name, (make, needle) in cases.items():
         p = make(pkg)
@@ -451,17 +495,28 @@ def test_store_tamper_and_rollback(tmp: Path):
           f"CLI: superseded is its own result, exit 3: {code} {out}")
     code, out = cli("--trusted-key", world.key_hex(), write(tmp, "sup.json", pkg), newest_path)
     check(code == 3 and "PASS" in out, f"with a passing file beside it, superseded still wins: {code} {out}")
-    # KNOWN LIMIT (F3, docs/claims.yml): superseded is stated by the builder, not signed.
-    # Whoever holds the file relabels it sealed (drop `newest`, re-hash) and it passes.
+    # F3 (a KNOWN LIMIT on WP-4): a superseded block relabelled sealed (drop `newest`,
+    # re-hash) fails: the signed map names the newer version (owner answer 3b, exit 1)
     p = copy.deepcopy(pkg)
     b = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")
     b["seal"]["status"] = "sealed"
     del b["seal"]["newest"]
-    code, out = cli("--trusted-key", world.key_hex(), write(tmp, "relabel.json", rehash(p)))
-    check(code == 0 and out.startswith("PASS"), f"KNOWN LIMIT: a superseded block relabelled sealed passes: {code} {out}")
+    relabelled = rehash(p)
+    code, out = cli("--trusted-key", world.key_hex(), write(tmp, "relabel.json", relabelled))
+    check(code == 1 and out.startswith("FAIL") and "names a newer version" in out and f"leaf {newest_leaf}" in out,
+          f"F3: a superseded block relabelled sealed fails, naming the newer leaf: {code} {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), write(tmp, "relabel.json", relabelled))
+    check(code == 1, f"F3: --allow-unsealed does not pass it either: {code} {out}")
+    q = copy.deepcopy(relabelled)
+    qb = next(b for b in q["blocks"] if b["block_id"] == "alert:a-1")
+    qb["seal"]["map_lookup"]["found"] = {"leaf_index": qb["seal"]["leaf_index"], "doc_sha256": qb["seal"]["doc_sha256"]}
+    check(any("map lookup proof does not match" in f for f in full_verify(rehash(q), world.trusted)),
+          "F3: a relabel with a forged map lookup fails the lookup proof")
+    check(any("signature does not verify" in f for f in full_verify(case_downgrade_to_v2(relabelled), world.trusted)),
+          "F3: turned into a v2 package, the v2 checkpoint's signature no longer verifies")
     doc = (verify_evidence.__doc__ or "") + verify_evidence.EPILOG
-    check(doc.count("relabelled sealed") == 2 and doc.count('not "the newest') == 2,
-          "the relabel limit is in the CLI's NOT-detected list and its --help")
+    check("relabelled sealed" not in doc and "NEWEST NOT PROVEN" in doc and doc.count("map_from") >= 2,
+          "the relabel limit is gone from the CLI's NOT-detected list and --help; NEWEST is explained")
     # Relabelled without its proof: fails.
     p = copy.deepcopy(pkg)
     b = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")
@@ -471,9 +526,10 @@ def test_store_tamper_and_rollback(tmp: Path):
     return world, pkg, newest_leaf
 
 
-def test_known_limit_receipt_removed(world: World, newest_leaf: int):
-    # KNOWN LIMIT (docs/claims.yml): receipts live in OpenSearch. Removing the newer
-    # version's receipt makes the rolled-back alert read `sealed`.
+def test_g1_receipt_removed(world: World, newest_leaf: int):
+    # G1 (a KNOWN LIMIT on WP-4): receipts live in OpenSearch. Removing the newer
+    # version's receipt no longer makes the rolled-back alert read `sealed`: the newest
+    # version comes from WS-10's signed map, not from a receipt.
     removed = 0
     for index in [i for i in world.store.indices() if i.startswith("seal-receipts-")]:
         bucket = world.store._indices[index]
@@ -482,14 +538,16 @@ def test_known_limit_receipt_removed(world: World, newest_leaf: int):
             removed += 1
     pkg, failures = world.build()
     st = next(b for b in pkg["blocks"] if b["block_id"] == "alert:a-1")["seal"]
-    check(removed >= 1 and failures == [] and st["status"] == "sealed",
-          f"KNOWN LIMIT: with the newer receipt removed, the rollback reads sealed: {st}")
+    check(removed >= 1 and failures == [] and st["status"] == "superseded"
+          and st["newest"]["leaf_index"] == newest_leaf,
+          f"G1: with the newer receipt removed, the rollback still reads superseded: {st}")
+    check(ep.verify_seals(pkg, sealing, world.trusted)["failures"] == [], "G1: and its proofs verify")
 
 
-def test_known_limit_all_receipts_removed(tmp: Path):
-    # KNOWN LIMIT (docs/claims.yml): a document changed in the store together with ALL of
-    # its receipts deleted reads `unsealed`. With a pinned key that fails by default;
-    # --allow-unsealed lists it and passes.
+def test_all_receipts_removed(tmp: Path):
+    # A KNOWN LIMIT on WP-4 (read `unsealed`, passed with --allow-unsealed): a document
+    # changed in the store together with ALL of its receipts deleted reads `mismatch`,
+    # since WS-10's signed map names the sealed version (409; exit 1).
     world = World().standard()
     index, doc_id = world.stored(world.store.find_events(["ev-1"])[0])
     world.store.index(index, doc_id, dict(got(world.store, index, doc_id), class_uid=9999))
@@ -501,12 +559,11 @@ def test_known_limit_all_receipts_removed(tmp: Path):
             removed += 1
     pkg, failures = world.build()
     st = next(b for b in pkg["blocks"] if b["block_id"] == "event:ev-1")["seal"]
-    check(removed >= 1 and failures == [] and st["status"] == "unsealed",
-          f"KNOWN LIMIT: edited and all receipts removed reads unsealed: {st} {failures}")
+    check(removed >= 1 and failures != [] and st["status"] == "mismatch" and "no record" in st["reason"],
+          f"edited and all receipts removed reads mismatch (WS-10 has no record of it): {st} {failures}")
     path = write(tmp, "noreceipt.json", pkg)
     code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
-    check(code == 0 and "UNSEALED: 1 block(s)" in out and "event:ev-1" in out,
-          f"--allow-unsealed passes but lists the block as unsealed: {code} {out}")
+    check(code == 1 and "event:ev-1" in out, f"--allow-unsealed does not pass it: {code} {out}")
     code, out = cli("--trusted-key", world.key_hex(), path)
     check(code == 1 and "event:ev-1" in out, f"a pinned key fails it by default: {code} {out}")
     code, out = cli("--require-sealed", "--trusted-key", world.key_hex(), path)
@@ -555,12 +612,23 @@ class _NoInclusionCheck:
         return True
 
 
+class _NoProofChecks(_NoInclusionCheck):
+    @staticmethod
+    def verify_map_lookup(*_a, **_k):
+        return True
+
+
 def test_mutants(pkg: dict, world: World):
     epath = HERE / "evidence_package.py"
     # the library checks: without the inclusion check / the signature check, the case passes
-    for name, make in (("flipped leaf", case_flipped_leaf), ("wrong proof", case_wrong_proof)):
-        check(full_verify(make(pkg), world.trusted, sealing_mod=_NoInclusionCheck()) == [],
-              f"mutant (no inclusion proof check): {name} would pass, so the check is what catches it")
+    check(full_verify(case_wrong_proof(pkg), world.trusted, sealing_mod=_NoInclusionCheck()) == [],
+          "mutant (no inclusion proof check): wrong proof would pass, so the check is what catches it")
+    check(full_verify(case_flipped_leaf(pkg), world.trusted, sealing_mod=_NoInclusionCheck()) != [],
+          "v3: without the inclusion check a flipped leaf still fails on the signed map (two layers)")
+    check(full_verify(case_flipped_leaf(pkg), world.trusted, sealing_mod=_NoProofChecks()) == [],
+          "mutant (no inclusion and no map proof check): a flipped leaf would pass")
+    check(full_verify(case_changed_map_lookup(pkg), world.trusted, sealing_mod=_NoProofChecks()) == [],
+          "mutant (no map proof check): a changed map lookup would pass")
     check(full_verify(case_bad_signature(pkg), _AllowAll()) == [],
           "mutant (no signature check): bad signature would pass")
     m = mutant(ep, epath, 'elif not trusted.verify(cp["key_id"], body, sig):', "elif False:", "nosig")
@@ -576,6 +644,9 @@ def test_mutants(pkg: dict, world: World):
             continue''', '''        if cp is None:
             continue''', "nocp")
     src_mut = (epath.read_text(encoding="utf-8")
+               .replace("""        if v3:
+            failures.append("a v3 package cites a checkpoint""", """        if False:
+            failures.append("a v3 package cites a checkpoint""", 1)
                .replace('''        if cp is None:
             failures.append(f"block {bid!r} is marked {status} but the package carries no checkpoint "
                             "(missing checkpoint)")
@@ -587,9 +658,10 @@ def test_mutants(pkg: dict, world: World):
     m2 = importlib.util.module_from_spec(spec)
     exec(compile(src_mut, str(epath), "exec"), m2.__dict__)
     check(full_verify(rehash(case_missing_checkpoint(pkg), m2), world.trusted, mod=m2) == [],
-          "source mutant (both missing-checkpoint checks removed): a package without its checkpoint would pass")
+          "source mutant (the three missing-checkpoint checks removed): a package without its checkpoint "
+          "would pass")
     check(full_verify(rehash(case_missing_checkpoint(pkg), m), world.trusted, mod=m) != [],
-          "with only the shape check removed, verify_seals still fails the missing checkpoint (two layers)")
+          "with only the block shape check removed, the others still fail the missing checkpoint")
     m = mutant(ep, epath, '''        if seal.get("doc_sha256") != actual:''', '''        if False:''', "nohash")
     check(full_verify(rehash(case_flipped_content_only(pkg), m), world.trusted, mod=m) == [],
           "source mutant (content-vs-seal hash check removed): changed content under an untouched seal would "
@@ -602,8 +674,8 @@ def test_mutants(pkg: dict, world: World):
     e = event("ev-1", "acme", NOW + 1)
     index, doc_id = w2.stored(e)
     w2.store.index(index, doc_id, dict(got(w2.store, index, doc_id)) | {"class_uid": 9999})
-    ms = mutant(evidence_seal, spath, '            seals[key] = {"status": "mismatch",',
-                '            seals[key] = _unsealed("mutant")\n            continue\n            _x = {"status": "mismatch",',
+    ms = mutant(evidence_seal, spath, "                    return _mismatch(doc_type, doc_id, h, [found],",
+                '                    return _unsealed("mutant")\n                    _x = (doc_type, doc_id, h, [found],',
                 "nomismatch")
     orig = triage_api.evidence_seal
     try:
@@ -613,8 +685,9 @@ def test_mutants(pkg: dict, world: World):
         triage_api.evidence_seal = orig
     check(not any("matches none" in f for f in failures),
           "source mutant (no mismatch status): a document changed in the store would not fail")
-    ms = mutant(evidence_seal, spath, "        newer = [(li, sh) for li, sh in versions if li > mine and sh != h]",
-                "        newer = []", "nosuper")
+    ms = mutant(evidence_seal, spath,
+                '        self.v2 = cp is not None and cp.get("scheme") == sealing.CHECKPOINT_SCHEME_V2',
+                "        self.v2 = False", "nomap")
     w3 = World().standard()
     a_index, a_id = w3.stored(alert("a-1", "acme", [], NOW + 10))
     v1 = dict(got(w3.store, a_index, a_id))
@@ -622,13 +695,370 @@ def test_mutants(pkg: dict, world: World):
     w3.seal_round()
     _i, version = w3.store.get_versioned(a_index, a_id)
     w3.store.index_cas(a_index, a_id, v1, version)
+    a1 = [d["leaf_index"] for i in w3.store.indices() if i.startswith("seal-receipts-")
+          for d in w3.store._indices[i].values() if d.get("doc_id") == "a-1"]
+    for rindex in [i for i in w3.store.indices() if i.startswith("seal-receipts-")]:   # the newer receipt removed
+        bucket = w3.store._indices[rindex]
+        for rid in [k for k, d in bucket.items() if d.get("doc_id") == "a-1" and d.get("leaf_index") == max(a1)]:
+            del bucket[rid]
+    p, _f = w3.build()
+    st = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")["seal"]["status"]
+    check(st == "superseded", f"G1, real code: superseded with the newer receipt removed: {st}")
     try:
         triage_api.evidence_seal = ms
         p, _f = w3.build()
     finally:
         triage_api.evidence_seal = orig
     st = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")["seal"]["status"]
-    check(st == "sealed", f"source mutant (no superseded status): the rollback would read sealed: {st}")
+    check(st == "sealed", f"source mutant (planner ignores the signed map): with the newer receipt removed the "
+                          f"rollback would read sealed, the WP-4 limit: {st}")
+
+
+def _superseded_package(world: "World | None" = None) -> dict:
+    w = World().standard()
+    a_index, a_id = w.stored(alert("a-1", "acme", [], NOW + 10))
+    v1 = dict(got(w.store, a_index, a_id))
+    w.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1", "ev-2"], NOW + 10))
+    w.seal_round()
+    _i, version = w.store.get_versioned(a_index, a_id)
+    w.store.index_cas(a_index, a_id, v1, version)
+    pkg, failures = w.build()
+    assert failures == [], failures
+    _TRUST[id(pkg)] = w.trusted
+    return pkg
+
+
+_TRUST: dict[int, object] = {}
+
+
+def _below_map_from_package() -> tuple[dict, object, str]:
+    """A tenant whose log existed before the index (its inputs.log removed, so WS-10
+    starts the index at the current size): its documents are sealed below map_from."""
+    w = World()
+    for i in range(4):
+        w.send("scored.events", event(f"ev-{i}", "acme", NOW + i))
+    w.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10))
+    w.send("alerts", alert("a-2", "acme", ["ev-2", "ev-3"], NOW + 11))
+    w.seal_round(checkpoint=False)
+    d = seal_tiles.IndexReader(w.tmp, "acme").dir
+    (d / "inputs.log").unlink()
+    w.sealer = w.w.Sealer(w.tmp, w.w.KeyMap(w.signer, w.trusted.verify))      # reopen: the index starts at 6
+    w.sealer_svc = w.w.svc.SealerService(w.sealer, w.bus, clock=lambda: w.clock[0])
+    w.send("scored.events", event("ev-9", "acme", NOW + 9))
+    w.seal_round()
+    pkg, failures = w.build()
+    assert failures == [], failures
+    return pkg, w.trusted, w.key_hex()
+
+
+def test_newest_not_proven(tmp: Path):
+    """Owner answer 3a: a sealed block whose newest version is not proven (its leaf
+    below map_from) fails with a pinned key unless --allow-unsealed."""
+    pkg, trusted, key = _below_map_from_package()
+    cp = pkg["seal"]["checkpoint"]
+    seals = {b["block_id"]: b["seal"] for b in pkg["blocks"] if b["type"] in ep.SEALED_BLOCK_TYPES}
+    check(pkg["schema"] == ep.SCHEMA_V3 and cp["map_from"] == 6 and seals["alert:a-1"]["status"] == "sealed"
+          and seals["alert:a-1"]["map_lookup"]["found"] is None,
+          f"documents sealed before the index read sealed, absent from the map, map_from 6: {cp} {seals}")
+    report = ep.verify_seals(pkg, sealing, trusted)
+    check(report["failures"] == [] and len(report["not_newest"]) == 6
+          and all("below map_from 6" in n["reason"] for n in report["not_newest"]),
+          f"each of the 6 is listed newest-not-proven: {report}")
+    path = write(tmp, "below.json", pkg)
+    code, out = cli("--trusted-key", key, path)
+    check(code == 1 and "NEWEST NOT PROVEN: 6 block(s)" in out and "newest version is not proven" in out,
+          f"3a: fails with a pinned key: {code} {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", key, path)
+    check(code == 0 and "NEWEST NOT PROVEN: 6 block(s)" in out, f"3a: --allow-unsealed lists them and passes: {out}")
+    # a sealed block below map_from whose doc IS in the map at its own leaf is fine too; one
+    # claimed at or above map_from but absent from the map fails
+    p = copy.deepcopy(pkg)
+    p["seal"]["checkpoint"]["map_from"] = 0
+    check(any("signature does not verify" in f for f in full_verify(rehash(p), trusted)),
+          "map_from is signed: lowering it breaks the signature")
+    return pkg, trusted
+
+
+def test_catchup_end_to_end(tmp: Path):
+    """Owner answer 2, through WS-3: `seal_catchup` replays stored receipts below
+    map_from onto seal.catchup and WS-10 takes them gap-free. With the newer receipt
+    of a rolled-back alert deleted, the catch-up stops at that leaf: no map entry names
+    the older version, and the rolled-back block reads sealed with its newest version
+    NOT proven (a pinned key fails it). With the receipt back, the catch-up goes on,
+    map_from reaches 0 and the block reads superseded."""
+    w = World()
+    for i in range(2):
+        w.send("scored.events", event(f"ev-{i}", "acme", NOW + i))
+    w.send("alerts", alert("a-1", "acme", ["ev-0"], NOW + 10))
+    w.send("alerts", alert("a-2", "acme", ["ev-1"], NOW + 11))
+    w.seal_round(checkpoint=False)                                     # leaves 0..3
+    a_index, a_id = w.stored(alert("a-1", "acme", [], NOW + 10))
+    v1 = dict(got(w.store, a_index, a_id))
+    w.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10))  # leaf 4: a-1 v2
+    w.seal_round(checkpoint=False)
+    d = seal_tiles.IndexReader(w.tmp, "acme").dir
+    (d / "inputs.log").unlink()                                        # a log from before the index
+    w.sealer = w.w.Sealer(w.tmp, w.w.KeyMap(w.signer, w.trusted.verify))
+    w.sealer_svc = w.w.svc.SealerService(w.sealer, w.bus, clock=lambda: w.clock[0])
+    w.seal_round()                                                     # first v2 checkpoint, map_from 5
+    _i, version = w.store.get_versioned(a_index, a_id)
+    w.store.index_cas(a_index, a_id, v1, version)                     # roll a-1 back to v1 (leaf 2 or 3)
+    saved = {}
+    for rindex in [i for i in w.store.indices() if i.startswith("seal-receipts-")]:
+        bucket = w.store._indices[rindex]
+        for rid in [k for k, doc in bucket.items() if doc.get("leaf_index") == 4]:
+            saved[(rindex, rid)] = bucket.pop(rid)                     # the newer receipt deleted
+    check(len(saved) >= 1, "the newer version's receipt is deleted from the store")
+
+    def catch_up() -> tuple[int, int | None]:
+        sent, stopped = seal_catchup.run(w.store, w.bus, "acme", seal_catchup.frontier_of(str(w.tmp), "acme"))
+        runner.run_once(w.bus, {w.w.svc.TOPIC_CATCHUP: (w.w.svc.GROUP_CATCHUP, w.w.svc.CatchupHandler(w.sealer_svc))})
+        w.clock[0] += 61_000
+        w.sealer_svc.tick()
+        ws3.run(w.bus, w.store)
+        return sent, stopped
+
+    sent, stopped = catch_up()
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(sent == 0 and stopped == 4 and cp is not None and cp["map_from"] == 5,
+          f"the catch-up stops at the deleted receipt's leaf; map_from stays 5: {sent} {stopped} {cp and cp['map_from']}")
+    w.incident["member_alert_ids"] = ["a-1"]
+    pkg, failures = w.build()
+    st = next(b for b in pkg["blocks"] if b["block_id"] == "alert:a-1")["seal"]
+    check(failures == [] and st["status"] == "sealed" and st["map_lookup"]["found"] is None,
+          f"no map entry names the older version: {st}")
+    report = ep.verify_seals(pkg, sealing, w.trusted)
+    check(any(n["block_id"] == "alert:a-1" for n in report["not_newest"]),
+          f"the rolled-back block's newest version is not proven: {report['not_newest']}")
+    code, out = cli("--trusted-key", w.key_hex(), write(tmp, "catchup-gap.json", pkg))
+    check(code == 1 and "NEWEST NOT PROVEN" in out, f"and a pinned key fails it: {code} {out}")
+    code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, 0, 4, wait_s=0)
+    check(code == 0 and "leaf 5" in said, f"a stop at a missing receipt is reported as such, exit 0: {code} {said}")
+
+    # Review of #340, L1 + L2: a forged receipt for leaf 4 (wrong hash) is refused by WS-10; the command
+    # reports the real frontier and exits 3, and WS-10 warns once per stop, not once per replayed batch.
+    (rindex, rid), real = next(iter(saved.items()))
+    w.store._indices[rindex][rid + "-forged"] = {**real, "sha256": "f" * 64}
+    warns: list[str] = []
+    orig_warn = w.w.svc._log.warn
+    def counting_warn(msg: str, **kw) -> None:
+        warns.append(msg)
+        orig_warn(msg, **kw)
+    w.w.svc._log.warn = counting_warn
+    try:
+        for _ in range(2):
+            sent, stopped = catch_up()
+            code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, sent, stopped, wait_s=0)
+            check(sent == 5 and stopped is None and code == 3 and "leaf 5" in said and "refused" in said,
+                  f"L1: a refused record is reported with the real frontier, exit 3: {sent} {stopped} {code} {said}")
+    finally:
+        w.w.svc._log.warn = orig_warn
+    stops = [m for m in warns if m.startswith("catch-up stopped")]
+    check(len(stops) == 1 and w.sealer_svc.counters["catchup_refused"] >= 2,
+          f"L2: one warning for two replays stopping at the same leaf: {stops} {w.sealer_svc.counters}")
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(cp is not None and cp["map_from"] == 5, f"the forged receipt changes nothing: map_from {cp and cp['map_from']}")
+    del w.store._indices[rindex][rid + "-forged"]
+
+    for (rindex, rid), doc in saved.items():
+        w.store._indices[rindex][rid] = doc                            # the receipt restored
+    sent, stopped = catch_up()
+    code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, sent, stopped, wait_s=0)
+    check(code == 0 and "bottom of the log" in said, f"L1: a full catch-up is confirmed, exit 0: {code} {said}")
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(sent == 5 and stopped is None and cp is not None and cp["map_from"] == 0,
+          f"with the receipt back the catch-up reaches leaf 0: map_from 0: {sent} {stopped} {cp and cp['map_from']}")
+    pkg, failures = w.build()
+    st = next(b for b in pkg["blocks"] if b["block_id"] == "alert:a-1")["seal"]
+    check(failures == [] and st["status"] == "superseded" and st["newest"]["leaf_index"] == 4,
+          f"the rolled-back alert now reads superseded, newest leaf 4: {st}")
+    check(ep.verify_seals(pkg, sealing, w.trusted)["failures"] == [], "and it verifies")
+
+
+def test_long_doc_id_opens_no_gap(tmp: Path):
+    """Review of #340, M1: one alert whose id is too long to seal (a stateful id that
+    embeds a 700-character attacker-controlled group value, the format WS-4 used before
+    it hashed long values) must not move map_from: older evidence still verifies with
+    --trusted-key (exit 0). Through WS-3 the leaf is not published (counted); sent
+    straight onto seal.leaves, WS-10 dead-letters it (counted). The long alert itself
+    reads unsealed. On the code before this fix the leaf was stored as a gap, map_from
+    rose above every older leaf and the same package failed (NEWEST NOT PROVEN, exit 1)."""
+    w = World().standard()
+    pkg, failures = w.build()
+    code, out = cli("--trusted-key", w.key_hex(), write(tmp, "m1-before.json", pkg))
+    check(failures == [] and code == 0, f"M1: the standard incident verifies first: {code} {out}")
+    long_id = "r-ssh:acme:700:" + "\u00e9" * 700 + ":123"
+    leaf = sealing.doc_leaf_input("acme", "alert", long_id, "0" * 64)
+    check(len(leaf) > getattr(sealing, "MAX_DOC_LEAF_INPUT", 4000), f"M1: the crafted id is too long to seal ({len(leaf)} bytes)")
+    w.send("alerts", alert(long_id, "acme", ["ev-0"], NOW + 20))
+    w.seal_round()
+    pub = w.leaves.stats
+    check(pub.get("leaves_unsealable") == 1, f"M1: WS-3 does not publish the leaf, and counts it: {pub}")
+    # a producer that skips WS-3's check: WS-10 dead-letters the leaf itself
+    w.send("seal.leaves", {"v": 1, "tenant_id": "acme", "doc_type": "alert", "doc_id": "x" * 5000,
+                           "doc_sha256": "0" * 64, "recorded_at_ms": NOW})
+    w.seal_round()
+    check(w.sealer_svc.counters.get("unsealable_deadlettered") == 1,
+          f"M1: WS-10 dead-letters a 5 KB doc_id and counts it: {w.sealer_svc.counters}")
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(cp is not None and cp["map_from"] == 0, f"M1: map_from stays 0: {cp and cp['map_from']}")
+    pkg, failures = w.build()
+    code, out = cli("--trusted-key", w.key_hex(), write(tmp, "m1-after.json", pkg))
+    check(failures == [] and code == 0 and "NEWEST NOT PROVEN" not in out,
+          f"M1: the same incident rebuilt still verifies with --trusted-key, exit 0: {code} {out}")
+    w.incident["member_alert_ids"] = ["a-1", long_id]
+    pkg, failures = w.build()
+    st_long = next(b for b in pkg["blocks"] if b["block_id"] == f"alert:{long_id}")["seal"]
+    check(st_long["status"] == "unsealed", f"M1: the over-long alert itself reads unsealed: {st_long}")
+    w.incident["member_alert_ids"] = ["a-1", "a-2"]
+
+
+def test_v2_package_not_newest(world: World, tmp: Path):
+    """3a for a v2 package: built while WS-10's newest checkpoint is v1, it carries no map;
+    each sealed block is newest-not-proven and fails with a pinned key by default."""
+    v2 = _v1_package(world)
+    report = ep.verify_seals(v2, sealing, world.trusted)
+    check(v2["schema"] == ep.SCHEMA_V2 and report["failures"] == []
+          and len(report["not_newest"]) == report["counts"]["sealed"] > 0
+          and all(n["reason"] == ep.V2_NOT_NEWEST for n in report["not_newest"]),
+          f"a v2 package: every sealed block is newest-not-proven: {report}")
+    path = write(tmp, "v2pkg.json", v2)
+    code, out = cli("--trusted-key", world.key_hex(), path)
+    check(code == 1 and "NEWEST NOT PROVEN" in out, f"3a: a v2 package fails with a pinned key: {code} {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
+    check(code == 0 and "(v2)" in out, f"3a: --allow-unsealed passes it, listed: {code} {out}")
+
+
+def _v1_package(world: World) -> dict:
+    """The package WS-3 builds when WS-10's newest checkpoint is v1 (before its first v2
+    one): sign a v1 checkpoint over the current tree and append it to WS-10's file."""
+    tl = world.sealer.tenant("acme")
+    body = sealing.checkpoint_body(tenant_id="acme", kind="regular", store=world.sealer.store_kind,
+                                   tree_size=tl.size, root_hash=tl.log.root().hex(), time_ms=world.clock[0] + 1,
+                                   key_id=world.signer.key_id)
+    d = seal_tiles.IndexReader(world.tmp, "acme").dir
+    line = json.dumps({"body": body.decode("ascii"), "sig": world.signer.sign(body).hex()},
+                      separators=(",", ":"), sort_keys=True)
+    saved = (d / "checkpoints.jsonl").read_bytes()
+    try:
+        with open(d / "checkpoints.jsonl", "ab") as f:
+            f.write(line.encode() + b"\n")
+        pkg, failures = world.build()
+    finally:
+        (d / "checkpoints.jsonl").write_bytes(saved)
+    assert failures == [], failures
+    return pkg
+
+
+def test_g5_pending_from_ws10(tmp: Path):
+    """G5: pending only when WS-10 has the version. A version WS-10 appended whose
+    receipt WS-3 has not indexed reads pending (WP-4: mismatch / unsealed); without the
+    store mounted nothing reads pending (WP-4: pending from a receipt alone)."""
+    world = World().standard()
+    world.send("scored.events", event("ev-g5", "acme", NOW + 40))
+    world.send("alerts", alert("a-2", "acme", ["ev-2", "ev-3", "ev-g5"], NOW + 11))
+    ws3.run(world.bus, world.store)                                   # stored, leaves published
+    runner.run_once(world.bus, {world.w.svc.TOPIC_IN: (world.w.svc.GROUP, world.sealer_svc)})   # WS-10 appends
+    receipts = [d for i in world.store.indices() if i.startswith("seal-receipts-")
+                for d in world.store._indices[i].values() if d.get("doc_id") == "ev-g5"]
+    pkg, failures = world.build()
+    seals = {b["block_id"]: b["seal"] for b in pkg["blocks"] if b["type"] in ("alert", "event")}
+    check(receipts == [] and failures == [] and seals["event:ev-g5"]["status"] == "pending"
+          and seals["alert:a-2"]["status"] == "pending" and "WS-10 received" in seals["alert:a-2"]["reason"],
+          f"G5: versions WS-10 holds, receipts not indexed yet, read pending: {seals} {failures}")
+    plan = evidence_seal.plan(world.store, "acme", [("alert", a) for a in world.store.find_alerts(["a-1"])],
+                              tiles_dir=None)
+    st = plan.seal_of("alert", world.store.find_alerts(["a-1"])[0])
+    check(st["status"] == "unsealed" and evidence_seal.TILES_ENV in st["reason"],
+          f"G5: without WS-10's store mounted nothing reads pending or sealed: {st}")
+
+
+def test_f5_receipt_flood():
+    """F5: 10,000 junk receipts for a document of the package no longer push the real
+    receipts of the others out (WP-4: one capped query for the whole package)."""
+    world = World().standard()
+    rindex = next(i for i in world.store.indices() if i.startswith("seal-receipts-"))
+    bucket = world.store._indices[rindex]
+    for i in range(10_000):
+        bucket[f"junk-{i}"] = {"tenant_id": "acme", "leaf_kind": "doc", "doc_type": "event", "doc_id": "ev-3",
+                               "sha256": f"{i:064x}", "leaf_index": 0, "tree_size": 6}
+    pkg, failures = world.build()
+    statuses = [b["seal"]["status"] for b in pkg["blocks"] if b["type"] in ("alert", "event")]
+    check(failures == [] and statuses == ["sealed"] * 6, f"F5: every block still sealed: {statuses} {failures}")
+
+
+def test_f6_forged_larger_checkpoint():
+    """F6: a checkpoint document forged in OpenSearch at a larger tree size, with the
+    tiles' own root (leaves WS-10 holds but has not checkpointed) and a junk signature,
+    is never cited: the package cites WS-10's own newest checkpoint."""
+    world = World().standard()
+    world.send("scored.events", event("ev-f6", "acme", NOW + 50))
+    world.seal_round(checkpoint=False)
+    reader = seal_tiles.TileReader(world.tmp, "acme")
+    size = reader.size()
+    cindex = next(i for i in world.store.indices() if i.startswith("seal-checkpoints-"))
+    real = world.store.find_seal_checkpoints("acme")[0]
+    world.store.index(cindex, "forged-big", dict(real, tree_size=size, root_hash=reader.root(size).hex(),
+                                                 signature="cd" * 64))
+    pkg, failures = world.build()
+    cp = pkg["seal"]["checkpoint"]
+    check(failures == [] and cp["tree_size"] == real["tree_size"] < size and cp["signature"] == real["signature"],
+          f"F6: WS-10's own checkpoint is cited, not the forged larger one: {cp} {failures}")
+    check(ep.verify_seals(pkg, sealing, world.trusted)["failures"] == [], "F6: and the package verifies")
+
+
+def test_f7_foreign_tenant():
+    """F7/G6: an alert of the incident's tenant citing an event of another tenant: the
+    event gets no block (WP-4: an unsealed block holding the other tenant's data) and is
+    listed in missing_events."""
+    world = World()
+    for i in range(2):
+        world.send("scored.events", event(f"ev-{i}", "acme", NOW + i))
+    world.send("scored.events", event("ev-x", "beta", NOW + 5))
+    world.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1", "ev-x"], NOW + 10))
+    world.send("alerts", alert("a-2", "beta", ["ev-x"], NOW + 11))
+    world.seal_round()
+    pkg, failures = world.build()
+    ids = [b["block_id"] for b in pkg["blocks"]]
+    check("event:ev-x" not in ids and "alert:a-2" not in ids and "event:ev-0" in ids,
+          f"F7: no block of another tenant: {ids}")
+    check("ev-x" in json.dumps(pkg["missing_events"]), f"F7: the foreign event is listed missing: {pkg['missing_events']}")
+    check(failures == [] and "beta" not in json.dumps([b["content"] for b in pkg["blocks"]]),
+          f"F7: no content of the other tenant in the package: {failures}")
+
+
+def test_verifier_map_mutants(low_pkg: dict, low_trusted):
+    """Each new verifier check is needed: 3b + the map_from check (a relabel), and the
+    newest-not-proven listing (3a)."""
+    epath = HERE / "evidence_package.py"
+    sup = _superseded_package()
+    trusted = _TRUST[id(sup)]
+    relabel = copy.deepcopy(sup)
+    rb = next(b for b in relabel["blocks"] if b["block_id"] == "alert:a-1")
+    rb["seal"]["status"] = "sealed"
+    del rb["seal"]["newest"]
+    rehash(relabel)
+    check(any("names a newer version" in f for f in full_verify(relabel, trusted)), "the relabel fails (3b)")
+    only3b = mutant(ep, epath, "        elif found is not None and found[0] > leaf:", "        elif False:", "no3b")
+    check(full_verify(relabel, trusted, mod=only3b) != [],
+          "with only the 3b check removed, the map_from check still fails the relabel (two layers)")
+    src = epath.read_text(encoding="utf-8")
+    a, b = "        elif found is not None and found[0] > leaf:", "        elif leaf >= map_from:"
+    assert a in src and b in src, "the 3b and map_from checks are in the verifier"
+    src = src.replace(a, "        elif False:", 1).replace(b, "        elif False:", 1)
+    spec = importlib.util.spec_from_loader("mutant_no3b_both", loader=None)
+    assert spec is not None
+    both = importlib.util.module_from_spec(spec)
+    exec(compile(src, str(epath), "exec"), both.__dict__)
+    check(full_verify(relabel, trusted, mod=both) == [],
+          "source mutant (3b and map_from checks removed): a superseded block relabelled sealed would pass")
+    low = low_pkg
+    m4 = mutant(ep, epath, """            if unproven is not None:
+                not_newest.append({"block_id": bid, "reason": unproven})""", """            if False:
+                pass""", "no3a")
+    check(ep.verify_seals(low, sealing, low_trusted)["not_newest"] != []
+          and m4.verify_seals(low, sealing, low_trusted)["not_newest"] == [],
+          "source mutant (no newest-not-proven listing): blocks below map_from would read proven")
 
 
 # --- 5. pending, unsealed, forged store entries, the tile reader ------------------------
@@ -683,11 +1113,11 @@ def test_pending_and_unsealed(tmp: Path):
     code, out = cli("--require-sealed", "--trusted-key", world.key_hex(), path)
     check(code == 1, f"--require-sealed fails an unsealed block: {out}")
 
-    # no tile store mounted: receipted blocks are pending, never sealed without a proof
+    # no tile store mounted: unsealed (G5: WP-4 read pending from the receipt alone)
     plan = evidence_seal.plan(world.store, "acme", [("alert", a) for a in world.store.find_alerts(["a-3"])],
                               tiles_dir=None)
     st = plan.seal_of("alert", world.store.find_alerts(["a-3"])[0])
-    check(st["status"] == "pending" and evidence_seal.TILES_ENV in st["reason"], f"no tiles -> pending: {st}")
+    check(st["status"] == "unsealed" and evidence_seal.TILES_ENV in st["reason"], f"no tiles -> unsealed: {st}")
 
 
 def test_forged_store_entries():
@@ -774,6 +1204,11 @@ def test_constants():
         "time_ms": 1, "root_hash": "0" * 64, "key_id": "0" * 16, "signature": "0" * 128,
         "consistency_proof": []})[2]) - {"prev_tree_size", "consistency_proof"},
         "the package carries the fields of a seal-checkpoints document a verifier needs")
+    check(set(ep._CHECKPOINT_KEYS_V3) == set(seal.checkpoint_doc({
+        "v": 1, "tenant_id": "acme", "kind": "regular", "store": "local", "tree_size": 2, "prev_tree_size": 1,
+        "time_ms": 1, "root_hash": "0" * 64, "key_id": "0" * 16, "signature": "0" * 128,
+        "consistency_proof": [], "map_root": "1" * 64, "map_size": 2, "map_from": 0})[2])
+        - {"prev_tree_size", "consistency_proof"}, "and of a v2 one, with its map fields")
     if HAVE_CRYPTO:
         from shared import ed25519_trust
         pub = bytes(range(32))
@@ -843,10 +1278,28 @@ def main() -> int:
         test_review_fixes(pkg, world, tmp)
         steps.append("store")
         w2, _p, newest = test_store_tamper_and_rollback(tmp)
-        steps.append("limit")
-        test_known_limit_receipt_removed(w2, newest)
-        steps.append("limit-unsealed")
-        test_known_limit_all_receipts_removed(tmp)
+        steps.append("g1")
+        test_g1_receipt_removed(w2, newest)
+        steps.append("all-receipts")
+        test_all_receipts_removed(tmp)
+        steps.append("3a-v2")
+        test_v2_package_not_newest(World().standard(), tmp)
+        steps.append("3a-below")
+        low = test_newest_not_proven(tmp)
+        steps.append("map-mutants")
+        test_verifier_map_mutants(*low)
+        steps.append("catchup")
+        test_catchup_end_to_end(tmp)
+        steps.append("m1")
+        test_long_doc_id_opens_no_gap(tmp)
+        steps.append("g5")
+        test_g5_pending_from_ws10(tmp)
+        steps.append("f5")
+        test_f5_receipt_flood()
+        steps.append("f6")
+        test_f6_forged_larger_checkpoint()
+        steps.append("f7")
+        test_f7_foreign_tenant()
         steps.append("fields")
         test_every_field_covered(pkg)
         steps.append("mutants")
@@ -868,17 +1321,19 @@ def main() -> int:
         traceback.print_exc()
         FAILS.append(f"step {steps[-1] if steps else '?'} raised {exc!r}")
     if FAILS:
-        print(f"[FAIL] evidence package v2 (ADR-013 WP-4): {len(FAILS)} failure(s)")
+        print(f"[FAIL] evidence package v2/v3 (ADR-013 WP-4 + Amendment 1): {len(FAILS)} failure(s)")
         for f in FAILS:
             print("  -", f)
         return 1
-    print("[OK] evidence package v2 (ADR-013 WP-4): fresh package sealed and signed; flipped leaf, wrong proof, bad "
-          "signature, unknown key, missing checkpoint and a store edit fail; a rollback reads superseded (exit 3); "
-          "every field covered; each check mutant-proven; pending/unsealed fail with a pinned key (--allow-unsealed "
-          "lists them); a v1 package fails with a key; a non-text status fails without raising; "
-          "forged receipts and checkpoints skipped; tile reader = WS-10's proofs; KNOWN LIMITS pinned (a removed "
-          "newer receipt reads sealed; a superseded block relabelled sealed in the file passes; all receipts "
-          "removed reads unsealed)")
+    print("[OK] evidence package v2/v3 (ADR-013 WP-4 + Amendment 1): fresh v3 package sealed, signed, newest "
+          "proven; flipped leaf, wrong proof, bad signature, unknown key, missing checkpoint, changed map lookup or "
+          "map root, v3->v2 downgrade and a store edit fail; a rollback reads superseded (exit 3), also with its "
+          "newer receipt removed (G1); a superseded block relabelled sealed fails (F3, 3b); newest not proven "
+          "(below map_from, or a v2 package) fails with a pinned key unless --allow-unsealed (3a); pending only "
+          "from WS-10 (G5); receipt flood (F5) and forged larger checkpoint (F6) harmless; a foreign-tenant event "
+          "gets no block (F7); an alert id too long to seal opens no gap, older evidence still verifies (M1); "
+          "catch-up reports a refused record, exit 3 (L1), one warning per stop (L2); every field covered; each "
+          "check mutant-proven; tile reader = WS-10's proofs")
     return 0
 
 

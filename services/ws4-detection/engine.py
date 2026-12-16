@@ -675,6 +675,28 @@ class Rule:
         """
         return f"{tenant}:{len(group)}:{group}"
 
+    #: The longest group value a stateful alert_id embeds as is (characters).
+    _MAX_ID_GROUP = 128
+
+    @classmethod
+    def _id_group(cls, tenant: str, group: str) -> str:
+        """The group part of a stateful alert_id: ``_namespaced_group`` for a
+        group of at most ``_MAX_ID_GROUP`` characters (byte-identical to the
+        ids before, so redelivery stays idempotent), else
+        ``tenant:#len:sha256hex`` (review of #340, M1).
+
+        `group` is attacker-controlled log content with no length cap, and the
+        alert_id is the document id WS-10 seals: an id too long to seal would
+        leave the alert unsealed. The hashed form keeps the id short and keeps
+        the alert distinct per value. It cannot equal a plain one: after
+        ``tenant:`` a plain id has digits, a hashed one has ``#``. Window keys
+        (`_namespaced_group`) are unchanged; only the stored id is shortened.
+        """
+        if len(group) <= cls._MAX_ID_GROUP:
+            return cls._namespaced_group(tenant, group)
+        digest = hashlib.sha256(group.encode("utf-8", "surrogatepass")).hexdigest()
+        return f"{tenant}:#{len(group)}:{digest}"
+
     def _group_of(self, event: dict) -> str | None:
         """The window group for ``event``: ``str(group_by value)``, None if absent.
 
@@ -858,7 +880,7 @@ class Rule:
             # alerts-{tenant}-* indices) does NOT save us: the collision is on
             # the id used to look a doc up, not on where it's physically stored.
             tenant = _event_tenant(event)
-            return f"{self.id}:{self._namespaced_group(tenant, group)}:{bucket}"
+            return f"{self.id}:{self._id_group(tenant, group)}:{bucket}"
         # Non-stateful: prefer ingest_id (one alert per source event). When absent,
         # fall back to a content hash rather than a shared "noingest" constant --
         # otherwise every ingest_id-less event of this rule collapses onto ONE alert
