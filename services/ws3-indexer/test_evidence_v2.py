@@ -144,6 +144,7 @@ class World:
         self.bus = Bus()
         self.sealer_svc = w.svc.SealerService(self.sealer, self.bus, clock=lambda: self.clock[0])
         self.store = MemoryStore()
+        self.leaves = seal.LeafPublisher(self.bus)               # WS-3's publisher, its counters kept
         self.incident = {"incident_id": f"{tenant or 'default'}:ip:203.0.113.7:1", "first_seen": NOW,
                          "last_seen": NOW, "member_alert_ids": ["a-1", "a-2"], "entity_type": "ip",
                          "entity_value": "203.0.113.7"}
@@ -155,7 +156,7 @@ class World:
 
     def seal_round(self, checkpoint: bool = True) -> None:
         """WS-3 indexes + publishes leaves; WS-10 seals; optionally a checkpoint; WS-3 indexes it all."""
-        ws3.run(self.bus, self.store)
+        ws3.run(self.bus, self.store, leaves=self.leaves)
         runner.run_once(self.bus, {self.w.svc.TOPIC_IN: (self.w.svc.GROUP, self.sealer_svc)})
         if checkpoint:
             self.clock[0] += 61_000
@@ -831,9 +832,39 @@ def test_catchup_end_to_end(tmp: Path):
           f"the rolled-back block's newest version is not proven: {report['not_newest']}")
     code, out = cli("--trusted-key", w.key_hex(), write(tmp, "catchup-gap.json", pkg))
     check(code == 1 and "NEWEST NOT PROVEN" in out, f"and a pinned key fails it: {code} {out}")
+    code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, 0, 4, wait_s=0)
+    check(code == 0 and "leaf 5" in said, f"a stop at a missing receipt is reported as such, exit 0: {code} {said}")
+
+    # Review of #340, L1 + L2: a forged receipt for leaf 4 (wrong hash) is refused by WS-10; the command
+    # reports the real frontier and exits 3, and WS-10 warns once per stop, not once per replayed batch.
+    (rindex, rid), real = next(iter(saved.items()))
+    w.store._indices[rindex][rid + "-forged"] = {**real, "sha256": "f" * 64}
+    warns: list[str] = []
+    orig_warn = w.w.svc._log.warn
+    def counting_warn(msg: str, **kw) -> None:
+        warns.append(msg)
+        orig_warn(msg, **kw)
+    w.w.svc._log.warn = counting_warn
+    try:
+        for _ in range(2):
+            sent, stopped = catch_up()
+            code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, sent, stopped, wait_s=0)
+            check(sent == 5 and stopped is None and code == 3 and "leaf 5" in said and "refused" in said,
+                  f"L1: a refused record is reported with the real frontier, exit 3: {sent} {stopped} {code} {said}")
+    finally:
+        w.w.svc._log.warn = orig_warn
+    stops = [m for m in warns if m.startswith("catch-up stopped")]
+    check(len(stops) == 1 and w.sealer_svc.counters["catchup_refused"] >= 2,
+          f"L2: one warning for two replays stopping at the same leaf: {stops} {w.sealer_svc.counters}")
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(cp is not None and cp["map_from"] == 5, f"the forged receipt changes nothing: map_from {cp and cp['map_from']}")
+    del w.store._indices[rindex][rid + "-forged"]
+
     for (rindex, rid), doc in saved.items():
         w.store._indices[rindex][rid] = doc                            # the receipt restored
     sent, stopped = catch_up()
+    code, said = seal_catchup.confirm(str(w.tmp), "acme", 5, sent, stopped, wait_s=0)
+    check(code == 0 and "bottom of the log" in said, f"L1: a full catch-up is confirmed, exit 0: {code} {said}")
     cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
     check(sent == 5 and stopped is None and cp is not None and cp["map_from"] == 0,
           f"with the receipt back the catch-up reaches leaf 0: map_from 0: {sent} {stopped} {cp and cp['map_from']}")
@@ -842,6 +873,44 @@ def test_catchup_end_to_end(tmp: Path):
     check(failures == [] and st["status"] == "superseded" and st["newest"]["leaf_index"] == 4,
           f"the rolled-back alert now reads superseded, newest leaf 4: {st}")
     check(ep.verify_seals(pkg, sealing, w.trusted)["failures"] == [], "and it verifies")
+
+
+def test_long_doc_id_opens_no_gap(tmp: Path):
+    """Review of #340, M1: one alert whose id is too long to seal (a stateful id that
+    embeds a 700-character attacker-controlled group value, the format WS-4 used before
+    it hashed long values) must not move map_from: older evidence still verifies with
+    --trusted-key (exit 0). Through WS-3 the leaf is not published (counted); sent
+    straight onto seal.leaves, WS-10 dead-letters it (counted). The long alert itself
+    reads unsealed. On the code before this fix the leaf was stored as a gap, map_from
+    rose above every older leaf and the same package failed (NEWEST NOT PROVEN, exit 1)."""
+    w = World().standard()
+    pkg, failures = w.build()
+    code, out = cli("--trusted-key", w.key_hex(), write(tmp, "m1-before.json", pkg))
+    check(failures == [] and code == 0, f"M1: the standard incident verifies first: {code} {out}")
+    long_id = "r-ssh:acme:700:" + "\u00e9" * 700 + ":123"
+    leaf = sealing.doc_leaf_input("acme", "alert", long_id, "0" * 64)
+    check(len(leaf) > getattr(sealing, "MAX_DOC_LEAF_INPUT", 4000), f"M1: the crafted id is too long to seal ({len(leaf)} bytes)")
+    w.send("alerts", alert(long_id, "acme", ["ev-0"], NOW + 20))
+    w.seal_round()
+    pub = w.leaves.stats
+    check(pub.get("leaves_unsealable") == 1, f"M1: WS-3 does not publish the leaf, and counts it: {pub}")
+    # a producer that skips WS-3's check: WS-10 dead-letters the leaf itself
+    w.send("seal.leaves", {"v": 1, "tenant_id": "acme", "doc_type": "alert", "doc_id": "x" * 5000,
+                           "doc_sha256": "0" * 64, "recorded_at_ms": NOW})
+    w.seal_round()
+    check(w.sealer_svc.counters.get("unsealable_deadlettered") == 1,
+          f"M1: WS-10 dead-letters a 5 KB doc_id and counts it: {w.sealer_svc.counters}")
+    cp = seal_tiles.IndexReader(w.tmp, "acme").latest_checkpoint()
+    check(cp is not None and cp["map_from"] == 0, f"M1: map_from stays 0: {cp and cp['map_from']}")
+    pkg, failures = w.build()
+    code, out = cli("--trusted-key", w.key_hex(), write(tmp, "m1-after.json", pkg))
+    check(failures == [] and code == 0 and "NEWEST NOT PROVEN" not in out,
+          f"M1: the same incident rebuilt still verifies with --trusted-key, exit 0: {code} {out}")
+    w.incident["member_alert_ids"] = ["a-1", long_id]
+    pkg, failures = w.build()
+    st_long = next(b for b in pkg["blocks"] if b["block_id"] == f"alert:{long_id}")["seal"]
+    check(st_long["status"] == "unsealed", f"M1: the over-long alert itself reads unsealed: {st_long}")
+    w.incident["member_alert_ids"] = ["a-1", "a-2"]
 
 
 def test_v2_package_not_newest(world: World, tmp: Path):
@@ -1221,6 +1290,8 @@ def main() -> int:
         test_verifier_map_mutants(*low)
         steps.append("catchup")
         test_catchup_end_to_end(tmp)
+        steps.append("m1")
+        test_long_doc_id_opens_no_gap(tmp)
         steps.append("g5")
         test_g5_pending_from_ws10(tmp)
         steps.append("f5")
@@ -1260,7 +1331,9 @@ def main() -> int:
           "newer receipt removed (G1); a superseded block relabelled sealed fails (F3, 3b); newest not proven "
           "(below map_from, or a v2 package) fails with a pinned key unless --allow-unsealed (3a); pending only "
           "from WS-10 (G5); receipt flood (F5) and forged larger checkpoint (F6) harmless; a foreign-tenant event "
-          "gets no block (F7); every field covered; each check mutant-proven; tile reader = WS-10's proofs")
+          "gets no block (F7); an alert id too long to seal opens no gap, older evidence still verifies (M1); "
+          "catch-up reports a refused record, exit 3 (L1), one warning per stop (L2); every field covered; each "
+          "check mutant-proven; tile reader = WS-10's proofs")
     return 0
 
 

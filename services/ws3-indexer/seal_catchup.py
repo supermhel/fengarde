@@ -21,15 +21,25 @@ use, so the catch-up also stops at one; no producer seals raw leaves today.
 
 ``--below`` is the first leaf WS-10 already holds; without it the command
 reads it from WS-10's store, mounted read-only at ``WS3_SEAL_TILES_DIR``.
-Exit codes: 0 done (stopped at the bottom or at a gap; both are printed),
-2 bad arguments or WS-10's store unreadable without ``--below``.
+With WS-10's store mounted, the command then waits (``--wait``, default 60 s)
+until WS-10 has taken the records, and reads its frontier again: what WS-10
+recorded, not what was sent, is what it reports (review of #340, L1).
+
+Exit codes: 0 WS-10 holds every record sent (down to the bottom of the log, or
+to a leaf without a stored receipt; both are printed); 3 WS-10 did not take them
+all in time: a record was refused (a forged or edited receipt, see WS-10's
+``catchup_refused``) or WS-10 is behind; the real frontier is printed; 2 bad
+arguments or WS-10's store unreadable without ``--below``. With ``--below`` and no
+mount nothing can be confirmed: exit 0, and the output says "not confirmed".
 """
 from __future__ import annotations
 
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -115,6 +125,30 @@ def run(store, bus, tenant: str, below: int, limit: int = 100_000) -> tuple[int,
         sent += 1
 
 
+def confirm(tiles_dir: str, tenant: str, below: int, sent: int, stopped: int | None, *, wait_s: float = 60.0,
+            sleep: Callable[[float], None] = time.sleep) -> tuple[int, str]:
+    """(exit code, report) once WS-10 has taken what was sent: its frontier,
+    read again from the store, must reach the leaf the catch-up stopped at
+    (0 at the bottom). Polls once a second for up to `wait_s` seconds."""
+    want = 0 if stopped is None else stopped + 1
+    if sent == 0:
+        want = below
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            now = frontier_of(tiles_dir, tenant)
+        except (OSError, ValueError) as exc:
+            return 3, f"WS-10's store could not be read again ({exc}): not confirmed"
+        if now <= want:
+            where = "the bottom of the log" if now == 0 else f"leaf {now}, where the catch-up stopped"
+            return 0, f"WS-10 now holds every input down to {where}; map_from follows at its next checkpoint"
+        if time.monotonic() >= deadline:
+            return 3, (f"WS-10 holds inputs only down to leaf {now} (expected {want}): a record was refused "
+                       f"(a forged or edited receipt; see WS-10's catchup_refused) or WS-10 has not consumed "
+                       f"them yet. Documents below leaf {now} keep the WP-4 limits")
+        sleep(1.0)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Replay stored seal receipts below WS-10's index start onto "
                                              "seal.catchup (ADR-013 Amendment 1, opt-in, gap-free).")
@@ -122,10 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--below", type=int, help="the first leaf WS-10 already holds (default: read from "
                                               "WS3_SEAL_TILES_DIR)")
     ap.add_argument("--max", type=int, default=100_000, help="at most this many messages")
+    ap.add_argument("--wait", type=float, default=60.0, help="seconds to wait for WS-10 to take the records")
     args = ap.parse_args(argv)
     below = args.below
+    tiles = os.getenv("WS3_SEAL_TILES_DIR", "").strip()
     if below is None:
-        tiles = os.getenv("WS3_SEAL_TILES_DIR", "").strip()
         if not tiles:
             print("seal_catchup: give --below or mount WS-10's store at WS3_SEAL_TILES_DIR", file=sys.stderr)
             return 2
@@ -140,10 +175,15 @@ def main(argv: list[str] | None = None) -> int:
     from shared.bus import Bus
     from main import make_store
     sent, stopped = run(make_store(), Bus(), args.tenant, below, args.max)
-    where = "the bottom of the log" if stopped is None else f"leaf {stopped} (no usable receipt)"
-    print(f"seal_catchup: {sent} record(s) published for tenant {args.tenant!r} from leaf {below - 1} down; "
-          f"stopped at {where}")
-    return 0
+    where = "leaf 0" if stopped is None else f"leaf {stopped + 1} (leaf {stopped} has no usable receipt)"
+    print(f"seal_catchup: {sent} record(s) published for tenant {args.tenant!r}, leaf {below - 1} down to {where}")
+    if not tiles:
+        print("seal_catchup: not confirmed: WS-10's store is not mounted (WS3_SEAL_TILES_DIR), so whether WS-10 "
+              "took or refused the records is unknown; check its catchup_* counters")
+        return 0
+    code, report = confirm(tiles, args.tenant, below, sent, stopped, wait_s=args.wait)
+    print(f"seal_catchup: {report}")
+    return code
 
 
 if __name__ == "__main__":
