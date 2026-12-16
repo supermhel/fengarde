@@ -538,6 +538,41 @@ def test_journald_receipt_time_fallback():
           f"the entry's own timestamp must win: {out['raw']!r}")
 
 
+def test_journald_time_fallback_chain():
+    """#309 review N9: each entry-time field is tried on its own. Order: _SOURCE_REALTIME_TIMESTAMP, then
+    __REALTIME_TIMESTAMP, then the receipt time (labelled). An unusable first field must not hide a valid second."""
+    src, rt, recv = "1673963459303000", "1673963460000000", 1673963483  # 13:50:59, 13:51:00, 13:51:23 UTC
+    base = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+            if k not in ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP")}
+    cases = [
+        # (label, time fields, expected header date, expect receipt label)
+        ("both valid: source time wins", {"_SOURCE_REALTIME_TIMESTAMP": src, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:50:59 ", False),
+        ("source only", {"_SOURCE_REALTIME_TIMESTAMP": src}, "Jan 17 13:50:59 ", False),
+        ("realtime only", {"__REALTIME_TIMESTAMP": rt}, "Jan 17 13:51:00 ", False),
+        ("junk source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "junk", "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("zero source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "0", "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("bool source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": True, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("huge source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "9" * 40, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("both junk: receipt time", {"_SOURCE_REALTIME_TIMESTAMP": "junk", "__REALTIME_TIMESTAMP": "-1"},
+         "Jan 17 13:51:23 ", True),
+        ("neither: receipt time", {}, "Jan 17 13:51:23 ", True),
+    ]
+    for label, fields, want, receipt in cases:
+        pl = {"source_type": "generic_syslog", "raw": {**base, **fields}, "meta": {"received_at": recv}}
+        out = fluentbit_journald.adapt(pl)
+        raw = out.get("raw")
+        check(isinstance(raw, str) and raw.startswith(want), f"{label}: want {want!r}, got {raw!r}")
+        check((out.get("meta", {}).get("journald_time") == "received_at") is receipt,
+              f"{label}: journald_time label must be {'set' if receipt else 'absent'}")
+        ev, errs = normalize_one(pl)
+        check(ev is not None, f"{label}: must normalize, not dead-letter: {errs}")
+
+
 def test_identifiers_match_whole_value():
     """Header fields are checked as whole values: a line ending after a valid identifier is refused, never copied
     into the rebuilt line. The plain fixtures still adapt."""
@@ -584,6 +619,7 @@ def main():
              test_review_fixes_pr150,
              test_review2_pr153,
              test_journald_receipt_time_fallback,
+             test_journald_time_fallback_chain,
              test_identifiers_match_whole_value,
              test_extreme_value_sweep_adapters]
     for t in tests:

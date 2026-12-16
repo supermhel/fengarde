@@ -47,7 +47,8 @@ that it cannot tell:
      project already uses, or `up -d` would fail half-way with services stopped; nothing done
      otherwise. --no-restart is refused when the OpenSearch admin password rotates: OpenSearch's
      healthcheck reads that password from the container environment, which only the restart renews;
-  2. the new values go to <env-file>.rotating (mode 600) next to the env file;
+  2. the new values go to <env-file>.rotating next to the env file, created owner-only the way
+     hardened_env.py creates the env file (mode 600, or an owner-only DACL on Windows);
   3. OpenSearch, then Grafana, are changed through their APIs and each new password is checked by
      logging in with it. Each change's undo is registered before its request is sent, so a failed
      check or a lost answer is undone too: the undo logs in with the old value, sends the old value
@@ -452,20 +453,20 @@ class Rotation:
             return 2
         new = {k: new_value(k) for k in keys}
         # Another rotation may have ended with STATE UNCERTAIN (keeping its .rotating file) after this run's
-        # first check: O_EXCL keeps that file, and this run stops with a message instead of a traceback.
+        # first check: the exclusive create keeps that file, and this run stops with a message instead of a traceback.
+        # The staged file holds every secret, so it is created the way hardened_env creates the env file itself
+        # (owner-only from the moment it exists, owner and mode or DACL checked before writing, Windows included);
+        # on any failure the helper leaves nothing secret behind at that path.
         try:
-            fd = os.open(self.staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            problem = hardened_env.write_owner_only(self.staged, replace_values(text, new))
         except FileExistsError:
             self.out(f"rotate_hardened: {self.staged} appeared while this run was planning (another rotation kept "
                      "it); run again for the steps to resolve it. Nothing done.")
             return 2
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(replace_values(text, new))
         except OSError as exc:
-            with contextlib.suppress(OSError):
-                self.staged.unlink()
-            self.out(f"rotate_hardened: cannot write {self.staged}: {type(exc).__name__}. Nothing done.")
+            problem = type(exc).__name__
+        if problem is not None:
+            self.out(f"rotate_hardened: cannot write {self.staged}: {problem}. Nothing done.")
             return 2
 
         # Each undo is registered BEFORE its request goes out: a change can be applied even when its

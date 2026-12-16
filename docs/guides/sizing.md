@@ -81,6 +81,73 @@ above and nothing more:
 - Pipeline services: peak RSS stays under ~100 MB per process at 20,000
   events in the zero-infra runs (loadtest §1).
 
+## Performance summary
+
+This section was the README's Performance section until 2026-12-16, when the README was
+shortened; the wording is unchanged. The figures in it are the ones register rows `perf-zero-infra`,
+`perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
+
+Measured 2026-10-28 on one laptop (Intel i5-8365U, 4C/8T, 15 GB, Windows 11,
+Docker Desktop 8 vCPU / 7.9 GB), shared with other running Docker projects.
+Full method, tables, raw outputs and limits: **[`benchmark/loadtest.md`](../../benchmark/loadtest.md)**.
+
+```sh
+python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, no Docker
+python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
+```
+
+| Zero-infra (measured 2026-10-28 on the 46-rule build, in-memory bus, realistic mix, median of 3; not re-measured on the 60-rule set) | Value |
+|---|---|
+| WS-2 normalize, events/s (p50 / p95 per event) | ~2,100 (0.34 ms / 1.1 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~4,500 (0.08 ms / 0.6 ms) |
+| End to end, paced: highest rate sustained | 500 events/s (p50 3.5 ms, p95 22 ms); 1,000 events/s was not sustained |
+| End to end, unpaced ceiling | ~1,160 events/s (range 870-1,460) |
+| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | ~250 events/s |
+| Peak resident memory, 20,000 events | <100 MB |
+
+These are CPU-bound single-process ceilings for this host (no Redis or OpenSearch
+I/O). The previous rows (~985 / ~2,500 events/s, ~114 MB) did not reproduce and
+are retired.
+
+```sh
+# live stack: isolated compose project, procedure in benchmark/loadtest.md
+python tools/fengarde_loadtest_live.py --rates 25 50 75 100 150 200 --step-s 60 --out benchmark/raw/live-ramp
+```
+
+| Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage |
+|---|---|---|---|
+| Original: ws3 writes one document per HTTP request | 20 events/s | ~25 events/s | `ws3-indexer` (~50 docs/s per OpenSearch single PUT vs ~4,700 via `_bulk`) |
+| + ws3 bulk writes, 1 WS-4 replica | 60 events/s (alert backlog drifted up) | ~100 events/s | WS-4 consume path: Redis window-counter round trips (~78% of its per-event time) |
+| + batched alert writes, **3 WS-4 replicas** | **100 events/s, alert backlog flat** | not found; 200 events/s kept pace, 300-400 inconclusive (neighbour load) | not reached |
+| + single-EVALSHA window ops, capped alert evidence, **1 WS-4 replica** | 150 events/s (lag flat 6 of 12 min, then grew on a busier host) | ~170-215 events/s; 3 replicas kept pace at 300 | WS-2 / Redis near 190-255 events/s with 3 replicas (contended host) |
+| + one pipelined Redis call per event for all window ops, WS-4 x3, WS-2 x1 / x2 | (ramps only) | 1 WS-2 replica: keeps pace at 400, behind at 500 (394/s); 2 WS-2 replicas: keeps pace at 500 | Redis (78-88% of a core at 500 events/s), not run above 500; host not verified idle |
+| same, 300-800 events/s run (host CPU mean 78%: **contended**), WS-2 x2, WS-4 x3 | **500 events/s for 12 min on the event path, no loss; WS-8 falls behind (lag +1,150/min)** | WS-4 x1: ~330-350 events/s; x3: between 500 and 600 | Redis (94% of a core at 500), WS-8 on `alerts` |
+
+`index_failed` on the OpenSearch node counted create-only 409 conflicts (by
+design, not failures); evidence in `benchmark/loadtest.md` section 3c. Scaling
+WS-4 is `docker compose up -d --scale ws4-detection=3` (the window counter is
+global in Redis for exactly this); it trades strict per-source event order for
+throughput.
+
+**CI runner envelope (not server hardware).** The same live harness on a GitHub-hosted
+4-vCPU runner (`.github/workflows/capacity-envelope.yml`, started by hand; two runs on
+2026-12-03, [`benchmark/loadtest.md`](../../benchmark/loadtest.md) section 8): one run held its
+whole 100-800 events/s ramp, the other held through 1,200 events/s and fell behind at
+1,600 (WS-4 x3 first). A 12-minute soak at 500 events/s held on both, with the WS-8
+backlog flat. A shared virtual machine, so these are runner numbers, not a server envelope.
+
+**This is a laptop-scale result, not SIEM-scale.** One laptop shared with other
+Docker projects, one replica per service, 512 MB OpenSearch heap. The live stack
+holds on the order of 100 events/s with three WS-4 replicas (tested for 12
+minutes), not thousands. Nothing above 400 events/s offered, no multi-node
+OpenSearch, ran under other Docker projects' load, and nothing longer than 12
+minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
+5,000-event drain, pre-bulk) remains a manual one-shot.
+
+**Next:** re-measure the live stack on an idle host with the current rule set,
+with this table and the prose above in agreement (the exit of register row
+`perf-live` in [CLAIMS.md](../CLAIMS.md)), then record a run on server hardware.
+
 ## Retention (ISM policies)
 
 Retention is enforced by OpenSearch Index State Management policies in

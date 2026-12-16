@@ -165,6 +165,37 @@ package from a running stack comes from `GET /incidents/{id}/evidence`.
   as a known limit). Nor does it show that the stored alerts and events are the ones originally
   ingested. See limitations.
 
+### Checking an evidence package offline
+
+This subsection was in the README's Quickstart until 2026-12-16, when the README was shortened;
+the wording is unchanged.
+
+```sh
+fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
+fengarde-verify pkg.json                     # or: python tools/verify_evidence.py pkg.json
+fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
+```
+
+[`tools/verify_evidence.py`](../../tools/verify_evidence.py) runs WS-3's own `verify_evidence_package()` on the
+file, with no stack, network or service config (it loads one standard-library-only module). It prints
+`PASS`, or one line per failure naming the block (exit 1); a test flips one byte of the sample and
+expects the failure ([`tools/test_verify_evidence.py`](../../tools/test_verify_evidence.py)).
+
+What a PASS covers: the chained blocks (the incident, its alerts, their events and the graph). Their
+content hashes, `prev_hash` links, the chain head, the block count and the `package_id` all recompute,
+so an edit to any of those blocks after export is caught and named.
+
+What a PASS does **not** cover:
+
+- **Fields no hash covers.** The top-level `tenant_id`, `primary_alert_id`, `built_at_ms` and
+  `provenance` (the alert-to-event join list), any extra top-level key, and any extra key added inside
+  a block can be edited and the file still passes. Treat them as unverified. The test pins this as a
+  known limit, so the fix (roadmap S1) has to flip it.
+- **The store.** The package is rebuilt from the store on each request and is not signed or anchored
+  outside it, so a changed store, or blocks re-hashed end to end, gives a package that also passes.
+  It does not show that the alerts and events are the ones originally ingested. A signature or
+  external anchor is roadmap item S1, not built.
+
 ## Limitations
 
 Read these before you quote a result.
