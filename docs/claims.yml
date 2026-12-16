@@ -2035,7 +2035,8 @@ claims:
     a pinned key (review of #340, M1; the test fails on 592a5ea6). Limits, each pinned or stated: (1) blocks
     whose leaf is below map_from are sealed but not proven newest, so they fail with a pinned key and pass,
     listed, under --allow-unsealed. map_from is above a leaf in two cases: the log was sealed before WP-4b
-    (or its inputs.log was lost and the index restarted), which seal_catchup repairs gap-free (path to yes:
+    (or its inputs.log was lost before the first v2 checkpoint and the index restarted; once a v2
+    checkpoint exists, a missing inputs.log is refused at open), which seal_catchup repairs gap-free (path to yes:
     run it); or a forward gap, a leaf appended without a storable input, which seal_catchup cannot repair.
     No production path appends one any more (seal.leaves refuses such a leaf before the append); the
     library call Sealer.append with an opaque input still does, and the tests use it to pin the rule; (2) "newest" is as of the cited checkpoint: a genuine older package still passes as of its
