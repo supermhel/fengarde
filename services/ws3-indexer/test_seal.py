@@ -576,9 +576,7 @@ def test_end_to_end_with_ws10():
         if not cover:
             return False
         c = min(cover, key=lambda x: x["tree_size"])
-        body = sealing.checkpoint_body(tenant_id=c["tenant_id"], kind=c["kind"], store=c["store"],
-                                       tree_size=c["tree_size"], root_hash=c["root_hash"],
-                                       time_ms=c["time_ms"], key_id=c["key_id"])
+        body = sealing.checkpoint_body_of(c)      # v2 (map fields) since ADR-013 Amendment 1
         if not TrustedKeys([signer.public_key]).verify(c["key_id"], body, bytes.fromhex(c["signature"])):
             return False
         raw = (log_store.tenant_dir(tmp, tenant) / log_store.LEAVES).read_bytes()

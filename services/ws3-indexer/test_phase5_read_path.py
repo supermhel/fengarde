@@ -176,7 +176,7 @@ def test_evidence_route_409s_on_a_verification_failure_mutation_verified():
         evidence_package.verify_evidence_package = lambda pkg: ["forced failure for this test"]
         code, body = _http("GET", f"http://127.0.0.1:{port}/incidents/inc-1/evidence")
         check(code == 409, f"a failing verification must 409, got {code}: {body}")
-        check(body.get("detail") == "changed after sealing, or seal receipt pending; retry later",
+        check(body.get("detail") == "changed after sealing (WS-10 has no record of this version)",
               f"the 409 names both causes, not only tamper (#335 design call 3), got {body}")
         check(body.get("failures") == ["forced failure for this test"],
               f"the failure reasons must reach the caller, got {body}")
@@ -358,7 +358,7 @@ def test_incident_report_409s_on_verification_failure_mutation_verified():
         code, body = _http("POST", f"http://127.0.0.1:{port}/incidents/inc-3/report")
         check(code == 409, f"a failing verification must 409 the report route too, got {code}: {body}")
         check(body.get("failures") == ["forced failure"], f"failures must reach the caller, got {body}")
-        check(body.get("detail") == "changed after sealing, or seal receipt pending; retry later",
+        check(body.get("detail") == "changed after sealing (WS-10 has no record of this version)",
               f"the 409 names both causes, not only tamper (#335 design call 3), got {body}")
     finally:
         evidence_package.verify_evidence_package = real_verify

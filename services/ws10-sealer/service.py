@@ -783,7 +783,8 @@ class SealerService:
             last = [self.last_full_verify_ms.get(t) for t in tenants]
             # ADR-013 Amendment 1 owner answer 4: the largest per-tenant map.bin (threshold 1 GB)
             map_bytes = max((self.sealer.tenant(t).index.records * seal_index.st.MAP_REC for t in tenants), default=0)
-        return {"map_bytes": map_bytes, **self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
+        return {"map_bytes": map_bytes,
+                **self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
                 "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,
                 "tenants_unvouched": unvouched,

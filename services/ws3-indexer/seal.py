@@ -243,6 +243,17 @@ def checkpoint_doc(payload: Any) -> tuple[str, str, dict]:
            "key_id": _match(payload, "key_id", _KEY_ID),
            "signature": _match(payload, "signature", _SIG),
            "prev_tree_size": prev, "consistency_proof": list(proof)}
+    # ADR-013 Amendment 1: a v2 checkpoint also signs the per-document map; all three or none
+    map_keys = ("map_root", "map_size", "map_from")
+    present = [k for k in map_keys if k in payload]
+    if present:
+        if len(present) != 3:
+            raise InvalidSeal("a v2 checkpoint has map_root, map_size and map_from together")
+        doc["map_root"] = _match(payload, "map_root", _HEX64)
+        doc["map_size"] = _int(payload, "map_size", 0)
+        doc["map_from"] = _int(payload, "map_from", 0)
+        if doc["map_from"] > tree_size:
+            raise InvalidSeal("map_from must not exceed tree_size")
     return _index("seal-checkpoints", tenant, time_ms), f"{tree_size}-{_digest(doc)}", doc
 
 
