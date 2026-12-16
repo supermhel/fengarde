@@ -8,8 +8,8 @@ Truth is derived, never typed in:
   mitre         rules with a non-empty `mitre:` block
   parsers       built-in parsers in services/ws2-normalization/parsers/__init__.py
 
-Every count the README states (and every "<n> rules" / "<n> parsers" mention) must
-equal the truth. A README pattern that no longer matches anything also fails, so a
+Every count the README states (and every "<n> rules" / "<n> parsers" mention, in the README
+and in the docs pages listed in SWEPT_DOCS) must equal the truth. A README pattern that no longer matches anything also fails, so a
 rewording cannot silently switch the check off.
 
 The project site is checked too: every page that carries `data-page=` (docs/index.html
@@ -57,6 +57,9 @@ README_SWEEP = [
     (r"(?i)\b(\d+) parsers\b", "parsers"),
     (r"(?i)\b(\d+) MITRE-tagged\b", "mitre"),
 ]
+# Docs pages that took README text carrying counts (README shortened 2026-12-16): swept like the README,
+# so a count that moved out of the README is still checked. A listed page that is gone fails.
+SWEPT_DOCS = (Path("docs/design/architecture.md"),)
 # Site: every mention, English and German, per metric.
 PAGE_PATTERNS = {
     "rules": [
@@ -186,6 +189,15 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         for raw in re.findall(pat, readme):
             if int(raw) != t[metric]:
                 errors.append(f"{README}: '{raw} {metric}' mentioned, the repo has {t[metric]}")
+    for doc in SWEPT_DOCS:
+        if not (root / doc).is_file():
+            errors.append(f"{doc.as_posix()}: missing (moved? update SWEPT_DOCS in tools/check_counts.py)")
+            continue
+        text = (root / doc).read_text(encoding="utf-8")
+        for pat, metric in README_SWEEP:
+            for raw in re.findall(pat, text):
+                if int(raw) != t[metric]:
+                    errors.append(f"{doc.as_posix()}: '{raw} {metric}' mentioned, the repo has {t[metric]}")
     return report, errors
 
 

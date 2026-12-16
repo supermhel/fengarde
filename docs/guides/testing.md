@@ -25,7 +25,7 @@ git clone https://github.com/supermhel/fengarde.git && cd fengarde
 python3 -m venv .venv && . .venv/bin/activate   # Windows: python -m venv .venv && .venv\Scripts\activate
 pip install -e . && fengarde-demo
 make e2e            # Windows without make: python tools/demo_e2e.py
-make preflight && make demo   # only with Docker; on Linux/WSL2 see the README for vm.max_map_count
+make preflight && make demo   # only with Docker; on Linux/WSL2 see docs/guides/running-the-stack.md for vm.max_map_count
 ```
 
 **Before `python3 -m venv`:** on Debian and Ubuntu install the venv module first (`sudo apt install python3-venv`),

@@ -13,6 +13,9 @@ Validation fails (exit 1) when:
     job can run it), or a row that is not `manual` still carries either field;
   - a row's `quote` is no longer in README.md (whitespace-insensitive), so a README
     edit to a claim forces a register edit in the same PR;
+  - a row with a `quote` but no README anchor (a claim that lives on another page, such
+    as the performance summary moved to docs/guides/sizing.md on 2026-12-16) names a
+    `source` that is not a file, or its quote is no longer in that file;
   - a README claim anchor (hero, intro, Why bullets, callouts, Try-it rows,
     capability and eval table rows, performance tables) has no row, or a row
     points at an anchor the README no longer has.
@@ -230,6 +233,16 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                 errors.append(f"{where}: README rows need a verbatim 'quote'")
             elif _ws(quote) not in readme_ws:
                 errors.append(f"{where}: quote no longer in README.md (claim changed? update the row): {quote!r}")
+        elif row.get("quote"):
+            # A claim quoted from another page: its `source` is that file and the quote must still be in it,
+            # so moving a claim out of the README keeps it checked word for word.
+            src = str(row.get("source", ""))
+            page = root / src
+            if not src or not page.is_file():
+                errors.append(f"{where}: a quoted row without a README anchor needs 'source' to be the file it "
+                              f"quotes; not a file: {src!r}")
+            elif _ws(str(row["quote"])) not in _ws(page.read_text(encoding="utf-8")):
+                errors.append(f"{where}: quote no longer in {src} (claim changed? update the row): {row['quote']!r}")
         exc = row.get("count_exception")
         if exc is not None:
             if not isinstance(exc, dict) or not exc.get("file") or not isinstance(exc.get("metrics"), dict):

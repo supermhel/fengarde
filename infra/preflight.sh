@@ -70,7 +70,7 @@ case "$OS" in
     note "           wsl -d docker-desktop sysctl vm.max_map_count"
     note "         If it is lower, OpenSearch crashes on boot; fix from PowerShell:"
     note "           wsl -d docker-desktop sysctl -w vm.max_map_count=$REQUIRED_MAP_COUNT"
-    note "         (resets when the WSL VM restarts; see README 'Windows without make')."
+    note "         (resets when the WSL VM restarts; see docs/guides/running-the-stack.md, 'Windows without make')."
     ;;
   *)
     fail "Unknown OS ($OS): cannot verify vm.max_map_count -- cannot bless this machine."

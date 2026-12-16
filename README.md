@@ -5,13 +5,15 @@
 <p align="center"><a href="https://www.bestpractices.dev/projects/14443"><img src="https://www.bestpractices.dev/projects/14443/badge" alt="OpenSSF Best Practices"></a></p>
 
 <p align="center"><b>Security evidence pipeline for IT, OT and AI agents.</b><br>
-An open-source SIEM alternative that keeps going after the alert: raw logs to an incident with a hash-chained evidence package and a draft NIS2 notification (NIS2: the EU directive on network and information security).</p>
+An open-source SIEM alternative that keeps going after the alert: raw logs to an incident with a hash-chained
+evidence package and a draft NIS2 notification (NIS2: the EU directive on network and information
+security).</p>
 
 <p align="center">
 <a href="https://supermhel.github.io/fengarde/"><b>Project page and live demo</b></a> ·
 <a href="#try-it">Try it</a> ·
 <a href="#quickstart">Quickstart</a> ·
-<a href="#the-console">Console</a> ·
+<a href="#what-is-real">What is real</a> ·
 <a href="#architecture">Architecture</a> ·
 <a href="SSOT.md">Status (SSOT)</a>
 </p>
@@ -25,81 +27,66 @@ An open-source SIEM alternative that keeps going after the alert: raw logs to an
 
 <p align="center"><a href="https://supermhel.github.io/fengarde/"><img src="docs/img/console-overview.png" alt="The FENGARDE console, Overview" width="860"></a></p>
 
-> Badges reflect the latest real run on `main`, not a promise. Every Scorecard
-> check below 10, and every gap against OpenSSF Baseline levels 1 and 2 (neither
-> is fully met yet), is listed with its path to yes or the reason it is accepted, in
-> [docs/security/openssf-baseline-gap.md](docs/security/openssf-baseline-gap.md)
+> Badges reflect the latest real run on `main`, not a promise. Every Scorecard check below 10, and every gap
+> against OpenSSF Baseline levels 1 and 2 (neither is fully met yet), is listed with its path to yes or the
+> reason it is accepted, in [docs/security/openssf-baseline-gap.md](docs/security/openssf-baseline-gap.md)
 > (dated snapshot).
 
-**FENGARDE connects security telemetry across IT, AI and OT to show what
-happened, who or what acted, what was affected, how the events relate, and
-what evidence supports the conclusion.**
+**FENGARDE connects security telemetry across IT, AI and OT to show what happened, who or what acted, what was
+affected, how the events relate, and what evidence supports the conclusion.**
 
-Built for the European industrial Mittelstand: open source, self-hosted,
-Apache-2.0, with a draft NIS2 incident-notification path, a deterministic
-German/English report generator, opt-in RBAC/MFA/audit-log/multi-tenancy for
-MSP-style deployments, an opt-in HA profile (live-kill-tested, not just
+Built for the European industrial Mittelstand: open source, self-hosted, Apache-2.0, with a draft NIS2
+incident-notification path, a deterministic German/English report generator, opt-in
+RBAC/MFA/audit-log/multi-tenancy for MSP-style deployments, an opt-in HA profile (live-kill-tested, not just
 wired), and AI triage that never leaves your network.
 
-Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/)),
-run through correlation rules over a sliding window, grouped into incidents with
-a typed graph and a hash-chained evidence package, and indexed in OpenSearch.
-Every service is independent and talks to the rest only through a message bus,
-so any piece can be scaled or replaced without rewriting the others.
+Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/)), run through correlation rules
+over a sliding window, grouped into incidents with a typed graph and a hash-chained evidence package, and
+indexed in OpenSearch. Every service is independent and talks to the rest only through a message bus, so any
+piece can be scaled or replaced without rewriting the others.
 
-Where it stands against a SIEM: it does the same job (collect, normalize,
-correlate, alert, index, show it in a console) and then carries on to the
-incident, its evidence and the notification draft. Throughput is measured at
-laptop scale, not yet on server hardware, and the detection content is the
-60 rules this repo ships, not a vendor library of hundreds. Next for
-throughput: a re-measure on an idle host with the current rules, then a run on
-server hardware (see the "Next" line under [Performance](#performance) and row
-`perf-live` in [CLAIMS.md](docs/CLAIMS.md)). Next for rules: more of them, each with a
-sample log that makes it fire; CI already checks that every MITRE-tagged rule
-fires on its own sample (`eval/attack/fire_check.py`).
+Where it stands against a SIEM: it does the same job (collect, normalize, correlate, alert, index, show it in
+a console) and then carries on to the incident, its evidence and the notification draft. Throughput is
+measured at laptop scale, not yet on server hardware, and the detection content is the 60 rules this repo
+ships, not a vendor library of hundreds. Next for throughput: a re-measure on an idle host with the current
+rules, then a run on server hardware (see the "Next" line under
+[Performance](docs/guides/sizing.md#performance-summary) and row `perf-live` in [CLAIMS.md](docs/CLAIMS.md)).
+Next for rules: more of them, each with a sample log that makes it fire; CI already checks that every
+MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
 
 ## Why FENGARDE
 
-- **OCSF-native, not retrofitted.** Every source normalizes to the same open
-  schema from day one, so one rule covers every source that emits the event: an
-  SSH login, a Windows login and an Active Directory login are one brute-force
-  detection, not three. No vendor log-format lock-in.
-- **OT and IT in one pipeline.** OPC UA and Modbus/TCP normalize into the same
-  schema as Active Directory, Windows and your firewall, so the plant floor runs
-  through the same detection engine, console and report path as the office
-  network, not a second toolchain.
-- **AI triage that never leaves your network.** Local Ollama when `OLLAMA_URL` is set; otherwise a
-  labelled deterministic stub. Alert data is never piped through a third-party LLM
-  API, and the console names which engine actually ran. Verdict quality is poor in the three models measured (`qwen2.5:3b` 1 of 54 labelled alerts correct, `qwen2.5:7b` 7 of 54, mostly `suspicious` answers; `llama3.1:8b` 7 and 9 of 54 in two runs (production / `--direct`), calling most real attacks benign); see
-  [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md).
-  **AI triage is a seam, not a feature** until a model clears the stated bar (defined in
-  `eval/llm_triage/README.md`, § The bar): on the committed 54-case evaluation it must beat
-  BOTH the always-malicious baseline AND the score-driven stub in accuracy, keep abstain
-  under 20 % and error under 5 %, and carry 0 % stub share when measured `--direct`.
-  Until then the console and the alert report name the engine (`stub` vs `ollama/<model>`)
-  on every verdict so nothing is silently attributed to a model that did not run.
-- **Evidence, not just alerts.** Incidents carry a typed graph and a
-  Merkle hash-chain evidence package that the API verifies before serving it.
-  Links are *causal* only where an id the source itself assigned backs them:
-  Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor,
-  and only when the sender is identified by its own ingest token, never by its
-  address (ADR-012 amendment S2, proposed; or, opt-in, by a client certificate
-  ws1 verified itself, gate-tested only). Measured on
-  synthetic, builder-authored data (61 of 61 links; a shuffled-key control
-  collapses it); keyed coverage is 161 of 297 attack alerts (~54%), 143 (~48%)
-  with a key ws8 can link (17 of them an agent key the agent declares, never
-  causal); no real
-  capture yet. Everything else is entity- or time-linked,
-  not causal (see SSOT.md).
-- **Honest status.** What is proven, what is claimed and what is stubbed is
-  written down in [SSOT.md](SSOT.md) and enforced by tests; this README only
-  summarizes it.
+- **OCSF-native, not retrofitted.** Every source normalizes to the same open schema from day one, so one rule
+  covers every source that emits the event: an SSH login, a Windows login and an Active Directory login are
+  one brute-force detection, not three. No vendor log-format lock-in.
+- **OT and IT in one pipeline.** OPC UA and Modbus/TCP normalize into the same schema as Active Directory,
+  Windows and your firewall, so the plant floor runs through the same detection engine, console and report
+  path as the office network, not a second toolchain.
+- **AI triage that never leaves your network.** Local Ollama when `OLLAMA_URL` is set; otherwise a labelled
+  deterministic stub. Alert data is never piped through a third-party LLM API, and the console names which
+  engine actually ran. Verdict quality is poor in the three models measured (`qwen2.5:3b` 1 of 54 labelled
+  alerts correct, `qwen2.5:7b` 7 of 54, mostly `suspicious` answers; `llama3.1:8b` 7 and 9 of 54 in two runs
+  (production / `--direct`), calling most real attacks benign); see
+  [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md). **AI triage is a seam, not a feature** until a
+  model clears the stated bar (defined in `eval/llm_triage/README.md`, § The bar): on the committed 54-case
+  evaluation it must beat BOTH the always-malicious baseline AND the score-driven stub in accuracy, keep
+  abstain under 20 % and error under 5 %, and carry 0 % stub share when measured `--direct`. Until then the
+  console and the alert report name the engine (`stub` vs `ollama/<model>`) on every verdict so nothing is
+  silently attributed to a model that did not run.
+- **Evidence, not just alerts.** Incidents carry a typed graph and a Merkle hash-chain evidence package that
+  the API verifies before serving it. Links are *causal* only where an id the source itself assigned backs
+  them: Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, and only when the sender
+  is identified by its own ingest token, never by its address (ADR-012 amendment S2, proposed; or, opt-in, by
+  a client certificate ws1 verified itself, gate-tested only). Measured on synthetic, builder-authored data
+  (61 of 61 links; a shuffled-key control collapses it); keyed coverage is 161 of 297 attack alerts (~54%),
+  143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal); no real
+  capture yet. Everything else is entity- or time-linked, not causal (see SSOT.md).
+- **Honest status.** What is proven, what is claimed and what is stubbed is written down in [SSOT.md](SSOT.md)
+  and enforced by tests; this README only summarizes it.
 
 > **OpenSearch, not Elastic:** no license asterisk on the storage engine
-> ([ADR 003](docs/design/adr/003-opensearch-not-elasticsearch.md)). Worth knowing, but
-> not a differentiator against Wazuh (its indexer is an OpenSearch fork too).
-
----
+> ([ADR 003](docs/design/adr/003-opensearch-not-elasticsearch.md)). Worth knowing, but not a differentiator
+> against Wazuh (its indexer is an OpenSearch fork too).
 
 ## Try it
 
@@ -107,13 +94,13 @@ fires on its own sample (`eval/attack/fire_check.py`).
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 60 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
-| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](#checking-an-evidence-package-offline). |
+| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](docs/guides/reproduce.md#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
-Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](docs/guides/testing.md) lists the paths and the
-[run report](https://github.com/supermhel/fengarde/issues/new?template=run_report.yml) template asks for OS, Python,
-Docker or not, and what happened.
+Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](docs/guides/testing.md) lists
+the paths and the [run report](https://github.com/supermhel/fengarde/issues/new?template=run_report.yml)
+template asks for OS, Python, Docker or not, and what happened.
 
 ## Quickstart
 
@@ -134,180 +121,34 @@ make e2e         # SSH brute-force -> real alert -> idempotent replay, no Docker
 bash tools/demo.sh   # same test, narrated (Windows: powershell -File tools\demo.ps1)
 ```
 
-Debian/Ubuntu: `sudo apt install python3-venv` before `python3 -m venv`. macOS: use a Python 3.11+ from Homebrew
-or python.org; the one from Apple's command-line tools can be older than the 3.11 that `pip install -e .` requires.
+Debian/Ubuntu: `sudo apt install python3-venv` before `python3 -m venv`. macOS: use a Python 3.11+ from
+Homebrew or python.org; the one from Apple's command-line tools can be older than the 3.11 that
+`pip install -e .` requires.
 
-### Checking an evidence package offline
+**What you're seeing:** 10 failed logins from one IP within 60 seconds (SSH `Failed password` or Windows
+`EventID 4625` — both normalize to the same OCSF Authentication event) trip
+[`common_bruteforce.yml`](contracts/rules/common_bruteforce.yml) (`threshold: 10`, `window_seconds: 60`,
+grouped by source IP), and the alert lands in the dashboard's alert list, idempotent under redelivery.
 
-```sh
-fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
-fengarde-verify pkg.json                     # or: python tools/verify_evidence.py pkg.json
-fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
-```
-
-[`tools/verify_evidence.py`](tools/verify_evidence.py) runs WS-3's own `verify_evidence_package()` on the
-file, with no stack, network or service config (it loads one standard-library-only module). It prints
-`PASS`, or one line per failure naming the block (exit 1); a test flips one byte of the sample and
-expects the failure ([`tools/test_verify_evidence.py`](tools/test_verify_evidence.py)).
-
-What a PASS covers: the chained blocks (the incident, its alerts, their events and the graph). Their
-content hashes, `prev_hash` links, the chain head, the block count and the `package_id` all recompute,
-so an edit to any of those blocks after export is caught and named.
-
-What a PASS does **not** cover:
-
-- **Fields no hash covers.** The top-level `tenant_id`, `primary_alert_id`, `built_at_ms` and
-  `provenance` (the alert-to-event join list), any extra top-level key, and any extra key added inside
-  a block can be edited and the file still passes. Treat them as unverified. The test pins this as a
-  known limit, so the fix (roadmap S1) has to flip it.
-- **The store.** The package is rebuilt from the store on each request and is not signed or anchored
-  outside it, so a changed store, or blocks re-hashed end to end, gives a package that also passes.
-  It does not show that the alerts and events are the ones originally ingested. A signature or
-  external anchor is roadmap item S1, not built.
-
-**What you're seeing:** 10 failed logins from one IP within 60 seconds (SSH
-`Failed password` or Windows `EventID 4625` — both normalize to the same OCSF
-Authentication event) trip
-[`common_bruteforce.yml`](contracts/rules/common_bruteforce.yml)
-(`threshold: 10`, `window_seconds: 60`, grouped by source IP), and the alert
-lands in the dashboard's alert list, idempotent under redelivery.
-
-**Prerequisites:** Docker Desktop or Docker Engine + Compose v2, ≥4 GB RAM
-allocated to Docker; Linux, macOS, or Windows via WSL2 (Linux containers,
-POSIX `sh` scripts). Python 3 only if you're contributing a parser — no
-Docker needed for that (see [Contributing](#contributing)).
-
-<details>
-<summary>Linux/WSL2: OpenSearch needs <code>vm.max_map_count</code> raised first</summary>
-
-```sh
-sudo sysctl -w vm.max_map_count=262144
-# persist across reboots:
-echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-fengarde.conf
-```
-
-Without it, OpenSearch fails with a JVM crash, not a helpful error. Not
-needed on macOS Docker Desktop (handled inside its VM). `make preflight`
-checks this for you and prints the exact fix if anything's missing.
-
-</details>
-
-Other targets:
-
-```sh
-make test     # full zero-infra contract test suite, no Docker needed
-make up       # start the DEMO stack detached: no login, OpenSearch security off
-make down     # stop the stack, remove volumes
-make up-hardened  # non-demo install: TLS edge, console login, OpenSearch security, prod gate
-make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
-make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
-make ha-down  # stop the HA profile, remove its volumes
-```
-
-<details>
-<summary>Windows without <code>make</code> (Git Bash / PowerShell)</summary>
-
-Every `make` target above is a thin wrapper; without `make`, run the recipe
-directly from the repo root (use `python` where the Makefile says `python3`).
-`infra/preflight.sh` recognises Git Bash (MINGW/MSYS) and skips the
-`vm.max_map_count` check, which Docker Desktop's WSL2 VM manages (it prints how
-to check it: `wsl -d docker-desktop sysctl vm.max_map_count`).
-
-```sh
-# make preflight
-sh infra/preflight.sh
-# make demo (runs preflight first; stays in the foreground, streaming logs)
-sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up
-# make up   (runs preflight first; detached)
-sh infra/preflight.sh && docker compose -f infra/docker-compose.yml up -d
-# make down
-docker compose -f infra/docker-compose.yml down -v
-# make test
-bash run_all_tests.sh                 # set PYTHON=python if python3 is missing
-# make test-live  (needs the stack from `make up`)
-BUS_BACKEND=redis python services/shared/test_runner.py
-BUS_BACKEND=redis python services/shared/test_bus_trim_acked.py
-BUS_BACKEND=redis python services/shared/test_bus_lag.py
-BUS_BACKEND=redis python services/shared/test_bus_read_count.py
-python services/ws3-indexer/storage/test_opensearch_live.py
-python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
-python services/ws3-indexer/storage/test_opensearch_cas_concurrency_live.py
-python services/ws3-indexer/storage/test_opensearch_shared_store_concurrent_live.py
-SESSION_TEST_REDIS=1 FENGARDE_SESSION_SECRET=local-test-session-secret-not-for-production python services/shared/test_sessions.py
-# make chaos      (needs the stack from `make up`; re-runnable on a non-empty cluster)
-python tools/chaos_test.py
-```
-
-The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
-
-</details>
-
-| Port | Service | What it is |
-|------|---------|------------|
-| 6379 | `redis` (`siem-bus`) | Message bus between services |
-| 9200 | `opensearch` (`siem-store`) | Event/alert storage + query API |
-| 5601 | `dashboards` (`siem-dashboards`) | OpenSearch Dashboards |
-| 8000 | `ws6-inventory` | Inventory API (IP/MAC history) |
-| 8080 | `ws7-dashboard` | FENGARDE alert console |
-| 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
-| 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/guides/syslog-tcp.md](docs/guides/syslog-tcp.md) |
-| 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
-| 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
-| 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
-| 8081 | `goatcounter` | Self-hosted visit counter for a self-served copy of the project page — opt-in, same profile; cookie-free, nothing leaves your network (set up once via `docker exec`, see `docs/guides/deployment.md`) |
-
-`make preflight` checks the published ports are free before you start.
-
----
-
-## The console
-
-After `make up` the console is at `http://localhost:8080` (React 18 and Vite; the previous
-single-file UI at `/legacy/` was retired on 2026-10-20). Eleven views (ten in the sidebar plus Account) in three groups:
-
-| Group | Views |
-|---|---|
-| **Detect** | Overview, Alarms (triage, AI verdict, "why it fired", NIS2 draft), Incidents (causal graph, evidence package, incident report) |
-| **Investigate** | Events (query bar, facets, histogram, raw/OCSF), Coverage (MITRE heatmap, all rules, per-tenant switch for admins) |
-| **Operate** | Sources (connect a device, wait for its first event), Inventory (live asset record, add a device as admin), Operations (service health, dead letters, Prometheus panel), Audit, Settings (users and notification channels, admin only) |
-| **Account** | MFA enrolment |
-
-German and English, light and dark, phone widths. Sign-in accepts an MFA code
-and says which host it talks to, whether the sign-in service answers, and warns
-on plain HTTP. What each role may do is listed on the sign-in page.
-
-| | |
-|---|---|
-| ![Alarms](docs/img/console-alarms.png) | ![Incidents](docs/img/console-incidents.png) |
-| ![Sources](docs/img/console-sources.png) | ![Coverage](docs/img/console-coverage.png) |
-
-Recorded walkthroughs (`docs/video/`): attack to evidence, sign-in to settings,
-analyst triage with the NIS2 draft in German, connecting a device. Everything
-above is driven on a live stack by [`tools/console_e2e`](tools/console_e2e/README.md)
-as admin, analyst and read-only, in both languages, in dark mode and at phone width.
-
----
+Needs Docker with ≥4 GB RAM; on Linux/WSL2 OpenSearch also needs `vm.max_map_count` raised first
+(`make preflight` checks both and prints the fix). Prerequisites, the other `make` targets (`make test`,
+`make up-hardened`, `make ha-up`, ...), Windows without `make`, the published ports and a tour of the
+console's views are in **[docs/guides/running-the-stack.md](docs/guides/running-the-stack.md)**.
 
 ## What is real
 
-Summary of `main` (last tagged release: `v0.13.0`). The itemized history is
-[CHANGELOG.md](CHANGELOG.md); the authoritative, continuously updated status is
-[SSOT.md](SSOT.md). If they disagree with this table, SSOT wins. Measured,
-externally-usable detection numbers (macro-F1, per-rule TP/FP/FN/TN, twin
-scorecard — with units, methodology and the honest limits):
-**[`benchmark/`](benchmark/)**.
+Summary of `main` (last tagged release: `v0.13.0`). The itemized history is [CHANGELOG.md](CHANGELOG.md); the
+authoritative, continuously updated status is [SSOT.md](SSOT.md). If they disagree with this table, SSOT wins.
+Measured, externally-usable detection numbers (macro-F1, per-rule TP/FP/FN/TN, twin scorecard, with units,
+methodology and the honest limits): **[`benchmark/`](benchmark/)**.
 
-Every capability row, "Why FENGARDE" bullet, callout, "Try it" row and table below has a row in
+Every capability row, "Why FENGARDE" bullet, callout and "Try it" row below has a row in
 **[CLAIMS.md](docs/CLAIMS.md)** with its status, evidence and exit condition (generated from
-[`docs/claims.yml`](docs/claims.yml); CI fails when one of those has no row or its wording changes
-without the register). Prose elsewhere (the tagline, quickstart timings, the architecture text) is
-not enforced row by row. To rerun the checks yourself (release signatures, the one-minute path, the
-register, the scorecard, the causal-link gate, the evidence verifier) and read the limits, see
-**[REPRODUCE.md](docs/guides/reproduce.md)**.
-
-Rows marked **(console rebuild)** describe the rebuilt console, its admin APIs
-and the demo, merged in [PR #100](https://github.com/supermhel/fengarde/pull/100)
-and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde/pull/92)) is merged.
+[`docs/claims.yml`](docs/claims.yml)); CI fails when one of those has no row or its wording changes without
+the register, and checks the performance and evaluation claims the same way on the pages they moved to. Prose
+elsewhere (the tagline, quickstart timings, the architecture text) is not enforced row by row. To rerun the
+checks yourself and read the limits, see **[REPRODUCE.md](docs/guides/reproduce.md)**. Rows marked **(console
+rebuild)** came with [PR #100](https://github.com/supermhel/fengarde/pull/100), released in v0.11.0.
 
 **Pipeline and detection**
 
@@ -375,199 +216,62 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/guides/syslog-tcp.md](docs/guides/syslog-tcp.md); TLS is planned. UDP is RFC 3164 only; RFC 5424 on the live listener is not verified |
 | S7/PROFINET parser | 🚧 Deferred | No fixed vocabulary to parse: S7-1200/1500 messages are defined in each PLC program (LSyslog library, Siemens doc 51929235). Siemens network components are covered instead: SCALANCE and RUGGEDCOM RX1400 by the `siemens_netsyslog` parser, RUGGEDCOM ROS switches by the `ruggedcom_ros` parser (both tested on synthetic lines written from Siemens documents, not on a real device) |
 
-> **No AI required.** The pipeline produces real alerts with zero infra and no LLM;
-> Ollama triage is an optional layer that degrades gracefully to a stub.
-
----
+> **No AI required.** The pipeline produces real alerts with zero infra and no LLM; Ollama triage is an
+> optional layer that degrades gracefully to a stub.
 
 ## Architecture
 
-```
-WS-1 Collectors ─raw.events─▶ WS-2 Normalization ─normalized.events─┬─▶ WS-3 Indexer ─▶ OpenSearch
-   (Cisco ASA / AD /          (parsers → OCSF)                      └─▶ WS-4 Detection ─scored.events─▶ WS-3
-    VMware / Linux SSH)                                                  │  alerts ─▶ WS-3, WS-8, WS-9
-   ─assets.updates─▶ WS-6 Inventory (IP/MAC) ─raw.events─▶ (new device -> WS-2, feedback loop)
-                                                                          └─ai.requests─▶ WS-5 AI (real local
-                                                                                Ollama triage, stub fallback)
-                                                                                ─ai.results/alerts─▶ WS-3
-WS-8 Correlation ◀─alerts (2nd consumer group)── multi-tactic entity tracks ─incidents─▶ WS-3
-                    └─ incident.graph (typed causal DAG, v2) ─▶ WS-3 (persists + serves; dashboard renders it)
-WS-9 Resolver ◀─alerts (3rd consumer group, entity extraction)── entity.updates ─▶ WS-3 (persists + serves `GET /entities/{id}`)
-WS-7 Dashboard ◀── HTTP only (nginx → WS-3's triage/report/rules/incidents/entities/evidence API + WS-6's inventory API), never the bus
-```
-
-The **only** coupling between backend services is the message bus — no
-service calls another's code or API directly. Everything else is a frozen
-contract under [`contracts/`](contracts/). All source-format heterogeneity is
-absorbed at the edge (one parser per source in WS-2); the interior of the
-system handles a single schema (OCSF). WS-7 is the one exception by
-necessity: a browser UI, so it reaches WS-3/WS-6 over HTTP via nginx — it
-never touches the bus, and no backend service depends on it.
-
-| WS | Service | Role |
-|----|---------|------|
-| 1 | `services/ws1-collectors` | Collect logs → `raw.events` |
-| 2 | `services/ws2-normalization` | Parsers → validated OCSF events (23 parsers) |
-| 3 | `services/ws3-indexer` | Routing + OpenSearch indexing; entity/incident-graph/evidence read routes |
-| 4 | `services/ws4-detection` | Correlation rules + scoring + windowing (60 rules) |
-| 5 | `services/ws5-ai` | Triage — real local-LLM (Ollama), stub fallback, bounded concurrency |
-| 6 | `services/ws6-inventory` | IP/MAC inventory API (SQLite); stores sector and type; thread-safe reads |
-| 7 | `services/ws7-dashboard` | Console (React); a static demo build for the project page |
-| 8 | `services/ws8-correlation` | Cross-alert correlation + causal incident graph |
-| 9 | `services/ws9-resolver` | Deterministic entity resolution (`entity.updates`) |
-
-For current status and the forward roadmap, see **[SSOT.md](SSOT.md)** (read that first).
-For historical design context: [`docs/archive/PHASE0_README.md`](docs/archive/PHASE0_README.md).
-
----
-
-## Performance
-
-Measured 2026-10-28 on one laptop (Intel i5-8365U, 4C/8T, 15 GB, Windows 11,
-Docker Desktop 8 vCPU / 7.9 GB), shared with other running Docker projects.
-Full method, tables, raw outputs and limits: **[`benchmark/loadtest.md`](benchmark/loadtest.md)**.
-
-```sh
-python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, no Docker
-python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
-```
-
-| Zero-infra (measured 2026-10-28 on the 46-rule build, in-memory bus, realistic mix, median of 3; not re-measured on the 60-rule set) | Value |
-|---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~2,100 (0.34 ms / 1.1 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~4,500 (0.08 ms / 0.6 ms) |
-| End to end, paced: highest rate sustained | 500 events/s (p50 3.5 ms, p95 22 ms); 1,000 events/s was not sustained |
-| End to end, unpaced ceiling | ~1,160 events/s (range 870-1,460) |
-| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | ~250 events/s |
-| Peak resident memory, 20,000 events | <100 MB |
-
-These are CPU-bound single-process ceilings for this host (no Redis or OpenSearch
-I/O). The previous rows (~985 / ~2,500 events/s, ~114 MB) did not reproduce and
-are retired.
-
-```sh
-# live stack: isolated compose project, procedure in benchmark/loadtest.md
-python tools/fengarde_loadtest_live.py --rates 25 50 75 100 150 200 --step-s 60 --out benchmark/raw/live-ramp
-```
-
-| Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage |
-|---|---|---|---|
-| Original: ws3 writes one document per HTTP request | 20 events/s | ~25 events/s | `ws3-indexer` (~50 docs/s per OpenSearch single PUT vs ~4,700 via `_bulk`) |
-| + ws3 bulk writes, 1 WS-4 replica | 60 events/s (alert backlog drifted up) | ~100 events/s | WS-4 consume path: Redis window-counter round trips (~78% of its per-event time) |
-| + batched alert writes, **3 WS-4 replicas** | **100 events/s, alert backlog flat** | not found; 200 events/s kept pace, 300-400 inconclusive (neighbour load) | not reached |
-| + single-EVALSHA window ops, capped alert evidence, **1 WS-4 replica** | 150 events/s (lag flat 6 of 12 min, then grew on a busier host) | ~170-215 events/s; 3 replicas kept pace at 300 | WS-2 / Redis near 190-255 events/s with 3 replicas (contended host) |
-| + one pipelined Redis call per event for all window ops, WS-4 x3, WS-2 x1 / x2 | (ramps only) | 1 WS-2 replica: keeps pace at 400, behind at 500 (394/s); 2 WS-2 replicas: keeps pace at 500 | Redis (78-88% of a core at 500 events/s), not run above 500; host not verified idle |
-| same, 300-800 events/s run (host CPU mean 78%: **contended**), WS-2 x2, WS-4 x3 | **500 events/s for 12 min on the event path, no loss; WS-8 falls behind (lag +1,150/min)** | WS-4 x1: ~330-350 events/s; x3: between 500 and 600 | Redis (94% of a core at 500), WS-8 on `alerts` |
-
-`index_failed` on the OpenSearch node counted create-only 409 conflicts (by
-design, not failures); evidence in `benchmark/loadtest.md` section 3c. Scaling
-WS-4 is `docker compose up -d --scale ws4-detection=3` (the window counter is
-global in Redis for exactly this); it trades strict per-source event order for
-throughput.
-
-**CI runner envelope (not server hardware).** The same live harness on a GitHub-hosted
-4-vCPU runner (`.github/workflows/capacity-envelope.yml`, started by hand; two runs on
-2026-12-03, [`benchmark/loadtest.md`](benchmark/loadtest.md) section 8): one run held its
-whole 100-800 events/s ramp, the other held through 1,200 events/s and fell behind at
-1,600 (WS-4 x3 first). A 12-minute soak at 500 events/s held on both, with the WS-8
-backlog flat. A shared virtual machine, so these are runner numbers, not a server envelope.
-
-**This is a laptop-scale result, not SIEM-scale.** One laptop shared with other
-Docker projects, one replica per service, 512 MB OpenSearch heap. The live stack
-holds on the order of 100 events/s with three WS-4 replicas (tested for 12
-minutes), not thousands. Nothing above 400 events/s offered, no multi-node
-OpenSearch, ran under other Docker projects' load, and nothing longer than 12
-minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
-5,000-event drain, pre-bulk) remains a manual one-shot.
-
-**Next:** re-measure the live stack on an idle host with the current rule set,
-with this table and the prose above in agreement (the exit of register row
-`perf-live` in [CLAIMS.md](docs/CLAIMS.md)), then record a run on server hardware.
-
----
-
-## Evaluation & detection quality
-
-"A rule passes CI" and "a rule actually fires on real attack traffic" are
-different claims — this repo keeps them separate across three eval lanes
-under `eval/`:
-
-| Command | What it proves | Needs |
-|---|---|---|
-| `make attack-scorecard` | Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage, an empirical check that every tagged rule fires on its own real producer fixture, and a boundary check that stateful rules stay silent under-threshold/past-window — three distinct claims | Zero infra |
-| `make eval-detection` | Independent-oracle replay: real Windows Security/Sysmon attack corpora (EVTX-ATTACK-SAMPLES, splunk/attack_data) through the live pipeline, checked against a ground truth computed separately from the engine's own logic. See [`eval/detection_accuracy/README.md`](eval/detection_accuracy/README.md) for licensing/setup (both corpora are third-party, not vendored) | Real datasets fetched separately |
-| `make nis2-demo` | A real alert becomes a structurally-compliant NIS2 draft, across 12 synthetic scenarios × 3 stages × 2 languages | Zero infra |
-| `python tools/detection_quality_eval.py` | Precision/recall/F1 regression trip-wire against a small hand-labeled corpus, including adversarial labels that keep it honest — engine-vs-labels agreement, not a real-world quality bar | Zero infra |
-
-`attack-scorecard`, the report-generator eval, and the detection-quality
-canary all run in `run_all_tests.sh`; `eval-detection` is dataset-gated so
-it's excluded from the zero-infra gate, but it's the harness that has
-actually caught real false negatives in shipped rules.
-
----
+Services WS-1 to WS-9 (collect, normalize to OCSF, index, detect, AI triage, inventory, console, correlate,
+entities), plus `ws10-sealer` for evidence sealing. The **only** coupling between backend services is the
+message bus; every source format is absorbed at the edge (one parser per source in WS-2), so the interior
+handles a single schema (OCSF). The console (WS-7) reaches WS-3/WS-6 over HTTP via nginx and never touches the
+bus. The full diagram with bus topics, and each service's role:
+**[docs/design/architecture.md](docs/design/architecture.md)**. Current status and roadmap:
+**[SSOT.md](SSOT.md)** (read that first).
 
 ## Contributing
 
-The fastest way to contribute is to **add a parser** — no Docker or OpenSearch needed:
-
-```sh
-cd services/ws2-normalization && python test_contract.py
-```
-
-See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the contribution workflow and
-**[docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md)** for a step-by-step walkthrough
-(copy `linux_ssh.py`, make three small edits, verify). The parsers marked
-🚧 Planned above are the obvious first PRs — or propose a new detection rule via the
-[rule request template](.github/ISSUE_TEMPLATE/rule_request.md).
-
-Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-Monitoring AI agents/MCP servers? See **[docs/guides/agent-monitoring.md](docs/guides/agent-monitoring.md)**.
-
-Running FENGARDE for multiple customers as an MSSP? See
-**[docs/guides/mssp-quickstart.md](docs/guides/mssp-quickstart.md)** — and the
-**[partner registration](https://github.com/supermhel/fengarde/issues/new?template=mssp_partner_registration.md)**
-if you'd like to be listed.
-
----
+The fastest way to contribute is to **add a parser**, no Docker or OpenSearch needed
+(`cd services/ws2-normalization && python test_contract.py`). See **[CONTRIBUTING.md](CONTRIBUTING.md)** and
+**[docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md)** (copy `linux_ssh.py`, make three small
+edits, verify). The parsers marked 🚧 Planned above are the obvious first PRs, or propose a new detection rule
+via the [rule request template](.github/ISSUE_TEMPLATE/rule_request.md). Participation is governed by the
+[Code of Conduct](CODE_OF_CONDUCT.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Security
 
-FENGARDE services are designed for a **localhost / Docker-Compose network only**
-and are **not** hardened for internet exposure. `make up` and the zero-infra
-paths are the **demo profile**: authentication off (`FENGARDE_API_KEY`, RBAC,
-Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything
-that is not a demo, use the **hardened profile** (`make up-hardened`,
-**[docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)**): TLS at a Caddy edge,
-console login (RBAC), OpenSearch and Dashboards security on, prod start-up gate.
-The hardened profile has no open surface in the configuration check
-(`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice (results in
-the doc), and CI boots it on every PR (Linux, job `hardened-boot`, checked from
-outside by `tools/hardened_live_check.py`). The
-RBAC session store is single-process, not yet HA (see `SSOT.md` §2). The
-detection engine executes rule files — only run rules you trust.
-See **[SECURITY.md](SECURITY.md)** for the full threat boundary and how to
-report a vulnerability.
-
----
+FENGARDE services are designed for a **localhost / Docker-Compose network only** and are **not** hardened for
+internet exposure. `make up` and the zero-infra paths are the **demo profile**: authentication off
+(`FENGARDE_API_KEY`, RBAC, Redis `AUTH`), OpenSearch security off, Grafana `admin`/`admin`. For anything that
+is not a demo, use the **hardened profile** (`make up-hardened`,
+**[docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)**): TLS at a Caddy edge, console login
+(RBAC), OpenSearch and Dashboards security on, prod start-up gate. The hardened profile has no open surface in
+the configuration check (`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice, and CI
+boots it on every PR (job `hardened-boot`). The RBAC session store is single-process, not yet HA. The
+detection engine executes rule files — only run rules you trust. Threat boundary and how to report a
+vulnerability: **[SECURITY.md](SECURITY.md)**.
 
 ## Open core — what's free, what's paid
 
-**This repository is free and open source forever, under Apache-2.0.**
-Everything in it — the pipeline, every parser, every detection rule, the
-dashboard, the triage API, the generic and NIS2 report templates — is the
-complete product, not a crippled trial.
+**This repository is free and open source forever, under Apache-2.0.** Everything in it — the pipeline, every
+parser, every detection rule, the dashboard, the triage API, the generic and NIS2 report templates — is the
+complete product, not a crippled trial. A separate, closed companion product, **FENGARDE-Sec** (a paid layer
+for regulated deployments: legally-validated report content and model-assisted compliance tooling), plugs in
+only through one frozen, documented seam, the report-backend contract in
+[`contracts/reporting.md`](contracts/reporting.md) (`REPORT_BACKEND=http`). Nothing in this repo requires it,
+phones home to it, or degrades without it. New capability that fits the seam ships here, open; only the
+regulated/legal content layer is paid.
 
-There is a separate, closed companion product, **FENGARDE-Sec**: a paid
-layer for regulated deployments (legally-validated report content and
-model-assisted compliance tooling). It plugs in only through one frozen,
-documented seam — the report-backend contract in
-[`contracts/reporting.md`](contracts/reporting.md) (`REPORT_BACKEND=http`).
-Nothing in this repo requires it, phones home to it, or degrades without it.
-New capability that fits the seam ships here, open; only the regulated/legal
-content layer is paid.
+## Links
 
----
+| Topic | Pages |
+|---|---|
+| Status | [SSOT.md](SSOT.md) (read first), [claim register](docs/CLAIMS.md), [CHANGELOG.md](CHANGELOG.md), [OpenSSF Baseline gaps](docs/security/openssf-baseline-gap.md) |
+| Run it | [Running the stack](docs/guides/running-the-stack.md) (prerequisites, `make` targets, Windows without `make`, ports, the console), [hardened profile](docs/guides/hardened-profile.md), [homelab](docs/guides/homelab.md), [sizing and retention](docs/guides/sizing.md), [upgrade](docs/guides/upgrade.md), [sending your logs](docs/guides/shipping/README.md) |
+| Check it | [Reproduce the results](docs/guides/reproduce.md), [performance](docs/guides/sizing.md#performance-summary), [evaluation lanes](docs/guides/detection-quality.md#evaluation--detection-quality), [testing and run reports](docs/guides/testing.md), [console demo: what is real](docs/guides/console-demo.md) |
+| Design and extend | [Architecture](docs/design/architecture.md), [ADRs](docs/design/adr/README.md), [bus topics](contracts/bus-topics.md), [parser and rule plugins](docs/guides/plugin-development.md), [webhooks](docs/guides/webhooks.md) |
+| Monitoring AI agents/MCP servers | [docs/guides/agent-monitoring.md](docs/guides/agent-monitoring.md) |
+| Running FENGARDE for multiple customers as an MSSP | [docs/guides/mssp-quickstart.md](docs/guides/mssp-quickstart.md), and the [partner registration](https://github.com/supermhel/fengarde/issues/new?template=mssp_partner_registration.md) if you'd like to be listed |
 
 ## License
 
