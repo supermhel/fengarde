@@ -1,0 +1,32 @@
+- `tools/generate_scorecard.py`: the scorecard's freshness check compared file times, which git does not keep (so on
+  a CI checkout it judged nothing) and which `touch` defeats locally. It now compares each artifact's recorded input
+  fingerprint (`eval/twin/fingerprint.py`, a sha256 over every instrument input) with the fingerprint of the tree
+  being checked, and refuses an artifact with none. `oracle_consistency.py` now writes its stamp in a sidecar, as
+  `fire_check.py` already did. The fingerprint now skips `node_modules` (node-gyp ships `.py` files there). Proven by
+  `tools/test_generate_scorecard.py`: an input changed after stamping, with every artifact touched into the future,
+  is STALE for all seven artifacts; a missing stamp is refused; and an import probe shows the fingerprint covers
+  every repo module the producers load.
+- `services/ws3-indexer/storage/test_opensearch_ha_failover_live.py` (CI job `ha-live`): the job failed on main
+  714f6f0e because the test killed opensearch-1 0.34 s after its first write created the index. The replica was
+  still recovering from that node, so the shard had no started copy and the cluster stayed RED until the node came
+  back. That was a test-order defect, not a lost write and not a timeout budget. The test now waits for the index to
+  be green with at least one replica before the kill (and fails, never skips, if it is not), and checks that the
+  survivors still hold every document acknowledged before the kill. Zero-infra controls:
+  `services/ws3-indexer/storage/test_opensearch_ha_failover_order.py` (fast tier) reports 6 failures against the
+  old test and passes against the new one.
+- `services/ws1-collectors/test_syslog_tcp_hardening.py`: a connection the client has already closed still holds a
+  listen-backlog slot until `accept()` takes it. When the accept thread fell behind on a loaded machine, more than
+  128 queued up and Windows refused the rest (`ConnectionRefusedError` 10061; Linux drops the SYN and retries). The
+  burst now keeps fewer than 64 connections waiting to be accepted. New section 6b reruns it with the accept thread
+  started 1.5 s late: the unbounded burst fails it on Windows, and the bounded one passes.
+- `tools/ci_fuzz_matrix.py`: the dynamic-import fallback was a list of call names, and these forms got around it
+  (#331 review N1): `sys.modules[...]`, `getattr(importlib, ...)`, `find_spec` + `module_from_spec`, `runpy`,
+  `exec`. Now the capability decides: a parser module that imports a loader module (`importlib`, `runpy`,
+  `pkgutil`, `imp`, `zipimport`), reads `sys.modules` or names `exec`/`eval`/`compile`/`__import__` runs the full
+  matrix. The one exception is `plugins.py`'s `importlib.metadata` import, scoped to that file and that module.
+  `tools/test_ci_fuzz_matrix.py` covers each bypass form and now pins the fuzz workflow's stop token to
+  `secrets.token_hex(16)` per run (N2). Both the old filter and a fixed token fail it.
+- `.github/flaky-quarantine.yml` and `tools/check_flaky_quarantine.py` (fast tier): the flake policy in
+  `docs/guides/ci-gates.md`. A known-flaky job or test is listed with an owner, a symptom, evidence runs, a
+  tracking PR and an expiry at most 14 days out. The check fails on an incomplete, over-long or expired entry, so
+  a red job never becomes routine. The register is empty: both flakes known on 2026-12-16 are fixed above.

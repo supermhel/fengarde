@@ -75,6 +75,9 @@ $PY tools/check_lane_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}";
 $PY tools/check_lane_coverage.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== flake policy: every quarantined flake (.github/flaky-quarantine.yml) is owned, evidenced and inside its 14-day expiry =="; LAST_HEADER="== flake policy: quarantine register =="
+$PY tools/check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -213,6 +216,9 @@ $PY services/ws3-indexer/test_graph_links.py || { fail=1; FAILED="${FAILED} ${LA
 echo
 echo "== ws3 (P1.3): OpenSearch index transient-retry / permanent-surface =="; LAST_HEADER="== ws3 (P1.3): OpenSearch index transient-retry / permanent-surface =="
 $PY services/ws3-indexer/test_opensearch_retry.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3 HA kill test order: no node killed before the index is green with a replica; a lost pre-kill write fails (CI ha-live flake, 2026-12-16) =="; LAST_HEADER="== ws3 HA kill test order =="
+$PY services/ws3-indexer/storage/test_opensearch_ha_failover_order.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws3 (S3): OpenSearch basic auth when OPENSEARCH_USERNAME is set, none when unset =="; LAST_HEADER="== ws3 (S3): OpenSearch basic auth =="
 $PY services/ws3-indexer/test_opensearch_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
