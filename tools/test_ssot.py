@@ -76,8 +76,9 @@ def case(fn):
 # ------------------------------------------------------------- real repo + headings
 @case
 def real_repo_passes_and_caps_are_report_only():
+    # Since M2 the real SSOT.md meets every cap, so --check passes with no cap report at all.
     out = passes(ROOT, "--check")
-    assert "[REPORT] caps not enforced until M4" in out and "SSOT.md is" in out, out
+    assert "[REPORT]" not in out, out
 
 
 @case
@@ -86,6 +87,8 @@ def caps_fail_once_enforced():
     saved = ssot.CAPS_ENFORCED
     ssot.CAPS_ENFORCED = True
     try:
+        ssot_md = t / "SSOT.md"
+        ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
         fails_with(t, "bytes (cap 30720)")
     finally:
         ssot.CAPS_ENFORCED = saved

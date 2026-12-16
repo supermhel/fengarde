@@ -170,6 +170,17 @@ a.claim .badge{align-self:start}
 .tally-legend .badge{justify-self:start}
 .tally-legend .n{font:600 30px/1 var(--mono)}
 .tally-legend .m{font-size:13px;line-height:1.4;color:var(--ink-2)}
+.area-tally-wrap{overflow-x:auto;margin-top:14px;border:1px solid var(--rule);border-radius:10px;background:var(--panel)}
+table.area-tally{width:100%;border-collapse:collapse;font-size:14px}
+.area-tally th,.area-tally td{padding:9px 10px;border-bottom:1px solid var(--rule-soft);text-align:left;white-space:nowrap}
+.area-tally tbody tr:last-child th,.area-tally tbody tr:last-child td{border-bottom:0}
+.area-tally thead th{font:600 11.5px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.area-tally thead th:not(:first-child){text-align:right}
+.area-tally tbody th{font-weight:600;color:var(--ink);white-space:normal}
+.area-tally .slug{margin-left:6px;font-size:12px;font-weight:400;color:var(--mute)}
+.area-tally td.n{font:500 14px/1 var(--mono);text-align:right}
+.area-tally td.z{color:var(--mute)}
+.area-tally td.tot{font-weight:600}
 
 /* ---- code ---- */
 pre.cmd{margin:0;padding:22px 24px;border:1px solid var(--rule);border-radius:12px;background:var(--code-bg);font:500 14.5px/1.85 var(--mono);color:var(--code-ink);overflow-x:auto}

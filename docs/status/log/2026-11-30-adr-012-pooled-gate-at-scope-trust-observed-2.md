@@ -1,0 +1,13 @@
+---
+date: 2026-11-30
+area: [causal-keys]
+prs: [213, 214]
+migrated: true
+---
+# ADR-012 pooled gate at scope trust observed (W3c, 2026-11-30, branch wp/w3c-observed-scope, stacked on PR #213; merged as PR #214)
+
+Moved verbatim from `SSOT.md` section 1 (old line 41) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| **ADR-012 pooled gate at scope trust `observed` (W3c, 2026-11-30, branch `wp/w3c-observed-scope`, stacked on PR #213; merged as PR #214)** | The same `causal_links.gate`, seed 7 and thresholds, run with `FENGARDE_WS1_DIRECT=1` so ws4 puts `siem.sender.ip` into the key hash (`report.grade_causal_links(scope="observed")`, artifact `scenario_matrix` `causal_links.observed`, ratchet `causal/observed/...`, 11 `eval/SCORECARD.md` rows). No `services/` file changed: the twin builders already stamp one stable shipper ip per host. **Measured on SYNTHETIC builder-authored telemetry:** 61 gradable links (40 `process_tree`, 21 `network_flow`) over 9 keyed storylines, precision, recall and direction accuracy 61/61, `key_shuffle` 0.125 / 0.098, verdict `pass`, identical to the asserted pass. `scope_trust` verified on the data: 171/171 graded keys and 61/61 emitted links are `observed` (asserted pass: all `asserted`). `key_forge` now runs on the real storylines at two levels: the shared-hash forgery (sender-in-hash and encoding of `shared.causal_keys`) and, since the PR #214 review, an EVENT-level forgery through the real ws4 key builder with a same-sender replay as positive control (forged keys differ and link to nothing, replay keys are identical and link on all 9); a test patches ws4 to label keys `observed` while hashing without the sender and the event-level `key_forge`, the pooled controls, the lane self-check and the ratchet atom all go red (`scope_verified` alone stays green, labels only). Negatives: flag unset, no `siem.sender` (sensor storylines fail closed with no key) and a one-ip proxy with the flag unset never read `observed`. **Limits:** `observed` here means the pipeline was configured with ws1 directly reachable, on data this repo authored; it does not show a real deployment is. With the flag set wrongly behind a proxy, keys read `observed` although one ip vouches for no host, and a forger behind that ip joins genuine events (recorded, not graded). The shuffle sweep is still 19 of 20 seeds. **Known gap (roadmap B3), closed by the B3 row above:** this row had no mirror / swap / shift_1h order controls on the causal links and no mixed-path hop test. ADR-012 s.3 wording per outcome table is the owner's call; no README wording was changed. |

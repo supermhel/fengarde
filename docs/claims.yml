@@ -1650,7 +1650,8 @@ claims:
     - path: docs/design/adr/012-causal-evidence-keys.md
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
-    - path: SSOT.md
+    - path: docs/status/log/2026-11-26-adr-012-pooled-causal-link-gate-wired-and.md
+    - path: docs/status/log/2026-11-30-adr-012-pooled-gate-at-scope-trust-observed.md
   note: >-
     On main (PR #213): pooled gate passes at scope 'asserted', seed 7, 61 of 61
     gradable links (40 process_tree, 21 network_flow), key_shuffle collapses

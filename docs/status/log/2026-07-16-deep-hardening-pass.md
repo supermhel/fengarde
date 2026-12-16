@@ -1,0 +1,13 @@
+---
+date: 2026-07-16
+area: [pipeline-core, detection, parsers]
+prs: []
+migrated: true
+---
+# Deep-hardening pass (v0.4→v0.5 bridge, 2026-07-16)
+
+Moved verbatim from `SSOT.md` section 1 (old line 116) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| Deep-hardening pass (v0.4→v0.5 bridge, 2026-07-16) | Full P0+P1+P2 audit-and-fix pass across parser logic / detection engine / pipeline robustness, `717f4ed`..`2f807ec`. **P0** (detection-integrity bugs, one commit `9e2745b`): window-poisoning + non-numeric-time fail-closed, deque/Redis window-counter redelivery parity (member dedup), unbounded window-key eviction, parser-registry routing rewrite (source_type-authoritative, no more silent mis-route/drop), vmware port-crash guard + any-parser-exception-dead-letters-one-record, IP-octet bounds (bad IP dropped not dead-lettered), `status_from_outcome()` shared helper (no more hardcoded `"Success"` masking failed logins), content-hash fallback for `alert_key()` (no-ingest-id events no longer collapse onto one alert). **P1** (`c84c8f6`, `625f4f8`, `7e354bb`): `/health` now probes the bus (503 when degraded) + compose healthchecks on ws1-5, `tools/dlq_peek.py` DLQ inspector, OpenSearch index() transient-vs-permanent retry, HTTP server read timeouts, dashboard+inventory bound to `127.0.0.1` (syslog 5514 stays open — must receive remote logs), shared `to_epoch_ms()` (epoch/ISO/FILETIME, replaces 9 copy-pasted heuristics), rule noise tuning (service-account allowlist on after-hours-admin, documented brute-force/impossible-travel tradeoffs). **P2** (`b645b13`..`2f807ec`): `in`/`contains` grammar operators, cross-source severity rubric (`SEV_BY_CATEGORY`) + validated `siem.sector` override across all 10 parsers, `/metrics` endpoint (per-topic acked/failed/deadlettered + ws1 ingest-edge counters), backpressure depth-watchdog on internal topics (`normalized.events`/`scored.events`/`ai.requests`), IPv6 capture + full 0-7 ASA severity map, opt-in live Redis/OpenSearch test lane (`make test-live`), per-event anti-dormancy gate rewrite (`check_rule_producers.py` now proves group_by/distinct_field satisfiability on an event that ALSO matches the rule's own selection, not just satisfiable somewhere across all fixtures). **Live-verified 2026-07-16**: real Docker stack up, `make test-live` PASS against real Redis (XAUTOCLAIM/PEL/DLQ) + real OpenSearch (idempotent upsert, real 409 CAS conflict), devkit-feeder → real brute-force burst → real alert landed in `alerts-*` with AI triage, replay deduped. |
