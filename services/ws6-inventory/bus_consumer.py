@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 
 from shared.bus import Bus
+from shared.ip_utils import canonical_mac
 from shared.log import get_logger
 from store import InventoryStore
 
@@ -36,9 +37,15 @@ def build_notification(obs: dict) -> dict:
     never populate on a plain network observation -- left as "" (never
     fabricated as "ot") since a guessed "ot" would wrongly escalate the
     parser's severity for a device that was never actually observed there.
+
+    The MAC goes out in the canonical ``AA:BB:CC:DD:EE:FF`` form the store keys
+    on (2026-12-16): ws6 accepts a dash-separated MAC, but inventory_diff's
+    parser takes colons only, so a dash spelling passed through would be
+    dropped there and the device, already on file, never announced again.
     """
+    mac = obs.get("mac")
     return {
-        "mac": obs.get("mac"),
+        "mac": canonical_mac(mac) or mac,
         "ip": obs.get("ip"),
         "hostname": obs.get("hostname"),
         "device_type": obs.get("device_type", ""),
@@ -74,13 +81,13 @@ def make_handler(store: InventoryStore, bus: Bus):
             notification = build_notification(payload)
             bus.produce(
                 "raw.events",
-                key=mac,
+                key=notification["mac"],
                 payload={"source_type": "inventory_diff", "raw": notification,
                          "meta": {"tenant_id": tenant_id}},
             )
             log.info(
                 "new device detected, published inventory-diff notification",
-                mac=mac, tenant_id=tenant_id,
+                mac=notification["mac"], tenant_id=tenant_id,
             )
 
         store.upsert_with_diff(payload, on_new_device=announce)

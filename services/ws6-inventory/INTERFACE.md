@@ -30,7 +30,9 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   a `source_type=inventory_diff` raw event — the producer side of
   `services/ws2-normalization/parsers/inventory_diff.py` and
   `contracts/rules/ot_new_device_on_segment.yml`. Was previously entirely
-  undocumented in this file.
+  undocumented in this file. The event's MAC and partition key are the
+  canonical `AA:BB:CC:DD:EE:FF` form since 2026-12-16 (the parser takes
+  colons only, so a dash-spelled MAC was dropped there before).
 
 ## Auth (`keystore.py` + `authz.py`, opt-in via `FENGARDE_API_KEYS`/`FENGARDE_API_KEY`)
 - Per-tenant, independently-revocable API keys (`key_id` PK), HMAC-SHA256
@@ -68,7 +70,8 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   form (`shared.ip_utils.canonical_mac`): `aa:bb:..`, `AA:BB:..` and
   `AA-BB-..` are one device on upsert, get and list. Keys stored in another
   spelling before 2026-12-16 are renamed, or merged into the canonical row,
-  when the store opens. IP historised as intervals →
+  when the store opens; after a merge the open IP interval is the one for
+  the merged `ip_current`. IP historised as intervals →
   `/assets/resolve?ip=&at=` is historically correct under DHCP churn. SQLite
   store, swappable to OpenSearch `assets` index (Contract E) later.
 - **New-device diff** (`InventoryStore.upsert_with_diff()`): detects a
