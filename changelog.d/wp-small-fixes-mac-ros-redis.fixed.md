@@ -5,3 +5,8 @@
   renamed when the store opens, or merged into the canonical row when one exists (newest row's IP and last-seen;
   set fields, IP history and protocols kept). Proven by `services/ws6-inventory/test_mac_canonical.py`, which fails
   with 17 problems on the previous `store.py`.
+- **Tests: the opt-in Redis half of `services/shared/test_sessions.py` no longer counts other processes' sessions.**
+  `count()` scans every key under the session prefix, so on a shared Redis (two gate runs, or a run beside the
+  live stack) `test_count` failed whenever another process held sessions. The Redis half now uses a run-unique key
+  namespace and removes its keys at the end. With one foreign session written during each create (a forced
+  interleaving against a throwaway Redis), the previous test failed 5 of 5 runs and the new one passed 5 of 5.
