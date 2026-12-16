@@ -13,8 +13,12 @@
 #   claim     the claim as the public sees it (short; the README has the long form)
 #   source    where it is said: README.md, a docs page, docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
-#             Why-bullet titles, Try-it rows, capability/eval table rows,
-#             callouts, performance tables). Every README anchor needs >= 1 row.
+#             Why-bullet titles, Try-it rows, capability table rows,
+#             callouts). Every README anchor needs >= 1 row.
+#   anchor    claim-table anchor on a page in tools/claims.py CLAIM_PAGES (the eval
+#             table rows in docs/guides/detection-quality.md, the performance tables
+#             in docs/guides/sizing.md, moved out of the README on 2026-12-16); the
+#             row's `source` is that page. Every such table anchor needs >= 1 row.
 #   quote     verbatim text (whitespace-insensitive) from the README, or, in a row
 #             without a README anchor, from the file named in `source` (the
 #             performance and evaluation claims moved to docs/guides/ on 2026-12-16).
@@ -220,7 +224,7 @@ claims:
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
     and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
-  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
   area: pipeline-core
@@ -1493,6 +1497,7 @@ claims:
   area: detection
   claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
   source: docs/guides/detection-quality.md
+  anchor: "make attack-scorecard"
   quote: "Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage"
   status: PASS
   runs_in: gate
@@ -1505,6 +1510,7 @@ claims:
   area: accuracy-corpora
   claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
   source: docs/guides/detection-quality.md
+  anchor: "make eval-detection"
   quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
   status: PASS
   runs_in: live-ci
@@ -1543,6 +1549,7 @@ claims:
   area: nis2
   claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
   source: docs/guides/detection-quality.md
+  anchor: "make nis2-demo"
   quote: "A real alert becomes a structurally-compliant NIS2 draft"
   status: PASS
   runs_in: gate
@@ -1557,6 +1564,7 @@ claims:
   area: accuracy-corpora
   claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
   source: docs/guides/detection-quality.md
+  anchor: "python tools/detection_quality_eval.py"
   quote: "Precision/recall/F1 regression trip-wire against a small hand-labeled corpus"
   status: PASS
   runs_in: gate
@@ -1571,6 +1579,7 @@ claims:
   area: performance
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
   source: docs/guides/sizing.md
+  anchor: "Performance: zero-infra"
   quote: "not re-measured on the 60-rule set"
   status: INSUFFICIENT
   runs_in: manual
@@ -1588,6 +1597,7 @@ claims:
   area: performance
   claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
   source: docs/guides/sizing.md
+  anchor: "Performance: live stack"
   quote: "This is a laptop-scale result, not SIEM-scale."
   status: INSUFFICIENT
   runs_in: manual

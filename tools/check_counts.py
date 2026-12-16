@@ -10,7 +10,7 @@ Truth is derived, never typed in:
 
 Every count the README states (and every "<n> rules" / "<n> parsers" mention, in the README
 and in the docs pages listed in SWEPT_DOCS) must equal the truth. A README pattern that no longer matches anything also fails, so a
-rewording cannot silently switch the check off.
+rewording cannot silently switch the check off; likewise a SWEPT_DOCS page must still mention each metric listed for it.
 
 The project site is checked too: every page that carries `data-page=` (docs/index.html
 and docs/<page>/index.html, tags stripped, so "<b>58</b> detection rules" counts) plus
@@ -58,8 +58,9 @@ README_SWEEP = [
     (r"(?i)\b(\d+) MITRE-tagged\b", "mitre"),
 ]
 # Docs pages that took README text carrying counts (README shortened 2026-12-16): swept like the README,
-# so a count that moved out of the README is still checked. A listed page that is gone fails.
-SWEPT_DOCS = (Path("docs/design/architecture.md"),)
+# so a count that moved out of the README is still checked. A listed page that is gone fails, and so does one
+# that no longer mentions a metric listed for it (a reworded count would otherwise pass the sweep unchecked).
+SWEPT_DOCS: dict[Path, tuple[str, ...]] = {Path("docs/design/architecture.md"): ("rules", "parsers")}
 # Site: every mention, English and German, per metric.
 PAGE_PATTERNS = {
     "rules": [
@@ -194,10 +195,16 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             errors.append(f"{doc.as_posix()}: missing (moved? update SWEPT_DOCS in tools/check_counts.py)")
             continue
         text = (root / doc).read_text(encoding="utf-8")
+        seen: set[str] = set()
         for pat, metric in README_SWEEP:
             for raw in re.findall(pat, text):
+                seen.add(metric)
                 if int(raw) != t[metric]:
                     errors.append(f"{doc.as_posix()}: '{raw} {metric}' mentioned, the repo has {t[metric]}")
+        for metric in SWEPT_DOCS[doc]:
+            if metric not in seen:
+                errors.append(f"{doc.as_posix()}: no '<n> {metric}' mention left (reworded? keep the number, or "
+                              "update SWEPT_DOCS in tools/check_counts.py)")
     return report, errors
 
 

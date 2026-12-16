@@ -29,6 +29,7 @@ SITE_PAGES = ["docs/index.html", "docs/evaluators/index.html", "docs/mittelstand
               "docs/demo/index.html", "docs/rules/index.html"]
 COPY = ["README.md", "docs/CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
         *[d.as_posix() for d in check_counts.SWEPT_DOCS],
+        *[p.as_posix() for p in claims.CLAIM_PAGES],
         "services/ws2-normalization/parsers/__init__.py"]
 
 
@@ -287,12 +288,56 @@ def swept_doc_count_mismatch_fails():
 
 
 @case
+def swept_doc_count_reworded_fails():
+    # a count on a swept page reworded to words must not switch the sweep off silently
+    t = make_tree()
+    edit(t, "docs/design/architecture.md", "(60 rules)", "(sixty rules)")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/design/architecture.md: no '<n> rules' mention left" in out, out
+
+
+@case
 def changed_quote_on_other_page_fails():
     # a claim moved out of the README (performance summary, 2026-12-16) stays checked word for word on its page
     t = make_tree()
     edit(t, "docs/guides/sizing.md", "This is a laptop-scale result, not SIEM-scale.", "This is a SIEM-scale result.")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "(perf-live): quote no longer in docs/guides/sizing.md" in out, out
+
+
+@case
+def claim_page_row_without_register_row_fails():
+    # the eval table moved to docs/guides/detection-quality.md (2026-12-16): a new row there still needs a register row
+    t = make_tree()
+    edit(t, "docs/guides/detection-quality.md", "| `make nis2-demo` |",
+         "| `make eval-everything` | Proves FENGARDE catches every real-world attack with 100% recall | Zero infra |\n"
+         "| `make nis2-demo` |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "docs/guides/detection-quality.md claim has no register row: 'make eval-everything'" in out, out
+
+
+@case
+def removed_claim_page_table_fails():
+    # the zero-infra performance table in docs/guides/sizing.md is one anchor; renaming its header loses it
+    t = make_tree()
+    edit(t, "docs/guides/sizing.md", "| Zero-infra (measured", "| In-memory (measured")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and ("register row points at a docs/guides/sizing.md anchor that no longer exists: "
+                          "'Performance: zero-infra'") in out, out
+
+
+@case
+def anchor_outside_claim_pages_fails():
+    t = make_tree()
+
+    def mutate(rows):
+        # a quoted row on a page that is not in CLAIM_PAGES may not carry an anchor
+        next(r for r in rows if r["id"] == "perf-ci-envelope").update(source="README.md", anchor="Planted")
+        next(r for r in rows if r["id"] == "hero").update(anchor="Planted")
+    edit_register(t, mutate)
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(perf-ci-envelope): 'anchor' is only for rows whose source is a claim page" in out, out
+    assert "(hero): has both 'readme' and 'anchor'" in out, out
 
 
 @case

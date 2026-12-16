@@ -10,6 +10,14 @@
   quote must still be in it. The seven performance and evaluation rows now quote their new pages, so the
   move keeps them checked word for word (`tools/test_claims.py`: a changed quote and a missing source file
   each fail).
+- `tools/claims.py`: the claim-table scan that the README had now also runs on the pages the tables moved
+  to (`CLAIM_PAGES`: `docs/guides/sizing.md`, `docs/guides/detection-quality.md`). Each eval table row and
+  each performance table needs a register row whose new `anchor` field names it, as on main when they were
+  in the README (`tools/test_claims.py`: an unregistered row planted in the eval table, a renamed
+  performance table and a misplaced `anchor` each fail). The `intro-limits` exit condition now also
+  watches the performance summary in `docs/guides/sizing.md`.
 - `tools/check_counts.py`: also sweeps `docs/design/architecture.md` for rule and parser counts, since the
-  service table that states them left the README (`tools/test_claims.py` plants a wrong count there).
+  service table that states them left the README (`tools/test_claims.py` plants a wrong count there), and
+  fails when that page no longer mentions either count, so rewording a number into words cannot pass
+  silently. `tools/rule_cascade.py` lists the page among the files that quote the rule total.
 - The Mittelstand page and `infra/preflight.sh` now point to "Windows without make" in the new guide.

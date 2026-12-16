@@ -16,9 +16,13 @@ Validation fails (exit 1) when:
   - a row with a `quote` but no README anchor (a claim that lives on another page, such
     as the performance summary moved to docs/guides/sizing.md on 2026-12-16) names a
     `source` that is not a file, or its quote is no longer in that file;
-  - a README claim anchor (hero, intro, Why bullets, callouts, Try-it rows,
-    capability and eval table rows, performance tables) has no row, or a row
-    points at an anchor the README no longer has.
+  - a README claim anchor (hero, intro, Why bullets, callouts, Try-it and capability
+    table rows) has no row, or a row points at an anchor the README no longer has;
+  - a claim-table anchor on a page in CLAIM_PAGES (the eval table rows in
+    docs/guides/detection-quality.md, the two performance tables in docs/guides/sizing.md,
+    all moved out of the README on 2026-12-16) has no row whose `source` is that page and
+    whose `anchor` names it, or a row's `anchor` is not on its page. The tables are found
+    the same way as in the README (ROW_TABLES, WHOLE_TABLES).
 
 Counts (rules, parsers, MITRE tags) are checked by tools/check_counts.py, not here.
 Only dependency: pyyaml.
@@ -42,6 +46,10 @@ def _href(repo_path: str) -> str:
     """A repo path as a link target from RENDERED's folder (the visible text keeps the repo path)."""
     return posixpath.relpath(repo_path, RENDERED.parent.as_posix())
 README = Path("README.md")
+# Pages other than the README whose claim tables (ROW_TABLES / WHOLE_TABLES below) are checked like the README's:
+# every table anchor needs a register row with `source` = the page and `anchor` = the anchor. These tables moved
+# out of the README on 2026-12-16; prose, hero and callouts on these pages are not anchors.
+CLAIM_PAGES = (Path("docs/guides/sizing.md"), Path("docs/guides/detection-quality.md"))
 
 STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
 RUNS_IN = ("gate", "live-ci", "manual", "none")
@@ -97,9 +105,10 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
         errs.append(f"{where}: a manual row needs 'why_manual': why no gate tier or CI job runs it, and the path to one")
     return errs
 
-# README table headers whose rows are each a claim anchor (first cell, normalized).
+# Table headers whose rows are each a claim anchor (first cell, normalized): README capability and Try-it
+# tables; "Command" is the eval table in docs/guides/detection-quality.md (a CLAIM_PAGES page).
 ROW_TABLES = ("Capability", "Way", "Command")
-# README tables that are one claim each, keyed by how their header starts.
+# Tables that are one claim each, keyed by how their header starts (the docs/guides/sizing.md performance tables).
 WHOLE_TABLES = {"Zero-infra": "Performance: zero-infra", "Live stack": "Performance: live stack"}
 
 
@@ -117,9 +126,12 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def readme_anchors(text: str) -> list[str]:
-    """Every claim anchor in README.md, in order of appearance."""
-    anchors = ["hero", "intro"]
+def readme_anchors(text: str, tables_only: bool = False) -> list[str]:
+    """Every claim anchor in README.md, in order of appearance.
+
+    With tables_only, only the claim-table anchors (ROW_TABLES rows, WHOLE_TABLES): what a CLAIM_PAGES page has.
+    """
+    anchors = [] if tables_only else ["hero", "intro"]
     lines = text.splitlines()
     section = ""
     i = 0
@@ -127,10 +139,10 @@ def readme_anchors(text: str) -> list[str]:
         line = lines[i]
         if line.startswith("## "):
             section = line[3:].strip()
-        m = re.match(r"^- \*\*(.+?)\*\*", line)
+        m = None if tables_only else re.match(r"^- \*\*(.+?)\*\*", line)
         if m and section == "Why FENGARDE":
             anchors.append(_ws(m.group(1)))
-        m = re.match(r"^> \*\*(.+?)\*\*", line)
+        m = None if tables_only else re.match(r"^> \*\*(.+?)\*\*", line)
         if m:
             anchors.append(_ws(m.group(1)))
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
@@ -196,6 +208,7 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
     readme_ws = _ws(readme)
     seen: set[str] = set()
     covered: set[str] = set()
+    page_covered: dict[str, set[str]] = {p.as_posix(): set() for p in CLAIM_PAGES}
     for n, row in enumerate(rows):
         where = f"row {n + 1} ({row.get('id', '?') if isinstance(row, dict) else '?'})"
         if not isinstance(row, dict):
@@ -224,6 +237,9 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                 errors.append(f"{where}: evidence path does not exist: {path}")
         errors.extend(_recorded_errors(root, where, row))
         anchor = row.get("readme")
+        page_anchor = row.get("anchor")
+        if anchor and page_anchor:
+            errors.append(f"{where}: has both 'readme' and 'anchor'; a row covers one page")
         if anchor:
             covered.add(anchor)
             if row.get("source") != "README.md":
@@ -243,6 +259,14 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                               f"quotes; not a file: {src!r}")
             elif _ws(str(row["quote"])) not in _ws(page.read_text(encoding="utf-8")):
                 errors.append(f"{where}: quote no longer in {src} (claim changed? update the row): {row['quote']!r}")
+            if page_anchor:
+                if src in page_covered:
+                    page_covered[src].add(str(page_anchor))
+                else:
+                    errors.append(f"{where}: 'anchor' is only for rows whose source is a claim page "
+                                  f"({', '.join(page_covered)}); source is {src!r}")
+        elif page_anchor:
+            errors.append(f"{where}: rows with an 'anchor' need a verbatim 'quote' from their source page")
         exc = row.get("count_exception")
         if exc is not None:
             if not isinstance(exc, dict) or not exc.get("file") or not isinstance(exc.get("metrics"), dict):
@@ -257,6 +281,17 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
             errors.append(f"README claim has no register row: {a!r}")
     for a in sorted(covered - set(anchors)):
         errors.append(f"register row points at a README anchor that no longer exists: {a!r}")
+    for rel, have in page_covered.items():
+        page = root / rel
+        if not page.is_file():
+            errors.append(f"{rel}: claim page missing (moved? update CLAIM_PAGES in tools/claims.py)")
+            continue
+        found = readme_anchors(page.read_text(encoding="utf-8"), tables_only=True)
+        for a in found:
+            if a not in have:
+                errors.append(f"{rel} claim has no register row: {a!r}")
+        for a in sorted(have - set(found)):
+            errors.append(f"register row points at a {rel} anchor that no longer exists: {a!r}")
     return errors
 
 
@@ -284,7 +319,8 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         "",
         "Every public claim, the evidence behind it and what would change its status.",
         f"Source of truth: [`docs/claims.yml`]({_href('docs/claims.yml')}). CI fails when this file is stale,",
-        "when a README claim has no row, when a quoted claim changes without a register edit,",
+        "when a README claim (or a claim-table row on a page listed in `tools/claims.py` CLAIM_PAGES) has no row,",
+        "when a quoted claim changes without a register edit,",
         "and when README, project page and `contracts/rules/*.yml` disagree on counts",
         "(`tools/check_counts.py`).",
         "",
@@ -318,7 +354,8 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         "|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
-        where = r["source"] + (f" › {r['readme']}" if r.get("readme") else "")
+        anchor = r.get("readme") or r.get("anchor")
+        where = r["source"] + (f" › {anchor}" if anchor else "")
         ev = []
         for e in r["evidence"]:
             item = f"[`{e['path']}`]({_href(e['path'])})"
@@ -368,7 +405,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         if current != text:
             print(f"[FAIL] {RENDERED.as_posix()} is stale; run: python tools/claims.py")
             return 1
-        print(f"[OK] {len(rows)} claims valid, every README claim has a row, {RENDERED.as_posix()} is current")
+        print(f"[OK] {len(rows)} claims valid, every README and claim-page claim has a row, {RENDERED.as_posix()} is current")
         return 0
     target.write_text(text, encoding="utf-8", newline="\n")
     print(f"[OK] wrote {RENDERED.as_posix()} ({len(rows)} claims)")
