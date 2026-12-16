@@ -8,10 +8,10 @@ Each work package in section 5 becomes its own PR.
 **How to read the claims.** Code facts cite `origin/main` `c77b5fb2`. Gap numbers come from
 `docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py`, run on 2026-12-04. Its output is committed next to this file
 as `gap-measurement.json`. Facts about OCSF come from the official schema server for 1.10.0. The export I measured
-against is pinned by sha256 (section 3.1). Anything I did not run or open is marked **[UNVERIFIED]**.
+against is pinned by sha256 (section 4.3). Anything I did not run or open is marked **[UNVERIFIED]**.
 
 **Owner rule this follows (2026-12-02):** "claim exactly, build boldly". S6 labels the level FENGARDE is at today
-(OCSF 1.10.0 with listed deviations). This plan is the path to the stronger label, and it says what has to be true
+(the events name OCSF 1.10.0, with the class and activity deviations listed, but do not validate against it). This plan is the path to the stronger label, and it says what has to be true
 before that label may be used.
 
 ## 1. What "full conformance" means for OCSF 1.10.0
@@ -89,8 +89,13 @@ contribution docs before any code.
 
 ### 2.1 Method
 
-- **Corpus.** The same one S6's contract test uses: the ws2 mock samples, every twin storyline's raw records at
-  seed 7, and one `generic_syslog` line. That is **1243 events from 21 parsers in 9 classes**. Each event is parsed
+- **Corpus.** The one S6's contract test used on 2026-12-04, at `c77b5fb2`: the ws2 mock samples, every twin
+  storyline's raw records at seed 7, and one `generic_syslog` line. That is **1243 events from 21 parsers in 9
+  classes**. S6's test now runs 23 sources and 1245 events.
+- **Not in this measurement:** `siemens_netsyslog` (added 2026-12-08) and `ruggedcom_ros` (added 2026-12-15)
+  came after it, so none of the numbers in this section covers them, nor windows 4689 (added 2026-12-09, see
+  section 2.5). A re-measure of all 23 sources is planned after 2026-12-22; until then these numbers are dated
+  2026-12-04 and cover 21 sources. Each event is parsed
   directly by its registered parser (no bus, no ws2 enrichment).
 - **Target class.** Each event is checked against its target class. That is the upstream class with the same uid,
   except for FENGARDE's three deviating classes, which are checked against the upstream home S6 names: 1002 → 1007
@@ -191,7 +196,7 @@ them. 1002 is not one class upstream: it splits across five classes.
 |---|---|---|---|
 | 1002/1 | Launch | sysmon 1, windows 4688, generic_syslog (every line) | 1007/1 Launch; `generic_syslog` needs its own class decision (D5: settled in WP0 with a mapping table the owner reviews) |
 | 1002/2 | Privilege Use | windows 4672 | 3003/1 Authorize Session: Assign Privileges |
-| 1002/3 | Service Install / Terminate | windows 4697 / 7045; sysmon 5 | `win/windows_service_activity` 201004/1 Create (needs the `win` extension); sysmon 5 → 1007/2 Terminate |
+| 1002/3 | Service Install / Terminate | windows 4697 / 7045; sysmon 5; windows 4689 (process terminated, added 2026-12-09 by S13, after the measurement) | `win/windows_service_activity` 201004/1 Create (needs the `win` extension); sysmon 5 and windows 4689 → 1007/2 Terminate |
 | 1002/4 | Log Cleared | windows 1102 / 104 | 1008/1 Event Log Activity: Clear |
 | 1002/5 | Process Access | sysmon 10 | 1007/3 Open |
 | 1002/6 | Script | windows 4104 / 4103 / 800 | 1009/1 Script Activity: Execute |
@@ -333,14 +338,24 @@ The owner took every recommendation on 2026-12-04 (relayed by the planning sessi
 
 ## 9. Reproduce
 
+The committed numbers were measured at `c77b5fb2`. On a later `main` the corpus is larger (1245 events from 23
+sources on 2026-12-16), so the counts differ. To reproduce the committed JSON, measure that commit. The script is
+not in it, so copy it in, and write `--out` outside the repo so the dated JSON is not overwritten:
+
 ```sh
+git worktree add ../fengarde-c77b5fb2 c77b5fb2
+D=docs/design/proposals/2026-12-ocsf-conformance
+mkdir -p ../fengarde-c77b5fb2/$D && cp $D/measure_gaps.py ../fengarde-c77b5fb2/$D/
 curl -sL -o ocsf-1.10.0-export-v2.json https://schema.ocsf.io/1.10.0/export/v2/schema
 curl -sL -o ocsf-1.10.0-data-types.json https://schema.ocsf.io/1.10.0/api/data_types
-python docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py \
+python ../fengarde-c77b5fb2/$D/measure_gaps.py \
     --schema ocsf-1.10.0-export-v2.json --types ocsf-1.10.0-data-types.json \
-    --out docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
+    --out /tmp/gap-measurement-c77b5fb2.json
+cmp /tmp/gap-measurement-c77b5fb2.json $D/gap-measurement.json
 ```
 
-The script refuses downloads whose sha256 differs from the pinned values. It runs on `main` without S6. On #270, the
-corpus is the same and only `metadata.version` changes, which the strict checker does not count as a problem: the
-schema's `metadata.version` is a free string.
+The script finds the repository root from its own path, so it measures the `c77b5fb2` checkout it sits in.
+
+The script refuses downloads whose sha256 differs from the pinned values. It runs with or without S6: S6 (#270)
+changes only `metadata.version` per event, which the strict checker does not count as a problem (the schema's
+`metadata.version` is a free string).

@@ -7,7 +7,7 @@ run_all_tests.sh: it measures, it does not enforce. Zero infra, standard library
     curl -sL -o ocsf-1.10.0-data-types.json https://schema.ocsf.io/1.10.0/api/data_types
     python docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py \
         --schema ocsf-1.10.0-export-v2.json --types ocsf-1.10.0-data-types.json \
-        --out docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
+        --out /tmp/gap-measurement.json   # not the committed file: that one is dated (c77b5fb2, 2026-12-04)
 
 Both downloads are checked against the sha256 pinned below (read 2026-12-04); a mismatch stops the run, because a
 different file is a different measurement. ``--allow-unpinned`` runs anyway and records the new hashes.
