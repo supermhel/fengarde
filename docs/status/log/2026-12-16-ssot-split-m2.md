@@ -1,7 +1,7 @@
 ---
 date: 2026-12-16
 area: [governance]
-prs: []
+prs: [334]
 ---
 # SSOT split M2: the history in SSOT.md moved to this log; section 1 is one row per area
 
