@@ -260,3 +260,5 @@ def _as_int(v) -> Optional[int]:
         return int(v)
     except (TypeError, ValueError):
         return None
+
+# DEMO for PR #331 (do not merge): a parser-only change, so fuzz.yml should run just linux_ssh.
