@@ -188,6 +188,10 @@ def run():
     for bad_obs, label in (
         ({"mac": "A" * 100000, "ip": "10.0.0.99"}, "100,000-char mac"),
         ({"mac": "not-a-mac", "ip": "10.0.0.98"}, "malformed mac"),
+        # a line break after a valid MAC (fullmatch, not match: `$` also matches before a final "\n")
+        ({"mac": "AA:BB:CC:00:77:07\n", "ip": "10.0.0.94"}, "mac with a trailing LF"),
+        ({"mac": "AA:BB:CC:00:77:07\r\n", "ip": "10.0.0.93"}, "mac with a trailing CRLF"),
+        ({"mac": "AA:BB:CC:00:77:07\r", "ip": "10.0.0.92"}, "mac with a trailing CR"),
         ({"mac": "AA:BB:CC:00:77:07", "ip": "10.0.0.97",
           "hostname": "h" * 300}, "300-char hostname"),
         ({"mac": "AA:BB:CC:00:77:07", "ip": "10.0.0.96",
@@ -203,6 +207,12 @@ def run():
                               "seen_at": "2026-06-16T10:00:00+00:00"})
     check(ok_asset is not None and ok_asset["mac"] == "AA:BB:CC:00:77:07",
           "a well-formed observation (colon-hex mac, bounded hostname/protocol) must still upsert")
+    check(fstore.get("AA:BB:CC:00:77:07\n") is None,
+          "a rejected trailing-LF mac must not be stored as a second key for the device")
+    dash_asset = fstore.upsert({"mac": "AA-BB-CC-00-77-08", "ip": "10.0.0.91",
+                                "seen_at": "2026-06-16T10:00:00+00:00"})
+    check(dash_asset is not None and dash_asset["mac"] == "AA-BB-CC-00-77-08",
+          "a valid dash-separated mac is still accepted")
 
     # --- HTTP layer ---
     srv = ThreadingHTTPServer(("127.0.0.1", 0), ws6.Handler)

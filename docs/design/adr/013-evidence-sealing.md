@@ -300,6 +300,111 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
 | 5 | B (TSA) and/or C (Rekor)? | Both built as opt-ins, off by default; the docs say an eIDAS-qualified TSA is needed for legal weight, and that Rekor publicly reveals that a deployment exists and when it is active |
 | 6 | Backfill? | An opt-in command whose checkpoints are labelled "state at backfill time, not arrival" |
 
+## WP-3 implementation note (2026-12-15, confirmed by the owner 2026-12-15)
+
+WP-3 (PR #319) reads "the document **as first recorded**" (decision, document leaves) as **each version
+WS-3 writes from the bus**: an event's normalized copy and its scored copy (with `siem.score`) are two
+leaves, and each alert re-emission WS-3 writes is one. In a batch, repeats of one id coalesce to one write
+and one leaf, for the payload written. The unsealed fields are exactly `triage`. The owner confirmed this
+reading on 2026-12-15.
+
+Where the leaf comes from: WS-3 publishes a version's leaf **after** OpenSearch has stored it and before it
+acks the bus message (write, then leaf, then ack). A failed write publishes no leaf, a failed publish leaves
+the message unacked so it is redelivered, and in a batch only the payloads the bulk call stored are sealed
+(`services/ws3-indexer/main.py`; `test_seal.py`: failed write -> no leaf, failed publish -> unacked, batch
+seals only written versions). So every sealed version is one OpenSearch really held, and a stored copy that
+matches an older sealed version is an older write, not a failed one.
+
+Consequence: a document rolled back in OpenSearch to an EARLIER sealed version (the normalized copy of a
+scored event; an earlier emission of an alert, with fewer `event_ids`) still has a receipt. "Has a
+receipt" therefore proves only that the content was **sealed at some point**, not that it is the latest
+version, and until WP-4 every claim says exactly that. WP-4's verifier reports a document's sealed versions
+(receipts by `doc_id`, in leaf order) and gives a stored copy that matches an older sealed version its own
+result, **superseded**: neither a pass nor tamper, and it names the hash (and leaf index) of the newest
+sealed version. The package shows it the same way. Sealing only the first version instead would leave every
+scored event and every re-emitted alert unverifiable.
+
+## WP-4 implementation note (2026-12-16, awaiting owner review)
+
+What WP-4 builds, and where it differs from the text above. The owner decided differences 1 to 4 in the review
+of #335 (2026-12-16); each item states the decision.
+
+**Built**
+
+- `fengarde.evidence-package.v2` (`services/ws3-indexer/evidence_package.py`, `build_evidence_package_v2`).
+  Every alert and event block carries a `seal` object with one of five statuses: `sealed` (leaf index plus
+  inclusion proof against the package checkpoint), `superseded` (the stored copy is an older sealed version;
+  `newest` names the newest sealed version's hash and leaf index, with its own proof when that leaf is inside
+  the checkpoint), `pending` (a receipt exists but its leaf is not inside a checkpoint yet), `unsealed` (no
+  receipt: recorded before sealing, or sealing is not running), and `mismatch` (the stored copy matches no
+  sealed version; the package lists the sealed hashes it does know).
+- `GET /incidents/{id}/evidence` builds v2 (`services/ws3-indexer/triage_api.py`, `evidence_seal.py`). WS-3
+  reads WS-10's tiles read-only (`WS3_SEAL_TILES_DIR`; the compose mounts the `seal-log` volume `:ro`), picks
+  the largest indexed checkpoint whose root the tiles reproduce, and computes the proofs from the tiles, not
+  from anything in OpenSearch. A receipt whose leaf is not in the tiles, and a checkpoint whose root the tiles
+  do not reproduce, are skipped (both indices are writable through OpenSearch).
+- `fengarde-verify` v2 (`tools/verify_evidence.py`): `--trusted-key` (repeatable), `--trusted-keys-file`,
+  `--require-sealed`, `--allow-unsealed`. It checks the Ed25519 checkpoint signature against the pinned keys,
+  every inclusion proof (and the newer version's proof for `superseded`), and prints the storage warning, the
+  backfill label, the pending and unsealed lists. With a pinned key, pending and unsealed blocks fail unless
+  `--allow-unsealed` is given (external review of #335, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
+  bad key, 3 superseded (neither pass nor tamper). Without `--trusted-key` it checks the structure only and
+  says "SEALS NOT CHECKED".
+- v1 packages keep verifying as v1 with the v1 NOT COVERED text when no key is given (the committed sample is
+  v1 and passes). With a pinned key or `--require-sealed` a v1 package fails: it carries no seals (F1).
+- The manifest makes every envelope field hashed into the chain, which is consistency, not authentication:
+  the signature covers the checkpoint only, so of the envelope only `tenant_id` is authenticated (it must
+  equal the signed checkpoint's tenant).
+- Tests: `services/ws3-indexer/test_evidence_v2.py` runs real WS-3 and WS-10 (memory bus, real Ed25519 key,
+  real tile directory). Each tamper case fails with its own message, and each check is also removed by a
+  source mutation in the test to show that test fails without it.
+
+**Differences from the text above**
+
+1. **Strict keys.** v2 is not "additive with optional fields": a v2 package with an unknown top-level, block,
+   seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash. Owner: accepted (a new
+   field needs a schema bump).
+2. **The manifest block is last and is not part of `package_id`.** It covers the envelope, the seal section and
+   every block's `seal` object by sha256, and is chained like the other blocks. `package_id` is computed over
+   the evidence blocks only, so a rebuild with new seal state (a pending leaf that became sealed) keeps the
+   same id. The id names the evidence; the manifest and chain head name this build, so anything citing a
+   package cites the chain head too. The manifest makes the envelope hashed (consistency), not signed. Owner:
+   accepted.
+3. **The API refuses a `mismatch` with 409**, like any other verification failure, and names the block. The
+   package shows exactly which stored document no longer matches any sealed version. Consequence: a version
+   WS-3 has written but whose receipt has not arrived yet (WS-10 down, or within the checkpoint interval) reads
+   `mismatch` until the receipt arrives. This is an availability cost. Owner: keep the 409. Until WS-3 can tell
+   the two causes apart, the 409 body (`detail`) and the console say "changed after sealing, or seal receipt
+   pending; retry later", not "tamper evident". The next WP (below) lets the API answer "pending" only when
+   WS-10 confirms it; anything else stays a 409 for tampering.
+4. **`superseded` is stated by the package builder and is not signed.** Receipts are found by `doc_id` in
+   `seal-receipts-*`. Someone who can write OpenSearch and deletes the newer receipt together with rolling the
+   document back makes the older version read `sealed` (`test_known_limit_receipt_removed` pins this). Wider
+   (external review of #335, F3): whoever holds the package file can relabel a `superseded` block `sealed`
+   (drop `newest`, re-hash) and it passes; `test_store_tamper_and_rollback` pins this. Detecting a change still
+   works; "is it the latest" is not proven, so `sealed` means "a version FENGARDE recorded", not "the newest".
+   Owner: no code in WP-4; the limit stays stated here, in the claim row and in the verifier. Next WP (below).
+   Path to yes: the signed checkpoint commits to a `doc_id` -> latest-leaf map root and the package carries a
+   lookup proof. A `doc_id` index kept by WS-10 next to the tiles fixes only the builder side.
+5. **Shared modules.** The read-only tile reader (`services/shared/seal_tiles.py`) and the trusted-key list
+   (`services/shared/ed25519_trust.py`) moved to `services/shared/` so WS-3 and the verifier use the same code
+   as WS-10 without importing WS-10. `fengarde-verify` loads them by file path; `cryptography` is an optional
+   extra (`pip install -e ".[sealed]"`). Without it the verifier says the seals were not checked.
+6. **Incident and graph blocks are not sealed.** WS-3 publishes leaves for events and alerts only (WP-3), so
+   those blocks carry no `seal`. The manifest and chain cover them as in v1.
+
+**Not built in WP-4 (each with its path to yes)**
+
+| Item | Path to yes |
+|---|---|
+| Consistency proof between the package checkpoint and a later one | `fengarde-verify --later-checkpoint`; `shared/sealing.py` already generates and checks consistency proofs |
+| Signed revocation list | a `revocations` file signed by the deployment key, read by `--trusted-keys-file` |
+| Missing events: "leaf present" vs "no leaf" | look up receipts for each missing event id and list the leaf when one exists |
+| Raw-leaf proof | WP-5 (raw leaves) |
+| Changes made inside the checkpoint interval | not detectable by design; shorter interval, or WP-6/WP-7 anchoring |
+| Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open |
+| "Is it the newest version" (difference 4), and "pending or tampered" for a 409 (difference 3) | **Next WP, an ADR-013 amendment:** a WS-10 per-document index holding each document's latest leaf and the hashes received but not yet checkpointed. With it the API answers "pending" only when WS-10 confirms the hash, and anything else stays a 409 for tampering. For offline files, the signed checkpoint commits to each document's latest version (a `doc_id` -> latest-leaf map root, with a lookup proof in the package) |
+
 ## Owner sign-off checklist
 
 - [x] 1. Threat model and the four "what sealed means" properties accepted.

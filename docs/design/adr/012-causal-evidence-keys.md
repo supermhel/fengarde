@@ -218,7 +218,7 @@ product ONLY for a link that satisfies all three conditions:
    | `declared` | the id is set by the monitored software itself (agent session) | `agent_session` |
 
    *2026-12-02, Proposed (S2, owner decides):* the `observed` row above is replaced by "Amendment S2" below: the
-   identity comes from a credential ws1 verified (per-sender ingest token now, client certificates next), never from
+   identity comes from a credential ws1 verified (per-sender ingest token, or since S2-M a client certificate), never from
    `siem.sender.ip`, and `FENGARDE_WS1_DIRECT` is retired. B8 measured why: behind Docker Desktop's gateway every
    sender has the same address.
 
@@ -596,8 +596,8 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
 | method | channel fact ws1 verifies | sender id | state |
 |---|---|---|---|
 | `token` | the HTTP ingest request presented a per-sender bearer token listed in `FENGARDE_INGEST_SENDER_TOKENS_FILE` | the sender id that token is registered to | **built (S2 PR)**, tested end to end behind a shared gateway address |
-| `mtls` | the ws1 listener itself verified a TLS client certificate against an operator CA | certificate subject plus SHA-256 fingerprint | **not built**: ws1 terminates no TLS today (TLS is the reverse proxy's job). Next PR. ws4 does not accept the method until then (fail closed) |
-| `syslog_tls` | RFC 5425 syslog over TLS with a verified client certificate | as `mtls` | **not built**, same |
+| `mtls` | the ws1 client-certificate HTTPS listener itself verified a TLS client certificate against the operator's client CA | the certificate's subject CN (see "Client certificates" below) | **built (S2-M, 2026-12-15)**, zero-infra tested: two certificates behind one gateway address give two identities |
+| `syslog_tls` | RFC 5425 syslog over TLS with a client certificate ws1 verified the same way | as `mtls` | **built (S2-M)**, same test |
 | `proxy_mtls` | the S3 Caddy edge verified a client certificate and forwards its identity in a header | as `mtls` | **not built**. Accepted only from a peer in `INGEST_HTTP_TRUSTED_PROXIES`, only when the proxy strips any client-supplied copy of the header, and never derived from `X-Forwarded-For` |
 
 **Token design (built).**
@@ -629,6 +629,53 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
   is removed, the old token gets a 401.
 - *Revocation.* Delete the line and restart.
 - *Not built.* Hot reload without a restart, and a ws1-side token store.
+
+**Client certificates (built, S2-M, 2026-12-15).** Code: `services/ws1-collectors/collectors/tls_identity.py`;
+tests: `services/ws1-collectors/test_client_cert_identity.py` and section (g) of `tools/test_sender_trust_s2.py`.
+- *Listeners.* Two opt-in ws1 listeners terminate TLS themselves: HTTPS ingest (`INGEST_MTLS_*`, port 8555, method
+  `mtls`) and syslog over TLS (`SYSLOG_TLS_*`, port 6514, octet-counting framing, method `syslog_tls`). The
+  bearer-token HTTP listener stays plain behind the reverse proxy and unchanged. A certificate listener takes no
+  bearer token and no dev switch: one way in per port.
+- *What is verified, at the handshake.* A client certificate is required (no certificate, no connection); it chains
+  to a CA in the client-CA file, is inside its validity period, is usable for client authentication (OpenSSL's
+  `ssl_client` purpose), is RFC 5280-conformant (`VERIFY_X509_STRICT`), and, with a CRL file, is not revoked. TLS 1.2
+  or later, no session tickets.
+- *Sender id: the subject CN, not subject plus fingerprint.* The table above first named "subject plus SHA-256
+  fingerprint". A fingerprint changes with every re-issued certificate, so a rotation would split one sender's keys
+  in two, unlike token rotation, which keeps the id. The CA is the registry instead: every certificate it signed
+  names the sender in its CN. Exactly one CN of 1-64 characters of `[A-Za-z0-9._:@-]`; anything else gets 403 (HTTP)
+  or a closed connection (syslog), never a substitute field. The id is hashed as `["mtls", CN]` or
+  `["syslog_tls", CN]`, so a certificate sender never equals a token sender with the same name. The validity period
+  is re-checked per request, and a syslog connection is closed when its certificate expires.
+- *Consequence.* The client CA must issue FENGARDE sender certificates and nothing else; a corporate or public CA
+  would let any holder of any certificate it signed speak as that certificate's CN. The same holds for any sub-CA
+  below it (OpenSSL accepts the chain), so the sender CA carries `pathLenConstraint=0` and issues no intermediates;
+  ws1 does not limit the chain length (Python before 3.13 cannot read the verified chain; the image runs 3.12).
+- *Load.* `INGEST_MTLS_MAX_CONN_PER_PEER` caps the connections one address holds on the HTTPS listener, so a host
+  that never finishes its handshake cannot take every slot. It is off by default: behind NAT or a Docker Desktop
+  gateway every sender shares one address, and the cap would let one host lock all of them out (likewise
+  `SYSLOG_TLS_MAX_CONN_PER_PEER`, defaulting to the connection cap). Without it, a host
+  that can reach the port can hold the `INGEST_HTTP_MAX_CONCURRENT` slots for the handshake timeout (10 s) at a
+  time. The syslog-over-TLS listener has its own dispatcher and rate budget: unauthenticated UDP or TCP traffic
+  cannot spend the budget of verified senders.
+- *On the bus.* Exactly like a token identity: `meta.sender_auth = {method, CN}` plus ws1's signature under
+  `FENGARDE_SENDER_AUTH_KEY` (next section), so WS-2's check stays the single gate. Without a usable key a certificate
+  listener refuses to start. A configured listener that does not start (missing setting, unreadable file, a CA file
+  without a CA, a CRL file without a CRL, no key, bind failure) stops ws1 with status 2.
+- *Rotation.* Issue a new certificate with the same CN before the old one expires; both name the same sender, so its
+  keys stay equal. *Revocation.* Put the certificate on the CA's CRL, replace the CRL file, restart ws1 (the CRL is
+  read at start; the restart also closes open syslog connections). Without a CRL, a certificate stays valid until it
+  expires or the CA is replaced. With a CRL file, OpenSSL needs a current CRL for every CA in the client-CA file: a
+  certificate from a CA without one, and every certificate once the CRL is past its nextUpdate, is refused, so the
+  CRL is replaced before nextUpdate. ws1 refuses to start (status 2) with a CRL past its nextUpdate or not valid
+  yet, a CA in the client-CA file whose subject key identifier no CRL's authority key identifier matches (when all
+  CRLs carry one; otherwise a start warning, since names compare only after OpenSSL's normalisation), or a
+  certificate in the CRL file (it would become a trust anchor). Not checked: a CRL's signature. A CRL that goes stale
+  while ws1 runs is not detected: every handshake then fails (`*_tls_handshake_failed` rises). *CA rollover.* Put both CAs in the client-CA file (with a CRL file: a CRL of each), move the senders,
+  remove the old CA, restart.
+- *Not built.* `proxy_mtls` (a certificate verified by the Caddy edge and forwarded in a header); OCSP; CRL reload
+  without a restart; certificate pinning; a spool on the certificate HTTP listener (a bus outage answers 503 and the
+  shipper retries). Not measured: a live stack, a real shipper as the client.
 
 **Integrity on the bus (2026-12-04, owner task after the #279 review).** Before this change WS-2 trusted
 `meta.sender_auth` as it arrived on `raw.events`, so any producer able to write the bus (a Redis login, no ws1) could
@@ -741,12 +788,65 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 
 **Honest limits (each with its path to yes).**
 
-1. Synthetic only. No real capture has been graded: the proposal 6.1 Sysmon-paired grading is NOT TESTED (claims row
-   `reconstructed-real-capture`). The local B7 slices are 61 s long and carry no 4689, so the cold-host guard rejects
-   nearly every start (Step 0, measured locally, nothing committed). Path: an RD1 capture of at least 15 minutes with
-   Sysmon 1 + 4688 + 4689 on 2 machines and a PID-churn phase.
-2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02, because reordered records read as
-   clock steps and no hop crosses an epoch. Path: a bounded reorder buffer per host before `observe`.
+1. Synthetic pass only. The first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) was graded with the
+   proposal 6.1 Sysmon pairing by `eval/real/rd1_capture_grade.py` (aggregate in `eval/real/rd1-grade-2026-12-10.json`,
+   claims row `reconstructed-real-capture`: INSUFFICIENT). The tracker emitted 2 links, both correct, so each grade is
+   `insufficient_n`: one host, and 22 gradable children of 4060. The churn's parent (the capture script) started
+   before the capture began reading, and 20 of the 22 gradable children fall in the 60 s cold-host window. The
+   earlier local B7 slices (61 s, no 4689) gave no grade either. Path: churn from a parent started after the capture
+   begins and after the cold-host guard, a second machine (`run-lab.ps1` on a lab VM), and a host without 4689 for
+   `lifetime_untracked`.
+   On that capture the first grade (PR #321) found `mirror` failing the twin's pooled bar, 9 links against a baseline
+   of 2, with the two sides covering different children (the 60 s cold-host guard holds the baseline down and
+   mirroring moves that window to the end). The mechanism was in the tracker: under mirror a 4689 arrives before its
+   own 4688, an exit with no earlier start was dropped, and the reused lifetime stayed open.
+
+   **Held exits (design note, 2026-12-15).** An exit that finds no start at or before it on its PID, or only one that
+   is already closed, is now HELD instead of dropped: for `EXIT_HOLD_MS` = 10 s of the host's event time (the jitter
+   the twin holds at, limit 2), at most `EXIT_HOLD_CAP` = 512 per host (the oldest arrival is forgotten,
+   `lineage_exit_held_capped_total`), and counted against `MAX_LIFETIMES` with lifetimes and tombstones (limit 9).
+   When a start of that PID arrives at or before a held exit, the held exit closes it (oldest first,
+   `lineage_exit_held_applied_total`); a held exit naming another image tombstones the PID, as an in-order exit does.
+   A held exit is only applied within `EXIT_HOLD_MS` of the host's present: a clock step back forgets the held exits
+   dated past the new present and expiry works on both sides (external review of PR #325, F1: before that, an exit
+   held from the clock left behind, or dated a day ahead, closed the next start of its PID in the new epoch far too
+   late, its real exit was then held and expired, and a child long after the real exit linked `lifetime_tracked`).
+   Two more rules make the bound hold for every exit, not only held ones: an exit EARLIER than the one a lifetime was
+   closed with ends it there, and the later exit is held again for its own unseen holder
+   (`lineage_exit_displaced_total`); an exit after a lifetime's `end_unknown` (another image held the PID by then) is
+   held, never applied (review F6, also on main before: it used to make the dead lifetime alive until that exit). So
+   every exit only ends a lifetime earlier, tombstones a PID or waits; it cannot add a link. Its cost is recall, when
+   it belongs to a holder whose start is never seen and closes the next start instead. A redelivered held exit is
+   dropped. Contract tests: `services/ws4-detection/test_lineage.py` (`held_exit_cases`, 12 cases: same-second
+   reorder, the mirror mechanism, a 5 s reorder, image mismatch, expiry, cap, memory guard, in-order exits never held,
+   a 1 h step back and an exit dated +1 day, a displaced exit, an exit after `end_unknown`, compaction with a held
+   exit, redelivery caught by the held table; the four NEGATIVE review cases link on the tracker before the fix).
+   Twin, seed 7: every ratchet atom and gating control unchanged (`mirror` 127 of 2921); 60 s jitter lower bound
+   0.950, recall 0.025 (was 0.949 and 0.02); `pid_compress_overlap` (reported) untracked precision 0.942 (was 0.941).
+
+   Re-measured on the RD1 capture: under `mirror` 3678 exits held and 3583 applied (the baseline run: 5 held, none
+   applied); the baseline is unchanged (2 of 2 correct with the guard; 22 of 22 with the guard off,
+   `guard_off_counterfactual`). `mirror` now emits 3 links, all wrong, with the guard on and with it off (9 with the
+   tracker before held exits, measured locally). On the guard-off baseline of 22 (a baseline the guard does not
+   suppress) the bar is 1.1 links, so `mirror` still FAILS; the bar is unchanged. Residual mechanism (traced on the
+   capture): under mirror a lifetime's own exit precedes its start by the whole lifetime, so every exit of a reused
+   PID is applied one holder off: it arrives while the PID's previous holder (earlier in mirrored time) is still open
+   and closes that one instead of its own process. The wrong parent then ends exactly at the child's whole second,
+   counts as alive at the child, and the 3 links are graded `lifetime_tracked`. A hold long enough to wait for the
+   right start would also close real PID reuses, so the hold does not reach these. All 12 proposal 6.3 controls now
+   run on the real records with the twin's bars (results in the committed JSON, `controls`); a control with nothing
+   to exercise is never a pass. `controls_ok` stays false because `mirror` fails and `swap`, `pid_compress`,
+   `clock_step` and `ancestor_chain` c / d cannot be exercised on this capture (no swappable pair, no cell with
+   n >= 300, no baseline link straddling the step point, no chain deeper than 8 hops, no child with two alerted
+   ancestors). Path: the kit change above, which raises the baseline the same 5 % bar is measured on and adds a deep
+   chain, a double-alerted chain, a swappable pair and a link across the middle of the capture; and, if the residual
+   stays above 5 % there, a tracker decision for a parent whose exit falls on the child's own second (the
+   one-holder-off case), taken only if the twin shows it costs no recall. Every real-capture count here is in the
+   committed JSON except the one marked local; the mechanism trace was a local probe on the capture.
+2. Delivery jitter: holds at 10 s; at 60 s the lower bound is 0.950 and recall 0.025, because reordered records read
+   as clock steps and no hop crosses an epoch (held exits, limit 1, only cover an exit delivered before its start).
+   On the RD1 capture (limit 1) no jitter level emits a link with the guard on. Path: a bounded reorder buffer per
+   host before `observe`.
 3. A lost parent start whose PID and image match an older process with no exit record links to that older process.
    On a host without 4689 that link is graded `lifetime_untracked` (10 wrong of 1924 links with 20 % of starts
    dropped). On a host WITH 4689 it needs the old process's exit to be lost too (or delivered after the child), and it
@@ -755,7 +855,7 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    process died. Path: exit auditing (4689), which the customer docs recommend with Sysmon, and a
    `drop_exits_and_starts` control that measures the tracked-grade case.
 4. Two live holders of one PID (impossible on a real host, `pid_compress_overlap`, reported) drop untracked precision
-   to 0.941.
+   to 0.942.
 5. Scope asserted: without a per-sender token two streams under one host name share one tracker (10 cross-stream
    links in `cross_host` at asserted scope). Path: S2 per-sender tokens (observed scope: 0).
 6. Memory backend only: lineage is off when `FENGARDE_WS4_REPLICAS` > 1 or `FENGARDE_LINEAGE` is falsy (owner answer
@@ -777,7 +877,8 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    process started before the drop still never links, because no start for its parent is held (rule 6); only
    processes started after the drop can be parents again. Eviction is FAIR-SHARE per sender (re-reviews of PR #311,
    S6, S7 and S9; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its
-   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones. The sender is the
+   reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones plus held exits (at
+   most `EXIT_HOLD_CAP` = 512 per host, limit 1). The sender is the
    authenticated token when bound, else the peer address, else the source label, always per tenant: token ids are
    chosen per ws1 instance (one `TENANT_ID` each), so the same id in two tenants is two senders (S9: merging them let
    tenant t2's "collector" burst take tenant t1's "collector" from 3 000/3 000 links to 0/3 000, reserved or not; per

@@ -57,6 +57,11 @@ class TestSignerRefused(RuntimeError):
     """The sealer was given a test-only signer without the explicit test flag."""
 
 
+class NotVouched(RuntimeError):
+    """A checkpoint was asked for on a log that was opened fast and has not
+    passed its full verify yet (`TenantLog.vouched`)."""
+
+
 def _is_test_signer(signer: object) -> bool:
     return isinstance(signer, insecure_test_signer.InsecureTestSigner) or bool(getattr(signer, "test_only", False))
 
@@ -70,6 +75,13 @@ class Sealer:
     without a covering checkpoint are due at once, so the next `tick` covers
     them even if that tenant stays quiet.
 
+    Deferred verify (`defer_verify=True`, the service; owner decision
+    2026-12-15): `open_all` opens each log fast instead (`TenantLog`, fast
+    open), so the sealer takes leaves at once. A log opened that way is not
+    vouched for: `tick` skips it and `checkpoint` refuses it until the
+    service's background verify has passed (`TenantLog.verify_files`). A new
+    tenant and a `reopen` always open in full.
+
     Test-signer guard: a signer marked test-only (`InsecureTestSigner`, or any
     signer with `test_only = True`) is refused unless `allow_test_signer=True`
     (the bool) is passed. It is a deny-list on that marker, not proof that a
@@ -77,7 +89,8 @@ class Sealer:
     `TrustedKeys.verify` as the verify function) is WP-2b's `main.py`."""
 
     def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
-                 every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False):
+                 every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False,
+                 defer_verify: bool = False):
         if every_ms <= 0 or every_leaves <= 0:
             raise ValueError("checkpoint intervals must be positive")
         test_signers = [s for s in [keys.default, *keys.per_tenant.values()] if _is_test_signer(s)]
@@ -90,6 +103,7 @@ class Sealer:
         self.keys = keys
         self.every_ms = every_ms
         self.every_leaves = every_leaves
+        self.defer_verify = defer_verify is True
         self.store_kind = log_store.STORE_KIND
         self.warning = log_store.WARNING
         self._logs: dict[str, log_store.TenantLog] = {}
@@ -119,7 +133,8 @@ class Sealer:
                 raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
             tid = log_store.read_tenant_id(d)
             if tid is not None:
-                self.tenant(tid)
+                if tid not in self._logs:
+                    self._logs[tid] = log_store.TenantLog(self.root, tid, self.keys.verify, fast=self.defer_verify)
                 opened.append(tid)
         return opened
 
@@ -176,6 +191,9 @@ class Sealer:
     def checkpoint(self, tenant_id: str, now_ms: int, kind: str = "regular") -> dict:
         """Sign and persist a checkpoint over every leaf appended so far."""
         log = self.tenant(tenant_id)
+        if not log.vouched:
+            raise NotVouched(f"tenant {tenant_id!r}: the log was opened fast and its full verify has not passed; "
+                             "no checkpoint is signed before it does")
         last = log.last_checkpoint
         # A checkpoint never goes back in time, even if the host clock does.
         time_ms = max(now_ms, last["time_ms"]) if last else now_ms
@@ -193,9 +211,12 @@ class Sealer:
         """Cut every checkpoint that is due. Each tenant runs on its own: one
         that fails (a poisoned log, an I/O error, a refused write) is reported
         in `errors` and does not stop the tenants after it, and every
-        checkpoint written in this tick is returned in `checkpoints`."""
+        checkpoint written in this tick is returned in `checkpoints`. A log
+        not vouched for yet is skipped (it is not an error)."""
         result = TickResult([], {})
         for t in sorted(self._logs):
+            if not self._logs[t].vouched:
+                continue
             try:
                 if self.due(t, now_ms):
                     result.checkpoints.append(self.checkpoint(t, now_ms))

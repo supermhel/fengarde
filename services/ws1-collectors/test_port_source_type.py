@@ -427,6 +427,28 @@ def _adapter_corpus():
         {**d, "docker_id": "xyz", "docker_name": "web"}, {**d, "MESSAGE": "m"}, {**d, "winlog": {}}, {**d, "log": 3},
         {**d, **j}, {"message": SSH_FAIL, "log": "x"}, {}, {"EventID": 4624},
     ]
+    out += _line_break_mutations()
+    return out
+
+
+#: Line endings a whole-value check must refuse after an otherwise valid identifier.
+LINE_ENDS = ("\n", "\r\n", "\r")
+
+
+def _line_break_mutations():
+    """Each identifier field the adapters check, with a line ending appended (the other identifier removed where one
+    valid identifier would be enough on its own)."""
+    J, D = fluentbit_journald, docker_json
+    j, d = dict(J.FIXTURE), dict(D.FIXTURE)
+    no_ident = {k: v for k, v in j.items() if k != "SYSLOG_IDENTIFIER"}
+    out = []
+    for end in LINE_ENDS:
+        out += [
+            {**j, "_HOSTNAME": j["_HOSTNAME"] + end}, {**j, "SYSLOG_IDENTIFIER": j["SYSLOG_IDENTIFIER"] + end},
+            {**no_ident, "_COMM": no_ident["_COMM"] + end}, {**j, "_PID": j["_PID"] + end},
+            {**{k: v for k, v in d.items() if k != "docker_name"}, "docker_id": d["docker_id"] + end},
+            {**{k: v for k, v in d.items() if k != "docker_id"}, "docker_name": d["docker_name"] + end},
+        ]
     return out
 
 
@@ -451,6 +473,17 @@ def test_adapter_mirror_drift():
     check(adapted > 20, f"the drift corpus must exercise the adapting branch (got {adapted})")
     check(ADAPTER_SOURCE_TYPES == fluentbit_journald.SOURCE_TYPES == docker_json.SOURCE_TYPES,
           "adapter_mirror.ADAPTER_SOURCE_TYPES must equal the WS-2 adapters' SOURCE_TYPES")
+    # Whole-value match: an identifier with a line ending is not a plain identifier, so neither side adapts the
+    # record (the _PID mutation is the exception: a bad pid is dropped, not declined, on both sides).
+    J, D = fluentbit_journald, docker_json
+    check(ws2_adapts(dict(J.FIXTURE), "generic_syslog", None) == "MESSAGE"
+          and ws2_adapts(dict(D.FIXTURE), "generic_syslog", None) == "log",
+          "adapter_mirror: the plain journald and Docker fixtures must still adapt")
+    for rec in _line_break_mutations():
+        if "_PID" in rec and rec["_PID"] != J.FIXTURE["_PID"]:
+            continue
+        check(ws2_adapts(rec, "generic_syslog", None) is None,
+              f"adapter_mirror must not adapt a record whose identifier ends in a line break: {rec!r}")
 
 
 def test_http_text_lines():
@@ -612,7 +645,7 @@ def test_end_to_end():
     """A line on an extra port reaches the declared parser through WS-2 (one memory bus)."""
     bus = Bus()
     main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
-    extra = build_listener(bus, ListenerSpec(_free_port(socket.SOCK_DGRAM), "udp", "linux_ssh"),
+    extra = build_listener(bus, ListenerSpec(0, "udp", "linux_ssh"),
                            dispatcher=main_udp.dispatcher, udp_kwargs={"host": "127.0.0.1"})
     main_udp.start()
     extra.start()
@@ -643,7 +676,7 @@ def test_siemens_declared_port():
     check("siemens_netsyslog" not in REGISTERED_SOURCE_TYPES, "siemens_netsyslog must stay off HTTP (NOT_HTTP)")
     bus = Bus()
     main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
-    extra = build_listener(bus, ListenerSpec(_free_port(socket.SOCK_DGRAM), "udp", "siemens_netsyslog"),
+    extra = build_listener(bus, ListenerSpec(0, "udp", "siemens_netsyslog"),
                            dispatcher=main_udp.dispatcher, udp_kwargs={"host": "127.0.0.1"})
     main_udp.start()
     extra.start()

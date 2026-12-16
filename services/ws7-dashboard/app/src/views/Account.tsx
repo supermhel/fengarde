@@ -62,6 +62,7 @@ export function Account() {
           ) : (
             <form onSubmit={verify}>
               <p className="hint">{t.mfaAdd}</p>
+              <p className="hint">{t.mfaNextCode}</p>
               <dl className="kv"><dt>{t.secret}</dt><dd className="mono" style={{ wordBreak: "break-all" }}>{secret}</dd></dl>
               <input className="ctl" style={{ width: "100%", padding: 9 }} inputMode="numeric" autoComplete="one-time-code" aria-label={t.mfaCode} placeholder={t.mfaCode} value={code} onChange={(e) => setCode(e.target.value)} required />
               <div className="actions"><button className="btn primary" disabled={busy}>{t.mfaVerify}</button></div>

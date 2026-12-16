@@ -20,7 +20,8 @@ It enforces SIX lane-coverage assertions:
                       parsers/__init__.py (the _REGISTRY) must have (a) a
                       fixture in the ws2 normalization test suite, (b) an
                       atheris harness tools/fuzz/fuzz_<source_type>.py, and
-                      (c) an entry in the .github/workflows/fuzz.yml matrix.
+                      (c) a target in the .github/workflows/fuzz.yml matrix
+                      (its full nightly list: tools/ci_fuzz_matrix.py --all).
   #3 RULES        -- every contracts/rules/*.yml must appear in the ATT&CK
                       scorecard input, i.e. be consumed by
                       eval/attack/coverage_layer.load_rules() (the scorecard
@@ -107,14 +108,15 @@ BUS_EXCLUSIONS: dict[str, str] = {
         "killing it exercises nothing verify() can observe (chaos_test.py "
         "comment, 2026-08-23); crash-recovery tracked separately."
     ),
-    # chaos_test.py comment: ws10 consumes seal.leaves, which nothing produces
-    # until WS-3 does (ADR-013 WP-3); the scenarios never reach it, so killing it
-    # exercises nothing verify() can observe. Revisit when WP-3 lands.
+    # chaos_test.py comment: since ADR-013 WP-3 WS-3 feeds ws10 seal.leaves, but
+    # verify() checks alerts only, never the sealing outputs, so killing it
+    # exercises nothing verify() can observe. Revisit when verify() checks them.
     "ws10-sealer": (
-        "not a chaos kill target yet: it consumes seal.leaves, which nothing "
-        "produces until WS-3 does (ADR-013 WP-3), so killing it exercises "
-        "nothing verify() can observe; its crash and restart paths are covered "
-        "by services/ws10-sealer/test_poison_restart.py. Revisit at WP-3."
+        "not a chaos kill target yet: WS-3 feeds it seal.leaves (ADR-013 WP-3), "
+        "but verify() checks alerts only, never seal.checkpoints or seal.receipts, "
+        "so killing it exercises nothing verify() can observe; its crash and "
+        "restart paths are covered by services/ws10-sealer/test_poison_restart.py "
+        "and test_tile_store.py. Revisit when verify() checks the sealing outputs."
     ),
     # one-shot bootstrap feeder, restart:no -- produces the demo burst then
     # exits; it is not a long-running in-replay service to kill.
@@ -196,11 +198,28 @@ def _find_harness_sources() -> set[str]:
 def _find_matrix_sources() -> set[str]:
     if not (WORKFLOWS_DIR / "fuzz.yml").exists():
         return set()
-    w = yaml.safe_load((WORKFLOWS_DIR / "fuzz.yml").read_text(encoding="utf-8"))
+    text = (WORKFLOWS_DIR / "fuzz.yml").read_text(encoding="utf-8")
+    w = yaml.safe_load(text)
     try:
-        return set(w["jobs"]["fuzz"]["strategy"]["matrix"]["target"])
+        target = w["jobs"]["fuzz"]["strategy"]["matrix"]["target"]
     except (KeyError, TypeError):
         return set()
+    if isinstance(target, list):
+        return set(target)
+    # 2026-12-16: the matrix is computed by the `matrix` job (tools/ci_fuzz_matrix.py: the parsers a PR touches,
+    # every harness on nightly/manual runs). Its full list counts only while fuzz.yml really takes it from there.
+    # The --all call must be code in the matrix job's run: steps, not a comment or text elsewhere in the file.
+    try:
+        steps = w["jobs"]["matrix"]["steps"]
+    except (KeyError, TypeError):
+        return set()
+    run_code = [line.split("#", 1)[0] for s in steps if isinstance(s, dict) for line in str(s.get("run", "")).splitlines()]
+    if target == "${{ fromJSON(needs.matrix.outputs.targets) }}" and \
+            any("tools/ci_fuzz_matrix.py --all" in line for line in run_code):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import ci_fuzz_matrix
+        return set(ci_fuzz_matrix.all_targets(ROOT))
+    return set()
 
 
 def _find_fixture_sources() -> set[str]:
@@ -382,20 +401,16 @@ def _assert_rules() -> list[str]:
 # Assertion #4: every test_*_live*.py is CI-referenced or on the allowlist.
 # ---------------------------------------------------------------------------
 # Intentionally-not-CI live tests, with the stated reason each entry exists.
+#
+# test_opensearch_ha_failover_live.py left this list when CI job ha-live started running it against the HA
+# profile's 3-node cluster (2026-12-15); it is CI-referenced now.
 LIVE_TEST_ALLOWLIST: dict[str, str] = {
-    # make test-live only (ci.yml comments): requires a multi-node HA
-    # OpenSearch cluster CI does not cheaply provision for the sentinel/HA
-    # failover path.
-    "services/ws3-indexer/storage/test_opensearch_ha_failover_live.py": (
-        "make test-live only -- needs a multi-node HA OpenSearch cluster "
-        "(sentinel/HA failover path); CI runs single-node only."
-    ),
-    # driven by tools/sentinel_failover_live.py against a REAL Redis Sentinel
-    # quorum; requires live Sentinel HA infra (check_test_wiring also lists it
-    # as a documented live-only orphan).
+    # Not invoked by a workflow line itself: tools/sentinel_failover_live.py copies it into the ws4 container and
+    # runs it there (`make ha-verify`, which CI job ha-live runs). check_test_wiring also lists it as a
+    # documented live-only file.
     "services/ws4-detection/test_window_sentinel_failover_live.py": (
-        "run via tools/sentinel_failover_live.py against a live Redis Sentinel "
-        "quorum; requires real Sentinel HA infra CI doesn't host."
+        "run in the ws4 container by tools/sentinel_failover_live.py (make ha-verify, CI job ha-live), "
+        "not by a workflow line directly."
     ),
 }
 

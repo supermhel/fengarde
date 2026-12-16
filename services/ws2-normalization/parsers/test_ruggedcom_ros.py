@@ -1,0 +1,333 @@
+"""Unit tests for the ruggedcom_ros parser (Siemens RUGGEDCOM ROS security syslog).
+
+Every line here is SYNTHETIC: written by this project from the message templates in the public "RUGGEDCOM ROS v5.5
+Configuration Manual, For RSG2488" (C79000-G8976-1472-01, 10/2020, section 1.3 "Logged Security Events"), with
+documentation addresses, made-up users and made-up hostnames. None was captured from a device, so these tests prove
+the parser reads the documented shapes, not that it reads every firmware's real output.
+
+Run with:
+    python services/ws2-normalization/parsers/test_ruggedcom_ros.py
+"""
+from __future__ import annotations
+
+import re
+import sys
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERVICES = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(SERVICES))
+
+from shared.ocsf import validate  # noqa: E402
+from parsers import resolve, resolve_declined  # noqa: E402
+from parsers.ruggedcom_ros import RuggedcomRosParser  # noqa: E402
+
+PARSER = RuggedcomRosParser()
+HDR = "<190>Dec 15 10:00:00 rsg-cell2 "      # local7.info: the ROS default remote facility
+PFX = "2026-12-15 10:00:00 INFO 37C "        # ROS's own {date} {time} LEVEL {temperature} prefix
+
+
+def _parse(line, meta=None):
+    return PARSER.parse({"source_type": "ruggedcom_ros", "raw": line, "meta": meta or {}})
+
+
+def _routed(line, source_type="generic_syslog"):
+    return resolve({"source_type": source_type, "raw": line, "meta": {}}).SOURCE_TYPE
+
+
+class _Base(unittest.TestCase):
+    def assertEvent(self, line, cls, act, status, user, ip=None, meta=None):
+        ev = _parse(line, meta)
+        self.assertIsNotNone(ev, line)
+        self.assertEqual(validate(ev), [], line)
+        self.assertEqual((ev["class_uid"], ev["activity_id"], ev["status"]), (cls, act, status), line)
+        self.assertEqual(ev["type_uid"], cls * 100 + act)
+        self.assertEqual(ev["siem"]["source_type"], "ruggedcom_ros")
+        self.assertEqual(ev["unmapped"]["siemens"]["family"], "ruggedcom_ros")
+        self.assertEqual(ev["actor"]["user"]["name"], user)
+        if ip is not None:
+            self.assertEqual(ev["src_endpoint"]["ip"], ip)
+        else:
+            self.assertNotIn("src_endpoint", ev)
+        return ev
+
+
+class TestAuthentication(_Base):
+
+    def test_local_logon(self):
+        ev = self.assertEvent(HDR + PFX + "Console user 'tech1' logged in with admin level", 3002, 1, "Success",
+                              "tech1")
+        siemens = ev["unmapped"]["siemens"]
+        self.assertEqual((siemens["interface"], siemens["access_level"], siemens["device"]),
+                         ("Console", "admin", "rsg-cell2"))
+        self.assertEqual(siemens["facility"], 23)
+        self.assertEqual(ev["dst_endpoint"], {"hostname": "rsg-cell2"})
+
+    def test_network_logon_each_level(self):
+        for level in ("admin", "operator", "guest"):
+            ev = self.assertEvent(HDR + PFX + f"SSH user 'tech1' logged in with {level} level 198.51.100.7",
+                                  3002, 1, "Success", "tech1", "198.51.100.7")
+            self.assertEqual(ev["unmapped"]["siemens"]["access_level"], level)
+            self.assertEqual(ev["unmapped"]["siemens"]["protocol"], "SSH")
+
+    def test_public_key_logon(self):
+        ev = self.assertEvent(HDR + PFX + "SSH user tech1 (pub id 2 fingerprint:5e:1d:0c:aa) logged in with "
+                              "operator access 198.51.100.7", 3002, 1, "Success", "tech1", "198.51.100.7")
+        self.assertEqual((ev["unmapped"]["siemens"]["key_id"], ev["unmapped"]["siemens"]["key_fingerprint"]),
+                         ("2", "5e:1d:0c:aa"))
+
+    def test_failed_logons(self):
+        ev = self.assertEvent(HDR + PFX + "Failed Console user 'mallory' login attempt", 3002, 4, "Failure",
+                              "mallory")
+        self.assertEqual(ev["unmapped"]["siemens"]["event"], "logon_failed_local")
+        ev = self.assertEvent(HDR + PFX + "Failed HTTPS user 'mallory' login attempt 203.0.113.66", 3002, 4,
+                              "Failure", "mallory", "203.0.113.66")
+        self.assertEqual(ev["unmapped"]["siemens"]["event"], "logon_failed_network")
+
+    def test_logoffs_and_the_documented_typesetting_variants(self):
+        for line in ("console user 'tech1', cmd: Logged out",          # lower-case interface word
+                     "Console user 'tech1, cmd: Logged out",            # closing quote missing
+                     "Console user 'tech1' , cmd: Logged out"):         # space before the comma
+            self.assertEvent(HDR + PFX + line, 3002, 2, "Success", "tech1")
+        for line in ("SSH user 'tech1' (198.51.100.7), cmd: Logged out",
+                     "Telnet user 'tech1' 198.51.100.7, cmd: loggd out",
+                     "HTTPS user 'tech1' logged out (IP:198.51.100.7)."):
+            self.assertEvent(HDR + PFX + line, 3002, 2, "Success", "tech1", "198.51.100.7")
+
+    def test_ipv6_source(self):
+        self.assertEvent(HDR + PFX + "Failed SSH user 'mallory' login attempt 2001:db8::66", 3002, 4, "Failure",
+                         "mallory", "2001:db8::66")
+
+
+class TestAccountChange(_Base):
+
+    def test_password_changed(self):
+        for acct in ("Admin", "Operator", "Guest"):
+            ev = self.assertEvent(HDR + PFX + f"HTTPS user 'tech1' (198.51.100.7) Passwords {acct} Password - "
+                                  "MODIFIED.", 3003, 3, "Success", "tech1", "198.51.100.7")
+            self.assertEqual(ev["unmapped"]["siemens"]["account_level"], acct.lower())
+            self.assertNotIn("target_user", ev["unmapped"])   # ROS names the account by level only
+
+    def test_password_changed_on_console(self):
+        self.assertEvent(HDR + PFX + "Console user 'tech1' Passwords Guest Password - MODIFIED.", 3003, 3,
+                         "Success", "tech1")
+
+    def test_account_deleted_by_emptying_the_name(self):
+        # the manual breaks the line after "new:-": the dash may be a hyphenation artefact, so all readings count
+        for new in ("new: - MODIFIED.", "new:- MODIFIED.", "new:-MODIFIED.", "new:MODIFIED."):
+            ev = self.assertEvent(HDR + PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: "
+                                  f"viewer2, {new}", 3003, 4, "Success", "tech1", "198.51.100.7")
+            self.assertEqual(ev["unmapped"]["target_user"], {"name": "viewer2"})
+
+    def test_rename_and_companion_lines_are_not_mapped(self):
+        self.assertIsNone(_parse(HDR + PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: guest, "
+                                 "new: viewer - MODIFIED."))
+        self.assertIsNone(_parse(HDR + PFX + "'admin' level password changed"))
+
+
+class TestFraming(_Base):
+
+    def test_prefix_variants(self):
+        line = "Failed SSH user 'mallory' login attempt 203.0.113.66"
+        for prefix in ("", "INFO 37C ", "INFO37C ", "2026-12-15 10:00:00 INFO ", "15/12/2026 10:00:00.250 INFO -5C ",
+                       "2026-12-15 10:00:00WARN 43C "):
+            self.assertEvent(HDR + prefix + line, 3002, 4, "Failure", "mallory", "203.0.113.66")
+
+    def test_header_less_and_program_tag(self):
+        ev = self.assertEvent("Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "Failure", "mallory",
+                              "203.0.113.66")
+        self.assertNotIn("device", ev["unmapped"]["siemens"])
+        ev = self.assertEvent("rsg-cell2 Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "Failure",
+                              "mallory", "203.0.113.66")
+        self.assertEqual(ev["unmapped"]["siemens"]["device"], "rsg-cell2")
+        # the documents print no program tag, so none is stripped: another product's line that merely contains a
+        # ROS template after its own tag is not a ROS event (PR #326 review r2, finding 4)
+        for tag in ("ros: ", "app[42]: "):
+            self.assertIsNone(_parse(HDR + tag + PFX + "Failed SSH user 'mallory' login attempt 203.0.113.66"))
+
+    def test_prefix_token_is_not_the_device(self):
+        """PR #326 review r2, finding 3: with no RFC 3164 HOSTNAME, a level word or temperature is not the device;
+        the sender in meta.host is."""
+        for line in ("<190>Dec 15 10:00:00 INFO 37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "WARN Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     "INFO37C Failed SSH user 'mallory' login attempt 203.0.113.66"):
+            ev = self.assertEvent(line, 3002, 4, "Failure", "mallory", "203.0.113.66",
+                                  meta={"host": "198.51.100.200"})
+            self.assertEqual(ev["unmapped"]["siemens"]["device"], "198.51.100.200", line)
+            self.assertEqual(ev["dst_endpoint"], {"ip": "198.51.100.200"}, line)
+        ev = self.assertEvent("<190>Dec 15 10:00:00 sw1 INFO 37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+                              3002, 4, "Failure", "mallory", "203.0.113.66", meta={"host": "198.51.100.200"})
+        self.assertEqual(ev["unmapped"]["siemens"]["device"], "sw1")
+
+    def test_address_slot_is_strict(self):
+        """PR #326 review r2, finding 5: one parenthesis without the other, and unspecified addresses, are refused."""
+        for tail in ("(203.0.113.66", "203.0.113.66)", "::", "0.0.0.0", "(0.0.0.0)"):
+            self.assertIsNone(_parse(HDR + PFX + "Failed SSH user 'mallory' login attempt " + tail), tail)
+        self.assertIsNone(_parse(HDR + PFX + "SSH user 'tech1' (198.51.100.7, cmd: Logged out"))
+        self.assertEvent(HDR + PFX + "Failed SSH user 'mallory' login attempt (203.0.113.66)", 3002, 4, "Failure",
+                         "mallory", "203.0.113.66")
+
+    def test_meta_host_and_device_ip(self):
+        ev = self.assertEvent("Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "Failure", "mallory",
+                              "203.0.113.66", meta={"host": "rsg-from-meta"})
+        self.assertEqual(ev["unmapped"]["siemens"]["device"], "rsg-from-meta")
+        ev = self.assertEvent("<190>Dec 15 10:00:00 192.0.2.40 Failed SSH user 'mallory' login attempt 203.0.113.66",
+                              3002, 4, "Failure", "mallory", "203.0.113.66")
+        self.assertEqual(ev["dst_endpoint"], {"ip": "192.0.2.40"})
+
+    def test_received_at_is_event_time(self):
+        ev = _parse(HDR + PFX + "Failed SSH user 'mallory' login attempt 203.0.113.66",
+                    {"received_at": 1750000700000, "ingest_id": "ros-1"})
+        self.assertEqual(ev["time"], 1750000700000)
+        self.assertEqual(ev["siem"]["ingest_id"], "ros-1")
+
+
+class TestRejects(unittest.TestCase):
+
+    def test_malformed_and_partial(self):
+        for line in (
+            HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.",
+            HDR + PFX + "Failed SSH user 'mallory' login attempt",            # network form without its address
+            HDR + PFX + "Failed Console user 'mallory' login attempt 203.0.113.66",   # console form with one
+            HDR + PFX + "Failed SSH user 'mallory' login",
+            HDR + PFX + "Failed SSH user 'mallory",
+            HDR + PFX + "Failed SSH user '' login attempt 203.0.113.66",
+            HDR + PFX + "Failed SSH user '   ' login attempt 203.0.113.66",
+            HDR + PFX + "Failed SSH user 'mallory' login attempt 999.1.1.1",
+            HDR + PFX + "Failed SSH user 'mallory' login attempt dead",
+            HDR + PFX + "SSH user 'tech1' logged in with root level 198.51.100.7",
+            HDR + PFX + "SSH user 'tech1' logged in with admin level 198.51.100.7 extra",
+            HDR + PFX + "RADIUS Primary server is unreachable",
+            HDR + PFX + "Console user 'tech1', cmd: clearlogs",
+            HDR + PFX,
+            "", "   ", "x" * 5000,
+        ):
+            self.assertIsNone(_parse(line), line[:100])
+
+    def test_non_string_raw(self):
+        for raw in (None, 42, {"msg": "Failed SSH user 'a' login attempt 192.0.2.1"}, ["x"]):
+            self.assertIsNone(PARSER.parse({"source_type": "ruggedcom_ros", "raw": raw, "meta": {}}))
+
+    def test_forged_trailer_stays_in_the_account(self):
+        ev = _parse(HDR + PFX + "Failed SSH user 'a' login attempt 198.51.100.9' login attempt 203.0.113.66")
+        self.assertEqual(ev["actor"]["user"]["name"], "a' login attempt 198.51.100.9")
+        self.assertEqual(ev["src_endpoint"]["ip"], "203.0.113.66")
+
+    def test_hostile_long_account_is_bounded(self):
+        line = HDR + PFX + "Failed SSH user '" + "'" * 3000 + " login attempt"
+        self.assertIsNone(_parse(line))
+
+    def test_long_blank_runs_stay_linear(self):
+        """PR #326 review, finding 1: "\\s*,?\\s*" before "Passwords" backtracked quadratically (0.3-0.5 s for one 4 KB
+        line). Every blank of every template is inflated to a long run of spaces or tabs, completed and truncated,
+        through parse() and through resolve() from generic_syslog; each line must stay well under the bound.
+        Review r2: an UNCLOSED quoted account followed by a blank run (finding 1) is added, and each line is timed
+        as the best of three runs so one scheduler or GC spike cannot fail the gate (finding 2)."""
+        templates = [
+            "Console user 'tech1' logged in with admin level",
+            "SSH user 'tech1' logged in with admin level 198.51.100.7",
+            "SSH user tech1 (pub id 1 fingerprint:5e:1d) logged in with admin access 198.51.100.7",
+            "Failed SSH user 'mallory' login attempt 203.0.113.66",
+            "SSH user 'tech1' (198.51.100.7), cmd: Logged out",
+            "HTTPS user 'tech1' logged out (IP:198.51.100.7).",
+            "HTTPS user 'tech1' (198.51.100.7) Passwords Admin Password - MODIFIED.",
+            "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: viewer2, new: - MODIFIED.",
+        ]
+        lines = []
+        for tpl in templates:
+            gaps = [m.start() for m in re.finditer(r" ", tpl)]
+            for gap in gaps:
+                for blank in (" " * 3000, "\t" * 3000):
+                    full = PFX + tpl[:gap] + blank + tpl[gap + 1:]
+                    lines += [full, full[:-4]]
+        for blank in (" " * 3900, "\t" * 3900):
+            lines.append(HDR + "Console user '" + blank
+                         + " (pub id 1 fingerprint:aa) logged in with admin access 192.0.2.1")
+            lines.append(HDR + "SSH user '" + blank + " , cmd: Logged out")
+        worst, worst_line = 0.0, ""
+        for line in lines:
+            for call in (lambda x: _parse(x), lambda x: _routed(x)):
+                took = float("inf")
+                for _ in range(3):
+                    t0 = time.perf_counter()
+                    call(line)
+                    took = min(took, time.perf_counter() - t0)
+                if took > worst:
+                    worst, worst_line = took, line
+        self.assertLess(worst, 0.025, f"{worst * 1000:.1f} ms for {worst_line[:60]!r}...{worst_line[-40:]!r}")
+
+    def test_routing_sniff_stays_linear(self):
+        """PR #326 review r2 re-check, finding 7: the ROS routing pre-filter runs on every generic_syslog line. As a
+        lazy "user '...'" regex it cost about 17 ms on a 4 KB line repeating "user '" (a literal check: under 1 ms).
+        Best of five through resolve(); the bound sits well between the two."""
+        for line in (HDR + "SSH user '" + "user '" * 650 + " Passwords Admin Password - MODIFIED.",
+                     HDR + "user '" * 680 + " logged out",
+                     HDR + "Failed SSH user '" + "user '" * 650 + " login attempt 192.0.2.1"):
+            took = float("inf")
+            for _ in range(5):
+                t0 = time.perf_counter()
+                _routed(line)
+                took = min(took, time.perf_counter() - t0)
+            self.assertLess(took, 0.006, f"{took * 1000:.1f} ms for {line[:60]!r}...{line[-40:]!r}")
+
+
+class TestRouting(unittest.TestCase):
+
+    def test_generic_syslog_lines_are_claimed_only_when_they_parse(self):
+        for line in (HDR + PFX + "Failed SSH user 'mallory' login attempt 203.0.113.66",
+                     HDR + PFX + "Console user 'tech1' logged in with admin level",
+                     HDR + PFX + "SSH user 'tech1' (198.51.100.7), cmd: Logged out",
+                     HDR + PFX + "HTTPS user 'tech1' logged out (IP:198.51.100.7).",
+                     HDR + PFX + "SSH user tech1 (pub id 1 fingerprint:5e:1d) logged in with admin access 198.51.100.7",
+                     HDR + PFX + "HTTPS user 'tech1' (198.51.100.7) Passwords Admin Password - MODIFIED."):
+            self.assertEqual(_routed(line), "ruggedcom_ros", line)
+            self.assertEqual(_routed(line, source_type=""), "ruggedcom_ros", line)
+        for line in (HDR + "app[12]: Failed SSH user 'mallory' login attempt from the jump host",
+                     HDR + PFX + "Failed SSH user 'mallory' login attempt",
+                     HDR + "web[3]: user 'bob' logged in with admin level privileges today"):
+            self.assertEqual(_routed(line), "generic_syslog", line)
+
+    def test_account_name_cannot_hand_a_ros_line_to_another_parser(self):
+        """PR #326 review, finding 2: an account name carrying another product's sniff marker used to send the line
+        to that parser (dead-letter, or a forged cisco_asa 4001 Accept). The ROS claim is tried first."""
+        for name in ("sshd[1", "pam_unix(sshd:", "x%ASA-4-1:y", "username: a usid: 1 started x",
+                     "login failed, user='a', reason='b', user ipaddr='c', context='d', proto='e'",
+                     "q query[A] x from y"):
+            line = HDR + PFX + f"Failed SSH user '{name}' login attempt 203.0.113.66"
+            for st in ("generic_syslog", ""):
+                parser = resolve({"source_type": st, "raw": line, "meta": {}})
+                self.assertEqual(parser.SOURCE_TYPE, "ruggedcom_ros", (name, st))
+                ev = parser.parse({"source_type": st, "raw": line, "meta": {}})
+                self.assertEqual((ev["class_uid"], ev["activity_id"], ev["actor"]["user"]["name"]), (3002, 4, name))
+
+    def test_unknown_source_type_lookalike_is_not_dead_lettered(self):
+        """PR #326 review, nit 3: with no source_type, a line matching only the ROS pre-filter stays generic."""
+        for line in ("ticket 42: Passwords Admin Password was rotated by ops",
+                     "ticket 43: Passwords Admin Password - MODIFIED by the change board",
+                     "web[3]: user 'bob' logged in with admin level privileges today"):
+            self.assertEqual(_routed(line, source_type=""), "generic_syslog", line)
+
+    def test_other_sources_keep_their_parser(self):
+        self.assertEqual(_routed("<38>Dec 15 10:00:00 bastion sshd[811]: Failed password for root from 203.0.113.66 "
+                                 "port 4242 ssh2"), "linux_ssh")
+        self.assertEqual(_routed("<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from "
+                                 "203.0.113.66."), "siemens_netsyslog")
+        self.assertEqual(_routed("<83>Dec  8 10:00:00 rx1400-a confd[812]: login failed, reason='Bad password', "
+                                 "user='tech9', context='cli', proto='ssh', user ipaddr='203.0.113.66'"),
+                         "siemens_netsyslog")
+
+    def test_declared_port_falls_back_for_an_unmapped_line(self):
+        parser = resolve({"source_type": "ruggedcom_ros", "raw": "x", "meta": {}})
+        self.assertIs(type(parser), RuggedcomRosParser)
+        got = resolve_declined({"source_type": "ruggedcom_ros", "raw": HDR + PFX + "RADIUS Primary server is "
+                                "unreachable", "meta": {}}, parser)
+        self.assertIsNotNone(got)
+        self.assertEqual(got[0].SOURCE_TYPE, "generic_syslog")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

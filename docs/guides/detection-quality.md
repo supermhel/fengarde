@@ -5,6 +5,29 @@ harness that measures how well the WS-4 detection engine agrees with a small,
 hand-authored, **labeled corpus** of normalized events. It is a *regression
 canary*, not a claim about real-world detection capability.
 
+## Evaluation & detection quality
+
+This section was in the README until 2026-12-16, when the README was shortened; the wording is
+unchanged. Register rows `eval-attack-scorecard`, `eval-detection`, `eval-nis2-demo` and
+`eval-detection-quality` in [CLAIMS.md](../CLAIMS.md) quote from here. The rest of this page is about the
+last lane, `tools/detection_quality_eval.py`.
+
+"A rule passes CI" and "a rule actually fires on real attack traffic" are
+different claims — this repo keeps them separate across three eval lanes
+under `eval/`:
+
+| Command | What it proves | Needs |
+|---|---|---|
+| `make attack-scorecard` | Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage, an empirical check that every tagged rule fires on its own real producer fixture, and a boundary check that stateful rules stay silent under-threshold/past-window — three distinct claims | Zero infra |
+| `make eval-detection` | Independent-oracle replay: real Windows Security/Sysmon attack corpora (EVTX-ATTACK-SAMPLES, splunk/attack_data) through the live pipeline, checked against a ground truth computed separately from the engine's own logic. See [`eval/detection_accuracy/README.md`](../../eval/detection_accuracy/README.md) for licensing/setup (both corpora are third-party, not vendored) | Real datasets fetched separately |
+| `make nis2-demo` | A real alert becomes a structurally-compliant NIS2 draft, across 12 synthetic scenarios × 3 stages × 2 languages | Zero infra |
+| `python tools/detection_quality_eval.py` | Precision/recall/F1 regression trip-wire against a small hand-labeled corpus, including adversarial labels that keep it honest — engine-vs-labels agreement, not a real-world quality bar | Zero infra |
+
+`attack-scorecard`, the report-generator eval, and the detection-quality
+canary all run in `run_all_tests.sh`; `eval-detection` is dataset-gated so
+it's excluded from the zero-infra gate, but it's the harness that has
+actually caught real false negatives in shipped rules.
+
 ## Why this metric set, and what the words mean here
 
 For every rule, each event in the corpus lands in exactly one of four buckets,

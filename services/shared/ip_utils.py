@@ -85,7 +85,7 @@ _MAC_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 def valid_mac(value) -> Optional[str]:
     """Return ``value`` if it matches Contract A's MAC pattern, else ``None``
     -- same unguarded-JSON-field risk as :func:`valid_ip`, for endpoint.mac."""
-    if isinstance(value, str) and _MAC_PATTERN.match(value):
+    if isinstance(value, str) and _MAC_PATTERN.fullmatch(value):
         return value
     return None
 

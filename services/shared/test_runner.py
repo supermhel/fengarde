@@ -23,6 +23,7 @@ claim_pending() (XAUTOCLAIM + XPENDING.times_delivered) until the cap is hit.
 from __future__ import annotations
 
 import os
+import queue
 import sys
 import threading
 import time
@@ -303,6 +304,9 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
         done.set()
 
     shutdown = threading.Event()
+    # health_port is 0: the OS picks a free port and serve() announces it
+    # through on_health_bound, so two gate runs on one machine never collide.
+    bound = queue.Queue()
 
     serve_thread = threading.Thread(
         target=runner.serve,
@@ -310,9 +314,12 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
         kwargs=dict(health_port=health_port, shutdown=shutdown,
                     service_name="test-svc", idle_sleep_s=0.05,
                     install_signal_handlers=False,
-                    bus_factory=lambda: shared_bus),
+                    bus_factory=lambda: shared_bus,
+                    on_health_bound=bound.put),
         daemon=True)
     serve_thread.start()
+    health_port = bound.get(timeout=5)
+    check(health_port != 0, "on_health_bound must report the OS-assigned port, not 0")
 
     processed = done.wait(timeout=5)
     check(processed, "serve() did not process the queued message within 5s")
@@ -352,15 +359,10 @@ def _body_serve_threaded_and_health_and_shutdown(make_bus, unique, health_port):
 
 # --------------------------------------------------------------------------- #
 # Parametrized-test registry: each entry runs once per backend in _BACKENDS.
-# health_port is bumped per-backend run since serve() binds a real socket.
+# serve() binds a real socket, so the health port is 0 (OS-assigned) and the
+# body reads the real port back via serve(on_health_bound=...). A fixed port
+# (this used to count up from 8099) made two concurrent gate runs collide.
 # --------------------------------------------------------------------------- #
-_HEALTH_PORT_COUNTER = {"n": 8099}
-
-
-def _next_health_port():
-    p = _HEALTH_PORT_COUNTER["n"]
-    _HEALTH_PORT_COUNTER["n"] += 1
-    return p
 
 
 def _run_parametrized(name, body, needs_health_port=False):
@@ -380,7 +382,7 @@ def _run_parametrized(name, body, needs_health_port=False):
         try:
             unique = lambda base: _unique_topic(base)  # noqa: E731
             if needs_health_port:
-                bus, topics = body(make_bus, unique, _next_health_port())
+                bus, topics = body(make_bus, unique, 0)
             else:
                 bus, topics = body(make_bus, unique)
             print(f"  . {qualified}")
@@ -433,6 +435,69 @@ def _test_health_degraded():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --------------------------------------------------------------------------- #
+# health_info (ws10 follow-up, 2026-12-15): extra state on a 200 /health; it never changes the status,
+# cannot overwrite "status"/"service", and a broken provider is ignored.
+def _test_health_info():
+    import json
+    from http.server import ThreadingHTTPServer
+    state = runner.HealthState()
+    info = {"value": {"ingesting": True, "vouching": False, "status": "nope"}}
+
+    def provider():
+        if info["value"] is None:
+            raise RuntimeError("broken provider")
+        return info["value"]
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), runner._make_health_handler("t", state, health_info=provider))
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t", "ingesting": True, "vouching": False},
+              f"health_info adds its keys to a 200 answer without overwriting status/service ({body})")
+        info["value"] = None
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t"},
+              f"a broken health_info provider is ignored ({body})")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# serve() takes health_info (ws10) and on_health_bound (#328) together: the OS-assigned port is
+# announced and the /health answer on it carries the health_info keys.
+def _test_serve_health_info_and_bound_port():
+    import json
+    bus = _MemoryBus()
+    topic = _unique_topic("t.health_info_bound")
+    bound = queue.Queue()
+    shutdown = threading.Event()
+    th = threading.Thread(
+        target=runner.serve, args=({topic: ("cg-hi", lambda _p: None)},),
+        kwargs=dict(health_port=0, shutdown=shutdown, service_name="hi-svc", idle_sleep_s=0.05,
+                    install_signal_handlers=False, bus_factory=lambda: bus,
+                    health_info=lambda: {"ingesting": True, "vouching": True},
+                    on_health_bound=bound.put),
+        daemon=True)
+    th.start()
+    try:
+        port = bound.get(timeout=5)
+        check(port != 0, "on_health_bound reports the OS-assigned port alongside health_info")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "hi-svc", "ingesting": True,
+                                           "vouching": True},
+              f"serve() passes health_info through on the announced port ({body})")
+    finally:
+        shutdown.set()
+        th.join(timeout=5)
+    check(not th.is_alive(), "serve() with health_info and on_health_bound exits after shutdown")
 
 
 # --------------------------------------------------------------------------- #
@@ -602,6 +667,8 @@ def _test_depth_watchdog():
 # --------------------------------------------------------------------------- #
 def main():
     _test_health_degraded()
+    _test_health_info()
+    _test_serve_health_info_and_bound_port()
     _test_metrics_counts_outcomes()
     _test_topic_worker_bus_error_increments_metrics()
     _test_topic_worker_bus_error_each_path_counts()

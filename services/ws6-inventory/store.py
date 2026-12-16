@@ -59,7 +59,7 @@ def _validated_tenant(tenant_id) -> str:
         return DEFAULT_TENANT
     if tenant_id == DEFAULT_TENANT:
         return DEFAULT_TENANT
-    if not isinstance(tenant_id, str) or not _TENANT_ID_PATTERN.match(tenant_id):
+    if not isinstance(tenant_id, str) or _TENANT_ID_PATTERN.fullmatch(tenant_id) is None:
         raise InvalidTenantId(
             f"invalid tenant_id {tenant_id!r}: must be lowercase alphanumeric/hyphen, "
             f"1-63 chars, no leading/trailing hyphen")
@@ -119,7 +119,9 @@ def _validate_observation(obs: dict) -> None:
         raise InvalidObservation(f"mac must be a string, got {type(mac).__name__}")
     if len(mac) > _MAC_MAX_LEN:
         raise InvalidObservation(f"mac too long ({len(mac)} > {_MAC_MAX_LEN} chars)")
-    if not _MAC_FORMAT.match(mac):
+    # fullmatch: with match, the closing `$` also matches before a trailing "\n", so a MAC ending in a
+    # line break would pass and become a second primary key for the same device.
+    if not _MAC_FORMAT.fullmatch(mac):
         raise InvalidObservation(
             f"mac {mac[:40]!r} does not match the expected XX:XX:XX:XX:XX:XX format")
     for field, cap in (("hostname", _HOSTNAME_MAX_LEN), ("protocol", _PROTOCOL_MAX_LEN)):

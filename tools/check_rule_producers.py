@@ -352,6 +352,16 @@ FIXTURES: dict[str, list[dict]] = {
         {"raw": "<132>Dec  8 10:00:00 rtr-m816 REJECT(3) in:vlan1 out:ppp0 len:60 s-mac:02:00:5e:10:00:01 "
                 "d-mac:02:00:5e:10:00:02 s-ip:192.0.2.15 d-ip:203.0.113.9 tcp:49153->502", "meta": {}},
     ],
+    # Synthetic lines written from the templates in the RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01,
+    # section 1.3; no device capture): documentation addresses, made-up users and hostnames.
+    "ruggedcom_ros": [
+        {"raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C Failed SSH user 'mallory' login attempt "
+                "203.0.113.66", "meta": {}},
+        {"raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C SSH user 'tech1' logged in with admin "
+                "level 198.51.100.7", "meta": {}},
+        {"raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C HTTPS user 'tech1' (198.51.100.7) "
+                "Passwords Admin Password - MODIFIED.", "meta": {}},
+    ],
 }
 
 

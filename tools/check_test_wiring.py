@@ -31,11 +31,11 @@ SEARCH_DIRS = ("services", "tools", "eval")
 # zero-infra suite, remove it from this list so the gate demands it be wired.
 LIVE_ONLY_ORPHANS = {
     "services/ws3-indexer/storage/test_opensearch_cas_concurrency_live.py",   # make test-live
-    "services/ws3-indexer/storage/test_opensearch_ha_failover_live.py",     # make test-live
+    "services/ws3-indexer/storage/test_opensearch_ha_failover_live.py",     # make test-live + CI ha-live
     "services/ws3-indexer/storage/test_opensearch_live.py",                  # make test-live + CI redis-integration
     "services/ws3-indexer/storage/test_opensearch_shared_store_concurrent_live.py",  # make test-live
     "services/ws3-indexer/test_mfa_live_e2e.py",                             # CI ws3-mfa live job
-    "services/ws4-detection/test_window_sentinel_failover_live.py",          # tools/sentinel_failover_live.py
+    "services/ws4-detection/test_window_sentinel_failover_live.py",          # tools/sentinel_failover_live.py (CI ha-live)
     "services/ws4-detection/test_window_redis_live.py",                      # CI redis-integration (Q11 Lua fallback)
     "services/ws4-detection/test_window_lua_live.py",                        # CI redis-integration (EVALSHA vs pipeline parity)
     "tools/backpressure_load_test.py",                                       # live UDP flood; self-skips without a stack (R4 #120)

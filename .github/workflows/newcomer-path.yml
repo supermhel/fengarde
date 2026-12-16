@@ -58,3 +58,38 @@ jobs:
         run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
       - name: fengarde-verify
         run: .venv/bin/fengarde-verify "$RUNNER_TEMP/evidence.json" fixtures/evidence/sample-evidence-package.json
+
+  # #310 review N2: a failed scheduled run otherwise only notifies whoever last edited the
+  # cron line. This job opens one tracking issue, or comments on it while it is still
+  # open, so the break is seen without reading the Actions tab. Scheduled and manual runs
+  # only: a PR's failure already shows on the PR. It runs no repository code and uses
+  # the runner's preinstalled gh (no action to pin); issues: write is granted to this
+  # job alone.
+  notify-failure:
+    needs: newcomer-path
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          title="Newcomer path workflow failed"
+          body="The ${EVENT} run of newcomer-path.yml failed: ${RUN_URL}
+          This job runs the README install command unpinned against today's PyPI, so a new PyYAML or setuptools release may have broken the newcomer install. Close this issue once a run is green again."
+          # Only an issue this workflow opened is reused: one an outsider files under the same
+          # title is never commented on.
+          number=$(gh issue list --state open --author "app/github-actions" \
+            --search "in:title \"${title}\"" --json number,title \
+            --jq "map(select(.title == \"${title}\")) | first | .number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Failed again (${EVENT}): ${RUN_URL}"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

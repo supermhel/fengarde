@@ -39,12 +39,12 @@ def _journald_adapts(raw: dict) -> bool:
         return False
     # adapt() needs a valid _HOSTNAME, and _HOSTNAME is one of the sniff keys, so this also covers sniffs().
     host = raw.get("_HOSTNAME")
-    if not (isinstance(host, str) and _HOST_RE.match(host) and host != "-"):
+    if not (isinstance(host, str) and _HOST_RE.fullmatch(host) and host != "-"):
         return False
     for key in ("SYSLOG_IDENTIFIER", "_COMM"):
         v = raw.get(key)
         if isinstance(v, str) and v and v != "-":
-            return bool(_IDENT_RE.match(v))
+            return bool(_IDENT_RE.fullmatch(v))
     return True
 
 
@@ -64,7 +64,7 @@ def _docker_adapts(raw: dict) -> bool:
     if not isinstance(raw.get("log"), str):
         return False
     cid, cname = raw.get("docker_id"), raw.get("docker_name")
-    has_id = (isinstance(cid, str) and bool(_ID_RE.match(cid))) or (isinstance(cname, str) and bool(_NAME_RE.match(cname)))
+    has_id = (isinstance(cid, str) and bool(_ID_RE.fullmatch(cid))) or (isinstance(cname, str) and bool(_NAME_RE.fullmatch(cname)))
     return has_id and _docker_time_ok(raw.get("time"))
 
 

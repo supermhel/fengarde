@@ -16,10 +16,25 @@ Startup, in this order; any failure refuses to start:
      `Ed25519Signer`, and verification is `TrustedKeys.verify` over the own
      key plus any retired keys in `SEAL_TRUSTED_KEYS_FILE`;
   4. the OS lock on the store (one writer, DN-3), then the `Sealer`, which opens
-     and verifies every tenant log (`open_all`) and refuses on a bad one.
+     every tenant log fast (`defer_verify=True`): sizes, the tree's frontier
+     and the last checkpoint are checked, and a log that fails even that is
+     refused, as before;
+  5. the tenant allow-list (`shared.tenant_allowlist`: `FENGARDE_TENANTS`, else
+     `FENGARDE_TENANTS_FILE`, else `default` plus `TENANT_ID`), after the lock
+     because it keeps its last good copy in the store and, with the file
+     missing or unusable, starts on that copy (stale); an unusable list with no
+     saved copy refuses to start.
 
-Then a timer thread runs `SealerService.tick()` every `SEAL_TICK_S` seconds,
-and the shared runner consumes `seal.leaves`. A log that no longer verifies
+Then the shared runner consumes `seal.leaves` at once (leaves are fsynced and
+acked), a timer thread runs `SealerService.tick()` every `SEAL_TICK_S`
+seconds, and a verify thread checks every log in full (`verify_all`). No
+checkpoint is signed or published for a log before its full verify passes
+(owner decision 2026-12-15); a log that fails it halts the service (exit 3)
+and gets a `HALT` file. After that the same thread re-checks each log
+`SEAL_REVERIFY_S` seconds (default one day) after its last full verify, each on
+its own schedule, at low priority
+(`SEAL_REVERIFY_PAUSE_S` of sleep per 1 MiB read) and halts on any mismatch.
+`/health` reports `ingesting` and `vouching` apart; `/metrics` the progress. A log that no longer verifies
 after a failed write stops the service (exit 3); it then refuses to start
 until an operator looks, because startup verifies every log. A failed fsync
 whose cut-back fails too also exits 3 and leaves a `HALT` file in the tenant's
@@ -32,6 +47,7 @@ Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure.
 """
 from __future__ import annotations
 
+import math
 import os
 import stat
 import sys
@@ -49,19 +65,22 @@ import log_store  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap, Sealer  # noqa: E402
 from service import DEFAULT_DEDUPE_WINDOW, GROUP, TOPIC_IN, SealerService  # noqa: E402
+from shared.tenant_allowlist import PERSIST_NAME, TenantAllowList, TenantListError  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
 
 SERVICE = "ws10-sealer"
 DEFAULT_STORE_DIR = "/var/lib/fengarde/seal"
 DEFAULT_KEY_FILE = "/run/fengarde/seal-key/signing-key.pem"
 DEFAULT_TICK_S = 5.0
+DEFAULT_REVERIFY_S = 86_400.0
+DEFAULT_REVERIFY_PAUSE_S = 0.1
 DEFAULT_PORT = 8010
 # Fail closed: the handler fails a valid message only when the disk or the bus
-# fails (invalid input is dead-lettered and acked by the service itself), and a
-# `seal.leaves.deadletter` entry has no working replay path (`tools/dlq_peek.py
-# --requeue` re-produces the dead-letter wrapper, which fails validation). So the
-# runner never dead-letters a sealer message: it stays unacked and is redelivered
-# until the tenant's log works again.
+# fails (invalid input is dead-lettered and acked by the service itself). Only the
+# service's own dead-letter entries replay (`tools/dlq_peek.py --requeue`, unwrapped
+# by `service.unwrap_requeued`); the runner's generic wrapper does not, and a disk
+# failure is not a reason to drop a leaf. So the runner never dead-letters a sealer
+# message: it stays unacked and is redelivered until the tenant's log works again.
 MAX_REDELIVERIES = sys.maxsize
 EXIT_REFUSED = 2
 EXIT_FATAL = 3
@@ -128,22 +147,39 @@ def check_production_keys(keys: KeyMap, trusted: TrustedKeys) -> None:
     wrong = sorted({type(s).__name__ for s in signers if type(s) is not Ed25519Signer})
     if wrong:
         raise StartupRefused(f"only Ed25519Signer may sign in production, got {', '.join(wrong)}")
+    # The membership check runs before the identity check below: TrustedKeys now
+    # comes from services/shared (ADR-013 WP-4) and mypy narrows `trusted` after an `is` test.
+    untrusted = [s.key_id for s in signers if s.key_id not in trusted]
     verify = keys.verify
     if getattr(verify, "__self__", None) is not trusted or getattr(verify, "__func__", None) is not TrustedKeys.verify:
         raise StartupRefused("the verify function must be TrustedKeys.verify")
-    untrusted = [s.key_id for s in signers if s.key_id not in trusted]
     if untrusted:
         raise StartupRefused(f"signing key(s) not in the trusted set: {', '.join(untrusted)}")
 
 
-def open_sealer(store: Path, keys: KeyMap) -> tuple[StoreLock, Sealer]:
-    """Take the store lock, then open (and verify) every tenant log."""
+def load_tenants(env: dict[str, str] | None = None, store: Path | None = None) -> TenantAllowList:
+    """The allow-list, keeping its last good copy in the store (review of #329):
+    a restart while the file is missing or unusable uses that copy, marked
+    stale, with an error line and the `tenant_list_stale` metric."""
+    try:
+        tenants = TenantAllowList(env, persist=Path(store) / PERSIST_NAME if store is not None else None)
+    except TenantListError as exc:
+        raise StartupRefused(f"the tenant allow-list is not usable ({exc})") from None
+    if tenants.stale is not None:
+        _log.error("the tenant allow-list file is missing or unusable; using the last good list",
+                   reason=tenants.stale, allowed_tenants=len(tenants.tenants))
+    return tenants
+
+
+def open_sealer(store: Path, keys: KeyMap, *, defer_verify: bool = True) -> tuple[StoreLock, Sealer]:
+    """Take the store lock, then open every tenant log (fast by default: the
+    full verify runs in the background, see `verify_loop`)."""
     try:
         lock = StoreLock(store)
     except StoreLocked as exc:
         raise StartupRefused(str(exc)) from None
     try:
-        return lock, Sealer(store, keys)
+        return lock, Sealer(store, keys, defer_verify=defer_verify)
     except log_store.LogIntegrityError as exc:
         lock.release()
         raise StartupRefused(f"a stored log does not verify; not starting ({exc})") from None
@@ -169,6 +205,55 @@ def tick_loop(service: SealerService, shutdown: threading.Event, tick_s: float) 
             return
 
 
+START_RETRY_S = 5.0
+MAX_VERIFY_BACKOFF_S = 3600.0               # the longest wait between verifies of a log failing with I/O errors
+MAX_INTERVAL_S = 30 * 86_400.0       # well below threading.TIMEOUT_MAX on every platform
+
+
+def interval_problems(tick_s: float, reverify_s: float, pause_s: float) -> str | None:
+    """Why the timing settings cannot be used, or None. NaN, infinity and
+    values past 30 days are refused: an Event.wait on them fails or never
+    returns, which would silently stop the tick or the periodic re-check."""
+    for name, value, low_ok in (("SEAL_TICK_S", tick_s, False), ("SEAL_REVERIFY_S", reverify_s, False),
+                                ("SEAL_REVERIFY_PAUSE_S", pause_s, True)):
+        if not math.isfinite(value) or value > MAX_INTERVAL_S or value < 0 or (value == 0 and not low_ok):
+            return (f"{name} must be a finite number of seconds, {'at least 0' if low_ok else 'above 0'} "
+                    f"and at most {int(MAX_INTERVAL_S)} (got {value!r})")
+    if pause_s > 60:
+        return f"SEAL_REVERIFY_PAUSE_S must be at most 60 seconds per 1 MiB read (got {pause_s!r})"
+    return None
+
+
+def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: float, pause_s: float) -> None:
+    """Verify every log not vouched for at once (retrying every few seconds
+    until all are), then re-check every log every `reverify_s` seconds at low
+    priority. A failed verify, and any unexpected exception in it, halts the
+    service (`SealerService.verify_tenant`, fail closed); an I/O error
+    un-vouches the log, so the loop goes back to the quick retries for it and
+    nothing is signed meanwhile."""
+    announced = False
+    while not shutdown.is_set():
+        res: dict[str, str] = {}
+        try:
+            # each log on its own schedule (review of #329): a log failing with I/O errors backs off on
+            # its own (doubling from START_RETRY_S, at most MAX_VERIFY_BACKOFF_S; `verify_backoff_s`),
+            # and every other log keeps its periodic re-check
+            res = service.verify_all(pause_s=pause_s, stop=shutdown, reverify_s=reverify_s,
+                                     retry_s=START_RETRY_S, max_backoff_s=MAX_VERIFY_BACKOFF_S)
+            if "halted" in res.values():
+                return
+        except Exception as exc:  # noqa: BLE001 -- fail closed: the sealer stops, nothing more is signed
+            service.fail_verify(f"the background verify failed unexpectedly: {repr(exc)[:300]}")
+            return
+        vouching = service.vouching()
+        if vouching and not announced:
+            _log.info("every log verified in full", tenants=len(res))
+            announced = True
+        wait = service.next_wake_s(reverify_s)       # the next re-check due or back-off ending
+        if shutdown.wait(max(wait, min(START_RETRY_S, reverify_s))):
+            return
+
+
 def main() -> int:
     from shared.bus import Bus
     from shared.prodcheck import prod_or_die
@@ -178,10 +263,13 @@ def main() -> int:
     key_file = Path(os.getenv("SEAL_KEY_FILE", DEFAULT_KEY_FILE))
     trusted_file = os.getenv("SEAL_TRUSTED_KEYS_FILE") or None
     tick_s = float(os.getenv("SEAL_TICK_S", str(DEFAULT_TICK_S)))
+    reverify_s = float(os.getenv("SEAL_REVERIFY_S", str(DEFAULT_REVERIFY_S)))
+    reverify_pause_s = float(os.getenv("SEAL_REVERIFY_PAUSE_S", str(DEFAULT_REVERIFY_PAUSE_S)))
     dedupe = int(os.getenv("SEAL_DEDUPE_WINDOW", str(DEFAULT_DEDUPE_WINDOW)))
     port = int(os.getenv("PORT", str(DEFAULT_PORT)))
-    if tick_s <= 0:
-        print("ws10-sealer: SEAL_TICK_S must be positive", file=sys.stderr)
+    problem = interval_problems(tick_s, reverify_s, reverify_pause_s)
+    if problem:
+        print(f"ws10-sealer: {problem}", file=sys.stderr)
         return EXIT_REFUSED
 
     prod_or_die(SERVICE, rbac=False,
@@ -192,24 +280,43 @@ def main() -> int:
         keys = KeyMap(signer, trusted.verify)
         check_production_keys(keys, trusted)
         lock, sealer = open_sealer(store, keys)
+        try:
+            tenants = load_tenants(store=store)      # after the lock: it writes the last good list into the store
+        except StartupRefused:
+            lock.release()
+            raise
     except StartupRefused as exc:
         _log.error("refusing to start", reason=str(exc))
         print(f"ws10-sealer: refusing to start: {exc}", file=sys.stderr)
         return EXIT_REFUSED
 
     shutdown = threading.Event()
-    service = SealerService(sealer, Bus(), dedupe_window=dedupe, on_fatal=lambda reason: shutdown.set())
+    service = SealerService(sealer, Bus(), dedupe_window=dedupe, on_fatal=lambda reason: shutdown.set(),
+                            tenants=tenants)
+    if service.tenants_allowed is None:      # None accepts every tenant: tests only, never the service
+        print("ws10-sealer: refusing to start: no tenant allow-list", file=sys.stderr)
+        return EXIT_REFUSED
+    fast = [t for t in sealer.tenants() if not sealer.tenant(t).vouched]
     _log.info("sealer started", key_id=signer.key_id, store=sealer.store_kind, warning=sealer.warning,
-              tenants=len(sealer.tenants()), skipped_entries=sealer.skipped_entries)
+              tenants=len(sealer.tenants()), awaiting_full_verify=len(fast), skipped_entries=sealer.skipped_entries,
+              allow_list=tenants.source, allowed_tenants=len(tenants.tenants))
+    for t in sealer.tenants():
+        why = sealer.tenant(t).fast_fallback
+        if why:
+            _log.warn("opened in full instead of fast", tenant=t, reason=why)
     ticker = threading.Thread(target=tick_loop, args=(service, shutdown, tick_s), name="seal-tick", daemon=True)
+    verifier = threading.Thread(target=verify_loop, args=(service, shutdown, reverify_s, reverify_pause_s),
+                                name="seal-verify", daemon=True)
     ticker.start()
+    verifier.start()
     try:
         serve({TOPIC_IN: (GROUP, service)}, health_port=port, shutdown=shutdown, service_name=SERVICE,
               max_redeliveries=MAX_REDELIVERIES, metrics_provider=service.metrics,
-              health_check=lambda: service.health(tick_s))
+              health_check=lambda: service.health(tick_s), health_info=service.health_info)
     finally:
         shutdown.set()
         ticker.join(timeout=tick_s + 5)
+        verifier.join(timeout=10)
         lock.release()
     return EXIT_FATAL if service.fatal is not None else 0
 

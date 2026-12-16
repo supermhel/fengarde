@@ -109,6 +109,32 @@
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
     contract detail and response precedence: `docs/guides/ingest-http.md`.
+    **Client certificates (ADR-012 S2-M, opt-in):** with `INGEST_MTLS_CERT_FILE`,
+    `INGEST_MTLS_KEY_FILE` and `INGEST_MTLS_CLIENT_CA_FILE` set (optional
+    `INGEST_MTLS_CRL_FILE`, `INGEST_MTLS_HOST`, `INGEST_MTLS_PORT` default 8555),
+    a second HTTPS listener takes the same `POST /v1/ingest` and requires a client
+    certificate chained to the client CA (TLS 1.2+, strict X.509, `clientAuth`,
+    CRL checked when set). The subject CN (exactly one, `[A-Za-z0-9._:@-]{1,64}`)
+    is the sender: `meta.sender_auth = {method: "mtls", id: <CN>}`, signed like a
+    token id (so `FENGARDE_SENDER_AUTH_KEY` is required). No shared token, no
+    proxy headers, no spool (503 when the bus is down), optionally at most
+    `INGEST_MTLS_MAX_CONN_PER_PEER` connections per address (default 0 = off:
+    NAT senders share one address). A certificate
+    without a usable CN gets 403; a failed handshake never reaches HTTP. Metrics
+    `mtls_http_*` (incl. `mtls_http_tls_handshake_failed`, `_tls_cert_rejected`,
+    `_conn_refused_peer`).
+    With `SYSLOG_TLS_CERT_FILE`, `SYSLOG_TLS_KEY_FILE`, `SYSLOG_TLS_CLIENT_CA_FILE`
+    (optional `SYSLOG_TLS_CRL_FILE`, `SYSLOG_TLS_HOST`, `SYSLOG_TLS_PORT` default
+    6514) a syslog-over-TLS listener (RFC 5425, octet-counting framing) does the
+    same per connection: `method: "syslog_tls"`, the id re-checked against the
+    certificate's expiry on every read (`tls_syslog_tls_cert_expired`); per-address
+    cap `SYSLOG_TLS_MAX_CONN_PER_PEER` (default: the connection cap). It has
+    its own dispatcher and rate budget (`tls_events_*`), writing to the UDP
+    listener's spool when there is one. Any `INGEST_MTLS_*` / `SYSLOG_TLS_*`
+    variable switches its listener on; a half-configured listener, an
+    unreadable file, a CA file without a CA, or a CRL file without a CRL, with
+    a certificate, past its nextUpdate, not yet valid, or missing a CA's CRL
+    (by key identifier) stops ws1 with status 2.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)

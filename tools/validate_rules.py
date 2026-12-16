@@ -167,11 +167,11 @@ def _validate_mitre(mitre, errors: list[str]) -> None:
     if unknown:
         errors.append(f"'mitre' has unknown key(s) {sorted(unknown)}")
     technique = mitre.get("technique")
-    if not isinstance(technique, str) or not _MITRE_TECHNIQUE_RE.match(technique):
+    if not isinstance(technique, str) or not _MITRE_TECHNIQUE_RE.fullmatch(technique):
         errors.append(f"mitre.technique must look like 'Txxxx', 'Txxxx.xxx', or "
                       f"'AML.Txxxx[.xxx]', got {technique!r}")
     tactic = mitre.get("tactic")
-    if tactic is not None and not (isinstance(tactic, str) and _MITRE_TACTIC_RE.match(tactic)):
+    if tactic is not None and not (isinstance(tactic, str) and _MITRE_TACTIC_RE.fullmatch(tactic)):
         errors.append(f"mitre.tactic must look like 'TAxxxx' or 'AML.TAxxxx', got {tactic!r}")
     framework = mitre.get("framework", "attack")
     if framework not in _MITRE_FRAMEWORKS:
@@ -353,7 +353,7 @@ def validate_rule(rule: dict, rules_index: "dict[str, dict] | None" = None) -> l
         errors.append("missing/empty 'title'")
 
     rid = rule.get("id")
-    if not isinstance(rid, str) or not _UUID_RE.match(rid):
+    if not isinstance(rid, str) or not _UUID_RE.fullmatch(rid):
         errors.append(f"'id' must be a canonical UUID, got {rid!r}")
 
     level = rule.get("level")

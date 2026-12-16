@@ -28,6 +28,8 @@ SITE_PAGES = ["docs/index.html", "docs/evaluators/index.html", "docs/mittelstand
               "docs/mssp/index.html", "docs/claims/index.html", "docs/reproduce/index.html",
               "docs/demo/index.html", "docs/rules/index.html"]
 COPY = ["README.md", "docs/CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
+        *[d.as_posix() for d in check_counts.SWEPT_DOCS],
+        *[p.as_posix() for p in claims.CLAIM_PAGES],
         "services/ws2-normalization/parsers/__init__.py"]
 
 
@@ -38,10 +40,19 @@ def make_tree() -> Path:
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, tmp / rel)
     shutil.copytree(ROOT / "contracts" / "rules", tmp / "contracts" / "rules")
+    # Pages that quoted rows without a README anchor quote (claims.py checks the quote is still there).
+    for row in claims.load(ROOT):
+        src = str(row.get("source", ""))
+        if row.get("quote") and not row.get("readme") and (ROOT / src).is_file() and not (tmp / src).exists():
+            (tmp / src).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / src, tmp / src)
     # Evidence paths only need to exist; placeholders keep the copy small.
     for row in claims.load(ROOT):
-        for ev in row["evidence"]:
-            src, dst = ROOT / ev["path"], tmp / ev["path"]
+        paths = [ev["path"] for ev in row["evidence"]]
+        if isinstance(row.get("recorded"), dict) and row["recorded"].get("output"):
+            paths.append(row["recorded"]["output"])
+        for path in paths:
+            src, dst = ROOT / path, tmp / path
             if dst.exists():
                 continue
             if src.is_dir():
@@ -153,7 +164,7 @@ def parser_registry_drift_fails():
     t = make_tree()
     edit(t, "services/ws2-normalization/parsers/__init__.py", ", ZeekJsonParser(),", ", ")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "says 22 for parsers" in out, out
+    assert code == 1 and "says 23 for parsers" in out, out
 
 
 PLANTED_EXCEPTION = {"file": "site", "metrics": {"rules": 46}}
@@ -194,7 +205,7 @@ def site_parser_number_fails():
     t = make_tree()
     edit(t, "docs/evaluators/index.html", "</main>", "<p>19 parsers</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: parsers mentions [19, 22]" in out, out
+    assert code == 1 and "site: parsers mentions [19, 23]" in out, out
 
 
 @case
@@ -265,6 +276,79 @@ def removed_readme_claim_fails():
     edit(t, "README.md", "| Outbound webhooks |", "| Outgoing hooks |")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "anchor that no longer exists: 'Outbound webhooks'" in out, out
+
+
+@case
+def swept_doc_count_mismatch_fails():
+    # the WS table moved from the README to docs/design/architecture.md (2026-12-16) keeps its counts checked
+    t = make_tree()
+    edit(t, "docs/design/architecture.md", "(23 parsers)", "(22 parsers)")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/design/architecture.md: '22 parsers' mentioned" in out, out
+
+
+@case
+def swept_doc_count_reworded_fails():
+    # a count on a swept page reworded to words must not switch the sweep off silently
+    t = make_tree()
+    edit(t, "docs/design/architecture.md", "(60 rules)", "(sixty rules)")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/design/architecture.md: no '<n> rules' mention left" in out, out
+
+
+@case
+def changed_quote_on_other_page_fails():
+    # a claim moved out of the README (performance summary, 2026-12-16) stays checked word for word on its page
+    t = make_tree()
+    edit(t, "docs/guides/sizing.md", "This is a laptop-scale result, not SIEM-scale.", "This is a SIEM-scale result.")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(perf-live): quote no longer in docs/guides/sizing.md" in out, out
+
+
+@case
+def claim_page_row_without_register_row_fails():
+    # the eval table moved to docs/guides/detection-quality.md (2026-12-16): a new row there still needs a register row
+    t = make_tree()
+    edit(t, "docs/guides/detection-quality.md", "| `make nis2-demo` |",
+         "| `make eval-everything` | Proves FENGARDE catches every real-world attack with 100% recall | Zero infra |\n"
+         "| `make nis2-demo` |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "docs/guides/detection-quality.md claim has no register row: 'make eval-everything'" in out, out
+
+
+@case
+def removed_claim_page_table_fails():
+    # the zero-infra performance table in docs/guides/sizing.md is one anchor; renaming its header loses it
+    t = make_tree()
+    edit(t, "docs/guides/sizing.md", "| Zero-infra (measured", "| In-memory (measured")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and ("register row points at a docs/guides/sizing.md anchor that no longer exists: "
+                          "'Performance: zero-infra'") in out, out
+
+
+@case
+def anchor_outside_claim_pages_fails():
+    t = make_tree()
+
+    def mutate(rows):
+        # a quoted row on a page that is not in CLAIM_PAGES may not carry an anchor
+        next(r for r in rows if r["id"] == "perf-ci-envelope").update(source="README.md", anchor="Planted")
+        next(r for r in rows if r["id"] == "hero").update(anchor="Planted")
+    edit_register(t, mutate)
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(perf-ci-envelope): 'anchor' is only for rows whose source is a claim page" in out, out
+    assert "(hero): has both 'readme' and 'anchor'" in out, out
+
+
+@case
+def quoted_row_with_missing_source_fails():
+    t = make_tree()
+
+    def mutate(rows):
+        next(r for r in rows if r["id"] == "perf-live")["source"] = "docs/guides/no-such-page.md"
+    edit_register(t, mutate)
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(perf-live): a quoted row without a README anchor needs 'source'" in out, out
 
 
 @case
@@ -365,6 +449,112 @@ def stale_rendered_file_fails_then_regenerates():
     assert code == 1 and "CLAIMS.md is stale" in out, out
     assert run(claims.main, t)[0] == 0
     assert run(claims.main, t, "--check")[0] == 0
+
+
+# ------------------------------------------------- manual rows name their recorded run (H1)
+def _row(rows, rid):
+    return next(r for r in rows if r["id"] == rid)
+
+
+def _first_manual(rows):
+    return next(r for r in rows if r["runs_in"] == "manual" and r["id"] not in claims.RECORD_PENDING)
+
+
+@case
+def manual_row_without_recorded_run_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows).pop("recorded"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "needs 'recorded'" in out, out
+
+
+@case
+def manual_row_without_why_manual_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows).pop("why_manual"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "needs 'why_manual'" in out, out
+
+
+@case
+def recorded_output_that_does_not_exist_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(output="docs/reports/planted-missing.md"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "recorded.output does not exist" in out, out
+
+
+@case
+def recorded_date_must_be_iso():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(date="2 Dec 2026"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "recorded.date must be YYYY-MM-DD" in out, out
+
+
+@case
+def recorded_backtick_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(cmd="make `demo`"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "must not contain a backtick" in out, out
+
+
+@case
+def recorded_fields_on_an_automated_row_fail():
+    t = make_tree()
+    edit_register(t, lambda rows: next(r for r in rows if r["runs_in"] == "gate").update(why_manual="planted"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "'why_manual' is only for runs_in: manual rows" in out, out
+
+
+@case
+def pending_exemption_must_shrink():
+    pending = sorted(claims.RECORD_PENDING)[0]
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(runs_in="gate"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(
+        runs_in="manual", recorded={"date": "2026-12-15", "cmd": "planted", "output": "README.md"}, why_manual="x"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
+
+
+@case
+def half_done_pending_row_fails_and_is_checked():
+    pending = sorted(claims.RECORD_PENDING)[0]
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(why_manual="planted half-done"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out and "needs 'recorded'" in out, out
+
+
+@case
+def pending_id_that_is_no_row_fails():
+    pending = sorted(claims.RECORD_PENDING)[0]
+    t = make_tree()
+    edit_register(t, lambda rows: _row(rows, pending).update(id="planted-renamed"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"lists '{pending}', which is no register row" in out, out
+
+
+@case
+def why_manual_asterisk_is_escaped():
+    rows = claims.load(ROOT)
+    r = _first_manual(rows)
+    r["why_manual"] = "outputs in raw/run{1,2}.* and more"
+    text = claims.render(rows, claims.load_areas(ROOT))
+    assert "run{1,2}.\\* and more*" in text, "a literal * in why_manual must be escaped"
+
+
+@case
+def recorded_run_is_rendered():
+    rows = claims.load(ROOT)
+    text = claims.render(rows, claims.load_areas(ROOT))
+    r = _first_manual(rows)
+    assert f"Recorded run {r['recorded']['date']}" in text and "Not automated:" in text
 
 
 def main() -> int:

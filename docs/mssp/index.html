@@ -79,7 +79,7 @@
         <h3 class="cond" data-i18n="ms_p4_t">Scale, stated honestly</h3>
         <div><p data-i18n="ms_p4_p">An opt-in HA profile (Redis Sentinel, 3-node OpenSearch) is kill-tested. Throughput so far is laptop-scale, on the order of 100 events per second on the live stack, not SIEM-scale.</p>
           <div class="chips">
-            <a class="claim" data-claim="cap-ha" href="../claims/#cap-ha"><span class="badge s-pass">PASS</span><span class="ct">HA profile: Sentinel failover (promotion in 5-7 s, no message lost) and OpenSearch write round-robin, live-kill-tested.</span><span class="cid">cap-ha</span></a>
+            <a class="claim" data-claim="cap-ha" href="../claims/#cap-ha"><span class="badge s-pass">PASS</span><span class="ct">HA profile: Sentinel promotion under 8 s, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live.</span><span class="cid">cap-ha</span></a>
             <a class="claim" data-claim="perf-live" href="../claims/#perf-live"><span class="badge s-insufficient">INSUFFICIENT</span><span class="ct">Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale.</span><span class="cid">perf-live</span></a>
           </div></div>
       </div>

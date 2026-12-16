@@ -2,8 +2,13 @@
 
 Consumes `seal.leaves` (group `cg-seal`) and produces `seal.receipts` and
 `seal.checkpoints` (contracts/bus-topics.md, "Evidence sealing"). `raw.events`
-is not consumed yet: raw leaves are WP-5. Nothing produces `seal.leaves` until
-WP-3 (ws3), so in a running stack this service is idle until then.
+is not consumed yet: raw leaves are WP-5. WS-3 produces `seal.leaves` (WP-3).
+
+Memory is bounded per tenant: the tree and the checkpoints stay on disk
+(`tile_store`, `log_store.CheckpointIndex`), and the dedupe map holds at most
+`dedupe_window` entries. A tick publishes at most `PUBLISH_MAX_PER_TICK`
+checkpoints per tenant, read from the file as it goes, so a lost watermark
+republishes the backlog over several ticks instead of loading it at once.
 
 Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 
@@ -36,6 +41,20 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   `(tenant_id, tree_size)`).
 - **Bad input never blocks a log.** A message that fails validation is
   produced to `seal.leaves.deadletter` with the reason, counted and acked.
+- **Only allowed tenants get a log** (owner decision 2026-12-15). A valid
+  message for a tenant not on the deployment's allow-list
+  (`shared.tenant_allowlist`) is dead-lettered the same way before anything
+  is opened or stored for it, counted in `unknown_tenant_deadlettered`, and
+  logged at error level (at most `UNKNOWN_LOG_PER_MIN` lines a minute, the
+  rest counted), so a flood of made-up tenant ids costs no memory and no disk.
+- **Deferred signing** (owner decision 2026-12-15). With a sealer opened
+  `defer_verify=True`, logs are opened fast and take, fsync and ack leaves at
+  once, while `verify_all()` (a thread in `main.py`) recomputes each log from
+  `leaves.bin` without the lock. Until a log passes, nothing is signed or
+  published for it. A log whose leaves or checkpoints do not verify halts the
+  sealer and writes `HALT`; one where only `nodes.bin` differs is reopened in
+  full, which rebuilds it, as at a full start. `verify_all(periodic=True)`
+  re-checks every log at low priority and halts on any mismatch.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
   re-reads and re-verifies it. If the reopen finds a log that no longer
@@ -59,6 +78,7 @@ from typing import Any, Callable
 
 from shared import sealing
 from shared.log import get_logger
+from shared.tenant_allowlist import TenantAllowList, TenantListError, TenantListSaveError
 
 import log_store
 from sealer import Sealer
@@ -70,6 +90,9 @@ TOPIC_CHECKPOINTS = "seal.checkpoints"
 DEADLETTER = f"{TOPIC_IN}.deadletter"
 RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 leaves per message
 DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
+PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
+UNKNOWN_LOG_PER_MIN = 10                  # error lines a minute for tenants not on the allow-list
+UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
 
 _log = get_logger("ws10-sealer")
 
@@ -102,11 +125,31 @@ def parse_leaf(payload: Any) -> dict:
             "leaf_hash": sealing.leaf_hash(leaf_input)}
 
 
-def checkpoint_message(log: log_store.TenantLog, cp: dict) -> dict:
+REQUEUE_KEYS = frozenset({"topic", "group", "reason", "payload"})
+
+
+def unwrap_requeued(payload: Any) -> Any:
+    """The leaf inside a `seal.leaves.deadletter` entry that was re-produced
+    verbatim to `seal.leaves` (`tools/dlq_peek.py --requeue`, after the tenant
+    was added to the allow-list), or None for any other payload. One level
+    only: a wrapper inside a wrapper is not a leaf and is dead-lettered again.
+    It adds no capability: a producer on `seal.leaves` can send the leaf itself."""
+    if (isinstance(payload, dict) and set(payload) == REQUEUE_KEYS and payload.get("topic") == TOPIC_IN
+            and payload.get("group") == GROUP):
+        return payload["payload"]
+    return None
+
+
+_LOOKUP = object()
+
+
+def checkpoint_message(log: log_store.TenantLog, cp: dict, prev: Any = _LOOKUP) -> dict:
     """The `seal.checkpoints` payload for a stored checkpoint, with the
-    consistency proof from the tenant's previous checkpoint."""
-    idx = cp["_line"] - 1
-    prev = log.checkpoints[idx - 1] if idx > 0 else None
+    consistency proof from the tenant's previous checkpoint (`prev`; read
+    from the log when not given)."""
+    if prev is _LOOKUP:
+        idx = cp["_line"] - 1
+        prev = log.checkpoints[idx - 1] if idx > 0 else None
     prev_size = prev["tree_size"] if prev else 0
     proof = log.log.consistency_proof(prev_size, cp["tree_size"]) if 0 < prev_size < cp["tree_size"] else []
     return {"v": 1, "tenant_id": cp["tenant_id"], "kind": cp["kind"], "tree_size": cp["tree_size"],
@@ -121,7 +164,10 @@ class SealerService:
     batch_max = 500
 
     def __init__(self, sealer: Sealer, bus, *, dedupe_window: int = DEFAULT_DEDUPE_WINDOW,
-                 clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None):
+                 clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None,
+                 tenants: TenantAllowList | None = None):
+        """`tenants`: the allow-list. `main.py` always passes one; None takes
+        every tenant and is for tests only."""
         if dedupe_window < 1:
             raise ValueError("dedupe_window must be positive")
         self.sealer = sealer
@@ -134,7 +180,23 @@ class SealerService:
         self.last_tick_ms: int | None = None
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
-                         "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0}
+                         "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0,
+                         "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
+                         "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
+                         "requeued_leaves": 0}
+        self.tenants_allowed = tenants
+        if tenants is not None and tenants.stale is not None:
+            self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
+        self.verify_backoff_s = 0.0                      # longest back-off of a failing log (verify_all); a metric
+        self._unknown_log: tuple[int, int] = (0, 0)       # (minute window start ms, lines logged in it)
+        # background verify: tenant -> (leaves done, leaves to check) of the running check
+        self.verify_progress: dict[str, tuple[int, int]] = {}
+        self.last_full_verify_ms: dict[str, int] = {}
+        # per-tenant schedule of the periodic re-check (time.monotonic(): the passed-in clock may be fake)
+        self._started_at = time.monotonic()
+        self._verified_at: dict[str, float] = {}
+        # per-tenant back-off of a log failing with I/O errors: tenant -> (wait s, monotonic retry time)
+        self._backoff: dict[str, tuple[float, float]] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
@@ -146,8 +208,9 @@ class SealerService:
     def _reset_tenant(self, tenant: str) -> None:
         log = self.sealer.tenant(tenant)
         d: OrderedDict[bytes, int] = OrderedDict()
-        for i in range(max(0, log.size - self.dedupe_window), log.size):
-            d[log.log.leaf_hash_at(i)] = i
+        lo = max(0, log.size - self.dedupe_window)
+        for i, h in enumerate(log.log.leaf_hashes(lo, log.size), lo):
+            d[h] = i
         self._dedupe[tenant] = d
         stored = log.read_published()
         if stored is None and log.checkpoints:
@@ -205,6 +268,9 @@ class SealerService:
             return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(payloads)
         by_tenant: dict[str, list[tuple[int, dict]]] = {}
         for i, payload in enumerate(payloads):
+            inner = unwrap_requeued(payload)
+            if inner is not None:              # a dead-letter entry re-produced by `dlq_peek --requeue`
+                payload = inner
             try:
                 leaf = parse_leaf(payload)
             except InvalidLeaf as exc:
@@ -218,6 +284,13 @@ class SealerService:
                 self.counters["invalid_deadlettered"] += 1
                 _log.warn("invalid seal.leaves message dead-lettered", reason=str(exc))
                 continue
+            if inner is not None:
+                self.counters["requeued_leaves"] += 1      # a requeued entry that holds a valid leaf
+            if self.tenants_allowed is not None and not self.tenants_allowed.allows(leaf["tenant_id"]):
+                err = self._deadletter_unknown(payload, leaf["tenant_id"])
+                if err is not None:
+                    results[i] = err
+                continue
             by_tenant.setdefault(leaf["tenant_id"], []).append((i, leaf))
         for tenant, items in by_tenant.items():
             err = self._seal_tenant(tenant, items)
@@ -225,6 +298,30 @@ class SealerService:
                 for i, _ in items:
                     results[i] = err
         return results
+
+    def _deadletter_unknown(self, payload: dict, tenant: str) -> Exception | None:
+        """Dead-letter a valid message whose tenant is not allowed. Nothing is
+        opened or kept for the tenant; the log line is rate-limited."""
+        try:
+            self.bus.produce(DEADLETTER, key=tenant[:128],
+                             payload={"topic": TOPIC_IN, "group": GROUP, "reason": UNKNOWN_REASON,
+                                      "payload": payload})
+        except Exception as exc:  # noqa: BLE001 -- not acked, redelivered
+            return exc
+        self.counters["unknown_tenant_deadlettered"] += 1
+        now = self.clock()
+        start, lines = self._unknown_log
+        if now - start >= 60_000:
+            start, lines = now, 0
+        if lines < UNKNOWN_LOG_PER_MIN:
+            _log.error("seal.leaves for a tenant not on the allow-list dead-lettered: its documents are NOT sealed; "
+                       "add the tenant to the allow-list (FENGARDE_TENANTS or allowed-tenants.txt) and requeue",
+                       tenant=ascii(tenant[:64]),   # escaped: the id is unchecked input, and a console may not encode it
+                       total=self.counters["unknown_tenant_deadlettered"],
+                       allow_list=self.tenants_allowed.source if self.tenants_allowed is not None else None)
+            lines += 1
+        self._unknown_log = (start, lines)
+        return None
 
     def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]]) -> Exception | None:
         with self.lock:
@@ -293,6 +390,23 @@ class SealerService:
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
+        if self.tenants_allowed is not None:
+            was_unsaved = self.tenants_allowed.unsaved
+            try:
+                if self.tenants_allowed.refresh():
+                    _log.info("tenant allow-list changed", source=self.tenants_allowed.source,
+                              tenants=len(self.tenants_allowed.tenants))
+                if was_unsaved is not None and self.tenants_allowed.unsaved is None:
+                    _log.info("the tenant allow-list in use is saved as the last good list again")
+            except TenantListSaveError as save_exc:
+                if was_unsaved is None:       # once per failure, not on every retry
+                    self.counters["tenant_list_errors"] += 1
+                    _log.error("the tenant allow-list is in use but could not be saved as the last good list; "
+                               "retrying every tick", error=str(save_exc), tenants=len(self.tenants_allowed.tenants))
+            except TenantListError as list_exc:
+                self.counters["tenant_list_errors"] += 1
+                _log.error("the tenant allow-list file is not usable; keeping the previous list",
+                           error=str(list_exc))
         with self.lock:
             if self.fatal is not None:
                 return out
@@ -311,9 +425,19 @@ class SealerService:
             todo: list[tuple[str, int, dict]] = []
             for tenant in self.sealer.tenants():
                 log = self.sealer.tenant(tenant)
+                if not log.vouched:                   # nothing goes out before the full verify passes
+                    continue
                 done = self._published.get(tenant, 0)
-                todo.extend((tenant, n, checkpoint_message(log, cp))
-                            for n, cp in enumerate(log.checkpoints[done:], done + 1))
+                if done >= len(log.checkpoints):
+                    continue
+                try:
+                    prev = log.checkpoints[done - 1] if done > 0 else None
+                    for n, cp in enumerate(log.checkpoints.iter_from(done, done + PUBLISH_MAX_PER_TICK), done + 1):
+                        todo.append((tenant, n, checkpoint_message(log, cp, prev)))
+                        prev = cp
+                except log_store.LogIntegrityError as exc:   # a stored line changed on disk
+                    self._fail(f"tenant {tenant!r}: {exc}")
+                    return out
             self.last_tick_ms = now
         # In order per tenant; the first failure stops that tenant's run, so the
         # watermark never passes a checkpoint that did not go out.
@@ -347,6 +471,197 @@ class SealerService:
                     _log.warn("could not store the publish watermark", tenant=tenant, error=repr(exc))
         return out
 
+    # --- background verify ---------------------------------------------------
+    def verify_tenant(self, tenant: str, *, periodic: bool = False, pause_s: float = 0.0,
+                      stop: threading.Event | None = None) -> str:
+        """Run the full verify of one tenant's log without the lock (see the
+        module docstring). Returns "ok", "skipped" (already vouched, start
+        pass), "stale" (reopened meanwhile; the reopen verified it in full),
+        "rebuilt", "halted", "error" or "stopped"."""
+        with self.lock:
+            if self.fatal is not None:
+                return "halted"
+            log = self.sealer.open_log(tenant)
+            if log is None:
+                return "stale"
+            if log.vouched and not periodic:
+                return "skipped"
+            job = log.verify_job()
+            self.verify_progress[tenant] = (0, job.size)
+            self.counters["verify_runs"] += 1
+
+        def progress(done: int) -> None:
+            self.verify_progress[tenant] = (done, job.size)
+
+        unexpected: BaseException | None = None
+        try:
+            res = log.verify_files(job, on_progress=progress, pause_s=pause_s, stop=stop)
+        except Exception as exc:  # noqa: BLE001 -- not a kind verify_files reports; fail closed below
+            unexpected, res = exc, log_store.VerifyResult(False, "unexpected", repr(exc)[:300])
+        finally:
+            self.verify_progress.pop(tenant, None)
+        with self.lock:
+            if self.fatal is not None:
+                return "halted"
+            if self.sealer.open_log(tenant) is not log:
+                return "stale"
+            if unexpected is not None:
+                # Owner decision (review of #329): fail closed. A verify that cannot finish is a failed
+                # verify: HALT, stop vouching, sign nothing more.
+                self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed unexpectedly: "
+                                f"{res.reason}")
+                return "halted"
+            if res.ok:
+                if not log.vouched:
+                    _log.info("log verified in full; signing checkpoints", tenant=tenant, leaves=job.size,
+                              checkpoints=job.checkpoints)
+                log.vouched = True
+                self.last_full_verify_ms[tenant] = self.clock()
+                self._verified_at[tenant] = time.monotonic()
+                return "ok"
+            if res.kind == "stopped":
+                return "stopped"
+            if res.kind == "error":
+                # An I/O error reading the log: not a verdict, so no HALT, but nothing is signed for the log
+                # until a full verify passes (verify_loop retries un-vouched logs every few seconds).
+                self.counters["verify_errors"] += 1
+                log.vouched = False
+                _log.error("verifying a log failed with an I/O error; nothing is signed for it until a full "
+                           "verify passes", tenant=tenant, error=res.reason)
+                return "error"
+            if res.kind == "nodes" and not log.vouched:
+                # only the derived file differs: the full open rebuilds it, as at a full start
+                self.counters["nodes_rebuild_reopens"] += 1
+                _log.warn("nodes.bin does not match the leaves; reopening the log in full to rebuild it",
+                          tenant=tenant, reason=res.reason)
+                try:
+                    self.sealer.reopen(tenant)
+                except log_store.LogIntegrityError as exc:
+                    self._halt(log, f"tenant {tenant!r}: the full reopen refused the log ({exc})")
+                    return "halted"
+                except Exception as exc:  # noqa: BLE001 -- e.g. OSError: the next run retries
+                    self.counters["verify_errors"] += 1
+                    self._dedupe.pop(tenant, None)
+                    _log.error("reopening a log to rebuild nodes.bin failed", tenant=tenant, error=repr(exc))
+                    return "error"
+                self._reset_tenant(tenant)
+                self.last_full_verify_ms[tenant] = self.clock()
+                self._verified_at[tenant] = time.monotonic()
+                return "rebuilt"
+            self._halt(log, f"{'periodic' if periodic else 'start-up'} verify failed: {res.reason}")
+            return "halted"
+
+    def fail_verify(self, reason: str) -> None:
+        """The verify thread failed outside any one tenant's verify: stop the
+        sealer (fail closed); nothing more is signed."""
+        with self.lock:
+            self.counters["verify_failures"] += 1
+            self._fail(reason)
+
+    def _halt(self, log: log_store.TenantLog, reason: str) -> None:
+        """A failed background verify (caller holds the lock): write HALT, so
+        no later start opens this log until an operator looks, then stop."""
+        self.counters["verify_failures"] += 1
+        note = log.halt(reason)
+        self._fail(f"{reason}; {note}")
+
+    def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
+                   stop: threading.Event | None = None, reverify_s: float | None = None,
+                   retry_s: float = 5.0, max_backoff_s: float = 3600.0) -> dict[str, str]:
+        """`verify_tenant` for every open log, one at a time; stops at the
+        first halt or when `stop` is set.
+
+        With `reverify_s` (the verify thread) each log is scheduled on its own
+        (review of #329): a log not vouched for gets a start-up verify at once,
+        a vouched one a low-priority re-check (`pause_s`) when its last full
+        verify is `reverify_s` old, else "not-due". A log whose verify ended
+        in an I/O error is retried after `retry_s`, then twice as long each
+        time, at most `max_backoff_s` ("backing-off" meanwhile), on its own:
+        it neither holds back nor is woken by the re-checks of the others."""
+        results: dict[str, str] = {}
+        with self.lock:
+            tenants = self.sealer.tenants()
+        for tenant in tenants:
+            if stop is not None and stop.is_set():
+                break
+            this_periodic, this_pause = periodic, pause_s
+            if reverify_s is not None:
+                log = self.sealer.open_log(tenant)
+                this_periodic = log is not None and log.vouched
+                this_pause = pause_s if this_periodic else 0.0
+                if this_periodic:
+                    self._backoff.pop(tenant, None)       # vouched again (e.g. a full reopen): no longer failing
+                if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
+                    results[tenant] = "not-due"
+                    continue
+                if not this_periodic and tenant in self._backoff and self._backoff[tenant][1] > time.monotonic():
+                    results[tenant] = "backing-off"
+                    continue
+            try:
+                results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause, stop=stop)
+            except Exception as exc:  # noqa: BLE001 -- fail closed, as for a failed verify
+                with self.lock:
+                    log = self.sealer.open_log(tenant)
+                    reason = f"verifying tenant {tenant!r} failed unexpectedly: {repr(exc)[:300]}"
+                    if log is not None:
+                        self._halt(log, reason)
+                    else:
+                        self.counters["verify_failures"] += 1
+                        self._fail(reason)
+                results[tenant] = "halted"
+            if results[tenant] == "error":
+                prev = self._backoff.get(tenant, (0.0, 0.0))[0]
+                wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
+                self._backoff[tenant] = (wait, time.monotonic() + wait)
+            elif results[tenant] in ("ok", "rebuilt", "stale"):
+                self._backoff.pop(tenant, None)
+            if results[tenant] == "halted":
+                break
+        # the longest current back-off of a failing log (0: none failing)
+        self.verify_backoff_s = max((w for t, (w, _) in self._backoff.items() if t in tenants), default=0.0)
+        return results
+
+    def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
+        """Seconds until `tenant`'s periodic re-check is due (0: due now)."""
+        last = self._verified_at.get(tenant, self._started_at)
+        return max(0.0, last + reverify_s - time.monotonic())
+
+    def next_wake_s(self, reverify_s: float) -> float:
+        """Seconds until the verify thread has work: a vouched log's re-check
+        due, or a failing log's back-off ending (`reverify_s` if neither)."""
+        try:
+            tenants = self.sealer.tenants()
+        except RuntimeError:
+            return 0.0
+        now = time.monotonic()
+        waits = []
+        for t in tenants:
+            log = self.sealer.open_log(t)
+            if log is None:
+                continue
+            if log.vouched:
+                waits.append(self.seconds_until_due(t, reverify_s))
+            else:
+                waits.append(max(0.0, self._backoff[t][1] - now) if t in self._backoff else 0.0)
+        return min(waits, default=reverify_s)
+
+    def vouching(self) -> bool:
+        """True when every open log has passed its full verify. Reads the
+        flags without the service lock, so `/health` answers at once even
+        while a full reopen holds it (a race only gives a momentary False)."""
+        if self.fatal is not None:
+            return False
+        try:
+            logs = [self.sealer.open_log(t) for t in self.sealer.tenants()]
+        except RuntimeError:        # the tenant map changed while it was read
+            return False
+        return all(log is not None and log.vouched for log in logs)
+
+    def health_info(self) -> dict:
+        """The /health split: `ingesting` (leaves are taken, fsynced and acked)
+        and `vouching` (every log verified in full, checkpoints are signed)."""
+        return {"ingesting": self.fatal is None, "vouching": self.vouching()}
+
     # --- health and metrics ---------------------------------------------------
     def health(self, tick_s: float) -> str | None:
         if self.fatal is not None:
@@ -359,7 +674,23 @@ class SealerService:
         with self.lock:
             tenants = self.sealer.tenants()
             pending = sum(self.sealer.pending(t) for t in tenants)
-            # every leaf is held in memory (MerkleLog, about 150 bytes each): the capacity bound
+            # leaves on disk (64 bytes each with nodes.bin); memory does not grow with it
             total = sum(self.sealer.tenant(t).size for t in tenants)
+            unvouched = sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
+            running = list(self.verify_progress.values())
+            last = [self.last_full_verify_ms.get(t) for t in tenants]
         return {**self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
-                "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING}
+                "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
+                "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,
+                "tenants_unvouched": unvouched,
+                "verify_progress_leaves": sum(done for done, _ in running),
+                "verify_total_leaves": sum(total_ for _, total_ in running),
+                # the oldest full verify of any open log (0: some log has none yet)
+                "last_full_verify_ms": min((x or 0 for x in last), default=0),
+                "tenants_allowed": len(self.tenants_allowed.tenants) if self.tenants_allowed is not None else None,
+                # 1 while the allow-list file is missing or unusable and the last good list is in use
+                "tenant_list_stale": int(self.tenants_allowed is not None and self.tenants_allowed.stale is not None),
+                # 1 while the list in use could not be saved as the last good list (retried every tick)
+                "tenant_list_unsaved": int(self.tenants_allowed is not None and self.tenants_allowed.unsaved is not None),
+                # the longest per-log back-off while a log fails with I/O errors (0: none failing)
+                "verify_backoff_s": self.verify_backoff_s}
