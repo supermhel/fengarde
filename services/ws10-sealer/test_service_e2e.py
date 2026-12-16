@@ -71,9 +71,7 @@ def payloads(bus, topic: str) -> list[dict]:
 
 def verify_checkpoint_signature(cp: dict, public_key: bytes) -> bool:
     """A verifier's check: rebuild the signed body from the message, verify with the public key."""
-    body = sealing.checkpoint_body(tenant_id=cp["tenant_id"], kind=cp["kind"], store=cp["store"],
-                                   tree_size=cp["tree_size"], root_hash=cp["root_hash"],
-                                   time_ms=cp["time_ms"], key_id=cp["key_id"])
+    body = sealing.checkpoint_body_of(cp)     # v2 (map_root, map_size, map_from) since ADR-013 Amendment 1
     return TrustedKeys([public_key]).verify(cp["key_id"], body, bytes.fromhex(cp["signature"]))
 
 
@@ -129,8 +127,10 @@ def main() -> None:
     cps = {c["tenant_id"]: c for c in payloads(bus, svc.TOPIC_CHECKPOINTS)}
     acme = cps.get("acme", {})
     check(set(acme) == {"v", "tenant_id", "kind", "tree_size", "root_hash", "time_ms", "key_id", "signature",
-                        "prev_tree_size", "consistency_proof", "store"},
-          f"a checkpoint message has the ADR-013 fields ({sorted(acme)})")
+                        "prev_tree_size", "consistency_proof", "store", "map_root", "map_size", "map_from"},
+          f"a checkpoint message has the ADR-013 fields, with Amendment 1's map ({sorted(acme)})")
+    check(acme.get("map_from") == 0 and acme.get("map_size") == 3,
+          f"a new tenant's map starts at leaf 0 and holds its 3 documents ({acme.get('map_from')}, {acme.get('map_size')})")
     check(acme.get("tree_size") == 3 and acme.get("kind") == "regular" and acme.get("store") == "local"
           and acme.get("prev_tree_size") == 0 and acme.get("consistency_proof") == []
           and acme.get("key_id") == signer.key_id,

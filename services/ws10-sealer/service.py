@@ -87,6 +87,8 @@ TOPIC_IN = "seal.leaves"
 GROUP = "cg-seal"
 TOPIC_RECEIPTS = "seal.receipts"
 TOPIC_CHECKPOINTS = "seal.checkpoints"
+TOPIC_CATCHUP = "seal.catchup"             # ADR-013 Amendment 1: receipts replayed by WS-3's catch-up command
+GROUP_CATCHUP = "cg-seal-catchup"
 DEADLETTER = f"{TOPIC_IN}.deadletter"
 RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 leaves per message
 DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
@@ -125,6 +127,28 @@ def parse_leaf(payload: Any) -> dict:
             "leaf_hash": sealing.leaf_hash(leaf_input)}
 
 
+def parse_catchup(payload: Any) -> dict:
+    """Validate one `seal.catchup` payload ({v: 1, tenant_id, leaf_index,
+    doc_type, doc_id, doc_sha256}). Raises InvalidLeaf."""
+    if not isinstance(payload, dict):
+        raise InvalidLeaf("payload is not an object")
+    if payload.get("v") != 1:
+        raise InvalidLeaf("v must be 1")
+    li = payload.get("leaf_index")
+    if not isinstance(li, int) or isinstance(li, bool) or li < 0:
+        raise InvalidLeaf("leaf_index must be a non-negative integer")
+    tenant = payload.get("tenant_id")
+    if not isinstance(tenant, str):
+        raise InvalidLeaf("tenant_id must be a non-empty string")
+    try:
+        log_store.tenant_dir(Path("."), tenant)
+        leaf_input = sealing.doc_leaf_input(tenant, payload.get("doc_type"), payload.get("doc_id"),
+                                            payload.get("doc_sha256"))
+    except ValueError as exc:
+        raise InvalidLeaf(str(exc)) from None
+    return {"tenant_id": tenant, "leaf_index": li, "leaf_input": leaf_input}
+
+
 REQUEUE_KEYS = frozenset({"topic", "group", "reason", "payload"})
 
 
@@ -152,10 +176,30 @@ def checkpoint_message(log: log_store.TenantLog, cp: dict, prev: Any = _LOOKUP) 
         prev = log.checkpoints[idx - 1] if idx > 0 else None
     prev_size = prev["tree_size"] if prev else 0
     proof = log.log.consistency_proof(prev_size, cp["tree_size"]) if 0 < prev_size < cp["tree_size"] else []
-    return {"v": 1, "tenant_id": cp["tenant_id"], "kind": cp["kind"], "tree_size": cp["tree_size"],
-            "root_hash": cp["root_hash"], "time_ms": cp["time_ms"], "key_id": cp["key_id"],
-            "signature": cp["_sig"].hex(), "prev_tree_size": prev_size,
-            "consistency_proof": sealing.proof_to_hex(proof), "store": cp["store"]}
+    msg = {"v": 1, "tenant_id": cp["tenant_id"], "kind": cp["kind"], "tree_size": cp["tree_size"],
+           "root_hash": cp["root_hash"], "time_ms": cp["time_ms"], "key_id": cp["key_id"],
+           "signature": cp["_sig"].hex(), "prev_tree_size": prev_size,
+           "consistency_proof": sealing.proof_to_hex(proof), "store": cp["store"]}
+    if cp.get("scheme") == sealing.CHECKPOINT_SCHEME_V2:       # ADR-013 Amendment 1
+        msg.update(map_root=cp["map_root"], map_size=cp["map_size"], map_from=cp["map_from"])
+    return msg
+
+
+class CatchupHandler:
+    """The `seal.catchup` handler for the shared runner (single and batch)."""
+
+    batch_max = 1000
+
+    def __init__(self, service: "SealerService"):
+        self.service = service
+
+    def __call__(self, payload: dict) -> None:
+        result = self.handle_batch([payload])[0]
+        if result is not None:
+            raise result
+
+    def handle_batch(self, payloads: list) -> list[Exception | None]:
+        return self.service.handle_catchup_batch(payloads)
 
 
 class SealerService:
@@ -183,7 +227,8 @@ class SealerService:
                          "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0,
                          "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
                          "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
-                         "requeued_leaves": 0}
+                         "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0,
+                         "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0}
         self.tenants_allowed = tenants
         if tenants is not None and tenants.stale is not None:
             self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
@@ -383,6 +428,62 @@ class SealerService:
         except Exception as exc:  # noqa: BLE001 -- redelivery re-publishes through the dedupe map
             return exc
         return None
+
+    # --- seal.catchup (ADR-013 Amendment 1, owner answer 2) ---------------------
+    def handle_catchup_batch(self, payloads: list) -> list[Exception | None]:
+        """Record catch-up inputs, gap-free (`TenantLog.add_catchup`). Every
+        record that is not taken (invalid, a tenant not allowed or without a
+        log, a duplicate, a gap, a record that does not match its leaf) is
+        counted and acked: the catch-up is a one-shot command that can be run
+        again. Only an I/O error leaves the batch unacked."""
+        results: list[Exception | None] = [None] * len(payloads)
+        if self.fatal is not None:
+            return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(payloads)
+        by_tenant: dict[str, list[tuple[int, dict]]] = {}
+        for i, payload in enumerate(payloads):
+            try:
+                rec = parse_catchup(payload)
+            except InvalidLeaf as exc:
+                self.counters["catchup_invalid"] += 1
+                _log.warn("invalid seal.catchup message dropped", reason=str(exc))
+                continue
+            if self.tenants_allowed is not None and not self.tenants_allowed.allows(rec["tenant_id"]):
+                self.counters["catchup_invalid"] += 1
+                continue
+            by_tenant.setdefault(rec["tenant_id"], []).append((i, rec))
+        for tenant, items in by_tenant.items():
+            with self.lock:
+                if self.fatal is not None:
+                    err: Exception | None = RuntimeError(f"sealer stopped: {self.fatal}")
+                elif self.sealer.open_log(tenant) is None:
+                    self.counters["catchup_no_log"] += len(items)
+                    continue
+                else:
+                    err = None
+                    try:
+                        statuses = self.sealer.add_catchup(tenant, [(r["leaf_index"], r["leaf_input"]) for _, r in items],
+                                                           self.clock())
+                        for s in statuses:
+                            self.counters[f"catchup_{s}"] += 1
+                        if "gap" in statuses:
+                            log = self.sealer.tenant(tenant)
+                            _log.warn("catch-up stopped at a gap: the leaf below the run held has no matching "
+                                      "receipt; documents below it keep the WP-4 limits", tenant=tenant,
+                                      next_needed=log.index.frontier - 1)
+                    except log_store.LogPoisoned as exc:
+                        self._poisoned(tenant, exc)
+                        err = exc
+                    except log_store.LogIntegrityError as exc:
+                        self._fail(f"tenant {tenant!r}: {exc}")
+                        err = exc
+                    except Exception as exc:  # noqa: BLE001 -- not acked, redelivered
+                        self.counters["tenant_errors"] += 1
+                        _log.error("recording catch-up inputs failed; not acked", tenant=tenant, error=repr(exc))
+                        err = exc
+            if err is not None:
+                for i, _ in items:
+                    results[i] = err
+        return results
 
     # --- checkpoints ----------------------------------------------------------
     def tick(self) -> dict:

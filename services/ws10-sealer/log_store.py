@@ -70,6 +70,7 @@ One process per store root: two writers on one root are not prevented here
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -81,6 +82,7 @@ from typing import Any, BinaryIO, Callable, NamedTuple
 
 from shared import sealing
 
+import seal_index
 import tile_store
 
 STORE_KIND = "local"
@@ -111,11 +113,14 @@ MAX_CHECKPOINT_LINE = 64 * 1024
 
 class VerifyJob(NamedTuple):
     """A snapshot for `TenantLog.verify_files`: tree size, the frontier the
-    open log holds at that size, and how many checkpoints to check."""
+    open log holds at that size, how many checkpoints to check, and the map
+    state (root record, record count, size, root hash) the open log holds as
+    of the last of them (ADR-013 Amendment 1; empty when it has no index)."""
 
     size: int
     frontier: tuple
     checkpoints: int
+    index: tuple = ()
 
 
 class VerifyResult(NamedTuple):
@@ -324,6 +329,7 @@ class TenantLog:
         self.vouched = True                      # False after a fast open, until verify_files passes
         self.open_mode = "full"
         self.fast_fallback: str | None = None    # why a fast open fell back to the full one
+        self.index = seal_index.DocIndex(self.dir, tenant_id)   # ADR-013 Amendment 1
         self._open_dir()
         if fast:
             self._open_fast()
@@ -367,6 +373,15 @@ class TenantLog:
         lsize = leaves_path.stat().st_size if leaves_path.exists() else 0
         whole = lsize - lsize % sealing.HASH_SIZE
         n_leaves = whole // sealing.HASH_SIZE
+        # ADR-013 Amendment 1: a leaf past the last stored input was appended but its
+        # input never reached the disk, so neither was fsynced: no receipt and no
+        # checkpoint can cover it. It is cut with the repairs below.
+        reach = self._index_precheck(n_leaves)
+        orphans = reach is not None and reach < n_leaves
+        if orphans:
+            assert reach is not None
+            n_leaves = reach
+            whole = n_leaves * sealing.HASH_SIZE
         stream = self.log.stream(n_leaves, self.dir / f".{NODES}.rebuild")
         tail, keep, tail_cp = b"", 0, None
         try:
@@ -397,6 +412,7 @@ class TenantLog:
                     except LogIntegrityError:
                         tail_cp = None
             stream.finish()
+            rest = self._index_replay(tail_cp, n_leaves)
         except BaseException:
             stream.abort()
             raise
@@ -407,7 +423,9 @@ class TenantLog:
             with open(leaves_path, "rb") as f:
                 f.seek(whole)
                 torn = f.read()
-            self._quarantine(leaves_path, torn, whole, "a partial leaf hash")
+            self._quarantine(leaves_path, torn, whole,
+                             f"{len(torn) // sealing.HASH_SIZE} leaves without a stored input (appended, never "
+                             f"fsynced with their inputs)" if orphans else "a partial leaf hash")
         if tail:
             if tail_cp is not None:
                 with _open_append(cps_path) as fa:
@@ -418,8 +436,110 @@ class TenantLog:
                                     f"(line {tail_cp['_line']}) that lacked its newline")
             else:
                 self._quarantine(cps_path, tail, keep, "a partial checkpoint line")
+        self._index_repair(rest)
 
         self._fsync_at_open()
+        self._index_create()
+
+    # --- the per-document index (ADR-013 Amendment 1; seal_index.py) ------------
+    def _index_error(self, exc: BaseException) -> LogIntegrityError:
+        return LogIntegrityError(f"tenant {self.tenant_id!r}: per-document index: {exc}")
+
+    def _index_precheck(self, n_leaves: int) -> int | None:
+        """How many leaves the stored inputs reach (None: no index yet)."""
+        if not self.index.exists():
+            return None
+        try:
+            self.index.read_header()
+            last = seal_index.last_line_index(self.index.inputs_path)
+        except (seal_index.IndexCorrupt, OSError) as exc:
+            raise self._index_error(exc) from None
+        assert self.index.N is not None
+        if n_leaves < self.index.N:
+            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {LEAVES} holds {n_leaves} leaves, fewer than the "
+                                    f"{self.index.N} it held when the per-document index started")
+        return self.index.N if last is None else max(self.index.N, last + 1)
+
+    def _index_replay(self, tail_cp: dict | None, n_leaves: int) -> dict | None:
+        """Replay every checkpoint's map update against the index files (no
+        writes); returns what the repairs must cut, None without an index."""
+        try:
+            leaves = open(self.dir / LEAVES, "rb") if (self.dir / LEAVES).exists() else None
+            try:
+                for cp in self.checkpoints:
+                    self.index.replay_checkpoint(cp, leaves)   # type: ignore[arg-type]
+                if tail_cp is not None:
+                    self.index.replay_checkpoint(tail_cp, leaves)   # type: ignore[arg-type]
+                if self.index.N is None:
+                    return None
+                if leaves is None:
+                    if n_leaves:
+                        raise seal_index.IndexCorrupt(f"{LEAVES} is missing")
+                    return self.index.scan_rest(0, io.BytesIO())
+                return self.index.scan_rest(n_leaves, leaves)
+            finally:
+                if leaves is not None:
+                    leaves.close()
+        except (seal_index.IndexCorrupt, OSError) as exc:
+            raise self._index_error(exc) from None
+
+    def _index_repair(self, rest: dict | None) -> None:
+        if rest is None:
+            return
+        for path, keep, size, what in (
+                (self.index.inputs_path, rest["inputs_keep"], rest["inputs_size"],
+                 "input lines past the stored leaves, or a torn line"),
+                (self.index.catchup_path, rest["catchup_keep"], rest["catchup_size"], "a torn catch-up line"),
+                (self.index.map_path, rest["map_keep"], rest["map_size"],
+                 "map records past the last checkpoint (written, the checkpoint was not)")):
+            if size > keep:
+                with open(path, "rb") as f:
+                    f.seek(keep)
+                    torn = f.read()
+                self._quarantine(path, torn, keep, what)
+
+    def _index_create(self) -> None:
+        """Start the index of a log that has none: leaves below the current
+        size predate it (the catch-up can cover them later)."""
+        if self.index.exists():
+            return
+        seal_index.create(self.dir, self.size)
+        _fsync_dir(self.dir)
+        self.index.read_header()
+
+    def _index_fast(self, n: int) -> str | None:
+        """The fast open's index load: the state as of the last checkpoint, its
+        root record against the signed root, and the lines after it. Returns
+        why the full open must run instead, or None."""
+        idx = self.index
+        if not idx.exists():
+            return f"no {seal_index.st.INPUTS} yet"
+        try:
+            idx.read_header()
+            assert idx.N is not None
+            if n < idx.N:
+                return f"{LEAVES} holds fewer leaves than the index started at"
+            top = self.checkpoints._last
+            if top is not None and top.get("scheme") == sealing.CHECKPOINT_SCHEME_V2:
+                local = top.get("_local")
+                if not isinstance(local, dict) or sorted(local) != list(seal_index.LOCAL_KEYS):
+                    return "the last checkpoint has no local index pointers"
+                idx.fwd_upto, idx.fwd_off = top["tree_size"], local["inputs_bytes"]
+                idx.back_off = local["catchup_bytes"]
+                idx.back_from = seal_index.line_index_before(idx.catchup_path, idx.back_off, idx.N)
+                idx.applied_gap = top["map_from"] - 1 if top["map_from"] > idx.back_from else -1
+                idx.root_ptr, idx.records = local["map_ptr"], local["map_records"]
+                idx.size, idx.root_hash = top["map_size"], bytes.fromhex(top["map_root"])
+                idx.seen_v2 = True
+                idx.check_root_record()
+            with open(self.dir / LEAVES, "rb") as leaves:
+                rest = idx.scan_rest(n, leaves)
+        except (seal_index.IndexCorrupt, OSError, ValueError, KeyError, TypeError) as exc:
+            return f"the per-document index does not load ({exc})"
+        if (rest["inputs_keep"], rest["catchup_keep"], rest["map_keep"], rest["forward_end"]) != (
+                rest["inputs_size"], rest["catchup_size"], rest["map_size"], n):
+            return "the per-document index files need a repair"
+        return None
 
     def _fsync_at_open(self) -> None:
         # 4. the leaves a previous process appended may never have been fsynced
@@ -448,6 +568,7 @@ class TenantLog:
             self.fast_fallback = why
             self.log = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
             self.checkpoints = CheckpointIndex(self.dir / CHECKPOINTS, self._load_stored)
+            self.index = seal_index.DocIndex(self.dir, self.tenant_id)
             self._open()
             return
         self._fsync_at_open()
@@ -496,14 +617,16 @@ class TenantLog:
                 return f"the last checkpoint's root does not match {NODES}"
         except (tile_store.TreeReadError, sealing.ProofError) as exc:
             return f"reading the tree failed ({exc})"
-        return None
+        return self._index_fast(n)
 
     # --- the background verify (a fast-opened log, and the periodic re-check) ----
     def verify_job(self) -> "VerifyJob":
         """What the next :meth:`verify_files` checks: the log as it stands now.
         Take it under the service lock; run `verify_files` without it."""
         size, frontier = self.log.frontier()
-        return VerifyJob(size, frontier, len(self.checkpoints))
+        idx = self.index
+        state = (idx.root_ptr, idx.records, idx.size, idx.root_hash) if idx.N is not None else ()
+        return VerifyJob(size, frontier, len(self.checkpoints), state)
 
     def verify_files(self, job: "VerifyJob", *, on_progress: Callable[[int], None] | None = None,
                      pause_s: float = 0.0, stop: Any = None) -> "VerifyResult":
@@ -533,7 +656,10 @@ class TenantLog:
         who = f"tenant {self.tenant_id!r}"
         scratch = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
         stream = tile_store.TreeStream(scratch, job.size, None, on_chunk=chunk)
+        replay: seal_index.DocIndex | None = None
+        leaves_f: BinaryIO | None = None
         try:
+            replay = self.index.fresh() if self.index.exists() else seal_index.DocIndex(self.dir, self.tenant_id)
             prev: dict | None = None
             if job.checkpoints:
                 with open(self.dir / CHECKPOINTS, "rb") as f:
@@ -556,10 +682,15 @@ class TenantLog:
                         if scratch.root().hex() != cp["root_hash"]:
                             return VerifyResult(False, "log", f"{who}: stored leaves do not match checkpoint {n} "
                                                               f"(tree_size {cp['tree_size']})")
+                        if leaves_f is None:
+                            leaves_f = open(self.dir / LEAVES, "rb")
+                        replay.replay_checkpoint(cp, leaves_f)
                         prev = cp
             stream.finish()
         except _Stopped:
             return VerifyResult(False, "stopped", "")
+        except seal_index.IndexCorrupt as exc:
+            return VerifyResult(False, "log", f"{who}: per-document index: {exc}")
         except LogIntegrityError as exc:
             return VerifyResult(False, "log", str(exc))
         except tile_store.TreeReadError as exc:
@@ -568,8 +699,13 @@ class TenantLog:
             return VerifyResult(False, "error", f"{who}: reading the log failed ({exc!r})")
         finally:
             stream.abort()
+            if leaves_f is not None:
+                leaves_f.close()
         if on_progress is not None:
             on_progress(job.size)
+        if job.index and replay is not None and (
+                replay.root_ptr, replay.records, replay.size, replay.root_hash) != job.index:
+            return VerifyResult(False, "nodes", f"{who}: the map state held in memory does not match the files")
         if stream.mismatch_at is not None:
             return VerifyResult(False, "nodes", f"{who}: {NODES} differs from the hashes recomputed from {LEAVES} "
                                                 f"(node {stream.mismatch_at})")
@@ -627,7 +763,7 @@ class TenantLog:
         except (ValueError, KeyError, TypeError, RecursionError) as exc:   # UnicodeError is a ValueError
             raise LogIntegrityError(f"tenant {self.tenant_id!r}: {CHECKPOINTS} line {n} unreadable "
                                     f"({type(exc).__name__}: {str(exc)[:200]})") from None
-        return {**body, "_body": body_bytes, "_sig": sig, "_line": n}
+        return {**body, "_body": body_bytes, "_sig": sig, "_line": n, "_local": rec.get("local")}
 
     def _load_stored(self, line: bytes, n: int) -> dict:
         """A stored checkpoint line read back after open (CheckpointIndex):
@@ -641,12 +777,10 @@ class TenantLog:
         n = cp["_line"]
         who = f"tenant {self.tenant_id!r}: checkpoint {n}"
         try:
-            rebuilt = sealing.checkpoint_body(
-                tenant_id=cp["tenant_id"], kind=cp["kind"], store=cp["store"], tree_size=cp["tree_size"],
-                root_hash=cp["root_hash"], time_ms=cp["time_ms"], key_id=cp["key_id"])
+            rebuilt = sealing.checkpoint_body_of({k: v for k, v in cp.items() if not k.startswith("_")})
         except (KeyError, ValueError, TypeError) as exc:
             raise LogIntegrityError(f"{who} malformed ({exc})") from None
-        if rebuilt != cp["_body"] or cp.get("scheme") != sealing.CHECKPOINT_SCHEME:
+        if rebuilt != cp["_body"] or cp.get("scheme") not in sealing.CHECKPOINT_SCHEMES:
             raise LogIntegrityError(f"{who} is not in canonical form")
         if cp["tenant_id"] != self.tenant_id:
             raise LogIntegrityError(f"{who} names tenant {cp['tenant_id']!r}")
@@ -719,6 +853,11 @@ class TenantLog:
         if self.size == 0:
             return
         try:
+            if self.index.N is not None:
+                # an input is durable before its leaf, so a durable leaf always has its input
+                with self._poison_on_error(f"fsync of {seal_index.st.INPUTS}"):
+                    with _open_append(self.index.inputs_path) as f:
+                        os.fsync(f.fileno())
             with self._poison_on_error(f"fsync of {LEAVES}"):
                 with _open_append(self.dir / LEAVES) as f:
                     os.fsync(f.fileno())
@@ -786,19 +925,31 @@ class TenantLog:
         tmp.write_text(f"{int(n)}\n", encoding="ascii")
         os.replace(tmp, self.dir / PUBLISHED)
 
-    def append(self, leaf_hashes: list[bytes]) -> list[int]:
+    def append(self, leaf_hashes: list[bytes], inputs: list | None = None) -> list[int]:
         """Append leaf hashes (in order); returns their leaf indexes. Written
         (not yet fsynced) before the in-memory tree changes, and undone if the
-        write fails, so the tree and the file never disagree."""
+        write fails, so the tree and the file never disagree.
+
+        `inputs` are the leaf inputs, one per hash (ADR-013 Amendment 1): each
+        is written to `inputs.log` before its leaf, and must hash to it. An
+        input that is None, or not a document or raw leaf input of this
+        tenant, is stored as a gap: the map cannot vouch for documents below it."""
         for h in leaf_hashes:
             if not isinstance(h, bytes) or len(h) != sealing.HASH_SIZE:
                 raise ValueError("leaf hash must be 32 bytes")
+        if inputs is not None:
+            if len(inputs) != len(leaf_hashes):
+                raise ValueError("one input per leaf hash")
+            for h, x in zip(leaf_hashes, inputs):
+                if x is not None and (not isinstance(x, bytes) or sealing.leaf_hash(x) != h):
+                    raise ValueError("an input does not hash to its leaf")
         if not leaf_hashes:
             return []
         self._check_writable()
         expected = self.size * sealing.HASH_SIZE
         path = self.dir / LEAVES
         new_file = not path.exists()
+        undo_inputs = self._append_inputs(inputs if inputs is not None else [None] * len(leaf_hashes))
         with _open_append(path) as f:
             actual = os.fstat(f.fileno()).st_size
             if actual != expected:
@@ -809,7 +960,9 @@ class TenantLog:
                 _write_all(f, b"".join(leaf_hashes))
             except BaseException as exc:
                 self._undo(f, expected, LEAVES, exc)
+                undo_inputs(exc)
                 raise
+        self.index.note_appended(*self._inputs_pending)
         if new_file:
             with self._poison_on_error(f"fsync of the directory entry for a new {LEAVES}"):
                 _fsync_dir(self.dir)
@@ -818,7 +971,148 @@ class TenantLog:
         with self._poison_on_error(f"writing {NODES}"):
             return self.log.append_hashes(leaf_hashes)
 
-    def write_checkpoint(self, body: bytes, sig: bytes) -> dict:
+    def _append_inputs(self, inputs: list) -> Callable[[BaseException], None]:
+        """Write the input lines of the leaves about to be appended (before the
+        leaves). Returns the undo for a failed leaf write."""
+        idx = self.index
+        self._inputs_pending = (0, 0, -1)
+        if idx.N is None:
+            return lambda exc: None
+        data, gap = idx.encode_inputs(self.size, inputs)
+        start = idx.inputs_bytes
+        with _open_append(idx.inputs_path) as f:
+            actual = os.fstat(f.fileno()).st_size
+            if actual != start or idx.fwd_end != self.size:
+                self._poisoned = (f"tenant {self.tenant_id!r}: {seal_index.st.INPUTS} holds {actual} bytes for "
+                                  f"{idx.fwd_end} leaves, the log expects {start} for {self.size}; reopen the log "
+                                  "to re-verify it")
+                raise LogPoisoned(self._poisoned)
+            try:
+                _write_all(f, data)
+            except BaseException as exc:
+                self._undo(f, start, seal_index.st.INPUTS, exc)
+                raise
+        self._inputs_pending = (len(inputs), len(data), gap)
+
+        def undo(exc: BaseException) -> None:
+            with open(idx.inputs_path, "r+b", buffering=0) as f:
+                self._undo(f, start, seal_index.st.INPUTS, exc)
+        return undo
+
+    def add_catchup(self, records: list[tuple[int, bytes]]) -> list[str]:
+        """The gap-free catch-up (owner answer 2): record the inputs of leaves
+        below the index's start, recovered from receipts. Each record is taken
+        only for the leaf just below the run already held (`frontier - 1`),
+        and only if it is a document leaf input of this tenant whose hash
+        equals `leaves.bin` at that index. Returns one status per record:
+        "accepted", "duplicate" (already held), "gap" (not the next leaf: the
+        catch-up stops there) or "refused" (does not match the leaf). The
+        accepted lines are fsynced before this returns; the next checkpoint
+        applies them to the map."""
+        self._check_writable()
+        idx = self.index
+        if idx.N is None:
+            raise ValueError("this log has no per-document index")
+        out: list[str] = []
+        lines: list[bytes] = []
+        frontier = idx.frontier
+        with open(self.dir / LEAVES, "rb") as leaves:
+            for index, leaf_input in records:
+                if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+                    out.append("refused")
+                    continue
+                if index >= frontier:
+                    out.append("duplicate")
+                    continue
+                if index != frontier - 1:
+                    out.append("gap")
+                    continue
+                try:
+                    doc = seal_index.st.doc_of_input(leaf_input)
+                    leaves.seek(index * sealing.HASH_SIZE)
+                    ok = (doc is not None and doc[0] == self.tenant_id
+                          and leaves.read(sealing.HASH_SIZE) == sealing.leaf_hash(leaf_input)
+                          and seal_index.storable(self.tenant_id, leaf_input))
+                except (ValueError, TypeError, UnicodeDecodeError, AttributeError):
+                    ok = False
+                if not ok:
+                    out.append("refused")
+                    continue
+                lines.append(seal_index.st.input_line(index, leaf_input))
+                frontier -= 1
+                out.append("accepted")
+        if not lines:
+            return out
+        data = b"".join(lines)
+        path = idx.catchup_path
+        new_file = not path.exists()
+        with _open_append(path) as f:
+            start = os.fstat(f.fileno()).st_size
+            if start != idx.catchup_bytes:
+                self._poisoned = (f"tenant {self.tenant_id!r}: {seal_index.st.CATCHUP} holds {start} bytes, the log "
+                                  f"expects {idx.catchup_bytes}; reopen the log to re-verify it")
+                raise LogPoisoned(self._poisoned)
+            try:
+                _write_all(f, data)
+            except BaseException as exc:
+                self._undo(f, start, seal_index.st.CATCHUP, exc)
+                raise
+            with self._poison_on_error(f"fsync of {seal_index.st.CATCHUP}"):
+                os.fsync(f.fileno())
+        if new_file:
+            with self._poison_on_error(f"fsync of the directory entry for a new {seal_index.st.CATCHUP}"):
+                _fsync_dir(self.dir)
+        idx.note_catchup(len(lines), len(data))
+        return out
+
+    def catchup_unapplied(self) -> bool:
+        """Catch-up lines held that no checkpoint has applied yet."""
+        return self.index.N is not None and self.index.catchup_bytes > self.index.back_off
+
+    def _write_map(self, prep: "seal_index.Prepared") -> None:
+        """Append and fsync a checkpoint's map records (before its line)."""
+        records = prep.delta.records
+        if not records:
+            return
+        idx = self.index
+        path = idx.map_path
+        new_file = not path.exists()
+        expected = idx.records * seal_index.st.MAP_REC
+        with _open_append(path) as f:
+            actual = os.fstat(f.fileno()).st_size
+            if actual > expected and actual % seal_index.st.MAP_REC == 0:
+                # records of a checkpoint whose line write failed and was undone:
+                # no checkpoint points at them, so they are cut before the retry
+                with self._poison_on_error(f"cutting unreferenced {seal_index.st.MAP} records"):
+                    f.truncate(expected)
+                    os.fsync(f.fileno())
+                actual = expected
+            if actual != expected:
+                self._poisoned = (f"tenant {self.tenant_id!r}: {seal_index.st.MAP} holds {actual} bytes, the log "
+                                  f"expects {expected}; reopen the log to re-verify it")
+                raise LogPoisoned(self._poisoned)
+            try:
+                _write_all(f, b"".join(records))
+            except BaseException as exc:
+                self._undo(f, expected, seal_index.st.MAP, exc)
+                raise
+            with self._poison_on_error(f"fsync of {seal_index.st.MAP}"):
+                os.fsync(f.fileno())
+        if new_file:
+            with self._poison_on_error(f"fsync of the directory entry for a new {seal_index.st.MAP}"):
+                _fsync_dir(self.dir)
+
+    def prepare_checkpoint(self) -> "seal_index.Prepared | None":
+        """The map update the next checkpoint signs (None: no index, v1)."""
+        self._check_writable()
+        if self.index.N is None:
+            return None
+        try:
+            return self.index.prepare(self.size)
+        except (seal_index.IndexCorrupt, OSError) as exc:
+            raise self._index_error(exc) from None
+
+    def write_checkpoint(self, body: bytes, sig: bytes, prep: "seal_index.Prepared | None" = None) -> dict:
         """Persist a signed checkpoint. It must pass exactly the checks a stored
         checkpoint passes at load (canonical form, tenant, signature, store,
         order, root over the stored leaves); otherwise ValueError and nothing
@@ -831,12 +1125,18 @@ class TenantLog:
         re-verifying it."""
         self._check_writable()
         try:
-            line = json.dumps({"body": body.decode("ascii"), "sig": sig.hex()}, separators=(",", ":")).encode("ascii")
+            rec: dict[str, Any] = {"body": body.decode("ascii"), "sig": sig.hex()}
+            if prep is not None:
+                rec["local"] = prep.local
+            line = json.dumps(rec, separators=(",", ":"), sort_keys=True).encode("ascii")
             cp = self._parse_line(line, len(self.checkpoints) + 1)
             self._validate(cp, self.last_checkpoint)
+            self._match_prepared(cp, prep)
         except (LogIntegrityError, ValueError, AttributeError) as exc:
             raise ValueError(f"refusing to write the checkpoint: {exc}") from None
         self.sync()
+        if prep is not None:
+            self._write_map(prep)
         path = self.dir / CHECKPOINTS
         new_file = not path.exists()
         with _open_append(path) as f:
@@ -852,4 +1152,23 @@ class TenantLog:
             with self._poison_on_error(f"fsync of the directory entry for a new {CHECKPOINTS}"):
                 _fsync_dir(self.dir)
         self.checkpoints._add(start, cp)
+        if prep is not None:
+            self.index.commit(prep)
         return cp
+
+    def _match_prepared(self, cp: dict, prep: "seal_index.Prepared | None") -> None:
+        """A v2 checkpoint signs exactly the prepared map update; a v1 one is
+        refused once the log has a v2 checkpoint or an index to sign."""
+        if cp.get("scheme") == sealing.CHECKPOINT_SCHEME_V2:
+            if prep is None:
+                raise ValueError("a v2 checkpoint needs its prepared map update")
+            if (cp["tree_size"] != prep.tree_size or cp["map_root"] != prep.delta.root_hash.hex()
+                    or cp["map_size"] != prep.delta.size or cp["map_from"] != prep.map_from):
+                raise ValueError("the checkpoint does not sign the prepared map update")
+            if prep.tree_size != self.size:
+                raise ValueError("the prepared map update is stale")
+        else:
+            if prep is not None:
+                raise ValueError("a v1 checkpoint carries no map update")
+            if self.index.seen_v2:
+                raise ValueError("a v1 checkpoint after a v2 checkpoint")
