@@ -1,5 +1,6 @@
-"""OCSF profile contract test (roadmap S6): FENGARDE emits OCSF ``contracts/ocsf-profile.json:ocsf_version``
-with exactly the profile deviations that file and ``contracts/ocsf-classes.md`` declare.
+"""OCSF mapping contract test (roadmap S6): FENGARDE events name OCSF ``contracts/ocsf-profile.json:ocsf_version``,
+and the class / activity deviations and per-source mismatches that file and ``contracts/ocsf-classes.md`` declare
+are kept in step. It does not prove strict OCSF validity: the attribute-level gaps are measured by S6b (PR #282).
 
 Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check passes. Zero infra. Run:
 
@@ -9,14 +10,16 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 (ws2 mock samples + every twin storyline's raw records, seed 7) carries it in ``metadata.version``.
   (b) PAIRS     every emitted (class_uid, activity_id) is declared in the profile; the profile's classes are exactly
                 the schema's class_uid enum.
-  (c) DEVIATIONS recomputed from the captions, never read from a flag: a class deviates when OCSF names its uid
+  (c) DEVIATIONS recomputed from the hand-written captions, never read from a flag: a class deviates when OCSF names its uid
                 differently or files the meaning under another uid; an activity deviates when its class does or its
                 FENGARDE meaning differs from the upstream caption at that id. ``contracts/ocsf-classes.md`` lists
-                exactly that set (no more, no less), and ``status_id`` (not emitted) is listed too.
+                exactly that set (no more, no less), and ``status_id`` (not emitted) is listed too. Its
+                per-source mismatch table equals the profile's ``source_mismatches``, and its
+                attribute-level gaps section names the undefined ``siem`` object.
   (d) WORDING   public docs never call FENGARDE "OCSF-conformant" / "compliant"; README and the claims register
-                name the version with the profile deviations.
-  (e) NEGATIVE  an event still saying 1.1.0, an undeclared pair, and a deviation table that lost a row are each
-                caught by the checks above.
+                say the events name the version but do not yet validate against it.
+  (e) NEGATIVE  an event still saying 1.1.0, an undeclared pair, a deviation table that lost a row and a mismatch
+                table that lost a row are each caught.
 """
 from __future__ import annotations
 
@@ -35,7 +38,10 @@ PROFILE = json.loads((ROOT / "contracts" / "ocsf-profile.json").read_text(encodi
 SCHEMA = json.loads((ROOT / "contracts" / "ocsf-event.schema.json").read_text(encoding="utf-8"))
 CLASSES_MD = ROOT / "contracts" / "ocsf-classes.md"
 _FAILURES: list = []
-_DEV_HEADER = "## FENGARDE profile deviations"
+_DEV_HEADER = "## FENGARDE mapping deviations"
+_MISMATCH_HEADER = "## Per-source mismatches"
+_GAPS_HEADER = "## Attribute-level gaps"
+_MISMATCH_ROW = re.compile(r"^\|\s*`(\d{4}/\d{1,2})`\s*\|\s*`(\w+)`\s*\|", re.M)
 _PAIR = re.compile(r"`(\d{4})/(\d{1,2}|\*)`")
 
 
@@ -107,6 +113,19 @@ def deviations(profile: dict) -> set:
     return out
 
 
+def _section(md: str, header: str) -> str:
+    return md.split(header, 1)[1].split("\n## ", 1)[0] if header in md else ""
+
+
+def declared_mismatches(profile: dict) -> set:
+    """``{("6003/1", "opcua_audit"), ...}`` from the profile's ``source_mismatches``."""
+    return {(m["pair"], m["source"]) for m in profile.get("source_mismatches", [])}
+
+
+def documented_mismatches(md: str) -> set:
+    return set(_MISMATCH_ROW.findall(_section(md, _MISMATCH_HEADER)))
+
+
 def documented_deviations(md: str) -> set:
     if _DEV_HEADER not in md:
         return set()
@@ -156,6 +175,15 @@ def test_deviations() -> None:
                 "6005/4", "6005/5"}
     _check("(c) the recomputed set is the one measured against OCSF 1.10 on 2026-12-03 (change both together)",
            dev == expected, f"now {sorted(dev)}")
+    mism = declared_mismatches(PROFILE)
+    _check("(c) the per-source mismatch table lists exactly the profile's source_mismatches",
+           bool(mism) and documented_mismatches(md) == mism,
+           f"profile {sorted(mism)}, doc {sorted(documented_mismatches(md))}")
+    declared = {f"{c}/{a}" for c, v in PROFILE["classes"].items() for a in v["activities"]}
+    _check("(c) every source mismatch names a declared pair", {pr for pr, _ in mism} <= declared)
+    gaps = _section(md, _GAPS_HEADER)
+    _check("(c) the attribute-level gaps section names the undefined siem object and the S6b measurement",
+           "`siem`" in gaps and "metadata.schema_version" in gaps and "#282" in gaps)
 
 
 def test_wording() -> None:
@@ -165,7 +193,7 @@ def test_wording() -> None:
     hits = [f"{p}: {m.group(0)}" for p, t in texts.items() for m in banned.finditer(t)]
     _check("(d) no public doc calls FENGARDE OCSF-conformant / compliant", not hits, str(hits))
     v = PROFILE["ocsf_version"]
-    phrase = f"OCSF {v} with the FENGARDE profile deviations"
+    phrase = f"name OCSF {v} but do not yet validate against it"
     _check(f"(d) README and the claims register say '{phrase}'",
            phrase in re.sub(r"\s+", " ", texts["README.md"]) and phrase in re.sub(r"\s+", " ", texts["docs/claims.yml"]))
     _check("(d) the schema's metadata.version description names the profile version, not 1.1.0",
@@ -190,6 +218,9 @@ def test_negative(events: list) -> None:
     p2["classes"]["3002"]["activities"]["4"]["fengarde"] = "Service Ticket Request"
     _check("(e) the deviation set comes from the captions: renaming 3002/4 to the upstream caption drops it",
            "3002/4" not in deviations(p2))
+    cut = "\n".join(line for line in md.split("\n") if "`opcua_audit`" not in line)
+    _check("(e) NEGATIVE: a mismatch table that lost the opcua_audit row no longer matches",
+           documented_mismatches(cut) != declared_mismatches(PROFILE))
 
 
 def main() -> int:

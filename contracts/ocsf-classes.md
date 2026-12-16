@@ -1,9 +1,12 @@
 # Contract A — OCSF Class Reference
 
-Restricted OCSF profile for the SIEM (Banking + Data Center). FENGARDE emits **OCSF 1.10.0 with the
-FENGARDE profile deviations listed in [FENGARDE profile deviations](#fengarde-profile-deviations)** below
-(`metadata.version` = `1.10.0`). The machine-readable profile is [`ocsf-profile.json`](ocsf-profile.json), and
-`tools/test_ocsf_profile.py` keeps it, this file and every parser's output in step. Every parser maps its
+Restricted OCSF class set for the SIEM (Banking + Data Center). FENGARDE events **name OCSF 1.10.0**
+(`metadata.version` = `1.10.0`) **but do not yet validate against it**. The FENGARDE mapping lists where its
+class and activity ids mean something else than upstream ([FENGARDE mapping deviations](#fengarde-mapping-deviations)),
+where one source's use of an id does not match ([per-source mismatches](#per-source-mismatches)), and what
+else stops strict validation ([attribute-level gaps](#attribute-level-gaps)). The machine-readable mapping is
+[`ocsf-profile.json`](ocsf-profile.json); the file name is historical, it is not an OCSF profile in the
+`metadata.profiles` sense. `tools/test_ocsf_profile.py` keeps it, this file and every parser's output in step. Every parser maps its
 source events to one of these classes. The `type_uid` is **derived, not free**:
 
 ```
@@ -38,12 +41,15 @@ Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emit
 API Activity (6003): `1` Create, `2` Read, `3` Update, `4` Delete
 Datastore (6005): `1` Query, `2` Write, `3` Update, `4` Delete, `5` Privileged Op
 
-## FENGARDE profile deviations
+## FENGARDE mapping deviations
 
 Measured against **OCSF 1.10.0** (release tag `1.10`, event and dictionary files read 2026-12-03). A row is a place
-where FENGARDE's meaning at a class or activity id differs from what OCSF 1.10.0 defines at the same id. The list is
-not hand-kept: `tools/test_ocsf_profile.py` recomputes it from the captions in `ocsf-profile.json` and fails when a
-row here is missing or extra. Consumers that read FENGARDE events as upstream OCSF must apply these rows.
+where FENGARDE's meaning at a class or activity id differs from what OCSF 1.10.0 defines at the same id.
+`tools/test_ocsf_profile.py` recomputes the list from the captions recorded in `ocsf-profile.json` and fails when a
+row here is missing or extra. The captions themselves are written by hand, so a caption that matches upstream can
+still hide a different meaning; the known cases are under [per-source mismatches](#per-source-mismatches).
+Consumers that read FENGARDE events as upstream OCSF must apply these rows, and even then the events do not pass
+strict 1.10.0 validation (see [attribute-level gaps](#attribute-level-gaps)).
 
 Whole classes (every activity in the class carries the FENGARDE meaning, not the upstream one):
 
@@ -69,9 +75,40 @@ Single activities in classes that otherwise match upstream:
 Base event: OCSF 1.10.0 recommends `status_id`. FENGARDE does not emit it; the outcome is the `status` string
 (Success / Failure / Unknown) only.
 
-Path to conformance (not started): move process events to class 1007 with the upstream activity ids, move the
-other deviating classes and activities to their upstream ids, emit `status_id`, and change the rules, the WS-8 /
-WS-9 consumers and the fixtures that select on the current ids in the same change.
+## Per-source mismatches
+
+The caption check above compares one caption per id. Where one source uses an id for something other than its
+upstream meaning while other sources use it as upstream does, the captions match and the check cannot see it.
+These are recorded as `source_mismatches` in `ocsf-profile.json`; `tools/test_ocsf_profile.py` fails when this
+table and that list differ.
+
+| Pair | Source | What the source means | OCSF 1.10.0 at this id |
+|------|--------|-----------------------|------------------------|
+| `6003/1` | `opcua_audit` | An OPC UA method call | Create: a resource was created |
+| `4001/1` | `inventory_diff` | A new device seen on the network | Open: a network connection was opened |
+
+## Attribute-level gaps
+
+The two lists above cover class and activity meanings only. They do not make an event valid against strict OCSF
+1.10.0. The S6b plan (PR #282, `docs/design/proposals/2026-12-ocsf-conformance.md`) measured the 2026-12-04
+corpus (1243 events from 21 sources) against the sha256-pinned official 1.10.0 export: **0 of 1243 pass**.
+
+- Undefined in 1.10.0, on every event: the top-level `siem` object, `metadata.schema_version` and
+  `metadata.original_format`.
+- Required by 1.10.0 and missing on 969 events, among them 3002 `user` (200), `connection_info.direction_id`
+  (458), 6003 `api` / `api.request.uid` (128) and Sysmon 1001 `file` + `device` (56).
+- 113 Sysmon network events use the `host` profile attribute without declaring the profile.
+
+That measurement predates `siemens_netsyslog` and `ruggedcom_ros`; the re-measure of all 23 sources is planned
+after 2026-12-22.
+
+## Path to conformance
+
+Not started; the plan is S6b (PR #282). Move process events to class 1007 with the upstream activity ids, move the
+other deviating classes and activities and the per-source mismatches to their upstream ids, emit `status_id`,
+define or move the undefined attributes (`siem` as a declared extension, owner decision D1; `metadata.schema_version`,
+`metadata.original_format`), fill the missing required attributes, declare the profiles in use, and change the rules,
+the WS-8 / WS-9 consumers and the fixtures that select on the current ids in the same change.
 
 ## Worked examples
 

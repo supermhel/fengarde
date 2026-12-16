@@ -20,7 +20,7 @@
       "type": "object",
       "required": ["version", "product"],
       "properties": {
-        "version": { "type": "string", "description": "OCSF schema version: 1.10.0, emitted with the FENGARDE profile deviations declared in contracts/ocsf-profile.json and contracts/ocsf-classes.md" },
+        "version": { "type": "string", "description": "OCSF schema version the event names: 1.10.0. FENGARDE events do not yet validate against strict 1.10.0; the mapping deviations and attribute-level gaps are in contracts/ocsf-classes.md and contracts/ocsf-profile.json" },
         "product": {
           "type": "object",
           "required": ["name"],

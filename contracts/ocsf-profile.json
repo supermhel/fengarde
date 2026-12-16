@@ -1,5 +1,5 @@
 {
-  "_comment": "Contract A profile: what FENGARDE emits, against the OCSF release named in ocsf_version. Read by tools/test_ocsf_profile.py (the contract test); contracts/ocsf-classes.md shows the same table. upstream_* values were read from https://github.com/ocsf/ocsf-schema at tag 1.10 (events/*.json, categories.json, dictionary.json) on 2026-12-03. A class or activity whose FENGARDE meaning differs from the upstream meaning at the same id is a DEVIATION; the test recomputes every deviation from the captions, so none can be declared away by hand.",
+  "_comment": "Contract A mapping: what FENGARDE emits, against the OCSF release named in ocsf_version. The file name is historical; this is not an OCSF profile in the metadata.profiles sense. Read by tools/test_ocsf_profile.py (the contract test); contracts/ocsf-classes.md shows the same tables. upstream_* values were read from https://github.com/ocsf/ocsf-schema at tag 1.10 (events/*.json, categories.json, dictionary.json) on 2026-12-03. A class or activity whose FENGARDE caption differs from the upstream caption at the same id is a DEVIATION; the test recomputes them from the captions recorded here, which are written by hand. A source that uses an id for another meaning while the caption matches is listed in source_mismatches. Events also carry attributes 1.10.0 does not define and miss some it requires (contracts/ocsf-classes.md, Attribute-level gaps), so they do not pass strict 1.10.0 validation.",
   "ocsf_version": "1.10.0",
   "ocsf_release": "https://github.com/ocsf/ocsf-schema/releases/tag/1.10 (2026-11-20)",
   "profile": "FENGARDE",
@@ -66,7 +66,7 @@
       "upstream_equivalent_uid": 4001,
       "upstream_activities": {"1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
       "activities": {
-        "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network)"},
+        "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network; see source_mismatches)"},
         "2": {"fengarde": "Close", "emitted_by": "suricata_eve flow, zeek_json conn.log"},
         "6": {"fengarde": "Deny / Traffic", "emitted_by": "cisco_asa and cef deny (Deny), modbus_anomaly every frame (Traffic)"},
         "7": {"fengarde": "Accept", "emitted_by": "cisco_asa, cef, sysmon EID 3"},
@@ -100,7 +100,7 @@
       "upstream_equivalent_uid": 6003,
       "upstream_activities": {"1": "Create", "2": "Read", "3": "Update", "4": "Delete", "5": "List"},
       "activities": {
-        "1": {"fengarde": "Create", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit, vmware_vsphere"},
+        "1": {"fengarde": "Create", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit (an OPC UA method call; see source_mismatches), vmware_vsphere"},
         "2": {"fengarde": "Read", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"},
         "3": {"fengarde": "Update", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit, vmware_vsphere"},
         "4": {"fengarde": "Delete", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"}
@@ -119,5 +119,9 @@
         "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / alter"}
       }
     }
-  }
+  },
+  "source_mismatches": [
+    {"pair": "6003/1", "source": "opcua_audit", "meaning": "an OPC UA method call", "upstream": "Create: a resource was created"},
+    {"pair": "4001/1", "source": "inventory_diff", "meaning": "a new device seen on the network", "upstream": "Open: a network connection was opened"}
+  ]
 }
