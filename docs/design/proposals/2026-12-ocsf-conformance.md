@@ -1,4 +1,4 @@
-# Proposal: S6b, from the FENGARDE profile to strict OCSF 1.10.0
+# Proposal: S6b, from the FENGARDE mapping to strict OCSF 1.10.0
 
 **Status: Accepted plan; build waits for S6 #270.** The owner decided D1-D6 on 2026-12-04, taking every
 recommendation (section 8). This is a design record. Nothing in `services/`, `contracts/`,
@@ -25,7 +25,7 @@ against them (section 4.1). This plan uses four levels, so each one can be claim
 | L0 | `metadata.version` names an old release, deviations not written down | `main` today (`1.1.0`) |
 | L1 | Version bumped, every deviation from upstream meaning listed and machine-checked | S6, #270 (draft) |
 | L2 | **Structurally valid**: every emitted event passes strict validation against the pinned official 1.10.0 schema | not started, this plan |
-| L3 | **Semantically conformant**: L2, plus every class and activity id is used with its upstream meaning (S6's deviation set is empty) | not started, this plan |
+| L3 | **Semantically conformant**: L2, plus every class and activity id is used with its upstream meaning (S6's deviation set and its per-source mismatch list, `source_mismatches`, are both empty) | not started, this plan |
 
 **"Full conformance" in this plan means L3.** L2 alone is not enough. A structural validator accepts
 `3002 / activity 4` ("Service Ticket Request" upstream) on an event that FENGARDE means as "logon failure", because the
@@ -56,13 +56,14 @@ record_integrity, security_control, incident, ai_operation, linux/linux_users, m
 No FENGARDE parser lists a profile today. One measured consequence: Sysmon network events (4001) carry `actor`, which
 in Network Activity belongs only to the `host` profile. That affects 113 events.
 
-### 1.3 "FENGARDE profile" (S6) versus an OCSF extension
+### 1.3 "FENGARDE mapping" (S6) versus an OCSF extension
 
-These are different things, and the names collide:
+These are different things. S6 first called its list a "FENGARDE profile", a name that collides with OCSF
+profiles; #270 renamed it the FENGARDE mapping (the file keeps its historical name):
 
-- **S6's "FENGARDE profile"** is a FENGARDE document (`contracts/ocsf-profile.json` and a section of
-  `contracts/ocsf-classes.md`). It lists where FENGARDE's meaning differs from upstream. It is **not** an OCSF profile
-  in the schema sense. At L3 that list is empty.
+- **S6's FENGARDE mapping** is a FENGARDE document (`contracts/ocsf-profile.json` and sections of
+  `contracts/ocsf-classes.md`). It lists where FENGARDE's meaning differs from upstream, per id and per source
+  (`source_mismatches`). It is **not** an OCSF profile in the schema sense. At L3 both lists are empty.
 - **An OCSF extension** is the schema's own mechanism for vendor attributes and classes. The 1.10.0 export ships three
   (`linux` uid 1, `win` uid 2, `macos` uid 3). Their attributes are patched onto existing objects and classes. For
   example, the `win` extension adds attributes to `process` and adds classes such as `win/windows_service_activity`
@@ -95,8 +96,8 @@ contribution docs before any code.
 - **Not in this measurement:** `siemens_netsyslog` (added 2026-12-08) and `ruggedcom_ros` (added 2026-12-15)
   came after it, so none of the numbers in this section covers them, nor windows 4689 (added 2026-12-09, see
   section 2.5). A re-measure of all 23 sources is planned after 2026-12-22; until then these numbers are dated
-  2026-12-04 and cover 21 sources. Each event is parsed
-  directly by its registered parser (no bus, no ws2 enrichment).
+  2026-12-04 and cover 21 sources.
+- **Parsing.** Each event is parsed directly by its registered parser (no bus, no ws2 enrichment).
 - **Target class.** Each event is checked against its target class. That is the upstream class with the same uid,
   except for FENGARDE's three deviating classes, which are checked against the upstream home S6 names: 1002 → 1007
   Process Activity, 3003 → 3007 User Management (3001 Account Change is deprecated since 1.9.0 in favour of 3007), and
@@ -189,7 +190,7 @@ The full counts, including every nested path, are in `gap-measurement.json`.
 
 ### 2.5 Where the 1002 / 3003 activities belong upstream
 
-S6's profile lists each FENGARDE activity and who emits it. The 1.10.0 export gives an upstream home for most of
+S6's mapping lists each FENGARDE activity and who emits it. The 1.10.0 export gives an upstream home for most of
 them. 1002 is not one class upstream: it splits across five classes.
 
 | FENGARDE pair | Meaning | Emitted by | Upstream home in 1.10.0 |
@@ -204,8 +205,15 @@ them. 1002 is not one class upstream: it splits across five classes.
 | 3003/5 | Privilege Grant (group member added) | windows 4728 / 4732 | 3006/3 Group Management: Add User |
 | 3003/6 | Directory Object Modified | windows 5136 | **open**: no exact upstream activity found; candidates 3004 Entity Management or 3007/2 Update (D5: settled in WP0 with a mapping table the owner reviews) |
 | 4002/1, /2 | Query, Response | dns_query, suricata, zeek | 4003/1, /2 |
-| 3002/4 | Failure | active_directory 4625 / 4771, cef, linux_ssh, m365_audit | 3002/1 Logon with `status_id` 2 Failure (S6 profile note) |
-| 4001/6, /7, 6005/1-5 | Caption deviations | (S6 profile) | remap ids to the upstream captions; no class change |
+| 3002/4 | Failure | active_directory 4625 / 4771, cef, linux_ssh, m365_audit | 3002/1 Logon with `status_id` 2 Failure (S6 mapping note) |
+| 4001/6, /7, 6005/1-5 | Caption deviations | (S6 mapping) | remap ids to the upstream captions; no class change |
+| 6003/1 (per source) | OPC UA method call, captioned Create | opcua_audit | **open**: upstream Create means a resource was created; candidates 6003/99 Other or an OT-specific home (settled in WP0) |
+| 4001/1 (per source) | New device seen on the network, captioned Open | inventory_diff | **open**: upstream Open means a connection was opened; candidates 5001 Device Inventory Info or 5019 Device Config State Change (settled in WP0) |
+
+The last two rows are S6's `source_mismatches` (#270): the caption matches upstream, so the caption check cannot
+see them, but the source means something else. They are added here after the review of #270 and were not part of
+the 2026-12-04 measurement, which checks structure, not meaning. The candidate homes are **[UNVERIFIED]** against
+the export.
 
 An upstream quirk: the 1008 class's key is spelled `event_log_actvity` in the 1.10.0 export. A mapping table must use
 the uid, not the name.
@@ -215,7 +223,7 @@ the uid, not the name.
 | Item | S6 (#270) | S6b (this plan) |
 |---|---|---|
 | `metadata.version` `1.10.0` from one constant | yes | - |
-| Every deviation listed (class, activity, base attribute) | yes: `contracts/ocsf-profile.json`, recomputed from captions | the list goes to **empty** (L3) |
+| Every deviation listed (class, activity, base attribute) | yes: `contracts/ocsf-profile.json`, recomputed from captions; per-source mismatches listed by hand (`source_mismatches`) | the list goes to **empty** (L3) |
 | Caption-level meaning check | yes: `tools/test_ocsf_profile.py` (c) | kept as the L3 half of the gate |
 | Wording ban ("conformant" / "compliant") | yes (d) | lifted only when L2 + L3 pass |
 | Structural validation against the official schema | **no** | WP1 |
@@ -249,7 +257,7 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
      (2.1) against a **vendored, pinned** compiled schema, with zero errors allowed at L2.
    - Negative controls must each be caught: a required attribute dropped, an unknown key added, an id outside its
      enum, a wrong `type_uid`, a profile attribute without its profile.
-   - S6's caption test runs next to it, and its deviation set must be empty (L3).
+   - S6's caption test runs next to it, and its deviation set and `source_mismatches` must both be empty (L3).
    - While WP2-WP5 are in flight, the gate runs in **count mode**: per-kind error counts are pinned and may only fall.
      This is the ratchet pattern the twin uses, so every WP lands without waiting for the rest.
 2. **Cross-check layer**: CI job `ocsf-server-crosscheck`, Docker, nightly and on any PR that touches `parsers/` or
@@ -282,9 +290,9 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 | WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
 | WP3 | Required attributes in the classes that stay: 3002 `user` (D2); 6003 `api` / `api.request.uid`; `connection_info.direction_id` (Zeek, Suricata); 4009 `direction_id`; 1001 `file` + `device`; 1007 `device` + `process` | WP2 | medium; one PR per parser family |
 | WP4 | Cross-check job against `ocsf-server` (Docker, nightly) | WP1 | small |
-| WP5 | Class and activity moves (2.5), one PR per FENGARDE class: 4002 → 4003 (402 events, 2 rules), 3003 → 3007 / 3006 (15 events, 3 rules), 1002 → 1007 / 1008 / 1009 / 3003 / `win` 201004 (111 events, 14 rules), then the 3002/4, 4001/6-7 and 6005 remaps | WP3 | **large**; each PR carries rule, consumer and fixture changes together |
+| WP5 | Class and activity moves (2.5), one PR per FENGARDE class: 4002 → 4003 (402 events, 2 rules), 3003 → 3007 / 3006 (15 events, 3 rules), 1002 → 1007 / 1008 / 1009 / 3003 / `win` 201004 (111 events, 14 rules), then the 3002/4, 4001/6-7 and 6005 remaps and the two per-source mismatches (`opcua_audit` 6003/1, `inventory_diff` 4001/1) | WP3 | **large**; each PR carries rule, consumer and fixture changes together |
 | WP6 | Recommended-attribute coverage: per-class report, ratcheted upward (`status_id`, `timezone_offset`, `observables` first; DNS `query` / `answers` / `rcode`) | WP2 | ongoing |
-| WP7 | Flip: gate in zero-error mode, S6 deviation set empty, claim rows to PASS, README wording | WP2-WP5 | small |
+| WP7 | Flip: gate in zero-error mode, S6 deviation set and `source_mismatches` empty, claim rows to PASS, README wording | WP2-WP5 | small |
 
 **What every WP5 PR must change together** (measured on `c77b5fb2`):
 - the rules selecting the old id (19 in total: `class_uid: 1002` 14, `3003` 3, `4002` 2; 46 rules read
@@ -318,7 +326,7 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 | id | claim | exit condition |
 |---|---|---|
 | `ocsf-strict-structural` | Every event the parsers emit passes strict validation against the pinned official OCSF 1.10.0 schema: no required attribute missing, no undefined attribute, no enum or classification violation, profile attributes only with their profile | `tools/test_ocsf_strict.py` runs in the gate in zero-error mode over the S6 corpus with every negative control caught, and the `ocsf-server` cross-check job agrees with zero errors |
-| `ocsf-upstream-semantics` | Every class and activity id FENGARDE emits carries its upstream OCSF 1.10.0 meaning; the FENGARDE profile lists no deviations | S6's profile test reports an empty deviation set, and every WP5 PR showed twin alert equivalence |
+| `ocsf-upstream-semantics` | Every class and activity id FENGARDE emits carries its upstream OCSF 1.10.0 meaning; the FENGARDE mapping lists no deviations and no per-source mismatches | S6's mapping test reports an empty deviation set and an empty `source_mismatches`, and every WP5 PR showed twin alert equivalence |
 | `ocsf-fengarde-extension` | FENGARDE-specific fields (`siem.*`) are defined by a declared OCSF extension that events list in `metadata.extensions` | the extension source is in `contracts/`, the vendored schema is compiled with it, and the strict test passes with `siem` present |
 
 All three are guard rows (not claimed publicly). The README keeps S6's wording until WP7.

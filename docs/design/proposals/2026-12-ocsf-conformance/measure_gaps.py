@@ -17,7 +17,7 @@ storyline's raw records at seed 7, and one generic_syslog line, each parsed dire
 bus, no enrichment). ws2 enrichment adds fields later in the pipeline; this measures the parser output only.
 
 Each event is checked against its TARGET class: the upstream class with the same uid, except FENGARDE's three
-deviating classes, which are checked against the class S6's profile names as their upstream home (1002 -> 1007
+deviating classes, which are checked against the class S6's mapping names as their upstream home (1002 -> 1007
 Process Activity, 3003 -> 3007 User Management because 3001 Account Change is deprecated since 1.9.0, 4002 -> 4003
 DNS Activity). Checks, per event:
 
