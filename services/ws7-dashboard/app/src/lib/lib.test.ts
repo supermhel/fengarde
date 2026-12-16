@@ -28,9 +28,11 @@ describe("i18n", () => {
     for (const k of Object.keys(dicts.en)) expect(dicts.de).toHaveProperty(k);
   });
   it("tells the Account page user to wait for the next code after a used one (#258 follow-up)", () => {
-    // Each TOTP step is accepted once per user, so a code from a new authenticator typed in the step
-    // that confirmed the replacement is refused; the verify form must say to wait for the next code.
-    expect(dicts.en.mfaNextCode).toMatch(/wait for the next/i);
-    expect(dicts.de.mfaNextCode).toMatch(/nächsten warten/i);
+    // The server accepts one code per 30-second step per user (users.py verify_totp), so a code typed in
+    // the step just used is refused; the verify form must say so and how long to wait.
+    expect(dicts.en.mfaNextCode).toMatch(/one code per 30-second period/i);
+    expect(dicts.en.mfaNextCode).toMatch(/wait for the next one \(up to a minute\)/i);
+    expect(dicts.de.mfaNextCode).toMatch(/30-Sekunden/);
+    expect(dicts.de.mfaNextCode).toMatch(/nächsten warten \(bis zu einer Minute\)/);
   });
 });
