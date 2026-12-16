@@ -23,7 +23,7 @@ against them (section 4.1). This plan uses four levels, so each one can be claim
 | Level | Meaning | Where FENGARDE is |
 |---|---|---|
 | L0 | `metadata.version` names an old release, deviations not written down | `main` today (`1.1.0`) |
-| L1 | Version bumped, every deviation from upstream meaning listed and machine-checked | S6, #270 (draft) |
+| L1 | Version bumped; the caption deviations from upstream meaning are listed and machine-checked, and the per-source mismatches (`source_mismatches`) are listed by hand | S6, #270 (draft) |
 | L2 | **Structurally valid**: every emitted event passes strict validation against the pinned official 1.10.0 schema | not started, this plan |
 | L3 | **Semantically conformant**: L2, plus every class and activity id is used with its upstream meaning (S6's deviation set and its per-source mismatch list, `source_mismatches`, are both empty) | not started, this plan |
 
