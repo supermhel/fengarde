@@ -15,7 +15,8 @@ record (nothing is invented):
 - ``SYSLOG_IDENTIFIER``/``_COMM`` == ``sshd`` -> identifier ``sshd[_PID]:``
   so the existing text-sniff hands auth failures to the ``linux_ssh`` parser
   (journald strips the ``sshd[PID]:`` syslog prefix from MESSAGE);
-- ``_SOURCE_REALTIME_TIMESTAMP`` (else ``__REALTIME_TIMESTAMP``) -> RFC 3164 date part. When neither is usable the
+- ``_SOURCE_REALTIME_TIMESTAMP`` (else ``__REALTIME_TIMESTAMP``, each tried on its own) -> RFC 3164 date part. When
+  neither is usable the
   date part is the RECEIPT time ``meta.received_at`` (epoch seconds, stamped by ws1) and ``meta.journald_time`` says
   ``received_at``: without a date the rebuilt line has no RFC 3164 header, so ``generic_syslog`` could not parse it and
   a record ws1 accepted with 200 dead-lettered (#309 re-review, N7). The receipt time is a stand-in, not the entry's
@@ -82,6 +83,9 @@ _PID_RE = re.compile(r"^[0-9]{1,10}$")
 _BAD = object()
 #: OpenSSH 9.8+ per-connection helpers that write the login lines; mapped to the header program ``sshd`` (validated first).
 _SSHD_HELPERS = frozenset({"sshd-session", "sshd-auth"})
+#: Entry-time fields in order of preference: the time the source wrote the entry, then the time journald received it.
+#: The first one that parses wins; ws1's receipt time (``meta.received_at``) is used only when neither does.
+_TIME_KEYS = ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP")
 
 
 def _ident(raw: dict):
@@ -144,8 +148,13 @@ def adapt(payload: dict) -> dict:
     if ident is _BAD:
         return payload  # forged/odd identifier: decline, never rebuild a header from it
     pid = _pid(raw)
-    stamp = _rfc3164_time(raw.get("_SOURCE_REALTIME_TIMESTAMP")
-                          or raw.get("__REALTIME_TIMESTAMP"))
+    # Each entry-time field is tried on its own (#309 review N9): a present but unusable _SOURCE_REALTIME_TIMESTAMP must
+    # not hide a valid __REALTIME_TIMESTAMP, as an ``a or b`` choice did.
+    stamp = None
+    for key in _TIME_KEYS:
+        stamp = _rfc3164_time(raw.get(key))
+        if stamp is not None:
+            break
     stamp_from_receipt = False
     if stamp is None:
         # No usable entry time: use the receipt time so the line keeps an RFC 3164 header (see the module docstring).
