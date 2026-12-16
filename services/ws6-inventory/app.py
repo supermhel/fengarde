@@ -372,13 +372,16 @@ if __name__ == "__main__":
     # never requires them; `shared` is only imported inside this branch.
     if os.getenv("BUS_BACKEND"):
         import threading
-        from bus_consumer import run_forever
+        from bus_consumer import run_supervised
         # Gap-hunt #8: wire the consumer's health port (default
         # INVENTORY_BUS_HEALTH_PORT, 8006) so runner.serve's per-topic
         # acked/failed/deadlettered counters are actually readable, and feed
         # the auth-failure slow-fail counter (gap-hunt #3) into /metrics.
+        # R3-1: run_supervised restarts the consumer when it dies, and exits
+        # the process after INVENTORY_BUS_MAX_RESTARTS failures in a row so
+        # the container restart policy acts (see bus_consumer.py).
         threading.Thread(
-            target=run_forever, args=(STORE,),
+            target=run_supervised, args=(STORE,), name="bus-supervisor",
             kwargs={"health_port": int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006")),
                     "metrics_provider": lambda: {"ws6_inventory.auth_fail_total": auth_fail_total()}},
             daemon=True,
