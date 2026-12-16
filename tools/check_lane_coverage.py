@@ -20,7 +20,8 @@ It enforces SIX lane-coverage assertions:
                       parsers/__init__.py (the _REGISTRY) must have (a) a
                       fixture in the ws2 normalization test suite, (b) an
                       atheris harness tools/fuzz/fuzz_<source_type>.py, and
-                      (c) an entry in the .github/workflows/fuzz.yml matrix.
+                      (c) a target in the .github/workflows/fuzz.yml matrix
+                      (its full nightly list: tools/ci_fuzz_matrix.py --all).
   #3 RULES        -- every contracts/rules/*.yml must appear in the ATT&CK
                       scorecard input, i.e. be consumed by
                       eval/attack/coverage_layer.load_rules() (the scorecard
@@ -197,11 +198,21 @@ def _find_harness_sources() -> set[str]:
 def _find_matrix_sources() -> set[str]:
     if not (WORKFLOWS_DIR / "fuzz.yml").exists():
         return set()
-    w = yaml.safe_load((WORKFLOWS_DIR / "fuzz.yml").read_text(encoding="utf-8"))
+    text = (WORKFLOWS_DIR / "fuzz.yml").read_text(encoding="utf-8")
+    w = yaml.safe_load(text)
     try:
-        return set(w["jobs"]["fuzz"]["strategy"]["matrix"]["target"])
+        target = w["jobs"]["fuzz"]["strategy"]["matrix"]["target"]
     except (KeyError, TypeError):
         return set()
+    if isinstance(target, list):
+        return set(target)
+    # 2026-12-16: the matrix is computed by the `matrix` job (tools/ci_fuzz_matrix.py: the parsers a PR touches,
+    # every harness on nightly/manual runs). Its full list counts only while fuzz.yml really takes it from there.
+    if target == "${{ fromJSON(needs.matrix.outputs.targets) }}" and "tools/ci_fuzz_matrix.py --all" in text:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import ci_fuzz_matrix
+        return set(ci_fuzz_matrix.all_targets(ROOT))
+    return set()
 
 
 def _find_fixture_sources() -> set[str]:

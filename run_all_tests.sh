@@ -771,9 +771,10 @@ echo "== Phase 5 item 10 (2026-10-14): DCO check (per-commit, author-matched, fa
 $PY tools/test_check_dco.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
-echo "== CI layout: tiers cover every stanza, eval path filter, new-rule cascade helper =="; LAST_HEADER="== CI layout: tiers cover every stanza, eval path filter, new-rule cascade helper =="
+echo "== CI layout: tiers cover every stanza, eval path filter, fuzz matrix filter, new-rule cascade helper =="; LAST_HEADER="== CI layout: tiers cover every stanza, eval path filter, fuzz matrix filter, new-rule cascade helper =="
 $PY tools/test_gate_tiers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_ci_eval_filter.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_ci_fuzz_matrix.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_rule_cascade.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
