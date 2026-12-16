@@ -25,7 +25,10 @@
 #    Amendment 1): `MAP_KEY_SCHEME = "fengarde.seal.mapkey.v1"`. The word KEY in
 #    the name plus the dotted string read as generic-api-key; it is a fixed,
 #    public hash prefix (a map *key*, not a credential). Allowed only for that
-#    file AND that exact line, so any other line of the file is still scanned.
+#    file AND that exact secret value (anchored), so any other value in the file
+#    is still scanned. The target is the secret, not the line: in a git-history
+#    scan the line gitleaks matches is taken from the diff, and an anchored line
+#    regex did not match it (CI run 49852703286 still reported 919da68:39).
 title = "FENGARDE gitleaks config"
 
 [extend]
@@ -55,7 +58,7 @@ condition = "AND"
 paths = [
   '''(^|/)services/shared/sealing\.py$''',
 ]
-regexTarget = "line"
+# no regexTarget: the default target is the secret the rule captured
 regexes = [
-  '''^MAP_KEY_SCHEME = "fengarde\.seal\.mapkey\.v1"\s*$''',
+  '''^fengarde\.seal\.mapkey\.v1$''',
 ]
