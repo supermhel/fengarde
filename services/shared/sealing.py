@@ -33,6 +33,11 @@ from typing import Any, Iterable, Sequence
 RAW_LEAF_SCHEME = "fengarde.seal.raw.v1"
 DOC_LEAF_SCHEME = "fengarde.seal.doc.v1"
 CHECKPOINT_SCHEME = "fengarde.seal.checkpoint.v1"
+#: ADR-013 Amendment 1: v1 plus the per-document map's root, size and start.
+CHECKPOINT_SCHEME_V2 = "fengarde.seal.checkpoint.v2"
+CHECKPOINT_SCHEMES = (CHECKPOINT_SCHEME, CHECKPOINT_SCHEME_V2)
+MAP_KEY_SCHEME = "fengarde.seal.mapkey.v1"
+MAP_VALUE_SCHEME = "fengarde.seal.mapval.v1"
 
 #: Checkpoint kinds (ADR-013 decisions 2 and 6).
 CHECKPOINT_KINDS = ("regular", "backfill")
@@ -370,17 +375,13 @@ def key_id(public_key: bytes) -> str:
     return sha256_hex(public_key)[:16]
 
 
-def checkpoint_body(*, tenant_id: str, kind: str, store: str, tree_size: int, root_hash: str,
-                    time_ms: int, key_id: str) -> bytes:
-    """The exact bytes ws10 signs for a checkpoint. `store` is signed too, so a
-    "local" checkpoint cannot be relabelled "object-lock" without the key, and
-    `kind` is signed so a backfill checkpoint cannot pass as a regular one."""
+def _checkpoint_fields(tenant_id: str, kind: str, store: str, tree_size: int, root_hash: str,
+                       time_ms: int, key_id: str) -> dict:
     if kind not in CHECKPOINT_KINDS:
         raise ValueError(f"kind must be one of {CHECKPOINT_KINDS}")
     if store not in CHECKPOINT_STORES:
         raise ValueError(f"store must be one of {CHECKPOINT_STORES}")
-    return canonical_json({
-        "scheme": CHECKPOINT_SCHEME,
+    return {
         "tenant_id": _require_text("tenant_id", tenant_id),
         "kind": kind,
         "store": store,
@@ -388,4 +389,198 @@ def checkpoint_body(*, tenant_id: str, kind: str, store: str, tree_size: int, ro
         "root_hash": _require_hex("root_hash", root_hash),
         "time_ms": _require_int("time_ms", time_ms),
         "key_id": _require_hex("key_id", key_id, nbytes=8),
-    })
+    }
+
+
+def checkpoint_body(*, tenant_id: str, kind: str, store: str, tree_size: int, root_hash: str,
+                    time_ms: int, key_id: str) -> bytes:
+    """The exact bytes ws10 signs for a checkpoint. `store` is signed too, so a
+    "local" checkpoint cannot be relabelled "object-lock" without the key, and
+    `kind` is signed so a backfill checkpoint cannot pass as a regular one."""
+    return canonical_json({"scheme": CHECKPOINT_SCHEME,
+                           **_checkpoint_fields(tenant_id, kind, store, tree_size, root_hash, time_ms, key_id)})
+
+
+def checkpoint_body_v2(*, tenant_id: str, kind: str, store: str, tree_size: int, root_hash: str,
+                       time_ms: int, key_id: str, map_root: str, map_size: int, map_from: int) -> bytes:
+    """Checkpoint body v2 (ADR-013 Amendment 1): the v1 fields plus the root of
+    the per-document map (`map_root`), how many documents it holds
+    (`map_size`), and `map_from`: the lowest leaf index from which the map has
+    every document leaf (WS-10 holds no input for leaf `map_from - 1`). A
+    block's leaf L is proven the newest of its document as of this checkpoint
+    exactly when L >= map_from and the map entry for its document is (L, its
+    hash)."""
+    fields = _checkpoint_fields(tenant_id, kind, store, tree_size, root_hash, time_ms, key_id)
+    mf = _require_int("map_from", map_from)
+    if mf > fields["tree_size"]:
+        raise ValueError("map_from must not exceed tree_size")
+    return canonical_json({"scheme": CHECKPOINT_SCHEME_V2, **fields,
+                           "map_root": _require_hex("map_root", map_root),
+                           "map_size": _require_int("map_size", map_size), "map_from": mf})
+
+
+def checkpoint_body_of(cp: Any) -> bytes:
+    """The signed body of a checkpoint given as a dict of its fields (a stored
+    line, a `seal.checkpoints` message, a package's checkpoint): v2 when it
+    carries `map_root`, else v1. Raises KeyError/ValueError/TypeError."""
+    if not isinstance(cp, dict):
+        raise TypeError("a checkpoint is an object")
+    base = dict(tenant_id=cp["tenant_id"], kind=cp["kind"], store=cp["store"], tree_size=cp["tree_size"],
+                root_hash=cp["root_hash"], time_ms=cp["time_ms"], key_id=cp["key_id"])
+    if "map_root" in cp:
+        return checkpoint_body_v2(**base, map_root=cp["map_root"], map_size=cp["map_size"], map_from=cp["map_from"])
+    return checkpoint_body(**base)
+
+
+# --- the per-document map (ADR-013 Amendment 1, option A) ----------------------
+#
+# A compact sparse Merkle map from a document key to the document's newest
+# leaf. Keys are 256 bits, read most significant bit first. A subtree holding
+# no entry hashes to MAP_EMPTY (32 zero bytes); one entry, to that entry's
+# hash (collapsed: it sits at the shortest prefix no other key shares); two or
+# more, to map_node_hash(left, right) over the next bit. The root is a function
+# of the key -> value set only, never of insertion order. The 0x02 and 0x03
+# prefixes keep map hashes apart from the log's RFC 9162 hashes (0x00, 0x01).
+
+MAP_EMPTY = bytes(HASH_SIZE)
+MAP_KEY_BITS = 8 * HASH_SIZE
+_MAP_ENTRY_PREFIX = b"\x02"
+_MAP_NODE_PREFIX = b"\x03"
+
+
+def map_key(tenant_id: str, doc_type: str, doc_id: str) -> bytes:
+    """The map key of a document: sha256 of its canonical (tenant, type, id)."""
+    if doc_type not in DOC_TYPES:
+        raise ValueError(f"doc_type must be one of {DOC_TYPES}")
+    return hashlib.sha256(canonical_json([MAP_KEY_SCHEME, _require_text("tenant_id", tenant_id), doc_type,
+                                          _require_text("doc_id", doc_id)])).digest()
+
+
+def map_value(leaf_index: int, doc_hash: str) -> bytes:
+    """The hashed map value: the document's newest leaf and its content hash."""
+    return hashlib.sha256(canonical_json([MAP_VALUE_SCHEME, _require_int("leaf_index", leaf_index),
+                                          _require_hex("doc_sha256", doc_hash)])).digest()
+
+
+def map_entry_hash(key: bytes, leaf_index: int, doc_hash: str) -> bytes:
+    if not isinstance(key, bytes) or len(key) != HASH_SIZE:
+        raise ValueError("map key must be 32 bytes")
+    return hashlib.sha256(_MAP_ENTRY_PREFIX + key + map_value(leaf_index, doc_hash)).digest()
+
+
+def map_node_hash(left: bytes, right: bytes) -> bytes:
+    return hashlib.sha256(_MAP_NODE_PREFIX + left + right).digest()
+
+
+def key_bit(key: bytes, depth: int) -> int:
+    """Bit `depth` of a key, most significant first."""
+    return (key[depth >> 3] >> (7 - (depth & 7))) & 1
+
+
+def _map_build(items: list, depth: int) -> bytes:
+    """Reference hash of a subtree; `items` = [(key, entry hash)] sharing `depth` bits."""
+    if not items:
+        return MAP_EMPTY
+    if len(items) == 1:
+        return items[0][1]
+    if depth >= MAP_KEY_BITS:
+        raise ValueError("duplicate map key")
+    left = [x for x in items if not key_bit(x[0], depth)]
+    right = [x for x in items if key_bit(x[0], depth)]
+    return map_node_hash(_map_build(left, depth + 1), _map_build(right, depth + 1))
+
+
+def map_root(entries: dict) -> bytes:
+    """Reference root of a map held in memory: {key: (leaf_index, doc_sha256)}.
+    WS-10 builds the same root on disk (ws10-sealer/seal_index.py); the tests
+    and verifiers rebuild it from here."""
+    return _map_build([(k, map_entry_hash(k, li, sh)) for k, (li, sh) in entries.items()], 0)
+
+
+def map_lookup(entries: dict, key: bytes) -> dict:
+    """Reference lookup proof for `key` in an in-memory map: {"siblings": [hash
+    at depth 0, 1, ...], "found": (leaf_index, sha) or None, "other": (key,
+    leaf_index, sha) or None}. Both None: the path ends in an empty subtree."""
+    items = [(k, map_entry_hash(k, li, sh)) for k, (li, sh) in entries.items()]
+    siblings: list[bytes] = []
+    depth = 0
+    while True:
+        if not items:
+            return {"siblings": siblings, "found": None, "other": None}
+        if len(items) == 1:
+            k = items[0][0]
+            if k == key:
+                return {"siblings": siblings, "found": tuple(entries[k]), "other": None}
+            return {"siblings": siblings, "found": None, "other": (k, *entries[k])}
+        mine = [x for x in items if key_bit(x[0], depth) == key_bit(key, depth)]
+        theirs = [x for x in items if key_bit(x[0], depth) != key_bit(key, depth)]
+        siblings.append(_map_build(theirs, depth + 1))
+        items, depth = mine, depth + 1
+
+
+def verify_map_lookup(key: bytes, siblings: Sequence[bytes], found: Any, other: Any, root: bytes) -> bool:
+    """True iff the proof shows, under map root `root`, that `key` maps to
+    `found` = (leaf_index, doc_sha256) (a member), or, with `found` None, that
+    `key` is absent: the path ends in an empty subtree (`other` None) or in the
+    collapsed entry `other` = (key2, leaf_index, doc_sha256) of a different key
+    sharing the path's prefix. Never raises on bad input."""
+    try:
+        if not isinstance(key, bytes) or len(key) != HASH_SIZE or not _valid_hashes([root]):
+            return False
+        if not isinstance(siblings, (list, tuple)) or len(siblings) > MAP_KEY_BITS or not _valid_hashes(siblings):
+            return False
+        depth = len(siblings)
+        if found is not None and other is not None:
+            return False
+        if found is not None:
+            li, sh = found
+            h = map_entry_hash(key, li, sh)
+        elif other is not None:
+            k2, li, sh = other
+            if not isinstance(k2, bytes) or len(k2) != HASH_SIZE or k2 == key:
+                return False
+            if any(key_bit(k2, d) != key_bit(key, d) for d in range(depth)):
+                return False
+            h = map_entry_hash(k2, li, sh)
+        else:
+            h = MAP_EMPTY
+        for d in range(depth - 1, -1, -1):
+            sib = siblings[d]
+            h = map_node_hash(h, sib) if key_bit(key, d) == 0 else map_node_hash(sib, h)
+        return h == root
+    except (TypeError, ValueError):
+        return False
+
+
+def map_lookup_to_wire(proof: dict) -> dict:
+    """A lookup proof in its package form (hex strings)."""
+    found, other = proof.get("found"), proof.get("other")
+    return {"siblings": [h.hex() for h in proof["siblings"]],
+            "found": None if found is None else {"leaf_index": found[0], "doc_sha256": found[1]},
+            "other": None if other is None else {"key": other[0].hex(), "leaf_index": other[1],
+                                                 "doc_sha256": other[2]}}
+
+
+def map_lookup_from_wire(wire: Any) -> dict:
+    """Decode a package lookup proof; raises ValueError on any malformed part."""
+    if not isinstance(wire, dict) or sorted(wire) != ["found", "other", "siblings"]:
+        raise ValueError("map lookup must have exactly the keys found, other, siblings")
+    sibs = wire["siblings"]
+    if not isinstance(sibs, list) or len(sibs) > MAP_KEY_BITS:
+        raise ValueError("map lookup siblings must be a list of at most 256 hashes")
+    siblings = [bytes.fromhex(_require_hex("map sibling", h)) for h in sibs]
+    found = other = None
+    if wire["found"] is not None:
+        f = wire["found"]
+        if not isinstance(f, dict) or sorted(f) != ["doc_sha256", "leaf_index"]:
+            raise ValueError("map lookup found must have exactly the keys doc_sha256, leaf_index")
+        found = (_require_int("leaf_index", f["leaf_index"]), _require_hex("doc_sha256", f["doc_sha256"]))
+    if wire["other"] is not None:
+        o = wire["other"]
+        if not isinstance(o, dict) or sorted(o) != ["doc_sha256", "key", "leaf_index"]:
+            raise ValueError("map lookup other must have exactly the keys doc_sha256, key, leaf_index")
+        other = (bytes.fromhex(_require_hex("key", o["key"])), _require_int("leaf_index", o["leaf_index"]),
+                 _require_hex("doc_sha256", o["doc_sha256"]))
+    if found is not None and other is not None:
+        raise ValueError("map lookup has both found and other")
+    return {"siblings": siblings, "found": found, "other": other}

@@ -361,9 +361,127 @@ for m in (0, 1, 2047, 2048, 4999):
     check(len(pr) <= 13 and s.verify_inclusion(m, 5000, big.leaf_hash_at(m), pr, big.root()),
           f"inclusion of {m} in 5000 leaves (O(log n) proof)")
 
+# --- 11. the per-document map (ADR-013 Amendment 1) ------------------------------
+import random  # noqa: E402
+
+check(s.key_bit(b"\x80" + bytes(31), 0) == 1 and s.key_bit(b"\x80" + bytes(31), 1) == 0
+      and s.key_bit(bytes(31) + b"\x01", 255) == 1, "key bits are read most significant first")
+check(s.map_root({}) == s.MAP_EMPTY == bytes(32), "the empty map's root is 32 zero bytes")
+k1 = s.map_key("t1", "event", "e-1")
+check(k1 == hashlib.sha256(s.canonical_json([s.MAP_KEY_SCHEME, "t1", "event", "e-1"])).digest(),
+      "map key = sha256(canonical [mapkey.v1, tenant, type, id])")
+check(len({s.map_key("t1", "event", "e-1"), s.map_key("t2", "event", "e-1"), s.map_key("t1", "alert", "e-1"),
+           s.map_key("t1", "event", "e-2")}) == 4, "the map key depends on tenant, type and id")
+check(raises(ValueError, s.map_key, "t1", "raw", "x"), "map key: doc_type checked")
+check(s.map_value(3, H) == hashlib.sha256(s.canonical_json([s.MAP_VALUE_SCHEME, 3, H])).digest(),
+      "map value = sha256(canonical [mapval.v1, leaf_index, doc_sha256])")
+check(raises(ValueError, s.map_value, -1, H) and raises(ValueError, s.map_value, True, H)
+      and raises(ValueError, s.map_value, 1, "AB" * 32), "map value: leaf index and hash checked")
+one = {k1: (7, H)}
+check(s.map_root(one) == s.map_entry_hash(k1, 7, H), "a single entry is collapsed: the root is its entry hash")
+check(s.map_entry_hash(k1, 7, H) != s.map_node_hash(k1, s.map_value(7, H)), "entry and node hashes are separated")
+
+rng = random.Random(1216)
+map_checks = 0
+for n in list(range(0, 40)) + [100, 257]:
+    keys = [hashlib.sha256(b"k%d-%d" % (n, i)).digest() for i in range(n)]
+    entries = {k: (rng.randrange(10_000), hashlib.sha256(k).hexdigest()) for k in keys}
+    root = s.map_root(entries)
+    shuffled = dict(rng.sample(sorted(entries.items()), len(entries)))
+    check(s.map_root(shuffled) == root, f"n={n}: root independent of insertion order")
+    for ki, k in enumerate(keys):
+        if n > 60 and ki % 16:
+            continue
+        pr = s.map_lookup(entries, k)
+        ok = s.verify_map_lookup(k, pr["siblings"], pr["found"], pr["other"], root)
+        check(ok and pr["found"] == entries[k], f"n={n}: member proof verifies")
+        map_checks += 1
+        li, sh = pr["found"]
+        check(not s.verify_map_lookup(k, pr["siblings"], (li + 1, sh), None, root), f"n={n}: changed leaf fails")
+        check(not s.verify_map_lookup(k, pr["siblings"], (li, H if sh != H else "cd" * 32), None, root),
+              f"n={n}: changed hash fails")
+        check(not s.verify_map_lookup(k, pr["siblings"], None, None, root), f"n={n}: member shown absent fails")
+        if pr["siblings"]:
+            bad = list(pr["siblings"])
+            bad[-1] = bytes(32) if bad[-1] != bytes(32) else b"\x01" * 32
+            check(not s.verify_map_lookup(k, bad, pr["found"], None, root), f"n={n}: changed sibling fails")
+            check(not s.verify_map_lookup(k, pr["siblings"][:-1], pr["found"], None, root),
+                  f"n={n}: dropped sibling fails")
+        # forge "absent" for a present key: a proof from the map without it, against the real root
+        if n > 1 and ki < 3:
+            without = {kk: v for kk, v in entries.items() if kk != k}
+            fp = s.map_lookup(without, k)
+            check(not s.verify_map_lookup(k, fp["siblings"], fp["found"], fp["other"], root),
+                  f"n={n}: an absence proof from another map fails")
+    for i in range(5):
+        absent = hashlib.sha256(b"absent%d-%d" % (n, i)).digest()
+        pr = s.map_lookup(entries, absent)
+        check(pr["found"] is None and s.verify_map_lookup(absent, pr["siblings"], None, pr["other"], root),
+              f"n={n}: absence proof verifies")
+        map_checks += 1
+        if pr["other"] is not None:
+            k2, li2, sh2 = pr["other"]
+            check(not s.verify_map_lookup(absent, pr["siblings"], (li2, sh2), None, root),
+                  f"n={n}: another key's entry is not a member proof")
+            check(not s.verify_map_lookup(k2, pr["siblings"], None, pr["other"], root),
+                  f"n={n}: other == key is refused")
+            check(not s.verify_map_lookup(absent, pr["siblings"], None, None, root),
+                  f"n={n}: 'empty' where the path ends in an entry fails")
+
+# keys sharing a 255-bit prefix: the deepest path, 255 siblings
+deep_a, deep_b = bytes(31) + b"\x00", bytes(31) + b"\x01"
+deep = {deep_a: (1, H), deep_b: (2, H)}
+pr = s.map_lookup(deep, deep_b)
+check(len(pr["siblings"]) == 256 and s.verify_map_lookup(deep_b, pr["siblings"], (2, H), None, s.map_root(deep)),
+      "two keys differing only in the last bit: a 256-sibling proof verifies")
+check(not s.verify_map_lookup(deep_b, pr["siblings"] + [bytes(32)], (2, H), None, s.map_root(deep)),
+      "more than 256 siblings fails")
+# an 'other' entry whose key does not share the path's prefix is refused
+pa = s.map_lookup({k1: (1, H), deep_a: (2, H)}, bytes([0xFF]) * 32)
+if pa["other"] is not None and pa["siblings"]:
+    wrong = (k1 if pa["other"][0] != k1 else deep_a, 1, H)
+    check(not s.verify_map_lookup(bytes([0xFF]) * 32, pa["siblings"], None, wrong, s.map_root({k1: (1, H), deep_a: (2, H)})),
+          "an 'other' entry off the key's path fails")
+for junk in [None, "x", [b"x"], [bytes(31)]]:
+    check(not s.verify_map_lookup(k1, junk, (7, H), None, s.map_root(one)), f"junk siblings {junk!r} fail, no raise")
+check(not s.verify_map_lookup(k1, [], ("7", H), None, s.map_root(one)), "a text leaf index fails, no raise")
+check(not s.verify_map_lookup(k1, [], (7, H), (k1, 7, H), s.map_root(one)), "found and other together fail")
+
+# wire form round trip
+big_map = {hashlib.sha256(b"w%d" % i).digest(): (i, hashlib.sha256(b"v%d" % i).hexdigest()) for i in range(50)}
+for k in list(big_map)[:5] + [hashlib.sha256(b"nope").digest()]:
+    pr = s.map_lookup(big_map, k)
+    wire = json.loads(json.dumps(s.map_lookup_to_wire(pr)))
+    back = s.map_lookup_from_wire(wire)
+    check(back == {"siblings": pr["siblings"], "found": pr["found"], "other": pr["other"]}, "lookup wire round trip")
+for junk in [None, {}, {"siblings": [], "found": None}, {"siblings": ["zz"], "found": None, "other": None},
+             {"siblings": [], "found": {"leaf_index": 1}, "other": None},
+             {"siblings": [], "found": {"leaf_index": 1, "doc_sha256": H, "x": 1}, "other": None},
+             {"siblings": [], "found": None, "other": {"key": "00", "leaf_index": 1, "doc_sha256": H}},
+             {"siblings": [], "found": {"leaf_index": 1, "doc_sha256": H},
+              "other": {"key": "00" * 32, "leaf_index": 1, "doc_sha256": H}}]:
+    check(raises(ValueError, s.map_lookup_from_wire, junk), f"malformed lookup wire {junk!r} refused")
+
+# checkpoint body v2
+cp2 = {**cp, "map_root": s.map_root(big_map).hex(), "map_size": 50, "map_from": 3}
+b2 = s.checkpoint_body_v2(**cp2)
+check(json.loads(b2) == {"scheme": s.CHECKPOINT_SCHEME_V2, **cp2} and b2 == s.canonical_json(json.loads(b2)),
+      "checkpoint body v2 carries exactly its fields, canonical")
+check(s.checkpoint_body_of(cp2) == b2 and s.checkpoint_body_of(cp) == body_bytes,
+      "checkpoint_body_of picks v2 by map_root, v1 otherwise")
+check(s.checkpoint_body_v2(**{**cp2, "map_from": 0}) != b2 and s.checkpoint_body_v2(**{**cp2, "map_size": 51}) != b2,
+      "map_from and map_size are signed")
+check(raises(ValueError, s.checkpoint_body_v2, **{**cp2, "map_from": cp2["tree_size"] + 1}),
+      "map_from above tree_size refused")
+for field, value in [("map_root", "ab"), ("map_size", -1), ("map_from", True), ("map_size", 1.0)]:
+    check(raises(ValueError, s.checkpoint_body_v2, **{**cp2, field: value}), f"checkpoint v2 rejects {field}={value!r}")
+check(raises(KeyError, s.checkpoint_body_of, {k: v for k, v in cp2.items() if k != "map_from"}),
+      "a v2 checkpoint without map_from does not encode")
+check(s.CHECKPOINT_SCHEMES == ("fengarde.seal.checkpoint.v1", "fengarde.seal.checkpoint.v2"), "checkpoint schemes")
+
 if FAILS:
     print(f"[FAIL] sealing: {len(FAILS)} check(s) failed")
     sys.exit(1)
 print(f"[OK] sealing: CT reference roots, naive-RFC parity up to 70 leaves, {ok_incl} inclusion and "
       f"{ok_cons} consistency proofs verified, {bad_incl + bad_cons} tampered proofs rejected, leaf encodings, "
-      "checkpoint body, stdlib-only")
+      f"checkpoint body, {map_checks} map lookups (member and absent) and their tampering, stdlib-only")
