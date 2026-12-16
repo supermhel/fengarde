@@ -43,8 +43,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "eval"))
+sys.path.insert(0, str(ROOT / "eval" / "twin"))
 
 import scorecard_registry as reg  # noqa: E402
+from fingerprint import system_fingerprint  # noqa: E402
 
 REGISTRY_PATH = ROOT / "eval" / "scorecard_registry.py"
 CARD = ROOT / reg.CARD_PATH
@@ -109,10 +111,10 @@ def _dig(data, dotted: str):
 
 
 def validate_provenance(arts: dict, root: Path = ROOT, *,
-                        mtimes: dict[str, float] | None = None,
-                        inputs_mtime: float | None = None,
+                        stamps: dict[str, str | None] | None = None,
+                        current: str | None = None,
                         seed: int = 7) -> list[str]:
-    """Every artifact's OWN seed/basis rule, plus the mtime freshness guard.
+    """Every artifact's OWN seed/basis rule, plus the input-stamp freshness guard.
 
     The artifacts do not share a shape, so there is no single check:
       * layer_a / scenario_matrix / evasion / corpus_b -- seed and basis at the
@@ -154,7 +156,7 @@ def validate_provenance(arts: dict, root: Path = ROOT, *,
             problems.append(f"[PROVENANCE] {spec.key}: {spec.basis_path}="
                             f"{got_basis!r}, expected 'harness-measured'")
     problems += _check_artifact_count(arts)
-    problems += check_freshness(arts, root, mtimes=mtimes, inputs_mtime=inputs_mtime)
+    problems += check_freshness(arts, root, stamps=stamps, current=current)
     return problems
 
 
@@ -168,64 +170,49 @@ def _check_artifact_count(arts: dict) -> list[str]:
     return problems
 
 
-def _newest_input_mtime(root: Path) -> tuple[float, str]:
-    newest = 0.0
-    newest_name = "<none>"
-    for pattern in reg.FRESHNESS_INPUT_GLOBS:
-        for p in root.glob(pattern):
-            if not p.is_file():
-                continue
-            # node_modules (and other dependency/build caches under services/)
-            # are NOT instrument sources: a fresh `npm ci`/vitest run writes
-            # .vite/vitest/results.json etc. AFTER an instrument produced its
-            # artifact, which would otherwise mark every card STALE on a
-            # healthy tree. Same convention as .gitignore: vendored
-            # dependencies are never inputs. (2026-10-16, found by the
-            # feat/dashboard-rebuild rebase: the React console's Vitest cache
-            # under services/ws7-dashboard/app/node_modules tripped it.)
-            if "node_modules" in p.parts:
-                continue
-            try:
-                m = p.stat().st_mtime
-            except OSError:
-                continue
-            if m > newest:
-                newest, newest_name = m, str(p.relative_to(root)).replace("\\", "/")
-    return newest, newest_name
+def artifact_stamp(spec: "reg.ArtifactSpec", data, root: Path = ROOT) -> str | None:
+    """The input fingerprint the artifact's producer recorded, or None when it recorded none (or an unreadable
+    one). ``spec.stamp`` is a dotted path inside the artifact, or ``sidecar:<repo path>``."""
+    if spec.stamp.startswith(reg.SIDECAR):
+        side = root / spec.stamp[len(reg.SIDECAR):]
+        try:
+            data = json.loads(side.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        stamp = data.get("system_fingerprint") if isinstance(data, dict) else None
+    else:
+        stamp = _dig(data, spec.stamp)
+    return stamp if isinstance(stamp, str) and stamp else None
 
 
 def check_freshness(arts: dict, root: Path = ROOT, *,
-                    mtimes: dict[str, float] | None = None,
-                    inputs_mtime: float | None = None) -> list[str]:
-    """An artifact older than any input the instruments read is STALE: it was
-    produced by an earlier tree and cannot validate this one.
+                    stamps: dict[str, str | None] | None = None,
+                    current: str | None = None) -> list[str]:
+    """An artifact whose recorded input fingerprint differs from the fingerprint of the tree being checked is
+    STALE: it was produced from other inputs and cannot validate this one. An artifact with no fingerprint is
+    stale too (it cannot show what it was measured on).
 
-    It fails safe -- it can reject a valid card but never pass a stale one.
-    ``mtimes`` (per artifact key) and ``inputs_mtime`` are injectable so a test
-    can prove the guard can go red without touching the real filesystem.
+    This compares content, so it holds on a CI checkout (git keeps no mtimes) and cannot be satisfied by
+    touching a file. ``stamps`` (per artifact key) and ``current`` are injectable so a test can prove the guard
+    goes red without rewriting artifacts on disk.
     """
-    if inputs_mtime is None:
-        inputs_mtime, newest_name = _newest_input_mtime(root)
-    else:
-        newest_name = "<injected>"
-    if inputs_mtime == 0.0:
-        return [f"[STALE] no freshness input file matched {reg.FRESHNESS_INPUT_GLOBS!r} "
-                f"-- vacuous green, so staleness cannot be detected"]
+    if current is None:
+        current = system_fingerprint(root)
     problems: list[str] = []
     for spec in reg.ARTIFACTS:
         if spec.key not in arts:
-            continue
-        if mtimes is not None and spec.key in mtimes:
-            m = mtimes[spec.key]
+            continue  # load_artifacts already reported it
+        if stamps is not None and spec.key in stamps:
+            got = stamps[spec.key]
         else:
-            p = root / spec.path
-            if not p.exists():
-                continue
-            m = p.stat().st_mtime
-        if m < inputs_mtime:
-            problems.append(
-                f"[STALE] {spec.key}: stale artifact, rerun the gate "
-                f"({spec.path} is older than the newest input {newest_name})")
+            got = artifact_stamp(spec, arts[spec.key], root)
+        where = spec.stamp[len(reg.SIDECAR):] if spec.stamp.startswith(reg.SIDECAR) else f"{spec.path}:{spec.stamp}"
+        if got is None:
+            problems.append(f"[STALE] {spec.key}: no input fingerprint at {where} -- rerun the gate "
+                            f"({spec.producer})")
+        elif got != current:
+            problems.append(f"[STALE] {spec.key}: stale artifact, rerun the gate ({spec.path} was produced from "
+                            f"inputs {got[:12]}, this tree is {current[:12]})")
     return problems
 
 
