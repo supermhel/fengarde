@@ -11,12 +11,19 @@
 # Fields per row
 #   id        stable slug; never reuse a retired id
 #   claim     the claim as the public sees it (short; the README has the long form)
-#   source    where it is said: README.md, docs/index.html, or an open PR
+#   source    where it is said: README.md, a docs page, docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
-#             Why-bullet titles, Try-it rows, capability/eval table rows,
-#             callouts, performance tables). Every README anchor needs >= 1 row.
-#   quote     verbatim README text (whitespace-insensitive). --check fails when
-#             the README no longer says it, so README edits force a register edit.
+#             Why-bullet titles, Try-it rows, capability table rows,
+#             callouts). Every README anchor needs >= 1 row.
+#   anchor    claim-table anchor on a page in tools/claims.py CLAIM_PAGES (the eval
+#             table rows in docs/guides/detection-quality.md, the performance tables
+#             in docs/guides/sizing.md, moved out of the README on 2026-12-16); the
+#             row's `source` is that page. Every such table anchor needs >= 1 row.
+#   quote     verbatim text (whitespace-insensitive) from the README, or, in a row
+#             without a README anchor, from the file named in `source` (the
+#             performance and evaluation claims moved to docs/guides/ on 2026-12-16).
+#             --check fails when that file no longer says it, so an edit to the
+#             claim forces a register edit.
 #   status    exactly one of:
 #               PASS              a named test, command or recorded run shows it
 #               FAIL              measured, and the claim as worded does not hold
@@ -200,15 +207,16 @@ claims:
     - path: eval/attack/fire_check.py
       cmd: python eval/attack/fire_check.py
   note: >-
-    A limit statement, true as worded: every throughput number in the README and
-    benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
+    A limit statement, true as worded: every throughput number in the README, the performance summary in
+    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
     (CI runner envelope, labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
     stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
     re-measure with the current rule set) and a server-hardware run; new rules go
     through fire_check, which already requires each MITRE-tagged rule to fire on
     its own sample log (its producer fixture). The README's next steps are in the
-    intro sentence itself and in the "Next" line under Performance.
+    intro sentence itself and in the "Next" line of the performance summary
+    (docs/guides/sizing.md; the README's Performance section until 2026-12-16).
     H1, 2026-12-15: gate-checked (tools/test_claim_guards.py, tier fast). Every
     numbered measurement section of benchmark/loadtest.md is classified there as
     laptop or CI runner; a new section fails the gate until its host is classified,
@@ -216,7 +224,7 @@ claims:
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
     and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
-  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README stops being laptop- or runner-scale without this sentence changing."
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
 
 - id: intro-pipeline
   area: pipeline-core
@@ -1141,7 +1149,7 @@ claims:
 - id: perf-ci-envelope
   area: performance
   claim: "CI runner envelope (GitHub-hosted 4 vCPU, not server hardware): one run held 100-800 events/s, the other held through 1,200 and fell behind at 1,600; a 12-minute 500 events/s soak held on both."
-  source: README.md
+  source: docs/guides/sizing.md
   quote: "the other held through 1,200 events/s and fell behind at"
   status: PASS
   runs_in: manual
@@ -1489,8 +1497,8 @@ claims:
 - id: eval-attack-scorecard
   area: detection
   claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
-  source: README.md
-  readme: "make attack-scorecard"
+  source: docs/guides/detection-quality.md
+  anchor: "make attack-scorecard"
   quote: "Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage"
   status: PASS
   runs_in: gate
@@ -1502,8 +1510,8 @@ claims:
 - id: eval-detection
   area: accuracy-corpora
   claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
-  source: README.md
-  readme: "make eval-detection"
+  source: docs/guides/detection-quality.md
+  anchor: "make eval-detection"
   quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
   status: PASS
   runs_in: live-ci
@@ -1541,8 +1549,8 @@ claims:
 - id: eval-nis2-demo
   area: nis2
   claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
-  source: README.md
-  readme: "make nis2-demo"
+  source: docs/guides/detection-quality.md
+  anchor: "make nis2-demo"
   quote: "A real alert becomes a structurally-compliant NIS2 draft"
   status: PASS
   runs_in: gate
@@ -1556,23 +1564,23 @@ claims:
 - id: eval-detection-quality
   area: accuracy-corpora
   claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
-  source: README.md
-  readme: "python tools/detection_quality_eval.py"
+  source: docs/guides/detection-quality.md
+  anchor: "python tools/detection_quality_eval.py"
   quote: "Precision/recall/F1 regression trip-wire against a small hand-labeled corpus"
   status: PASS
   runs_in: gate
   evidence:
     - path: tools/test_detection_quality.py
       cmd: python tools/test_detection_quality.py
-  note: "Engine-vs-labels agreement, not a real-world quality bar (the README says so)."
+  note: "Engine-vs-labels agreement, not a real-world quality bar (the page says so)."
   exit: "The trip-wire fires."
 
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
   claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
-  source: README.md
-  readme: "Performance: zero-infra"
+  source: docs/guides/sizing.md
+  anchor: "Performance: zero-infra"
   quote: "not re-measured on the 60-rule set"
   status: INSUFFICIENT
   runs_in: manual
@@ -1589,8 +1597,8 @@ claims:
 - id: perf-live
   area: performance
   claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
-  source: README.md
-  readme: "Performance: live stack"
+  source: docs/guides/sizing.md
+  anchor: "Performance: live stack"
   quote: "This is a laptop-scale result, not SIEM-scale."
   status: INSUFFICIENT
   runs_in: manual
@@ -1600,7 +1608,8 @@ claims:
     - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
-    58-rule set. The README contradicts itself: its table reports 500 events/s for
+    58-rule set. The performance summary (docs/guides/sizing.md; the README's Performance
+    section until 2026-12-16) contradicts itself: its table reports 500 events/s for
     12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
     prose below it says "Nothing above 400 events/s offered".
     CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
@@ -1609,8 +1618,8 @@ claims:
     at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
     WS-8 backlog flat. Labelled "CI runner
     envelope, not server hardware": it does not settle this row, which needs an idle
-    host measurement with the README table and prose in agreement.
-  exit: "Re-measured on an idle host with the current rule set, and the README table and prose agree."
+    host measurement with the performance summary's table and prose in agreement.
+  exit: "Re-measured on an idle host with the current rule set, and the performance summary's table and prose (docs/guides/sizing.md) agree."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
