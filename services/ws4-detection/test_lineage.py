@@ -746,6 +746,37 @@ def review_311_s10_cases() -> None:
     tr.observe(ev("start", 1, T0, host="A0", auth="A"))
     check(tr.metrics()["reserved_unseen"] == 1, f"one reservation has no sender yet: {tr.metrics()['reserved_unseen']}")
 
+def documented_limit_cases() -> None:
+    """Pins two limits the docs state (INTERFACE, SECURITY.md section 13, ADR-012 limit 9), so a change of behaviour
+    reaches the wording. Neither is a fix: both pass on the code from before this test."""
+    # The dropped-host table: one other sender's churn takes a sender down to an equal share, never below it.
+    a, b = ("t1", "auth", "A"), ("t1", "auth", "B")
+    for held, kept in ((4, 4), (8, 5)):
+        tr = L.LineageTracker(drop_cap=10)
+        for i in range(held):
+            tr._remember_drop(i, 1, a)
+        for i in range(100):
+            tr._remember_drop(1000 + i, 1, b)
+        got = sum(1 for d in tr._dropped if d < 1000)
+        check(got == kept, f"a sender holding {held} of 10 dropped-host entries keeps {kept} under another's churn: {got}")
+
+    # A host whose last clock epoch is future-dated when dropped links nothing until its clock passes that time.
+    svc = r"c:\windows\system32\services.exe"
+    ahead = 3600 * S
+    for back, linked in ((0, 0), (ahead, 1)):
+        tr = L.LineageTracker(max_hosts=1)
+        warm(tr, host="H", auth="A")
+        tr.observe(ev("start", 50, T0 + ahead, host="H", auth="A"))           # dated ahead, not corrected yet
+        tr.observe(ev("start", 1, T0 + 5 * S, host="X", auth="B"))            # H is dropped
+        t = T0 + back + 10 * S
+        tr.observe(ev("start", 52, t, host="H", auth="A"))                    # H comes back
+        tr.observe(ev("start", 100, t + 70 * S, host="H", auth="A", image=svc))
+        kid = ev("start", 700, t + 71 * S, host="H", auth="A", ppid=100, parent_image=svc)
+        tr.observe(kid)
+        check(len(chain(tr, kid)) == linked, f"future-dated at drop, returning {back // S} s on: {linked} link(s): "
+                                             f"{chain(tr, kid)} {tr.reject_counts}")
+
+
 def held_exit_cases() -> None:
     """RD1 mirror finding (PR #321): a 4689 that arrives before its own 4688 used to be dropped, so the late lifetime
     stayed open and a later child of the pid linked to it. The exit is now held and replayed when the start arrives.
@@ -1136,6 +1167,7 @@ def main() -> int:
     review_311_s9_n20_cases()
     review_311_s10_cases()
     held_exit_cases()
+    documented_limit_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")

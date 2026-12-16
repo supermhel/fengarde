@@ -34,7 +34,7 @@ _RFC5424 = re.compile(
 )
 
 _IP_LITERAL = re.compile(
-    r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+:[0-9a-fA-F:]+$"
+    r"^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]+:[0-9a-fA-F:]+$"   # [0-9]: \d takes any Unicode digit
 )
 
 

@@ -184,6 +184,30 @@ class TestSchemaPatternEndAnchor(unittest.TestCase):
                 errs = vc.validate_event(ev, self.schema)
                 self.assertTrue(any(f"src_endpoint.{field}" in e for e in errs), f"{field} + {end!r}: {errs}")
 
+    def test_ip_pattern_refuses_non_ascii_digits(self):
+        # JSON Schema patterns are ECMA-262: ``\d`` is [0-9] only. Python's also matches other Unicode digits.
+        for ip in ("1\u0660\u0660.0.0.1", "10.0.0.\uff11", "\u0967\u096f\u0968.168.0.1"):
+            ev = vc.load(vc.FIXTURES_DIR / "bank_auth_valid.json")
+            ev["src_endpoint"]["ip"] = ip
+            errs = vc.validate_event(ev, self.schema)
+            self.assertTrue(any("src_endpoint.ip" in e for e in errs), f"{ip!r}: {errs}")
+
+    def test_no_schema_pattern_uses_a_class_that_re_ascii_narrows_past_ecma(self):
+        # re.ASCII gives ECMA-262's \d, \w and \b, but ECMA-262's \s also matches Unicode whitespace.
+        def patterns(node):
+            if isinstance(node, dict):
+                if isinstance(node.get("pattern"), str):
+                    yield node["pattern"]
+                for v in node.values():
+                    yield from patterns(v)
+            elif isinstance(node, list):
+                for v in node:
+                    yield from patterns(v)
+
+        found = list(patterns(self.schema))
+        self.assertTrue(found, "no pattern found: the walk is broken")
+        self.assertEqual([p for p in found if "\\s" in p or "\\S" in p], [])
+
     def test_translation_keeps_literal_dollars(self):
         rx = vc._schema_regex
         self.assertIsNotNone(rx(r"^a$").search("a"))
