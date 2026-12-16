@@ -747,8 +747,8 @@ def _verify_seal_section(pkg: dict, failures: list[str]) -> dict | None:
             problems.append("map_root")
         if not _is_int(cp.get("map_size"), 0):
             problems.append("map_size")
-        if not _is_int(cp.get("map_from"), 0) or (_is_int(cp.get("tree_size"), 1)
-                                                  and cp.get("map_from") > cp.get("tree_size")):
+        map_from, tree_size = cp.get("map_from"), cp.get("tree_size")
+        if not _is_int(map_from, 0) or (_is_int(tree_size, 1) and map_from > tree_size):  # type: ignore[operator]
             problems.append("map_from")
     if problems:
         failures.append(f"seal.checkpoint malformed: {', '.join(problems)}")

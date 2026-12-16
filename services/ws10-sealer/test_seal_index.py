@@ -319,9 +319,9 @@ try:
     def msg(i, x, **kw):
         _, t, dt, di, h = json.loads(x)
         return {"v": 1, "tenant_id": t, "leaf_index": i, "doc_type": dt, "doc_id": di, "doc_sha256": h, **kw}
-    res = handler.handle_batch([msg(3, docs2[3]), msg(2, docs2[2]), msg(2, docs2[2]), msg(0, docs2[0]),
+    acks = handler.handle_batch([msg(3, docs2[3]), msg(2, docs2[2]), msg(2, docs2[2]), msg(0, docs2[0]),
                                 {"v": 2}, msg(5, docs2[0], tenant_id="nobody")])
-    check(res == [None] * 6, f"the catch-up handler acks every record it does not take ({res})")
+    check(acks == [None] * 6, f"the catch-up handler acks every record it does not take ({acks})")
     cnt = service.counters
     check(service.metrics()["map_bytes"] == 0, "no checkpoint yet: map_bytes 0")
     check((cnt["catchup_accepted"], cnt["catchup_duplicate"], cnt["catchup_gap"], cnt["catchup_invalid"],

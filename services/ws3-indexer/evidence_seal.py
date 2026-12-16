@@ -147,7 +147,8 @@ class _Planner:
                     continue
                 if (sha is None or sh == sha) and ok(li) and self.on_disk(doc_type, doc_id, li, sh):
                     return li, sh
-            idx = [r.get("leaf_index") for r in page if isinstance(r, dict) and isinstance(r.get("leaf_index"), int)]
+            idx: list[int] = [r["leaf_index"] for r in page
+                              if isinstance(r, dict) and isinstance(r.get("leaf_index"), int)]
             if len(page) < RECEIPT_PAGE or not idx:
                 return None
             below = min(idx)

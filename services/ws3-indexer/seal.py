@@ -251,8 +251,9 @@ def checkpoint_doc(payload: Any) -> tuple[str, str, dict]:
             raise InvalidSeal("a v2 checkpoint has map_root, map_size and map_from together")
         doc["map_root"] = _match(payload, "map_root", _HEX64)
         doc["map_size"] = _int(payload, "map_size", 0)
-        doc["map_from"] = _int(payload, "map_from", 0)
-        if doc["map_from"] > tree_size:
+        map_from = _int(payload, "map_from", 0)
+        doc["map_from"] = map_from
+        if map_from > tree_size:
             raise InvalidSeal("map_from must not exceed tree_size")
     return _index("seal-checkpoints", tenant, time_ms), f"{tree_size}-{_digest(doc)}", doc
 

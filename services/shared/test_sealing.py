@@ -454,13 +454,14 @@ for k in list(big_map)[:5] + [hashlib.sha256(b"nope").digest()]:
     wire = json.loads(json.dumps(s.map_lookup_to_wire(pr)))
     back = s.map_lookup_from_wire(wire)
     check(back == {"siblings": pr["siblings"], "found": pr["found"], "other": pr["other"]}, "lookup wire round trip")
-for junk in [None, {}, {"siblings": [], "found": None}, {"siblings": ["zz"], "found": None, "other": None},
+bad_wires: list[object] = [None, {}, {"siblings": [], "found": None}, {"siblings": ["zz"], "found": None, "other": None},
              {"siblings": [], "found": {"leaf_index": 1}, "other": None},
              {"siblings": [], "found": {"leaf_index": 1, "doc_sha256": H, "x": 1}, "other": None},
              {"siblings": [], "found": None, "other": {"key": "00", "leaf_index": 1, "doc_sha256": H}},
              {"siblings": [], "found": {"leaf_index": 1, "doc_sha256": H},
-              "other": {"key": "00" * 32, "leaf_index": 1, "doc_sha256": H}}]:
-    check(raises(ValueError, s.map_lookup_from_wire, junk), f"malformed lookup wire {junk!r} refused")
+              "other": {"key": "00" * 32, "leaf_index": 1, "doc_sha256": H}}]
+for bad_wire in bad_wires:
+    check(raises(ValueError, s.map_lookup_from_wire, bad_wire), f"malformed lookup wire {bad_wire!r} refused")
 
 # checkpoint body v2
 cp2 = {**cp, "map_root": s.map_root(big_map).hex(), "map_size": 50, "map_from": 3}

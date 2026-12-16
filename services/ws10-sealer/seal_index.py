@@ -315,11 +315,9 @@ class DocIndex:
         return updates, (fwd_upto, fwd_off, back_from, back_off, gap)
 
     def _delta(self, updates: dict, map_f: BinaryIO | None) -> MapDelta:
-        if map_f is None:
-            def read(ptr: int) -> tuple:
-                raise IndexCorrupt(f"{st.MAP} is missing")
-        else:
-            read = self.map_reader(map_f)
+        def missing(ptr: int) -> tuple:
+            raise IndexCorrupt(f"{st.MAP} is missing")
+        read = missing if map_f is None else self.map_reader(map_f)
         return apply_updates(read, self.records, self.root_ptr, self.size, updates)
 
     def _open_map(self) -> BinaryIO | None:

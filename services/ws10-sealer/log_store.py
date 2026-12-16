@@ -120,7 +120,7 @@ class VerifyJob(NamedTuple):
     size: int
     frontier: tuple
     checkpoints: int
-    index: tuple = ()
+    map_state: tuple = ()
 
 
 class VerifyResult(NamedTuple):
@@ -703,8 +703,8 @@ class TenantLog:
                 leaves_f.close()
         if on_progress is not None:
             on_progress(job.size)
-        if job.index and replay is not None and (
-                replay.root_ptr, replay.records, replay.size, replay.root_hash) != job.index:
+        if job.map_state and replay is not None and (
+                replay.root_ptr, replay.records, replay.size, replay.root_hash) != job.map_state:
             return VerifyResult(False, "nodes", f"{who}: the map state held in memory does not match the files")
         if stream.mismatch_at is not None:
             return VerifyResult(False, "nodes", f"{who}: {NODES} differs from the hashes recomputed from {LEAVES} "
