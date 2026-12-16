@@ -17,3 +17,7 @@
     `ingesting` and `vouching` apart (new optional `health_info` in `shared/runner.py`); `/metrics` shows the
     verify progress. Tests: `services/ws10-sealer/test_deferred_verify.py`,
     `services/shared/test_tenant_allowlist.py`.
+  - **Stricter input checks.** A tenant id (`shared/envelope.py`, `ws6-inventory`) and a device MAC in
+    `ws6-inventory/store.py` must now match their pattern in full: a value ending in a line break (LF, CRLF or
+    CR) is rejected instead of being stored as a second key. Tests: `services/shared/test_envelope.py`,
+    `services/ws6-inventory/test_tenant_isolation.py`, `services/ws6-inventory/test_contract.py`.
