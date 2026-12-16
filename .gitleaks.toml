@@ -20,6 +20,12 @@
 #    real secret anywhere else, or in any other line shape of an oracle, is still
 #    reported. This replaces per-commit fingerprints in .gitleaksignore, which
 #    every new storyline broke again.
+#
+# 3. One public domain-separation label in services/shared/sealing.py (ADR-013
+#    Amendment 1): `MAP_KEY_SCHEME = "fengarde.seal.mapkey.v1"`. The word KEY in
+#    the name plus the dotted string read as generic-api-key; it is a fixed,
+#    public hash prefix (a map *key*, not a credential). Allowed only for that
+#    file AND that exact line, so any other line of the file is still scanned.
 title = "FENGARDE gitleaks config"
 
 [extend]
@@ -41,4 +47,15 @@ paths = [
 regexTarget = "line"
 regexes = [
   '''^\s*[a-z][a-z0-9_]*:\s*['"]?[0-9a-f]{64}['"]?\s*$''',
+]
+
+[[allowlists]]
+description = "Public domain-separation label of the per-document map key (ADR-013 Amendment 1)"
+condition = "AND"
+paths = [
+  '''(^|/)services/shared/sealing\.py$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^MAP_KEY_SCHEME = "fengarde\.seal\.mapkey\.v1"\s*$''',
 ]
