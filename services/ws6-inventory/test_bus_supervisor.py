@@ -234,6 +234,33 @@ def test_in_flight_message_redelivered_once() -> None:
 def test_repeated_failures_back_off_and_give_up() -> None:
     check([backoff_delay(n, 1.0, 4.0) for n in range(1, 6)] == [1.0, 2.0, 4.0, 4.0, 4.0],
           "back-off doubles and is capped")
+    # Review L2 on #337: a streak past 1024 (MAX_RESTARTS=0, ~8.5 h down) made
+    # 2**n overflow a float and raise outside supervise()'s try.
+    for n in (1025, 10_000, 10**9):
+        try:
+            got_delay: float | str = backoff_delay(n, 1.0, 30.0)
+        except OverflowError:
+            got_delay = "OverflowError"
+        check(got_delay == 30.0, f"backoff_delay({n}, 1.0, 30.0) stays at the cap, got {got_delay}")
+    # ...and supervise() survives such a streak end to end.
+    status_long = SupervisorStatus(consecutive_failures=10_000)
+    long_delays: list[float] = []
+
+    def fail_once(_ev):
+        raise ConnectionError("still down")
+
+    def stop_after_one(d: float) -> bool:
+        long_delays.append(d)
+        return True
+
+    try:
+        supervise(fail_once, status=status_long, backoff_initial_s=1.0, backoff_max_s=30.0,
+                  max_consecutive_failures=0, wait=stop_after_one)
+        long_error = ""
+    except BaseException as exc:  # noqa: BLE001
+        long_error = type(exc).__name__
+    check(long_error == "" and long_delays == [30.0],
+          f"supervise() keeps going after 10 000 failures in a row, got {long_delays} {long_error}")
 
     delays: list[float] = []
     gave_up: list[int] = []
@@ -377,7 +404,9 @@ def test_bad_env_settings_fall_back() -> None:
           f"a cap of 0 is raised to the first delay (1 s), got {delays} {error}")
 
     # supervise() itself, called with bad numbers directly.
-    for cap in (float("nan"), -1.0, float("inf"), 0.0):
+    # Non-finite -> the default cap (30); below the first delay -> raised to it.
+    for cap, want in ((float("nan"), [1.0, 2.0, 4.0]), (float("inf"), [1.0, 2.0, 4.0]),
+                      (-1.0, [1.0, 1.0, 1.0]), (0.0, [1.0, 1.0, 1.0])):
         got: list[float] = []
 
         def attempt(_ev):
@@ -389,8 +418,8 @@ def test_bad_env_settings_fall_back() -> None:
 
         supervise(attempt, backoff_initial_s=1.0, backoff_max_s=cap,
                   max_consecutive_failures=4, wait=record, on_give_up=lambda: None)
-        check(got == [1.0, 1.0, 1.0],
-              f"supervise(backoff_max_s={cap}) keeps a finite back-off >= the first delay, got {got}")
+        check(got == want,
+              f"supervise(backoff_max_s={cap}) gives back-off {want}, got {got}")
 
 
 def main() -> None:

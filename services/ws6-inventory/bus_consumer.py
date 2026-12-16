@@ -193,8 +193,12 @@ def _exit_process() -> None:
 
 def backoff_delay(failures: int, initial_s: float, max_s: float) -> float:
     """Delay before the next attempt after ``failures`` failures in a row (>=1):
-    initial, 2x, 4x, ... capped at max_s."""
-    return float(min(max_s, initial_s * (2 ** max(0, failures - 1))))
+    initial, 2x, 4x, ... capped at max_s.
+
+    The exponent is capped too: with INVENTORY_BUS_MAX_RESTARTS=0 the streak
+    can pass 1024, where 2**n no longer fits a float and the conversion would
+    raise OverflowError outside supervise()'s try -- the R3-1 wedge again."""
+    return float(min(max_s, initial_s * (2 ** min(max(0, failures - 1), 60))))
 
 
 def supervise(attempt: Callable[[threading.Event], None], *,
@@ -219,11 +223,13 @@ def supervise(attempt: Callable[[threading.Event], None], *,
     ``on_give_up`` (default: exit the process) and returns.
     """
     # A non-finite or too-small cap would turn the back-off into a hot loop
-    # (nan/negative) or a hang (inf): keep it finite and >= the first delay.
+    # (nan/negative) or a hang (inf): a non-finite cap takes the default (30 s),
+    # and the cap is never below the first delay.
     if not math.isfinite(backoff_initial_s) or backoff_initial_s <= 0:
         backoff_initial_s = 1.0
-    if not math.isfinite(backoff_max_s) or backoff_max_s < backoff_initial_s:
-        backoff_max_s = backoff_initial_s
+    if not math.isfinite(backoff_max_s):
+        backoff_max_s = 30.0
+    backoff_max_s = max(backoff_max_s, backoff_initial_s)
     stop = stop or threading.Event()
     status = status if status is not None else SupervisorStatus()
     wait = wait or stop.wait
