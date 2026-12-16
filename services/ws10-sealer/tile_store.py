@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Callable
 
-from shared import sealing
+from shared import seal_tiles, sealing
 
 H = sealing.HASH_SIZE
 READ_CHUNK = 1 << 20                      # leaves.bin is streamed 1 MiB at a time
@@ -45,19 +45,10 @@ class TreeReadError(OSError):
     underneath the open log)."""
 
 
-def interior_count(n: int) -> int:
-    """How many interior nodes `nodes.bin` holds for `n` leaves."""
-    return n - bin(n).count("1")
-
-
-def node_offset(h: int, i: int) -> int:
-    """Byte offset in `nodes.bin` of the interior node of height `h` (>= 1)
-    and index `i`. The node is completed by leaf number `k = (i + 1) * 2**h`,
-    together with the nodes of heights 1..tz(k) above that leaf (tz = trailing
-    zero bits), written lowest first; the highest is the last node stored."""
-    k = (i + 1) << h
-    tz = (k & -k).bit_length() - 1
-    return (interior_count(k) - 1 - (tz - h)) * H
+# The layout is shared with WS-3's read-only reader (ADR-013 WP-4,
+# shared/seal_tiles.py), so the writer and the reader cannot drift apart.
+interior_count = seal_tiles.interior_count
+node_offset = seal_tiles.node_offset
 
 
 def _write_all(f: BinaryIO, data: bytes) -> None:

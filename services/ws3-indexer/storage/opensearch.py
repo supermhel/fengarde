@@ -644,6 +644,38 @@ class OpenSearchStore(StorageAdapter):
         hits = result.get("hits", {}).get("hits", [])
         return [h["_source"] for h in hits if isinstance(h.get("_source"), dict)]
 
+    # -- ADR-013 WP-4: seal receipts and checkpoints ---------------------------
+    # Both indices hold hashes only (seal.py). Default-tenant documents live in
+    # seal-*-YYYY.MM.DD, others in seal-*-{tenant}-YYYY.MM.DD: one wildcard
+    # covers both and the tenant_id term picks the tenant.
+
+    def _seal_search(self, pattern: str, body: dict, label: str) -> list[dict]:
+        try:
+            result = self._request("POST", f"/{pattern}/_search", body)
+        except urllib.error.HTTPError as exc:
+            if _read_error_is_index_missing(exc):
+                return []
+            _log_rw_warn(f"opensearch search {label} failed (HTTP %s): %s", exc.code, exc.reason)
+            raise
+        hits = result.get("hits", {}).get("hits", [])
+        return [h["_source"] for h in hits if isinstance(h.get("_source"), dict)]
+
+    def find_seal_receipts(self, tenant_id: str, doc_ids) -> list[dict]:
+        wanted = sorted({str(d) for d in doc_ids})
+        if not wanted:
+            return []
+        body = {"size": self.SEAL_RECEIPTS_MAX,
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
+                                              {"terms": {"doc_id": wanted}}]}},
+                "sort": [{"leaf_index": {"order": "asc"}}]}
+        return self._seal_search("seal-receipts-*", body, "seal receipts")
+
+    def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        body = {"size": max(1, min(int(limit), 1000)),
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}}]}},
+                "sort": [{"tree_size": {"order": "desc"}}]}
+        return self._seal_search("seal-checkpoints-*", body, "seal checkpoints")
+
     def _search_by_id_wildcard(self, index_pattern: str, doc_id: str,
                                 log_label: str) -> tuple[str, dict] | None:
         """Shared lookup for the one-document-per-id records: entities and

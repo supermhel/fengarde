@@ -255,6 +255,10 @@ services:
       - FENGARDE_RBAC_DB=${FENGARDE_RBAC_DB:-}
       - FENGARDE_ADMIN_PASSWORD=${FENGARDE_ADMIN_PASSWORD:-}
       - FENGARDE_FIRST_BOOT_FILE=${FENGARDE_FIRST_BOOT_FILE:-}
+      # ADR-013 WP-4: the evidence package reads inclusion proofs from ws10's tile store
+      # (leaves.bin, nodes.bin: hashes only, no key), mounted READ-ONLY below. Unset = no
+      # proofs: every receipted block of a package reads "pending", never "sealed".
+      - WS3_SEAL_TILES_DIR=/var/lib/fengarde/seal-tiles
     # Deploy fix (same bug class as ws1's spool volume, live-docker-caught
     # 2026-08-21): a fresh named volume is created root:root, but this service
     # drops to uid 10001 (Dockerfile USER app) -- without a one-shot chown the
@@ -265,6 +269,9 @@ services:
       # Admin rule on/off (PUT /rules/{id}/enabled) writes here; ws4-detection
       # mounts the same volume read-only and re-reads a changed file per event.
       - tenants-config:/app/contracts/tenants
+      # ADR-013 WP-4: ws10's sealing logs, read-only (ws3 runs as uid 10001 like ws10, which
+      # owns the volume 0700). ws3 never writes them and holds no key.
+      - seal-log:/var/lib/fengarde/seal-tiles:ro
     depends_on:
       redis: { condition: service_healthy }
       opensearch: { condition: service_healthy }

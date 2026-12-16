@@ -208,12 +208,17 @@ Read these before you quote a result.
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. Nothing is extrapolated to other hardware; see
   [`docs/guides/sizing.md`](sizing.md) and [`benchmark/loadtest.md`](../../benchmark/loadtest.md).
-- **Evidence is rebuilt, not sealed.** The evidence package is built from the store on each request and
-  verified in the same call. It is not signed, not persisted and not anchored outside the store, and its
-  top-level metadata is hashed by nothing. A verifier PASS therefore means "the blocks are consistent
-  with their chain", not "unchanged since ingest"; whoever can change the store can produce a new
-  package that also passes. A signature or external anchor is roadmap
-  item S1, not built. Claim row `evidence-tamper-evident` stays NOT TESTED until it is.
+- **Evidence is rebuilt, not sealed as a whole: only sealed blocks are checked against the seal.** The evidence package is built
+  from the store on each request. Since ADR-013 WP-4 it is v2: each alert and event block that WS-10 has
+  sealed carries an inclusion proof against a signed checkpoint, and a manifest block covers the
+  top-level metadata. `fengarde-verify --trusted-key HEX` then detects a change made to a sealed alert or
+  event after sealing. Claim row `evidence-tamper-evident` is PASS for sealed blocks against a pinned
+  key; it is gate-tested and not run on a live stack. Without `--trusted-key`, and for v1 packages such as the
+  committed sample, a PASS still means only "the blocks are consistent with their chain". Incident and
+  graph blocks are not sealed, the seal log is local rather than write-once (the host admin is not
+  covered), a document changed together with all its receipts deleted reads unsealed (a pinned key fails
+  it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
+  a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. Real triage needs a local Ollama (`OLLAMA_URL`).
 - **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic
