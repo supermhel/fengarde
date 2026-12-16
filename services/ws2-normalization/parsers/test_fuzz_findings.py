@@ -89,18 +89,19 @@ check(ev is not None and ev.get("src_endpoint", {}).get("ip") == "1.0.2.0", "asa
 
 # meta.ip is the collector's value, not the parser's: every copy of it into an endpoint goes through valid_ip (PR #341
 # review). Unchecked, a non-address dead-letters the event, and so did a dual-stack socket peer ("::ffff:a.b.c.d").
-_META_IP_LINES = {
-    "linux_ssh": "Jun 10 13:55:36 db01 sshd[1]: Failed password for root from 999.1.1.1 port 22 ssh2",
-    "cisco_asa": "%ASA-6-302013: Built connection",
-    "dns_query": "Jun 10 13:55:36 ns1 dnsmasq[1]: query[A] example.com from 999.1.1.1",
-}
-for src, line in _META_IP_LINES.items():
+_META_IP_LINES = (
+    ("linux_ssh", "Jun 10 13:55:36 db01 sshd[1]: Failed password for root from 999.1.1.1 port 22 ssh2"),
+    ("cisco_asa", "%ASA-6-302013: Built connection"),                                  # no source in the line
+    ("cisco_asa", "%ASA-4-106023: Deny tcp src outside:999.1.1.1/1 dst inside:10.0.0.10/22"),  # an invalid one
+    ("dns_query", "Jun 10 13:55:36 ns1 dnsmasq[1]: query[A] example.com from 999.1.1.1"),
+)
+for src, line in _META_IP_LINES:
     for given, want in (("\u0661\u0660.0.0.1", None), ("::ffff:10.0.0.5", "10.0.0.5"), ("10.0.0.7", "10.0.0.7")):
         ev = _REGISTRY[src].parse({"source_type": src, "raw": line,
                                    "meta": {"received_at": 1700000000, "ingest_id": "f", "ip": given}})
         got = ((ev or {}).get("src_endpoint") or {}).get("ip")
         check(ev is not None and got == want and validate(ev) == [],
-              f"{src}: meta.ip {ascii(given)} -> {ascii(got)}, want {want}: {ev and ascii(validate(ev))}")
+              f"{src}: meta.ip {ascii(given)} -> {ascii(got)}, want {want}, line {line!r}: {ev and ascii(validate(ev))}")
 
 if FAILS:
     for f in FAILS:
