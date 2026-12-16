@@ -522,7 +522,7 @@ on the order of 300 M documents a year **[estimate]**). D does not solve the pro
   WP-4b measures the growth; compaction starts when a threshold below is crossed (owner answer 4).
 - WS-10's start-up and background verify also re-hash every input against `leaves.bin` and replay the map,
   comparing each v2 checkpoint's signed `map_root`. That adds about O(N log D) hashes to the full verify
-  (N leaves) **[estimate, to be measured in WP-4b with `test_tile_store.py --bench`]**.
+  (N leaves); measured: 70.8 s for 160,000 leaves and 200 checkpoints (owner answer 4 below).
 
 ### Part 3: migration of existing seals and packages
 
@@ -618,15 +618,30 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
    | `map.bin` size per tenant | above **1 GB** | the file size; the WS-10 metric `map_bytes` |
    | Time to cut one checkpoint at the projected one-year document count | above **1 s** | `test_seal_index.py --bench` |
 
-   The owner's numbers are kept. What they mean, from the layout WP-4b builds (**[estimates, to be replaced by
-   the bench's measured numbers in the WP-4b PR]**): a map record is 81 bytes. The live map holds about 2
-   records per document, so 1 GB of live map is about 6.6 million documents. Each checkpoint also appends a
-   copy of the path of every document it changes (about log2 D records each), and those copies dominate:
-   at one event a second they add on the order of 175 MB a day, so the 1 GB threshold is expected to be
-   crossed within weeks of a busy tenant's first v2 checkpoint, and compaction then follows WP-4b. The
-   checkpoint time grows with the documents changed per checkpoint times log2 D, not with D, so the 1 s
-   threshold is expected to hold at a year's count. Compaction cannot shrink the live part (2 records per
-   document): that part is disk sizing, like `leaves.bin`, and is stated in WS-10's INTERFACE.md.
+   The owner's numbers are kept. **Measured in WP-4b** (`python services/ws10-sealer/test_seal_index.py
+   --bench 120000`, one Windows laptop, Python 3.13, local SSD; one run, so the numbers are a scale, not a
+   benchmark; two runs): 120,000 documents in 200 checkpoints of 800 leaves each (600 new documents and 200 new
+   versions of older ones: about 13 leaves a second at one checkpoint a minute).
+
+   | Measured | Value |
+   |---|---|
+   | `map.bin` | 113.3 MB, 944 bytes per document; the live map is about 19.4 MB of it (2 records of 81 bytes per document) |
+   | Growth at that rate | about **816 MB a day**: the **1 GB threshold is crossed after about 1.2 days** |
+   | Time to cut one checkpoint (800 changed documents, 120,000 in the map) | median 436 to 438 ms; max 946 ms in one run, **1,394 ms** in the other |
+   | Full open of the log (re-hash every input, replay all 200 checkpoints' maps) | 70.8 s for 160,000 leaves |
+
+   **Both thresholds are crossed by measurement, so compaction work starts** (owner answer 4). The size
+   threshold is crossed after about a day. The time threshold is crossed already at 120,000 documents in the
+   worst checkpoint, and the median is expected to cross it at the projected one-year count (about 400
+   million documents at this rate): the time grows with the documents changed per checkpoint times log2 of
+   the map size, and log2 grows from 17 to about 29. The full open's replay grows with every checkpoint ever
+   cut; the fast open (owner decision 2026-12-15) keeps start-up short, but the background verify inherits
+   the cost, so compaction also needs a replay that starts from a verified compacted map.
+   The growth comes from path copies: each checkpoint appends a new copy of the path of every document it
+   changes, so earlier checkpoints stay readable for replay. Compaction cannot shrink the live part (2
+   records per document); that part is disk sizing, like `leaves.bin`, and WS-10's INTERFACE.md states it.
+   Compaction is its own work package after WP-4b, for the coordinator to schedule; until it lands, `map_bytes`
+   is reported on WS-10's `/metrics` so an operator sees the growth.
 
 ## Owner sign-off checklist
 
