@@ -629,6 +629,7 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
    | Growth at that rate | about **816 MB a day**: the **1 GB threshold is crossed after about 1.2 days** |
    | Time to cut one checkpoint (800 changed documents, 120,000 in the map) | median 436 to 438 ms; max 946 ms in one run, **1,394 ms** in the other |
    | Full open of the log (re-hash every input, replay all 200 checkpoints' maps) | 70.8 s for 160,000 leaves |
+   | Not in the figures above: `inputs.log` | a full copy of every leaf input, about 100 to 150 bytes per leaf (about 110 to 170 MB a day at that rate), on top of `map.bin`; it grows with the log like `leaves.bin` and is not reclaimed by map compaction (review of #340, N1) |
 
    **Both thresholds are crossed by measurement, so compaction work starts** (owner answer 4). The size
    threshold is crossed after about a day. The time threshold is crossed already at 120,000 documents in the

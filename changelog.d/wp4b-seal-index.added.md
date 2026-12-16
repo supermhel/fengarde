@@ -16,3 +16,9 @@
   - Measured map growth (ADR-013): about 816 MB a day at 13 leaves a second; both owner thresholds are
     crossed, so map compaction is next and no release is tagged until it lands. WS-10 reports `map_bytes`
     on `/metrics`.
+  - Review of #340: a document id too long to seal no longer opens a gap in WS-10's index (which moved
+    `map_from` up for good and failed older evidence with a pinned key). WS-4 hashes a stateful alert's group
+    value over 128 characters into the id (`#len:sha256`; shorter ids are unchanged), WS-3 does not publish
+    such a leaf (`leaves_unsealable`), WS-10 dead-letters it (`unsealable_deadlettered`); the document reads
+    unsealed. `seal_catchup.py` confirms what WS-10 took and exits 3 on a refused record; WS-10 warns once
+    per catch-up stop. ADR-013 notes that `inputs.log` grows outside the map figures.

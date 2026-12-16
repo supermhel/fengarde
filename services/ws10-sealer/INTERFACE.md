@@ -63,6 +63,11 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   `(tenant_id, tree_size)`), at most 500 per tenant per tick (`PUBLISH_MAX_PER_TICK`), read from the file.
 - **Bad input never blocks a log.** A message that fails validation goes to `seal.leaves.deadletter` with a
   reason that names the field (never the content), is counted, and is acked.
+- **No leaf opens a gap in the index** (review of #340, M1). A document whose leaf input is longer than
+  `shared.sealing.MAX_DOC_LEAF_INPUT` (4,000 bytes of canonical JSON: its `doc_id` is too long) is
+  dead-lettered the same way and counted as `unsealable_deadlettered`; that document stays unsealed and
+  `map_from` does not move. Only a leaf appended through the library call `Sealer.append` with an opaque
+  input is still stored as a gap.
 - **Only allowed tenants get a log** (owner decision 2026-12-15: an allow-list, not a numeric cap). The list
   comes from `shared/tenant_allowlist.py`: `FENGARDE_TENANTS` (comma-separated) if set, else the file
   `FENGARDE_TENANTS_FILE` (default `contracts/tenants/allowed-tenants.txt`, one id per line, `#` comments; in
@@ -267,7 +272,8 @@ replay and compare byte for byte. `seal.checkpoints` messages carry the three ma
 `seal.catchup` (group `cg-seal-catchup`) takes `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}`
 records, only for the leaf just below the run already held and only if the rebuilt input hashes to the leaf
 on disk; anything else is counted (`catchup_duplicate`, `catchup_gap`, `catchup_refused`, `catchup_invalid`,
-`catchup_no_log`) and acked. Accepted lines are applied by the next checkpoint.
+`catchup_no_log`) and acked. Accepted lines are applied by the next checkpoint. A replay that stops at the same
+leaf (a refused or missing record) logs one warning per stop, not one per batch.
 
 **Disk:** the live map is about 2 records (162 bytes) per document, but the path copies dominate: measured
 about 816 MB a day at 13 leaves a second (ADR-013, owner answer 4), above the 1 GB threshold within days.

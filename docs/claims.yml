@@ -2027,10 +2027,18 @@ claims:
     catch-up line or local pointer is refused at open and by the background verify (test_seal_index.py).
     The opt-in catch-up (services/ws3-indexer/seal_catchup.py) is gap-free: with a newer receipt deleted it
     stops at that leaf, no map entry names the older version, and the block reads newest-not-proven (fails
-    with a pinned key); with the receipt back, map_from reaches 0. Limits, each pinned or stated: (1) blocks
-    whose leaf is below map_from (logs sealed before WP-4b and not caught up) are sealed but not proven
-    newest, so they fail with a pinned key and pass, listed, under --allow-unsealed (path to yes: run
-    seal_catchup); (2) "newest" is as of the cited checkpoint: a genuine older package still passes as of its
+    with a pinned key); with the receipt back, map_from reaches 0; a refused catch-up record is reported
+    with WS-10's real frontier and exit 3. A document id too long to seal (a stateful alert id embedding an
+    over-long attacker-controlled group value) opens no gap: WS-4 hashes group values over 128 characters
+    into the id (shorter ones keep their id byte for byte), WS-3 does not publish such a leaf and WS-10
+    dead-letters it (both counted), that one document reads unsealed, and older evidence still verifies with
+    a pinned key (review of #340, M1; the test fails on 592a5ea6). Limits, each pinned or stated: (1) blocks
+    whose leaf is below map_from are sealed but not proven newest, so they fail with a pinned key and pass,
+    listed, under --allow-unsealed. map_from is above a leaf in two cases: the log was sealed before WP-4b
+    (or its inputs.log was lost and the index restarted), which seal_catchup repairs gap-free (path to yes:
+    run it); or a forward gap, a leaf appended without a storable input, which seal_catchup cannot repair.
+    No production path appends one any more (seal.leaves refuses such a leaf before the append); the
+    library call Sealer.append with an opaque input still does, and the tests use it to pin the rule; (2) "newest" is as of the cited checkpoint: a genuine older package still passes as of its
     own time (path to yes: fengarde-verify --later-checkpoint with a fresh lookup proof); (3) map.bin grows
     by path copies, measured about 816 MB a day at 13 leaves/s and a worst checkpoint of 1.4 s at 120,000
     documents, so both owner thresholds (1 GB, 1 s) are crossed (path to yes: compaction, the next work

@@ -62,8 +62,11 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
     that.
   - A document that is not canonical JSON (NaN or infinity) is counted (`leaves_unhashable`) and logged,
     and has no leaf: the evidence package will report it unsealed.
+  - A document whose `doc_id` is too long to seal (leaf input over `shared.sealing.MAX_DOC_LEAF_INPUT`,
+    4,000 bytes) is counted (`leaves_unsealable`) and logged, and has no leaf: it reads unsealed, and no
+    gap opens in WS-10's index (review of #340, M1).
   - `WS3_SEAL_LEAVES=0` switches leaf publishing off (default on). `/metrics` reports `seal`
-    (`leaves_published`, `leaf_publish_errors`, `leaves_unhashable`) and, per seal topic, `seal_docs` and
+    (`leaves_published`, `leaf_publish_errors`, `leaves_unhashable`, `leaves_unsealable`) and, per seal topic, `seal_docs` and
     `seal_invalid`.
 - **Indexes `seal.checkpoints` and `seal.receipts`**, create-only, per tenant:
   `seal-checkpoints[-{tenant}]-YYYY.MM.DD` (day of `time_ms`, id `{tree_size}-{digest}`) and
@@ -98,7 +101,9 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   Unset or unreadable store: every block is unsealed, never pending or sealed.
 - **`seal_catchup.py` (ADR-013 Amendment 1, opt-in).** `python services/ws3-indexer/seal_catchup.py
   --tenant T [--below N]` replays the stored receipts below WS-10's index start onto `seal.catchup`, newest
-  first, and stops at the first leaf without a receipt (gap-free, owner answer 2).
+  first, and stops at the first leaf without a receipt (gap-free, owner answer 2). With WS-10's store mounted
+  it then waits (`--wait`, default 60 s) and reads WS-10's frontier again: exit 0 when WS-10 holds every record
+  sent, exit 3 with the real frontier when one was refused (a forged or edited receipt) or WS-10 is behind.
 
 ## Triage API — HTTP, separate listener (grown well past v0.3 C1; refreshed 2026-07-21)
 - `TRIAGE_PORT` (default `8013`), on its own thread alongside the bus consumer.
