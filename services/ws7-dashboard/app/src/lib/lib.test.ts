@@ -27,4 +27,10 @@ describe("i18n", () => {
   it("has every English key translated to German", () => {
     for (const k of Object.keys(dicts.en)) expect(dicts.de).toHaveProperty(k);
   });
+  it("tells the Account page user to wait for the next code after a used one (#258 follow-up)", () => {
+    // Each TOTP step is accepted once per user, so a code from a new authenticator typed in the step
+    // that confirmed the replacement is refused; the verify form must say to wait for the next code.
+    expect(dicts.en.mfaNextCode).toMatch(/wait for the next/i);
+    expect(dicts.de.mfaNextCode).toMatch(/nächsten warten/i);
+  });
 });
