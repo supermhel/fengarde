@@ -758,6 +758,57 @@ def test_env_file_lock() -> None:
               f"lock not creatable: exit 2 with a message, nothing done: {code} {lines[-1:]}")
 
 
+def _owner_only_problem(path: Path) -> str | None:
+    """What makes `path` not owner-only (None when it is): mode 600 on POSIX, the owner-only DACL on Windows."""
+    if os.name != "nt":
+        st = path.stat()
+        return None if st.st_mode & 0o077 == 0 and st.st_uid == os.getuid() else oct(st.st_mode & 0o777)  # type: ignore[attr-defined, unused-ignore]
+    api = hardened_env.WinApi()
+    sid = api.current_sid()
+    return hardened_env.sddl_problem(api.sddl_of(None, path), sid, api.alias(sid))
+
+
+def test_staged_file_owner_only() -> None:
+    """#262 follow-up: the .rotating file holds every secret, so it is created by hardened_env's owner-only helper
+    (as the env file is), not by a bare os.open: owner-only from the moment it exists, on Windows too."""
+    real = hardened_env.write_owner_only
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, rot, lines = setup(Path(tmp))
+        seen: list[tuple[Path, str | None]] = []
+
+        def spy(p: Path, text: str, *a, **kw) -> str | None:
+            r = real(p, text, *a, **kw)
+            seen.append((p, _owner_only_problem(p) if r is None else r))
+            return r
+        hardened_env.write_owner_only = spy  # type: ignore[assignment]
+        try:
+            code = rot.execute(None, dry_run=False, restart=True)
+        finally:
+            hardened_env.write_owner_only = real
+        check(code == 0 and [p for p, _ in seen] == [rot.staged],
+              f"the .rotating file is written through hardened_env.write_owner_only: rc {code}, {seen}")
+        check(all(problem is None for _, problem in seen), f"the .rotating file is owner-only when written: {seen}")
+    for label, fake in (("helper reports a problem", lambda p, t, *a, **kw: "mode 0o644 or owner 0 is not owner-only"),
+                        ("helper raises", lambda p, t, *a, **kw: (_ for _ in ()).throw(PermissionError(13, "denied")))):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, path, stack, rot, lines = setup(Path(tmp))
+            before = path.read_text(encoding="utf-8")
+            hardened_env.write_owner_only = fake  # type: ignore[assignment]
+            try:
+                try:
+                    code = rot.execute(None, dry_run=False, restart=True)
+                except Exception as exc:  # noqa: BLE001
+                    code = f"traceback {type(exc).__name__}"  # type: ignore[assignment]
+            finally:
+                hardened_env.write_owner_only = real
+            check(code == 2 and any("cannot write" in ln and "Nothing done" in ln for ln in lines)
+                  and stack.patches == 0 and not stack.restarts and not rot.staged.exists()
+                  and path.read_text(encoding="utf-8") == before
+                  and not path.with_name(path.name + ".lock").exists(),
+                  f"{label}: exit 2 with a message, nothing changed, lock released: {code} {lines[-1:]}")
+            no_leak(stack, lines, list(env.values()), label)
+
+
 def test_admin_script() -> None:
     script = rh.ADMIN_CURL
     check('"$(cat "$T/tls.pass")"' in script and "| curl -s -K -" in script,
@@ -773,7 +824,7 @@ if __name__ == "__main__":
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_sender_rotation,
                test_sender_rotation_refusals, test_sender_dry_run_matches_the_real_run, test_env_file_lock,
-               test_admin_script):
+               test_staged_file_owner_only, test_admin_script):
         fn()
     if FAILS:
         print("[FAIL] rotate_hardened:", *FAILS, sep="\n  - ")
