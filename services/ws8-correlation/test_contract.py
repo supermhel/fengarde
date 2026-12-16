@@ -1,5 +1,5 @@
-"""WS-8 correlation contract test: the 8 scenarios from the design doc's
-test plan (docs/archive/superpowers/specs/2026-08-18-ws8-correlation-build-plan.md).
+"""WS-8 correlation contract test: the 8 scenarios from the design's test plan
+(the build plan is not in this repository; see docs/design/adr/007-cross-alert-correlation-separate-service.md).
 
 Zero infrastructure: DequeWindowCounter (in-process) + directly-constructed
 Allowlist objects, no Redis/OpenSearch needed.

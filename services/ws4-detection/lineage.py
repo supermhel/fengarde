@@ -236,7 +236,7 @@ class _Sender:
 
 class _DropQ:
     """One sender's dropped hosts, oldest first (review of PR #311 at b91470ca): the dropped-host table is shared out
-    per sender like hosts, so one sender's churn forgets only its own oldest drops. ``key`` is the sender's 128-bit
+    per sender like hosts, so a sender within an equal share of it keeps its entries. ``key`` is the sender's 128-bit
     digest (no strings held)."""
     __slots__ = ("key", "items")
 
@@ -479,7 +479,8 @@ class LineageTracker:
 
     def _remember_drop(self, d: int, floor: int, fid: tuple) -> None:
         """Hold a dropped host's floor. Past ``drop_cap`` entries, the OLDEST entry of the sender holding the most
-        entries is forgotten (fair share, like hosts): one sender's churn forgets only its own drops. O(1)."""
+        entries is forgotten (fair share, like hosts, but with no reservations): another sender's churn cannot take a
+        sender below an equal share of the table; above that share it can lose its oldest entries. O(1)."""
         fk = _key_digest(fid)
         q = self._drop_q.get(fk)
         if q is None:
