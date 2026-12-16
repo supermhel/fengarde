@@ -344,11 +344,17 @@ or reverse it in review.
   from anything in OpenSearch. A receipt whose leaf is not in the tiles, and a checkpoint whose root the tiles
   do not reproduce, are skipped (both indices are writable through OpenSearch).
 - `fengarde-verify` v2 (`tools/verify_evidence.py`): `--trusted-key` (repeatable), `--trusted-keys-file`,
-  `--require-sealed`. It checks the Ed25519 checkpoint signature against the pinned keys, every inclusion proof
-  (and the newer version's proof for `superseded`), and prints the storage warning, the backfill label, the
-  pending and unsealed lists. Exit codes: 0 pass, 1 fail, 2 unreadable input or bad key, 3 superseded (neither
-  pass nor tamper). Without `--trusted-key` it checks the structure only and says "SEALS NOT CHECKED".
-- v1 packages keep verifying as v1 with the v1 NOT COVERED text (the committed sample is v1 and passes).
+  `--require-sealed`, `--allow-unsealed`. It checks the Ed25519 checkpoint signature against the pinned keys,
+  every inclusion proof (and the newer version's proof for `superseded`), and prints the storage warning, the
+  backfill label, the pending and unsealed lists. With a pinned key, pending and unsealed blocks fail unless
+  `--allow-unsealed` is given (external review of #335, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
+  bad key, 3 superseded (neither pass nor tamper). Without `--trusted-key` it checks the structure only and
+  says "SEALS NOT CHECKED".
+- v1 packages keep verifying as v1 with the v1 NOT COVERED text when no key is given (the committed sample is
+  v1 and passes). With a pinned key or `--require-sealed` a v1 package fails: it carries no seals (F1).
+- The manifest makes every envelope field hashed into the chain, which is consistency, not authentication:
+  the signature covers the checkpoint only, so of the envelope only `tenant_id` is authenticated (it must
+  equal the signed checkpoint's tenant).
 - Tests: `services/ws3-indexer/test_evidence_v2.py` runs real WS-3 and WS-10 (memory bus, real Ed25519 key,
   real tile directory). Each tamper case fails with its own message, and each check is also removed by a
   source mutation in the test to show that test fails without it.
@@ -366,11 +372,14 @@ or reverse it in review.
    WS-3 has written but whose receipt has not arrived yet (WS-10 down, or within the checkpoint interval) reads
    `mismatch` until the receipt arrives; the message says to rebuild in a minute. This is an availability
    cost; the alternative (serve the package with a `mismatch` block) is an owner choice.
-4. **`superseded` depends on receipts in OpenSearch.** Receipts are found by `doc_id` in `seal-receipts-*`.
-   Someone who can write OpenSearch and deletes the newer receipt together with rolling the document back
-   makes the older version read `sealed` (`test_known_limit_receipt_removed` in `test_evidence_v2.py` pins
-   this). Detecting a change still works; only "is it the latest" depends on the receipts. Path to yes: a
-   `doc_id` -> leaf index map kept by WS-10 next to the tiles, read-only to WS-3.
+4. **`superseded` is stated by the package builder and is not signed.** Receipts are found by `doc_id` in
+   `seal-receipts-*`. Someone who can write OpenSearch and deletes the newer receipt together with rolling the
+   document back makes the older version read `sealed` (`test_known_limit_receipt_removed` pins this). Wider
+   (external review of #335, F3): whoever holds the package file can relabel a `superseded` block `sealed`
+   (drop `newest`, re-hash) and it passes; `test_store_tamper_and_rollback` pins this. Detecting a change still
+   works; "is it the latest" is not proven, so `sealed` means "a version FENGARDE recorded", not "the newest".
+   Path to yes: the signed checkpoint commits to a `doc_id` -> latest-leaf map root and the package carries a
+   lookup proof. A `doc_id` index kept by WS-10 next to the tiles fixes only the builder side.
 5. **Shared modules.** The read-only tile reader (`services/shared/seal_tiles.py`) and the trusted-key list
    (`services/shared/ed25519_trust.py`) moved to `services/shared/` so WS-3 and the verifier use the same code
    as WS-10 without importing WS-10. `fengarde-verify` loads them by file path; `cryptography` is an optional

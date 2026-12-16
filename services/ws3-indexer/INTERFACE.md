@@ -84,7 +84,8 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   (reported unsealed or pending), never falsely proven: the package's proofs come from WS-10's tiles, and
   the verifier checks the checkpoint signature against a pinned key and each inclusion proof against the
   signed root. One limit: deleting a document's NEWER receipt while rolling the document back to an older
-  sealed version makes it read `sealed` instead of `superseded` (ADR-013, WP-4 note, item 4).
+  sealed version makes it read `sealed` instead of `superseded`, and `superseded` is not signed, so whoever
+  holds a package file can relabel such a block `sealed` (ADR-013, WP-4 note, item 4).
 - **Evidence package v2 (ADR-013 WP-4).** `evidence_seal.plan()` reads receipts and checkpoints from these
   indices, then WS-10's tiles read-only from `WS3_SEAL_TILES_DIR` (`services/shared/seal_tiles.py`; the
   compose mounts the `seal-log` volume `:ro` at `/var/lib/fengarde/seal-tiles`). It uses the largest

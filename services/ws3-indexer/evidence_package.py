@@ -735,7 +735,8 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
         if not isinstance(blk, dict) or blk.get("type") not in SEALED_BLOCK_TYPES or "seal" not in blk:
             continue
         bid, seal = blk.get("block_id"), blk.get("seal")
-        if not isinstance(seal, dict) or seal.get("status") not in _SEAL_KEYS:
+        # a status that is not text (e.g. a list) is a failure, never a TypeError from the dict lookup
+        if not isinstance(seal, dict) or not isinstance(seal.get("status"), str) or seal["status"] not in _SEAL_KEYS:
             failures.append(f"block {bid!r} seal has no valid status")
             continue
         status = seal["status"]
@@ -824,7 +825,7 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
         raw_seal = blk.get("seal")
         seal: dict = raw_seal if isinstance(raw_seal, dict) else {}
         status = seal.get("status")
-        if status in counts:
+        if isinstance(status, str) and status in counts:
             counts[status] += 1
         if status == "pending":
             pending.append({"block_id": blk.get("block_id"), "reason": seal.get("reason")})

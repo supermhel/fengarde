@@ -45,9 +45,12 @@ What a PASS means, and what it does not (read this before quoting a result):
 PACKAGE v2 (`fengarde.evidence-package.v2`, ADR-013 WP-4: what `GET /incidents/{id}/evidence`
 serves since then). Everything above still holds, plus:
 
-  COVERED  every field of the file. A manifest block in the chain holds the envelope
+  HASHED   every field of the file. A manifest block in the chain holds the envelope
         (tenant_id, primary_alert_id, built_at_ms, provenance, missing_events) and the
-        hash of every seal; an unknown top-level key or block key fails.
+        hash of every seal; an unknown top-level key or block key fails. That is
+        consistency, not authentication: whoever re-hashes the chain end to end can change
+        these fields too. The signature covers the checkpoint only; of the envelope, only
+        tenant_id is authenticated (it must equal the signed checkpoint's tenant).
 
   SEALED   with `--trusted-key` (the deployment's Ed25519 public key, pinned by you, never
         taken from the package): the checkpoint's signature is checked, and every alert
@@ -55,9 +58,13 @@ serves since then). Everything above still holds, plus:
         leaf against that signed root. A PASS then says: these blocks equal what FENGARDE
         recorded, as of checkpoint T signed with key K. Changing such a block's content,
         its leaf, its proof or the checkpoint fails, and so does a sealed block without a
-        checkpoint. Needs PyCA `cryptography` (`pip install -e ".[sealed]"`); without a
-        trusted key, or without the library, the seals are reported NOT CHECKED, never
-        passed.
+        checkpoint. With a pinned key every alert and event block must also be proven
+        sealed or superseded, or the file fails (exit 1); `--allow-unsealed` lists pending
+        and unsealed blocks instead of failing them. A v1 package carries no seals, so with
+        a pinned key (or --require-sealed) it fails; verify it without one. Needs PyCA
+        `cryptography` (`pip install -e ".[sealed]"`); without a trusted key the seals are
+        reported NOT CHECKED, never passed, and with a key but without the library the
+        file fails unless --allow-unsealed is given.
 
   SUPERSEDED  a block that is a sealed version, but not the newest sealed version of its
         document, gets its own result: not a pass and not tamper. It names the newer
@@ -65,17 +72,21 @@ serves since then). Everything above still holds, plus:
 
   NOT SEALED  pending blocks (sealed, but no checkpoint covers them yet) and unsealed
         blocks (no receipt: recorded before sealing, or the receipt is not in the store)
-        are listed; `--require-sealed` turns any of them into a failure. The incident and
-        graph blocks are never sealed (ADR-013 seals events and alerts).
+        are listed, and fail with a pinned key unless --allow-unsealed is given. The
+        incident and graph blocks are never sealed (ADR-013 seals events and alerts).
 
   NOT   detected: a change made before the document's checkpoint was signed; a source that
         lied; whoever holds the signing key and can rewrite the checkpoint store (the
-        package says so when the store is "local, not write-once"); and a newer sealed
+        package says so when the store is "local, not write-once"); a newer sealed
         version whose receipt was removed from the store, which leaves an older version
-        reading sealed instead of superseded.
+        reading sealed instead of superseded; and a superseded block relabelled sealed by
+        whoever holds the file (drop its `newest`, re-hash). Superseded is stated by the
+        package builder and is not signed, so sealed means "a version FENGARDE recorded",
+        not "the newest version".
 
 Exit codes: 0 every file passes, 1 at least one file fails verification (or is
-incomplete under --require-complete, or not fully sealed under --require-sealed),
+incomplete under --require-complete, or not fully sealed with a pinned key and without
+--allow-unsealed, or is a v1 package checked with a pinned key),
 2 a file could not be read or is not JSON (or a trusted key is unusable), 3 nothing
 fails but a v2 package holds a superseded block. With several files the worst wins,
 in the order 2, 1, 3, 0.
@@ -109,16 +120,22 @@ Every PASS states whether the package holds every event its alerts reference; mi
 events, and alerts that cite no event, are listed as INCOMPLETE (--require-complete makes
 that a failure; events left uncited by WS-4's per-alert cap do not).
 
-A v2 package (ADR-013 WP-4) hashes every field into its chain, and with --trusted-key
-(the deployment's public key, pinned by you) its alert and event blocks marked sealed are
-proven equal to what FENGARDE recorded, as of a checkpoint the key signed. Without a
-trusted key the seals are NOT CHECKED. A sealed version that is not the newest one is
-SUPERSEDED (exit 3); pending and unsealed blocks are listed (--require-sealed fails them).
-Not detected: a change before the checkpoint, and a newer version whose receipt was
-removed from the store. A "local, not write-once" store does not stop the host admin.
+A v2 package (ADR-013 WP-4) hashes every field into its chain (consistency, not a
+signature: only tenant_id is authenticated, via the signed checkpoint), and with
+--trusted-key (the deployment's public key, pinned by you) its alert and event blocks
+marked sealed are proven equal to what FENGARDE recorded, as of a checkpoint the key
+signed. Without a trusted key the seals are NOT CHECKED. With one, every alert and event
+block must be sealed or superseded (--allow-unsealed lists pending and unsealed blocks
+instead of failing them), and a v1 package fails: it carries no seals. A sealed version
+that is not the newest one is SUPERSEDED (exit 3).
+Not detected: a change before the checkpoint; a newer version whose receipt was removed
+from the store; a superseded block relabelled sealed by whoever holds the file
+(superseded is not signed: sealed means "a version FENGARDE recorded", not "the newest").
+A "local, not write-once" store does not stop the host admin.
 
 exit codes: 0 all pass, 1 a file fails verification (or is incomplete under
---require-complete, or not fully sealed under --require-sealed), 2 unreadable file,
+--require-complete, or not fully sealed with a pinned key and without --allow-unsealed,
+or is a v1 package checked with a pinned key), 2 unreadable file,
 invalid JSON or unusable trusted key, 3 nothing fails but a block is superseded
 """
 
@@ -236,7 +253,8 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
                      f"{counts.get('pending', 0)} pending, {counts.get('unsealed', 0)} unsealed. Nothing about "
                      "the stored data is proven without a pinned key.")
         if require_sealed:
-            return 1, [f"seals not checked ({why}) under --require-sealed"], lines
+            return 1, [f"seals not checked ({why}), but a trusted key requires them (--allow-unsealed to "
+                       "list instead)"], lines
         return 0, [], lines
     report = verifier.verify_seals(pkg, seals.sealing, seals.trusted)
     if report["failures"]:
@@ -246,8 +264,12 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
         lines.append(f"      checkpoint: tenant {cp.get('tenant_id')}, tree_size {cp.get('tree_size')}, time_ms "
                      f"{cp.get('time_ms')}, kind {cp.get('kind')}, store {cp.get('store')}, signed by trusted key "
                      f"{cp.get('key_id')} (verified)")
-    lines.append(f"      sealed: {c['sealed']} of {total} alert/event block(s) equal what FENGARDE recorded, as of "
-                 "that checkpoint (inclusion proof against the signed root)")
+    if cp is not None:
+        lines.append(f"      sealed: {c['sealed']} of {total} alert/event block(s) equal what FENGARDE recorded, as "
+                     "of that checkpoint (inclusion proof against the signed root)")
+    else:
+        lines.append(f"      sealed: {c['sealed']} of {total} alert/event block(s): the package carries no "
+                     "checkpoint, so no block is proven sealed")
     for label in report["labels"]:
         lines.append(f"      NOTE: {label}")
     for sb in report["superseded"]:
@@ -263,7 +285,9 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
                 lines.append(f"        ... {len(items) - 20} more")
     lines.append("      The incident and graph blocks are not sealed (ADR-013 seals events and alerts).")
     if require_sealed and (c["pending"] or c["unsealed"]):
-        return 1, [f"{c['pending']} pending and {c['unsealed']} unsealed block(s) under --require-sealed"], lines
+        return 1, [f"{c['pending']} pending and {c['unsealed']} unsealed block(s) not proven sealed; a trusted "
+                   "key requires every alert and event block sealed or superseded (--allow-unsealed lists them "
+                   "instead)"], lines
     return (3 if report["superseded"] else 0), [], lines
 
 
@@ -289,6 +313,10 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
         return 1, lines
     if pkg.get("schema") == getattr(verifier, "SCHEMA_V2", None):
         return _verify_v2_file(path, pkg, verifier, require_complete, seals, require_sealed)
+    if seals is not None and (seals.trusted is not None or seals.unavailable) or require_sealed:
+        return 1, [f"FAIL  {path}: 1 failure(s)",
+                   f"  - {pkg.get('schema')} package carries no seals, so a trusted key (or --require-sealed) "
+                   "cannot pass it; verify it without one to check its chain only"]
     chain = pkg.get("chain") or {}
     missing, completeness = _completeness(pkg, verifier)
     incomplete = not verifier.is_complete(missing)
@@ -315,7 +343,8 @@ def _verify_v2_file(path: Path, pkg: dict, verifier: ModuleType, require_complet
     missing, completeness = _completeness(pkg, verifier)
     code, seal_failures, seal_report = _seal_lines(pkg, verifier, seals, require_sealed)
     if seal_failures:
-        return 1, [f"FAIL  {path}: {len(seal_failures)} failure(s)", *[f"  - {f}" for f in seal_failures]]
+        return 1, [f"FAIL  {path}: {len(seal_failures)} failure(s)", *[f"  - {f}" for f in seal_failures],
+                   *seal_report]
     incomplete = not verifier.is_complete(missing)
     n_bare = len(missing.get("alerts_without_evidence") or [])
     why = f"{missing['count']} referenced event(s) missing, {n_bare} alert(s) citing no event"
@@ -369,11 +398,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trusted-keys-file", action="append", type=Path, metavar="FILE",
                         help="trusted public keys, one 64-hex key per line (# comments allowed)")
     parser.add_argument("--require-sealed", action="store_true",
-                        help="v2: fail (exit 1) unless every alert and event block is proven sealed or "
-                             "superseded (needs a trusted key)")
+                        help="fail (exit 1) unless every alert and event block is proven sealed or superseded "
+                             "(needs a trusted key; the default once a key is given)")
+    parser.add_argument("--allow-unsealed", action="store_true",
+                        help="with a trusted key: list pending and unsealed blocks instead of failing them")
     args = parser.parse_args(argv)
-    if args.require_sealed and not (args.trusted_key or args.trusted_keys_file):
+    keyed = bool(args.trusted_key or args.trusted_keys_file)
+    if args.require_sealed and not keyed:
         parser.error("--require-sealed needs --trusted-key or --trusted-keys-file")
+    if args.allow_unsealed and not keyed:
+        parser.error("--allow-unsealed only applies with --trusted-key or --trusted-keys-file")
+    if args.allow_unsealed and args.require_sealed:
+        parser.error("--allow-unsealed and --require-sealed contradict each other")
+    require_sealed = keyed and not args.allow_unsealed
     seals = _seal_context(args)
     if isinstance(seals, int):
         return seals
@@ -381,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     worst = 0
     for path in args.packages:
         code, lines = verify_file(path, verifier, require_complete=args.require_complete,
-                                  seals=seals, require_sealed=args.require_sealed)
+                                  seals=seals, require_sealed=require_sealed)
         print(*lines, sep="\n")
         worst = max(worst, code, key=lambda c: _RANK.get(c, 3))
     return worst

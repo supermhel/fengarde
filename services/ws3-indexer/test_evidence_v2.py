@@ -272,10 +272,75 @@ def test_fresh_package_passes(world: World, tmp: Path):
     keys_file.write_text(f"# retired keys first\n{'ab' * 32}\n{world.key_hex()}\n", encoding="utf-8")
     code, out = cli("--trusted-keys-file", str(keys_file), path)
     check(code == 0 and "(verified)" in out, f"keys from a file (ws10's SEAL_TRUSTED_KEYS_FILE format): {out}")
-    code, out = cli("--trusted-key", world.key_hex(), str(SAMPLE))
+    code, out = cli(str(SAMPLE))
     check(code == 0 and out.startswith("PASS") and "(v2)" not in out and "no signature or external anchor" in out,
           f"a v1 package still verifies as v1, with its v1 limits stated: {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
+    check(code == 0 and "sealed: 6 of 6" in out, f"--allow-unsealed passes a fully sealed package too: {out}")
+    for args in (("--allow-unsealed", path), ("--allow-unsealed", "--require-sealed", "--trusted-key", world.key_hex(), path)):
+        code, out = cli(*args)
+        check(code == 2, f"usage error for {args[:-1]}: {code} {out}")
     return pkg
+
+
+def test_review_fixes(pkg: dict, world: World, tmp: Path):
+    """External review of #335: F1, F2 and F4 (each check fails on 265eeacb)."""
+    key = world.key_hex()
+    # F1: a v1 package carries no seals, so a pinned key or --require-sealed never passes it
+    for args in (("--trusted-key", key), ("--require-sealed", "--trusted-key", key), ("--allow-unsealed", "--trusted-key", key)):
+        code, out = cli(*args, str(SAMPLE))
+        check(code == 1 and out.startswith("FAIL") and "carries no seals" in out,
+              f"F1: a v1 package fails under {args[:-1]}: {code} {out}")
+
+    # F2 A: a changed event relabelled unsealed fails by default with a pinned key
+    p = copy.deepcopy(pkg)
+    b = first(p, "event")
+    b["content"]["src_endpoint"]["port"] += 1
+    b["seal"] = {"status": "unsealed", "reason": "forged"}
+    path = write(tmp, "f2a.json", rehash(p))
+    code, out = cli("--trusted-key", key, path)
+    check(code == 1 and "not proven sealed" in out and "UNSEALED: 1 block(s)" in out,
+          f"F2: an unsealed block fails with a pinned key (default): {code} {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", key, path)
+    check(code == 0 and "UNSEALED: 1 block(s)" in out, f"F2: --allow-unsealed lists it and passes: {code} {out}")
+    # F2 B: no checkpoint at all: fails by default, and never says "as of that checkpoint"
+    p = copy.deepcopy(pkg)
+    p["seal"]["checkpoint"], p["seal"]["warning"] = None, None
+    for blk in p["blocks"]:
+        if blk["type"] in ep.SEALED_BLOCK_TYPES:
+            blk["seal"] = {"status": "unsealed", "reason": "forged"}
+    path = write(tmp, "f2b.json", rehash(p))
+    check(ep.verify_evidence_package(p) == [], "F2: the no-checkpoint package is well formed")
+    code, out = cli("--trusted-key", key, path)
+    check(code == 1 and "6 unsealed" in out, f"F2: no checkpoint fails with a pinned key: {code} {out}")
+    code, out = cli("--allow-unsealed", "--trusted-key", key, path)
+    check(code == 0 and "carries no checkpoint" in out and "as of that checkpoint" not in out,
+          f"F2: without a checkpoint the report does not cite one: {out}")
+
+    # F4: a status that is not text is a failure, not a TypeError; the next file is still checked
+    p = copy.deepcopy(pkg)
+    first(p, "alert")["seal"]["status"] = ["sealed"]
+    rehash(p)
+    try:
+        failures = ep.verify_evidence_package(p)
+        raised = None
+    except TypeError as exc:
+        failures, raised = [], exc
+    check(raised is None and any("no valid status" in f for f in failures),
+          f"F4: a list-valued status returns a failure: {raised!r} {failures}")
+    try:
+        ep.verify_seals(p, sealing, world.trusted)
+        raised = None
+    except TypeError as exc:
+        raised = exc
+    check(raised is None, f"F4: verify_seals does not raise on it either: {raised!r}")
+    code, out = cli("--trusted-key", key, write(tmp, "f4.json", p), write(tmp, "f4ok.json", pkg))
+    check(code == 1 and "no valid status" in out and "PASS" in out, f"F4: the CLI fails it and checks the next file: {out}")
+
+    # help text: the manifest makes the envelope hashed, not signed
+    doc = (verify_evidence.__doc__ or "") + verify_evidence.EPILOG
+    check("COVERED  every field" not in doc and "not authentication" in doc and "only tenant_id is authenticated" in doc,
+          "help: every field is hashed (consistency), not signed; only tenant_id is authenticated")
 
 
 # --- 2. tamper cases, each with the forger re-hashing everything ----------------------
@@ -371,6 +436,7 @@ def test_store_tamper_and_rollback(tmp: Path):
     st = next(b for b in pkg["blocks"] if b["block_id"] == "alert:a-1")["seal"]
     check(failures == [] and st["status"] == "sealed", f"the re-emitted alert is sealed as the newest: {st} {failures}")
     newest_leaf = st["leaf_index"]
+    newest_path = write(tmp, "newest.json", pkg)
     _i, version = world.store.get_versioned(a_index, a_id)
     world.store.index_cas(a_index, a_id, v1, version)               # roll back to the earlier sealed version
     pkg, failures = world.build()
@@ -383,10 +449,20 @@ def test_store_tamper_and_rollback(tmp: Path):
     code, out = cli("--trusted-key", world.key_hex(), write(tmp, "sup.json", pkg))
     check(code == 3 and out.startswith("SUPERSEDED") and f"leaf {newest_leaf}" in out and "Not a pass, not tamper" in out,
           f"CLI: superseded is its own result, exit 3: {code} {out}")
-    code, out = cli("--trusted-key", world.key_hex(), write(tmp, "sup.json", pkg), str(SAMPLE))
-    check(code == 3, f"with a passing file beside it, superseded still wins: {code}")
-    # a forger who relabels it sealed (dropping `newest`) is caught by nothing but the
-    # store's receipts: pinned below as the known limit. Relabelled without its proof: fails.
+    code, out = cli("--trusted-key", world.key_hex(), write(tmp, "sup.json", pkg), newest_path)
+    check(code == 3 and "PASS" in out, f"with a passing file beside it, superseded still wins: {code} {out}")
+    # KNOWN LIMIT (F3, docs/claims.yml): superseded is stated by the builder, not signed.
+    # Whoever holds the file relabels it sealed (drop `newest`, re-hash) and it passes.
+    p = copy.deepcopy(pkg)
+    b = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")
+    b["seal"]["status"] = "sealed"
+    del b["seal"]["newest"]
+    code, out = cli("--trusted-key", world.key_hex(), write(tmp, "relabel.json", rehash(p)))
+    check(code == 0 and out.startswith("PASS"), f"KNOWN LIMIT: a superseded block relabelled sealed passes: {code} {out}")
+    doc = (verify_evidence.__doc__ or "") + verify_evidence.EPILOG
+    check(doc.count("relabelled sealed") == 2 and doc.count('not "the newest') == 2,
+          "the relabel limit is in the CLI's NOT-detected list and its --help")
+    # Relabelled without its proof: fails.
     p = copy.deepcopy(pkg)
     b = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")
     b["seal"]["newest"]["inclusion_proof"][0] = "0" * 64
@@ -412,8 +488,8 @@ def test_known_limit_receipt_removed(world: World, newest_leaf: int):
 
 def test_known_limit_all_receipts_removed(tmp: Path):
     # KNOWN LIMIT (docs/claims.yml): a document changed in the store together with ALL of
-    # its receipts deleted reads `unsealed`, which a plain run lists but does not fail.
-    # --require-sealed fails it.
+    # its receipts deleted reads `unsealed`. With a pinned key that fails by default;
+    # --allow-unsealed lists it and passes.
     world = World().standard()
     index, doc_id = world.stored(world.store.find_events(["ev-1"])[0])
     world.store.index(index, doc_id, dict(got(world.store, index, doc_id), class_uid=9999))
@@ -428,9 +504,11 @@ def test_known_limit_all_receipts_removed(tmp: Path):
     check(removed >= 1 and failures == [] and st["status"] == "unsealed",
           f"KNOWN LIMIT: edited and all receipts removed reads unsealed: {st} {failures}")
     path = write(tmp, "noreceipt.json", pkg)
-    code, out = cli("--trusted-key", world.key_hex(), path)
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
     check(code == 0 and "UNSEALED: 1 block(s)" in out and "event:ev-1" in out,
-          f"a plain run passes but lists the block as unsealed: {code} {out}")
+          f"--allow-unsealed passes but lists the block as unsealed: {code} {out}")
+    code, out = cli("--trusted-key", world.key_hex(), path)
+    check(code == 1 and "event:ev-1" in out, f"a pinned key fails it by default: {code} {out}")
     code, out = cli("--require-sealed", "--trusted-key", world.key_hex(), path)
     check(code == 1, f"--require-sealed fails it: {code} {out}")
 
@@ -571,10 +649,13 @@ def test_pending_and_unsealed(tmp: Path):
     check(failures == [] and seals.get("event:ev-late") == "pending" and seals.get("alert:a-1") == "pending",
           f"leaves after the last checkpoint read pending: {seals} {failures}")
     path = write(tmp, "pending.json", pkg)
-    code, out = cli("--trusted-key", world.key_hex(), path)
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
     check(code == 0 and "PENDING: 2 block(s)" in out, f"pending blocks are listed, not passed as sealed: {out}")
+    code, out = cli("--trusted-key", world.key_hex(), path)
+    check(code == 1 and "not proven sealed" in out and "PENDING: 2 block(s)" in out,
+          f"a pinned key fails pending blocks by default: {out}")
     code, out = cli("--require-sealed", "--trusted-key", world.key_hex(), path)
-    check(code == 1 and "under --require-sealed" in out, f"--require-sealed fails pending blocks: {out}")
+    check(code == 1 and "not proven sealed" in out, f"--require-sealed fails pending blocks: {out}")
     code, out = cli("--require-sealed", path)
     check(code == 2, f"--require-sealed without a key is a usage error: {code} {out}")
     world.clock[0] += 61_000
@@ -595,8 +676,10 @@ def test_pending_and_unsealed(tmp: Path):
     check(failures == [] and seals["event:ev-old"]["status"] == "unsealed" and seals["alert:a-3"]["status"] == "sealed",
           f"an event stored without sealing reads unsealed: {seals}")
     path = write(tmp, "unsealed.json", pkg)
-    code, out = cli("--trusted-key", world.key_hex(), path)
+    code, out = cli("--allow-unsealed", "--trusted-key", world.key_hex(), path)
     check(code == 0 and "UNSEALED: 1 block(s)" in out and "event:ev-old" in out, f"listed: {out}")
+    code, out = cli("--trusted-key", world.key_hex(), path)
+    check(code == 1 and "event:ev-old" in out, f"a pinned key fails an unsealed block by default: {out}")
     code, out = cli("--require-sealed", "--trusted-key", world.key_hex(), path)
     check(code == 1, f"--require-sealed fails an unsealed block: {out}")
 
@@ -728,16 +811,16 @@ def test_isolated_cli(world: World, tmp: Path, pkg: dict):
     ) % str(ROOT / "tools" / "verify_evidence.py")
     proc = subprocess.run([sys.executable, "-I", "-c", probe, path, world.key_hex()], capture_output=True, text=True,
                           cwd=tmp, timeout=60)
-    check("CODE 0" in proc.stdout, f"isolated interpreter: the v2 package passes: {proc.stdout} {proc.stderr}")
     mods_line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("MODS ")), "MODS ?")
     mods = set(json.loads(mods_line[5:].replace("'", '"'))) if mods_line != "MODS ?" else {"?"}
     # _openssl / _cffi_backend: cryptography's own native bindings, top-level on some Linux builds (seen on CI)
     allowed = {"__main__", "cryptography", "_cffi_backend", "_openssl", "cffi", "pycparser", "typing_extensions"}
     check(mods <= allowed, f"only cryptography (and its own deps) beside the stdlib: {sorted(mods)}")
     if "cryptography" in mods:
-        check("(verified)" in proc.stdout, f"isolated, with the library: the signature is verified: {proc.stdout}")
+        check("CODE 0" in proc.stdout and "(verified)" in proc.stdout,
+              f"isolated, with the library: the v2 package passes, signature verified: {proc.stdout} {proc.stderr}")
     else:   # -I drops user site-packages: the library is then missing, which must never read as a pass
-        check("SEALS NOT CHECKED (PyCA cryptography is not installed" in proc.stdout
+        check("CODE 1" in proc.stdout and "SEALS NOT CHECKED (PyCA cryptography is not installed" in proc.stdout
               and "(verified)" not in proc.stdout,
               f"isolated, without the library: the seals are NOT CHECKED, never passed: {proc.stdout}")
 
@@ -756,6 +839,8 @@ def main() -> int:
         pkg = test_fresh_package_passes(world, tmp)
         steps.append("tamper")
         test_tamper_cases(pkg, world, tmp)
+        steps.append("review")
+        test_review_fixes(pkg, world, tmp)
         steps.append("store")
         w2, _p, newest = test_store_tamper_and_rollback(tmp)
         steps.append("limit")
@@ -789,9 +874,11 @@ def main() -> int:
         return 1
     print("[OK] evidence package v2 (ADR-013 WP-4): fresh package sealed and signed; flipped leaf, wrong proof, bad "
           "signature, unknown key, missing checkpoint and a store edit fail; a rollback reads superseded (exit 3); "
-          "every field covered; each check mutant-proven; pending/unsealed listed, --require-sealed fails them; "
+          "every field covered; each check mutant-proven; pending/unsealed fail with a pinned key (--allow-unsealed "
+          "lists them); a v1 package fails with a key; a non-text status fails without raising; "
           "forged receipts and checkpoints skipped; tile reader = WS-10's proofs; KNOWN LIMITS pinned (a removed "
-          "newer receipt reads sealed; all receipts removed reads unsealed)")
+          "newer receipt reads sealed; a superseded block relabelled sealed in the file passes; all receipts "
+          "removed reads unsealed)")
     return 0
 
 

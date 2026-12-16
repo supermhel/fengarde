@@ -185,8 +185,9 @@ Read these before you quote a result.
   key; it is gate-tested and not run on a live stack. Without `--trusted-key`, and for v1 packages such as the
   committed sample, a PASS still means only "the blocks are consistent with their chain". Incident and
   graph blocks are not sealed, the seal log is local rather than write-once (the host admin is not
-  covered), and a document changed together with all its receipts deleted reads unsealed, which only
-  `--require-sealed` fails.
+  covered), a document changed together with all its receipts deleted reads unsealed (a pinned key fails
+  it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
+  a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. Real triage needs a local Ollama (`OLLAMA_URL`).
 - **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic

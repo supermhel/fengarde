@@ -29,8 +29,9 @@ only if its root equals the tiles' root at its size; a forged receipt or
 checkpoint is skipped, never cited. What the store can still hide is a
 receipt itself: a document whose receipts were all deleted reads
 ``unsealed``, and a rollback whose newer receipt was deleted reads
-``sealed`` instead of ``superseded`` (``fengarde-verify --require-sealed``
-fails the first; the second is a stated limit, docs/claims.yml).
+``sealed`` instead of ``superseded`` (``fengarde-verify`` with a pinned key
+fails the first; the second is a stated limit, docs/claims.yml, and so is
+a superseded block relabelled sealed in the file: superseded is not signed).
 """
 from __future__ import annotations
 
