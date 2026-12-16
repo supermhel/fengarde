@@ -434,7 +434,8 @@ claims:
     resolves the newest PyYAML in >=6.0.2,<7 (6.0.4 on 2026-12-10) and builds in isolation.
     The README command itself, unpinned against today's PyPI, runs in newcomer-path.yml:
     weekly, on demand and on PRs touching the packaging inputs, not required, so a break
-    there shows up within a week rather than blocking a PR. The stage
+    there shows up within a week rather than blocking a PR; a failed scheduled or manual run
+    opens a tracking issue, or comments on the open one (newcomer-path.yml notify-failure). The stage
     test runs in run_all_tests.sh tier fast. "A few seconds" is wall clock, not gated:
     2.3-3.0 s on the author's laptop, 5.9-6.2 s on the reviewer's machine under load.
     Without a venv, pip install -e . fails on system Pythons that enforce PEP 668
