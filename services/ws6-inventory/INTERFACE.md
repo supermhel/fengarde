@@ -113,7 +113,10 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
 - `INVENTORY_BUS_MAX_RESTARTS` (default `10`) — failures in a row before WS-6
   exits with code 1, so the container restart policy restarts it (the API
   alone would keep an exit-less process alive). `0` = never exit; then the
-  container stays unhealthy until the bus comes back.
+  container stays unhealthy until the bus comes back. For both settings an
+  invalid value (non-numeric, `inf`, `nan`, negative, or a fraction for the
+  count) is logged and replaced by the default; a cap below 1 s is raised
+  to 1 s.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):

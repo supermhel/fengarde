@@ -318,6 +318,81 @@ def test_stable_run_resets_streak() -> None:
           f"the streak resets after a stable run, got {status}")
 
 
+_DEFAULT_DELAYS = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0, 30.0]  # 10 failures, cap 30
+
+
+def _supervised_under_env(name: str, value: str) -> tuple[list[float], SupervisorStatus, str]:
+    """run_supervised with a Bus() that never comes up, ``name=value`` in the
+    env and no real sleeping. Returns (delays, status, error); error is the
+    class name of anything that escaped run_supervised, or ""."""
+    delays: list[float] = []
+    status = SupervisorStatus()
+
+    def record_wait(d: float) -> bool:
+        delays.append(d)
+        return len(delays) >= 50  # safety stop if the give-up never comes
+
+    def broken_factory():
+        raise ConnectionError("no master")
+
+    saved = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        run_supervised(InventoryStore(":memory:"), health_port=0, status=status,
+                       bus_factory=broken_factory, wait=record_wait,
+                       on_give_up=lambda: None)
+        error = ""
+    except BaseException as exc:  # noqa: BLE001 -- any escape is the failure under test
+        error = type(exc).__name__
+    finally:
+        if saved is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = saved
+    return delays, status, error
+
+
+def test_bad_env_settings_fall_back() -> None:
+    # Review L1 on #337: a raise while parsing the settings would kill the
+    # supervisor thread before supervise() starts (the R3-1 wedge again), and
+    # a nan/negative cap would remove the back-off.
+    for value in ("inf", "-inf", "nan", "-1", "2.5", "ten", "1e400"):
+        delays, status, error = _supervised_under_env("INVENTORY_BUS_MAX_RESTARTS", value)
+        check(error == "", f"INVENTORY_BUS_MAX_RESTARTS={value} must not raise, got {error}")
+        check(status.gave_up and status.consecutive_failures == 10 and delays == _DEFAULT_DELAYS,
+              f"INVENTORY_BUS_MAX_RESTARTS={value} falls back to the default of 10, "
+              f"got {status} delays={delays}")
+    for value in ("nan", "-1", "-inf", "inf", "ten", "1e400"):
+        delays, status, error = _supervised_under_env("INVENTORY_BUS_RESTART_BACKOFF_MAX_S", value)
+        check(error == "", f"INVENTORY_BUS_RESTART_BACKOFF_MAX_S={value} must not raise, got {error}")
+        check(delays == _DEFAULT_DELAYS,
+              f"INVENTORY_BUS_RESTART_BACKOFF_MAX_S={value} falls back to the default cap of 30, "
+              f"got {delays}")
+    # Valid values still apply: a cap below the first delay is raised to it.
+    delays, status, error = _supervised_under_env("INVENTORY_BUS_MAX_RESTARTS", "3")
+    check(error == "" and status.consecutive_failures == 3 and delays == [1.0, 2.0],
+          f"INVENTORY_BUS_MAX_RESTARTS=3 applies, got {status} delays={delays} {error}")
+    delays, status, error = _supervised_under_env("INVENTORY_BUS_RESTART_BACKOFF_MAX_S", "0")
+    check(error == "" and delays == [1.0] * 9,
+          f"a cap of 0 is raised to the first delay (1 s), got {delays} {error}")
+
+    # supervise() itself, called with bad numbers directly.
+    for cap in (float("nan"), -1.0, float("inf"), 0.0):
+        got: list[float] = []
+
+        def attempt(_ev):
+            raise ConnectionError("x")
+
+        def record(d: float, got: list[float] = got) -> bool:
+            got.append(d)
+            return False
+
+        supervise(attempt, backoff_initial_s=1.0, backoff_max_s=cap,
+                  max_consecutive_failures=4, wait=record, on_give_up=lambda: None)
+        check(got == [1.0, 1.0, 1.0],
+              f"supervise(backoff_max_s={cap}) keeps a finite back-off >= the first delay, got {got}")
+
+
 def main() -> None:
     err = io.StringIO()
     # The supervisor prints each failure's traceback to stderr; keep the gate
@@ -328,6 +403,7 @@ def main() -> None:
         test_in_flight_message_redelivered_once()
         test_repeated_failures_back_off_and_give_up()
         test_stable_run_resets_streak()
+        test_bad_env_settings_fall_back()
     test_default_give_up_exits_process()
     if FAILS:
         print(f"[FAIL] ws6 bus supervisor: {len(FAILS)} problem(s)")

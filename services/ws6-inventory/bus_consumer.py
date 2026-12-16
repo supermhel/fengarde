@@ -21,6 +21,7 @@ zero-infra -- with no dependency on `shared` at all, unchanged.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -158,11 +159,13 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
 # reports unhealthy. After too many failures in a row, the supervisor exits
 # the process so the restart policy recovers the container.
 #
-# Redelivery is unchanged: a restarted attempt runs under a new thread, so a
-# new Redis consumer name (bus.py::_consumer_name). Whatever the dead one had
-# read but not acked stays in the group's PEL and is reclaimed by
-# claim_pending after claim_idle_ms, the same at-least-once path a container
-# restart takes. The handler is idempotent on the mac (upsert_with_diff
+# Redelivery is unchanged: a restarted attempt runs on a new thread, which
+# usually means a new Redis consumer name (bus.py::_consumer_name includes the
+# thread ident). Idents can be reused, so it may also get the old name back;
+# either way is fine. Whatever the dead attempt had read but not acked stays
+# in the group's PEL, and claim_pending (XAUTOCLAIM, which takes idle entries
+# from any consumer) reclaims it after claim_idle_ms, the same at-least-once
+# path a container restart takes. The handler is idempotent on the mac (upsert_with_diff
 # announces only before the first commit), so a redelivery cannot announce a
 # device twice.
 
@@ -215,6 +218,12 @@ def supervise(attempt: Callable[[threading.Event], None], *,
     ``max_consecutive_failures`` failures in a row (0 = never), it calls
     ``on_give_up`` (default: exit the process) and returns.
     """
+    # A non-finite or too-small cap would turn the back-off into a hot loop
+    # (nan/negative) or a hang (inf): keep it finite and >= the first delay.
+    if not math.isfinite(backoff_initial_s) or backoff_initial_s <= 0:
+        backoff_initial_s = 1.0
+    if not math.isfinite(backoff_max_s) or backoff_max_s < backoff_initial_s:
+        backoff_max_s = backoff_initial_s
     stop = stop or threading.Event()
     status = status if status is not None else SupervisorStatus()
     wait = wait or stop.wait
@@ -270,12 +279,37 @@ def _link_stop(stop: threading.Event, attempt_shutdown: threading.Event) -> None
 
 
 def _env_float(name: str, default: float) -> float:
+    """A finite, non-negative float from the env; anything else (unset, empty,
+    non-numeric, inf, nan, negative) falls back to ``default``. Never raises:
+    this runs on the supervisor thread before supervise() starts, so a raise
+    here would bring the R3-1 wedge back."""
     raw = os.getenv(name, "")
-    try:
-        return float(raw) if raw.strip() else default
-    except ValueError:
-        log.warn("ignoring non-numeric setting", name=name)
+    if not raw.strip():
         return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < 0:
+        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        return default
+    return value
+
+
+def _env_int(name: str, default: int) -> int:
+    """A non-negative integer from the env (``10``; ``10.0`` is accepted too);
+    anything else falls back to ``default``. Never raises, like _env_float."""
+    raw = os.getenv(name, "")
+    if not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < 0 or value != int(value):
+        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        return default
+    return int(value)
 
 
 def run_supervised(store: InventoryStore, *, health_port: int | None = None,
@@ -299,7 +333,7 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     supervise_kwargs.setdefault(
         "backoff_max_s", _env_float("INVENTORY_BUS_RESTART_BACKOFF_MAX_S", 30.0))
     supervise_kwargs.setdefault(
-        "max_consecutive_failures", max(0, int(_env_float("INVENTORY_BUS_MAX_RESTARTS", 10))))
+        "max_consecutive_failures", _env_int("INVENTORY_BUS_MAX_RESTARTS", 10))
 
     def _metrics() -> dict:
         extra = dict(metrics_provider() if metrics_provider is not None else {})
