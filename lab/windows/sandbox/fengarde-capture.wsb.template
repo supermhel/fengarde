@@ -1,6 +1,7 @@
 <!--
   Windows Sandbox configuration template for the FENGARDE lab capture.
-  start-capture.cmd (New-SandboxCapture.ps1) fills in the two absolute host folders and writes
+  start-capture.cmd (New-SandboxCapture.ps1) fills in the two absolute host folders and the capture
+  switches (the ARGS placeholder: -NoExitAudit and integer counts only, or nothing) and writes
   fengarde-capture.generated.wsb next to it; do not open this template directly.
   Isolation: no network, no clipboard, no audio/video/printer/GPU. Exactly two folders are mapped:
   a read-only staging folder (the lab scripts and configs from this repo plus the two vendor tool
@@ -29,6 +30,6 @@
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\fb-in\sandbox-capture.ps1</Command>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\fb-in\sandbox-capture.ps1 __ARGS__</Command>
   </LogonCommand>
 </Configuration>

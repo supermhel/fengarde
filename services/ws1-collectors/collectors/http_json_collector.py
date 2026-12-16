@@ -19,10 +19,36 @@ path (``{source_type, raw, meta}``, partition key = the request's peer IP):
 parser's own key convention (EventID, TimeCreated, ...) -- input ADAPTERS
 for real shipper shapes are WP-1.3's job, not this listener's.
 
+Text-line source types (``TEXT_LINE_SOURCE_TYPES``: ``generic_syslog``,
+``linux_ssh``, ``cisco_asa``, ``dns_query``, ``cef``) are the exception: their
+parsers read ``raw`` as ONE string, so a JSON object there dead-lettered every
+record after a 202. For these types the record's text line becomes ``raw``:
+
+  * a bare JSON string record (``"<38>Jan  1 ... sshd[1]: ..."``) is the line;
+  * an object WS-2's shipper adapters WILL rewrite (a full journald or Docker
+    json-file record, for ``generic_syslog``/``linux_ssh``; ``adapter_mirror``
+    holds a drift-tested copy of their rules) is passed through unchanged, as
+    before: the adapter builds the line and its header;
+  * any other object is unwrapped to its first string ``message``, ``raw`` or
+    ``line`` (in that order; trailing CR/LF stripped). Its other fields are
+    dropped: the device identity goes in ``X-Fengarde-Source``;
+  * a journald (``MESSAGE``) or Docker (``log``) object the adapters would NOT
+    rewrite (no valid ``_HOSTNAME``, no container id/name or time, or a type
+    outside ``generic_syslog``/``linux_ssh``) is refused: its text has no
+    syslog header, so no text parser could read it;
+  * a line must be ONE line of at most 64 KiB (UTF-8), the TCP/UDP frame cap:
+    an embedded line feed in an unwrapped line, or a longer line, is refused,
+    not split or cut. A passed-through journald ``MESSAGE`` / Docker ``log``
+    is only size-capped: it may span lines (a logged traceback), and the
+    adapter keeps it as one event;
+  * anything else (no usable line) makes the whole request a 422 and nothing
+    of it is produced, so a misconfigured shipper fails loudly instead of
+    filling the dead-letter topic.
+
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
 (``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
-(docs/deployment.md, Caddy section), not this listener's.
+(docs/guides/deployment.md, Caddy section), not this listener's.
 
 Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says
 "some holder of the token", never WHICH sender, and the TCP peer (``shipper_ip``)
@@ -33,6 +59,21 @@ reads ``FENGARDE_INGEST_SENDER_TOKENS_FILE``: one ``<sender_id> <token>`` per
 line). A request that presents such a token gets
 ``meta.sender_auth = {"method": "token", "id": <sender_id>}``; that marker,
 written only here, is the only thing WS-4 accepts for scope trust ``observed``.
+ws1 signs it (``meta.sender_auth_sig``, HMAC under ``FENGARDE_SENDER_AUTH_KEY``,
+``shared/sender_auth.py``) and WS-2 copies it only with a valid signature, so a
+producer that writes to the bus directly cannot set it. Per-sender tokens
+without a usable key are refused at construction.
+
+Client certificates (ADR-012 S2-M): constructed with ``tls_context`` (main.py's
+``INGEST_MTLS_*`` listener, a second instance next to the bearer-token one),
+the listener speaks HTTPS and REQUIRES a client certificate chained to the
+operator's client CA (``tls_identity.build_server_context``). The handshake
+runs on the connection's own thread after it took a slot. Every request is then
+authenticated by that certificate alone: its subject CN is the sender
+(``meta.sender_auth = {"method": "mtls", "id": <CN>}``, signed like a token
+identity), a CN that is not a usable id gets 403, and no bearer token, header
+or peer address is consulted. Such a listener takes no tokens and no dev switch
+(refused at construction), so the two ways in never mix on one port.
 
 Idempotent redelivery: when the client sends an ``X-Fengarde-Idempotency-Key``
 header, ``ingest_id`` is derived (SHA-256 of key + line ordinal + canonical
@@ -52,6 +93,7 @@ Limits and failure modes (all counted; a malformed record never aborts the
 batch):
   * body > INGEST_HTTP_MAX_BODY_BYTES  -> 413, refused before parsing
   * unknown source_type / format       -> 400
+  * text-line type, a record with no line -> 422, nothing produced
   * malformed JSON line/element        -> counted in ``skipped``, batch continues
   * per-source rate limit (reuses the syslog path's TenantTokenBuckets,
     keyed by the device label or client IP; under a per-sender token by
@@ -83,10 +125,15 @@ from typing import Optional
 from urllib.parse import parse_qs
 
 from shared.envelope import stamp_meta
+from shared import sender_auth as _sender_auth
 from .spool import BoundedSpool
+from .tls_identity import (METHOD_MTLS, DEFAULT_HANDSHAKE_TIMEOUT_S, cert_sender_id, require_client_cert,
+                           server_handshake)
 from collections import OrderedDict
 
 from .syslog_udp_server import TenantTokenBuckets, _TokenBucket
+from .adapter_mirror import ws2_adapts
+from .text_line_types import TEXT_LINE_SOURCE_TYPES
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8554
@@ -95,6 +142,9 @@ DEFAULT_MAX_EVENTS_PER_SEC = 2000         # per-source, same shape as syslog
 DEFAULT_MAX_CONCURRENT = 16               # ThreadingHTTPServer thread guard
 _READ_CHUNK = 64 * 1024
 DEFAULT_MAX_SOURCES = 4096                # bound on the per-source bucket map (LRU)
+# S2-N1: labels (X-Fengarde-Source) with their own per-source bucket under ONE per-sender token. Further labels from
+# that sender share one overflow bucket, so rotating labels cannot multiply the sender's per-source rate without bound.
+MAX_LABELS_PER_SENDER = 64
 # After a bus-unavailable produce failure, how long (seconds) ingest requests skip the bus and
 # spool directly (only when a spool is configured). Bounds both the per-batch stall and the extra
 # time live events keep going to the spool after the bus returns (the drain loop replays them).
@@ -137,7 +187,94 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
     "zeek_json",
 })
 
+#: ws2 parsers deliberately NOT accepted over HTTP (400). siemens_netsyslog reads a plain syslog text line; when PR #304
+#: added it, HTTP handed the JSON object itself to WS-2 as ``raw``, so every record would have been accepted here and
+#: dead-lettered there. The text-line unwrap (TEXT_LINE_SOURCE_TYPES, PR #309) would now carry its lines, but the type
+#: stays syslog-only: those devices ship over the syslog listeners, routed by a claim-checked content sniff or by a
+#: port declared ``siemens_netsyslog`` (SYSLOG_EXTRA_LISTENERS). Path to yes for HTTP: move it to
+#: REGISTERED_SOURCE_TYPES with an HTTP text-line test for it. The drift check in test_http_json_ingest.py subtracts this
+#: set from the ws2 registry before comparing.
+#: ruggedcom_ros (RUGGEDCOM ROS switches, which send RFC 3164 over UDP) is kept syslog-only for the same reason.
+NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"ruggedcom_ros", "siemens_netsyslog"})
+
 FORMATS = ("ndjson", "json-array")
+
+#: Object fields that carry the text line of a text-line record, tried in this order (Vector and most shippers
+#: use ``message``; ``raw`` and ``line`` are the plain spellings).
+TEXT_LINE_FIELDS = ("message", "raw", "line")
+
+#: journald / Docker keys: their text is a bare message with no syslog header, usable only through WS-2's adapters.
+ADAPTER_ONLY_FIELDS = ("MESSAGE", "log")
+
+#: Longest text line, in UTF-8 bytes: the same 64 KiB the syslog TCP/UDP listeners take per frame (#309 review, N1).
+MAX_TEXT_LINE_BYTES = 64 * 1024
+
+#: At most this many per-record errors are built for a 422 (the rest are only counted, #309 review N2).
+MAX_REPORTED_ERRORS = 20
+
+_NO_LINE = "has no text line (a JSON string, or an object with a string " + "/".join(TEXT_LINE_FIELDS) + ")"
+_NOT_ADAPTABLE = ("is a journald/Docker record WS-2's adapters cannot rewrite (journald needs a valid _HOSTNAME, Docker a "
+                  "container id or name and a time, both only for generic_syslog/linux_ssh); send the syslog line in "
+                  "message/raw/line instead")
+
+
+def _too_long(text: str) -> bool:
+    return len(text) > MAX_TEXT_LINE_BYTES or len(text.encode("utf-8", "surrogatepass")) > MAX_TEXT_LINE_BYTES
+
+
+def _one_line(value: str) -> tuple:
+    line = value.rstrip("\r\n")
+    if not line.strip():
+        return None, "has a blank line"
+    if "\n" in line:
+        return None, "holds more than one line (embedded line feed); send one line per record"
+    if _too_long(line):
+        return None, f"has a line longer than {MAX_TEXT_LINE_BYTES} bytes"
+    return line, None
+
+
+def text_line_record(record, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(raw, None)`` for one record of a text-line source type, or ``(None, reason)`` when it carries no usable line.
+
+    A string record is the line. An object WS-2's adapters will rewrite (``adapter_mirror.ws2_adapts``) is passed
+    through as itself; any other object yields its first string field of ``TEXT_LINE_FIELDS``, and one with only a
+    journald/Docker text field (``ADAPTER_ONLY_FIELDS``) is refused, since that text has no syslog header. A line must
+    be one non-blank line of at most ``MAX_TEXT_LINE_BYTES`` (trailing CR/LF stripped)."""
+    if isinstance(record, str):
+        return _one_line(record)
+    if not isinstance(record, dict):
+        return None, _NO_LINE
+    adapted = ws2_adapts(record, source_type, shipper)
+    if adapted is not None:
+        if _too_long(record[adapted]):
+            return None, f"has a {adapted} longer than {MAX_TEXT_LINE_BYTES} bytes"
+        return record, None
+    for field in TEXT_LINE_FIELDS:
+        value = record.get(field)
+        if isinstance(value, str):
+            return _one_line(value)
+    if any(isinstance(record.get(f), str) for f in ADAPTER_ONLY_FIELDS):
+        return None, _NOT_ADAPTABLE
+    return None, _NO_LINE
+
+
+def text_line_raw(record, source_type: str = "generic_syslog", shipper: Optional[str] = None):
+    """``raw`` for one record of a text-line source type, or None (see ``text_line_record``)."""
+    return text_line_record(record, source_type, shipper)[0]
+
+
+def text_line_errors(records: list, source_type: str = "generic_syslog", shipper: Optional[str] = None) -> tuple:
+    """``(errors, bad)``: messages for the first ``MAX_REPORTED_ERRORS`` records without a usable line, and how many
+    records lack one in all (0 when the batch is fine). Names positions only, never record content."""
+    errors: list = []
+    bad = 0
+    for i, r in enumerate(records):
+        reason = text_line_record(r, source_type, shipper)[1]
+        if reason is not None:
+            bad += 1
+            if len(errors) < MAX_REPORTED_ERRORS:
+                errors.append(f"record {i} {reason}")
+    return errors, bad
 
 
 def _deterministic_ingest_id(*parts: str) -> str:
@@ -181,9 +318,9 @@ _TOKEN_RULE = (f"a token must be {MIN_SENDER_TOKEN_LEN}-{MAX_SENDER_TOKEN_LEN} p
 
 
 def _check_pair(where: str, sid, tok) -> None:
-    if not isinstance(sid, str) or not _SENDER_ID_RE.match(sid):
+    if not isinstance(sid, str) or not _SENDER_ID_RE.fullmatch(sid):
         raise ValueError(f"{where}: {_ID_RULE} (is the line written as '<sender_id> <token>'?)")
-    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.match(tok):
+    if not isinstance(tok, str) or not _SENDER_TOKEN_RE.fullmatch(tok):
         raise ValueError(f"{where}: {_TOKEN_RULE}")
 
 
@@ -299,9 +436,31 @@ class HttpJsonCollector:
                  extra_source_types=(),
                  trusted_proxies=(),
                  sender_tokens=None,
+                 sender_auth_key: Optional[str] = None,
+                 tls_context=None,
+                 handshake_timeout_s: float = DEFAULT_HANDSHAKE_TIMEOUT_S,
+                 max_connections_per_peer: int = 0,
+                 metrics_prefix: str = "http_",
                  logger=None):
         sender_tokens = validate_sender_tokens(sender_tokens, ingest_token)
-        if not ingest_token and not sender_tokens and not (dev_loopback and _is_loopback(host)):
+        # ADR-012 S2-M: a client-certificate listener authenticates by the certificate only. Refused here: a context
+        # that does not REQUIRE a certificate, and any bearer token or the dev switch next to it (one way in per port).
+        if tls_context is not None:
+            require_client_cert(tls_context)
+            if ingest_token or sender_tokens or dev_loopback:
+                raise ValueError("a client-certificate ingest listener takes no bearer token, no per-sender tokens "
+                                 "and no dev switch: the certificate is the credential")
+        # ADR-012 S2 integrity: the key that signs meta.sender_auth (None -> FENGARDE_SENDER_AUTH_KEY). Without it
+        # WS-2 would drop every sender_auth, so per-sender tokens without a usable key are a configuration error.
+        self._sender_auth_key = _sender_auth.load_key(sender_auth_key)
+        if (sender_tokens or tls_context is not None) and self._sender_auth_key is None:
+            raise ValueError(
+                f"per-sender ingest credentials (tokens or client certificates) need {_sender_auth.ENV_KEY} "
+                f"(at least {_sender_auth.MIN_KEY_LEN} "
+                f"characters, {_sender_auth.MIN_KEY_DISTINCT} of them distinct, the same value in ws1 and "
+                "ws2-normalization) to sign meta.sender_auth")
+        if (not ingest_token and not sender_tokens and tls_context is None
+                and not (dev_loopback and _is_loopback(host))):
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
             # same posture as a failed UDP bind).
@@ -313,6 +472,13 @@ class HttpJsonCollector:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus
         self.token = ingest_token or None
+        # ADR-012 S2-M: set -> HTTPS with a required client certificate; the certificate names the sender.
+        self.tls_context = tls_context
+        self.handshake_timeout_s = float(handshake_timeout_s)
+        # Open connections one peer address may hold (0 = no per-peer cap). The client-certificate listener sets it:
+        # a host that never finishes its handshake would otherwise hold every slot.
+        self.max_connections_per_peer = max(0, int(max_connections_per_peer))
+        self._metrics_prefix = metrics_prefix
         # ADR-012 S2: {sender_id: (token, ...)}; a request presenting one of these is authenticated AS that sender.
         self.sender_tokens = sender_tokens
         # Parser plugins register source types ws1 cannot see (separate image); the operator lists them here
@@ -335,6 +501,10 @@ class HttpJsonCollector:
         self._source_rate = max(0.0, float(max_events_per_sec_per_source))
         self._source_buckets: "OrderedDict[str, _TokenBucket]" = OrderedDict()
         self._source_lock = threading.Lock()
+        # S2-N1: the labels each per-sender token has used, first come first kept (never evicted, so rotating labels
+        # cannot recycle slots); bounded by the senders in the tokens file x MAX_LABELS_PER_SENDER.
+        self._sender_labels: dict[str, set[str]] = {}
+        self._label_cap_logged: set[str] = set()
         self._spool = spool
         self._spool_drain_interval_s = float(spool_drain_interval_s)
         # Own stop event for the drain loop: it is the loop's sleep primitive.
@@ -361,12 +531,17 @@ class HttpJsonCollector:
         self.events_rate_limited = 0
         self.events_spooled = 0
         self.events_dropped = 0
+        self.sender_label_overflow = 0   # records routed to a sender's overflow rate bucket (S2-N1)
         self.body_over_cap = 0
         self.requests_ok = 0
         self.requests_accepted = 0     # 202
         self.requests_limited = 0      # 429
         self.requests_rejected = 0      # 4xx
+        self.text_line_rejected = 0     # text-line records without a line (their requests got 422)
         self.requests_failed = 0       # 503
+        self.tls_handshake_failed = 0  # no client certificate, wrong CA, expired, revoked, not TLS (S2-M)
+        self.tls_cert_rejected = 0     # verified certificate whose subject names no usable sender (403, S2-M)
+        self.conn_refused_peer = 0     # closed at accept: the peer already held max_connections_per_peer
 
         self._server: Optional[_HttpIngestServer] = None
         self._thread: Optional[threading.Thread] = None
@@ -513,7 +688,8 @@ class HttpJsonCollector:
                      source_id: Optional[str] = None,
                      shipper_id: Optional[str] = None,
                      proxy_ip: Optional[str] = None,
-                     sender_id: Optional[str] = None) -> dict:
+                     sender_id: Optional[str] = None,
+                     sender_method: str = SENDER_AUTH_TOKEN) -> dict:
         """Process one validated batch; returns THIS request's counts.
 
         Never raises on a malformed record -- a JSON parse error (collected
@@ -521,9 +697,12 @@ class HttpJsonCollector:
         batch continues (WP-1.1: "a malformed line is counted and skipped,
         never aborts the batch").
 
-        ``sender_id`` is set ONLY by the auth check when the request presented a per-sender token (ADR-012 S2); it
-        becomes ``meta.sender_auth``. Callers must never derive it from a header, the body or the peer address.
+        ``sender_id`` is set ONLY by the auth check when the request presented a per-sender token (ADR-012 S2) or,
+        with ``sender_method="mtls"``, a verified client certificate (S2-M); it becomes ``meta.sender_auth``. Callers
+        must never derive it from a header, the body or the peer address.
         """
+        if sender_id and self._sender_auth_key is None:
+            raise ValueError(f"a per-sender batch needs {_sender_auth.ENV_KEY} to sign meta.sender_auth")
         tenant_id = os.getenv("TENANT_ID", "default")
         # The device label when the sender gave one, else the TCP peer (behind a published Docker port or a relay every
         # sender shares one peer address). It keys the rate limit, the bus partition and the spool entry.
@@ -531,34 +710,56 @@ class HttpJsonCollector:
         # Review L4: under a per-sender token the per-source bucket is keyed by (sender, label). The label is
         # self-chosen, so keyed alone it would let one token holder drain another sender's bucket. Canonical JSON starts
         # with '[', which neither a label (_SOURCE_ID_RE) nor an address can, so the two key spaces never meet.
-        rate_key = (json.dumps([SENDER_AUTH_TOKEN, sender_id, source_id or ""], separators=(",", ":"))
-                    if sender_id else key)
-        accepted = skipped = dropped = spooled = rate_limited = 0
+        rate_key, overflow = (self._sender_rate_key(sender_id, source_id or "", sender_method) if sender_id
+                              else (key, False))
+        text_line = source_type in TEXT_LINE_SOURCE_TYPES
+        accepted = skipped = dropped = spooled = rate_limited = overflowed = 0
         all_errors = list(errors)
         skipped = len(all_errors)  # parse-level failures are skipped records
         for ordinal, record in enumerate(records):
-            if not isinstance(record, dict):
+            if text_line:
+                # Text-line parsers read raw as ONE string (see the module docstring). The HTTP handler already
+                # refused a batch with a line-less record (422); a direct caller gets it counted and skipped.
+                raw_value, reason = text_line_record(record, source_type, shipper_id)
+                if raw_value is None:
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} {reason}")
+                    continue
+            elif not isinstance(record, dict):
                 skipped += 1
                 all_errors.append(f"record {ordinal} is not a JSON object")
                 continue
-            if idempotency_key is not None and sender_id:
-                # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
-                # in its own domain, so no shared-token key/record can produce it either.
-                ingest_id = _deterministic_ingest_id("sender-v1", json.dumps(
-                    [SENDER_AUTH_TOKEN, sender_id, idempotency_key, ordinal, _canonical_json(record), source_type],
-                    separators=(",", ":")))
-            elif idempotency_key is not None:
-                ingest_id = _deterministic_ingest_id(
-                    idempotency_key, str(ordinal), _canonical_json(record),
-                    source_type)
             else:
-                ingest_id = str(uuid.uuid4())
+                raw_value = record
+            try:
+                if idempotency_key is not None and sender_id:
+                    # Review L4: the authenticated sender is part of the digest. One canonical JSON array (injective),
+                    # in its own domain, so no shared-token key/record can produce it either.
+                    ingest_id = _deterministic_ingest_id("sender-v1", json.dumps(
+                        [sender_method, sender_id, idempotency_key, ordinal, _canonical_json(record), source_type],
+                        separators=(",", ":")))
+                elif idempotency_key is not None:
+                    ingest_id = _deterministic_ingest_id(
+                        idempotency_key, str(ordinal), _canonical_json(record),
+                        source_type)
+                else:
+                    ingest_id = str(uuid.uuid4())
+            except (TypeError, ValueError, RecursionError) as exc:
+                # A record the idempotency digest cannot encode (for example one nested too deep) is skipped like a
+                # malformed one, never aborts the batch (same rule as the sender_auth signature below).
+                skipped += 1
+                all_errors.append(f"record {ordinal} cannot be digested: {type(exc).__name__}")
+                continue
+            if overflow:
+                # every record routed to the sender's overflow bucket, accepted or rate-limited (also by the tenant
+                # ceiling): it measures label-cap pressure
+                overflowed += 1
             if not self._buckets.take(tenant_id) or not self._take_source(rate_key):
                 rate_limited += 1
                 continue
             event = {
                 "source_type": source_type,
-                "raw": record,
+                "raw": raw_value,
                 "meta": stamp_meta({
                     "received_at": int(time.time()),
                     "ingest_id": ingest_id,
@@ -567,9 +768,21 @@ class HttpJsonCollector:
                     **({"shipper_proxy_ip": proxy_ip} if proxy_ip else {}),
                     **({"source": source_id} if source_id else {}),
                     **({"shipper": shipper_id} if shipper_id else {}),
-                    **({"sender_auth": {"method": SENDER_AUTH_TOKEN, "id": sender_id}} if sender_id else {}),
                 }),
             }
+            if sender_id:
+                # Signed after stamp_meta: the signature covers the tenant_id and received_at the event carries.
+                meta = event["meta"]
+                meta["sender_auth"] = {"method": sender_method, "id": sender_id}
+                try:
+                    meta[_sender_auth.SIG_FIELD] = _sender_auth.sign(
+                        self._sender_auth_key, sender_method, sender_id, meta, source_type, raw_value)
+                except (TypeError, ValueError, RecursionError) as exc:
+                    # A record that cannot be signed (also one nested too deep to encode) is skipped like a malformed
+                    # one, never aborts the batch.
+                    skipped += 1
+                    all_errors.append(f"record {ordinal} cannot be signed: {type(exc).__name__}")
+                    continue
             if (self._spool is not None
                     and time.monotonic() < self._bus_down_until):
                 # Bus known down: spool at once, no per-event client timeout.
@@ -581,9 +794,16 @@ class HttpJsonCollector:
             try:
                 self.bus.produce(self.topic, key=key, payload=event)
                 accepted += 1
+            except RecursionError as exc:
+                # The payload cannot be serialised at all (a record nested close to the parse limit: the event wraps
+                # it one level deeper). That says nothing about availability: treat it as a bad record, skip and count
+                # it as malformed, no bus-down hold and no spool (the spool writes the same JSON and would fail too).
+                skipped += 1
+                all_errors.append(f"record {ordinal} cannot be serialised: {type(exc).__name__}")
             except Exception as exc:
-                # A payload the bus refuses (TypeError/ValueError) says nothing about
-                # availability; anything else (connection refused, timeout) does.
+                # A payload the bus refuses (TypeError/ValueError) says nothing about availability and is spooled
+                # (the drain dead-letters it if the bus keeps refusing); anything else (connection refused,
+                # timeout) means the bus is unavailable.
                 if (self._spool is not None
                         and not isinstance(exc, (TypeError, ValueError))):
                     self._bus_down_until = time.monotonic() + self._bus_down_hold_s
@@ -597,6 +817,7 @@ class HttpJsonCollector:
             self.events_rate_limited += rate_limited
             self.events_spooled += spooled
             self.events_dropped += dropped
+            self.sender_label_overflow += overflowed
         return {
             "accepted": accepted,
             "skipped": skipped,
@@ -605,6 +826,26 @@ class HttpJsonCollector:
             "rate_limited": rate_limited,
             "errors": all_errors,
         }
+
+    def _sender_rate_key(self, sender_id: str, label: str,
+                         method: str = SENDER_AUTH_TOKEN) -> "tuple[str, bool]":
+        """Per-source bucket key under a per-sender token, and whether it is the overflow key: (sender, label) for the
+        sender's first MAX_LABELS_PER_SENDER labels, then one shared overflow key for that sender (S2-N1). Canonical
+        JSON arrays: the overflow key has one more element, so it never equals a (sender, label) key."""
+        if self._source_rate > 0:
+            with self._source_lock:
+                who = json.dumps([method, sender_id], separators=(",", ":"))
+                labels = self._sender_labels.setdefault(who, set())
+                if label not in labels:
+                    if len(labels) >= MAX_LABELS_PER_SENDER:
+                        if who not in self._label_cap_logged:
+                            self._label_cap_logged.add(who)
+                            if self.log is not None:
+                                self.log.warn("http ingest: sender reached the per-sender label cap; further labels "
+                                              "share one rate bucket", sender=sender_id, cap=MAX_LABELS_PER_SENDER)
+                        return json.dumps([method, sender_id, "", "overflow"], separators=(",", ":")), True
+                    labels.add(label)
+        return json.dumps([method, sender_id, label], separators=(",", ":")), False
 
     def _take_source(self, key: str) -> bool:
         """Per-source token bucket (LRU-bounded map); always True when no per-source rate is configured."""
@@ -641,21 +882,33 @@ class HttpJsonCollector:
 
     def metrics(self) -> dict:
         """Flat ingest-edge counters for the /metrics provider (same shape
-        contract as _syslog_metrics in main.py)."""
-        return {
+        contract as _syslog_metrics in main.py). ``metrics_prefix`` replaces the
+        ``http_`` prefix, so the client-certificate listener's counters do not
+        overwrite the bearer-token listener's."""
+        m = {
             "http_events_accepted": self.events_accepted,
             "http_events_malformed": self.events_malformed,
             "http_events_rate_limited": self.events_rate_limited,
             "http_events_spooled": self.events_spooled,
             "http_events_dropped": self.events_dropped,
+            "http_sender_label_overflow": self.sender_label_overflow,
             "http_body_over_cap": self.body_over_cap,
             "http_requests_ok": self.requests_ok,
             "http_requests_202": self.requests_accepted,
             "http_requests_429": self.requests_limited,
             "http_requests_4xx": self.requests_rejected,
             "http_requests_503": self.requests_failed,
+            "http_text_line_rejected": self.text_line_rejected,
             **self._spool_metrics(),
         }
+        if self.tls_context is not None:
+            m["http_tls_handshake_failed"] = self.tls_handshake_failed
+            m["http_tls_cert_rejected"] = self.tls_cert_rejected
+        if self.max_connections_per_peer:
+            m["http_conn_refused_peer"] = self.conn_refused_peer
+        if self._metrics_prefix != "http_":
+            m = {self._metrics_prefix + k[len("http_"):]: v for k, v in m.items()}
+        return m
 
     def _spool_metrics(self) -> dict:
         """Spool health gauges (empty when no spool is configured). A growing
@@ -691,6 +944,29 @@ class _HttpIngestServer(ThreadingHTTPServer):
         # Bound the thread-per-connection cost of ThreadingHTTPServer: a
         # slow client may hold one slot, but never unbounded workers.
         self._slots = threading.BoundedSemaphore(max_concurrent)
+        self._peer_conns: dict = {}
+        self._peer_lock = threading.Lock()
+
+    def _peer_take(self, peer) -> bool:
+        cap = self.collector.max_connections_per_peer
+        if not cap:
+            return True
+        with self._peer_lock:
+            n = self._peer_conns.get(peer, 0)
+            if n >= cap:
+                return False
+            self._peer_conns[peer] = n + 1
+            return True
+
+    def _peer_release(self, peer) -> None:
+        if not self.collector.max_connections_per_peer:
+            return
+        with self._peer_lock:
+            n = self._peer_conns.get(peer, 0) - 1
+            if n > 0:
+                self._peer_conns[peer] = n
+            else:
+                self._peer_conns.pop(peer, None)
 
     def process_request(self, request, client_address):
         # Gap-hunt review of PR 142: ThreadingHTTPServer spawns one thread per ACCEPTED connection before any handler
@@ -698,19 +974,40 @@ class _HttpIngestServer(ThreadingHTTPServer):
         # 503 on the accept thread when full, and release it when the connection thread ends.
         if not self._slots.acquire(blocking=False):
             self.collector.bump("requests_failed")
-            try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\n"
-                                b"Connection: close\r\n\r\n")
-            except OSError:
-                pass
+            if self.collector.tls_context is None:  # a TLS client cannot read a plaintext answer: just close
+                try:
+                    request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\n"
+                                    b"Connection: close\r\n\r\n")
+                except OSError:
+                    pass
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        peer = client_address[0] if client_address else ""
+        if not self._peer_take(peer):
+            self._slots.release()
+            self.collector.bump("conn_refused_peer")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._peer_release(peer)
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
+            ctx = self.collector.tls_context
+            if ctx is not None:
+                # ADR-012 S2-M: the handshake runs here, on this connection's thread and inside its slot. OpenSSL
+                # refuses a missing, unverifiable, expired, revoked or non-client certificate; nothing is read then.
+                try:
+                    request = server_handshake(request, ctx, self.collector.handshake_timeout_s)
+                except (OSError, ValueError):
+                    self.collector.bump("tls_handshake_failed")
+                    return
             super().process_request_thread(request, client_address)
         finally:
+            self._peer_release(client_address[0] if client_address else "")
             self._slots.release()
 
 
@@ -753,7 +1050,19 @@ class _IngestHandler(BaseHTTPRequestHandler):
         # --- proves the 401 surface dies when this check is removed) --------
         token = self._bearer_token()
         sender_id: Optional[str] = None
-        if c.token is not None or c.sender_tokens:
+        sender_method = SENDER_AUTH_TOKEN
+        if c.tls_context is not None:
+            # ADR-012 S2-M: the handshake already required and verified a client certificate (no certificate, no
+            # request). Its CN is the sender; the bearer header, the labels and the peer address are not consulted.
+            getpeercert = getattr(self.connection, "getpeercert", None)
+            sender_id, reason = cert_sender_id(getpeercert() if getpeercert is not None else None)
+            if sender_id is None:
+                c.bump("tls_cert_rejected")
+                c.bump("requests_rejected")
+                self._send_json(403, {"error": reason})
+                return
+            sender_method = METHOD_MTLS
+        elif c.token is not None or c.sender_tokens:
             presented = (token or "").encode("utf-8", "replace")
             shared_ok = bool(token) and c.token is not None and hmac.compare_digest(
                 presented, c.token.encode("utf-8", "replace"))
@@ -826,6 +1135,18 @@ class _IngestHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": str(exc)})
             return
 
+        # Text-line types: every record must carry its line, else the request is refused whole (422, nothing
+        # produced): a shipper sending the wrong shape would otherwise get 200/202 and a dead-letter per record.
+        if source_type in TEXT_LINE_SOURCE_TYPES:
+            line_errors, bad = text_line_errors(records, source_type, shipper_id)
+            if bad:
+                c.bump("requests_rejected")
+                c.bump("text_line_rejected", bad)
+                self._send_json(422, {"error": f"source_type {source_type!r} takes one text line per record; "
+                                               f"{bad} record(s) carry no usable line, nothing was accepted",
+                                      "errors": line_errors})
+                return
+
         idem_key = self.headers.get("X-Fengarde-Idempotency-Key") or None
         client_ip, proxy_ip = resolve_client_ip(
             self.client_address[0], self.headers.get_all("X-Forwarded-For") or [], c.trusted_proxies)
@@ -833,7 +1154,7 @@ class _IngestHandler(BaseHTTPRequestHandler):
                                 parse_errors, idempotency_key=idem_key,
                                 peer_ip=client_ip, source_id=source_id,
                                 shipper_id=shipper_id, proxy_ip=proxy_ip,
-                                sender_id=sender_id)
+                                sender_id=sender_id, sender_method=sender_method)
         payload = {
             "source_type": source_type,
             "format": format_name,

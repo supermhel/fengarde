@@ -165,6 +165,19 @@ step-level: `tactic_covered` and `expected_rule_fired` are separate, and techniq
 sharing a step share that step's outcome. A current artifact must carry the same
 `system_fingerprint` as the selected source inputs; missing or stale artifacts fail.
 
+The baseline's own stamp (its `fingerprint` block) is different: it says which inputs the
+atoms were measured on, "true as of refresh", and it goes stale whenever an input changes
+without a refresh (most PRs: `services/**/*.py` is an input). A stale stamp does not fail
+`check`, because the verdict comes from the atoms re-measured on current artifacts, but it
+is never silent: `check` prints `[STALE-STAMP]` with the input files changed since the
+refresh (from the per-file manifest the stamp keeps) and the first commit after the refresh
+that changed one (where git history is present). `refresh --restamp --reason ...` re-stamps
+a baseline whose atoms all equal the current measurement (it refuses while a regression is
+open, waived or not); `guard` rejects any edit of the stamp block (digest, manifest,
+`refreshed_at`, `refreshed_on`) unless an appended `init`/`refresh`/`restamp` history entry
+names the new stamp with a reason of at least 20 characters. The warning is expected on most
+PRs between restamps; restamp at each release.
+
 `ratchet.py refresh --init` is the only baseline initializer; `refresh --reason ...`
 records improvements in append-only `ratchet_history.jsonl`. Dated waivers are capped
 at 45 days and require evidence. `ratchet.py guard --base origin/main` blocks a

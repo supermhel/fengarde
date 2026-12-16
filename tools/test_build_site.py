@@ -25,6 +25,7 @@ import build_site  # noqa: E402
 COPY = [p[1] for p in build_site.PAGES] + [
     "docs/site/strings.json", "docs/site/data.js", "docs/site/site.css", "docs/site/site.js",
     "docs/claims.yml", str(build_site.APP_TSX), "services/ws2-normalization/parsers/__init__.py",
+    str(build_site.site_attack.SCORECARD), str(build_site.site_attack.WAIVERS),
 ]
 
 
@@ -177,6 +178,13 @@ def coming_item_whose_file_exists_fails():
 def new_rule_makes_site_stale_then_regenerates():
     t = make_tree()
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/common_zz_planted.yml")
+    # the copy tags T1110 too; the gate re-renders the scorecard with the new rule count, so do the same here
+    # (count read from the row, not hard-coded: other PRs add T1110 rules too)
+    line = scorecard_line(t, "T1110")
+    cells = line.split(" | ")
+    count, rest = cells[3].split(" ", 1)
+    cells[3] = f"{int(count) + 1} {rest}"
+    edit(t, SCORECARD, line, " | ".join(cells))
     code, out = run(t, "--check")
     assert code == 1 and "generated site parts are stale" in out, out
     assert run(t)[0] == 0
@@ -195,6 +203,211 @@ def rule_without_site_domain_fails():
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/zz_planted.yml")
     code, out = run(t, "--check")
     assert code == 1 and "zz_planted.yml: no site domain" in out, out
+
+
+# ---------------------------------------------------------------- /attack (tools/site_attack.py)
+SCORECARD = str(build_site.site_attack.SCORECARD)
+WAIVERS = str(build_site.site_attack.WAIVERS)
+
+
+def scorecard_line(root: Path, tid: str) -> str:
+    for line in (root / SCORECARD).read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"| {tid} |"):
+            return line
+    raise AssertionError(f"test setup: no scorecard row {tid}")
+
+
+def not_exercised(root: Path, tid: str) -> None:
+    """Rewrite a technique's end-to-end cell to the scorecard's NOT EXERCISED flag."""
+    line = scorecard_line(root, tid)
+    cells = line.split(" | ")
+    cells[6] = build_site.site_attack.NOT_EXERCISED
+    edit(root, SCORECARD, line, " | ".join(cells))
+
+
+def article(root: Path, tid: str) -> str:
+    page = (root / "docs/attack/index.html").read_text(encoding="utf-8")
+    start = page.index(f'<article class="trow" id="{tid}"')
+    return page[start:page.index("</article>", start)]
+
+
+@case
+def attack_page_lists_exactly_the_claimed_techniques():
+    t = make_tree()
+    m = build_site.site_attack.model(t, errs := [])
+    assert not errs, errs
+    claimed = set()
+    for f in (t / "contracts/rules").glob("*.yml"):
+        mb = (build_site.yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("mitre")
+        if mb:
+            claimed.add(str(mb["technique"]))
+    page = (t / "docs/attack/index.html").read_text(encoding="utf-8")
+    listed = set(build_site.re.findall(r'<article class="trow" id="([^"]+)"', page))
+    assert listed == claimed == {x["id"] for x in m["techniques"]}, (listed ^ claimed)
+    for tid in listed:
+        a = article(t, tid)
+        assert "attack.mitre.org/techniques/" in a or "atlas.mitre.org/techniques/" in a, tid
+
+
+@case
+def attack_scorecard_flip_makes_page_stale_and_shows_not_exercised():
+    t = make_tree()
+    not_exercised(t, "T1005")
+    code, out = run(t, "--check")
+    assert code == 1 and "generated site parts are stale" in out and "docs/attack/index.html" in out, out
+    assert run(t)[0] == 0
+    a = article(t, "T1005")
+    assert 'data-status="notex"' in a and "at_st_notex" in a and "Storyline steps" not in a, a
+
+
+@case
+def attack_all_rules_waived_and_not_exercised_shows_waived():
+    t = make_tree()
+    not_exercised(t, "T1005")
+    edit(t, WAIVERS, "unexercised:\n",
+         'unexercised:\n  bank_mass_card_read: "2026-12-09 planted waiver reason"\n')
+    assert run(t)[0] == 0
+    a = article(t, "T1005")
+    assert 'data-status="waived"' in a and "2026-12-09" in a and "planted waiver reason" in a, a
+
+
+@case
+def attack_one_waived_rule_keeps_technique_fired():
+    # T0855: ot_write_unlisted_source is waived, the technique still fired through other rules
+    t = make_tree()
+    a = article(t, "T0855")
+    assert 'data-status="fired"' in a and 'class="waiv"' in a, a
+
+
+@case
+def attack_scorecard_missing_technique_fails():
+    t = make_tree()
+    line = scorecard_line(t, "T1005")
+    edit(t, SCORECARD, line + "\n", "")
+    code, out = run(t, "--check")
+    assert code == 1 and "no per-technique row for T1005 (attack), which a rule claims" in out, out
+
+
+@case
+def attack_scorecard_row_no_rule_claims_fails():
+    t = make_tree()
+    line = scorecard_line(t, "T1005")
+    edit(t, SCORECARD, line + "\n", line + "\n" + line.replace("| T1005 |", "| T1006 |", 1) + "\n")
+    code, out = run(t, "--check")
+    assert code == 1 and "per-technique row T1006 (attack) is claimed by no rule" in out, out
+
+
+@case
+def attack_scorecard_rule_count_drift_fails():
+    t = make_tree()
+    edit(t, SCORECARD, "| T0855 | attack-ics | TA0106 | 4 |", "| T0855 | attack-ics | TA0106 | 5 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "T0855 lists 5 rule(s), contracts/rules has 4" in out, out
+
+
+@case
+def attack_unreadable_end_to_end_cell_fails():
+    t = make_tree()
+    line = scorecard_line(t, "T1005")
+    cells = line.split(" | ")
+    cells[6] = "maybe"
+    edit(t, SCORECARD, line, " | ".join(cells))
+    code, out = run(t, "--check")
+    assert code == 1 and "T1005: end-to-end cell is neither" in out, out
+
+
+@case
+def attack_waiver_for_missing_rule_fails():
+    t = make_tree()
+    edit(t, WAIVERS, "unexercised:\n", 'unexercised:\n  zz_planted_rule: "2026-12-09 planted"\n')
+    code, out = run(t, "--check")
+    assert code == 1 and "unexercised waiver for 'zz_planted_rule', which is not a rule" in out, out
+
+
+@case
+def attack_untagged_rule_needs_a_reason():
+    t = make_tree()
+    edit(t, WAIVERS, "  agent_tool_call_burst:", "  zz_was_agent_tool_call_burst:")
+    code, out = run(t, "--check")
+    assert code == 1 and "agent_tool_call_burst.yml: no mitre block and no no_technique reason" in out, out
+
+
+@case
+def attack_missing_german_key_fails():
+    t = make_tree()
+    edit_strings(t, lambda d: d["de"].pop("at_st_waived"))
+    code, out = run(t, "--check")
+    assert code == 1 and "key 'at_st_waived' has English but no German" in out, out
+
+
+@case
+def attack_decorative_expectation_fails():
+    # the end-to-end column comes from DECLARED expected_rules; it means "fired" only while this count is 0
+    t = make_tree()
+    edit(t, SCORECARD, "| decorative_expectations (all storylines) | 0 |",
+         "| decorative_expectations (all storylines) | 1 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "decorative_expectations is 1: a storyline step declares a rule that did not fire" in out, out
+
+
+@case
+def attack_scorecard_without_decorative_row_fails():
+    t = make_tree()
+    edit(t, SCORECARD, "| decorative_expectations (all storylines) | 0 |", "| renamed_row | 0 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "row '| decorative_expectations (all storylines) |' not found" in out, out
+
+
+@case
+def attack_scorecard_tactic_drift_fails():
+    t = make_tree()
+    edit(t, SCORECARD, "| T0855 | attack-ics | TA0106 | 4 |", "| T0855 | attack-ics | TA0107 | 4 |")
+    code, out = run(t, "--check")
+    assert code == 1 and "T0855 tactic 'TA0107', the rules' mitre blocks say 'TA0106'" in out, out
+
+
+@case
+def attack_mitre_list_with_two_entries_fails():
+    t = make_tree()
+    edit(t, "contracts/rules/common_bruteforce.yml", "mitre:\n  tactic: TA0006      # Credential Access\n",
+         "mitre:\n  - tactic: TA0006\n    technique: T1110\n  - tactic: TA0006\n    technique: T1110.001\n"
+         "zz_old_mitre:\n  tactic: TA0006\n")
+    code, out = run(t, "--check")
+    assert code == 1 and "common_bruteforce.yml: mitre is a list of 2 entries" in out, out
+
+
+@case
+def attack_no_technique_for_missing_rule_fails():
+    t = make_tree()
+    edit(t, WAIVERS, "no_technique:\n", 'no_technique:\n  zz_planted_rule: "2026-12-09 planted"\n')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'zz_planted_rule', which is not a rule" in out, out
+
+
+@case
+def attack_no_technique_undated_fails():
+    t = make_tree()
+    edit(t, WAIVERS, '  agent_tool_call_burst: "2026-10-03 ', '  agent_tool_call_burst: "')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'agent_tool_call_burst' is not 'YYYY-MM-DD reason'" in out, out
+
+
+@case
+def attack_stale_no_technique_fails():
+    t = make_tree()
+    edit(t, WAIVERS, "no_technique:\n", 'no_technique:\n  common_bruteforce: "2026-12-09 planted"\n')
+    code, out = run(t, "--check")
+    assert code == 1 and "no_technique entry for 'common_bruteforce' is stale" in out, out
+
+
+@case
+def attack_hostile_rule_title_is_escaped():
+    t = make_tree()
+    edit(t, "contracts/rules/common_bruteforce.yml", "title: Authentication brute-force from single source",
+         "title: '<script>alert(1)</script> & \"x\"'")
+    assert run(t)[0] == 0
+    a = article(t, "T1110")
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;" in a and "<script>" not in a, a
 
 
 def main() -> int:

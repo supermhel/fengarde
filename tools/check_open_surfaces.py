@@ -39,16 +39,35 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hardened_env  # noqa: E402  (the per-sender token rules, shared with the renderer)
+
 ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra"
 PROFILES = {
     "demo": ["docker-compose.yml"],
     "hardened": ["docker-compose.yml", "docker-compose.tls.yml", "docker-compose.hardened.yml"],
 }
+# ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
+MTLS_OVERLAY = "docker-compose.mtls.yml"
+# per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
+# (label, required files, CRL setting, every setting that switches the listener on: ws1's MTLS_SWITCH_ENV /
+# SYSLOG_TLS_SWITCH_ENV, so the check and ws1 agree on when a listener is on and must have its files)
+CERT_LISTENERS = (
+    ("HTTPS ingest with a client certificate", ("INGEST_MTLS_CERT_FILE", "INGEST_MTLS_KEY_FILE",
+                                               "INGEST_MTLS_CLIENT_CA_FILE"), "INGEST_MTLS_CRL_FILE",
+     ("INGEST_MTLS_HOST", "INGEST_MTLS_PORT", "INGEST_MTLS_MAX_CONN_PER_PEER")),
+    ("syslog over TLS", ("SYSLOG_TLS_CERT_FILE", "SYSLOG_TLS_KEY_FILE", "SYSLOG_TLS_CLIENT_CA_FILE"),
+     "SYSLOG_TLS_CRL_FILE", ("SYSLOG_TLS_HOST", "SYSLOG_TLS_PORT", "SYSLOG_TLS_MAX_CONN_PER_PEER")),
+)
+
+
+def _cert_listener_on(env: dict, names, crl, extra) -> bool:
+    return any(env.get(n, "").strip() for n in (*names, crl, *extra))
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
-         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver")
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
 GRAFANA_GUARD = "refusing to start Grafana"
 # S3b d: FENGARDE's own OpenSearch TLS (infra/opensearch/hardened-certs.sh, opensearch.hardened.yml).
 OS_CONF = INFRA / "opensearch" / "opensearch.hardened.yml"
@@ -63,15 +82,22 @@ COOKIE_KEY = "opensearch_security.cookie.password"
 COOKIE_REF = "${FENGARDE_DASHBOARDS_COOKIE_PASSWORD}"
 COOKIE_LINE = f'{COOKIE_KEY}: "{COOKIE_REF}"'
 COOKIE_MIN = 32  # the security plugin refuses a shorter cookie password
+# ADR-012 S2: ws1 signs meta.sender_auth with this key and ws2 copies a sender id only with a valid signature
+# (services/shared/sender_auth.py, which treats a key under 32 characters as no key).
+SENDER_AUTH_KEY = "FENGARDE_SENDER_AUTH_KEY"
+SENDER_AUTH_KEY_MIN = 32
+SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
 # S3b (b): named volumes that hold data, and the one-shot guard that must approve them first.
 VOLUME_GUARD = "hardened-volume-guard"
 GUARD_SCRIPT = "hardened-volume-guard.sh"
 GUARD_ENTRYPOINT = ["sh", "/hardened-volume-guard.sh"]
-DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data")
+DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data",
+                "seal-log", "seal-key")
 # The shared state volume and the base file's one-shot that marks it "demo" on every demo start.
 STATE_VOLUME = "hardened-profile-state"
 DEMO_MARK = "demo-profile-mark"
 DEMO_MARK_ENTRYPOINT = ["sh", "-c", "echo demo > /state/fengarde-profile"]
+SENDER_RENDERER = "ingest-sender-tokens"
 # Why each known service may publish a port, and which surface row decides whether it is safe.
 # A published port of a service not listed here is OPEN: nobody recorded a reason for it.
 PORT_REASONS = {
@@ -79,7 +105,8 @@ PORT_REASONS = {
     "redis": "bus (see redis-auth)",
     "opensearch": "search store (see opensearch-security)",
     "dashboards": "OpenSearch Dashboards (see dashboards-security)",
-    "ws1-collectors": "ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth)",
+    "ws1-collectors": ("ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth), "
+                       "client-certificate HTTPS and syslog over TLS (see client-cert-ingest)"),
     "ws6-inventory": "inventory API (see inventory-api-auth)",
     "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
     "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
@@ -308,8 +335,8 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def render(profile: str, env: dict[str, str], *, observability: bool = False,
-           renderer: str = "auto", env_file: Path | None = None) -> dict:
-    files = [INFRA / f for f in PROFILES[profile]]
+           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False) -> dict:
+    files = [INFRA / f for f in PROFILES[profile]] + ([INFRA / MTLS_OVERLAY] if mtls else [])
     profiles = {"observability"} if observability else set()
     # compose: variables from the process environment win over the --env-file ones
     full_env = {**(read_env_file(env_file) if env_file else {}), **env}
@@ -587,6 +614,18 @@ def evaluate(cfg: dict) -> list[Finding]:
     if dash:
         dash_env = _env(cfg, "dashboards")
         pub = [_where(p) for p in _ports(dash)]
+        # The image's entrypoint passes OPENSEARCH_PASSWORD as --opensearch.password=<value>; the Dashboards CLI
+        # splits that in two and refuses a value starting with '-' ("must have a value"), so Dashboards does not
+        # start. tools/hardened_env.py no longer generates such values; env files written before may hold one.
+        if dash_env.get("OPENSEARCH_PASSWORD", "").startswith("-"):
+            add("OPEN", "dashboards-password-option", "1",
+                "the Dashboards server password (OPENSEARCH_DASHBOARDS_PASSWORD) starts with '-': Dashboards takes it "
+                "for a command-line option and does not start. Running stack: python tools/rotate_hardened.py "
+                "--env-file infra/hardened.env --only OPENSEARCH_DASHBOARDS_PASSWORD (OpenSearch must be up). Never "
+                "started: delete infra/hardened.env and run tools/hardened_env.py --write again")
+        elif dash_env.get("OPENSEARCH_PASSWORD"):
+            add("CLOSED", "dashboards-password-option", "1",
+                "the Dashboards server password does not start with '-' (its CLI would take it for an option)")
         if dash_env.get("DISABLE_SECURITY_DASHBOARDS_PLUGIN", "").lower() == "true":
             add("OPEN", "dashboards-security", "1", "OpenSearch Dashboards without login"
                 + (f" on {', '.join(pub)}" if pub else ""))
@@ -670,6 +709,65 @@ def evaluate(cfg: dict) -> list[Finding]:
         else:
             add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
 
+    # 5c. ADR-012 S2: who can make a sender id (and so an "observed" evidence key). The code fails closed in every
+    # configuration (ws1 refuses per-sender tokens without the key, ws2 copies nothing without a valid signature), so
+    # this row reports which of those refusals the configuration triggers. Per-sender tokens without the key in ws1
+    # (ws1 would exit) or without the same key in ws2 (the authenticated path would be silently dead) are OPEN, so
+    # --strict (make up-hardened) refuses first. Never prints the key.
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        k1 = ws1.get(SENDER_AUTH_KEY, "").strip()
+        k2 = _env(cfg, "ws2-normalization").get(SENDER_AUTH_KEY, "").strip() if "ws2-normalization" in svcs else ""
+        base = "a sender id written onto the bus without ws1's signature is ignored"
+        # S2-M: client-certificate listeners make sender ids too, under the same key and the same ws1/ws2 rule
+        creds = (["per-sender ingest tokens"] if ws1.get("FENGARDE_INGEST_SENDER_TOKENS_FILE", "").strip() else []) + [
+            label for label, names, crl, extra in CERT_LISTENERS if _cert_listener_on(ws1, names, crl, extra)]
+        what = " and ".join(creds)
+        if not creds:
+            add("CLOSED", "sender-auth-integrity", "2",
+                f"no per-sender ingest tokens and no client-certificate listener: every evidence key stays asserted; "
+                f"{base}")
+        elif len(k1) < SENDER_AUTH_KEY_MIN or len(set(k1)) < SENDER_AUTH_KEY_MIN_DISTINCT:
+            # Not a way in (ws1 refuses), but the authenticated ingest path would be dead: --strict stops it here.
+            add("OPEN", "sender-auth-integrity", "2",
+                f"{what} set but {SENDER_AUTH_KEY} is missing, under {SENDER_AUTH_KEY_MIN} "
+                f"characters or under {SENDER_AUTH_KEY_MIN_DISTINCT} distinct ones: ws1 WILL EXIT at start (status 2); "
+                "set it for ws1 and ws2-normalization")
+        elif k2 != k1:
+            # Not a way in either (ws2 copies nothing), but every per-sender id would be dropped: --strict stops it.
+            add("OPEN", "sender-auth-integrity", "2",
+                f"{what} set but ws2-normalization has no {SENDER_AUTH_KEY} or another value: "
+                "ws2 WILL COPY NO sender id, every evidence key stays asserted; set the same value for both")
+        else:
+            add("CLOSED", "sender-auth-integrity", "2",
+                f"{what}: ws1 signs each sender id and ws2 checks it ({SENDER_AUTH_KEY}); {base}")
+
+    # 5d. ADR-012 S2-M: ws1's own client-certificate listeners (overlay docker-compose.mtls.yml). One that is set up
+    # without its certificate, key or client CA makes ws1 exit at start (status 2): OPEN, so --strict stops first.
+    # The client-CA file is the sender registry (every certificate it signed names a sender).
+    if "ws1-collectors" in svcs:
+        ws1 = _env(cfg, "ws1-collectors")
+        on, broken = [], []
+        for label, names, crl, switch in CERT_LISTENERS:
+            if not _cert_listener_on(ws1, names, crl, switch):
+                continue
+            missing = [n for n in names if not ws1.get(n, "").strip()]
+            if missing:
+                broken.append(f"{label} without {', '.join(missing)}")
+            else:
+                on.append(label + ("" if ws1.get(crl, "").strip() else " (no CRL: revoking a certificate needs a "
+                                   "new CA or its expiry)"))
+        if broken:
+            add("OPEN", "client-cert-ingest", "2", "; ".join(broken) + ": ws1 WILL EXIT at start (status 2)")
+        elif on:
+            add("CLOSED", "client-cert-ingest", "2",
+                "; ".join(on) + ": ws1 requires a client certificate chained to the client CA (no certificate, no "
+                "connection) and names the sender by its CN; issue sender certificates from a CA used for nothing "
+                "else")
+        else:
+            add("INFO", "client-cert-ingest", "2", "no client-certificate listener (ADR-012 S2-M, opt-in: "
+                "make up-hardened MTLS=1)")
+
     # 6. TLS at the edge
     ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]
     if "caddy" in svcs and not ws7_pub:
@@ -731,6 +829,20 @@ def evaluate(cfg: dict) -> list[Finding]:
                 "demo profile: its volumes are the hardened profile's too; every demo start marks them, so the hardened "
                 "profile refuses them afterwards; 'make down' deletes them (-v)")
 
+    # 7c. per-sender ingest tokens (S3b h). The renderer refuses a bad list with exit 1, and compose then never
+    # starts ws1 (it already stopped a running ws1 to restart it): HTTP and syslog ingest are down. Checking the list
+    # here, with the renderer's rules, stops `make up-hardened` before compose touches ws1.
+    if SENDER_RENDERER in svcs:
+        value = _env(cfg, SENDER_RENDERER).get(hardened_env.SENDERS_VAR, "")
+        try:
+            pairs = hardened_env.parse_sender_pairs(value)
+        except ValueError as exc:  # names a position, never a value
+            add("OPEN", "sender-tokens", "5", f"{exc}: the renderer would refuse the list and ws1 would not start "
+                "(HTTP and syslog ingest down); fix it with tools/hardened_env.py")
+        else:
+            add("CLOSED", "sender-tokens", "5", f"{len({k for k, _ in pairs})} sender(s), {len(pairs)} per-sender "
+                "ingest token(s), list valid for the renderer")
+
     # 8. accepted and operator-side surfaces
     add("ACCEPTED", "metrics-endpoints", "11", "/metrics and /metrics/prom unauthenticated by design, compose network only")
     if _env(cfg, "ws1-collectors").get("SYSLOG_SPOOL_PATH"):
@@ -739,7 +851,9 @@ def evaluate(cfg: dict) -> list[Finding]:
                           ("4", "never commit a real .env; keep infra/hardened.env out of git (it is ignored)"),
                           ("6", "LLM triage is advisory and prompt-injectable; point OLLAMA_URL at a trusted model"),
                           ("9", "webhooks send alert content to the URLs in contracts/webhooks/*.yml"),
-                          ("12", "Modbus changeTicketId is not checked against a ticketing system")):
+                          ("12", "Modbus changeTicketId is not checked against a ticketing system"),
+                          ("13", "WS-4 lineage state is shared: a sender above an equal share can lose all its ancestry to others' "
+                                 "bursts unless FENGARDE_LINEAGE_RESERVED_HOSTS reserves its share")):
         add("INFO", f"security-md-{section}", section, text)
     return found
 
@@ -750,6 +864,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--profile", choices=sorted(PROFILES), default="demo")
     ap.add_argument("--env-file", type=Path, help="env file passed to compose (e.g. infra/hardened.env)")
     ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
+    ap.add_argument("--mtls", action="store_true",
+                    help=f"include the client-certificate overlay ({MTLS_OVERLAY}, ADR-012 S2-M)")
     ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
     ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
     ap.add_argument("--json", action="store_true")
@@ -760,7 +876,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = render(args.profile, dict(os.environ), observability=args.observability,
-                     renderer=args.renderer, env_file=env_file)
+                     renderer=args.renderer, env_file=env_file, mtls=args.mtls)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
         return 2
@@ -771,7 +887,8 @@ def main(argv: list[str] | None = None) -> int:
                           "findings": [asdict(f) for f in findings]}, indent=2))
     else:
         label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
-        print(f"FENGARDE open surfaces, {label} profile ({' + '.join(PROFILES[args.profile])})")
+        files = PROFILES[args.profile] + ([MTLS_OVERLAY] if args.mtls else [])
+        print(f"FENGARDE open surfaces, {label} profile ({' + '.join(files)})")
         for f in findings:
             print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")
         print(f"{n_open} OPEN")

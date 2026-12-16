@@ -44,6 +44,8 @@ import urllib.error
 import urllib.parse
 from typing import TypedDict
 
+from canonical import preferred_index
+
 from .adapter import StorageAdapter
 
 try:
@@ -642,14 +644,45 @@ class OpenSearchStore(StorageAdapter):
         hits = result.get("hits", {}).get("hits", [])
         return [h["_source"] for h in hits if isinstance(h.get("_source"), dict)]
 
+    # -- ADR-013 WP-4: seal receipts and checkpoints ---------------------------
+    # Both indices hold hashes only (seal.py). Default-tenant documents live in
+    # seal-*-YYYY.MM.DD, others in seal-*-{tenant}-YYYY.MM.DD: one wildcard
+    # covers both and the tenant_id term picks the tenant.
+
+    def _seal_search(self, pattern: str, body: dict, label: str) -> list[dict]:
+        try:
+            result = self._request("POST", f"/{pattern}/_search", body)
+        except urllib.error.HTTPError as exc:
+            if _read_error_is_index_missing(exc):
+                return []
+            _log_rw_warn(f"opensearch search {label} failed (HTTP %s): %s", exc.code, exc.reason)
+            raise
+        hits = result.get("hits", {}).get("hits", [])
+        return [h["_source"] for h in hits if isinstance(h.get("_source"), dict)]
+
+    def find_seal_receipts(self, tenant_id: str, doc_ids) -> list[dict]:
+        wanted = sorted({str(d) for d in doc_ids})
+        if not wanted:
+            return []
+        body = {"size": self.SEAL_RECEIPTS_MAX,
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
+                                              {"terms": {"doc_id": wanted}}]}},
+                "sort": [{"leaf_index": {"order": "asc"}}]}
+        return self._seal_search("seal-receipts-*", body, "seal receipts")
+
+    def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        body = {"size": max(1, min(int(limit), 1000)),
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}}]}},
+                "sort": [{"tree_size": {"order": "desc"}}]}
+        return self._seal_search("seal-checkpoints-*", body, "seal checkpoints")
+
     def _search_by_id_wildcard(self, index_pattern: str, doc_id: str,
                                 log_label: str) -> tuple[str, dict] | None:
-        """Shared shape for the flat, non-date-suffixed indices added in
-        Phase 5 (2026-09-04) -- entities/incident-graphs/entities-{tenant}/
-        incident-graphs-{tenant}. No sort needed (unlike _search_alert):
-        each is a single canonical doc per id, never re-emitted across a
-        rolling day-index, so at most one real hit exists."""
-        body = {"size": 1, "query": {"term": {"_id": doc_id}}}
+        """Shared lookup for the one-document-per-id records: entities and
+        incident graphs, in day buckets (S7b) or the older flat indices. An id
+        normally exists once; should it exist twice, ``preferred_index`` picks
+        the same copy writes go to."""
+        body = {"size": 20, "query": {"term": {"_id": doc_id}}}
         try:
             result = self._request("POST", f"/{index_pattern}/_search", body)
         except urllib.error.HTTPError as exc:
@@ -659,12 +692,73 @@ class OpenSearchStore(StorageAdapter):
                         doc_id, exc.code, exc.reason)
             raise
         hits = result.get("hits", {}).get("hits", [])
-        if not hits:
+        found = {h["_index"]: h["_source"] for h in hits
+                 if isinstance(h.get("_index"), str) and isinstance(h.get("_source"), dict) and h["_source"]}
+        if not found:
             return None
-        index, source = hits[0].get("_index"), hits[0].get("_source")
-        if not isinstance(index, str) or not isinstance(source, dict) or not source:
-            return None
-        return index, source
+        index = preferred_index(list(found))
+        return index, found[index]
+
+    # Ids per locate_canonical search. With up to LOCATE_HITS_PER_ID copies each,
+    # one chunk stays within the default index.max_result_window (10,000).
+    LOCATE_CHUNK = 500
+    LOCATE_HITS_PER_ID = 20
+
+    def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
+        """One ``terms`` search on ``_id`` over ``{family}*`` per chunk of ids,
+        instead of one search per id (S7b follow-up F2). Not ``_msearch``: that
+        still runs one search per id, each fanning out to every day bucket's shards;
+        one ``terms`` search is one shard request per shard for the whole chunk.
+        ``_source`` is off: placement needs only the index names. Should a chunk
+        have more copies than the page holds (``hits.total`` above the hits
+        returned), that chunk falls back to per-id lookups rather than guess."""
+        if family not in ("entities", "incident-graphs"):
+            raise ValueError(f"not a canonical family: {family!r}")
+        wanted = list(dict.fromkeys(str(d) for d in doc_ids))
+        out: dict[str, str] = {}
+        for start in range(0, len(wanted), self.LOCATE_CHUNK):
+            chunk = wanted[start:start + self.LOCATE_CHUNK]
+            body = {"size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
+                    "track_total_hits": True, "query": {"terms": {"_id": chunk}}}
+            result = self._locate_search(family, body)
+            if result is None:  # no index of this family yet
+                continue
+            hits = result.get("hits", {}).get("hits", [])
+            total = result.get("hits", {}).get("total", {})
+            total_n = total.get("value") if isinstance(total, dict) else total
+            if isinstance(total_n, int) and total_n > len(hits):
+                out.update(super().locate_canonical(family, chunk))
+                continue
+            copies: dict[str, list[str]] = {}
+            for h in hits:
+                if isinstance(h.get("_id"), str) and isinstance(h.get("_index"), str):
+                    copies.setdefault(h["_id"], []).append(h["_index"])
+            out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
+        return out
+
+    # HTTP statuses on which one locate search is repeated in place before the batch's
+    # family fails (review of #293, finding 2). Connection-level failures are already
+    # retried by _request (every node, twice); a 4xx other than 429 would fail again.
+    LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+    def _locate_search(self, family: str, body: dict) -> dict | None:
+        """One locate_canonical search, repeated once in place on a transient HTTP
+        status. A failure on the second try still raises, and place_many then
+        fails every uncached message of the family together (F1); results of
+        earlier chunks are dropped with it, because a partial answer would make a
+        missing id look new. None when no index of the family exists yet."""
+        for attempt in (0, 1):
+            try:
+                return self._request("POST", f"/{family}*/_search", body)
+            except urllib.error.HTTPError as exc:
+                if _read_error_is_index_missing(exc):
+                    return None
+                if attempt == 0 and exc.code in self.LOCATE_RETRY_STATUSES:
+                    _log_rw_warn("opensearch locate %s: HTTP %s, retrying once", family, exc.code)
+                    continue
+                _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,

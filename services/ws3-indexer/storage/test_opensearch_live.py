@@ -169,8 +169,9 @@ def _test_ism_policies_install_and_attach(store: OpenSearchStore):
     # events-30d -> events-common-90d (retention raised so alert evidence
     # outlives the 30-day gap it used to have), and reports-365d was added
     # (reports-* previously had no ISM policy at all). WS-8 (2026-08-18)
-    # added incidents-365d -- 5 -> 6.
-    check(len(policies) == 6, f"expected 6 ism-*.json policy files, found {len(policies)}")
+    # added incidents-365d -- 5 -> 6. S7b added incident-graphs-365d and entities-365d -- 6 -> 8.
+    # ADR-013 WP-3 added seal-400d (seal-checkpoints-*, seal-receipts-*) -- 8 -> 9.
+    check(len(policies) == 9, f"expected 9 ism-*.json policy files, found {len(policies)}")
     for path in policies:
         name = path.stem.removeprefix("ism-")
         _put_ism_policy(store, name, _load_json(path))
@@ -209,7 +210,7 @@ def _test_ism_incidents_policy_attach(store: OpenSearchStore):
     check (which only exercises events-common-*) so a regression here can't
     hide behind that one passing. Live-verified manually against a real
     incident document produced end-to-end through the WS-8 pipeline before
-    this test was written (see docs/superpowers/specs/2026-08-18-ws8-
+    this test was written (see docs/archive/superpowers/specs/2026-08-18-ws8-
     correlation-build-plan.md); this codifies that as a repeatable check."""
     idx = f"incidents-livetest-{uuid.uuid4().hex[:8]}"
     store._request("PUT", f"/{idx}", {})
@@ -230,6 +231,129 @@ def _test_ism_incidents_policy_attach(store: OpenSearchStore):
             store._request("DELETE", f"/{idx}")
         except Exception:
             pass
+
+
+def _policy_of(store: OpenSearchStore, index: str):
+    explain = store._request("GET", f"/_plugins/_ism/explain/{index}")
+    info = explain.get(index, {}) or {}
+    return info.get("index.plugins.index_state_management.policy_id") or info.get("policy_id")
+
+
+def _test_ism_record_buckets_attach(store: OpenSearchStore):
+    """S7b: the two-dot patterns attach to day buckets (default and tenant) and
+    never to the older flat indices, which hold live records."""
+    tag = uuid.uuid4().hex[:8]
+    flat = [f"entities-livetest{tag}", f"incident-graphs-livetest{tag}"]
+    bucketed = {f"entities-livetest{tag}-2026.01.02": "entities-365d",
+                f"incident-graphs-livetest{tag}-2026.01.02": "incident-graphs-365d"}
+    made: list = []
+    try:
+        for idx in [*flat, *bucketed]:  # flat first: by the time a bucket is attached, they had their turn
+            store._request("PUT", f"/{idx}", {})
+            made.append(idx)
+        for idx, want in bucketed.items():
+            attached = None
+            for _ in range(20):
+                attached = _policy_of(store, idx)
+                if attached:
+                    break
+                time.sleep(0.5)
+            check(attached == want, f"{idx} must auto-attach {want}, got {attached!r}")
+        for idx in flat:
+            check(_policy_of(store, idx) is None, f"flat index {idx} must stay unmanaged, got {_policy_of(store, idx)!r}")
+        # The index templates use the same two-dot patterns (review of #293, finding 4): a day bucket
+        # takes the template's dynamic:false mapping, a flat tenant index created later does not.
+        for idx in [*flat, *bucketed]:
+            dyn = store._request("GET", f"/{idx}/_mapping").get(idx, {}).get("mappings", {}).get("dynamic")
+            if idx in bucketed:
+                check(dyn == "false", f"day bucket {idx} must take its index template (dynamic false), got {dyn!r}")
+            else:
+                check(dyn != "false", f"flat index {idx} must not take the day-bucket template, got dynamic {dyn!r}")
+    finally:
+        for idx in made:
+            try:
+                store._request("DELETE", f"/{idx}")
+            except Exception:
+                pass
+
+
+def _test_one_record_across_buckets(store: OpenSearchStore):
+    """S7b: the id lookup across day buckets on a real cluster: a later version
+    lands where the record is, and a record near retention moves to today."""
+    import canonical
+    import main as ws3
+    from router import route
+
+    tenant = f"livetest{uuid.uuid4().hex[:8]}"
+    now = int(time.time() * 1000)
+    day_ms = 86_400_000
+
+    def entity(eid: str, first: int, marker: str) -> dict:
+        return {"entity_id": eid, "entity_type": "actor", "tenant_id": tenant, "entity_value": "admin",
+                "first_seen_ms": first, "last_seen_ms": now, "attributes": {}, "marker": marker}
+
+    made: set = set()
+
+    def put(doc: dict) -> None:
+        canonical._LOCATORS.clear()  # as after a restart: only the cluster knows where the record is
+        ws3.index_doc(store, doc)
+        made.add(route(doc)[0])
+        store._request("POST", f"/entities-{tenant}-*/_refresh")
+
+    try:
+        eid = f"live-{uuid.uuid4()}"
+        first_bucket = route(entity(eid, now - 10 * day_ms, "a"))[0]
+        put(entity(eid, now - 10 * day_ms, "a"))
+        put(entity(eid, now - 2 * day_ms, "b"))
+        found = store.find_entity(eid)
+        check(found is not None and found[0] == first_bucket and found[1].get("marker") == "b",
+              f"a later version must update the record in {first_bucket}, got {found}")
+        hits = store._request("POST", f"/entities-{tenant}-*/_search", {"query": {"term": {"_id": eid}}})
+        check(len(hits.get("hits", {}).get("hits", [])) == 1, f"one id must be one document, got {hits.get('hits')}")
+
+        old = f"live-old-{uuid.uuid4()}"
+        aged = entity(old, now - (canonical.REHOME_AFTER_DAYS + 5) * day_ms, "old")
+        old_bucket = route(aged)[0]
+        put(aged)
+        put({**aged, "marker": "moved"})
+        today_bucket = route(entity(old, now, "x"))[0]
+        made.add(today_bucket)
+        store._request("POST", f"/entities-{tenant}-*/_refresh")
+        found = store.find_entity(old)
+        check(found is not None and found[0] == today_bucket and found[1].get("marker") == "moved",
+              f"a record in {old_bucket} must move to {today_bucket}, got {found}")
+
+        # S7b follow-up F2: the batch placement lookup (one terms search) gives the same
+        # answer as the per-id lookup, including the newest of two copies.
+        located = store.locate_canonical("entities", [eid, old, f"live-absent-{uuid.uuid4()}"])
+        check(located == {eid: first_bucket, old: today_bucket},
+              f"locate_canonical must match find_entity ({first_bucket}, {today_bucket}), got {located}")
+        canonical._LOCATORS.clear()
+        fresh = f"live-batch-{uuid.uuid4()}"
+        results = ws3.BatchIndexHandler(store).handle_batch(
+            [entity(eid, now - 1 * day_ms, "c"), entity(fresh, now - 3 * day_ms, "n")])
+        made.add(route(entity(fresh, now - 3 * day_ms, "n"))[0])
+        store._request("POST", f"/entities-{tenant}-*/_refresh")
+        check(results == [None, None], f"batch placement on a real cluster, got {results}")
+        found = store.find_entity(eid)
+        check(found is not None and found[0] == first_bucket and found[1].get("marker") == "c",
+              f"the batch path updates the record where it is ({first_bucket}), got {found}")
+
+        # S7b follow-up F5: a new bucket takes the entities template (one shard, strict
+        # top-level ids), not a guessed dynamic mapping.
+        settings = store._request("GET", f"/{first_bucket}/_settings").get(first_bucket, {})
+        shards = settings.get("settings", {}).get("index", {}).get("number_of_shards")
+        check(shards == "1", f"{first_bucket} must come from the entities template (1 shard), got {shards}")
+        mapping = store._request("GET", f"/{first_bucket}/_mapping").get(first_bucket, {})
+        props = mapping.get("mappings", {}).get("properties", {})
+        check(props.get("entity_id", {}).get("type") == "keyword" and props.get("first_seen_ms", {}).get("type") == "date",
+              f"{first_bucket} must carry the template mapping, got {props.get('entity_id')} {props.get('first_seen_ms')}")
+    finally:
+        for idx in made:
+            try:
+                store._request("DELETE", f"/{idx}")
+            except Exception:
+                pass
 
 
 def _test_migrate_live(store: OpenSearchStore):
@@ -318,6 +442,8 @@ def main() -> None:
     _test_migrate_live(store)
     _test_ism_policies_install_and_attach(store)
     _test_ism_incidents_policy_attach(store)
+    _test_ism_record_buckets_attach(store)
+    _test_one_record_across_buckets(store)
     _test_bulk_index_round_trips(store)
 
     if FAILS:

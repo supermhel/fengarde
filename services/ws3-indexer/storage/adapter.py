@@ -81,8 +81,9 @@ class StorageAdapter(abc.ABC):
 
     @abc.abstractmethod
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
-        """Locate an entity doc across the (flat, non-date-suffixed)
-        ``entities``/``entities-{tenant}`` indices (Phase 5, 2026-09-04).
+        """Locate an entity doc across the ``entities*`` indices: day buckets
+        (S7b) and the older flat ``entities``/``entities-{tenant}`` ones
+        (Phase 5, 2026-09-04); ``canonical.preferred_index`` decides between copies.
         Cross-index for the same reason :meth:`find_alert` is: a
         `GET /entities/{id}` caller only has the id, not which tenant it
         belongs to -- the route tenant-gates the result AFTER fetching,
@@ -91,11 +92,26 @@ class StorageAdapter(abc.ABC):
 
     @abc.abstractmethod
     def find_incident_graph(self, incident_id: str) -> tuple[str, dict] | None:
-        """Locate an incident.graph doc across the (flat, non-date-suffixed)
-        ``incident-graphs``/``incident-graphs-{tenant}`` indices (Phase 5,
-        2026-09-04). Same cross-index-then-tenant-gate shape as
+        """Locate an incident.graph doc across the ``incident-graphs*`` indices:
+        day buckets (S7b) and the older flat ones (Phase 5, 2026-09-04). Same cross-index-then-tenant-gate shape as
         :meth:`find_entity` above.
         """
+
+    def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
+        """Where each of ``doc_ids`` is stored in ``family`` (``"entities"`` or
+        ``"incident-graphs"``): ``{doc_id: index}`` with the copy
+        ``canonical.preferred_index`` picks, ids stored nowhere left out. WS-3's
+        batch path places a whole batch with one call per family (S7b follow-up F2).
+        Raises if any lookup fails, so a batch never acts on a partial answer. This
+        default asks ``find_entity`` / ``find_incident_graph`` per id; the
+        OpenSearch store overrides it with one search."""
+        find = self.find_entity if family == "entities" else self.find_incident_graph
+        out: dict[str, str] = {}
+        for doc_id in dict.fromkeys(doc_ids):
+            found = find(doc_id)
+            if found is not None:
+                out[doc_id] = found[0]
+        return out
 
     @abc.abstractmethod
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:
@@ -234,6 +250,26 @@ class StorageAdapter(abc.ABC):
             was already present and this write was therefore suppressed.
         """
         return self.index(index, doc_id, document)
+
+    # -- ADR-013 WP-4: what the evidence package cites from WS-10 ------------
+    #
+    # Not abstract: an adapter without them returns nothing, so every block of
+    # its packages reads "unsealed" (stated in the package), never a false seal.
+
+    SEAL_RECEIPTS_MAX = 10_000
+
+    def find_seal_receipts(self, tenant_id: str, doc_ids) -> list[dict]:
+        """Every stored ``seal-receipts`` document of ``tenant_id`` whose
+        ``doc_id`` is in ``doc_ids`` (any doc_type, any day index), at most
+        :attr:`SEAL_RECEIPTS_MAX`. Copies of one receipt stored on two days
+        may both come back; the caller dedupes on the fields."""
+        return []
+
+    def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        """The stored ``seal-checkpoints`` documents of ``tenant_id`` with the
+        largest ``tree_size`` first, at most ``limit`` (a fork at one size
+        stores two: both come back)."""
+        return []
 
     # -- M4.3 versioned REST API: bounded list/browse -----------------------
     #

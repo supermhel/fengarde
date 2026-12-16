@@ -61,6 +61,10 @@ TARGETS: dict[str, tuple[str, list[str], float]] = {
             "parsers/test_sysmon.py",
             "parsers/test_v05_severity_sector.py",
             "parsers/test_modbus_anomaly.py",
+            "parsers/test_siemens_netsyslog.py",
+            "parsers/test_ruggedcom_ros.py",
+            "test_siemens_syslog_e2e.py",
+            "test_ruggedcom_ros_e2e.py",
         ],
         88.0,  # measured 90% (2026-07-16); 2pt buffer, not the unmet-elsewhere 85% target
     ),
@@ -111,6 +115,7 @@ TARGETS: dict[str, tuple[str, list[str], float]] = {
             "test_diskguard.py",
             "test_users_migration.py",
             "test_allowlist.py",
+            "test_sealing.py",
         ],
         42.0,  # re-measured 45% (2026-08-18, down from the 2026-08-06 51%
                # baseline): window.py moved in from ws4-detection (for WS-8

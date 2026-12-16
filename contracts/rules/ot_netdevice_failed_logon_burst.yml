@@ -1,0 +1,36 @@
+title: Repeated failed logins on a Siemens network device
+id: a569d240-70e1-492e-9020-e5dd518d7ed7
+status: experimental
+description: >
+  5+ failed logins on ONE SCALANCE or RUGGEDCOM network component (switch, router, firewall,
+  access point) within 5 minutes, from any interface or source. Grouped on the device
+  (unmapped.siemens.device, the syslog hostname set by the siemens_netsyslog parser), not on
+  the source address: console and serial attempts carry no source IP, and a guesser spread
+  over several addresses still lands on the same device. Industrial network components see
+  very few interactive logins, so the bar is lower than common_bruteforce (10 per source in
+  60 s), which keeps firing on the failures that do carry a source IP. Experimental: the
+  parser is proven on synthetic lines written from Siemens doc 109805218 V1.0, not on a
+  device capture, and the threshold is not tuned on real plant traffic.
+level: high
+logsource:
+  category: authentication
+detection:
+  # A line with no syslog hostname (and no meta.host) has no device and is not counted here.
+  failed_device_logon:
+    class_uid: 3002
+    activity_id: 4
+    siem.source_type: siemens_netsyslog
+  condition: failed_device_logon
+fields:
+  - unmapped.siemens.device
+  - actor.user.name
+  - src_endpoint.ip
+siem:
+  sector: common
+  score_weight: 60
+  window_seconds: 300
+  threshold: 5
+  group_by: unmapped.siemens.device
+mitre:
+  tactic: TA0006      # Credential Access
+  technique: T1110    # Brute Force

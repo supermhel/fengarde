@@ -71,6 +71,9 @@ POST_SNAPSHOT_FIELDS = (
     "actor.process.parent_process",
     "actor.session.uid",
     "siem.key_scope",
+    # 2026-12-03 (S12 review): the twin's MCP records now carry ws1's meta.shipper_ip, which WS-2 copies to
+    # siem.sender; the committed model runs saw no sender on those cases.
+    "siem.sender",
     # 2026-11-21: lower-cased match keys the EID 1 process-creation rules read (proc_launch.launch_info).
     "unmapped.process_launch.image_base",
     "unmapped.process_launch.command_line_lc",

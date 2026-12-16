@@ -7,7 +7,7 @@
 #   (`make up-hardened` runs the check and then this command.)
 #
 # The base file alone (`make up`, `docker compose up`) is the DEMO profile: no login, OpenSearch
-# security off, Grafana admin/admin. This override closes those surfaces; docs/hardened-profile.md
+# security off, Grafana admin/admin. This override closes those surfaces; docs/guides/hardened-profile.md
 # lists every SECURITY.md surface and what happens to it here. Every required secret uses
 # `${VAR:?...}`, so compose refuses to render the stack when one is missing: fail closed, never a
 # silent demo fallback.
@@ -42,6 +42,29 @@ services:
       - ws3-indexer-data:/check/ws3-indexer-data:ro
       - inventory-data:/check/inventory-data:ro
       - grafana-data:/check/grafana-data:ro
+      - seal-log:/check/seal-log:ro
+      - seal-key:/check/seal-key:ro
+    restart: "no"
+
+  # S3b (h): per-sender HTTP ingest tokens (docs/guides/ingest-http.md, "Per-sender tokens"). The tokens
+  # live in infra/hardened.env (owner-only; tools/hardened_env.py --add-sender) and reach ONLY this
+  # one-shot service, which writes ws1's sender-tokens file into a named volume, owned by ws1's
+  # user with mode 0400. ws1 mounts it read-only and never sees the tokens in its environment.
+  # An empty variable renders an empty file: shared-token ingest only. It checks every pair first
+  # and, on a bad list, exits 1 without touching the file; ws1 then does not start (the strict check
+  # in `make up-hardened` refuses such a list before compose). It holds every token and needs no
+  # network, so it gets none. busybox is pinned by tag like the base file's one-shot jobs.
+  ingest-sender-tokens:
+    image: busybox:1.36
+    container_name: siem-ingest-sender-tokens
+    network_mode: none
+    entrypoint: ["sh", "/hardened-sender-tokens.sh"]
+    environment:
+      FENGARDE_INGEST_SENDER_TOKENS: ${FENGARDE_INGEST_SENDER_TOKENS:-}
+    volumes:
+      - ./hardened-sender-tokens.sh:/hardened-sender-tokens.sh:ro
+      - ingest-sender-tokens:/out
+    depends_on: *after-volume-guard
     restart: "no"
 
   # The base file's demo marker must not run here: it would mark these volumes as demo volumes.
@@ -145,12 +168,25 @@ services:
       # Without a token ws1 keeps running but refuses HTTP ingest, which would leave
       # https://ingest.internal silently dead: require it instead.
       FENGARDE_INGEST_TOKEN: "${FENGARDE_INGEST_TOKEN:?hardened profile: set FENGARDE_INGEST_TOKEN (tools/hardened_env.py)}"
+      # ADR-012 S2: ws1 signs per-sender ids with this key, ws2 checks them (same value, these two services only).
+      # Required here so per-sender tokens never meet a missing key (ws1 would exit with status 2).
+      FENGARDE_SENDER_AUTH_KEY: "${FENGARDE_SENDER_AUTH_KEY:?hardened profile: set FENGARDE_SENDER_AUTH_KEY (tools/hardened_env.py)}"
       # ws1 seeds bundled mock events and assets on every start unless this is 0 (live re-run
       # 2026-12-02 showed "seeded raw_events 9"): a real install must not get fake events.
       WS1_SEED_MOCK: "0"
+      # S3b (h): rendered by ingest-sender-tokens; ws1 exits if the file is missing or invalid.
+      FENGARDE_INGEST_SENDER_TOKENS_FILE: /run/fengarde/senders/tokens
+    volumes:
+      - ingest-sender-tokens:/run/fengarde/senders:ro
+    depends_on:
+      # restart: true -> when `make up-hardened` re-runs the renderer (the token list changed), ws1
+      # restarts and reads the new file; ws1 does not reload it on its own.
+      ingest-sender-tokens: { condition: service_completed_successfully, restart: true }
 
   ws2-normalization:
-    environment: *prod-env
+    environment:
+      <<: *prod-env
+      FENGARDE_SENDER_AUTH_KEY: "${FENGARDE_SENDER_AUTH_KEY:?hardened profile: set FENGARDE_SENDER_AUTH_KEY (tools/hardened_env.py)}"
 
   ws1-spool-init:
     depends_on: *after-volume-guard
@@ -163,7 +199,7 @@ services:
     depends_on: *after-volume-guard
 
   ws3-indexer:
-    # prod gate: API key, RBAC store, first admin, Redis password (docs/secure-defaults.md). The
+    # prod gate: API key, RBAC store, first admin, Redis password (docs/guides/secure-defaults.md). The
     # RBAC store lives in the persistent ws3-indexer-data volume, so the console always asks for a
     # login and the triage API answers only to a session or the machine key.
     depends_on: *after-volume-guard
@@ -212,6 +248,19 @@ services:
   ws9-resolver:
     environment: *prod-env
 
+  # WS-10 (ADR-013 WP-2b). The keygen one-shot writes the signing key (mode 0400, uid 10001) into
+  # seal-key; the sealer mounts it read-only. The prod gate in ws10 refuses OpenSearch settings in
+  # its environment (it has no OpenSearch access) and a key file readable by group or others.
+  ws10-seal-init:
+    depends_on: *after-volume-guard
+
+  ws10-seal-keygen:
+    depends_on: *after-volume-guard
+
+  ws10-sealer:
+    depends_on: *after-volume-guard
+    environment: *prod-env
+
   # Opt-in observability profile. Grafana keeps its admin password in its own database after the
   # first start, so the guard below runs before /run.sh and refuses an empty, `admin` or short
   # password instead of falling back to the demo's admin/admin.
@@ -240,3 +289,6 @@ volumes:
   # The volume guard's marker (one file: "hardened", or "demo" once the demo started on these
   # volumes). Also declared in the base file, so `make down` deletes it with the data.
   hardened-profile-state:
+  # S3b (h): ws1's rendered sender-tokens file. Also declared in the base file, so `make down`
+  # deletes it.
+  ingest-sender-tokens:

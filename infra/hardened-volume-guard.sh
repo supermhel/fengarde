@@ -1,7 +1,7 @@
 #!/bin/sh
 # FENGARDE hardened profile (roadmap S3b, item b): refuse to start on volumes another profile used.
 #
-# Runs once, before redis, opensearch, ws3-indexer, ws6-inventory and grafana start
+# Runs once, before redis, opensearch, ws3-indexer, ws6-inventory, ws10-sealer and grafana start
 # (infra/docker-compose.hardened.yml, service hardened-volume-guard). Those services depend on
 # it with condition service_completed_successfully, so a non-zero exit here stops the stack.
 #
@@ -45,12 +45,12 @@ if [ "$mark" = "hardened" ]; then
 fi
 if [ "$mark" = "demo" ]; then
   echo "$TAG: refusing to start: the demo profile ('make up') started on these volumes, so they may hold demo data written with OpenSearch security off and Grafana's admin/admin" >&2
-  echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: start on fresh volumes ('make down' deletes the demo's volumes), or see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 if [ -f "$MARK" ]; then
   # Neither profile writes anything else: an empty or unknown marker is not taken as "no marker".
-  echo "$TAG: refusing to start: unknown profile marker in hardened-profile-state (neither 'hardened' nor 'demo'); see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: refusing to start: unknown profile marker in hardened-profile-state (neither 'hardened' nor 'demo'); see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 
@@ -70,6 +70,10 @@ look redis-data dump.rdb appendonly.aof appendonlydir
 look ws3-indexer-data audit.jsonl rbac.sqlite
 look inventory-data inventory.db
 look grafana-data grafana.db
+# WS-10: the store lock and the signing key, written at the first start (from the code, not yet
+# checked on a live volume).
+look seal-log .lock
+look seal-key signing-key.pem
 
 if [ -n "$found" ]; then
   if [ "${FENGARDE_ADOPT_VOLUMES:-}" = "hardened" ]; then
@@ -78,7 +82,7 @@ if [ -n "$found" ]; then
     exit 0
   fi
   echo "$TAG: refusing to start: these volumes already hold data and were not created by the hardened profile (a demo run, 'make up', uses the same volumes):$found" >&2
-  echo "$TAG: start on fresh volumes ('docker compose ... down -v' on the demo deletes its data), or see docs/hardened-profile.md, 'Volumes from another profile'" >&2
+  echo "$TAG: start on fresh volumes ('docker compose ... down -v' on the demo deletes its data), or see docs/guides/hardened-profile.md, 'Volumes from another profile'" >&2
   exit 1
 fi
 

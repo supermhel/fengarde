@@ -372,8 +372,186 @@ def test_weakened_rule_mutation_proof() -> None:
     _check("weakened-rule proof leaves contracts/rules unchanged", before == tree_hash(rules))
 
 
+def test_input_manifest_matches_the_fingerprint_inputs() -> None:
+    from fingerprint import fingerprint_files, input_digests
+    digests = input_digests(ROOT)
+    _check("manifest covers exactly the fingerprinted files",
+           sorted(digests) == [p.relative_to(ROOT).as_posix() for p in fingerprint_files(ROOT)])
+    _check("manifest is deterministic", digests == input_digests(ROOT))
+
+
+def test_stamp_status_names_what_changed() -> None:
+    block = {"system_fingerprint": "old", "refreshed_at": "2026-12-03", "refreshed_on": "abc",
+             "inputs": {"a.py": "1", "b.py": "2", "gone.py": "3"}}
+    st = ratchet.stamp_status(block, "new", {"a.py": "1", "b.py": "9", "c.py": "4"})
+    _check("PLANTED stale stamp is detected", st["status"] == "stale", str(st))
+    _check("stale stamp names modified, added and removed inputs",
+           st["changed"] == {"added": ["c.py"], "removed": ["gone.py"], "modified": ["b.py"]}, str(st["changed"]))
+    _check("a matching stamp is current", ratchet.stamp_status(block, "old", {})["status"] == "current")
+    legacy = ratchet.stamp_status({"system_fingerprint": "old"}, "new", {"a.py": "1"})
+    _check("PLANTED stale legacy stamp (no manifest) is detected, files unknown",
+           legacy["status"] == "stale" and legacy["changed"] is None, str(legacy))
+    _check("a baseline with no stamp at all is stale", ratchet.stamp_status(None, "new", {})["status"] == "stale")
+
+
+def _with_tmp_ratchet(fn) -> None:
+    """Run fn(tmp) with the ratchet's files, measurement, manifest and git redirected to a temp dir."""
+    names = ("BASELINE_PATH", "HISTORY_PATH", "WAIVERS_PATH", "REPORT_PATH", "_measure", "_input_digests",
+             "_git_out", "stamp_status")
+    saved = {n: getattr(ratchet, n) for n in names}
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        ratchet.BASELINE_PATH = tmp / "baseline.json"
+        ratchet.HISTORY_PATH = tmp / "history.jsonl"
+        ratchet.WAIVERS_PATH = tmp / "waivers.json"
+        ratchet.REPORT_PATH = tmp / "report.json"
+        ratchet._git_out = lambda *a: None
+        try:
+            fn(tmp)
+        finally:
+            for n, v in saved.items():
+                setattr(ratchet, n, v)
+
+
+def _run(argv: list[str]) -> tuple[int, str]:
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = ratchet.main(argv)
+    return rc, buf.getvalue()
+
+
+def test_check_never_hides_a_stale_stamp() -> None:
+    atoms = {"scn/demo/base/tpr": 1.0}
+
+    def body(tmp: Path) -> None:
+        ratchet._input_digests = lambda: {"a.py": "1", "b.py": "2"}
+        old_stamp = {"refreshed_at": "2026-12-03", "refreshed_on": "abc", "inputs": {"a.py": "1", "b.py": "1"}}
+        ratchet._write_json(ratchet.BASELINE_PATH, ratchet._baseline_doc(atoms, "fp-old", stamp=old_stamp))
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-new"})
+        rc, out = _run(["check"])
+        _check("PLANTED stale stamp: check prints [STALE-STAMP] and names the changed input",
+               "[STALE-STAMP]" in out and "b.py" in out and "::warning title=Ratchet stamp stale::" in out, out)
+        _check("a stale stamp alone keeps check green (equal atoms decide)", rc == 0, out)
+        report = ratchet._load_json(ratchet.REPORT_PATH)
+        _check("report records the stale stamp and the changed files",
+               report["stamp"]["status"] == "stale" and report["stamp"]["changed"]["modified"] == ["b.py"],
+               str(report.get("stamp")))
+        ratchet._git_out = lambda *a: "1a2b3c4 feat: change b" if a[0] == "log" else None
+        rc, out = _run(["check"])
+        _check("with git history, check names the commit the stamp went stale at",
+               "stale since 1a2b3c4 feat: change b" in out, out)
+        ratchet._git_out = lambda *a: None
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-old"})
+        rc, out = _run(["check"])
+        _check("a current stamp prints [OK] ratchet stamp current, no STALE line",
+               rc == 0 and "[OK] ratchet stamp current" in out and "STALE" not in out, out)
+        # the mutant this test exists for: a check that skips the stamp comparison stays silent
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-new"})
+        real = ratchet.stamp_status
+        ratchet.stamp_status = lambda block, fp, inputs: {**real(block, fp, inputs), "status": "current"}
+        _, out = _run(["check"])
+        ratchet.stamp_status = real
+        _check("MUTANT that ignores the stamp prints no STALE line (the planted case above has teeth)",
+               "[STALE-STAMP]" not in out, out)
+    _with_tmp_ratchet(body)
+
+
+def test_restamp_moves_only_the_stamp() -> None:
+    atoms = {"scn/demo/base/tpr": 1.0}
+    reason = "re-stamp after a services-only change, atoms equal"
+
+    def body(tmp: Path) -> None:
+        ratchet._input_digests = lambda: {"a.py": "2"}
+        ratchet._write_json(ratchet.BASELINE_PATH, ratchet._baseline_doc(atoms, "fp-old"))
+        ratchet._measure = lambda: ({"scn/demo/base/tpr": 0.5}, [], {"system_fingerprint": "fp-new"})
+        rc, out = _run(["refresh", "--restamp", "--reason", reason])
+        _check("restamp refuses while an atom differs", rc == 1 and "--restamp needs every atom equal" in out, out)
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-new"})
+        rc, out = _run(["refresh", "--restamp", "--reason", "short"])
+        _check("restamp needs a >=20 character reason", rc == 1, out)
+        before = ratchet._load_json(ratchet.BASELINE_PATH)
+        rc, out = _run(["refresh", "--restamp", "--reason", reason])
+        after = ratchet._load_json(ratchet.BASELINE_PATH)
+        hist = ratchet._load_history(ratchet.HISTORY_PATH)
+        _check("restamp writes the new stamp with date and manifest, atoms untouched",
+               rc == 0 and after["atoms"] == before["atoms"] and after["fingerprint"]["system_fingerprint"] == "fp-new"
+               and after["fingerprint"]["inputs"] == {"a.py": "2"} and bool(after["fingerprint"]["refreshed_at"]),
+               out)
+        _check("restamp appends a history entry naming the old stamp",
+               hist[-1]["kind"] == "restamp" and hist[-1]["previous_fingerprint"] == "fp-old", str(hist))
+        _check("the guard accepts the restamp (history appended)",
+               not ratchet.guard_compare(before, after, [], hist, {"waivers": []}, today="2026-12-08"))
+        _check("PLANTED stamp edit with no history entry is rejected by the guard",
+               any("stamp changed" in p for p in ratchet.guard_compare(before, after, hist, hist, {"waivers": []},
+                                                                       today="2026-12-08")))
+        rc, out = _run(["refresh", "--restamp", "--reason", reason])
+        _check("restamp on a current stamp is a no-op", rc == 0 and "already current" in out, out)
+    _with_tmp_ratchet(body)
+
+
+def test_restamp_refusals_and_forged_history() -> None:
+    """Review of #297, findings 2-4: restamp refuses --retire/--lower and an open waived regression; the guard
+    rejects a stamp edit backed only by a hand-written history line, or by none for the other stamp fields."""
+    import datetime as _dt
+    atoms = {"scn/demo/base/tpr": 1.0}
+    reason = "re-stamp after a services-only change, atoms equal"
+
+    def body(tmp: Path) -> None:
+        ratchet._input_digests = lambda: {"a.py": "2"}
+        ratchet._write_json(ratchet.BASELINE_PATH, ratchet._baseline_doc(atoms, "fp-old"))
+        ratchet._measure = lambda: (dict(atoms), [], {"system_fingerprint": "fp-new"})
+        for extra in (["--retire", "scn/demo"], ["--lower", "scn/demo/base/tpr=1.0"]):
+            rc, out = _run(["refresh", "--restamp", "--reason", reason, *extra])
+            _check(f"restamp refuses {extra[0]}", rc == 1 and "changes only the stamp" in out, out)
+        today = _dt.date.fromisoformat(ratchet._today())
+        ratchet._write_json(ratchet.WAIVERS_PATH, {"waivers": [{
+            "id": "w1", "scope": "scn/demo/base/tpr", "floor": 0.4,
+            "opened": (today - _dt.timedelta(days=1)).isoformat(),
+            "expires": (today + _dt.timedelta(days=10)).isoformat(), "owner": "owner",
+            "reason": "temporary approved detector migration evidence",
+            "evidence": "https://github.com/supermhel/fengarde/issues/1"}]})
+        ratchet._measure = lambda: ({"scn/demo/base/tpr": 0.5}, [], {"system_fingerprint": "fp-new"})
+        rc, _ = _run(["check"])
+        _check("setup: the waived regression keeps check green", rc == 0)
+        before = ratchet._load_json(ratchet.BASELINE_PATH)
+        rc, out = _run(["refresh", "--restamp", "--reason", reason])
+        _check("PLANTED: restamp refuses while a waived regression is open (atom not equal to the measurement)",
+               rc == 1 and "open waived regression" in out
+               and ratchet._load_json(ratchet.BASELINE_PATH) == before, out)
+
+    _with_tmp_ratchet(body)
+
+    base = ratchet._baseline_doc(atoms, "fp-old")
+    head = ratchet._baseline_doc(atoms, "fp-new", stamp={"refreshed_at": "2026-12-08", "inputs": {"a.py": "2"}})
+    hist0 = [{"kind": "init", "reason": "first measurement after the full gate", "fingerprint": "fp-old"}]
+    waivers: dict[str, list[dict]] = {"waivers": []}
+    def stamp_problems(head_doc: dict, head_hist: list[dict]) -> list[str]:
+        return [p for p in ratchet.guard_compare(base, head_doc, hist0, head_hist, waivers, today="2026-12-08")
+                if "stamp changed" in p]
+    good = {"kind": "restamp", "reason": reason, "fingerprint": "fp-new"}
+    _check("the guard accepts a stamp change backed by a real restamp entry", not stamp_problems(head, hist0 + [good]))
+    _check("PLANTED forged history line {kind: anything, reason: ''} is rejected by the guard",
+           bool(stamp_problems(head, hist0 + [{"kind": "anything", "reason": ""}])))
+    _check("PLANTED restamp entry with a short reason is rejected",
+           bool(stamp_problems(head, hist0 + [{**good, "reason": "x"}])))
+    _check("PLANTED restamp entry naming another stamp is rejected",
+           bool(stamp_problems(head, hist0 + [{**good, "fingerprint": "fp-other"}])))
+    _check("an old entry already on the base does not justify a new stamp",
+           bool(stamp_problems(head, hist0 + [])))
+    for field, value in (("inputs", {"a.py": "forged"}), ("refreshed_at", "2099-01-01"), ("refreshed_on", "f00")):
+        edited = copy.deepcopy(base)
+        edited["fingerprint"][field] = value
+        _check(f"PLANTED hand-edit of fingerprint.{field} with no history entry is rejected",
+               bool(stamp_problems(edited, hist0)))
+
+
 def main() -> int:
     tests = [
+        test_input_manifest_matches_the_fingerprint_inputs, test_stamp_status_names_what_changed,
+        test_check_never_hides_a_stale_stamp, test_restamp_moves_only_the_stamp,
+        test_restamp_refusals_and_forged_history,
         test_atom_direction_and_masking, test_null_and_improvement, test_waiver_validation,
         test_fingerprint_is_stable_and_sensitive, test_direction_table_completeness,
         test_causal_links_atoms, test_causal_observed_atoms, test_causal_order_atoms, test_technique_mapping_controls,

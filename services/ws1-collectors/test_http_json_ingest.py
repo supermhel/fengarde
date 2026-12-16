@@ -40,7 +40,7 @@ os.environ["BUS_BACKEND"] = "memory"
 import main as ws1  # noqa: E402  (imports the new collector too)
 from shared.bus import Bus  # noqa: E402
 from collectors.http_json_collector import (  # noqa: E402
-    HttpJsonCollector, REGISTERED_SOURCE_TYPES)
+    HttpJsonCollector, NOT_HTTP_SOURCE_TYPES, REGISTERED_SOURCE_TYPES)
 
 FAILS: list[str] = []
 _TOKEN = "test-ingest-token-000"
@@ -187,6 +187,10 @@ def run():
                                 json.dumps(SAMPLE).encode())
         check(status == 400, f"unknown source_type must 400, got {status}")
         check("registered" in json.dumps(body), "400 must name registered types")
+        # a syslog-only parser is refused up front instead of answering 202 and dead-lettering in WS-2
+        for st in sorted(NOT_HTTP_SOURCE_TYPES):
+            status, _, _ = _post(hp, f"/v1/ingest?source_type={st}", json.dumps(SAMPLE).encode())
+            check(status == 400, f"syslog-only source_type {st} must 400 over HTTP, got {status}")
         status, _, _ = _post(hp, "/v1/ingest?source_type=windows_eventlog"
                                  "&format=bogus", json.dumps(SAMPLE).encode())
         check(status == 400, f"unknown format must 400, got {status}")
@@ -210,6 +214,9 @@ def run():
         sys.path.insert(0, str(SERVICES / "ws2-normalization"))
         import parsers as ws2_parsers  # type: ignore  # noqa: E402
         ws2_keys = set(ws2_parsers._REGISTRY.keys())
+        check(NOT_HTTP_SOURCE_TYPES <= ws2_keys,
+              f"NOT_HTTP_SOURCE_TYPES names a parser ws2 does not have: {sorted(NOT_HTTP_SOURCE_TYPES - ws2_keys)}")
+        ws2_keys -= NOT_HTTP_SOURCE_TYPES
         check(ws2_keys == set(REGISTERED_SOURCE_TYPES),
               f"REGISTERED_SOURCE_TYPES drifted from ws2 registry: "
               f"only-ws2={sorted(ws2_keys - set(REGISTERED_SOURCE_TYPES))} "

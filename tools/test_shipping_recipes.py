@@ -1,19 +1,19 @@
 """WP-1.4 shipping-recipe checks (zero-infra).
 
-Every sample in docs/shipping/samples/ is run through the real WS-2 path
+Every sample in docs/guides/shipping/samples/ is run through the real WS-2 path
 (adapt_record -> parsers.resolve -> parse -> OCSF validate, via normalize_one)
 exactly as ws1 would hand it over, and must resolve to the parser the recipe
 claims. Also checks that each recipe doc names that parser, the README table
 lists every recipe, every named source_type is registered, adapter-fixture
 samples equal the adapter module's constant, fenced config blocks stay
-byte-identical to docs/shipping/configs/, every config sits in a labelled fence
+byte-identical to docs/guides/shipping/configs/, every config sits in a labelled fence
 of its owning doc, and HTTP configs carry the source_type / X-Fengarde-Shipper
 the samples claim while syslog configs target TCP 5515 (drift fails).
 
 NOT proven here: that Vector / Fluent Bit / rsyslog / syslog-ng accept the
 configs or emit the sample shapes (this test runs none of them). They were linted and run live once by hand
 (2026-11-05, container images; pihole-v6.dnsmasq.txt is a capture from the pihole/pihole image);
-see the Verification log in docs/shipping/README.md.
+see the Verification log in docs/guides/shipping/README.md.
 
 Run: python tools/test_shipping_recipes.py
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-HERE = ROOT / "docs" / "shipping"
+HERE = ROOT / "docs" / "guides" / "shipping"
 SERVICES = ROOT / "services"
 WS2 = SERVICES / "ws2-normalization"
 sys.path.insert(0, str(SERVICES))
@@ -452,7 +452,7 @@ def main() -> int:
     check(check_provenance(readme.replace(row, ""), docs_text, sample_names), "self-test: sample missing from the README table not detected")  # noqa: E501
     check(check_provenance(readme, docs_text, sample_names | {"new-unclassified.json"}), "self-test: unclassified sample not detected")
 
-    # config blocks: ```<lang> <filename> ... ``` must equal docs/shipping/configs/<filename>
+    # config blocks: ```<lang> <filename> ... ``` must equal docs/guides/shipping/configs/<filename>
     n_blocks = 0
     for md in sorted(HERE.glob("*.md")):
         for m in re.finditer(r"^```\w+ (\S+)\n(.*?)^```$", md.read_text(encoding="utf-8"), re.S | re.M):

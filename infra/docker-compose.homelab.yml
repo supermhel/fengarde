@@ -4,7 +4,7 @@
 #
 #   docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d
 #
-# What it does (operator walkthrough: docs/homelab.md):
+# What it does (operator walkthrough: docs/guides/homelab.md):
 #   * stable, project-name-independent volume names (survive `down`, a renamed
 #     checkout dir, and a different `-p`); prefix via FENGARDE_HOMELAB_VOL_PREFIX
 #   * every ingest port published to LOOPBACK by default -- including syslog UDP
@@ -21,7 +21,7 @@
 # Requires Docker Compose >= 2.24 (the `!override` tag).
 #
 # Not changed here on purpose: retention. There is no env knob for it -- it is the
-# ISM policies in contracts/opensearch-mappings/ism-*.json (see docs/homelab.md).
+# ISM policies in contracts/opensearch-mappings/ism-*.json (see docs/guides/homelab.md).
 
 services:
   redis:
@@ -31,7 +31,7 @@ services:
     # maxmemory a stalled consumer group pins the streams until the 1g container limit
     # OOM-kills Redis, and the AOF replay on restart can loop. With it, Redis stays up
     # and refuses writes (XADD -> OOM error) until consumers ack and the trimmer frees
-    # space; ws1 then spools or sheds (docs/homelab.md). Keep this list in step with
+    # space; ws1 then spools or sheds (docs/guides/homelab.md). Keep this list in step with
     # the base command (test_homelab_compose.py checks that every base flag is kept).
     command: !override
       - sh
@@ -79,6 +79,15 @@ services:
     mem_limit: 512m
   ws3-indexer:
     mem_limit: 768m
+    environment:
+      # ADR-013 WP-3: sealing is ON here by default, as in the base file. ws10-sealer keeps its
+      # tree and checkpoints on disk (the tile store), so its memory stays flat within the 256m
+      # limit however long it runs: about 20 MiB per tenant for the dedupe window. What grows is
+      # disk (64 bytes per leaf; an event's normalized and scored copies are two leaves) and the
+      # time to vouch after a start (a background full verify, 4-8 s per million leaves; leaves
+      # are taken meanwhile, checkpoints signed after). Turn it off with
+      # WS3_SEAL_LEAVES=0 (services/ws10-sealer/INTERFACE.md, Capacity; docs/guides/homelab.md).
+      - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
     # ISM policies attach at index CREATION (ism_template), so ws3 must not create an
     # index before `provision` has installed them. provision is one-shot (restart "no",
     # exits 0 when done); if it fails, ws3-indexer does not start -- loud, on purpose.
@@ -96,6 +105,8 @@ services:
     mem_limit: 512m
   ws9-resolver:
     mem_limit: 512m
+  ws10-sealer:
+    mem_limit: 256m
 
   # Demo-only: injects a synthetic SSH brute-force burst. Opt in with
   # `--profile demo`; never part of a real install's data.
@@ -115,3 +126,7 @@ volumes:
     name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-inventory
   tenants-config:
     name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-tenants
+  seal-log:
+    name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-seal-log
+  seal-key:
+    name: ${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-seal-key

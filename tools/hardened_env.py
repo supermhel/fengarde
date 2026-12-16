@@ -1,32 +1,64 @@
 """Write the secrets file for the FENGARDE hardened profile (roadmap S3).
 
     python tools/hardened_env.py --write infra/hardened.env
+    python tools/hardened_env.py --add-sender <id>       # per-sender HTTP ingest token (S3b h)
+    python tools/hardened_env.py --revoke-sender <id>
+    python tools/hardened_env.py --rotate-sender <id>    # a second token; the old one keeps working
+    python tools/hardened_env.py --finish-sender <id>    # drop the old token once the shipper switched
 
 Every value comes from `secrets` (the OS random source). The file is owner-only from the moment
 it exists (POSIX: created with mode 600; Windows: created with a protected access list that grants
 only the current user), checked on the open handle before anything is written, written through
 that same handle, and never overwritten: delete it yourself to start over, and remember that a fresh file does not
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
-(docs/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
+(docs/guides/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
 except the path.
 
+Per-sender ingest tokens (ADR-012 amendment S2, roadmap S3b h) live in the same file, in
+FENGARDE_INGEST_SENDER_TOKENS as `<id>=<token>` pairs separated by commas. --add-sender and
+--revoke-sender rewrite the file: a new owner-only file is written next to it (the same checks
+as --write) and then atomically replaces it. They print the sender id, never a token: the
+shipper's token is read from the file. --rotate-sender adds a second token for a registered sender
+(the same id listed twice, newest last; ws1 accepts up to 4 per sender), so the shipper can switch
+while the old token still works, and --finish-sender then keeps only the newest. `make
+rotate-hardened ROTATE_ARGS="--rotate-sender <id>"` does the same and restarts the running stack.
+Compose passes the variable only to the one-shot
+`ingest-sender-tokens` service, which writes it into ws1's read-only sender-tokens file.
+
 Character set: letters, digits, '-' and '_' only, so a value is safe in an env file, in a
-redis:// URL, in a curl config line and on a shell command line. OpenSearch passwords also get
-at least one upper-case letter, lower-case letter, digit and symbol, which its demo installer
+redis:// URL, in a curl config line and on a shell command line. The first character is a
+letter or digit, never '-': OpenSearch Dashboards' entrypoint passes OPENSEARCH_PASSWORD as
+`--opensearch.password=<value>`, its CLI splits that into two arguments and refuses a value that
+starts with '-' ("must have a value"), so Dashboards would not start. OpenSearch passwords also
+get at least one upper-case letter, lower-case letter, digit and symbol, which its demo installer
 requires.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import secrets
 import string
 import sys
+import time
 from pathlib import Path
-from typing import Protocol
+from typing import Iterator, NamedTuple, Protocol
 
 ALPHABET = string.ascii_letters + string.digits + "-_"
+# A value must not look like a command-line option (see the module docstring).
+FIRST = string.ascii_letters + string.digits
+
+SENDERS_VAR = "FENGARDE_INGEST_SENDER_TOKENS"
+# The same rules as infra/hardened-sender-tokens.sh, which renders the list for ws1. The id rule is ws1's
+# (http_json_collector._check_pair); the token rule is a subset of ws1's (any printable ASCII, 32-512), narrowed to
+# what the env file and this comma-separated list can carry. tools/test_sender_tokens_hardened.py pins all three.
+SENDER_ID = re.compile(r"[A-Za-z0-9._:@-]{1,31}")
+SENDER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,512}")
+SENDER_TOKEN_LENGTH = 48
+# ws1's own limit (http_json_collector.MAX_TOKENS_PER_SENDER): one id may hold this many tokens at once.
+MAX_TOKENS_PER_SENDER = 4
 
 # name -> (length, needs all four character classes, comment)
 SECRETS = {
@@ -40,12 +72,13 @@ SECRETS = {
     "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD": (48, False, "key that signs OpenSearch Dashboards session cookies (plugin: 32+)"),
     "GF_SECURITY_ADMIN_PASSWORD": (24, True, "Grafana admin (observability profile)"),
     "FENGARDE_INGEST_TOKEN": (40, False, "bearer token for HTTP ingest via https://ingest.internal"),
+    "FENGARDE_SENDER_AUTH_KEY": (48, False, "key ws1 signs per-sender ids with and ws2 checks (ADR-012 S2); ws1 and ws2 only"),
 }
 
 
 def make_secret(length: int, all_classes: bool) -> str:
     while True:
-        value = "".join(secrets.choice(ALPHABET) for _ in range(length))
+        value = secrets.choice(FIRST) + "".join(secrets.choice(ALPHABET) for _ in range(length - 1))
         if not all_classes or (any(c.isupper() for c in value) and any(c.islower() for c in value)
                                and any(c.isdigit() for c in value) and any(c in "-_" for c in value)):
             return value
@@ -67,11 +100,241 @@ def render() -> str:
         "# Optional: receive unauthenticated syslog UDP on a management-segment address (SECURITY.md section 5)",
         "# FENGARDE_SYSLOG_BIND=192.0.2.10",
         "# Only for volumes from a hardened run made before the volume guard existed; never for demo volumes",
-        "# (docs/hardened-profile.md, 'Volumes from another profile')",
+        "# (docs/guides/hardened-profile.md, 'Volumes from another profile')",
         "# FENGARDE_ADOPT_VOLUMES=hardened",
+        "",
+        "# Per-sender HTTP ingest tokens, <id>=<token>,... Manage them with",
+        "# `python tools/hardened_env.py --add-sender <id>` / `--revoke-sender <id>`, then `make up-hardened`.",
+        f"{SENDERS_VAR}=",
         "",
     ]
     return "\n".join(lines)
+
+
+def parse_sender_pairs(value: str) -> list[tuple[str, str]]:
+    """`id=token,id=token` -> [(id, token), ...] in list order. Raises ValueError naming the pair's position,
+    never a value. Empty pairs are skipped; nothing is trimmed, because the renderer does not trim either.
+
+    One id may be listed up to MAX_TOKENS_PER_SENDER times (ws1's own limit): that is a token rotation in
+    progress (`--rotate-sender`), and every listed token authenticates as that one sender. Within one id the
+    list order is the age order: the last token is the newest. A token may appear only once in the list."""
+    out: list[tuple[str, str]] = []
+    count: dict[str, int] = {}
+    tokens: set[str] = set()
+    for i, pair in enumerate((p for p in value.split(",") if p), 1):
+        sid, sep, token = pair.partition("=")
+        if not sep or not SENDER_ID.fullmatch(sid) or not SENDER_TOKEN.fullmatch(token):
+            raise ValueError(f"{SENDERS_VAR} pair #{i} is not <id>=<token> (id: 1-31 of A-Z a-z 0-9 . _ : @ -; "
+                             "token: 32-512 of A-Z a-z 0-9 _ -)")
+        count[sid] = count.get(sid, 0) + 1
+        if count[sid] > MAX_TOKENS_PER_SENDER:
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the sender id is listed more than {MAX_TOKENS_PER_SENDER} "
+                             f"times (ws1 accepts at most {MAX_TOKENS_PER_SENDER} tokens per sender)")
+        if token in tokens:
+            raise ValueError(f"{SENDERS_VAR} pair #{i}: the token is listed twice (it must name exactly one sender)")
+        tokens.add(token)
+        out.append((sid, token))
+    return out
+
+
+def parse_senders(value: str) -> dict[str, str]:
+    """`id=token,...` -> {id: its newest token}, checked as parse_sender_pairs checks it (which see for
+    every token of an id while a rotation is in progress)."""
+    return dict(parse_sender_pairs(value))
+
+
+class EnvLocked(Exception):
+    """Another run holds the env file's lock."""
+
+
+@contextlib.contextmanager
+def env_lock(path: Path) -> Iterator[None]:
+    """Hold `<path>.lock` (created with O_EXCL) while a run reads, changes and replaces the env file, so two
+    runs (a sender change and `make rotate-hardened`, or two sender changes) cannot interleave and drop each
+    other's change. Raises EnvLocked when the lock exists. A run that is killed outright leaves the lock
+    behind; the message names the holder's PID and start time, so the operator can check that no run is
+    active before deleting it.
+
+    The lock holds a line unique to this run (PID, start time, random token). The release removes the file
+    only while it still holds that line: if the lock was deleted by hand and another run took a new one, this
+    run leaves the other run's lock alone, except in the instant between that check and the removal (only a
+    manual delete at that very moment can cause it). A run whose line could not be written removes the file
+    anyway: O_EXCL made it this run's own."""
+    lock = lock_path(path)
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileExistsError:
+        raise EnvLocked(locked_message(path) or f"{lock} was held by another run; run again") from None
+    mine = (f"pid={os.getpid()} started={time.strftime('%Y-%m-%dT%H:%M:%S%z')} "
+            f"token={secrets.token_hex(8)}\n")
+    written = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(mine)
+        written = True
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            if not written or lock.read_text(encoding="utf-8") == mine:
+                lock.unlink()
+
+
+def lock_path(path: Path) -> Path:
+    return path.with_name(path.name + ".lock")
+
+
+def locked_message(path: Path) -> str | None:
+    """The refusal for a held lock, naming its holder (PID and start time), or None when no lock is held."""
+    lock = lock_path(path)
+    try:
+        held = lock.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        held = ""
+    fields = dict(f.split("=", 1) for f in held.split() if "=" in f)
+    who = (f"held by pid {fields['pid']} since {fields.get('started', '?')}" if fields.get("pid", "").isdigit()
+           else "holder unknown")
+    return (f"{lock} exists ({who}): another run is changing {path.name}. Wait for it to finish; if that process "
+            "is no longer running (it was killed), delete the .lock file and run again")
+
+
+class SenderChange(NamedTuple):
+    code: int       # exit code: 0 done or nothing to do, 1 refused or failed, 2 bad id
+    message: str    # names the sender id and the file, never a token
+    changed: bool   # the env file was changed (with check_only: a real run would change it)
+
+
+def change_senders(path: Path, add: str | None = None, revoke: str | None = None, rotate: str | None = None,
+                   finish: str | None = None) -> tuple[int, str]:
+    """edit_senders, as (exit code, message)."""
+    r = edit_senders(path, add=add, revoke=revoke, rotate=rotate, finish=finish)
+    return r.code, r.message
+
+
+def edit_senders(path: Path, add: str | None = None, revoke: str | None = None, rotate: str | None = None,
+                 finish: str | None = None, check_only: bool = False) -> SenderChange:
+    """Add, revoke, rotate or finish rotating one sender in the env file at `path`. The new content goes to
+    `<path>.new` through write_owner_only and then replaces `path` atomically, so the file is owner-only at
+    every moment; the read, change and replace run under env_lock.
+
+    rotate: append a second token for a registered sender; the old one keeps working, so its shipper can
+    switch before anything is refused. finish: keep only that sender's newest token (the old ones stop
+    authenticating once ws1 restarts). A sender with a rotation in progress cannot be rotated again.
+    check_only: run every refusal check and stop before writing (a dry run refuses what the real run refuses,
+    a held lock and a leftover .new included; only a failing write cannot be foreseen)."""
+    sid = add or revoke or rotate or finish or ""
+    if not SENDER_ID.fullmatch(sid):
+        return SenderChange(2, "the sender id must be 1-31 characters of A-Z a-z 0-9 . _ : @ -", False)
+    if check_only:  # the same refusals as a real run, in the same order: lock, content, leftover .new
+        held = locked_message(path)
+        if held:
+            return SenderChange(1, f"{held}; nothing changed", False)
+        r = _edit_senders(path, sid, add, revoke, rotate, finish, True)
+        tmp = path.with_name(path.name + ".new")
+        if r.changed and tmp.exists():
+            return SenderChange(1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again", False)
+        return r
+    try:
+        with env_lock(path):
+            return _edit_senders(path, sid, add, revoke, rotate, finish, False)
+    except EnvLocked as exc:
+        return SenderChange(1, f"{exc}; nothing changed", False)
+    except OSError as exc:  # the lock file could not be created (no such directory, no permission)
+        return SenderChange(1, f"cannot lock {path}: {type(exc).__name__}; nothing changed", False)
+
+
+def _edit_senders(path: Path, sid: str, add: str | None, revoke: str | None, rotate: str | None,
+                  finish: str | None, check_only: bool) -> SenderChange:
+    def no(code: int, message: str) -> SenderChange:
+        return SenderChange(code, message, False)
+
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        return no(1, f"cannot read {path}: {type(exc).__name__} (create it with --write)")
+    idx = [i for i, line in enumerate(lines) if line.startswith(SENDERS_VAR + "=")]
+    if len(idx) > 1:
+        return no(1, f"{path} sets {SENDERS_VAR} more than once; fix it by hand first")
+    try:
+        pairs = parse_sender_pairs(lines[idx[0]].split("=", 1)[1] if idx else "")
+    except ValueError as exc:
+        return no(1, f"{path}: {exc}")
+    held = sum(1 for k, _ in pairs if k == sid)
+    verb = "add" if add else "revoke" if revoke else "rotate" if rotate else "finish the rotation of"
+    if add or rotate:
+        if add and held:
+            return no(1, f"sender {add} is already registered; nothing changed (rotate its token with "
+                         "--rotate-sender, or revoke it first)")
+        if rotate and not held:
+            return no(1, f"sender {rotate} is not registered; nothing changed (issue its first token with "
+                         "--add-sender)")
+        if rotate and held > 1:
+            return no(1, f"sender {rotate} already has a rotation in progress ({held} tokens); nothing changed. "
+                         "Finish it first with --finish-sender once its shipper uses the newest token")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
+        shared = next((line.split("=", 1)[1] for line in lines if line.startswith("FENGARDE_INGEST_TOKEN=")), "")
+        taken = {t for _, t in pairs} | {shared}
+        token = make_secret(SENDER_TOKEN_LENGTH, False)
+        while token in taken:
+            token = make_secret(SENDER_TOKEN_LENGTH, False)
+        if rotate:  # right after the sender's current token: the newest stays last for this id
+            at = max(i for i, (k, _) in enumerate(pairs) if k == sid) + 1
+            pairs.insert(at, (sid, token))
+        else:
+            pairs.append((sid, token))
+    elif revoke:
+        if not held:
+            return no(0, f"sender {revoke} is not registered; nothing changed")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
+        pairs = [p for p in pairs if p[0] != revoke]
+    else:
+        if not held:
+            return no(1, f"sender {finish} is not registered; nothing changed")
+        if held == 1:
+            return no(0, f"sender {finish} has one token, no rotation in progress; nothing changed")
+        if check_only:
+            return SenderChange(0, f"would {verb} sender {sid}", True)
+        newest = [p for p in pairs if p[0] == finish][-1]
+        pairs = [p for p in pairs if p[0] != finish or p == newest]
+    new_line = f"{SENDERS_VAR}=" + ",".join(f"{k}={v}" for k, v in pairs)
+    if idx:
+        lines[idx[0]] = new_line
+    else:
+        lines += ["", "# Per-sender HTTP ingest tokens (tools/hardened_env.py --add-sender / --revoke-sender)", new_line]
+    tmp = path.with_name(path.name + ".new")
+    try:
+        problem = write_owner_only(tmp, "\n".join(lines) + "\n")
+    except FileExistsError:
+        return no(1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again")
+    except Exception as exc:  # noqa: BLE001 - any failure: nothing changed, never a traceback
+        problem = f"{type(exc).__name__}: {exc}"
+    if problem:
+        return no(1, f"{path} not changed: {problem}")
+    try:
+        os.replace(tmp, path)
+    except OSError as exc:
+        _discard_path(tmp)
+        return no(1, f"{path} not changed: {type(exc).__name__}: {exc}")
+    done = "added" if add else "revoked" if revoke else "rotated" if rotate else "finished the rotation of"
+    where = (f"its token is in {path} ({SENDERS_VAR}, after '{add}=')" if add
+             else f"its new token is in {path} ({SENDERS_VAR}, the last '{rotate}=' pair); the old one keeps "
+                  "working until --finish-sender" if rotate
+             else f"only its newest token is left in {path}; the old one stops authenticating once ws1 restarts"
+             if finish else "its token no longer authenticates once ws1 restarts")
+    return SenderChange(0, f"{done} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens "
+                           "file and restarts ws1-collectors)", True)
+
+
+def _discard_path(path: Path) -> None:
+    try:
+        with open(path, "r+b") as fh:
+            fh.truncate(0)
+        path.unlink()
+    except OSError:
+        pass
 
 
 class Win32(Protocol):
@@ -295,8 +558,20 @@ def _discard(fd: int, path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hardened_env", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--write", type=Path, required=True, metavar="FILE", help="file to create (refuses to overwrite)")
+    what = ap.add_mutually_exclusive_group(required=True)
+    what.add_argument("--write", type=Path, metavar="FILE", help="file to create (refuses to overwrite)")
+    what.add_argument("--add-sender", metavar="ID", help="issue a per-sender HTTP ingest token")
+    what.add_argument("--revoke-sender", metavar="ID", help="remove a sender's token")
+    what.add_argument("--rotate-sender", metavar="ID", help="add a second token for a sender (the old one stays)")
+    what.add_argument("--finish-sender", metavar="ID", help="keep only a sender's newest token")
+    ap.add_argument("--env-file", type=Path, default=Path("infra/hardened.env"),
+                    help="env file for the sender options (default: infra/hardened.env)")
     args = ap.parse_args(argv)
+    if args.write is None:
+        rc, msg = change_senders(args.env_file, add=args.add_sender, revoke=args.revoke_sender,
+                                 rotate=args.rotate_sender, finish=args.finish_sender)
+        print(f"hardened_env: {msg}", file=sys.stderr if rc else sys.stdout)
+        return rc
     path: Path = args.write
     try:
         problem = write_owner_only(path, render())

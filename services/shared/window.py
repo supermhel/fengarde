@@ -48,7 +48,7 @@ The two backends stay consistent the same way the COUNT pair does:
   value's score backwards so it aged out at once -- see ``hit_distinct``.) GT needs
   Redis >= 6.2 (the stack runs redis:7) and redis-py >= 3.5.
 
-Periodicity design (v0.5 A3, docs/superpowers/specs/2026-07-21-periodicity-
+Periodicity design (v0.5 A3, docs/archive/superpowers/specs/2026-07-21-periodicity-
 primitive.md has the full rationale)
 -----------------------------------
 A C2 beacon calls home at a roughly REGULAR interval; a plain COUNT can't tell

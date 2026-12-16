@@ -1,0 +1,53 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:09.840
+Sign in to the console (RBAC on, local lab stack).
+
+2
+00:00:09.840 --> 00:00:14.989
+Overview: the alarm banner is quiet.
+
+3
+00:00:14.989 --> 00:00:23.497
+A lab script sends an SSH brute force and a DNS burst from one address over UDP syslog 5514.
+
+4
+00:00:23.497 --> 00:00:30.884
+Each line reached its own parser and the rules fired: the banner shows the alarm.
+
+5
+00:00:30.884 --> 00:00:36.001
+The alarm: why it fired and the events behind it.
+
+6
+00:00:36.001 --> 00:00:43.344
+WS-8 grouped the alarms from this source address into one incident, across two MITRE tactics (entity-linked, not causal).
+
+7
+00:00:43.344 --> 00:00:50.122
+The evidence package: a hash chain over the incident's alerts, events and graph, rebuilt and checked when it is served.
+
+8
+00:00:50.122 --> 00:01:00.483
+The log explorer: the attacker's raw lines and their OCSF form.
+
+9
+00:01:00.483 --> 00:01:04.236
+Coverage: the rules the stack loaded and their MITRE tags.
+
+10
+00:01:04.236 --> 00:01:10.562
+Sources: how to connect a device, for example rsyslog on a Linux host.
+
+11
+00:01:10.562 --> 00:01:21.129
+Inventory: an admin adds a device.
+
+12
+00:01:21.129 --> 00:01:28.060
+Operations and settings.
+
+13
+00:01:28.060 --> 00:01:42.800
+The console in German, then in the dark theme.

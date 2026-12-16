@@ -42,7 +42,7 @@ tools/restore.py can verify integrity before touching anything.
 (use OpenSearch's own snapshot API), Redis (bus streams / detection window
 state; use Redis RDB/AOF), and the operator GeoIP map (FENGARDE_GEOIP_PATH).
 Docker named volumes are not visible to this script: run it against files
-extracted from the volumes (see docs/upgrade.md).
+extracted from the volumes (see docs/guides/upgrade.md).
 
 Usage:
     python tools/backup.py --out ./backups
@@ -71,7 +71,7 @@ OUT_OF_SCOPE = (
     "OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API",
     "Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF",
     "FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself",
-    "Docker named volumes are not read directly: extract the files first (docs/upgrade.md)",
+    "Docker named volumes are not read directly: extract the files first (docs/guides/upgrade.md)",
 )
 
 

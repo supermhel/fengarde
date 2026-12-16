@@ -10,7 +10,7 @@ to a directory of rule YAML files (same shape as ``contracts/rules/*.yml``):
 
 where ``rules_dir`` is a zero-argument callable returning a ``Path`` (a
 plain string/Path value also works -- see :func:`discover_rule_pack_dirs`).
-See docs/plugin-development.md for a full worked example and
+See docs/guides/plugin-development.md for a full worked example and
 ``services/ws4-detection/test_fixtures/`` for the example this module's own
 tests exercise via real ``importlib.metadata`` ``EntryPoint`` objects.
 

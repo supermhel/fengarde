@@ -117,7 +117,7 @@ def test_malformed_tenant_id_rejected_not_normalized():
     """Same F3 convention as WS-3's router.py: reject, never lowercase/merge."""
     s = InventoryStore(":memory:")
     for bad in ("Acme", "ACME Corp", "-leading-hyphen", "trailing-hyphen-",
-                "has a space", "semi;colon"):
+                "has a space", "semi;colon", "acme\n", "acme\r\n"):
         try:
             s.get("AA:AA:AA:AA:AA:AA", tenant_id=bad)
             check(False, f"tenant_id {bad!r} should have been rejected, was accepted")

@@ -82,7 +82,7 @@ ok("Events log explorer has rows", (await page.$$("table.data tbody tr")).length
 await page.click("button:has-text('Reset')"); await sleep(1500);
 ok("reset: quiet again", (await page.textContent(".banner")).toLowerCase().includes("no active alarms"));
 
-// second scenario: AI agent -> OT (synthetic input, real pipeline output; see docs/console-demo.md)
+// second scenario: AI agent -> OT (synthetic input, real pipeline output; see docs/guides/console-demo.md)
 await page.selectOption(".demo-bar select", "ai-ot"); await sleep(600);
 ok("ai-ot: badged synthetic input / real pipeline output", /synthetic/i.test(await page.textContent(".chip.demo")) && !(await page.textContent(".chip.demo")).toLowerCase().includes("recorded"));
 ok("ai-ot: starts quiet", (await page.textContent(".banner")).toLowerCase().includes("no active alarms"));

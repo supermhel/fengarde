@@ -54,9 +54,9 @@ touches an existing parser. Good candidates still open:
 - Proxy / web-gateway logs *(DNS query log already ships — this is the HTTP-proxy sibling)*
 - Custom JSON
 - S7/PROFINET *(deferred on an access gap, not a doc gap — the vocabulary needed sits behind a
-  Siemens support login; see `docs/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
+  Siemens support login; see `docs/archive/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
 
-**Step-by-step walkthrough:** [docs/adding-a-parser.md](docs/adding-a-parser.md).
+**Step-by-step walkthrough:** [docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md).
 
 In short, it's three small edits:
 
@@ -127,7 +127,7 @@ fast). For
 current status, what's real vs. still a claim, and the forward roadmap, **read
 [SSOT.md](SSOT.md) first** — it's the canonical, continuously updated index and
 supersedes any version scope described in an individual spec doc under
-`docs/superpowers/specs/`.
+`docs/archive/superpowers/specs/`.
 
 In short, for triage purposes:
 
@@ -173,6 +173,54 @@ sources, tests outside `eval/`) skips them and `contract-tests` still goes green
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
 
+### Running the gate locally
+
+Owner decision of 2026-12-15: before you push, run only the fast tier, plus ruff and mypy as CI's `quality` job runs
+them (that job also runs `tools/coverage_gate.py` and `tools/generate_sbom.py --check`):
+
+```sh
+GATE_TIER=fast bash run_all_tests.sh
+ruff check services/ tools/
+# mypy: the per-directory loop in ci.yml's "quality" job (mypy <dir> --explicit-package-bases --ignore-missing-imports)
+```
+
+CI gates the eval tiers. It runs them as parallel jobs (table above), so there is no need to run them on your machine
+first. Run one locally only to reproduce a CI failure.
+
+Several gate runs can share one machine. The tests that start a server and connect to it bind port 0 and read the
+OS-assigned port back (`shared.runner.serve(on_health_bound=...)`, `ModbusServer.serve(on_bound=...)`, the ws1
+daemon's own log lines), and temporary files go to per-run `tempfile` directories. `tools/test_gate_concurrency.py`
+(fast tier) starts two copies of each of those suites at once and needs both to pass; a fixed-port control shows it
+fails when a suite shares a port. Two places still take a free port by probing first, because the code under test
+needs a number: the `SYSLOG_EXTRA_LISTENERS` spec strings in `services/ws1-collectors/test_port_source_type.py` (the
+grammar rejects port 0) and the closed-port URL in `services/ws3-indexer/test_inventory_write.py`. Another process
+would have to take the same port within milliseconds to break one.
+
+A run writes its outputs into the checkout: the fast tier writes `eval/attack/out/`, and the eval tiers write
+`eval/twin/out/`, `eval/adversarial/out/` and the `*.latest.json` files, which `eval-report` and `eval-gates` read
+back. So run the same tier twice, or eval tiers that feed each other, from separate checkouts or worktrees; `fast`
+and `eval-twin` were run side by side in one checkout when this was written (PR #328). The shared lock some contributors use,
+`~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it only to limit CPU load when several runs would
+start at once.
+
+### Dependabot relocks
+
+The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
+with its own resolver, which has dropped environment markers and a whole marked pin. `tools/check_lock_markers.py` (in
+the fast tier) compares the locks' markers with `.github/ci-requirements/uv-markers.lst` and fails such a PR. To fix it:
+
+1. Make your own branch from the Dependabot branch (or from `main`, then redo the bump with
+   `uv pip compile <f>.in ... --upgrade-package <name>`).
+2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
+   every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
+3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
+   `uv-markers.lst` means the markers really differ now; say why in the PR.
+4. Commit with `git commit -s`, open your PR and close Dependabot's.
+
+Run step 2 on any Dependabot PR for these files that adds or removes a package: the offline check cannot see a marker or
+dependency that a new version needs for the first time. The `services/*/requirements.txt` and `eval/requirements.txt`
+files are not uv locks and are not covered.
+
 ---
 
 ## Pull request expectations
@@ -180,7 +228,7 @@ full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_
 - **Open an issue first** for anything beyond a small fix, so we can agree on the
   approach. Use the [issue templates](.github/ISSUE_TEMPLATE/) — there's a dedicated
   one for parser requests. Ran FENGARDE and want to report how it went, failed runs
-  included? [TESTING.md](TESTING.md) says which template fits.
+  included? [TESTING.md](docs/guides/testing.md) says which template fits.
 - **Tests pass.** `make test` (i.e. `./run_all_tests.sh`) must be green. New behavior
   needs a contract test or sample that exercises it.
 - **Changelog: add a fragment, do not edit `CHANGELOG.md`.** Put your entry in a new file

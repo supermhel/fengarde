@@ -15,7 +15,7 @@ so a comment or an unrelated string can no longer satisfy them:
   X-Forwarded-For in ws1 and in nginx; the docs carry the real verification commands (`--cacert`, root
   export, no `curl -k`).
 
-The live transcript in docs/tls-profile.md is MANUAL; CI does not reproduce it.
+The live transcript in docs/guides/tls-profile.md is MANUAL; CI does not reproduce it.
 
 Run: python tools/test_tls_profile.py
 """
@@ -172,12 +172,12 @@ def test_caddyfile_sites():
 
 
 def test_documentation_is_honest():
-    doc = (ROOT / "docs" / "tls-profile.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "guides" / "tls-profile.md").read_text(encoding="utf-8")
     for needle in ("--cacert", "--resolve", "cp caddy:/data/caddy/pki/authorities/local/root.crt",
                    "root.key", "caddy trust", "NOT reproduced by CI", "FENGARDE_TLS_BIND",
                    "without authentication", "172.31.250.2"):
-        check(needle in doc, f"docs/tls-profile.md must contain {needle!r}")
-    for f in (ROOT / "docs" / "tls-profile.md", INFRA / "docker-compose.tls.yml", INFRA / "caddy" / "Caddyfile"):
+        check(needle in doc, f"docs/guides/tls-profile.md must contain {needle!r}")
+    for f in (ROOT / "docs" / "guides" / "tls-profile.md", INFRA / "docker-compose.tls.yml", INFRA / "caddy" / "Caddyfile"):
         text = f.read_text(encoding="utf-8")
         # prose may say "never `curl -k`"; a runnable insecure command starts a line with curl
         bad = [ln for ln in text.splitlines()

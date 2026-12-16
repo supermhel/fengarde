@@ -148,6 +148,10 @@ class Parser:
     ORIGINAL_FORMAT: str = "json"
     #: metadata.product describing the source product.
     PRODUCT: dict = {"name": "unknown"}
+    #: True when ``parse`` reads ``raw["raw"]`` as ONE text line (a syslog string), never a JSON record. These types
+    #: may be declared per ws1 syslog port (``SYSLOG_EXTRA_LISTENERS``) and get the declared-type fallback in
+    #: ``parsers.resolve_declined`` (a line the declared parser declines is handled as an unidentified syslog line).
+    TEXT_LINE: bool = False
 
     def parse(self, raw: dict) -> Optional[dict]:
         """Parse one raw bus payload into a single OCSF event.

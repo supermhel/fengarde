@@ -15,7 +15,7 @@ Trust (ADR-012 "Scope trust", as amended by S2 on 2026-12-02):
   the trust is ``asserted``.
 * A peer address (``siem.sender.ip``) is NEVER an identity: on Docker Desktop
   every outside sender reaches ws1 as the gateway address (B8,
-  docs/live-verification-2026-12-02.md section 5), and a UDP source can be
+  docs/reports/live-verification-2026-12-02.md section 5), and a UDP source can be
   forged. It is neither hashed as the sender nor a reason for ``observed``.
 * ``FENGARDE_WS1_DIRECT`` is retired: it no longer upgrades trust and no longer
   puts anything into the hash (``ws1_direct_is_set`` exists only so ws4 can warn
@@ -38,10 +38,12 @@ MAX_KEYS = 6
 _TRUE = ("1", "true", "yes", "on")
 
 #: ADR-012 S2: channel-authentication methods whose ``siem.sender.auth`` marker makes a key ``observed``. Only
-#: methods some ws1 listener really verifies belong here: ``token`` (per-sender HTTP ingest token). ``mtls`` and
-#: ``syslog_tls`` are named in the amendment but no ws1 listener terminates TLS, so they are NOT accepted (fail
-#: closed) until one does and has its own test.
-AUTHENTICATED_METHODS = frozenset({"token"})
+#: methods some ws1 listener really verifies belong here: ``token`` (per-sender HTTP ingest token), ``mtls`` (the
+#: ws1 client-certificate HTTP listener verified the certificate against the operator's client CA) and
+#: ``syslog_tls`` (RFC 5425 syslog over TLS, same verification); S2-M, tests in
+#: ``ws1-collectors/test_client_cert_identity.py``. ``proxy_mtls`` (a certificate verified by a reverse proxy and
+#: forwarded in a header) is named in the amendment but not built, so it is NOT accepted (fail closed).
+AUTHENTICATED_METHODS = frozenset({"token", "mtls", "syslog_tls"})
 
 
 def ws1_direct_is_set() -> bool:
@@ -84,6 +86,22 @@ def _flow_scope(siem: dict, sensor: Any, host: Any, bound_sender: str = "") -> O
     return None
 
 
+def _agent_scope(siem: dict, sensor: Any, runtime: Any) -> Optional[str]:
+    """ADR-012 agent_session scope (S12): (runtime, qualifier). ``runtime`` is the agent id the mcp_agent
+    parser stamps; it is the agent's SELF-REPORTED name (a product name like "claude-code"), not an
+    instance, so two machines running the same agent would share it. The qualifier is siem.sender.ip, else
+    siem.sender.source, exactly as for a flow: it keeps two senders' sessions apart (uniqueness, not trust;
+    the key stays ``declared``). No qualifier: no agent key (fail closed). Only the mcp_agent parser's
+    scope counts (``sensor == "mcp_agent"``)."""
+    if sensor != "mcp_agent" or not isinstance(runtime, str) or not runtime.strip():
+        return None
+    sender = _d(siem.get("sender"))
+    for q in (sender.get("ip"), sender.get("source")):
+        if isinstance(q, str) and q.strip():
+            return json.dumps([runtime.strip(), q.strip()], separators=(",", ":"))
+    return None
+
+
 def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
     """(ns, role, raw_value, scope) in a fixed order, so output is deterministic."""
     siem = _d(event.get("siem"))
@@ -97,7 +115,9 @@ def _candidates(event: dict) -> list[tuple[str, str, Any, Any]]:
         ("proc", "parent", _d(proc.get("parent_process")).get("uid"), host),
         ("logon", "self", _d(actor.get("session")).get("uid"), host),
         ("flow", "self", _d(event.get("connection_info")).get("uid"), _flow_scope(siem, sensor, host, sender if bound else "")),
-        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"), host),
+        # ADR-012 agent_session: scope = (agent runtime WS-2's mcp_agent parser stamps, sender), never a host.
+        ("agent", "self", _d(_d(event.get("unmapped")).get("mcp")).get("session_id"),
+         _agent_scope(siem, sensor, scope.get("runtime"))),
     ]
     return out
 

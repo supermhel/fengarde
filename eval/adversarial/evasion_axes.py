@@ -86,6 +86,7 @@ KEY_KINDS = {
     "unmapped.target_user.name": "target_account",
     "unmapped.ot.server_id": "ot_server",
     "unmapped.ids.flow_id": "ids_flow",
+    "unmapped.siemens.device": "net_device",
 }
 
 #: rule-set key -> (scenario, step): the storyline burst that exercises it. Every

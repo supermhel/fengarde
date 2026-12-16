@@ -21,7 +21,7 @@ json-file line, no Fluent Bit ``docker`` filter / no ``--log-opt tag`` source)
 has no identifier the header could honestly use: the adapter returns the
 payload UNCHANGED and it dead-letters with ws2's normal "set source_type"
 hint. The shipping recipe therefore points at Fluent Bit's ``tail`` +
-``docker`` filter (which adds both ids) — see docs/input-adapters.md.
+``docker`` filter (which adds both ids) — see docs/guides/input-adapters.md.
 
 ``time`` is evidence only: it never overrides ``meta.received_at`` (that would
 corrupt the Q12/clock-skew semantics) and rides along as ``meta.docker_time``.
@@ -101,8 +101,8 @@ def adapt(payload: dict) -> dict:
     cid = raw.get("docker_id")
     cname = raw.get("docker_name")
     # Both go verbatim into the RFC 3164 line: accept only real-looking identifiers so a crafted name cannot forge header text.
-    cid = cid if isinstance(cid, str) and _ID_RE.match(cid) else None
-    cname = cname if isinstance(cname, str) and _NAME_RE.match(cname) else None
+    cid = cid if isinstance(cid, str) and _ID_RE.fullmatch(cid) else None
+    cname = cname if isinstance(cname, str) and _NAME_RE.fullmatch(cname) else None
     raw_time = raw.get("time")
     stamp = _rfc3164_date(raw_time) if isinstance(raw_time, str) else None
     # No identifier (or no useable time) -> nothing honest to build a header

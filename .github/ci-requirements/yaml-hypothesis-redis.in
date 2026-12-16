@@ -1,3 +1,5 @@
 pyyaml==6.0.2
 hypothesis
 redis
+# ws10-sealer Ed25519 signing (ADR-013 WP-2a)
+cryptography

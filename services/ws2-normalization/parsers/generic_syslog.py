@@ -117,6 +117,7 @@ def _unwrap_syslog_message(line: str) -> str:
 
 class GenericSyslogParser(Parser):
     SOURCE_TYPE = "generic_syslog"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "syslog"
     PRODUCT = {"name": "Generic Syslog", "vendor_name": "RFC 3164"}

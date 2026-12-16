@@ -1,0 +1,19 @@
+{
+  "index_patterns": ["incident-graphs-*.*.*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
+    "mappings": {
+      "_meta": {
+        "mapping_version": 1,
+        "_comment": "WS-8 incident.graph v2, one document per incident_id in day buckets incident-graphs[-{tenant}]-YYYY.MM.DD (S7b, canonical.py), 1-year retention via ism-incident-graphs-365d.json. S7b follow-up F5: without a template every new day bucket guessed its own dynamic mapping and took the default shard count. dynamic:false keeps nodes, edges, links and tactic_sources in _source only (ADR-011 keeps the edge evidence fields opaque to WS-3), so no bucket can map a field differently from the next. The pattern is the ISM one (incident-graphs-*.*.*, day buckets only), so a flat pre-S7b index (incident-graphs[-tenant]) re-created later never takes this template. WS-3 reads these documents by _id only (find_incident_graph, locate_canonical)."
+      },
+      "dynamic": "false",
+      "properties": {
+        "incident_id": { "type": "keyword" },
+        "tenant_id": { "type": "keyword" },
+        "version": { "type": "integer" },
+        "links_truncated": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 """S7: every OpenSearch index WS-3 writes has a retention decision.
 
-An index that no ISM policy matches grows without bound (docs/sizing.md). This
+An index that no ISM policy matches grows without bound (docs/guides/sizing.md). This
 derives the index names WS-3 can write (router.route() for every document shape,
 the default tenant and a named tenant, plus the report index) and requires each
 to be either
@@ -10,13 +10,11 @@ to be either
     infra/provision.sh, or
   * listed in EXEMPT below with a reason.
 
-Exemptions exist because ISM can only delete a WHOLE index by age
-(`min_index_age`). `incident-graphs*` and `entities*` are flat indices with one
-canonical document per id, updated in place (router.py), so an age-based delete
-would remove every live entity and every graph of a young incident one year
-after the index was created. They stay exempt until the routing is bucketed by
-first_seen (roadmap S7b). A stale exemption (the index is now covered, or no
-longer written) fails the test, so the list cannot silently outlive its reason.
+`incident-graphs*` and `entities*` were exempt while they were flat indices (an
+age-based delete removes a WHOLE index). Since S7b they are day-bucketed and have
+policies; the older flat indices must stay OUT of every policy pattern, which is
+checked below. A stale exemption (the index is now covered, or no longer written)
+fails the test, so the list cannot silently outlive its reason.
 
 Zero-infra; no OpenSearch needed.  Run: python tools/test_ism_coverage.py
 """
@@ -32,18 +30,23 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "services" / "ws3-indexer"))
 sys.path.insert(0, str(ROOT / "services"))
 
+import canonical  # noqa: E402
 import reporting  # noqa: E402
+import seal  # noqa: E402
 from router import route, template_for  # noqa: E402
 
 MAPPINGS = ROOT / "contracts" / "opensearch-mappings"
 
 # index-name glob -> why it has no ISM policy. Globs, matched like ism_template.
-EXEMPT = {
-    "incident-graphs*": "flat canonical index, one doc per incident id updated in place; an age-based "
-                        "delete would drop live graphs (S7b: bucket by first_seen, then give it a policy)",
-    "entities*": "flat canonical index, one doc per entity id updated in place; an age-based delete "
-                 "would drop live entities (S7b: bucket by first_seen, then give it a policy)",
-}
+EXEMPT: dict[str, str] = {}
+
+# Flat indices written before S7b. They hold live records, so no policy may ever match them.
+LEGACY_FLAT = ("incident-graphs", "incident-graphs-acme", "incident-graphs-acme-corp", "entities", "entities-acme",
+               "entities-acme-corp")
+
+# The hardened fengarde_indexer role's index_patterns (infra/opensearch/hardened-entrypoint.sh), pinned.
+# "seal-*" (ADR-013 WP-3): WS-3 writes seal-checkpoints-* and seal-receipts-*.
+ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*", "seal-*"]
 
 FAILS: list[str] = []
 
@@ -66,6 +69,16 @@ def written_indices() -> set[str]:
         names.add(route({"incident_id": "i1", "first_seen": t, "member_alert_ids": ["a1"], **tid})[0])
         names.add(route({"incident_id": "i1", "nodes": [], "edges": [], **tid})[0])
         names.add(route({"entity_id": "u1", "entity_type": "user", **tid})[0])
+        # ADR-013 WP-3: the sealer's checkpoints and receipts, named by seal.py
+        cp: dict[str, object] = {
+            "v": 1, "tenant_id": tenant or "default", "kind": "regular", "store": "local", "tree_size": 1,
+            "prev_tree_size": 0, "time_ms": t, "root_hash": "0" * 64, "key_id": "0" * 16,
+            "signature": "0" * 128, "consistency_proof": []}
+        names.add(seal.checkpoint_doc(cp)[0])
+        rc: dict[str, object] = {
+            "v": 1, "tenant_id": tenant or "default", "tree_size": 1,
+            "leaves": [{"leaf_kind": "doc", "doc_type": "event", "id": "e1", "sha256": "0" * 64, "leaf_index": 0}]}
+        names.add(seal.receipt_docs(rc, t)[0][0])
     names.add(reporting._report_index())
     return names
 
@@ -77,6 +90,14 @@ def policy_patterns() -> dict[str, list[str]]:
         pats = [p for tpl in body.get("ism_template", []) for p in tpl.get("index_patterns", [])]
         out[f.stem[len("ism-"):]] = pats
     return out
+
+
+def hardened_indexer_patterns() -> list[str]:
+    """index_patterns of the fengarde_indexer role that hardened-entrypoint.sh writes into roles.yml."""
+    sh = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    block = sh.split("\nfengarde_indexer:\n  reserved: false\n  description:", 1)
+    m = re.search(r"index_patterns:\s*\[([^\]]*)\]", block[1]) if len(block) == 2 else None
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
 
 
 def installed_by_provision() -> set[str]:
@@ -106,6 +127,10 @@ def main() -> int:
             check(False, f"{n}: matched by several policies {hit} (ambiguous retention)")
         covered_by[n] = hit[0] if hit else "EXEMPT"
 
+    for n in LEGACY_FLAT:
+        hit = [p for p, pats in policies.items() if any(fnmatch.fnmatchcase(n, g) for g in pats)]
+        check(not hit, f"{n}: a flat pre-S7b index with live records is matched by {hit}")
+
     # exemptions must still describe something WS-3 writes, and carry a reason
     for g, why in EXEMPT.items():
         check(any(fnmatch.fnmatchcase(n, g) for n in names), f"exemption {g!r} matches no index WS-3 writes; remove it")
@@ -121,9 +146,57 @@ def main() -> int:
     check(all(template_for(n) != "unknown" for n in names if not n.startswith("reports-")),
           "a routed index has no template_for entry")
 
+    # S7b follow-up F5: every written index also gets exactly one index template (mapping +
+    # shard count), the one router.template_for names, and provision.sh installs every template file.
+    templates = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted(MAPPINGS.glob("*.json"))
+                 if not f.stem.startswith("ism-")}
+    for n in sorted(names):
+        hit = [t for t, tb in templates.items()
+               if any(fnmatch.fnmatchcase(n, g) for g in tb.get("index_patterns", []))]
+        check(len(hit) == 1, f"{n}: matched by index templates {hit}, expected exactly one")
+        if len(hit) == 1:
+            if not n.startswith("reports-"):
+                check(hit[0] == template_for(n), f"{n}: template {hit[0]} but router.template_for says {template_for(n)}")
+            settings = templates[hit[0]].get("template", {}).get("settings", {})
+            check(settings.get("number_of_shards") == 1, f"{hit[0]}: number_of_shards must be 1, got {settings}")
+    # A template applies only at creation, but a flat tenant index re-created later (rollback, restore) must
+    # not take a day-bucket template: the patterns are the ISM two-dot ones (review of #293, finding 4).
+    for n in LEGACY_FLAT:
+        hit = [t for t, tb in templates.items() if any(fnmatch.fnmatchcase(n, g) for g in tb.get("index_patterns", []))]
+        check(not hit, f"{n}: a flat pre-S7b index matched by index template {hit}")
+    for fam in ("entities", "incident-graphs"):
+        check(templates.get(fam, {}).get("index_patterns") == policies.get(f"{fam}-365d"),
+              f"{fam}: index template patterns {templates.get(fam, {}).get('index_patterns')} differ from the ISM "
+              f"patterns {policies.get(f'{fam}-365d')}")
+    tm = re.search(r"for tmpl in ([^;]+?); do", (ROOT / "infra" / "provision.sh").read_text(encoding="utf-8"))
+    tmpl_inst = set(tm.group(1).split()) if tm else set()
+    check(tmpl_inst == set(templates),
+          f"infra/provision.sh installs templates {sorted(tmpl_inst)} but template files are {sorted(templates)}")
+
+    # S7b follow-up F4: under the hardened profile WS-3 is fengarde_indexer, so every index it
+    # writes (and the flat pre-S7b ones it still reads and updates) must match a role pattern.
+    role_patterns = hardened_indexer_patterns()
+    check(bool(role_patterns), "no fengarde_indexer index_patterns found in infra/opensearch/hardened-entrypoint.sh")
+    for n in sorted(names) + list(LEGACY_FLAT):
+        check(any(fnmatch.fnmatchcase(n, g) for g in role_patterns),
+              f"{n}: WS-3 writes this index but the hardened fengarde_indexer role patterns {role_patterns} miss it")
+    # ...and the role is pinned, so it cannot be widened silently (review of #293, finding 1): the exact list,
+    # no catch-all, no system index (.opendistro_security, .plugins-*), and every pattern names something WS-3
+    # writes or reads, or an index a contract template creates (`assets`, provisioned from assets.json).
+    check(role_patterns == ROLE_PATTERNS,
+          f"fengarde_indexer index_patterns changed: {role_patterns}, pinned {ROLE_PATTERNS}; "
+          f"update ROLE_PATTERNS only with a reason")
+    template_names = {g for tb in templates.values() for g in tb.get("index_patterns", []) if "*" not in g}
+    for g in role_patterns:
+        check(g.strip("*") != "" and not g.startswith("."),
+              f"fengarde_indexer pattern {g!r} is a catch-all or a system index")
+        check(any(fnmatch.fnmatchcase(n, g) for n in sorted(names) + list(LEGACY_FLAT) + sorted(template_names)),
+              f"fengarde_indexer pattern {g!r} matches no index WS-3 writes or reads, nor a template's index")
+
     # the policies keep their documented lifetimes (a typo here silently changes retention)
     expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
-                   "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400}
+                   "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400,
+                   "incident-graphs-365d": 365, "entities-365d": 365, "seal-400d": 400}
     for name, days in expect_days.items():
         pf = MAPPINGS / f"ism-{name}.json"
         if not pf.exists():
@@ -134,6 +207,10 @@ def main() -> int:
                 if tr.get("state_name") == "delete"]
         check(ages == [f"{days}d"], f"{name}: delete transition {ages}, expected ['{days}d']")
 
+    for name in ("entities-365d", "incident-graphs-365d"):
+        check(canonical.REHOME_AFTER_DAYS < expect_days[name],
+              f"{name}: canonical.REHOME_AFTER_DAYS ({canonical.REHOME_AFTER_DAYS}) must stay below the delete age")
+
     if FAILS:
         print(f"[FAIL] ism coverage: {len(FAILS)} problem(s)")
         for f in FAILS:
@@ -142,7 +219,9 @@ def main() -> int:
     print(f"[OK] ism coverage: {len(names)} written index names, "
           f"{sum(1 for v in covered_by.values() if v != 'EXEMPT')} covered by policy, "
           f"{sum(1 for v in covered_by.values() if v == 'EXEMPT')} exempt with reason; "
-          f"{len(inst)} policies installed by provision.sh")
+          f"{len(inst)} policies and {len(tmpl_inst)} index templates installed by provision.sh; "
+          f"hardened fengarde_indexer role pinned and covers every written and flat index; "
+          f"record-family templates use the ISM two-dot patterns")
     return 0
 
 

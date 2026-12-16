@@ -34,7 +34,7 @@ for fixture size — the adapter does not read it). No specimen value was
 invented. ``event_data_as_map: true`` is REQUIRED (the recipe sets it); in
 default mode Fluent Bit renders the event text under ``Message`` and the event
 data only as ``StringInserts``, which this adapter does not attempt to
-reverse-engineer (honest scope, see docs/input-adapters.md).
+reverse-engineer (honest scope, see docs/guides/input-adapters.md).
 
 Known limit (DST): Fluent Bit prints ``TimeCreated`` with the host's CURRENT UTC offset, not the offset in force when the
 event happened. The Windows 11 capture below reads ``2026-08-11 21:21:44 +0100`` while the host's own event log says

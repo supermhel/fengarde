@@ -121,7 +121,7 @@ def test_metrics() -> None:
            lossy["recall"]["value"] == round(2 / 3, 4) and lossy["precision"]["value"] == 1.0)
 
     # basis is part of the claim
-    wrong_basis = cl.grade_storyline("A", [dict(lk, basis="agent_session") for lk in emitted], truth, items)
+    wrong_basis = cl.grade_storyline("A", [dict(lk, basis="process_tree") for lk in emitted], truth, items)
     _check("(a) NEGATIVE: the right pair on the wrong basis matches nothing",
            wrong_basis["matched"] == 0 and wrong_basis["precision"]["value"] == 0.0)
 
@@ -402,11 +402,61 @@ def test_mutations() -> None:
                                                cl.MIN_PER_BASIS, cl.MAX_STORYLINE_SHARE) == (40, 4, 2, 15, 0.40))
 
 
+def test_declared() -> None:
+    """S12 review SF2: a declared (agent_session) link is never graded, so it can never be claimable."""
+    # the reviewer's probe: two storylines, each 8 agent_session + 8 process_tree truth links, all emitted
+    def mixed(story: str) -> tuple:
+        steps = [f"s{i}" for i in range(17)]
+        items = [item(story, s) for s in steps]
+        truth = [{"from": steps[i], "to": steps[i + 1], "basis": "agent_session" if i < 8 else "process_tree"}
+                 for i in range(16)]
+        emitted = [link(story, t["from"], t["to"], t["basis"]) for t in truth]
+        return items, truth, emitted
+
+    def probe() -> dict:
+        res = [cl.grade_storyline(s, e, t, i) for s, (i, t, e) in ((s, mixed(s)) for s in ("A", "B"))]
+        return cl.gate(res, res)
+
+    g = probe()
+    pooled = g["pooled"]
+    _check("(e) declared basis: agent_session truth links are non-gradable (reason declared_basis), never in n",
+           pooled["n_gradable"] == 16 and "agent_session" not in pooled["per_basis"]
+           and sum(1 for x in pooled["non_gradable"] if x["reason"] == "declared_basis") == 16,
+           f"n={pooled['n_gradable']} bases={sorted(pooled['per_basis'])}")
+    _check("(e) declared basis: agent_session never becomes a claimable basis and never counts toward MIN_BASES",
+           "agent_session" not in g["claimable_bases"] and pooled["declared_excluded"] == 16, str(g["claimable_bases"]))
+
+    # an unauthored agent_session link inside a graded storyline is not a false positive
+    items, truth, emitted = chain("A", 3)
+    extra = cl.grade_storyline("A", emitted + [link("A", "s0", "s2", "agent_session")], truth, items)
+    _check("(e) NEGATIVE: an unauthored agent_session link leaves precision at 3/3 (not a false link)",
+           extra["precision"]["value"] == 1.0 and extra["precision"]["n"] == 3 and extra["declared_excluded"] == 1,
+           f"{extra['precision']['k']}/{extra['precision']['n']}")
+    decl = cl.grade_storyline("A", emitted + [dict(link("A", "s0", "s2", "process_tree"), trust="declared")],
+                              truth, items)
+    _check("(e) any emitted link with trust 'declared' is excluded the same way, whatever its basis",
+           decl["precision"]["value"] == 1.0 and decl["declared_excluded"] == 1)
+
+    # MUTATION: a grader that grades declared links lets agent_session become claimable and adds a false link
+    orig = cl.declared_link
+    try:
+        cl.declared_link = lambda basis, trust=None: False
+        mg = probe()
+        mx = cl.grade_storyline("A", emitted + [link("A", "s0", "s2", "agent_session")], truth, items)
+        _check("(e) MUTATION: grading declared links makes agent_session claimable and costs precision (check FAILS)",
+               "agent_session" in mg["claimable_bases"] and mx["precision"]["value"] == 0.75,
+               f"{mg['claimable_bases']} {mx['precision']['value']}")
+    finally:
+        cl.declared_link = orig
+    _check("(e) the declared predicate is restored", "agent_session" not in probe()["claimable_bases"])
+
+
 def main() -> int:
     test_metrics()
     test_gradable()
     test_gate()
     test_mutations()
+    test_declared()
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")

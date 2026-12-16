@@ -11,7 +11,7 @@ Two backends behind one interface, selected like the window counter
 
 - ``MemoryTrackState`` -- the old dicts, default, zero-infra (BUS_BACKEND=memory).
 - ``RedisTrackState`` -- the same data in Redis so every replica, and a restarted
-  one, sees the same tracks. Design: docs/ws8-shared-correlator-state-design.md.
+  one, sees the same tracks. Design: docs/design/ws8-shared-correlator-state.md.
 
 Every Redis write is commutative and idempotent (entry keyed by its
 deterministic member id, first_seen = min, tactics = set-add), so replicas

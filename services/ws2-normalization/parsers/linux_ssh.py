@@ -106,6 +106,7 @@ _RHOST = re.compile(r"(?<!\S)rhost=(?P<ip>" + _IPTOKEN + r")(?:%\S*)?")
 
 class LinuxSshParser(Parser):
     SOURCE_TYPE = "linux_ssh"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "syslog"
     PRODUCT = {"name": "OpenSSH", "vendor_name": "OpenBSD"}

@@ -11,7 +11,7 @@ earlier scenario):
   stage-ws2   normalize_one() per event, closed loop (as fast as it goes).
               Latency = per-event service time.
   stage-ws4   Detector.process()+_emit() per pre-normalized event, closed
-              loop, full 46-rule set. Latency = per-event service time.
+              loop, every rule in contracts/rules. Latency = per-event service time.
   e2e         paced open loop at --rates: events "arrive" on a fixed
               schedule, one thread does ws2 -> ws4 -> ws3 (MemoryStore) per
               event. Latency = completion time minus scheduled arrival, so
@@ -21,7 +21,7 @@ earlier scenario):
 HONEST SCOPE: single Python process, in-memory sink instead of a bus (no
 Redis I/O), MemoryStore instead of OpenSearch, source mix is the three
 generators in fengarde_bench.py (linux_ssh / cisco_asa / generic_syslog), so
-most of the 46 rules are skipped by the class_uid prefilter. Numbers are
+most rules are skipped by the class_uid prefilter. Numbers are
 CPU-bound ceilings for THIS host, not production capacity.
 
 Run:  python tools/fengarde_loadtest.py                 # full matrix

@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       eval: ${{ steps.filter.outputs.eval }}
+      ha: ${{ steps.ha.outputs.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -77,6 +78,34 @@ jobs:
             echo "git diff failed -- running the eval jobs"
           fi
           echo "eval=$run_eval" >> "$GITHUB_OUTPUT"
+      - name: Does this PR touch anything the HA profile boots or job ha-live runs?
+        id: ha
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Pushes to main and manual runs always boot the HA profile.
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "ha=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fail closed, as above: a diff that cannot be read runs the job. The paths: every compose file and
+          # infra script, the index mappings provision-ha installs, all service code (the profile boots every
+          # service, and the job takes about 4 minutes), the HA tools and probes, this workflow, its pinned
+          # requirements and the Makefile.
+          # -z keeps unusual file names intact (grep -z reads NUL-separated names; ^ and $ anchor each name).
+          run_ha=true
+          if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/ha-changed.z"; then
+            if grep -qzE '^(infra/|contracts/opensearch-mappings/|services/|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|\.github/ci-requirements/|Makefile$)' "$RUNNER_TEMP/ha-changed.z"; then
+              run_ha=true
+            else
+              run_ha=false
+            fi
+          else
+            echo "git diff failed -- running ha-live"
+          fi
+          echo "ha=$run_ha" >> "$GITHUB_OUTPUT"
 
   fast-gate:
     runs-on: ubuntu-latest
@@ -268,12 +297,19 @@ jobs:
 
   # Roadmap R2, the one-minute path, as README "Try it" tells a stranger:
   # a clean runner, a fresh venv (system Pythons refuse a bare pip install, PEP 668),
-  # ONE pip install from pyproject.toml, ONE command. No ci-requirements, no
-  # PYTHONPATH, no repo scripts beyond what the README names. Required via the
-  # contract-tests aggregator below, so branch protection needs no new context.
-  # Deliberately not hash-pinned: --require-hashes here would test our CI lock
-  # files instead of the newcomer path. The stage-by-stage proof (skip any stage
-  # -> fail) is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
+  # the package installed from pyproject.toml, ONE command. No PYTHONPATH, no repo
+  # scripts beyond what the README names. Required via the contract-tests
+  # aggregator below, so branch protection needs no new context.
+  # Hash-pinned (Scorecard Pinned-Dependencies): PyYAML and the build backend come
+  # from one-minute-path.txt with --require-hashes, then the package installs with
+  # --no-deps --no-build-isolation so nothing unpinned is fetched. pip check fails
+  # the job if pyproject.toml gains a dependency the lock lacks; it does not catch a
+  # newer version. What this job does NOT test: a newcomer's plain `pip install -e .`
+  # resolves the newest PyYAML in >=6.0.2,<7 (newer than the locked 6.0.2) and builds
+  # in isolation with the newest setuptools. That literal command runs in
+  # .github/workflows/newcomer-path.yml (weekly, on demand, and on PRs touching the
+  # packaging inputs; not required). The stage-by-stage proof (skip any stage ->
+  # fail) is tools/test_fengarde_demo.py in run_all_tests.sh, tier fast.
   one-minute-path:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -284,8 +320,12 @@ jobs:
           python-version: "3.12"
       - name: python3 -m venv .venv
         run: python3 -m venv .venv
-      - name: pip install -e .
-        run: .venv/bin/pip install -e .
+      - name: pip install (hash-locked PyYAML + build backend)
+        run: .venv/bin/pip install --require-hashes -r .github/ci-requirements/one-minute-path.txt
+      - name: pip install -e . (no deps, no build isolation)
+        run: .venv/bin/pip install --no-deps --no-build-isolation -e .
+      - name: pip check (pyproject dependencies met by the lock)
+        run: .venv/bin/pip check
       - name: fengarde-demo
         run: .venv/bin/fengarde-demo --evidence-out "$RUNNER_TEMP/evidence.json"
       # Roadmap R3: the exported package checks out offline with the installed verifier.
@@ -532,11 +572,11 @@ jobs:
       # test-live, never actually run automatically" shape as the CAS test
       # above before this session fixed it. Needs only a single reachable
       # OPENSEARCH_URL (skips cleanly otherwise), so it belongs here --
-      # unlike test_opensearch_ha_failover_live.py (make test-live only,
-      # deliberately NOT wired here: it needs `docker compose kill` against
-      # a real 3-node HA profile, the same "needs actual multi-container
-      # orchestration control, not just a services: container" reason
-      # `make chaos`/`make ha-verify` also stay out of CI).
+      # unlike test_opensearch_ha_failover_live.py, which kills a node of a
+      # real 3-node HA cluster and so cannot run against a services:
+      # container. It runs in job ha-live (2026-12-15), which boots the HA
+      # profile itself, next to `make ha-verify`; `make chaos` runs in
+      # container-smoke.
       - name: Shared OpenSearchStore survives real concurrent request/response cycles
         env:
           OPENSEARCH_URL: http://localhost:9200
@@ -654,6 +694,12 @@ jobs:
           python-version: "3.12"
       - name: Owner-only env file, real Win32 path
         run: python tools/test_hardened_env.py
+      - name: Install PyYAML (pinned, hash-checked; the sender-token test imports check_open_surfaces)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: Per-sender tokens, add/revoke keep the env file owner-only (real Win32 path)
+        run: python tools/test_sender_tokens_hardened.py
+      - name: Sandbox capture kit, runs its counting functions on Windows PowerShell 5.1
+        run: python tools/test_lab_sandbox.py
 
   # React console (WS-7): the dev-tooling majors bumped in the supply-chain pin change (vite, vitest, plugin-react) are
   # only exercised by a real install, type-check, build and test run -- nothing else in CI builds the console.
@@ -664,12 +710,22 @@ jobs:
         working-directory: services/ws7-dashboard/app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
       - run: npm ci
       - run: npm run build
       - run: npm test
+      # H1 (register row cap-static-demo): the static demo (docs/console) is the demo-mode build. Build it from
+      # source into a scratch folder (the committed docs/console is left alone) and check that it still labels
+      # its data as recorded, in English and German.
+      - name: Demo build (npm run build:demo's vite command, into a scratch folder), labelled as recorded
+        run: |
+          npx vite build --mode demo --outDir "$RUNNER_TEMP/console-demo" --emptyOutDir
+          for label in "recorded lab data" "Recorded from a local lab run" "aufgezeichnete Labordaten" "Aufzeichnung eines lokalen Laborlaufs"; do
+            grep -rqF "$label" "$RUNNER_TEMP/console-demo/assets" || { echo "demo build lacks the label: $label"; exit 1; }
+          done
+          echo "demo build carries the recorded-data labels (EN, DE)"
 
   # M2 code-quality floor (PLAN_C Tier 2.3). Lint blocks; coverage blocks at the
   # MEASURED baseline (see tools/coverage_gate.py) not the unmet-for-WS-3 85%
@@ -694,7 +750,7 @@ jobs:
         run: |
           for ws in services/ws1-collectors services/ws2-normalization services/ws3-indexer \
                     services/ws4-detection services/ws5-ai services/ws6-inventory \
-                    services/ws8-correlation services/ws9-resolver services/shared tools \
+                    services/ws8-correlation services/ws9-resolver services/ws10-sealer services/shared tools \
                     eval/twin; do
             mypy "$ws" --explicit-package-bases --ignore-missing-imports
           done
@@ -770,6 +826,7 @@ jobs:
   # never reported healthy; fixed to 127.0.0.1 in infra/docker-compose.yml).
   container-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -805,14 +862,90 @@ jobs:
         env:
           FENGARDE_E2E_STRICT: "1"
         run: python tools/live_companion_e2e.py
+      # H1 (2026-12-15): the console click-through, the MFA sign-in, the Prometheus panel and the chaos test
+      # were recorded runs by hand (register rows hero-siem-anchor, cap-console, notdone-prometheus, cap-chaos
+      # in docs/claims.yml). They run here, on the stack this job built and booted. The chaos test kills
+      # services, so it is the last step.
+      - name: Lab attack for the console checks (two stages from one source; WS-8 joins them into an incident)
+        # Waits for the incident count to grow past what the earlier steps left, so the incident this attack
+        # makes is in OpenSearch (not just any earlier one) before check.mjs opens one.
+        run: |
+          # The baseline must be read, not assumed: a failed read stops the step (bash -eo pipefail) instead of
+          # counting as 0, which would let any earlier incident pass the wait.
+          before=$(curl -sf 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(int(json.load(sys.stdin)["count"]))')
+          count() { curl -s 'http://127.0.0.1:9200/incidents*/_count' | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' || echo 0; }
+          python tools/console_tour_traffic.py 127.0.0.1 5514 192.0.2.150
+          for _ in $(seq 1 60); do
+            n=$(count)
+            if [ "${n:-0}" -gt "${before:-0}" ]; then echo "incidents in OpenSearch: $before before the attack, $n after"; exit 0; fi
+            sleep 5
+          done
+          echo "no new incident in OpenSearch 5 minutes after the lab attack ($before before)"
+          exit 1
+      - name: Turn RBAC on (WS-3 recreated with a generated admin password) and write the CI test accounts file
+        # Same steps as tools/console_e2e/README.md. The three passwords are generated for this run, masked,
+        # and kept in the gitignored infra/.env.local-test that the console scripts read; nothing prints them.
+        run: |
+          umask 077
+          admin_pw=$(openssl rand -hex 16); analyst_pw=$(openssl rand -hex 16); readonly_pw=$(openssl rand -hex 16)
+          for v in "$admin_pw" "$analyst_pw" "$readonly_pw"; do echo "::add-mask::$v"; done
+          printf '%s\n' "FENGARDE_TEST_ADMIN_USER=admin" "FENGARDE_TEST_ADMIN_PASSWORD=$admin_pw" \
+            "FENGARDE_TEST_ANALYST_USER=ci-analyst" "FENGARDE_TEST_ANALYST_PASSWORD=$analyst_pw" \
+            "FENGARDE_TEST_READONLY_USER=ci-readonly" "FENGARDE_TEST_READONLY_PASSWORD=$readonly_pw" > infra/.env.local-test
+          FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite FENGARDE_ADMIN_PASSWORD="$admin_pw" \
+            docker compose -f infra/docker-compose.yml up -d --no-deps ws3-indexer
+          for _ in $(seq 1 60); do
+            if [ "$(docker compose -f infra/docker-compose.yml ps ws3-indexer --format '{{.Health}}')" = healthy ]; then
+              echo "ws3-indexer healthy with RBAC on"; exit 0
+            fi
+            sleep 3
+          done
+          echo "ws3-indexer did not report healthy after the RBAC restart"
+          docker compose -f infra/docker-compose.yml ps -a
+          exit 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"
+      - name: Console e2e deps (playwright-core only; it drives the runner's preinstalled Google Chrome)
+        run: npm ci --prefix tools/console_e2e --no-audit --no-fund
+      - name: Analyst and read_only accounts through the admin API
+        run: node tools/console_e2e/ci_accounts.mjs
+      - name: Console check.mjs, strict (three roles; no alarm row or no incident to open fails)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+        run: node tools/console_e2e/check.mjs
+      - name: Console MFA sign-in through the form (mfa.mjs)
+        run: node tools/console_e2e/mfa.mjs
+      - name: Start Prometheus (observability profile) and wait until every target in infra/prometheus.yml is up
+        run: |
+          # Every "- host:port" list item in infra/prometheus.yml, the same pattern prom.mjs reads.
+          want=$(grep -cE '^\s*-\s*[A-Za-z][A-Za-z0-9._-]*:[0-9]+\s*$' infra/prometheus.yml)
+          docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus
+          for _ in $(seq 1 40); do
+            up=$(curl -s http://127.0.0.1:9090/api/v1/targets | python -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(sum(x.get("health") == "up" for x in t))' || echo 0)
+            if [ "${up:-0}" -ge "$want" ]; then echo "prometheus targets up: $up of $want configured"; exit 0; fi
+            sleep 3
+          done
+          echo "prometheus did not report all $want configured targets up within 2 minutes"
+          curl -s http://127.0.0.1:9090/api/v1/targets || true
+          exit 1
+      - name: Console Prometheus panel (prom.mjs)
+        run: node tools/console_e2e/prom.mjs
+      - name: Install the chaos test's deps (hash-locked PyYAML + redis)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-redis.txt
+      - name: Chaos test (40 scenarios, pipeline services SIGKILLed mid-replay; zero lost, zero duplicate alerts)
+        # CHAOS_IP_OFFSET=100: scenarios use 203.0.113.101-140, clear of the companion e2e's .21 and .77 above.
+        env:
+          CHAOS_IP_OFFSET: "100"
+        run: python tools/chaos_test.py
       - name: Dump service logs on failure
         if: failure()
-        run: docker compose -f infra/docker-compose.yml logs --tail=200
+        run: docker compose -f infra/docker-compose.yml --profile observability logs --tail=200
       - name: Teardown
         if: always()
-        run: docker compose -f infra/docker-compose.yml down -v
+        run: docker compose -f infra/docker-compose.yml --profile observability down -v
 
-  # Roadmap S3b item g: the hardened profile (docs/hardened-profile.md) had been booted only by hand.
+  # Roadmap S3b item g: the hardened profile (docs/guides/hardened-profile.md) had been booted only by hand.
   # This job boots it on fresh volumes with secrets generated for the run, as an operator would
   # (hardened_env.py, the strict open-surface check, compose up), then checks it from outside with
   # tools/hardened_live_check.py: OpenSearch auth, closed host ports, the console and ingest over
@@ -838,11 +971,20 @@ jobs:
         run: sudo sysctl -w vm.max_map_count=262144
       - name: Generate the run's secrets (owner-only file, never printed)
         run: python tools/hardened_env.py --write infra/hardened.env
+      - name: Issue two per-sender ingest tokens (S3b h; the live check uses them)
+        run: |
+          python tools/hardened_env.py --add-sender ci-fw-01
+          python tools/hardened_env.py --add-sender ci-fw-02
       - name: Mask every generated value in the log (the failure step dumps service logs)
         run: |
           while IFS='=' read -r key value; do
             case "$key" in ''|'#'*) continue ;; esac
             [ -n "$value" ] && echo "::add-mask::$value"
+            # The sender list is "<id>=<token>,...": each token is masked on its own too.
+            if [ "$key" = FENGARDE_INGEST_SENDER_TOKENS ] && [ -n "$value" ]; then
+              IFS=',' read -ra pairs <<< "$value"
+              for pair in "${pairs[@]}"; do echo "::add-mask::${pair#*=}"; done
+            fi
           done < infra/hardened.env
       - name: Open-surface check, strict (as make up-hardened runs it)
         run: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
@@ -950,12 +1092,95 @@ jobs:
             docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml \
               --profile ha config >/dev/null
 
+  # README rows cap-ha and intro-built-for (docs/claims.yml): the HA profile, booted and killed. Boots the profile
+  # on fresh volumes (Redis primary + 2 replicas + 3 Sentinels, 3-node OpenSearch, the app services on Sentinel),
+  # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
+  # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
+  # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails (the README's CI-enforced bound); under 5 s
+  # and 7-8 s, outside the 5-7 s seen so far, are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
+  # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
+  # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a
+  # job skipped by `if` is not a pending check. Not a required check (the owner decides that).
+  ha-live:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.ha == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The HA profile as `make ha-up` runs it (Makefile COMPOSE + infra/docker-compose.ha.yml, profile ha).
+      COMPOSE_FILE: infra/docker-compose.yml:infra/docker-compose.ha.yml
+      COMPOSE_PROFILES: ha
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: OpenSearch needs vm.max_map_count >= 262144
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Generate the run's Redis password (masked, never printed)
+        run: |
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          echo "REDIS_PASSWORD=$pw" >> "$GITHUB_ENV"
+      - name: Boot the HA profile on fresh volumes
+        run: docker compose up -d --build
+      - name: Wait for the stack to report healthy
+        # Same wait as container-smoke (ps -a counts exited init jobs; pipe-delimited so an empty Health does not
+        # shift ExitCode). Three OpenSearch nodes forming a cluster take longer than one.
+        run: |
+          expected=$(docker compose config --services | wc -l)
+          for _ in $(seq 1 120); do
+            total=$(docker compose ps -a --services | wc -l)
+            ready=$(docker compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' \
+                    | awk -F'|' '($2=="running" && $3!="starting" && $3!="unhealthy") || ($2=="exited" && $4=="0") {c++} END{print c+0}')
+            if [ "$total" -eq "$expected" ] && [ "$ready" -eq "$expected" ]; then
+              echo "stack running ($ready/$expected)"; exit 0
+            fi
+            sleep 5
+          done
+          echo "stack did not reach healthy within 10 minutes"
+          docker compose ps -a
+          exit 1
+      - name: make ha-verify (two Redis master kills; promotion under 8 s, window state and acked writes kept)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+        run: make ha-verify PYTHON=python
+      - name: OpenSearch store indexes through a survivor after a node kill (round-robin)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+          OPENSEARCH_URL: http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203
+        run: python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
+      - name: Collect service logs on failure or cancel (Redis password scrubbed)
+        if: failure() || cancelled()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ha-logs"
+          docker compose ps -a > "$RUNNER_TEMP/ha-logs/ps.txt" 2>&1 || true
+          docker compose logs --timestamps --no-color > "$RUNNER_TEMP/ha-logs/compose.log" 2>&1 || true
+          # The password is hex (openssl rand -hex), so it is safe as a sed pattern.
+          if [ -n "${REDIS_PASSWORD:-}" ]; then
+            sed -i "s/${REDIS_PASSWORD}/***/g" "$RUNNER_TEMP/ha-logs/ps.txt" "$RUNNER_TEMP/ha-logs/compose.log"
+          fi
+          docker compose logs --tail=200 || true
+      - name: Upload service logs on failure or cancel
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ha-live-logs
+          path: ${{ runner.temp }}/ha-logs/
+          retention-days: 7
+      - name: Teardown
+        if: always()
+        run: docker compose down
+
   actionlint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: actionlint
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7  # v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816  # v2
       # actionlint catches malformed workflows; it does not check that a pin
       # points at a commit that exists. That is the `ossf/scorecard-action@v2`
       # failure verbatim, and it matters most for scorecard.yml, which has no

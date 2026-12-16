@@ -143,6 +143,32 @@ def atoms_from_causal_links(section: dict) -> dict[str, Any]:
     return out
 
 
+def atoms_from_reconstructed_links(section: dict) -> dict[str, Any]:
+    """ADR-012 S13: the reconstructed process link twin (``scenario_matrix.latest.json["reconstructed_links"]``).
+    Its own ``reconstructed/...`` namespace: a reconstructed link is never causal and never feeds a ``causal/...``
+    atom. Gating controls only (a reported row such as ``arrival_jitter`` has ``ok`` None and no atom)."""
+    out: dict[str, Any] = {}
+    for cell, v in sorted((section.get("gate") or {}).get("cells", {}).items()):
+        out[f"reconstructed/gate/{cell}/pass"] = v.get("verdict") == "pass"
+        out[f"reconstructed/gate/{cell}/n"] = v.get("n")
+        out[f"reconstructed/gate/{cell}/precision"] = v.get("precision")
+        out[f"reconstructed/gate/{cell}/precision_lb"] = v.get("precision_lb")
+    tr = section.get("tracker") or {}
+    out["reconstructed/recall"] = (tr.get("recall") or {}).get("value")
+    out["reconstructed/coverage"] = (tr.get("coverage") or {}).get("value")
+    an = section.get("ancestors") or {}
+    out["reconstructed/ancestors/precision"] = (an.get("precision") or {}).get("value")
+    out["reconstructed/ancestors/recall"] = (an.get("recall") or {}).get("value")
+    for b, v in sorted((an.get("by_hop") or {}).items()):
+        out[f"reconstructed/ancestors/hop/{b.replace('+', 'plus')}/precision"] = v.get("value")
+    for name, v in sorted((section.get("controls") or {}).items()):
+        if name == "never_causal":
+            out["reconstructed/never_causal"] = bool(v.get("ok"))
+        elif v.get("ok") is not None:
+            out[f"reconstructed/controls/{name}_ok"] = bool(v["ok"])
+    return out
+
+
 def atoms_from_layer_a(matrix: dict) -> dict[str, Any]:
     out: dict[str, Any] = {}
     base = matrix.get("baseline") or {}
@@ -378,6 +404,10 @@ def measure_artifacts() -> tuple[dict[str, Any], list[str], dict[str, Any]]:
             errors.append("scenario_matrix artifact has no causal_links section (re-run its lane)")
         else:
             atoms.update(atoms_from_causal_links(scenario_data["causal_links"]))
+        if "reconstructed_links" not in scenario_data:
+            errors.append("scenario_matrix artifact has no reconstructed_links section (re-run its lane)")
+        else:
+            atoms.update(atoms_from_reconstructed_links(scenario_data["reconstructed_links"]))
         try:
             oracles = _scenario_oracles()
             catalogue = _rule_catalogue()

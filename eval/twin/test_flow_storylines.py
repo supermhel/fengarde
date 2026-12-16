@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TWIN = Path(__file__).resolve().parent
 ADVERSARIAL = ROOT / "eval" / "adversarial"
 SERVICES = ROOT / "services"
-MEASURE = ROOT / "docs" / "adr" / "011-measurements"
+MEASURE = ROOT / "docs" / "design" / "adr" / "011-measurements"
 for _p in (str(ADVERSARIAL), str(TWIN), str(SERVICES)):
     if _p not in sys.path:
         sys.path.insert(0, _p)

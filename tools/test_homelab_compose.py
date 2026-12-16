@@ -90,10 +90,10 @@ for v, spec in home["volumes"].items():
     check(v in base["volumes"], f"homelab volume {v} is not declared in the base file")
     check("${FENGARDE_HOMELAB_VOL_PREFIX:-fengarde-homelab}-" in spec["name"], f"volume {v} ignores the prefix variable")
 
-# 6. docs/homelab.md quotes the real sum of the default memory limits.
+# 6. docs/guides/homelab.md quotes the real sum of the default memory limits.
 total = sum(to_mib(resolve(s["mem_limit"])) for s in hs.values() if "mem_limit" in s and "profiles" not in s)
-doc = (ROOT / "docs" / "homelab.md").read_text(encoding="utf-8")
-check(f"{total / 1024:.1f} GiB" in doc, f"docs/homelab.md does not state the limit sum {total / 1024:.1f} GiB ({total} MiB)")
+doc = (ROOT / "docs" / "guides" / "homelab.md").read_text(encoding="utf-8")
+check(f"{total / 1024:.1f} GiB" in doc, f"docs/guides/homelab.md does not state the limit sum {total / 1024:.1f} GiB ({total} MiB)")
 
 if FAILS:
     print("[FAIL] homelab compose:", *FAILS, sep="\n  - ")

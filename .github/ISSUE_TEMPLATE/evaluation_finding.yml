@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         For results you produced by checking FENGARDE's own claims: the claim register
-        ([CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/CLAIMS.md)), the scorecard
+        ([CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md)), the scorecard
         (`eval/SCORECARD.md`), the causal-link gate, the evidence verifier, or a step in REPRODUCE.md.
         A confirmation is a finding too. Please say exactly what you ran, so someone else can rerun it.
   - type: input

@@ -7,7 +7,7 @@
   default, `octet-counting` via `SYSLOG_TCP_FRAMING`; WP-1.2,
   `collectors/syslog_tcp_server.py`; TLS/RFC 5425 is the follow-up PR),
   **live HTTP/JSON over TCP** (`POST /v1/ingest`, default `127.0.0.1:8554`,
-  WP-1.1; see `docs/ingest-http.md`), plus mock SNMP/NetFlow sources (see
+  WP-1.1; see `docs/guides/ingest-http.md`), plus mock SNMP/NetFlow sources (see
   Mocks) — live SNMP/NetFlow transports are not yet wired.
 - Contracts: B (bus topics).
 
@@ -36,6 +36,37 @@
     peers. Dispatch, rate limiting (token buckets) and the spool fallback
     (`SYSLOG_TCP_SPOOL_PATH`) are the shared `SyslogDispatcher` used by UDP.
     TLS (RFC 5425) is the follow-up PR.
+  - **Extra syslog listeners with a declared `source_type`**
+    (`collectors/extra_listeners.py`, `SYSLOG_EXTRA_LISTENERS`): optional
+    extra UDP/TCP ports, each declared for one text-line parser, e.g.
+    `SYSLOG_EXTRA_LISTENERS="5516/udp=cisco_asa,5517/tcp=linux_ssh"`. Every
+    line on such a port is produced with `source_type=<declared>` instead of
+    `generic_syslog`; record shape, `meta` and partition key (peer IP) are
+    otherwise the same as the main ports. Mapping is by port, never by peer
+    IP: behind a relay every line has the relay's address. Only text-line
+    types are declarable (`collectors/text_line_types.py`:
+    `cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`,
+    `siemens_netsyslog`; equal to
+    ws2's `parsers.TEXT_LINE_SOURCE_TYPES`, cross-checked by
+    `test_port_source_type.py`). Grammar `PORT/PROTO=SOURCE_TYPE`, comma
+    separated, at most 16; an empty entry, a bad port or protocol, a
+    non-text type, a repeated `PORT/PROTO` or a port the main listeners,
+    the HTTP ingest or the health endpoint use is refused. A refused spec or
+    a failed bind is logged and makes `/health` answer 503 (`extra syslog
+    listener <PORT/PROTO> is not running`). The extra listeners share the
+    main UDP listener's dispatcher, else the main TCP listener's (token
+    buckets, spool, counters, per-source metrics; only the owner drains the
+    spool); UDP host/worker knobs and TCP host/framing/limit knobs are the
+    main ones'. Caveats: with neither main listener running they get a
+    dispatcher of their own with NO spool, and each extra TCP port has its
+    own `SYSLOG_TCP_MAX_CONNECTIONS` budget (up to 16 ports x the limit
+    connection threads). `/metrics`
+    adds `syslog_extra_listeners`, `syslog_extra_listeners_running` and
+    `syslog_declared_events_produced_<type>`. WS-2 treats the declared type
+    as authoritative, and a line its parser declines falls back to the
+    unidentified-syslog path instead of dead-lettering (see
+    `services/ws2-normalization/INTERFACE.md` → Routing). Recipe:
+    `docs/guides/shipping/network-gear.md` → "One port per product".
   - **HTTP/JSON ingest specifics** (`collectors/http_json_collector.py`):
     `POST /v1/ingest?source_type=<registered parser>` with an NDJSON body
     (default) or a JSON array (`format=json-array`). `source_type` comes from
@@ -45,20 +76,65 @@
     unknown → 400. Each record becomes
     `{source_type, raw: <the record>, meta: {received_at, ingest_id, format,
     trace_id, tenant_id}}` — `raw` is the wire record (the parser's own key
-    convention), `meta.format` is `ndjson`/`json-array`. Bearer token
+    convention), `meta.format` is `ndjson`/`json-array`. **Text-line types**
+    (`collectors/text_line_types.py`) are the exception, because their parsers
+    read `raw` as one string: a bare JSON string record, or the first string
+    `message` / `raw` / `line` of an object (trailing CR/LF stripped), becomes
+    `raw`; an object WS-2's journald/Docker adapters WILL rewrite (decided by
+    `collectors/adapter_mirror.py`, a copy of their rules drift-checked
+    against `adapt_record` by `test_port_source_type.py`) passes through
+    unchanged; a line must be one line (no embedded LF in `message`/`raw`/
+    `line`; a journald `MESSAGE` or Docker `log` may span lines, which the
+    adapter keeps as one event) of at most 64 KiB of UTF-8. A record with no
+    usable line, a journald/Docker object the adapters would decline, an
+    embedded LF in an unwrapped line or an oversized line makes the whole request
+    a 422 with nothing produced (`http_text_line_rejected` counts the records;
+    `errors` lists the first 20). Before this, such a batch got 200/202 and
+    every record dead-lettered in WS-2. Bearer token
     (`FENGARDE_INGEST_TOKEN`) required; 401 otherwise. Optional per-sender
     tokens (`FENGARDE_INGEST_SENDER_TOKENS_FILE`, one `<sender_id> <token>`
     per line; one id on several lines = rotation): a request presenting one
     gets `meta.sender_auth = {method: "token", id: <sender_id>}`, the only
-    input that makes a causal key `observed` (ADR-012 amendment S2). The
-    shared token and the peer address never set it. Body cap → 413,
+    input that makes a causal key `observed` (ADR-012 amendment S2), signed in
+    `meta.sender_auth_sig` (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`, at least
+    32 characters, 8 of them distinct, the same value in ws2; per-sender tokens without it are
+    refused and ws1 exits with status 2). The shared token and the peer address
+    never set it. Body cap → 413,
     per-source rate limit (reuses the syslog tenant/source token buckets; keyed by
-    (sender, label) under a per-sender token) → 429,
-    malformed records counted in `skipped` (never abort the batch), bus down →
+    (sender, label) under a per-sender token, at most 64 labels per sender, the
+    rest share one overflow bucket, counted in `http_sender_label_overflow`) → 429,
+    malformed records counted in `skipped` (never abort the batch; also a record
+    that cannot be serialised for the digest or the bus), bus down →
     spool (202) or 503 without a spool. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
-    contract detail and response precedence: `docs/ingest-http.md`.
+    contract detail and response precedence: `docs/guides/ingest-http.md`.
+    **Client certificates (ADR-012 S2-M, opt-in):** with `INGEST_MTLS_CERT_FILE`,
+    `INGEST_MTLS_KEY_FILE` and `INGEST_MTLS_CLIENT_CA_FILE` set (optional
+    `INGEST_MTLS_CRL_FILE`, `INGEST_MTLS_HOST`, `INGEST_MTLS_PORT` default 8555),
+    a second HTTPS listener takes the same `POST /v1/ingest` and requires a client
+    certificate chained to the client CA (TLS 1.2+, strict X.509, `clientAuth`,
+    CRL checked when set). The subject CN (exactly one, `[A-Za-z0-9._:@-]{1,64}`)
+    is the sender: `meta.sender_auth = {method: "mtls", id: <CN>}`, signed like a
+    token id (so `FENGARDE_SENDER_AUTH_KEY` is required). No shared token, no
+    proxy headers, no spool (503 when the bus is down), optionally at most
+    `INGEST_MTLS_MAX_CONN_PER_PEER` connections per address (default 0 = off:
+    NAT senders share one address). A certificate
+    without a usable CN gets 403; a failed handshake never reaches HTTP. Metrics
+    `mtls_http_*` (incl. `mtls_http_tls_handshake_failed`, `_tls_cert_rejected`,
+    `_conn_refused_peer`).
+    With `SYSLOG_TLS_CERT_FILE`, `SYSLOG_TLS_KEY_FILE`, `SYSLOG_TLS_CLIENT_CA_FILE`
+    (optional `SYSLOG_TLS_CRL_FILE`, `SYSLOG_TLS_HOST`, `SYSLOG_TLS_PORT` default
+    6514) a syslog-over-TLS listener (RFC 5425, octet-counting framing) does the
+    same per connection: `method: "syslog_tls"`, the id re-checked against the
+    certificate's expiry on every read (`tls_syslog_tls_cert_expired`); per-address
+    cap `SYSLOG_TLS_MAX_CONN_PER_PEER` (default: the connection cap). It has
+    its own dispatcher and rate budget (`tls_events_*`), writing to the UDP
+    listener's spool when there is one. Any `INGEST_MTLS_*` / `SYSLOG_TLS_*`
+    variable switches its listener on; a half-configured listener, an
+    unreadable file, a CA file without a CA, or a CRL file without a CRL, with
+    a certificate, past its nextUpdate, not yet valid, or missing a CA's CRL
+    (by key identifier) stops ws1 with status 2.
 - Topic `assets.updates` — `{mac, ip, hostname, seen_at}`, partition key = mac (fallback ip).
 
 ## Backpressure (B2, F4)

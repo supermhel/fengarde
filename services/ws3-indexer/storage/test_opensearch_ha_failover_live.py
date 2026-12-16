@@ -26,6 +26,9 @@ resilience claim specifically, which nothing else exercises.
 Run (with the HA profile up):
     OPENSEARCH_URL=http://opensearch-1:9200,http://opensearch-2:9200,http://opensearch-3:9200 \
     python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
+
+From the host, use the published ports instead (127.0.0.1:9201,9202,9203), as CI job ha-live does.
+With FENGARDE_E2E_STRICT=1 (that job boots the profile itself) a skip is a failure.
 """
 from __future__ import annotations
 
@@ -43,6 +46,13 @@ sys.path.insert(0, str(HERE.parent))  # for `storage`
 from storage.opensearch import OpenSearchStore  # noqa: E402
 
 FAILS: list[str] = []
+_STRICT = os.getenv("FENGARDE_E2E_STRICT", "").strip().lower() in ("1", "true", "yes")
+
+
+def _skip(msg: str) -> None:
+    """A precondition is missing: skip (exit 0), or fail (exit 1) under FENGARDE_E2E_STRICT."""
+    print(f"[FAIL: unexpected skip] {msg}" if _STRICT else f"[SKIP] {msg}")
+    sys.exit(1 if _STRICT else 0)
 
 
 def check(cond, msg):
@@ -173,9 +183,8 @@ def _test_writer_survives_node_kill(store: OpenSearchStore, index: str,
     try:
         _kill_container(container)
     except _DockerUnavailable:
-        print("[SKIP] HA failover: `docker` is not available on this host "
+        _skip("HA failover: `docker` is not available on this host "
               "-- skipping the live kill, not claiming it happened")
-        return
     except RuntimeError as exc:
         # docker IS available but the kill itself failed (wrong container
         # name, container already stopped, daemon refused, ...) -- this is a
@@ -231,22 +240,19 @@ def main() -> None:
     # would legitimately leave no survivor to fail over to (see
     # _nodes_from_env's docstring for why there is no single-node fallback).
     if len(nodes) < 3:
-        print(f"[SKIP] test_opensearch_ha_failover_live: OPENSEARCH_URL must "
+        _skip(f"test_opensearch_ha_failover_live: OPENSEARCH_URL must "
               f"name all 3 HA nodes (comma-separated); got {nodes or 'none'}. "
               "Bring up `docker compose -f infra/docker-compose.ha.yml up -d` "
               "and set OPENSEARCH_URL=http://opensearch-1:9200,"
               "http://opensearch-2:9200,http://opensearch-3:9200 "
               "(make test-live).")
-        return
     if not all(_reachable(n) for n in nodes):
-        print(f"[SKIP] test_opensearch_ha_failover_live: not all nodes reachable "
+        _skip(f"test_opensearch_ha_failover_live: not all nodes reachable "
               f"({nodes}). Bring up `docker compose -f infra/docker-compose.ha.yml "
               "up -d` (3-node OpenSearch) to run this lane (make test-live).")
-        return
     if not _docker_available():
-        print("[SKIP] test_opensearch_ha_failover_live: `docker` is not "
+        _skip("test_opensearch_ha_failover_live: `docker` is not "
               "available on this host -- cannot perform the live kill.")
-        return
 
     store = OpenSearchStore(url=",".join(nodes))
     index = "events-ha-livetest"

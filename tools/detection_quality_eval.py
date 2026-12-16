@@ -7,7 +7,7 @@ overall macro-F1, and exits non-zero if the macro-F1 drops below a deliberately
 low floor (0.5) — a trip-wire for catastrophic regressions, not a quality bar.
 
 This is *engine-versus-labels* agreement, NOT real-world detection fidelity.
-See ``docs/detection-quality.md`` for the full method and the honest caveats
+See ``docs/guides/detection-quality.md`` for the full method and the honest caveats
 (especially the two intentionally adversarial ``common_after_hours_admin``
 labels that keep precision/recall from being trivially 1.0).
 
@@ -32,7 +32,7 @@ RULES_DIR = ROOT / "contracts" / "rules"
 ALLOWLISTS_DIR = ROOT / "contracts" / "allowlists"
 
 # The macro-F1 below which the gate goes red. Deliberately low and honest (see
-# docs/detection-quality.md): it only exists to catch a catastrophic regression
+# docs/guides/detection-quality.md): it only exists to catch a catastrophic regression
 # (e.g. evaluate() or load_rules silently breaking so nothing fires -> recall 0
 # -> macro-F1 0), not to assert a quality level.
 FLOOR = 0.5
@@ -86,7 +86,7 @@ CORPUS: list[dict] = [
         # Deliberately adversarial label #1 (false negative): an off-hours admin
         # act with NO usable `time`. The engine's outside_hours predicate is
         # fail-closed -> stays silent, so the engine disagrees with this label by
-        # design. Keeps recall < 1.0. See docs/detection-quality.md.
+        # design. Keeps recall < 1.0. See docs/guides/detection-quality.md.
         "name": "ah_no_time",
         "note": "off-hours admin logon but timestamp missing -> engine fail-closed, FN by design",
         "event": {"class_uid": 1002, "activity_id": 2,

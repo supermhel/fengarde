@@ -1,0 +1,37 @@
+{
+  "policy": {
+    "description": "FENGARDE retention: WS-8 incident graphs, day-bucketed by oldest edge, delete 365 days after index creation. A record updated while its bucket is older than 330 days is written into the current bucket first (WS-3 canonical.py). The pattern needs the two dots of a day suffix so that it never matches the older flat incident-graphs and incident-graphs-{tenant} indices.",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_index_age": "365d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": [
+          "incident-graphs-*.*.*"
+        ],
+        "priority": 100
+      }
+    ]
+  }
+}

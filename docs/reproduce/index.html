@@ -35,6 +35,7 @@
       <a href="../reproduce/" data-i18n="nav_repro" aria-current="page">Reproduce</a>
       <a href="../demo/" data-i18n="nav_demo">Demo</a>
       <a href="../rules/" data-i18n="nav_rules">Rules</a>
+      <a href="../attack/" data-i18n="nav_attack">ATT&amp;CK</a>
     </nav>
     <span class="spacer"></span>
     <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
@@ -60,7 +61,7 @@
       </li>
       <li class="step" id="verify">
         <div><h3 class="cond"><span data-i18n="rp_sv_t">Check an evidence package offline</span></h3><p data-i18n="rp_sv_p">fengarde-verify recomputes every block hash, every link and the chain head of an exported package, with no stack, network or service config, and names the block that fails. A pass shows the file is internally consistent, not that the stored data is unchanged: the package is rebuilt from the store on each request and is not signed.</p>
-          <div class="chips"><a class="claim" data-claim="try-verify-evidence" href="../claims/#try-verify-evidence"><span class="badge s-pass">PASS</span><span class="ct"><code>fengarde-verify FILE</code> checks an exported evidence package offline and names the failing block; internal consistency only, not proof the stored data is unchanged since ingest.</span><span class="cid">try-verify-evidence</span></a><a class="claim" data-claim="evidence-tamper-evident" href="../claims/#evidence-tamper-evident"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store).</span><span class="cid">evidence-tamper-evident</span></a></div></div>
+          <div class="chips"><a class="claim" data-claim="try-verify-evidence" href="../claims/#try-verify-evidence"><span class="badge s-pass">PASS</span><span class="ct"><code>fengarde-verify FILE</code> checks an exported evidence package offline and names the failing block; internal consistency only, not proof the stored data is unchanged since ingest.</span><span class="cid">try-verify-evidence</span></a><a class="claim" data-claim="evidence-tamper-evident" href="../claims/#evidence-tamper-evident"><span class="badge s-pass">PASS</span><span class="ct">For the alert and event blocks an evidence package v2 marks sealed, fengarde-verify with a pinned --trusted-key detects a change made to the stored document after sealing: the block fails (its proof or content does not match the signed checkpoint, or it matches no sealed version). With a pinned key, unsealed and pending blocks fail unless --allow-unsealed is given, and a v1 package fails; incident and graph blocks are listed, not verified. A rollback to an earlier sealed version reads superseded in the package WS-3 builds from the store, but superseded is not signed: sealed means a version FENGARDE recorded, not the newest one.</span><span class="cid">evidence-tamper-evident</span></a></div></div>
 <pre class="cmd"><span class="p">$</span> fengarde-demo --evidence-out pkg.json
 <span class="p">$</span> fengarde-verify pkg.json</pre>
       </li>
@@ -91,12 +92,12 @@
     <div>
         <h2 class="big cond" data-i18n="rp_exists_h">Read now</h2>
         <ul class="linklist" style="margin-top:22px">
-          <li><a href="https://github.com/supermhel/fengarde/blob/main/REPRODUCE.md" data-i18n="rp_e0">REPRODUCE.md, every outside check with what a pass shows and what it does not</a></li>
-          <li><a href="https://github.com/supermhel/fengarde/blob/main/TESTING.md" data-i18n="rp_e5">TESTING.md, run it on your own machine and tell us how it went</a></li>
-          <li><a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md" data-i18n="rp_e1">CLAIMS.md, the rendered register</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/guides/reproduce.md" data-i18n="rp_e0">REPRODUCE.md, every outside check with what a pass shows and what it does not</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/guides/testing.md" data-i18n="rp_e5">TESTING.md, run it on your own machine and tell us how it went</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md" data-i18n="rp_e1">CLAIMS.md, the rendered register</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/README.md#try-it" data-i18n="rp_e2">README, Try it</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/SSOT.md" data-i18n="rp_e3">SSOT.md, proven versus claimed</a></li>
-          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/console-demo.md" data-i18n="rp_e4">How the console demo is built</a></li>
+          <li><a href="https://github.com/supermhel/fengarde/blob/main/docs/guides/console-demo.md" data-i18n="rp_e4">How the console demo is built</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/tools/fengarde_demo.py">tools/fengarde_demo.py</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/tools/verify_evidence.py">tools/verify_evidence.py</a></li>
           <li><a href="https://github.com/supermhel/fengarde/blob/main/run_all_tests.sh">run_all_tests.sh</a></li>
@@ -111,7 +112,7 @@
     <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
     <div class="foot-row">
       <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
-      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a> · <a href="../attack/" data-i18n="nav_attack">ATT&amp;CK</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
     </div>
   </div>
 </footer>

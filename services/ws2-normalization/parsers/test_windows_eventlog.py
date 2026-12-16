@@ -277,7 +277,10 @@ class TestWindowsLogonKeys(unittest.TestCase):
                            ProcessId="0x10", Computer="wks-jdoe"))
         proc = ev["actor"]["process"]
         self.assertNotIn("uid", proc)
-        self.assertNotIn("parent_process", proc)
+        # ADR-012 S13: 4688 now carries the parent PID (and name) for the lineage tracker, but never a uid, so ws4
+        # still derives no proc key from it (pid_only).
+        self.assertEqual(proc["parent_process"].get("pid"), 16)
+        self.assertNotIn("uid", proc["parent_process"])
         self.assertNotIn("session", ev["actor"])
         self.assertNotIn("key_scope", ev["siem"])
 

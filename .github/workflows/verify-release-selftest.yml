@@ -1,0 +1,48 @@
+# Self-test of verify-release.yml's workflow_call path, the one release.yml uses after a tag push.
+#
+# release.yml's last job (`verify`) calls verify-release.yml through workflow_call with the pushed tag. That job
+# only runs on a tag push, so without this file the called path would first run on a real release. This workflow
+# calls verify-release.yml the same way on every PR that edits either workflow (or this file): the same `uses:`,
+# the same job-level permissions (contents: read, packages: read) and a non-empty `tag` input, here the latest
+# release. What it does not exercise is release.yml's own `needs:` and `if:` on the `verify` job; those stay
+# untested until the next tag push.
+
+name: Verify release self-test (workflow_call)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/verify-release.yml"
+      - ".github/workflows/verify-release-selftest.yml"
+      - ".github/workflows/release.yml"
+
+permissions: {}
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # read the latest release's tag
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - name: Resolve the latest release tag
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          # verify-release.yml validates the tag again; this only refuses an empty answer.
+          [ -n "$TAG" ] || { echo "no published release found" >&2; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Latest release: $TAG"
+
+  verify:
+    needs: latest
+    permissions:
+      contents: read    # download the release assets
+      packages: read    # read image manifests and signatures on GHCR
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      tag: ${{ needs.latest.outputs.tag }}

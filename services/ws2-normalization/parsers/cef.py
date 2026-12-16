@@ -52,6 +52,7 @@ def _parse_extension(ext: str) -> dict:
 
 class CefParser(Parser):
     SOURCE_TYPE = "cef"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "cef"
     PRODUCT = {"name": "CEF appliance", "vendor_name": "various"}

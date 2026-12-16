@@ -49,7 +49,7 @@ echo "Installing ISM retention policies ..."
 # Idempotent: create-PUT first; if the policy already exists, re-PUT with
 # the stored _seq_no/_primary_term (ISM's required update handshake). The
 # seq/primary parse uses sed because the provision container is curl-only.
-for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d; do
+for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d incident-graphs-365d entities-365d seal-400d; do
   if curl $AUTH -sf -X PUT "$OS/_plugins/_ism/policies/$pol" \
        -H 'Content-Type: application/json' \
        --data-binary "@/mappings/ism-$pol.json" >/dev/null 2>&1; then
@@ -79,7 +79,7 @@ echo "Installing index templates ..."
 # Fail loudly instead: curl's exit status catches transport + HTTP >=400
 # (-f), and the response BODY is additionally grepped for OpenSearch's
 # "acknowledged":true so a 200-with-error-body can't slip through as success.
-for tmpl in events-common events-bank events-dc assets alerts reports incidents; do
+for tmpl in events-common events-bank events-dc assets alerts reports incidents entities incident-graphs seal-checkpoints seal-receipts; do
   echo " - template $tmpl"
   body=$(curl $AUTH -fsS -X PUT "$OS/_index_template/$tmpl" \
     -H 'Content-Type: application/json' \

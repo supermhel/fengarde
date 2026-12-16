@@ -359,6 +359,42 @@ class TestMcpAgentParser(unittest.TestCase):
         self.assertFalse(event["unmapped"]["mcp"]["is_egress_call"])
         self.assertNotIn("egress_domain", event["unmapped"]["mcp"])
 
+    # --- ADR-012 agent_session key scope (roadmap S12) ---------------------------------------------------------
+
+    def test_agent_session_stamps_runtime_scope(self):
+        event = PARSER.parse(_raw({"ts": 1751500000000, "session_id": "sess-1", "agent": " claude-code ",
+                                   "server": "filesystem", "tool": "read_file", "arguments": {}}))
+        self.assertEqual(event["siem"]["key_scope"], {"sensor": "mcp_agent", "runtime": "claude-code"})
+        self.assertNotIn("host", event["siem"]["key_scope"])
+        self.assertEqual(event["unmapped"]["mcp"]["session_id"], "sess-1")  # value unchanged for the rules
+        self.assertEqual(validate(event), [])
+
+    def test_agent_id_aliases_give_the_runtime(self):
+        for field in ("agent_id", "agentId"):
+            event = PARSER.parse(_raw({"session_id": "s-9", field: "bot-7", "tool": "read_file"}))
+            self.assertEqual(event["siem"]["key_scope"]["runtime"], "bot-7", field)
+
+    def test_no_scope_without_agent_id(self):
+        """A bare session id is not unique across agent runtimes: no scope, so WS-4 emits no agent key."""
+        event = PARSER.parse(_raw({"session_id": "sess-42", "tool": "read_file"}))
+        self.assertNotIn("key_scope", event["siem"])
+
+    def test_no_scope_for_unusable_session_or_agent(self):
+        cases = [
+            {"agent": "claude-code"},                                  # no session id
+            {"session_id": "", "agent": "claude-code"},
+            {"session_id": "-", "agent": "claude-code"},
+            {"session_id": "null", "agent": "claude-code"},
+            {"session_id": "s" * 129, "agent": "claude-code"},         # over-length: dropped, never truncated
+            {"session_id": 42, "agent": "claude-code"},                # not a string
+            {"session_id": "sess-1", "agent": "   "},
+            {"session_id": "sess-1", "agent": "a" * 129},
+            {"session_id": "sess-1", "agent": 7},
+        ]
+        for extra in cases:
+            event = PARSER.parse(_raw({"tool": "read_file", **extra}))
+            self.assertNotIn("key_scope", event["siem"], extra)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

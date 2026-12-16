@@ -8,7 +8,7 @@ reference) with use_lua=True on identical input:
     short windows (so entries age out and keys expire). Every returned count must
     be equal, and after each batch the stored zset (members + scores) and the
     key TTLs (+-1 s) must match key by key.
- 2. Detector parity: the real WS-4 Detector (all 46 rules) fed the same normalized
+ 2. Detector parity: the real WS-4 Detector (every rule in contracts/rules) fed the same normalized
     event stream (brute force bursts, password spray / credential stuffing across
     many IPs, port-scan-like fan-out, out-of-order and a replayed second pass for
     at-least-once redelivery) once per counter variant. The alert_id sequences must

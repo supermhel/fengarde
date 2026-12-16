@@ -295,7 +295,7 @@ def test_symlink_member_escaping_staging_is_rejected():
 
 # ---------------------------------------------------------------------------
 # PR #167 review-fix regressions (findings 1-6). Each was reproduced FAILING
-# on 78392d0 before the fix in backup.py / restore.py / docs/upgrade.md.
+# on 78392d0 before the fix in backup.py / restore.py / docs/guides/upgrade.md.
 # ---------------------------------------------------------------------------
 import os  # noqa: E402
 import subprocess  # noqa: E402
@@ -389,13 +389,13 @@ def test_f2_unconfigured_stores_are_declared_not_silent():
 
 
 def test_f2_docs_no_invented_keystore_fallback():
-    text = (ROOT / "docs" / "upgrade.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "guides" / "upgrade.md").read_text(encoding="utf-8")
     check("/data/keystore.db" not in text,
-          "F2: docs/upgrade.md must not name the invented /data/keystore.db fallback")
+          "F2: docs/guides/upgrade.md must not name the invented /data/keystore.db fallback")
 
 
 def test_f1_runbook_documents_volume_extraction_and_untested_status():
-    text = (ROOT / "docs" / "upgrade.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "guides" / "upgrade.md").read_text(encoding="utf-8")
     check("docker run --rm" in text and "-v" in text,
           "F1: runbook must document extracting named-volume stores before running backup.py")
     check("untested" in text.lower() or "not been run" in text.lower(),
@@ -737,7 +737,7 @@ def test_pr167_third_review_fixes():
         check("checksum mismatch" in text and "not deliberate tampering" in text
               and "or tampered" not in text,
               f"checksum message must say corruption-only, got {text!r}")
-    doc = (ROOT / "docs" / "upgrade.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "guides" / "upgrade.md").read_text(encoding="utf-8")
     check("not** deliberate tampering" in doc, "docs must say the manifest hash does not detect tampering")
 
     # 1. runbook re-injection fixes ownership per volume

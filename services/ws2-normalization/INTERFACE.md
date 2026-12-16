@@ -22,7 +22,7 @@
   `entries: [{cidr, country}]` shape holding your own egress prefixes to change that (gap-hunt R4-129). Lookups scan the
   list (behind a bounded LRU), so it suits tens to thousands of prefixes, not a full GeoIP database.
 
-Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's (see `docs/shipping/windows.md`). Read per record; an invalid zone is ignored with one warning.
+Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's (see `docs/guides/shipping/windows.md`). Read per record; an invalid zone is ignored with one warning.
 
 ## Routing (`parsers/__init__.py::resolve`)
 - A registered `source_type` is authoritative: an explicit product label (e.g.
@@ -39,6 +39,18 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   A syslog-header-wrapped CEF record (`<134>Oct 11 22:14:15 relay01 CEF:0|...`)
   is unwrapped (`generic_syslog._unwrap_syslog_message`) and parsed by `cef`
   (test_syslog_udp_routing.py test_3b).
+- **Declared text-line type, line declined:** when the payload's `source_type`
+  is a text-line type other than `generic_syslog` (`Parser.TEXT_LINE`, the set
+  `parsers.TEXT_LINE_SOURCE_TYPES`: `cef`, `cisco_asa`, `dns_query`,
+  `linux_ssh`), `raw` is a non-JSON string and that parser returns None, the
+  line is not dead-lettered: `parsers.resolve_declined` gives it what an
+  unidentified syslog line gets (the content sniff, the declined parser
+  excluded, then `generic_syslog`). The event carries
+  `unmapped.declared_source_type` and `/metrics` counts it in
+  `declared_text_fallback`. Typical sources: a ws1 port declared for one
+  product (`SYSLOG_EXTRA_LISTENERS`) that a relay also feeds other lines, or an
+  HTTP batch of text lines. A raising parser, JSON-shaped `raw` and structured
+  types dead-letter exactly as before (`test_port_source_type.py`).
 - Missing/unknown `source_type`: the same text sniff with `generic_syslog` as the
   catch-all; structured (JSON/dict) payloads go through the field/value sniff,
   and an ambiguous payload returns None → dead-letter.
@@ -58,8 +70,15 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   and `meta.source` -> `siem.sender.source` from ws1's `meta` ONLY (sanitised,
   capped at 128, omitted when absent or not a string), and `meta.sender_auth`
   -> `siem.sender.auth = {method, id}` (ADR-012 amendment S2: written by the ws1
-  HTTP listener only for a per-sender token; copied only when both parts are
-  strings of at most 128 characters, never truncated). Any `siem.sender` a parser
+  HTTP listener only for a per-sender token; copied only when ws1's signature
+  `meta.sender_auth_sig` verifies under `FENGARDE_SENDER_AUTH_KEY`, which must be
+  the same value as ws1's (`shared/sender_auth.py`; checked on the payload as
+  received, before a shipper adapter rewrites it; drops are counted on `/metrics`:
+  `sender_auth_rejected` when WS-2 has a usable key and the signature is missing,
+  malformed or wrong (also when ws1 signs with a different key: if every
+  per-sender event is rejected, compare the two keys first), `sender_auth_unkeyed`
+  when WS-2 has no usable key, so nothing is copied), and only when both
+  parts are strings of at most 128 characters, never truncated). Any `siem.sender` a parser
   put on the event is DROPPED first, so meta is the only source. Sender fields in
   the record body are ignored; `source` is a self-label for display, never an
   authorization decision.
@@ -68,7 +87,10 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   `windows_eventlog` (4624 TargetLogonId, 4672/4648 SubjectLogonId) and `active_directory` (4624 TargetLogonId) set
   `actor.session.uid`. All values go through `shared.causal_keys` canonicalisers; a rejected value (null GUID, `0x0`,
   `-`, over-length) is dropped. A key is written only together with `siem.key_scope = {host, sensor}` (host = the
-  record's `Computer`; no host, no key; `boot` stays absent). 4688 sets no process uid. Fixtures are template-derived,
+  record's `Computer`; no host, no key; `boot` stays absent). 4688 sets no process uid.
+  `mcp_agent` (ADR-012 `agent_session`, S12) keeps the session id in `unmapped.mcp.session_id` and stamps
+  `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` only when the session id passes
+  `canon_agent_session` and an agent id string (at most 128 chars) is present; no `host`. No agent id, no key. The agent id is the agent's self-reported name, not an instance id: ws4 qualifies it with `siem.sender` (ip, else source) before hashing. Fixtures are template-derived,
   not real captures.
 - Topic `raw.events.deadletter` — unparseable/invalid inputs with errors. Payload is
   the ORIGINAL `raw.events` payload verbatim (`source_type`/`raw`/`meta` at top
@@ -98,14 +120,16 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `mail_gateway` → Email Activity (4009), sector common (2026-10-14: secure-email-gateway message log; attachment summary incl. macro-capable flag; read by `email_macro_attachment_delivered`)
 - `m365_audit` → API Activity (6003) / Authentication (3002), sector common (2026-10-14: Microsoft 365 unified audit log; `UserLoggedIn`/`UserLoginFailed` map to 3002, everything else to 6003; mailbox-rule facts under `unmapped.m365.inbox_rule`, read by `m365_inbox_rule_external_forward`)
 
-21 parsers total, re-synced 2026-11-05 against `parsers/__init__.py`'s `_REGISTRY`.
+23 parsers total, re-synced 2026-12-15 against `parsers/__init__.py`'s `_REGISTRY`.
 - `suricata_eve` / `zeek_json` → Network Activity (4001) / DNS Activity (4002) (WP-1.5, 2026-11-05: JSON logs of the packet-capturing sensors Suricata 8 `eve.json` and Zeek 9 `LogAscii::use_json`; alert/flow/dns/modbus/dnp3 and conn/dns/notice/modbus(+ICSNPP `modbus_detailed`); activity 99 for IDS alerts, notices and OT application events so no Deny/Accept rule consumes them (an IPS `blocked` action stays in `unmapped.ids.action`, not Deny); Close events are stamped with the flow/connection END (Suricata `flow.end`, Zeek `ts`+`duration`); Suricata DNS v1/v2 (`query`/`answer`) and v3 (`request`/`response`) both map; Zeek Modbus needs Zeek >= 5.1.0 (`unit` column) and one transaction can yield several events; `raw` is a dict or one JSON line; fixtures are real sensor runs on public pcaps, see `parsers/test_fixtures/*_real.json` headers and the module docstrings)
+- `siemens_netsyslog` → Authentication (3002) / Account Change (3003) / Network Activity (4001), sector common (2026-12-08: Siemens SCALANCE and RUGGEDCOM RX1400 security syslog, from the message templates in Siemens Industry Online Support doc 109805218 V1.0, 12/2021. Logon, logoff, failed and default-account logons → 3002 (`unmapped.siemens.default_account`), account create/delete and password changes → 3003 (changed account in `unmapped.target_user`), SCALANCE firewall ACCEPT → 4001/7 and REJECT/DROP → 4001/6; device = syslog hostname in `unmapped.siemens.device`. RUGGEDCOM `audit user:` echo lines, lockout/BFA alarms, VPN, WLAN, session and backup messages return None (dead-letter), see the module docstring. Routed by `source_type=siemens_netsyslog`. From `generic_syslog` (the ws1 syslog listener's label) the firewall record, the RUGGEDCOM `login failed,` record and its `username: ... usid:` session line are sniffed; a plain SCALANCE sentence (`<iface>: User <u> ...`) is claimed only when the parser fully parses it, its PRI facility is local0 (when it has a PRI) and the interface word is one of the documented ones (`SCALANCE_PREFIXES`: Console, WBM, UDP, TCP, Telnet, SSH, PNIO, PB, OPC); anything else stays generic. Proven through ws1 -> WS-2 -> WS-4 by `test_siemens_syslog_e2e.py`. Tested on synthetic lines only, no device capture; the document's text is not copied, the regexes are this project's own)
+- `ruggedcom_ros` → Authentication (3002) / Account Change (3003), sector common (2026-12-15: Siemens RUGGEDCOM ROS switch security syslog, from the message templates in the public RUGGEDCOM ROS v5.5 Configuration Manual, C79000-G8976-1472-01, 10/2020, section 1.3; remote syslog is RFC 3164 over UDP per its section 4.6.4. Console and network logons (password or public key), failed logons and logouts (manual or timed out; the console session-locked-after-inactivity entry has the logout's text and maps with it) → 3002; `Passwords <Level> Password - MODIFIED` → 3003/3 (`unmapped.siemens.account_level`); a user name emptied (`old: <u>, new: - MODIFIED`) → 3003/4 with the old name in `unmapped.target_user`. Device under `unmapped.siemens.device` with `family = ruggedcom_ros`. Lockout, `closing connection`, 802.1X, RADIUS, clearlogs, configuration, firmware and backup messages and renames return None. Routed from `generic_syslog` only when the parser fully parses the line (tried before the other sniffed parsers, so an account name cannot hand a ROS line to them); refused over HTTP ingest. Synthetic lines only, no device capture: `parsers/test_ruggedcom_ros.py`, `test_contract.py`, `test_ruggedcom_ros_e2e.py`)
 `sysmon` also maps EventID 5 (ProcessTerminate) and EventID 10 (ProcessAccess, 2026-10-20) to 1002.
 
 Adding a source = new module + one registry line. `type_uid` always derived.
 A parser can also ship as an external, installable Python package via the
 `fengarde.parsers` entry-point group (M4.5, `discover_plugin_parsers()`,
-`docs/plugin-development.md`) — no fork of this repo required; a plugin whose
+`docs/guides/plugin-development.md`) — no fork of this repo required; a plugin whose
 `SOURCE_TYPE` collides with a built-in parser is skipped, the built-in wins.
 
 ## Adapters (WP-1.3, `adapters/`)

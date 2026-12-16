@@ -33,7 +33,7 @@ Run:
     python tools/alert_fp_report.py --jsonl alerts.ndjson --out eval/real/out/fp-report.md
 
 Live-traffic output (raw source IPs) must NEVER be committed: write it to a
-git-ignored path (``eval/real/out/``), not under docs/. docs/fp-report.md holds
+git-ignored path (``eval/real/out/``), not under docs/. docs/guides/fp-report.md holds
 only a labelled SYNTHETIC sample.
 """
 from __future__ import annotations

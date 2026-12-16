@@ -34,7 +34,7 @@ for p in ("services/ws3-indexer/evidence_package.py", "services/ws3-indexer/tria
           "services/shared/ocsf.py", "services/ws2-normalization/parsers/sysmon.py", "services/ws5-ai/llm_adapter.py"):
     assert F.needs_eval([p]), f"{p} is hashed by the eval fingerprint and must run the eval jobs"
 # 4. What cannot move an eval result skips them (tests, docs, console sources, the cascade helper).
-for p in ("CHANGELOG.md", "CONTRIBUTING.md", "docs/adding-a-parser.md", "services/ws7-dashboard/app/src/App.tsx",
+for p in ("CHANGELOG.md", "CONTRIBUTING.md", "docs/guides/adding-a-parser.md", "services/ws7-dashboard/app/src/App.tsx",
           "services/ws3-indexer/test_triage_api.py", "tools/rule_cascade.py", ".github/workflows/dco.yml"):
     assert not F.needs_eval([p]), f"{p} must not run the eval jobs"
 assert F.needs_eval(["CHANGELOG.md", "eval/twin/report.py"]) and not F.needs_eval([]) and not F.needs_eval(["", " "])

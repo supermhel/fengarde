@@ -1,6 +1,6 @@
 """shared/ocsf.py unit tests.
 
-P0-1 (audit fix plan, docs/superpowers/specs/2026-07-21-audit-fix-plan.md):
+P0-1 (audit fix plan, docs/archive/superpowers/specs/2026-07-21-audit-fix-plan.md):
 valid_ip() accepted IPv4-mapped-IPv6 addresses ("::ffff:a.b.c.d", the form
 Windows/Splunk-attack-range logs emit for locally-routed IPv4 traffic seen
 over a dual-stack socket) via ipaddress.ip_address(), but Contract A's `ip`
@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
 sys.path.insert(0, str(SERVICES))
 
-from shared.ocsf import valid_ip  # noqa: E402
+from shared.ocsf import valid_ip, valid_mac  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -91,6 +91,14 @@ def test_normalized_output_matches_contract_a_pattern():
               f"Contract A's ip schema pattern")
 
 
+def test_valid_mac_matches_whole_value():
+    """valid_mac checks the whole value: a line ending after a valid MAC is refused, the plain MAC passes."""
+    mac = "AA:BB:CC:DD:EE:FF"
+    check(valid_mac(mac) == mac, "valid_mac must pass a plain colon-form MAC unchanged")
+    for end in ("\n", "\r\n", "\r"):
+        check(valid_mac(mac + end) is None, f"valid_mac must refuse a MAC ending {end!r}")
+
+
 def main():
     test_ipv4_mapped_ipv6_normalizes_to_plain_ipv4()
     test_plain_ipv4_unaffected()
@@ -98,6 +106,7 @@ def main():
     test_ipv6_spelling_variants_collapse_to_one_form()
     test_invalid_input_still_rejected()
     test_normalized_output_matches_contract_a_pattern()
+    test_valid_mac_matches_whole_value()
 
     if FAILS:
         print(f"\n[FAIL] ocsf: {len(FAILS)} problem(s)")

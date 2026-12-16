@@ -1,6 +1,6 @@
 """keyed_funnel -- the ADR-011 gradable-pair funnel and the ADR-012 candidate-link count over the twin.
 
-A reusable form of ``docs/adr/011-measurements/a1.py`` (which stays the manual measurement aid the ADR
+A reusable form of ``docs/design/adr/011-measurements/a1.py`` (which stays the manual measurement aid the ADR
 quotes; this module imports its ``prep`` / ``pair_flags`` unchanged, so the numbers are the same code).
 Run from the repo root (no Docker, no network, ~1 min; seed 7 by default):
 
@@ -27,12 +27,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MEAS = ROOT / "docs" / "adr" / "011-measurements"
+MEAS = ROOT / "docs" / "design" / "adr" / "011-measurements"
 for _p in (str(MEAS), str(ROOT / "eval" / "twin")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import cap  # noqa: E402  (docs/adr/011-measurements/cap.py: puts eval/adversarial, eval/twin, services on sys.path)
+import cap  # noqa: E402  (docs/design/adr/011-measurements/cap.py: puts eval/adversarial, eval/twin, services on sys.path)
 import a1  # noqa: E402
 import sysmon_tree  # noqa: E402
 import yaml  # noqa: E402

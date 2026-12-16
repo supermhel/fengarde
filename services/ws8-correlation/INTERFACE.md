@@ -6,7 +6,7 @@ pivot-correlation (device: track) added 2026-08-19, zero-infra proven.
 2026-09-02 (WP-3-A): incident.graph upgraded to VERSION 2 — the typed causal
 DAG — zero-infra proven; v2 SUPERSEDES v1 on the topic.**
 Implements the build plan of 2026-08-18 (the plan file is not kept in this repo; this
-file and `docs/adr/007-cross-alert-correlation-separate-service.md` are the record)
+file and `docs/design/adr/007-cross-alert-correlation-separate-service.md` are the record)
 and the approved design in `fengarde-sec`'s
 `docs/2026-08-11-cross-alert-correlation-design.md` (private repo — read
 that first for the full rationale; this file only states the shipped
@@ -82,6 +82,7 @@ bus topic — returns the v2 payload.
 **`links[]` (ADR-012 WP 6, additive; `version` stays 2).** Key evidence between member alerts of ONE incident, built from each alert's `causal_keys` (`{ns, role, h, scope_trust}`, captured on the member entry at store time and part of the cache fingerprint).
 - Members are grouped by `(ns, h)`. `proc`: the earliest `self` holder -> every `parent`-role holder (`process_tree`). `flow`/`agent`: a time-ordered chain of at most n-1 links (`network_flow`, `agent_session`). `logon` keys are stored but emit NO links (no boot epoch, ADR-012 s.1). Unequal `h` (PID collision, a second sender, different scope) never links; null/malformed keys are dropped.
 - `order` is the ADR-011 strict rule on the two endpoints' event times: `forward` (from < to), `concurrent` (tie), `conflict` (directed pair logged in reverse), `unordered` (a time missing/fallback; ts then `null`). `trust` is the weaker endpoint `scope_trust` (`asserted` < `declared` < `observed`).
+- `process_reconstructed` (ADR-012 amendment S13): from each member alert's `lineage` (`self` + `ancestors`), an alert links to its NEAREST alerted ancestor among the incident's members, with `hops` (1..8) and `grade` (`lifetime_tracked` / `lifetime_untracked`); an ancestor hash held by another incident emits no link and bumps `ws8_reconstructed_links_cross_incident_suppressed_total`; on a hop that also has a `process_tree` link, `causal_path_label` uses the key link. `causal_path_label` returns `reconstructed` for any path with such a hop: never causal. An `rproc` key inside `causal_keys` is dropped. "Nearest alerted" means nearest among the incident's LIVE members: an ancestor that was alerted but has aged out of the window or the member cap is skipped, so `hops` can pass over an alerted process (ADR-012 S13 limit 11).
 - **No link is ever labelled causal here.** An `asserted` or `declared` link is key-linked only; the payload carries no "causal" wording.
 - Sorted by `(basis, from_event_id, to_event_id)`, capped at 1,000 (`links_truncated: true` past it; a 200-member incident with 6 shared keys has 1,194 candidates). Identical links from different shared keys are not deduplicated.
 - **Never merges incidents.** A key also held by an alert of a different incident (not a member of this one) emits no link for that key; `ws8_links_cross_incident_suppressed_total` counts these (per graph build). The check uses this instance's view of other incidents, so it is order-dependent: an incident built before its peer registered keeps its links until its next update.
@@ -304,7 +305,7 @@ unchanged by this view.
   `ws8:state:{side,meta,tac}:<track>` and `ws8:state:inc:<incident_id>`, TTL horizon+1s), so a restarted
   replica resumes mid-chain and replicas converge on the same incident id (deterministic id; WS-3 CAS
   collapses double emission). `BUS_BACKEND=memory` keeps the in-process dicts. Design:
-  `docs/ws8-shared-correlator-state-design.md`. Still process-local by design: the `incident.graph` cache
+  `docs/design/ws8-shared-correlator-state.md`. Still process-local by design: the `incident.graph` cache
   (rebuilt from the shared members) and the sweep clock. **Proof:** zero-infra `test_shared_state.py`;
   live on plain Redis in an isolated compose project (`tools/ws8_shared_state_live_proof.sh`): incident formed
   across a SIGKILL+restart, and 10 chains split over two replicas gave 10 incident ids, 2 members each.

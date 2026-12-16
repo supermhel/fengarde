@@ -118,6 +118,16 @@ def _throttled_print_exc(topic: str, exc: BaseException) -> None:
         traceback.print_exc()
 
 
+class WorkerDied(RuntimeError):
+    """A consumer worker thread ended while serve() was still running.
+
+    Raised by serve() only when the caller passes ``fail_on_worker_death=True``.
+    A worker absorbs every ``Exception`` from the bus and the handler, so it can
+    only end early on a failure outside that net: its ``bus_factory()`` call at
+    start (e.g. Sentinel cannot name a master yet) or a ``BaseException``.
+    Without the flag serve() keeps blocking with no consumer left (R3-1)."""
+
+
 class HealthState:
     """Shared liveness signal updated by the topic workers and read by /health.
 
@@ -132,14 +142,19 @@ class HealthState:
     def __init__(self) -> None:
         self.bus_ok = True
         self.last_error = ""
+        self.last_error_class = ""
 
     def mark_ok(self) -> None:
         self.bus_ok = True
         self.last_error = ""
+        self.last_error_class = ""
 
     def mark_error(self, exc: BaseException) -> None:
+        # last_error keeps the detail for in-process use and the log (_throttled_print_exc prints the traceback);
+        # /health shows only last_error_class: an exception text can name the bus host and port (HEALTH-N2).
         self.bus_ok = False
         self.last_error = f"{type(exc).__name__}: {exc}"
+        self.last_error_class = type(exc).__name__
 
 
 class Metrics:
@@ -212,7 +227,8 @@ def render_prometheus(service_name: str, topics: dict, extra: dict | None = None
 def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                          metrics: "Metrics | None" = None,
                          extra_metrics_fn: "Callable[[], dict] | None" = None,
-                         health_check: "Callable[[], str | None] | None" = None):
+                         health_check: "Callable[[], str | None] | None" = None,
+                         health_info: "Callable[[], dict] | None" = None):
     class _HealthHandler(BaseHTTPRequestHandler):
         timeout = HTTP_TIMEOUT_S
 
@@ -236,8 +252,10 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
             path = self.path.rstrip("/")
             if path in ("/health", ""):
                 if state is not None and not state.bus_ok:
+                    # HEALTH-N2: the error class only, never the exception text (it can name host:port).
+                    cls = state.last_error_class
                     return self._send(503, {"status": "degraded", "service": service_name,
-                                            "error": state.last_error or "bus unreachable"})
+                                            "error": f"bus unreachable ({cls})" if cls else "bus unreachable"})
                 if health_check is not None:
                     # The service's own liveness (e.g. ws1's ingest listeners). A handler exception is absorbed by the
                     # worker loop and never reached /health, so a dead listener read 200 (review M2b of PR #245).
@@ -248,7 +266,14 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                     if problem:
                         return self._send(503, {"status": "degraded", "service": service_name,
                                                 "error": str(problem)})
-                return self._send(200, {"status": "ok", "service": service_name})
+                payload = {"status": "ok", "service": service_name}
+                if health_info is not None:
+                    # Extra state for a healthy service (ws10: `ingesting` vs `vouching`); a broken provider is ignored.
+                    try:
+                        payload.update({k: v for k, v in health_info().items() if k not in payload})
+                    except Exception:
+                        pass
+                return self._send(200, payload)
             if path == "/metrics":
                 # FENGARDE-OPEN-BY-DESIGN (WP-0.1-A, assertion #5): /metrics and
                 # /metrics/prom are intentionally unauthenticated -- they expose
@@ -591,7 +616,10 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
           bus_factory: Callable | None = None,
           metrics_provider: "Callable[[], dict] | None" = None,
           topic_workers: "dict[str, int] | None" = None,
-          health_check: "Callable[[], str | None] | None" = None) -> None:
+          health_check: "Callable[[], str | None] | None" = None,
+          health_info: "Callable[[], dict] | None" = None,
+          on_health_bound: "Callable[[int], None] | None" = None,
+          fail_on_worker_death: bool = False) -> None:
     """Run the bus consume loop for every topic in ``handlers`` until shutdown.
 
     Args:
@@ -643,6 +671,22 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             is the reason and makes ``/health`` answer 503 ``degraded``. An
             exception in the check also answers 503. Without it ``/health``
             reflects bus reachability only.
+        health_info: optional zero-arg callable whose dict is added to a 200
+            ``/health`` answer (ws10: ``ingesting`` and ``vouching``); it never
+            changes the status, and an exception in it is ignored.
+        on_health_bound: optional callable given the port the /health server
+            actually bound, once it is listening. Pass ``health_port=0`` with
+            it to let the OS pick a free port (tests do this so concurrent
+            runs on one machine never collide on a fixed port).
+        fail_on_worker_death: if True, serve() checks its worker threads on
+            every poll and raises ``WorkerDied`` when one has ended while
+            shutdown is not set. The ``finally`` below still stops the other
+            workers and closes the /health server, so the port stops
+            answering. Off by default, so services that run serve() on their
+            main thread keep today's behavior. ws6-inventory turns it on: its
+            consumer runs on a side thread under a restart supervisor
+            (services/ws6-inventory/bus_consumer.py), which needs serve() to
+            return when its consumer is gone.
     """
     if shutdown is None:
         shutdown = threading.Event()
@@ -679,7 +723,14 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     if health_port is not None:
         health_srv = ThreadingHTTPServer(
             ("0.0.0.0", health_port),
-            _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check))
+            _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check,
+                                 health_info))
+        if on_health_bound is not None:
+            try:
+                on_health_bound(health_srv.server_address[1])
+            except BaseException:
+                health_srv.server_close()
+                raise
         health_thread = threading.Thread(
             target=health_srv.serve_forever, name="health", daemon=True)
         health_thread.start()
@@ -704,13 +755,24 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
 
     from shared.log import get_logger  # noqa: E402
     log = get_logger(service_name)
-    log.info("serving", topics=list(handlers), health_port=health_port,
+    log.info("serving", topics=list(handlers),
+             health_port=health_srv.server_address[1] if health_srv is not None else None,
              max_redeliveries=max_redeliveries)
 
     # Block the main thread until shutdown, then drain workers.
     try:
         while not shutdown.is_set():
             shutdown.wait(0.25)
+            if fail_on_worker_death:
+                # Collect the dead workers BEFORE reading shutdown: a worker
+                # ends cleanly only after shutdown is set, and shutdown is never
+                # cleared, so "dead and shutdown still unset" means it died.
+                dead = [t.name for t in workers if not t.is_alive()]
+                if dead and not shutdown.is_set():
+                    err = WorkerDied(f"consumer worker(s) ended unexpectedly: {', '.join(dead)}")
+                    state.mark_error(err)
+                    log.error("consumer worker died", workers=dead)
+                    raise err
     finally:
         shutdown.set()
         for t in workers:

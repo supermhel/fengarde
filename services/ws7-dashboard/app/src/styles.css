@@ -333,6 +333,9 @@ textarea.note-in { width: 100%; min-height: 56px; background: var(--panel-2); bo
 .evidence-detail .why { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .kind-tag { display: inline-block; white-space: nowrap; font: 600 12px/1.6 var(--mono); padding: 0 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); }
 .kind-tag.k-causal { background: var(--brand-soft); border-color: var(--brand); }
+/* ADR-012 S13: a reconstructed link must never look like causal or key-linked: dashed, neutral, text always shown */
+.kind-tag.k-reconstructed { border-style: dashed; background: transparent; color: var(--ink-2); }
+.evidence-detail.k-reconstructed { border-left-style: dashed; }
 table.data.links { font-size: 13px; }
 table.data.links td { white-space: nowrap; }
 .data tbody tr.clk:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

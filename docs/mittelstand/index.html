@@ -35,6 +35,7 @@
       <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a>
       <a href="../demo/" data-i18n="nav_demo">Demo</a>
       <a href="../rules/" data-i18n="nav_rules">Rules</a>
+      <a href="../attack/" data-i18n="nav_attack">ATT&amp;CK</a>
     </nav>
     <span class="spacer"></span>
     <a class="btn star" id="starBtn" href="https://github.com/supermhel/fengarde" data-i18n-attr="aria-label:star_aria" aria-label="Star FENGARDE on GitHub"><svg class="gh-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.5 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.46-1.19-1.11-1.51-1.11-1.51-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .28.18.61.69.5A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="star">Star</span></a>
@@ -54,10 +55,10 @@
     <div class="rows">
       <div class="row">
         <h3 class="cond" data-i18n="mi_p1_t">OT rules next to IT rules</h3>
-        <div><p data-i18n="mi_p1_p">8 of the shipped rules watch OT: writes outside the maintenance window, unauthorized Modbus writes, OPC UA writes to unlisted nodes, new devices on the segment, configuration changes. S7 and PROFINET are not parsed.</p>
+        <div><p data-i18n="mi_p1_p">10 of the shipped rules watch OT: writes outside the maintenance window, unauthorized Modbus writes, OPC UA writes to unlisted nodes, new devices on the segment, configuration changes. S7 and PROFINET are not parsed.</p>
           <div class="chips">
             <a class="claim" data-claim="why-ot-it" href="../claims/#why-ot-it"><span class="badge s-pass">PASS</span><span class="ct">OPC UA and Modbus/TCP normalize into the same schema and run through the same engine, console and report path.</span><span class="cid">why-ot-it</span></a>
-            <a class="claim" data-claim="notdone-s7" href="../claims/#notdone-s7"><span class="badge s-not-tested">NOT TESTED</span><span class="ct">S7/PROFINET parser deferred (vocabulary behind a Siemens support login).</span><span class="cid">notdone-s7</span></a>
+            <a class="claim" data-claim="notdone-s7" href="../claims/#notdone-s7"><span class="badge s-pass">PASS</span><span class="ct">S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog and the ruggedcom_ros parser reads RUGGEDCOM ROS switch security syslog instead (both tested on synthetic lines only, not on a real device).</span><span class="cid">notdone-s7</span></a>
           </div></div>
       </div>
       <div class="row">
@@ -93,8 +94,11 @@
       <div class="video-frame">
         <video controls preload="none" playsinline poster="../video/fengarde-chapter-triage.jpg" data-i18n-attr="aria-label:ch3_t" aria-label="Triage and NIS2 in German">
           <source src="../video/fengarde-chapter-triage.mp4" type="video/mp4">
+          <track kind="captions" srclang="en" label="English" default src="../video/fengarde-chapter-triage.en.vtt">
+          <track kind="captions" srclang="de" label="Deutsch" src="../video/fengarde-chapter-triage.de.vtt">
+          <a href="../video/fengarde-chapter-triage.mp4">MP4</a>
         </video>
-        <div class="vfoot">1:23 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
+        <div class="vfoot">1:12 · <span data-i18n="rec_foot">real time · nothing sped up · nothing mocked after the socket</span></div>
       </div>
       <div class="vtext">
         <h3 class="cond"><span data-i18n="ch3_t">Triage and NIS2 in German</span></h3>
@@ -110,7 +114,7 @@
       <div>
         <h2 class="big cond" data-i18n="mi_run_h">Run the live stack</h2>
         <p class="lede" style="margin-top:18px" data-i18n="mi_run_p">Docker Desktop with enough memory for OpenSearch. make demo runs the preflight check (ports, memory, limits), builds the images and starts the stack in the foreground, streaming its logs: keep that terminal open and use a second one, or run make up for a detached stack. A real SSH brute force then raises the alarm in the console. Measured once from a fresh clone on a Windows laptop (Intel i5-8365U, base images already cached): 534 s from git clone to the first alert, of which 137 s preflight, 231 s build and 141 s from compose up to the alert.</p>
-        <p class="tiny" style="margin-top:14px" data-i18n-html="mi_run_win_html">No <code>make</code> on Windows (Git Bash, PowerShell): run the recipes from the README section <a href="https://github.com/supermhel/fengarde/blob/main/README.md#quickstart">Windows without make</a>, below the Quickstart. For <code>make demo</code> that is <code>sh infra/preflight.sh &amp;&amp; docker compose -f infra/docker-compose.yml up</code>.</p>
+        <p class="tiny" style="margin-top:14px" data-i18n-html="mi_run_win_html">No <code>make</code> on Windows (Git Bash, PowerShell): run the recipes from the section <a href='https://github.com/supermhel/fengarde/blob/main/docs/guides/running-the-stack.md#windows-without-make'>Windows without make</a> in the guide to running the stack. For <code>make demo</code> that is <code>sh infra/preflight.sh &amp;&amp; docker compose -f infra/docker-compose.yml up</code>.</p>
         <div class="chips" style="margin-top:18px"><a class="claim" data-claim="try-make-demo" href="../claims/#try-make-demo"><span class="badge s-fail">FAIL</span><span class="ct"><code>make demo</code>: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s).</span><span class="cid">try-make-demo</span></a></div>
       </div>
 <pre class="cmd"><span class="p">$</span> git clone https://github.com/supermhel/fengarde.git
@@ -132,7 +136,7 @@
     <a class="mark" href="../" aria-label="FENGARDE"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z" fill="#4f46e5"/><path d="M8.5 12.2 11 14.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>FENGARDE</span></a>
     <div class="foot-row">
       <p data-i18n-html="foot_p_html"><b>FENGARDE</b> is open source under Apache-2.0. Counts on these pages are generated from the repository and statuses come from the claim register; CI fails when either drifts. Fonts: Archivo and JetBrains Mono (OFL-1.1), self-hosted. No trackers, no third-party requests.</p>
-      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
+      <p class="foot-links"><a href="../evaluators/" data-i18n="nav_eval">Evaluate</a> · <a href="../mittelstand/" data-i18n="nav_mit">Mittelstand</a> · <a href="../mssp/" data-i18n="nav_mssp">MSSPs</a> · <a href="../claims/" data-i18n="nav_claims">Claims</a> · <a href="../reproduce/" data-i18n="nav_repro">Reproduce</a> · <a href="../demo/" data-i18n="nav_demo">Demo</a> · <a href="../rules/" data-i18n="nav_rules">Rules</a> · <a href="../attack/" data-i18n="nav_attack">ATT&amp;CK</a><br><a href="https://github.com/supermhel/fengarde">GitHub</a> · <a href="https://github.com/supermhel/fengarde/blob/main/README.md">README</a> · <a href="https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md">CLAIMS.md</a> · <a href="https://github.com/supermhel/fengarde/blob/main/LICENSE" data-i18n="foot_license">License</a></p>
     </div>
   </div>
 </footer>

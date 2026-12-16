@@ -1,6 +1,6 @@
 <!--
 Thanks for contributing to FENGARDE! Please fill this out so reviewers can move fast.
-See CONTRIBUTING.md. For a new parser, see docs/adding-a-parser.md.
+See CONTRIBUTING.md. For a new parser, see docs/guides/adding-a-parser.md.
 -->
 
 ## What this PR does

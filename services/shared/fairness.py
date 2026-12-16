@@ -42,7 +42,7 @@ tenants' messages ahead of any given message, not up to the whole flood).
 It does not give per-tenant CPU/compute quotas -- the single consumer thread
 still processes one message at a time, so total throughput is still shared.
 That is a genuinely bigger change (multiple consumer threads/processes per
-topic) and is out of scope here; see docs/mssp-quickstart.md's gap list.
+topic) and is out of scope here; see docs/guides/mssp-quickstart.md's gap list.
 """
 from __future__ import annotations
 

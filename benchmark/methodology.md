@@ -21,7 +21,7 @@ judge expects to fire; agreement yields per-rule precision/recall/F1 and the
 macro-F1. Two of the 10 labels are deliberately adversarial (a missing
 timestamp the engine fail-closes on → an FN by design; a service account the
 empty allowlist doesn't suppress → an FP by design), so precision and recall
-are not trivially 1.0 (docs/detection-quality.md).
+are not trivially 1.0 (docs/guides/detection-quality.md).
 
 **Stateful rules are not scored in the canary.** Windowed/threshold rules
 cannot legitimately fire on a single event, so the canary skips them by

@@ -436,8 +436,9 @@ def test_keyed_coverage(section: dict) -> None:
                                                                      cov["attack_alerts"]) is None, str(ka["total"]))
     _check("(g) the split is identical at observed scope (the sender changes the hash, not whether a key exists)",
            ka["by_source"] == ko["by_source"] and ka["unkeyed"] == ko["unkeyed"])
+    # mcp_agent since S12: the MCP session id is the agent_session producer id, scope declared by the agent
     _check("(g) keys come only from sources whose records carry an ADR-012 producer id",
-           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json", "windows_eventlog"}
+           set(ka["sources_with_keys"]) <= {"sysmon", "suricata_eve", "zeek_json", "windows_eventlog", "mcp_agent"}
            and ka["sources_with_keys"], str(ka["sources_with_keys"]))
     _check("(g) windows_eventlog keys are logon keys only: keyed, never linkable (ws8 has no logon basis)",
            ka["by_source"].get("windows_eventlog", {}).get("keyed", 0) > 0

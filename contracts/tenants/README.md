@@ -63,6 +63,38 @@ collector, an explicit `meta["tenant_id"]` override) sets it otherwise, and
 `default` has no config file here either, so nothing changes for a
 single-tenant install.
 
+## The tenant allow-list (`allowed-tenants.txt`)
+
+A rule file here does not make a tenant known (a tenant with no file gets every
+rule). Which tenants a deployment has is a separate, optional file in this
+directory, `allowed-tenants.txt`: one tenant id per line (lowercase letters,
+digits and hyphens, or `default`), `#` starts a comment. It is read by
+`services/shared/tenant_allowlist.py`; the variable `FENGARDE_TENANTS`
+(comma-separated) overrides it, and with neither the list is `default` plus
+`TENANT_ID`, so a single-tenant install needs no file. A file with a bad
+entry, or naming no tenant, is refused, never read as a smaller list.
+
+Today `ws10-sealer` uses it: leaves for a tenant not on the list are
+dead-lettered and get no seal log (`services/ws10-sealer/INTERFACE.md`). A
+multi-tenant install must list every tenant here before its documents are
+sealed. In Compose this directory is the `tenants-config` volume, which
+ws10-sealer mounts read-only and re-reads when the file's content changes.
+If the file is removed or unusable while the sealer runs, it keeps the last
+good list, logs an error and sets its `tenant_list_stale` metric, instead of
+falling back to `default`. It also saves the last good list in its store
+and, restarted while the file is missing or unusable, starts on that copy
+(stale, with the metric and an error line). A multi-tenant install must set
+`FENGARDE_TENANTS_FILE` (in Compose,
+`FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt`), so that a
+first start without the file is refused instead of running on `default`. Leaves dead-lettered before a tenant was listed can be
+replayed with `tools/dlq_peek.py --requeue seal.leaves.deadletter`.
+
+```text
+# contracts/tenants/allowed-tenants.txt
+default
+acme
+```
+
 This is an ENABLEMENT list, not a full per-tenant rule-pack system: every
 tenant shares the same global rule set and condition logic, just a
 different enabled/disabled subset. See

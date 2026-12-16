@@ -8,7 +8,7 @@ body:
       value: |
         The demos run on **synthetic** input and the offline **stub** AI; the project page replays a recording.
         Feedback that a demo says more than it shows is exactly what we want. Each public claim has a row in
-        [CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/CLAIMS.md); name the row if you know it.
+        [CLAIMS.md](https://github.com/supermhel/fengarde/blob/main/docs/CLAIMS.md); name the row if you know it.
   - type: dropdown
     id: demo
     attributes:

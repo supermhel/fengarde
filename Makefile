@@ -83,22 +83,24 @@ one-minute:
 
 # M5: proves the NIS2 public template layer end to end -- a real alert
 # (bank_db_priv_esc.yml) becomes a German NIS2/SS32 BSIG notification
-# draft, zero infra, zero manual steps (docs/nis2-report-generator.md).
+# draft, zero infra, zero manual steps (docs/guides/nis2-report-generator.md).
 nis2-demo:
 	@$(PYTHON) tools/demo_nis2.py
 
 up: preflight
-	@echo "FENGARDE DEMO profile: no login, OpenSearch security off. For real data use 'make up-hardened' (docs/hardened-profile.md)."
+	@echo "FENGARDE DEMO profile: no login, OpenSearch security off. For real data use 'make up-hardened' (docs/guides/hardened-profile.md)."
 	$(COMPOSE) up -d
 
 # S3: the hardened profile, the default for any install that is not a demo. Secrets come from
 # infra/hardened.env (python tools/hardened_env.py --write infra/hardened.env); the strict
 # open-surface check runs first and stops the start if anything is OPEN.
 HARDENED_ENV ?= infra/hardened.env
-HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml --env-file $(HARDENED_ENV)
+# ADR-012 S2-M: MTLS=1 adds ws1's client-certificate listeners (infra/docker-compose.mtls.yml, needs FENGARDE_MTLS_DIR).
+MTLS ?=
+HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability --strict
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) --strict
 	$(HARDENED_COMPOSE) up -d
 
 down-hardened:
@@ -108,12 +110,12 @@ down-hardened:
 # Grafana through its API, then the env file and a restart). ROTATE_ARGS="--dry-run" or
 # ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN"; see tools/rotate_hardened.py.
 rotate-hardened:
-	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(ROTATE_ARGS)
+	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(ROTATE_ARGS)
 
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo
 	@echo
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV)
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls)
 
 down:
 	$(COMPOSE) down -v

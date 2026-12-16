@@ -79,6 +79,8 @@ export interface GraphLink {
   from_event_id: string; to_event_id: string; basis: string; order: string;
   from_ts_ms: number | null; to_ts_ms: number | null; trust: string;
   keys?: LinkKey[]; from_alert_ids?: string[]; to_alert_ids?: string[];
+  /** ADR-012 S13 (basis process_reconstructed only): ancestor distance and the weakest lifetime grade. */
+  hops?: number; grade?: string;
 }
 export interface IncidentGraph { nodes: GraphNode[]; edges: GraphEdge[]; incident_id: string; links?: GraphLink[]; links_truncated?: boolean }
 export interface EvidencePackage {

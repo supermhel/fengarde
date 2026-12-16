@@ -1,8 +1,8 @@
 # FENGARDE dev/demo stack. Infrastructure: Redis (bus), OpenSearch (+ Dashboards,
 # provisioning). Workstream services: ws1-collectors, ws2-normalization,
 # ws3-indexer, ws4-detection, ws5-ai, ws6-inventory, ws7-dashboard, ws8-correlation,
-# ws9-resolver (ws1..ws9), plus one-shot init containers (ws1-spool-init,
-# ws3-indexer-init) and the one-shot devkit-feeder (injects a demo SSH brute-force
+# ws9-resolver, ws10-sealer (ws1..ws10), plus one-shot init containers (ws1-spool-init,
+# ws3-indexer-init, ws10-seal-init, ws10-seal-keygen) and the one-shot devkit-feeder (injects a demo SSH brute-force
 # burst). The prometheus, grafana and goatcounter services are in the opt-in
 # `observability` profile. HA (Redis Sentinel, 3-node OpenSearch) is the separate
 # infra/docker-compose.ha.yml overlay; dashboard auth is infra/docker-compose.auth.yml.
@@ -69,6 +69,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      # Failed probes in the first 180 s do not count; a fast boot is still healthy on its first good
+      # probe. Without it, a JVM boot over ~100 s (172 s on a busy laptop, docs/reports/live-checks-2026-12-08.md)
+      # turned unhealthy and `up` aborted with "dependency failed to start", so ws3 never started.
+      start_period: 180s
 
   dashboards:
     image: opensearchproject/opensearch-dashboards:2.13.0
@@ -131,7 +135,7 @@ services:
     # Publish the syslog UDP listener so devices (and the smoke test) can send to it.
     # WP-1.2: TCP syslog (RFC 6587) joins it on 5515, same network contract.
     # WP-1.1: HTTP/JSON ingest is host-loopback-only on 8554 (shippers on this
-    # host POST /v1/ingest; TLS is the reverse proxy's job per docs/deployment.md).
+    # host POST /v1/ingest; TLS is the reverse proxy's job per docs/guides/deployment.md).
     ports: ["5514:5514/udp", "127.0.0.1:5515:5515/tcp", "127.0.0.1:8554:8554"]
     environment:
       - BUS_BACKEND=redis
@@ -143,6 +147,10 @@ services:
       # start the listener without it (loopback-only dev: set
       # FENGARDE_INGEST_DEV_LOOPBACK=1 instead of a token).
       - FENGARDE_INGEST_TOKEN=${FENGARDE_INGEST_TOKEN:-}
+      # ADR-012 S2: per-sender ingest tokens (FENGARDE_INGEST_SENDER_TOKENS_FILE) need this key, at least
+      # 32 characters and the SAME value in ws2-normalization: ws1 signs meta.sender_auth with it and ws2
+      # copies the sender id only with a valid signature. Unset = no per-sender tokens (keys stay asserted).
+      - FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}
       # Bind ALL container interfaces; the loopback restriction that keeps this
       # endpoint host-local is the HOST-side publish above (127.0.0.1:8554:8554),
       # the same pattern as redis/opensearch (they bind 0.0.0.0 in-container and
@@ -193,7 +201,8 @@ services:
   ws2-normalization:
     build: { context: .., dockerfile: services/ws2-normalization/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0"]
+    # FENGARDE_SENDER_AUTH_KEY: the key ws1 signs meta.sender_auth with (ADR-012 S2); without it ws2 copies no sender id.
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}"]
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
@@ -212,6 +221,11 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - STORAGE_BACKEND=opensearch
+      # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
+      # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
+      # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
+      # log (services/ws10-sealer/INTERFACE.md, Capacity).
+      - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
       # Default-off rules (siem.default_enabled: false) are opted in with this variable on BOTH
       # ws4-detection (which evaluates them) and ws3-indexer (whose /rules view reports them);
       # keep the two values identical. Empty = no opt-in. Per-tenant opt-in uses enabled_rules in
@@ -233,7 +247,7 @@ services:
       # WS-6 POST /assets/upsert server-side. Key only needed when WS-6 auth is on.
       - INVENTORY_URL=http://ws6-inventory:8000
       - INVENTORY_API_KEY=${INVENTORY_API_KEY:-${FENGARDE_API_KEY:-}}
-      # RBAC + first admin (docs/secure-defaults.md). All three empty = RBAC off,
+      # RBAC + first admin (docs/guides/secure-defaults.md). All three empty = RBAC off,
       # the pre-WP-3.2 default. prod REQUIRES FENGARDE_RBAC_DB plus one of the
       # other two. The directory of FENGARDE_FIRST_BOOT_FILE must be writable by
       # uid 10001 (this service drops to it): chown the host dir or use an init
@@ -241,6 +255,10 @@ services:
       - FENGARDE_RBAC_DB=${FENGARDE_RBAC_DB:-}
       - FENGARDE_ADMIN_PASSWORD=${FENGARDE_ADMIN_PASSWORD:-}
       - FENGARDE_FIRST_BOOT_FILE=${FENGARDE_FIRST_BOOT_FILE:-}
+      # ADR-013 WP-4: the evidence package reads inclusion proofs from ws10's tile store
+      # (leaves.bin, nodes.bin: hashes only, no key), mounted READ-ONLY below. Unset = no
+      # proofs: every receipted block of a package reads "pending", never "sealed".
+      - WS3_SEAL_TILES_DIR=/var/lib/fengarde/seal-tiles
     # Deploy fix (same bug class as ws1's spool volume, live-docker-caught
     # 2026-08-21): a fresh named volume is created root:root, but this service
     # drops to uid 10001 (Dockerfile USER app) -- without a one-shot chown the
@@ -251,6 +269,9 @@ services:
       # Admin rule on/off (PUT /rules/{id}/enabled) writes here; ws4-detection
       # mounts the same volume read-only and re-reads a changed file per event.
       - tenants-config:/app/contracts/tenants
+      # ADR-013 WP-4: ws10's sealing logs, read-only (ws3 runs as uid 10001 like ws10, which
+      # owns the volume 0700). ws3 never writes them and holds no key.
+      - seal-log:/var/lib/fengarde/seal-tiles:ro
     depends_on:
       redis: { condition: service_healthy }
       opensearch: { condition: service_healthy }
@@ -263,9 +284,14 @@ services:
       start_period: 30s
 
   ws4-detection:
+    # One replica. The S13 lineage tracker keeps per-process state: if you scale this service
+    # (`--scale ws4-detection=N`), also add "FENGARDE_WS4_REPLICAS=N" (or "FENGARDE_LINEAGE=0") to the
+    # environment list below, so that reconstructed lineage turns itself off; without it, replicas would
+    # build false links (lineage.py, ws4 INTERFACE.md). FENGARDE_LINEAGE_RESERVED_HOSTS ("[<tenant>/]<sender id>=<hosts>,...")
+    # reserves lineage host slots for collector tokens, so another sender's burst cannot push them out (ws4 INTERFACE.md).
     build: { context: .., dockerfile: services/ws4-detection/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}", "FENGARDE_LINEAGE_RESERVED_HOSTS=${FENGARDE_LINEAGE_RESERVED_HOSTS:-}"]
     # Per-tenant disabled_rules, written by ws3-indexer's admin rule toggle; the
     # rule-reload watcher (RULES_RELOAD_INTERVAL_S, default 5s here) re-reads it
     # so a console toggle takes effect without restarting WS-4.
@@ -322,6 +348,53 @@ services:
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8009/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # WS-10 sealer (ADR-013 WP-2b): consumes seal.leaves, keeps one append-only Merkle log per tenant
+  # and publishes signed seal.checkpoints and seal.receipts. It holds the only signing key and has
+  # no OpenSearch access (ADR-013 decision 1). Nothing produces seal.leaves until WP-3 (WS-3), so
+  # in this stack it runs idle. The logs live on the named volume seal-log: local, not write-once:
+  # they detect changes made through OpenSearch, not by the host admin (ADR-013 decision 2).
+  # The key is a file on its own volume, written once by ws10-seal-keygen; never env, never logs.
+  # A fresh named volume mounts root:root (see ws3-indexer-init), so this one-shot first gives both
+  # volumes to the image's user (10001) with mode 0700. No-op once that is already so.
+  ws10-seal-init:
+    image: busybox:1.36
+    network_mode: none
+    volumes: ["seal-log:/seal-log", "seal-key:/seal-key"]
+    entrypoint: ["sh", "-c", "chown 10001:10001 /seal-log /seal-key && chmod 0700 /seal-log /seal-key"]
+    depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
+    restart: "no"
+
+  ws10-seal-keygen:
+    build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
+    network_mode: none
+    command: ["python", "keygen.py"]
+    environment: ["SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem"]
+    volumes: ["seal-key:/run/fengarde/seal-key"]
+    depends_on: { ws10-seal-init: { condition: service_completed_successfully } }
+    restart: "no"
+
+  ws10-sealer:
+    build: { context: .., dockerfile: services/ws10-sealer/Dockerfile }
+    restart: unless-stopped
+    # Tenant allow-list (services/ws10-sealer/INTERFACE.md): FENGARDE_TENANTS, else allowed-tenants.txt in the
+    # shared tenants-config volume (read-only here, found at /app/contracts/tenants without a variable), else
+    # `default` plus TENANT_ID. MULTI-TENANT INSTALLS MUST SET FENGARDE_TENANTS_FILE=/app/contracts/tenants/allowed-tenants.txt
+    # (a first start without the file is then refused). The last good list is kept in the seal store and used, marked
+    # stale (metric tenant_list_stale), on a restart while the file is missing or unusable. Logs open fast; nothing is
+    # signed for a log until its background full verify passes, and every log is re-checked every
+    # SEAL_REVERIFY_S seconds (default one day).
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro", "tenants-config:/app/contracts/tenants:ro"]
+    depends_on:
+      redis: { condition: service_healthy }
+      ws10-seal-keygen: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
       interval: 20s
       timeout: 5s
       retries: 3
@@ -467,7 +540,7 @@ services:
   # the page yourself (not GitHub Pages) and want to know how many people visit
   # it, this is a self-hosted, cookie-free counter (GoatCounter, EU-DSGVO
   # friendly). Same convention as Prometheus/Grafana: opt-in `observability`
-  # profile, loopback-only port. First-run setup (docs/deployment.md):
+  # profile, loopback-only port. First-run setup (docs/guides/deployment.md):
   #   docker exec -it siem-goatcounter goatcounter db create site \
   #     -vhost=localhost:8081 -user.email=you@example.com
   # then open http://127.0.0.1:8081 and create the first account/site, and add
@@ -488,6 +561,13 @@ volumes:
   # Which profile last started on these volumes (see demo-profile-mark). Declared here so that
   # `make down` (down -v on this file) deletes it together with the data.
   hardened-profile-state:
+  # The hardened profile's rendered per-sender ingest tokens (docker-compose.hardened.yml,
+  # ingest-sender-tokens); unused by the demo, declared here so `make down` deletes it too.
+  ingest-sender-tokens:
+  # WS-10 (ADR-013): the per-tenant sealing logs, and the signing key on its own volume, so the
+  # key never sits next to the logs and only the keygen one-shot mounts it writable.
+  seal-log:
+  seal-key:
   redis-data:
   os-data:
   inventory-data:

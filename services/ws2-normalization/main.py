@@ -20,7 +20,8 @@ sys.path.insert(0, str(SERVICES))  # for `shared`
 from shared.bus import Bus  # noqa: E402
 from shared.ocsf import validate  # noqa: E402
 from shared.sanitize import strip_ansi_and_control  # noqa: E402
-from parsers import resolve  # noqa: E402
+from shared.sender_auth import load_key as _sender_auth_key, verified_sender_auth  # noqa: E402
+from parsers import resolve, resolve_declined  # noqa: E402
 from adapters import adapt_record  # noqa: E402
 from parsers.timeutil import to_epoch_ms  # noqa: E402
 from enrichment import enrich  # noqa: E402
@@ -163,6 +164,9 @@ def normalize_one(raw_payload: dict):
     location -- an event validates identically whether or not a data match
     adds a field.
     """
+    # ADR-012 S2: ws1 signed the record as it was received, so check sender_auth BEFORE an adapter rewrites
+    # source_type / raw (review #283 finding 1); the verdict is carried to _stamp_sender.
+    sender_auth = _check_sender_auth(raw_payload)
     raw_payload = adapt_record(raw_payload)
     parser = resolve(raw_payload)
     if parser is None:
@@ -182,10 +186,28 @@ def normalize_one(raw_payload: dict):
     except Exception as exc:  # noqa: BLE001
         return None, [f"parser {type(parser).__name__} raised: {type(exc).__name__}: {exc}"]
     if event is None:
+        # A declared text-line type whose parser declines this line: handle it as an unidentified syslog line
+        # (content sniff, then generic_syslog) instead of dead-lettering it. Counted, and the declared type is kept
+        # on the event (unmapped.declared_source_type) so an analyst can see what the source was declared as.
+        fallback = resolve_declined(raw_payload, parser)
+        if fallback is not None:
+            fallback_parser, event = fallback
+            if event is None:
+                try:
+                    event = fallback_parser.parse(raw_payload)
+                except Exception as exc:  # noqa: BLE001
+                    return None, [f"parser {type(fallback_parser).__name__} raised: {type(exc).__name__}: {exc}"]
+            if event is not None:
+                DECLARED_TEXT_STATS["declared_text_fallback"] += 1
+                unmapped = event.get("unmapped")
+                if not isinstance(unmapped, dict):
+                    unmapped = event["unmapped"] = {}
+                unmapped["declared_source_type"] = raw_payload.get("source_type")
+    if event is None:
         return None, ["parser returned None"]
     event = _sanitize_free_text(event)
     _stamp_clock_skew(event, raw_payload)
-    _stamp_sender(event, raw_payload)
+    _stamp_sender(event, raw_payload, sender_auth)
     event = enrich(event)
     return event, validate(event)
 
@@ -207,11 +229,41 @@ def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
         siem["clock_skew_ms"] = skew
 
 
+#: Lines of a declared text-line type that its parser declined and the fallback (``parsers.resolve_declined``)
+#: normalized instead of dead-lettering. Read by the daemon's /metrics; one worker thread writes it.
+DECLARED_TEXT_STATS = {"declared_text_fallback": 0}
+
 #: ADR-012: cap on a copied ws1 sender value (a self-label can be arbitrarily long).
 _SENDER_MAX_LEN = 128
 
+#: ADR-012 S2 integrity: meta.sender_auth values dropped, by reason. ``sender_auth_rejected``: WS-2 holds a usable
+#: FENGARDE_SENDER_AUTH_KEY and the ws1 signature is missing, malformed or wrong (a forgery attempt, a moved value or
+#: a ws1 with another key). ``sender_auth_unkeyed``: WS-2 has no usable key, so nothing can be checked (a
+#: misconfiguration: every genuine per-sender event lands here). Read by the daemon's /metrics; plain ints, one worker
+#: thread writes them.
+SENDER_AUTH_STATS = {"sender_auth_rejected": 0, "sender_auth_unkeyed": 0}
 
-def _stamp_sender(event: dict, raw_payload: dict) -> None:
+#: ``_check_sender_auth``'s verdict when WS-2 has no usable key (distinct from None = present but not valid).
+_UNKEYED: Any = object()
+
+#: ``_stamp_sender``'s default: verify ``raw_payload`` itself (callers that already checked pass the verdict).
+_CHECK_HERE: Any = object()
+
+
+def _check_sender_auth(raw_payload: Any) -> Any:
+    """``(method, id)`` when ``meta.sender_auth`` carries ws1's valid signature over this payload as received;
+    ``_UNKEYED`` when there is a ``sender_auth`` but WS-2 has no usable key; else None (no ``sender_auth`` at all, or
+    one whose signature is missing, malformed or wrong)."""
+    meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
+    if not isinstance(meta, dict) or "sender_auth" not in meta:
+        return None
+    key = _sender_auth_key()
+    if key is None:
+        return _UNKEYED
+    return verified_sender_auth(key, raw_payload)
+
+
+def _stamp_sender(event: dict, raw_payload: dict, sender_auth: Any = _CHECK_HERE) -> None:
     """Copy ws1 ``meta.shipper_ip`` / ``meta.source`` onto ``siem.sender``
     (ADR-012 WP 2). Read from ``meta`` ONLY, never from the record body: ws1
     stamps ``meta``, a sender cannot choose ``shipper_ip`` (the TCP peer), while
@@ -221,9 +273,16 @@ def _stamp_sender(event: dict, raw_payload: dict) -> None:
 
     ADR-012 amendment S2: ``meta.sender_auth = {method, id}`` (written by the
     ws1 HTTP listener ONLY when the request presented a per-sender credential)
-    becomes ``siem.sender.auth``. Copied only when both parts are usable strings
-    and never truncated (a cut id could make two senders equal: dropped
-    instead). WS-4 decides which methods count; this stage only carries it."""
+    becomes ``siem.sender.auth``. Copied only when ws1's HMAC
+    (``meta.sender_auth_sig`` under ``FENGARDE_SENDER_AUTH_KEY``,
+    ``shared/sender_auth.py``) verifies, so a producer that writes ``raw.events``
+    directly cannot set it; without the key nothing is copied (fail closed). Then
+    only when both parts are usable strings and never truncated (a cut id could
+    make two senders equal: dropped instead). WS-4 decides which methods count;
+    this stage only carries it. ``sender_auth`` is the verdict of
+    ``_check_sender_auth`` on the payload as received (``normalize_one`` checks
+    before ``adapt_record`` rewrites the record ws1 signed); by default it is
+    computed from ``raw_payload`` here."""
     siem = event.get("siem")
     if not isinstance(siem, dict):
         return  # no siem block at all: nothing to stamp and nothing a parser could have planted there
@@ -241,11 +300,14 @@ def _stamp_sender(event: dict, raw_payload: dict) -> None:
             v = strip_ansi_and_control(v).strip()[:_SENDER_MAX_LEN]
             if v:
                 sender[dst_key] = v
-    auth = meta.get("sender_auth")
-    if isinstance(auth, dict):
-        method, sid = auth.get("method"), auth.get("id")
-        if isinstance(method, str) and isinstance(sid, str):
-            method, sid = strip_ansi_and_control(method).strip(), strip_ansi_and_control(sid).strip()
+    if "sender_auth" in meta:
+        verified = _check_sender_auth(raw_payload) if sender_auth is _CHECK_HERE else sender_auth
+        if verified is _UNKEYED:
+            SENDER_AUTH_STATS["sender_auth_unkeyed"] += 1
+        elif verified is None:
+            SENDER_AUTH_STATS["sender_auth_rejected"] += 1
+        else:
+            method, sid = (strip_ansi_and_control(v).strip() for v in verified)
             if method and sid and len(method) <= _SENDER_MAX_LEN and len(sid) <= _SENDER_MAX_LEN:
                 sender["auth"] = {"method": method, "id": sid}
     if sender:
@@ -392,7 +454,7 @@ def main():
         serve({"raw.events": ("cg-normalize", handler)},
               health_port=int(os.getenv("PORT", "8002")),
               service_name="ws2-normalization", shutdown=shutdown,
-              metrics_provider=lambda: dict(daemon_stats))
+              metrics_provider=lambda: {**daemon_stats, **SENDER_AUTH_STATS, **DECLARED_TEXT_STATS})
     finally:
         if watchdog is not None:
             watchdog.join(timeout=5)

@@ -196,6 +196,12 @@ def test_link_verdict_matches_console_cases():
         (_link("process_tree", "asserted", "conflict"), ("key-linked", False, ["scopeAsserted", "orderConflict"])),
         (_link("logon_session"), ("entity-linked", False, ["logonNoBootEpoch"])),
         (_link("pid_only"), ("entity-linked", False, ["noAcceptedKey"])),
+        (dict(_link("process_reconstructed"), grade="lifetime_tracked"),
+         ("reconstructed", False, ["reconstructedByFengarde"])),
+        (dict(_link("process_reconstructed", "asserted", "conflict"), grade="lifetime_untracked"),
+         ("reconstructed", False, ["reconstructedByFengarde", "lifetimeUntracked"])),
+        (dict(_link("process_reconstructed"), grade="trust-me"),
+         ("reconstructed", False, ["reconstructedByFengarde", "lifetimeUntracked"])),
     ]
     for lk, (kind, declared, reasons) in rows:
         v = lv(lk)
@@ -204,6 +210,39 @@ def test_link_verdict_matches_console_cases():
     check(evidence_kind.edge_verdict({"kind": "caused_by"})["reasons"] == ["entityEdge", "tacticLabel"], "tactic edge")
     check(evidence_kind.edge_verdict({"kind": "used_ip"}) == {"kind": "entity-linked", "declared": False,
                                                               "reasons": ["entityEdge"]}, "plain edge")
+
+
+def test_reconstructed_links_never_claim_causal():
+    """ADR-012 S13: a process_reconstructed link reads ``reconstructed`` / ``rekonstruiert`` with its grade and
+    "via N unalerted processes"; over every trust x order x grade the only causal words in the draft are the
+    negations the proposal allows ("not causal evidence" / "kein kausaler Nachweis")."""
+    allowed = {"en": "not causal evidence", "de": "kein kausaler Nachweis"}
+    n = 0
+    for trust, order, grade in itertools.product(["observed", "asserted", "bogus"],
+                                                 ["forward", "concurrent", "conflict", "unordered"],
+                                                 ["lifetime_tracked", "lifetime_untracked", "bogus", None]):
+        lk = dict(_link("process_reconstructed", trust, order), hops=2, grade=grade)
+        v = evidence_kind.link_verdict(lk)
+        check(v["kind"] == "reconstructed" and not v["declared"], f"{trust}/{order}/{grade}: verdict {v}")
+        check(("lifetimeUntracked" in v["reasons"]) == (grade != "lifetime_tracked"),
+              f"{grade}: untracked reason iff the grade is not lifetime_tracked: {v}")
+        for lg, body in _bodies(_pkg([], [lk])).items():
+            n += 1
+            for ln in body.splitlines():
+                if CAUSAL_WORD.search(ln):
+                    check(allowed[lg] in ln and len(CAUSAL_WORD.findall(ln)) == 1,
+                          f"{trust}/{order}/{grade} {lg}: a causal word outside the allowed negation: {ln}")
+            line = next(ln for ln in body.splitlines() if "Parent rule → Child rule" in ln)
+            name = "reconstructed" if lg == "en" else "rekonstruiert"
+            via = "via 1 unalerted process" if lg == "en" else "über 1 Prozess ohne Alarm"
+            tracked = ("parent lifetime tracked" if lg == "en" else "Lebensdauer des Elternprozesses verfolgt")
+            check(f"— {name} (" in line and via in line, f"{lg}: kind name and hops on the line: {line}")
+            check((tracked in line) == (grade == "lifetime_tracked"), f"{lg}/{grade}: grade sub-line: {line}")
+            check(allowed[lg] in body, f"{lg}: the reconstructed gloss is printed")
+    check(n == 3 * 4 * 4 * 2, f"ran {n} drafts")
+    one_hop = dict(_link("process_reconstructed"), hops=1, grade="lifetime_tracked")
+    body = _bodies(_pkg([], [one_hop]))["en"]
+    check("unalerted" not in body, "a 1-hop link names no unalerted process")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,9 @@ Mirrors the console's ``services/ws7-dashboard/app/src/lib/evidence.ts`` (ADR-01
   scope trust is ``observed`` and its order is ``forward`` (a tie, ``concurrent``, keeps causal eligibility only on
   the directed ``process_tree`` basis);
 - ``asserted`` (or any unknown) trust caps at ``key-linked``; ``agent_session`` is never causal and always reads
-  "declared by the agent"; ``logon_session`` or an unknown basis is ``entity-linked``; unknown values fail closed.
+  "declared by the agent"; ``logon_session`` or an unknown basis is ``entity-linked``; unknown values fail closed;
+- ADR-012 S13: a ``process_reconstructed`` link is ``reconstructed``, a terminal tier below ``key-linked``: FENGARDE
+  rebuilt it from host, process id and start time, so it is never causal at any trust or order.
 
 Pure functions, stdlib only.
 """
@@ -19,6 +21,9 @@ ENTITY_LINKED = "entity-linked"
 TIME_ORDERED = "time-ordered"
 KEY_LINKED = "key-linked"
 CAUSAL = "causal"
+RECONSTRUCTED = "reconstructed"
+#: ADR-012 S13 basis. Deliberately not in BASES: it is never a key basis.
+RECONSTRUCTED_BASIS = "process_reconstructed"
 
 BASES = ("process_tree", "network_flow", "agent_session")
 _DIRECTED = frozenset({"process_tree"})
@@ -33,6 +38,11 @@ def edge_verdict(edge: dict) -> dict:
 
 def link_verdict(link: dict) -> dict:
     basis, trust, order = link.get("basis"), link.get("trust"), link.get("order")
+    if basis == RECONSTRUCTED_BASIS:
+        reasons = ["reconstructedByFengarde"]
+        if link.get("grade") != "lifetime_tracked":
+            reasons.append("lifetimeUntracked")  # unknown grades fail closed too
+        return {"kind": RECONSTRUCTED, "declared": False, "reasons": reasons}
     if basis == "logon_session":
         return {"kind": ENTITY_LINKED, "declared": False, "reasons": ["logonNoBootEpoch"]}
     if basis not in BASES:

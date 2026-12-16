@@ -24,10 +24,18 @@ as a cross-check when the docker CLI is present, starting no container):
   the shared state volume first (demo-profile-mark, declared in the base file so `make down`
   deletes it), so hardened -> demo -> hardened is refused; the guard's mounts, script and
   entrypoint are pinned, and every service with a named volume waits for it;
+- ADR-012 S2: the sender-auth-integrity row reports, without printing the key, which fail-closed
+  refusal a configuration triggers (no per-sender tokens; ws1 exits without a usable key; ws2 without
+  the same key copies no sender id; both keyed), and the base file passes FENGARDE_SENDER_AUTH_KEY to
+  ws1 and ws2 only;
+- ADR-012 S2-M: the opt-in overlay infra/docker-compose.mtls.yml (make up-hardened MTLS=1) adds ws1's
+  client-certificate listeners with no OPEN surface, refuses to render without its directory, reports a listener
+  missing its certificate, key or CA (ws1 would exit) and certificate listeners without the key as OPEN, and every
+  hardened make target (up, check, rotate) keeps the overlay when MTLS is set;
 - no compose file repeats a key in one mapping (compose refuses it, PyYAML keeps the last one, so
   a silent git merge of two `depends_on:` blocks would pass every other check here).
 
-The live boot of the hardened stack is NOT reproduced here (docs/hardened-profile.md).
+The live boot of the hardened stack is NOT reproduced here (docs/guides/hardened-profile.md).
 
 Run: python tools/test_check_open_surfaces.py
 """
@@ -50,7 +58,7 @@ import hardened_env  # noqa: E402
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
             "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
-            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD")
+            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -96,7 +104,7 @@ def test_demo() -> None:
     check(opened == DEMO_OPEN, f"demo OPEN set changed: extra {opened - DEMO_OPEN}, missing {DEMO_OPEN - opened}")
     check("5514/udp" in f["syslog-udp"].detail, "demo syslog finding must name 5514/udp")
     check(f["metrics-endpoints"].status == "ACCEPTED", "metrics endpoints are the accepted surface")
-    for sec in ("3", "4", "6", "9", "12"):
+    for sec in ("3", "4", "6", "9", "12", "13"):
         check(f"security-md-{sec}" in f, f"SECURITY.md section {sec} must be listed")
     check(f["volumes-from-demo"].status == "INFO", "demo profile: the shared-volume note is INFO, not a finding")
     svcs = yaml_cfg("demo", {})["services"]
@@ -128,7 +136,7 @@ def test_hardened() -> None:
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
               "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
-              "dashboards-cookie-password", "volumes-from-demo"):
+              "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
     for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
         check(s in f and f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f.get(s)}")
@@ -446,6 +454,10 @@ def test_hardened_env() -> None:
     check(hardened_env.SECRETS["REDIS_PASSWORD"][0] >= 16,
           "Redis password must meet the prod gate (16+)")
     check(hardened_env.SECRETS["FENGARDE_API_KEY"][0] >= 24, "API key must meet the prod gate (24+)")
+    check(hardened_env.SECRETS["FENGARDE_SENDER_AUTH_KEY"][0] >= cos.SENDER_AUTH_KEY_MIN,
+          "the sender-auth key meets ws1/ws2's minimum (32+)")
+    check(hardened_env.make_secret(*hardened_env.SECRETS["FENGARDE_SENDER_AUTH_KEY"][:2])[0] in hardened_env.FIRST,
+          "the sender-auth key starts with a FIRST-class character (letter or digit)")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "hardened.env"
         if hardened_env.main(["--write", str(path)]) != 0:
@@ -507,7 +519,11 @@ def test_mutations() -> None:
                                           "dashboards-cookie-password"),
         "Dashboards short cookie key": (lambda c: env_of(c, "dashboards").__setitem__(
             "FENGARDE_DASHBOARDS_COOKIE_PASSWORD", "short"), "dashboards-cookie-password"),
+        "Dashboards password looks like an option": (lambda c: env_of(c, "dashboards").__setitem__(
+            "OPENSEARCH_PASSWORD", "-" + env_of(c, "dashboards")["OPENSEARCH_PASSWORD"]), "dashboards-password-option"),
         "no volume guard": (lambda c: c["services"].pop(cos.VOLUME_GUARD), "volumes-from-demo"),
+        "sender list the renderer refuses": (lambda c: env_of(c, cos.SENDER_RENDERER).__setitem__(
+            hardened_env.SENDERS_VAR, "=x"), "sender-tokens"),
         "OpenSearch starts before the guard": (lambda c: [c["services"][s]["depends_on"].pop(cos.VOLUME_GUARD)
                                                           for s in ("opensearch", "opensearch-certs")],
                                                "volumes-from-demo"),
@@ -700,6 +716,153 @@ def test_volume_guard() -> None:
             check((state / marker).read_text(encoding="utf-8").strip() == "demo", "a refusal keeps the demo mark")
 
 
+def test_sender_auth_integrity() -> None:
+    key = "Test-only-sender-auth-key-0123456789abcdef"
+    for profile, env in (("demo", {}), ("hardened", secrets_env())):
+        cfg = yaml_cfg(profile, env)
+        holders = sorted(n for n, s in cfg["services"].items() if "FENGARDE_SENDER_AUTH_KEY" in cos._env_map(s.get("environment")))
+        check(holders == ["ws1-collectors", "ws2-normalization"],
+              f"{profile}: only ws1 and ws2 receive FENGARDE_SENDER_AUTH_KEY, got {holders}")
+        f = by_surface(cos.evaluate(cfg))
+        # demo has no per-sender tokens; hardened mounts #279's rendered tokens file and signs with the env file's key
+        want = "no per-sender ingest tokens" if profile == "demo" else "ws1 signs each sender id"
+        check(f["sender-auth-integrity"].status == "CLOSED" and want in f["sender-auth-integrity"].detail,
+              f"{profile}: sender-auth-integrity CLOSED with '{want}', got {f['sender-auth-integrity']}")
+    hk = cos._env(yaml_cfg("hardened", secrets_env()), "ws2-normalization")
+    check(hk.get("FENGARDE_PROFILE") == "prod" and hk.get("FENGARDE_SENDER_AUTH_KEY") == secrets_env()["FENGARDE_SENDER_AUTH_KEY"],
+          f"hardened ws2 keeps the prod gate and gets the key from the env file, got {sorted(hk)}")
+    # each of ws1 and ws2 requires the key itself (`:?`): one alone would still stop the render, so check both
+    text = (ROOT / "infra" / "docker-compose.hardened.yml").read_text(encoding="utf-8")
+    blocks = dict(re.findall(r"(?m)^  ([a-z0-9-]+):\n((?:(?: {4}.*)?\n)*)", text))
+    requiring = sorted(n for n, b in blocks.items() if "${FENGARDE_SENDER_AUTH_KEY:?" in b)
+    check(requiring == ["ws1-collectors", "ws2-normalization"],
+          f"hardened: ws1 and ws2 each require FENGARDE_SENDER_AUTH_KEY (:?), got {requiring}")
+    # the hardened profile sets #279's tokens file for ws1; an operator override that drops the key from ws2 (D1) or
+    # empties it in ws1 opens the row
+    hcfg = yaml_cfg("hardened", secrets_env())
+    check(bool(cos._env(hcfg, "ws1-collectors").get("FENGARDE_INGEST_SENDER_TOKENS_FILE")),
+          "hardened ws1 reads the per-sender tokens file (#279)")
+    for svc, want in (("ws2-normalization", "WILL COPY NO sender id"), ("ws1-collectors", "WILL EXIT")):
+        ocfg = yaml_cfg("hardened", secrets_env())
+        ocfg["services"][svc]["environment"] = {**cos._env(ocfg, svc), "FENGARDE_SENDER_AUTH_KEY": ""}
+        r = by_surface(cos.evaluate(ocfg))["sender-auth-integrity"]
+        check(r.status == "OPEN" and want in r.detail,
+              f"hardened tokens with {svc}'s key emptied by an override: OPEN '{want}', got {r}")
+
+    def row(ws1_env: dict, ws2_env: dict) -> cos.Finding:
+        cfg = yaml_cfg("demo", {})
+        for svc, extra in (("ws1-collectors", ws1_env), ("ws2-normalization", ws2_env)):
+            cfg["services"][svc]["environment"] = {**cos._env(cfg, svc), **extra}
+        return by_surface(cos.evaluate(cfg))["sender-auth-integrity"]
+
+    tokens = {"FENGARDE_INGEST_SENDER_TOKENS_FILE": "/run/secrets/sender-tokens"}
+    cases: tuple[tuple[str, dict[str, str], dict[str, str], str], ...] = (
+        ("tokens, no key", {**tokens}, {}, "WILL EXIT"),
+        ("tokens, key under 32 characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "k" * 31},
+         {"FENGARDE_SENDER_AUTH_KEY": "k" * 31}, "WILL EXIT"),
+        ("tokens, key with fewer than 8 distinct characters", {**tokens, "FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6},
+         {"FENGARDE_SENDER_AUTH_KEY": "abcdefg" * 6}, "WILL EXIT"),
+        ("tokens, ws1 key emptied by an operator override", {**tokens, "FENGARDE_SENDER_AUTH_KEY": ""},
+         {"FENGARDE_SENDER_AUTH_KEY": key}, "WILL EXIT"),
+        ("tokens, ws2 without the key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {}, "WILL COPY NO sender id"),
+        ("tokens, ws2 with another key", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key},
+         {"FENGARDE_SENDER_AUTH_KEY": key[::-1]}, "WILL COPY NO sender id"),
+        ("tokens, both keyed", {**tokens, "FENGARDE_SENDER_AUTH_KEY": key}, {"FENGARDE_SENDER_AUTH_KEY": key},
+         "ws1 signs each sender id and ws2 checks it"),
+    )
+    for label, e1, e2, want in cases:
+        r = row(e1, e2)
+        status = "OPEN" if want.startswith("WILL ") else "CLOSED"
+        check(r.status == status and want in r.detail,
+              f"sender-auth-integrity ({label}): want {status} '{want}', got {r}")
+        check(key not in r.detail and key[::-1] not in r.detail and "k" * 31 not in r.detail
+              and "abcdefg" * 6 not in r.detail,
+              f"sender-auth-integrity ({label}) never prints the key")
+
+
+def test_client_cert_ingest() -> None:
+    """ADR-012 S2-M: the opt-in overlay infra/docker-compose.mtls.yml (make up-hardened MTLS=1)."""
+    env = {**secrets_env(), "FENGARDE_MTLS_DIR": "/srv/fengarde/mtls"}
+    cfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+    f = by_surface(cos.evaluate(cfg))
+    opened = [s for s, x in f.items() if x.status == "OPEN"]
+    check(not opened, f"hardened + mtls overlay must have no OPEN surface, got {opened}")
+    r = f.get("client-cert-ingest")
+    check(r is not None and r.status == "CLOSED" and "HTTPS ingest with a client certificate" in r.detail
+          and "syslog over TLS" in r.detail and "no CRL" in r.detail,
+          f"mtls overlay: client-cert-ingest CLOSED with both listeners and the no-CRL note, got {r}")
+    r = f["sender-auth-integrity"]
+    check(r.status == "CLOSED" and "HTTPS ingest with a client certificate" in r.detail
+          and "per-sender ingest tokens" in r.detail and "ws1 signs each sender id" in r.detail,
+          f"mtls overlay: sender-auth-integrity names the certificate listeners too, got {r}")
+    ws1 = cfg["services"]["ws1-collectors"]
+    pubs = sorted(cos._where(p) for p in cos._ports(ws1))
+    check("127.0.0.1:8555/tcp" in pubs and "127.0.0.1:6514/tcp" in pubs and "127.0.0.1:5514/udp" in pubs,
+          f"mtls overlay: 8555 and 6514 on loopback by default, next to the hardened syslog UDP port, got {pubs}")
+    mounts = [m for m in cos._mounts(ws1) if m["target"] == "/run/fengarde/mtls"]
+    check(len(mounts) == 1 and mounts[0]["ro"], f"mtls overlay: the certificate directory is mounted read-only, {mounts}")
+    e1 = cos._env(cfg, "ws1-collectors")
+    check(e1.get("INGEST_MTLS_HOST") == "0.0.0.0" and e1.get("SYSLOG_TLS_PORT") == "6514"
+          and e1.get("INGEST_MTLS_CLIENT_CA_FILE", "").startswith("/run/fengarde/mtls/")
+          and not e1.get("INGEST_MTLS_CRL_FILE"), f"mtls overlay: ws1 settings, got {sorted(e1)}")
+    # fail closed: the overlay without its directory does not render
+    try:
+        cos.render("hardened", secrets_env(), observability=True, renderer="yaml", mtls=True)
+        check(False, "mtls overlay without FENGARDE_MTLS_DIR must refuse to render")
+    except cos.RenderError:
+        pass
+    # with a CRL the note goes away; an operator bind is reported as such
+    crl = cos.render("hardened", {**env, "FENGARDE_MTLS_CRL_FILE": "/run/fengarde/mtls/crl.pem",
+                                  "FENGARDE_MTLS_BIND": "10.0.5.2"}, observability=True, renderer="yaml", mtls=True)
+    fc = by_surface(cos.evaluate(crl))
+    check(fc["client-cert-ingest"].status == "CLOSED" and "no CRL" not in fc["client-cert-ingest"].detail
+          and cos._env(crl, "ws1-collectors").get("SYSLOG_TLS_CRL_FILE") == "/run/fengarde/mtls/crl.pem",
+          f"mtls overlay with a CRL: no note, both listeners read it, got {fc['client-cert-ingest']}")
+    check(fc["port ws1-collectors 10.0.5.2:8555/tcp"].status == "INFO"
+          and "operator-chosen" in fc["port ws1-collectors 10.0.5.2:8555/tcp"].detail,
+          "mtls overlay with FENGARDE_MTLS_BIND: reported as an operator-chosen address")
+    # an override that drops a companion setting: ws1 would exit -> OPEN, so --strict stops first
+    for drop in ("INGEST_MTLS_CLIENT_CA_FILE", "SYSLOG_TLS_KEY_FILE"):
+        ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+        ocfg["services"]["ws1-collectors"]["environment"] = {**cos._env(ocfg, "ws1-collectors"), drop: ""}
+        r = by_surface(cos.evaluate(ocfg))["client-cert-ingest"]
+        check(r.status == "OPEN" and "WILL EXIT" in r.detail and drop in r.detail,
+              f"mtls overlay without {drop}: OPEN WILL EXIT, got {r}")
+    # only a port set (no files): ws1 switches the listener on and exits -> the check must say so (review of #322)
+    ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=False)
+    ocfg["services"]["ws1-collectors"]["environment"] = {**cos._env(ocfg, "ws1-collectors"), "SYSLOG_TLS_PORT": "6514"}
+    r = by_surface(cos.evaluate(ocfg))["client-cert-ingest"]
+    check(r.status == "OPEN" and "WILL EXIT" in r.detail and "SYSLOG_TLS_CERT_FILE" in r.detail,
+          f"only SYSLOG_TLS_PORT set: OPEN WILL EXIT (ws1 switches the listener on), got {r}")
+    # certificate listeners alone (no tokens file) still need the key in ws1 and the same one in ws2
+    for svc, want in (("ws1-collectors", "WILL EXIT"), ("ws2-normalization", "WILL COPY NO sender id")):
+        ocfg = cos.render("hardened", env, observability=True, renderer="yaml", mtls=True)
+        e = {k: v for k, v in cos._env(ocfg, "ws1-collectors").items() if k != "FENGARDE_INGEST_SENDER_TOKENS_FILE"}
+        ocfg["services"]["ws1-collectors"]["environment"] = e
+        ocfg["services"][svc]["environment"] = {**cos._env(ocfg, svc), "FENGARDE_SENDER_AUTH_KEY": ""}
+        r = by_surface(cos.evaluate(ocfg))["sender-auth-integrity"]
+        check(r.status == "OPEN" and want in r.detail and "per-sender ingest tokens" not in r.detail,
+              f"certificate listeners only, {svc} key emptied: OPEN '{want}', got {r}")
+    # off by default: demo and plain hardened report the listener as not configured
+    for profile, penv in (("demo", {}), ("hardened", secrets_env())):
+        r = by_surface(cos.evaluate(yaml_cfg(profile, penv)))["client-cert-ingest"]
+        check(r.status == "INFO" and "no client-certificate listener" in r.detail, f"{profile}: off, got {r}")
+    # wiring: MTLS=1 adds the overlay to every hardened compose call and --mtls to the check and the rotation
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    check("$(if $(MTLS),-f infra/docker-compose.mtls.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0],
+          "Makefile: HARDENED_COMPOSE adds the mtls overlay when MTLS is set")
+    for target, needle in (("up-hardened", "check_open_surfaces.py"), ("rotate-hardened", "rotate_hardened.py"),
+                           ("check-surfaces", "--profile hardened")):
+        block = mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+        line = next((ln for ln in block.splitlines() if needle in ln), "")
+        check("$(if $(MTLS),--mtls)" in line, f"Makefile {target}: passes --mtls when MTLS is set")
+    import rotate_hardened  # noqa: PLC0415
+    rot = rotate_hardened.Rotation(Path("x.env"), None, mtls=True).compose
+    plain = rotate_hardened.Rotation(Path("x.env"), None).compose
+    check(any(a.endswith("docker-compose.mtls.yml") for a in rot) and not any(a.endswith("docker-compose.mtls.yml") for a in plain),
+          "rotate_hardened --mtls keeps the overlay on restart (else ws1 would lose its certificate listeners)")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -710,11 +873,39 @@ def test_wiring() -> None:
           "the check must run before compose up")
 
 
+_DURATION = re.compile(r"(?:\d*\.?\d+(?:ns|us|µs|ms|h|m|s))+")
+_UNITS = {"h": 3600, "m": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9}
+
+
+def _seconds(value: object) -> float:
+    """Compose duration ("180s", "3m", "1m30s", "500ms") in seconds; 0 when absent or not a whole
+    duration string (so "180" or "3 minutes" never pass by accident)."""
+    text = str(value or "")
+    if not _DURATION.fullmatch(text):
+        return 0.0
+    return sum(float(num) * _UNITS[unit] for num, unit in re.findall(r"(\d*\.?\d+)(ns|us|µs|ms|h|m|s)", text))
+
+
+def test_opensearch_start_period() -> None:
+    """A slow OpenSearch boot must not abort `up`: the effective (merged) healthcheck start period is at
+    least 180 s in the demo profile (live run 2026-12-08: a 172 s JVM boot aborted `up` with "dependency
+    failed to start" when it had none) and at least 300 s in the hardened profile, whose first boot also
+    initialises the security index (its own override, not the demo value it would otherwise inherit)."""
+    check(_seconds("1m30s") == 90 and _seconds("500ms") == 0.5 and _seconds(None) == 0
+          and _seconds("180") == 0 and _seconds("3 minutes") == 0 and _seconds("1.5m") == 90, "_seconds parser")
+    for profile, env, want in (("demo", {}, 180), ("hardened", secrets_env(), 300)):
+        hc = yaml_cfg(profile, env)["services"]["opensearch"].get("healthcheck") or {}
+        check(_seconds(hc.get("start_period")) >= want,
+              f"{profile}: effective opensearch healthcheck start_period {hc.get('start_period')!r} < {want}s")
+
+
 if __name__ == "__main__":
-    for fn in (test_interpolation, test_demo, test_hardened, test_fail_closed, test_operator_binds,
+    for fn in (test_opensearch_start_period, test_interpolation, test_demo, test_hardened, test_fail_closed,
+               test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_wiring):
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
+               test_client_cert_ingest):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

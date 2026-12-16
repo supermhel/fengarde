@@ -34,7 +34,7 @@ with headers:
   keyed with the `secret_env` value. Verify with `hmac.compare_digest`
   (constant-time), same convention as GitHub's `X-Hub-Signature-256`. See
   `services/ws3-indexer/webhooks.py::verify_signature` for the reference
-  implementation and `docs/webhooks.md` for a receiver-side example.
+  implementation and `docs/guides/webhooks.md` for a receiver-side example.
 - `X-Fengarde-Delivery-Id` — the same `delivery_id` as the body, for
   receiver-side dedup (delivery is at-least-once, like every other part of
   this pipeline: a bounded retry on connection errors / 5xx can, rarely,

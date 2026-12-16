@@ -128,7 +128,23 @@
           "properties": {
             "host": { "type": "string" },
             "sensor": { "type": "string" },
+            "runtime": { "type": "string", "description": "ADR-012 agent_session (S12, additive): the agent runtime an MCP session id is unique in, stamped by WS-2's mcp_agent parser from the record's agent id. A self-reported name (e.g. \"claude-code\"), not an instance: ws4 scopes the agent key by [runtime, siem.sender ip or source], so two machines with the same agent and session string do not share a key. Self-declared by the monitored agent, so an agent key is always `declared` and never causal." },
             "boot": { "type": "string" }
+          }
+        },
+        "lineage": {
+          "type": "object",
+          "description": "ADR-012 S13 (additive, FENGARDE extension): facts of one process start or exit record that ws4's lineage tracker uses to RECONSTRUCT a parent chain for sources with no producer process key (Windows Security 4688 / 4689). Stamped by WS-2 only when the record has its own time, a host and a pid. Never a producer key: nothing here is ever written to actor.process.uid, and a link built from it is labelled `reconstructed`, never causal.",
+          "required": ["family", "op", "host", "pid", "ts_ms"],
+          "properties": {
+            "family": { "type": "string", "enum": ["win_security"], "description": "Source family. Families are never mixed in one identity." },
+            "op": { "type": "string", "enum": ["start", "exit"] },
+            "host": { "type": "string", "maxLength": 255, "description": "The Computer that logged the record." },
+            "pid": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+            "ts_ms": { "type": "integer", "description": "The record's own event time, epoch ms UTC (the process start time for op=start)." },
+            "image": { "type": "string", "maxLength": 260, "description": "Lower-cased image path." },
+            "ppid": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "op=start only: the creator's pid (4688 ProcessId)." },
+            "parent_image": { "type": "string", "maxLength": 260, "description": "op=start only: lower-cased 4688 ParentProcessName." }
           }
         },
         "sender": {

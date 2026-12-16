@@ -2,7 +2,7 @@
 
     python tools/build_ai_ot_fixtures.py            # writes services/ws7-dashboard/app/src/demo/fixtures-ai-ot.json
 
-What is real and what is generated (docs/console-demo.md says the same, in prose):
+What is real and what is generated (docs/guides/console-demo.md says the same, in prose):
 
   * INPUT is synthetic: the evaluation twin's deterministic raw source records (eval/twin/scenario.py, seed 7:
     n8n audit, MCP/agent tool calls, Modbus frames, one web-proxy record no parser exists for). No live attack.

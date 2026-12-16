@@ -164,5 +164,39 @@ class TestMainFloor(unittest.TestCase):
         self.assertIn("could not load", out)
 
 
+class TestSchemaPatternEndAnchor(unittest.TestCase):
+    """A schema ``pattern`` is checked with JSON Schema's end anchor: ``$`` matches only at the end of the value."""
+
+    ENDS = ("\n", "\r\n", "\r")
+
+    def setUp(self):
+        self.schema = vc.load(vc.SCHEMA_PATH)
+        self.event = vc.load(vc.FIXTURES_DIR / "bank_auth_valid.json")
+
+    def test_valid_fixture_still_passes(self):
+        self.assertEqual(vc.validate_event(self.event, self.schema), [])
+
+    def test_endpoint_ip_and_mac_refuse_a_line_ending(self):
+        for field in ("ip", "mac"):
+            for end in self.ENDS:
+                ev = vc.load(vc.FIXTURES_DIR / "bank_auth_valid.json")
+                ev["src_endpoint"][field] += end
+                errs = vc.validate_event(ev, self.schema)
+                self.assertTrue(any(f"src_endpoint.{field}" in e for e in errs), f"{field} + {end!r}: {errs}")
+
+    def test_translation_keeps_literal_dollars(self):
+        rx = vc._schema_regex
+        self.assertIsNotNone(rx(r"^a$").search("a"))
+        self.assertIsNone(rx(r"^a$").search("a\n"))
+        self.assertIsNotNone(rx(r"^a$|^b$").search("b"))
+        self.assertIsNone(rx(r"^a$|^b$").search("b\n"))
+        self.assertIsNotNone(rx(r"^\$x$").search("$x"))
+        self.assertIsNotNone(rx(r"^[$]$").search("$"))
+        self.assertIsNotNone(rx(r"^[]$]+$").search("]$"))
+        self.assertIsNotNone(rx(r"^[^]$]$").search("a"))
+        self.assertIsNone(rx(r"^[^]$]$").search("$"))
+        self.assertIsNotNone(rx(r"a").search("xay"))  # unanchored patterns keep search semantics
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

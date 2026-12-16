@@ -11,6 +11,7 @@ Usage:
     python tools/validate_contract.py                 # validate all fixtures/
     python tools/validate_contract.py path/to/event.json
 """
+import functools
 import json
 import re
 import sys
@@ -41,6 +42,41 @@ def resolve_ref(ref, root_schema):
     return node
 
 
+@functools.lru_cache(maxsize=None)
+def _schema_regex(pattern: str) -> "re.Pattern[str]":
+    """Compile a JSON Schema ``pattern`` with its own (ECMA-262) end anchor.
+
+    In JSON Schema a ``$`` outside a character class matches only at the end of
+    the value. Python's ``$`` also matches before a final newline, so each such
+    ``$`` becomes ``\\Z``. Escaped ``\\$`` and ``$`` inside ``[...]`` stay literal.
+    """
+    out, in_class, i = [], False, 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\" and i + 1 < len(pattern):
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = c != "]"
+        elif c == "[":
+            in_class = True
+            # a ']' right after '[' or '[^' is a literal member, not the end of the class
+            nxt = pattern[i + 1:i + 3]
+            if nxt.startswith("]") or nxt == "^]":
+                lead = 2 if nxt.startswith("]") else 3
+                out.append(pattern[i:i + lead])
+                i += lead
+                continue
+        elif c == "$":
+            out.append(r"\Z")
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return re.compile("".join(out))
+
+
 def validate(node, schema, root_schema, path, errors):
     if "$ref" in schema:
         schema = resolve_ref(schema["$ref"], root_schema)
@@ -60,7 +96,7 @@ def validate(node, schema, root_schema, path, errors):
         errors.append(f"{path}: value {node!r} not in enum {schema['enum']}")
 
     if "pattern" in schema and isinstance(node, str):
-        if not re.search(schema["pattern"], node):
+        if not _schema_regex(schema["pattern"]).search(node):
             errors.append(f"{path}: {node!r} does not match pattern")
 
     if "minimum" in schema and isinstance(node, (int, float)) and node < schema["minimum"]:

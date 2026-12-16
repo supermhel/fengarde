@@ -102,6 +102,7 @@ def parent_domain(name: str) -> Optional[str]:
 
 class DnsQueryParser(Parser):
     SOURCE_TYPE = "dns_query"
+    TEXT_LINE = True
     SECTOR = "common"
     ORIGINAL_FORMAT = "syslog"
     PRODUCT = {"name": "dnsmasq", "vendor_name": "Simon Kelley"}

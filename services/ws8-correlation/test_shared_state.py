@@ -5,7 +5,7 @@ membership was in Redis, so (a) a restart lost the tactics and (b) two replicas 
 saw half of them. These tests drive Correlators over ONE shared fake Redis (the
 "restart" is a fresh Correlator on the same store; a "replica" is a second one) and
 assert incidents form, converge on one id, and are not double-minted.
-Zero-infra; the live Redis proof is in docs/ws8-shared-correlator-state-design.md.
+Zero-infra; the live Redis proof is in docs/design/ws8-shared-correlator-state.md.
 
 Run: python services/ws8-correlation/test_shared_state.py
 """

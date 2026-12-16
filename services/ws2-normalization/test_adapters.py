@@ -188,7 +188,8 @@ def test_journald_sshd_session_capture():
     # OpenSSH 9.8+ (Debian 13) logs logins as `sshd-session`: a real journalctl -o json entry (debian:trixie-slim, OpenSSH
     # 10.0p2, 2026-11-07) must reach linux_ssh with user + source IP, not stay generic_syslog.
     import json
-    sample = json.loads((ROOT / "docs" / "shipping" / "samples" / "linux-sshd-session.journald.json").read_text(encoding="utf-8"))
+    samples = ROOT / "docs" / "guides" / "shipping" / "samples"
+    sample = json.loads((samples / "linux-sshd-session.journald.json").read_text(encoding="utf-8"))
     check(sample["SYSLOG_IDENTIFIER"] == "sshd-session" and sample["_COMM"] == "sshd-session", "sshd-session sample lost its identifier")  # noqa: E501
     for ident in ("sshd-session", "sshd-auth"):
         p, event, errors = full_path("generic_syslog", dict(sample, SYSLOG_IDENTIFIER=ident, _COMM=ident))
@@ -512,6 +513,97 @@ def test_review2_pr153():
         check(isinstance(o["raw"], str), f"legit identifier {ident!r} must still be rebuilt")
 
 
+def test_journald_receipt_time_fallback():
+    """#309 re-review N7: no usable entry timestamp -> the receipt time dates the header, labelled; else unchanged."""
+    no_time = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+               if k not in ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP", "_PID")}
+    pl = {"source_type": "generic_syslog", "raw": no_time, "meta": {"received_at": 1673963483}}
+    out = fluentbit_journald.adapt(pl)
+    check(isinstance(out.get("raw"), str) and out["raw"].startswith("Jan 17 13:51:23 web01 sshd: "),
+          f"receipt time must date the rebuilt header: {out.get('raw')!r}")
+    check(out.get("meta", {}).get("journald_time") == "received_at", "receipt-time stamp must be labelled in meta")
+    ev, errs = normalize_one(pl)
+    check(ev is not None, f"a journald record without an entry time must normalize, not dead-letter: {errs}")
+    # a millisecond received_at is tolerated; junk / missing receipt time leaves the old header-less line
+    out = fluentbit_journald.adapt(dict(pl, meta={"received_at": 1673963483000}))
+    check(out["raw"].startswith("Jan 17 13:51:23 "), f"millisecond received_at: {out['raw']!r}")
+    for meta in ({}, {"received_at": "soon"}, {"received_at": True}, {"received_at": -5}, {"received_at": float("inf")}):
+        out = fluentbit_journald.adapt(dict(pl, meta=meta))
+        check(out["raw"].startswith("web01 sshd: ") and "journald_time" not in out["meta"],
+              f"no usable receipt time must leave the line undated and unlabelled: {meta} -> {out['raw']!r}")
+    # an entry timestamp always wins over the receipt time
+    out = fluentbit_journald.adapt({"source_type": "generic_syslog", "raw": dict(fluentbit_journald.FIXTURE),
+                                    "meta": {"received_at": 1}})
+    check(out["raw"].startswith("Jan 17 13:50:59 ") and "journald_time" not in out["meta"],
+          f"the entry's own timestamp must win: {out['raw']!r}")
+
+
+def test_journald_time_fallback_chain():
+    """#309 review N9: each entry-time field is tried on its own. Order: _SOURCE_REALTIME_TIMESTAMP, then
+    __REALTIME_TIMESTAMP, then the receipt time (labelled). An unusable first field must not hide a valid second."""
+    src, rt, recv = "1673963459303000", "1673963460000000", 1673963483  # 13:50:59, 13:51:00, 13:51:23 UTC
+    base = {k: v for k, v in fluentbit_journald.FIXTURE.items()
+            if k not in ("_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP")}
+    cases = [
+        # (label, time fields, expected header date, expect receipt label)
+        ("both valid: source time wins", {"_SOURCE_REALTIME_TIMESTAMP": src, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:50:59 ", False),
+        ("source only", {"_SOURCE_REALTIME_TIMESTAMP": src}, "Jan 17 13:50:59 ", False),
+        ("realtime only", {"__REALTIME_TIMESTAMP": rt}, "Jan 17 13:51:00 ", False),
+        ("junk source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "junk", "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("zero source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "0", "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("bool source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": True, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("huge source, valid realtime", {"_SOURCE_REALTIME_TIMESTAMP": "9" * 40, "__REALTIME_TIMESTAMP": rt},
+         "Jan 17 13:51:00 ", False),
+        ("both junk: receipt time", {"_SOURCE_REALTIME_TIMESTAMP": "junk", "__REALTIME_TIMESTAMP": "-1"},
+         "Jan 17 13:51:23 ", True),
+        ("neither: receipt time", {}, "Jan 17 13:51:23 ", True),
+    ]
+    for label, fields, want, receipt in cases:
+        pl = {"source_type": "generic_syslog", "raw": {**base, **fields}, "meta": {"received_at": recv}}
+        out = fluentbit_journald.adapt(pl)
+        raw = out.get("raw")
+        check(isinstance(raw, str) and raw.startswith(want), f"{label}: want {want!r}, got {raw!r}")
+        check((out.get("meta", {}).get("journald_time") == "received_at") is receipt,
+              f"{label}: journald_time label must be {'set' if receipt else 'absent'}")
+        ev, errs = normalize_one(pl)
+        check(ev is not None, f"{label}: must normalize, not dead-letter: {errs}")
+
+
+def test_identifiers_match_whole_value():
+    """Header fields are checked as whole values: a line ending after a valid identifier is refused, never copied
+    into the rebuilt line. The plain fixtures still adapt."""
+    j, d = dict(fluentbit_journald.FIXTURE), dict(docker_json.FIXTURE)
+    no_ident = {k: v for k, v in j.items() if k != "SYSLOG_IDENTIFIER"}
+    only_id = {k: v for k, v in d.items() if k != "docker_name"}
+    only_name = {k: v for k, v in d.items() if k != "docker_id"}
+
+    def run(mod, rec):
+        payload = {"source_type": "generic_syslog", "raw": rec, "meta": {}}
+        return payload, mod.adapt(payload)
+
+    for mod, rec in ((fluentbit_journald, j), (docker_json, only_id), (docker_json, only_name)):
+        p, out = run(mod, rec)
+        check(out is not p and isinstance(out.get("raw"), str),
+              f"{mod.__name__}: the plain fixture {rec!r} must still adapt")
+    _, out = run(fluentbit_journald, j)
+    check(out["raw"].split(": ", 1)[0].endswith("web01 sshd[2154]"),
+          f"journald: a plain pid must still be kept, got {out['raw']!r}")
+    for end in ("\n", "\r\n", "\r"):
+        for mod, rec, field in ((fluentbit_journald, j, "_HOSTNAME"), (fluentbit_journald, j, "SYSLOG_IDENTIFIER"),
+                                (fluentbit_journald, no_ident, "_COMM"), (docker_json, only_id, "docker_id"),
+                                (docker_json, only_name, "docker_name")):
+            p, out = run(mod, {**rec, field: rec[field] + end})
+            check(out is p, f"{mod.__name__}: {field} ending {end!r} must leave the record unchanged, got {out!r}")
+        _, out = run(fluentbit_journald, {**j, "_PID": j["_PID"] + end})
+        header = out["raw"].split(": ", 1)[0] if isinstance(out.get("raw"), str) else ""
+        check(header.endswith("web01 sshd"),
+              f"journald: a _PID ending {end!r} must be dropped from the header, got {out.get('raw')!r}")
+
+
 def main():
     tests = [test_fluentbit_winevtlog_sysmon_fixture,
              test_fluentbit_winevtlog_security_fixture,
@@ -526,6 +618,9 @@ def main():
              test_sniff_negative_controls,
              test_review_fixes_pr150,
              test_review2_pr153,
+             test_journald_receipt_time_fallback,
+             test_journald_time_fallback_chain,
+             test_identifiers_match_whole_value,
              test_extreme_value_sweep_adapters]
     for t in tests:
         t()

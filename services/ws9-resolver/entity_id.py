@@ -1,6 +1,6 @@
 """WS-9 entity identity (WP-2-B): deterministic entity_id + edge canonicalization.
 
-The two pure rules ADR-009 (`docs/adr/009-entity-plane-bus-topics.md`, lines
+The two pure rules ADR-009 (`docs/design/adr/009-entity-plane-bus-topics.md`, lines
 47-52) hands the resolver, separated from every bus/service concern so the
 identity contract is unit-pinnable in isolation from `resolver.py`:
 

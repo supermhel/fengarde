@@ -447,7 +447,7 @@ def test_every_entrypoint_refuses_in_prod():
     svc = ROOT / "services"
     redis_prod = {"FENGARDE_PROFILE": "prod", "BUS_BACKEND": "Redis"}
     for name in ("ws1-collectors", "ws2-normalization", "ws4-detection",
-                 "ws5-ai", "ws8-correlation", "ws9-resolver"):
+                 "ws5-ai", "ws8-correlation", "ws9-resolver", "ws10-sealer"):
         r = _run_entry([str(svc / name / "main.py")], svc / name, redis_prod)
         check(r.returncode == 1 and "REDIS_PASSWORD" in r.stderr,
               f"{name} must refuse prod + redis bus without REDIS_PASSWORD: rc={r.returncode} err={r.stderr[-300:]!r}")

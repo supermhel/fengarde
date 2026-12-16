@@ -49,7 +49,7 @@ def valid_tenant_id(tenant_id) -> bool:
     """True if `tenant_id` is safe to embed in an OpenSearch index name or
     a contracts/tenants/*.yml filename. See module comment above for why
     an invalid id is rejected, never normalized."""
-    return isinstance(tenant_id, str) and bool(_TENANT_ID_PATTERN.match(tenant_id))
+    return isinstance(tenant_id, str) and _TENANT_ID_PATTERN.fullmatch(tenant_id) is not None
 
 
 def default_tenant() -> str:

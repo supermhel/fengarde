@@ -85,6 +85,30 @@ describe("pathVerdict (condition 3: every hop keyed)", () => {
   });
 });
 
+describe("reconstructed process links (ADR-012 S13)", () => {
+  const rec = (over: Partial<GraphLink> = {}) =>
+    link({ basis: "process_reconstructed", hops: 1, grade: "lifetime_tracked", ...over });
+  it("is its own terminal kind: never causal, even observed and forward", () => {
+    expect(linkVerdict(rec())).toEqual({ kind: "reconstructed", declared: false, reasons: ["reconstructedByFengarde"] });
+    expect(linkVerdict(rec({ order: "concurrent" })).kind).toBe("reconstructed");
+    expect(linkVerdict(rec({ trust: "asserted", order: "conflict" })).kind).toBe("reconstructed");
+  });
+  it("says when the parent lifetime is not tracked, and fails closed on an unknown grade", () => {
+    expect(linkVerdict(rec({ grade: "lifetime_untracked" })).reasons).toEqual(["reconstructedByFengarde", "lifetimeUntracked"]);
+    expect(linkVerdict(rec({ grade: "trust-me" })).reasons).toContain("lifetimeUntracked");
+    expect(linkVerdict(rec({ grade: undefined })).reasons).toContain("lifetimeUntracked");
+  });
+  it("caps any path that contains a reconstructed hop at reconstructed", () => {
+    const v = pathVerdict([{ link: link() }, { link: rec({ from_ts_ms: 2000, to_ts_ms: 3000 }) }]);
+    expect(v.kind).toBe("reconstructed");
+    expect(v.reasons).toEqual(["pathHopNotCausal", "reconstructedByFengarde"]);
+    // weaker hops still win: an asserted key hop is key-linked, but the reconstructed hop is weaker still
+    expect(pathVerdict([{ link: link({ trust: "asserted" }) }, { link: rec() }]).kind).toBe("reconstructed");
+    // a path through an entity edge stays at time-ordered / entity-linked
+    expect(pathVerdict([{ link: rec() }, { edge: edge({ first_ts_ms: 2500, last_ts_ms: 2600 }) }]).kind).toBe("time-ordered");
+  });
+});
+
 describe("shortHash", () => {
   it("shortens a 16-hex digest and leaves short values alone", () => {
     expect(shortHash("0123456789abcdef")).toBe("01234567…");

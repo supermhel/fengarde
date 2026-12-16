@@ -44,6 +44,8 @@ def run():
         "linux_ssh": (3002, "common"),
         "suricata_eve": (4001, "common"),
         "zeek_json": (4002, "common"),
+        "siemens_netsyslog": (3002, "common"),
+        "ruggedcom_ros": (3002, "common"),
     }
 
     check(set(known_sources()) >= set(expected), f"registry missing sources: {known_sources()}")
@@ -172,8 +174,86 @@ def run():
               f"['parser returned None'] (old shape mis-dead-lettered here)")
 
 
+# RUGGEDCOM ROS (parsers/ruggedcom_ros.py). Every line is SYNTHETIC, written by this project from the templates in
+# the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020, section 1.3 "Logged Security
+# Events"): documentation addresses, made-up users and hostnames, no device capture.
+_ROS_HDR = "<190>Dec 15 10:00:00 rsg-cell2 "          # local7.info (ROS default remote facility), switch rsg-cell2
+_ROS_PFX = "2026-12-15 10:00:00 INFO 37C "            # ROS's own {date} {time} LEVEL {temperature} prefix
+# (line, class_uid, activity_id, actor, source ip or None)
+_ROS_MAPPED = [
+    (_ROS_HDR + _ROS_PFX + "Console user 'tech1' logged in with admin level", 3002, 1, "tech1", None),
+    (_ROS_HDR + _ROS_PFX + "SSH user 'tech1' logged in with operator level 198.51.100.7", 3002, 1, "tech1",
+     "198.51.100.7"),
+    (_ROS_HDR + _ROS_PFX + "SSH user tech1 (pub id 1 fingerprint:5e:1d:0c:aa) logged in with admin access "
+     "198.51.100.7", 3002, 1, "tech1", "198.51.100.7"),
+    (_ROS_HDR + _ROS_PFX + "Failed Console user 'mallory' login attempt", 3002, 4, "mallory", None),
+    (_ROS_HDR + _ROS_PFX + "Failed Telnet user 'mallory' login attempt 203.0.113.66", 3002, 4, "mallory",
+     "203.0.113.66"),
+    (_ROS_HDR + _ROS_PFX + "Console user 'tech1' , cmd: Logged out", 3002, 2, "tech1", None),
+    (_ROS_HDR + _ROS_PFX + "SSH user 'tech1' (198.51.100.7), cmd: Logged out", 3002, 2, "tech1", "198.51.100.7"),
+    (_ROS_HDR + _ROS_PFX + "HTTPS user 'tech1' logged out (IP:198.51.100.7).", 3002, 2, "tech1", "198.51.100.7"),
+    (_ROS_HDR + _ROS_PFX + "HTTPS user 'tech1' (198.51.100.7) Passwords Operator Password - MODIFIED.", 3003, 3,
+     "tech1", "198.51.100.7"),
+    (_ROS_HDR + _ROS_PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: viewer2, new: - MODIFIED.",
+     3003, 4, "tech1", "198.51.100.7"),
+    # header-less (no RFC 3164 header, no ROS prefix): the message alone
+    ("Failed SSH user 'mallory' login attempt 203.0.113.66", 3002, 4, "mallory", "203.0.113.66"),
+]
+# Documented but deliberately unmapped (see the module docstring), malformed and partial lines: all None.
+_ROS_NONE = [
+    _ROS_HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.",   # lockout: no class fits
+    _ROS_HDR + _ROS_PFX + "'admin' level password changed",                          # companion line, no actor
+    _ROS_HDR + _ROS_PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: guest, new: viewer - "
+    "MODIFIED.",                                                                       # rename: no activity fits
+    _ROS_HDR + _ROS_PFX + "Failed SSH user 'mallory' login attempt",                  # partial: no address ...
+    _ROS_HDR + _ROS_PFX + "Failed SSH user 'mallory' login",                          # truncated
+    _ROS_HDR + _ROS_PFX + "Failed SSH user 'mallory",                                 # truncated inside the name
+    _ROS_HDR + _ROS_PFX + "Failed SSH user '' login attempt 203.0.113.66",            # empty account
+    _ROS_HDR + _ROS_PFX + "Failed SSH user 'mallory' login attempt 999.1.1.1",        # not an address
+    _ROS_HDR + _ROS_PFX + "SSH user 'tech1' logged in with root level 198.51.100.7",  # not a ROS access level
+    _ROS_HDR + _ROS_PFX + "SSH user 'tech1' logged in with admin level 198.51.100.7 extra",  # trailing junk
+    _ROS_HDR + _ROS_PFX,                                                               # prefix only
+    "",
+    "   ",
+    "x" * 5000,                                                                        # over the line cap
+]
+
+
+def run_ruggedcom_ros():
+    parser = get_parser("ruggedcom_ros")
+    check(parser is not None, "ruggedcom_ros is not registered")
+    if parser is None:
+        return
+    for line, cls, act, user, ip in _ROS_MAPPED:
+        ev = parser.parse({"source_type": "ruggedcom_ros", "raw": line, "meta": {"received_at": 1750000700000}})
+        check(ev is not None, f"ruggedcom_ros: documented line not parsed: {line!r}")
+        if ev is None:
+            continue
+        check(validate(ev) == [], f"ruggedcom_ros: invalid OCSF for {line!r}: {validate(ev)}")
+        check((ev["class_uid"], ev["activity_id"]) == (cls, act),
+              f"ruggedcom_ros: {line!r} -> {ev['class_uid']}/{ev['activity_id']}, want {cls}/{act}")
+        check(ev["type_uid"] == cls * 100 + act, f"ruggedcom_ros: type_uid not derived for {line!r}")
+        check(ev["actor"]["user"]["name"] == user, f"ruggedcom_ros: actor {ev['actor']} for {line!r}")
+        check((ev.get("src_endpoint") or {}).get("ip") == ip, f"ruggedcom_ros: src {ev.get('src_endpoint')} for {line!r}")
+        if line.startswith(_ROS_HDR):
+            check(ev["unmapped"]["siemens"].get("device") == "rsg-cell2", f"ruggedcom_ros: device lost for {line!r}")
+    for line in _ROS_NONE:
+        ev = parser.parse({"source_type": "ruggedcom_ros", "raw": line, "meta": {}})
+        check(ev is None, f"ruggedcom_ros: must return None for {line[:90]!r}, got {ev and ev['type_uid']}")
+    # Through the real WS-2 path from the label the ws1 syslog listener stamps: a documented ROS line is routed to
+    # ruggedcom_ros; a look-alike that does not fully parse stays generic_syslog.
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": _ROS_MAPPED[4][0], "meta": {}})
+    check(not errs and ev is not None and ev["siem"]["source_type"] == "ruggedcom_ros",
+          f"ruggedcom_ros: generic_syslog line not routed: {errs} {ev and ev['siem']['source_type']}")
+    look_alike = _ROS_HDR + "app[12]: Failed SSH user 'mallory' login attempt from the jump host"
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": look_alike, "meta": {}})
+    check(ev is not None and ev["siem"]["source_type"] == "generic_syslog",
+          f"ruggedcom_ros: look-alike claimed: {ev and ev['siem']['source_type']}")
+
+
 def main():
     run()
+    run_ruggedcom_ros()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:

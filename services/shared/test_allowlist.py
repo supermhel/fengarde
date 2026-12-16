@@ -9,6 +9,7 @@ Run: python services/shared/test_allowlist.py
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -100,7 +101,141 @@ def test_invalidate_dir_clears_cache_for_that_dir_only():
               "invalidate_dir must NOT touch a different directory's cached allowlist")
 
 
+def _count_resolve(fn):
+    calls: list[str] = []
+    orig = Path.resolve
+
+    def counting(self, *a, **k):
+        calls.append(str(self))
+        return orig(self, *a, **k)
+    Path.resolve = counting  # type: ignore[method-assign]
+    try:
+        fn()
+    finally:
+        Path.resolve = orig  # type: ignore[method-assign]
+    return calls
+
+
+def test_cache_hit_on_absolute_dir_does_not_touch_the_filesystem():
+    """Perf 2026-12-08: load_allowlist runs on every `not_in` evaluation; a
+    cache hit must not call Path.resolve() (a filesystem syscall) each time.
+    Pre-fix: one resolve() per call."""
+    with tempfile.TemporaryDirectory() as d:
+        dabs = Path(d).resolve()
+        (dabs / "x.yml").write_text("entries:\n  - \"a\"\n", encoding="utf-8")
+        first = load_allowlist(dabs, "x")
+        calls = _count_resolve(lambda: [load_allowlist(dabs, "x") for _ in range(100)])
+        check(not calls, f"100 cache hits on an absolute dir called resolve() {len(calls)} times")
+        check(load_allowlist(dabs, "x") is first, "cache hit must return the cached object")
+        # invalidation still works with the memoised directory key
+        invalidate_dir(dabs)
+        check(load_allowlist(dabs, "x") is not first, "invalidate_dir must still drop the entry")
+
+
+def test_relative_dir_is_still_resolved_per_call():
+    """A relative directory's meaning depends on the working directory, so it
+    is NOT memoised: each call resolves it again."""
+    calls = _count_resolve(lambda: [load_allowlist(Path("no_such_rel_dir_xyz"), "x") for _ in range(3)])
+    check(len(calls) >= 3, f"a relative dir must be resolved on every call, got {len(calls)}")
+
+
+def _make_dir_link(link: Path, target: Path) -> bool:
+    """Directory symlink, else a Windows junction. False when neither can be
+    created here (unprivileged Windows without junction support)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    try:
+        import _winapi  # Windows only
+        _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
+        return True
+    except (ImportError, AttributeError, OSError):
+        return False
+
+
+def _remove_dir_link(link: Path) -> None:
+    try:
+        os.unlink(link)
+    except OSError:
+        os.rmdir(link)  # a junction is removed as a directory
+
+
+def test_invalidate_dir_follows_a_repointed_link():
+    """Review of #302: link -> t1 is loaded, re-pointed to t2, then
+    invalidate_dir(link). The next load through the link must see t2, and a
+    direct load of t1 must still see t1 (pre-fix: invalidate_dir reused the
+    memoised t1 resolution, so t2's content got cached under t1's key)."""
+    with tempfile.TemporaryDirectory() as base:
+        root = Path(base).resolve()
+        t1, t2, link = root / "t1", root / "t2", root / "link"
+        t1.mkdir()
+        t2.mkdir()
+        (t1 / "x.yml").write_text("entries:\n  - \"from_t1\"\n", encoding="utf-8")
+        (t2 / "x.yml").write_text("entries:\n  - \"from_t2\"\n", encoding="utf-8")
+        if not _make_dir_link(link, t1):
+            print("  [SKIP] repointed-link case: neither a symlink nor a junction can be created here")
+            return
+        try:
+            check(load_allowlist(link, "x").matches("from_t1"), "link -> t1 must load t1's entries")
+            _remove_dir_link(link)
+            if not _make_dir_link(link, t2):
+                print("  [SKIP] repointed-link case: could not re-point the link")
+                return
+            invalidate_dir(link)
+            via_link = load_allowlist(link, "x")
+            check(via_link.matches("from_t2") and not via_link.matches("from_t1"),
+                  "after re-point + invalidate_dir, the link must load t2's entries")
+            direct_t1 = load_allowlist(t1, "x")
+            check(direct_t1.matches("from_t1") and not direct_t1.matches("from_t2"),
+                  "a direct load of t1 must return t1's entries, not t2's cached under t1's key")
+        finally:
+            if link.exists() or link.is_symlink():
+                _remove_dir_link(link)
+
+
+def test_invalidate_dir_survives_concurrent_inserts():
+    """invalidate_dir must not iterate the live cache dict: the hot-reload
+    thread runs it while consumer threads insert. BEST EFFORT, not a
+    deterministic guard: the race depends on thread scheduling and did not
+    show against the pre-fix code in a local run; it catches a regression
+    only when the interleaving happens. The fix (list() snapshot) is by
+    construction."""
+    import threading
+    with tempfile.TemporaryDirectory() as d:
+        dabs = Path(d).resolve()
+        for i in range(50):
+            (dabs / f"a{i}.yml").write_text("entries: []\n", encoding="utf-8")
+        errors: list[BaseException] = []
+        stop = threading.Event()
+
+        def inserter():
+            i = 0
+            while not stop.is_set():
+                load_allowlist(dabs, f"a{i % 50}")
+                i += 1
+
+        th = threading.Thread(target=inserter)
+        th.start()
+        try:
+            for _ in range(300):
+                try:
+                    invalidate_dir(dabs)
+                except RuntimeError as exc:
+                    errors.append(exc)
+                    break
+        finally:
+            stop.set()
+            th.join()
+        check(not errors, f"invalidate_dir raced with inserts: {errors[:1]}")
+
+
 def run_all():
+    test_invalidate_dir_follows_a_repointed_link()
+    test_invalidate_dir_survives_concurrent_inserts()
+    test_cache_hit_on_absolute_dir_does_not_touch_the_filesystem()
+    test_relative_dir_is_still_resolved_per_call()
     test_exact_match()
     test_cidr_match()
     test_non_cidr_entry_is_exact_only()
