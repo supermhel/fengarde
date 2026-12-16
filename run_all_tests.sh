@@ -252,6 +252,9 @@ echo
 echo "== ws6 upsert persists sector + type (admin add-device dropped both) =="; LAST_HEADER="== ws6 upsert persists sector + type (admin add-device dropped both) =="
 $PY services/ws6-inventory/test_upsert_attrs.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 one canonical MAC key per device (three spellings, stored-key migration) =="; LAST_HEADER="== ws6 one canonical MAC key per device (three spellings, stored-key migration) =="
+$PY services/ws6-inventory/test_mac_canonical.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws6 per-tenant API keys, hashed at rest (F1 2nd follow-up, 2026-07-30 audit) =="; LAST_HEADER="== ws6 per-tenant API keys, hashed at rest (F1 2nd follow-up, 2026-07-30 audit) =="
 $PY services/ws6-inventory/test_keystore.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -263,6 +266,9 @@ $PY services/ws6-inventory/test_new_device_diff.py || { fail=1; FAILED="${FAILED
 echo
 echo "== ws6 bus consumer (M7 Track Y follow-up): assets.updates -> raw.events, real parser round-trip =="; LAST_HEADER="== ws6 bus consumer (M7 Track Y follow-up): assets.updates -> raw.events, real parser round-trip =="
 $PY services/ws6-inventory/test_bus_consumer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws6 bus supervisor (R3-1): dead consumer restarted with capped back-off, /health down meanwhile, give-up exits =="; LAST_HEADER="== ws6 bus supervisor (R3-1) =="
+$PY services/ws6-inventory/test_bus_supervisor.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.2 RBAC: users/sessions/roles (unit) =="; LAST_HEADER="== M4.2 RBAC: users/sessions/roles (unit) =="
 $PY services/shared/test_rbac.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -338,6 +344,8 @@ echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, defaul
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 sealing (ADR-013 WP-3: seal.leaves after the write and before the ack, triage unsealed, checkpoints/receipts indexed per tenant, end to end with WS-10) =="; LAST_HEADER="== ws3 sealing (ADR-013 WP-3) =="
 $PY services/ws3-indexer/test_seal.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 evidence package v2 + fengarde-verify v2 (ADR-013 WP-4: proofs from the tile store, Ed25519 checkpoint with a pinned key, tamper cases fail, superseded, mutants) =="; LAST_HEADER="== ws3 evidence package v2 (ADR-013 WP-4) =="
+$PY services/ws3-indexer/test_evidence_v2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

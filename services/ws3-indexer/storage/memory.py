@@ -80,6 +80,28 @@ class MemoryStore(StorageAdapter):
         with self._lock:
             return list(self._indices.get(index, {}).values())
 
+    # -- ADR-013 WP-4: seal receipts and checkpoints ---------------------------
+    def find_seal_receipts(self, tenant_id: str, doc_ids) -> list[dict]:
+        wanted = {str(d) for d in doc_ids}
+        out: list[dict] = []
+        with self._lock:
+            for index, bucket in self._indices.items():
+                if not index.startswith("seal-receipts-"):
+                    continue
+                out += [dict(d) for d in bucket.values()
+                        if d.get("tenant_id") == tenant_id and d.get("doc_id") in wanted]
+        out.sort(key=lambda d: d.get("leaf_index", 0))
+        return out[:self.SEAL_RECEIPTS_MAX]
+
+    def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        out: list[dict] = []
+        with self._lock:
+            for index, bucket in self._indices.items():
+                if index.startswith("seal-checkpoints-"):
+                    out += [dict(d) for d in bucket.values() if d.get("tenant_id") == tenant_id]
+        out.sort(key=lambda d: d.get("tree_size", 0), reverse=True)
+        return out[:limit]
+
     # -- C1 triage: cross-index lookup by alert_id --------------------------
     def find_alert(self, alert_id: str) -> tuple[str, dict] | None:
         """Locate an alert doc by id across all daily alerts-* indices (the

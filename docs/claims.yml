@@ -481,7 +481,8 @@ claims:
     that is not an object fails with a line (the CLI guards a crash in evidence_package.py).
     It does not make evidence tamper-evident against the store: whoever can change the store,
     or re-hash the blocks end to end, produces a package that also passes. That stays the guard row
-    evidence-tamper-evident (NOT TESTED; signature or external anchor = roadmap S1, design in ADR-013).
+    evidence-tamper-evident (PASS since ADR-013 WP-4 for v2 packages' sealed blocks against a pinned key;
+    this row's sample is v1 and stays internal consistency only).
     Completeness (roadmap S11, 2026-12-02): the sample used to list 20 unresolved event ids for the
     port-scan alert. Root cause: WS-4 cited the distinct-count rule's counted values (dst ports) as
     event_ids; it now cites one real event per distinct value (up to 50; the rest counted as omitted),
@@ -904,7 +905,7 @@ claims:
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
   note: >-
-    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verified' here means the package is internally consistent (hash chain); the route's own check does not verify signatures. Since ADR-013 WP-4 the package is v2: a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail: changed after sealing, or seal receipt pending; retry later), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
   exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
@@ -1288,7 +1289,7 @@ claims:
 
 - id: sealing-core
   area: evidence
-  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, nothing signed for a log before it has been verified in full, tenants limited to an allow-list) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt. A receipt shows the content was sealed at some point, not that it is the newest version (a rollback to an earlier sealed version still has one; WP-4's verifier reports it as superseded). Evidence packages do not use this yet."
+  claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, nothing signed for a log before it has been verified in full, tenants limited to an allow-list) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt. A receipt shows the content was sealed at some point, not that it is the newest version (a rollback to an earlier sealed version still has one; the evidence package v2 verifier reports it as superseded). Evidence packages cite it since WP-4 (row evidence-tamper-evident)."
   source: README.md
   readme: "Evidence sealing (ADR-013)"
   quote: "ws3 publishes a leaf for every event and alert it stores and indexes the signed checkpoints and receipts (WP-3)"
@@ -1371,11 +1372,10 @@ claims:
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
     at four times the leaves (tracemalloc), so sealing is on in every profile, homelab
-    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence packages
-    are unchanged, so row evidence-tamper-evident stays NOT TESTED. Path to that claim: WP-4
-    (sealed package and fengarde-verify v2), which moves evidence-tamper-evident for sealed
-    blocks; a live run of the sealing path (L1 lane).
-  exit: "Any cited test fails, or a README row claims tamper evidence of packages before WP-4 lands."
+    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence
+    packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
+    Path to a live claim: a live run of the sealing path (L1 lane).
+  exit: "Any cited test fails, or a README row claims tamper evidence of packages beyond row evidence-tamper-evident."
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
@@ -1988,14 +1988,49 @@ claims:
 
 - id: evidence-tamper-evident
   area: evidence
-  claim: "The evidence package detects modification of stored alerts or events (signed, anchored or otherwise independent of the store)."
-  source: "not claimed publicly (guard row)"
-  status: NOT TESTED
-  runs_in: none
+  claim: "For the alert and event blocks an evidence package v2 marks sealed, fengarde-verify with a pinned --trusted-key detects a change made to the stored document after sealing: the block fails (its proof or content does not match the signed checkpoint, or it matches no sealed version). With a pinned key, unsealed and pending blocks fail unless --allow-unsealed is given, and a v1 package fails; incident and graph blocks are listed, not verified. A rollback to an earlier sealed version reads superseded in the package WS-3 builds from the store, but superseded is not signed: sealed means a version FENGARDE recorded, not the newest one."
+  source: README.md
+  readme: "Evidence sealing (ADR-013)"
+  quote: "an alert or event changed in the store after sealing fails"
+  status: PASS
+  runs_in: gate
   evidence:
-    - path: services/ws3-indexer/triage_api.py
-  note: "Not built: the package is rebuilt from the store on each request, so a modified store yields a new valid chain. Since ADR-013 WP-3 every stored event and alert is sealed (row sealing-core) and a test shows a changed document losing its receipt, but the package neither cites receipts nor checkpoints until WP-4, so this row stays NOT TESTED."
-  exit: "A package persisted or anchored outside the store (or signed) and a test that edits a stored alert and sees verification fail."
+    - path: services/ws3-indexer/test_evidence_v2.py
+      cmd: python services/ws3-indexer/test_evidence_v2.py
+    - path: services/ws3-indexer/evidence_package.py
+    - path: services/ws3-indexer/evidence_seal.py
+    - path: tools/verify_evidence.py
+      cmd: fengarde-verify --trusted-key HEX PACKAGE.json
+    - path: docs/design/adr/013-evidence-sealing.md
+  note: >-
+    ADR-013 WP-4 (2026-12-16). PASS at exactly the ADR's level: only blocks marked sealed, only with a valid
+    checkpoint signature against a pinned key. The test runs real WS-3 and WS-10 in one process (memory bus,
+    a real Ed25519 key, a real tile directory): a fresh package verifies; a flipped leaf, a wrong proof, a
+    bad signature, a changed root, a missing checkpoint and an unpinned key each fail with their own message,
+    also after the forger re-hashes the whole package; a document changed through the store reads mismatch
+    and the route's check fails naming it (409); a rollback reads superseded in the package WS-3 builds (CLI
+    exit 3); every envelope, seal and checkpoint field is hashed into the chain by the manifest (consistency,
+    not a signature: only tenant_id is authenticated, via the checkpoint); forged receipts and checkpoints in
+    OpenSearch are skipped because the proofs come from WS-10's tiles. Each check is also removed by a source
+    mutation in the test, which must then fail. With a pinned key, pending and unsealed blocks fail unless
+    --allow-unsealed is given, a v1 package fails (it carries no seals; without a key it still verifies as v1,
+    internal consistency only), and a malformed seal status is a failure, not a crash (external review of
+    #335, F1, F2, F4). Limits, each pinned or stated: (1) a document changed together with all its receipts
+    deleted reads unsealed, which fails with a pinned key but passes, listed, under --allow-unsealed (path to
+    yes for a passing verdict: WS-10 keeping a doc_id index next to the tiles); (2) superseded is stated by
+    the package builder and is not signed, so a rollback whose newer receipt was deleted from the store, or a
+    superseded block relabelled sealed by whoever holds the file (drop `newest`, re-hash), reads sealed:
+    sealed means a version FENGARDE recorded, not the newest one (path to yes: the signed checkpoint
+    committing to a doc_id to latest-leaf map, with a lookup proof in the package; a WS-10 doc_id index alone
+    fixes only the builder side); (3) incident and
+    graph blocks are not sealed (path: WS-3 publishing leaves for them); (4) not run on a live stack
+    (path: the L1 lane with the seal-log volume mounted read-only into ws3); (5) the log is local, not
+    write-once, so the host admin is not covered (path: WP-6 object lock, WP-7 anchoring); (6) no consistency
+    proof against a later checkpoint and no revocation list yet (path: fengarde-verify --later-checkpoint
+    and a signed revocations file); (7) leaves after the last checkpoint read pending and are listed, not
+    verified, until the next checkpoint (SEAL_TICK_S, default 5 s); with a pinned key they fail unless
+    --allow-unsealed is given. Without the optional cryptography extra the verifier says SEALS NOT CHECKED, never PASS for seals.
+  exit: "Any check in test_evidence_v2.py fails, a block is reported sealed without a proof, or the README states tamper evidence beyond sealed blocks and a pinned key."
 
 - id: nis2-draft-causal-heading
   area: nis2

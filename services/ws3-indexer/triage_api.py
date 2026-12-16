@@ -131,6 +131,8 @@ import rules_view  # noqa: E402
 import nis2_template  # noqa: E402
 import audit  # noqa: E402
 import evidence_package  # noqa: E402
+import evidence_seal  # noqa: E402
+from router import DEFAULT_TENANT  # noqa: E402
 import graph_links  # noqa: E402
 import inventory_write  # noqa: E402
 import admin_api  # noqa: E402
@@ -571,11 +573,28 @@ def _build_incident_evidence(self, incident):
     graph_found = self.deps.store.find_incident_graph(incident_id)
     graph = graph_found[1] if graph_found is not None else None
 
-    pkg = evidence_package.build_evidence_package(
+    # ADR-013 WP-4: package v2. Each alert and event block cites its sealed
+    # version in WS-10's log (receipts and checkpoints WS-3 indexed, proofs
+    # from the tile store mounted read-only at WS3_SEAL_TILES_DIR). WS-3 checks
+    # no signature; fengarde-verify --trusted-key does. A block whose stored
+    # content matches none of its sealed versions fails verify_evidence_package
+    # below, so the route answers 409 naming it.
+    tenant = incident.get("tenant_id") or DEFAULT_TENANT
+    plan = evidence_seal.plan(self.deps.store, tenant,
+                              [("alert", a) for a in alerts] + [("event", e) for e in events])
+    pkg = evidence_package.build_evidence_package_v2(
         incident, alerts, events, graph,
-        now_ms=int(time.time() * 1000), package_id_prefix="ws3-live")
+        now_ms=int(time.time() * 1000), package_id_prefix="ws3-live",
+        seal_of=plan.seal_of, checkpoint=plan.checkpoint)
     failures = evidence_package.verify_evidence_package(pkg)
     return pkg, failures
+
+
+# The 409 does not say "tamper": since ADR-013 WP-4 a stored version whose seal
+# receipt has not arrived yet (WS-10 down, or inside the checkpoint interval)
+# also fails. Owner decision on #335 (design call 3); a WS-10 per-document index
+# (ADR-013 amendment, next WP) lets the API tell the two apart.
+EVIDENCE_409_DETAIL = "changed after sealing, or seal receipt pending; retry later"
 
 
 def route_get_incident_evidence(self, incident_id: str):
@@ -609,7 +628,7 @@ def route_get_incident_evidence(self, incident_id: str):
         _LOG.error("evidence package failed verification on build",
                    incident_id=incident_id, failures=failures)
         return self._send(409, {"error": "evidence package failed verification",
-                                "failures": failures})
+                                "detail": EVIDENCE_409_DETAIL, "failures": failures})
     return self._send(200, pkg)
 
 
@@ -661,7 +680,7 @@ def route_post_incident_report(self, incident_id: str):
         _LOG.error("evidence package failed verification on incident-report build",
                    incident_id=incident_id, failures=failures)
         return self._send(409, {"error": "evidence package failed verification",
-                                "failures": failures})
+                                "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
     report = nis2_template.build_incident_report(pkg, verified=True, lang=lang)
     report_index = reporting._report_index()

@@ -90,6 +90,30 @@ def valid_mac(value) -> Optional[str]:
     return None
 
 
+# Six hex pairs split by ':' or '-' (a mix included: WS-6 has always accepted one), or twelve bare hex digits.
+# Explicit ASCII classes, so a fullwidth or other non-ASCII digit never matches.
+_MAC_SEPARATED = re.compile(r"[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}")
+_MAC_BARE = re.compile(r"[0-9A-Fa-f]{12}")
+
+
+def canonical_mac(value) -> Optional[str]:
+    """``value`` as the one canonical MAC key ``AA:BB:CC:DD:EE:FF`` (upper case, colons), else ``None``.
+
+    One device must be one key: ``aa:bb:cc:00:77:0a``, ``AA:BB:CC:00:77:0A`` and ``AA-BB-CC-00-77-0A`` all
+    return ``AA:BB:CC:00:77:0A``. WS-6 keys its inventory on this form and WS-3's admin write path produces it.
+    No whitespace is stripped and the match is a fullmatch, so a trailing line break is not a MAC. Callers
+    that want a stricter input shape (WS-3 requires one separator style) check it before calling this."""
+    if not isinstance(value, str):
+        return None
+    if _MAC_SEPARATED.fullmatch(value):
+        hexes = value.replace(":", "").replace("-", "")
+    elif _MAC_BARE.fullmatch(value):
+        hexes = value
+    else:
+        return None
+    return ":".join(hexes[i:i + 2] for i in range(0, 12, 2)).upper()
+
+
 def safe_str(value) -> Optional[str]:
     """Return ``value`` if it's a non-empty string, else ``None``. For
     hostname-shaped fields (Contract A has no format pattern for hostname,

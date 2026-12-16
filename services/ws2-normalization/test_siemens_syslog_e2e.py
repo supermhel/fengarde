@@ -130,5 +130,32 @@ class TestSiemensSyslogEndToEnd(unittest.TestCase):
             self.assertNotIn("app01", str(a))
 
 
+# RUGGEDCOM ROS, facility local7 (<190> = local7.info, the ROS default), with ROS's own date/time/level/temperature
+# prefix. Synthetic lines in the shapes of parsers/test_ruggedcom_ros.py.
+ROS_PEER = "192.0.2.24"
+ROS_FAILS = [f"<190>Dec 16 10:03:{s:02d} rsg-cell2 2026-12-16 10:03:{s:02d} INFO 37C "
+             f"Failed SSH user 'guess{s}' login attempt 203.0.113.{80 + s}" for s in range(5)]
+ROS_ONE_FAIL = "<190>Dec 16 10:03:31 rsg-cell9 2026-12-16 10:03:31 INFO 37C Failed Console user 'tech1' login attempt"
+
+
+class TestRuggedcomRosBurstEndToEnd(unittest.TestCase):
+    """2026-12-16: ot_netdevice_failed_logon_burst counts ruggedcom_ros failed logons, through the same ws1 path."""
+
+    @classmethod
+    def setUpClass(cls):
+        lines = [(ROS_PEER, line) for line in ROS_FAILS + [ROS_ONE_FAIL]]
+        cls.normalized, cls.alerts = _pipeline(lines)
+
+    def test_ros_lines_are_normalized_by_the_ros_parser(self):
+        ros = [e for e in self.normalized if e["siem"]["source_type"] == "ruggedcom_ros"]
+        self.assertEqual(len(ros), len(ROS_FAILS) + 1, [e.get("message") for e in self.normalized])
+        self.assertEqual({e["unmapped"]["siemens"]["device"] for e in ros}, {"rsg-cell2", "rsg-cell9"})
+
+    def test_burst_fires_on_the_ros_switch_only(self):
+        hit = [a for a in self.alerts if a.get("rule_id") == BURST_ID]
+        self.assertEqual(len(hit), 1, [a.get("rule_title") for a in self.alerts])
+        self.assertEqual(hit[0]["dst_endpoint"].get("hostname"), "rsg-cell2")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
