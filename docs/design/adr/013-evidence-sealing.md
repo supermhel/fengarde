@@ -587,7 +587,7 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
 | Planner on WS-10's files (G1, G3, G4, G5), receipts by `(doc_id, sha256)` newest first | `services/ws3-indexer/evidence_seal.py`, `storage/*` |
 | Package v3, 409 text split, F7 | `evidence_package.py`, `triage_api.py`, console strings |
 | fengarde-verify v3 | `tools/verify_evidence.py` |
-| Tests that fail on today's code: G2 relabel fails, G1 rollback with the receipt deleted is a 409 (not sealed), G3 with more than 10,000 receipts, G4 with forged larger checkpoints, G5 pending only when WS-10 has the input, G6 foreign id gives no block; plus a source-mutation sweep over every new check | `test_evidence_v2.py` (or `test_evidence_v3.py`), `services/ws10-sealer/test_*` |
+| Tests that fail on today's code: G2 relabel fails, G1 rollback with the newer receipt deleted reads superseded (not sealed) and with every receipt deleted is a 409, G3 with more than 10,000 receipts, G4 with forged larger checkpoints, G5 pending only when WS-10 has the input, G6 foreign id gives no block; plus a source-mutation sweep over every new check. **Built (WP-4b PR):** each probe fails on main at 2d213274 and passes on the branch | `test_evidence_v2.py`, `services/ws10-sealer/test_seal_index.py` |
 | Claim row `evidence-tamper-evident`: moved only to what the tests prove | `docs/claims.yml` |
 
 ### What stays out, each with its path to yes

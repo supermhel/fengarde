@@ -81,17 +81,24 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   longest document retention, so a document's leaf and checkpoint outlive it).
 - **What these indices are, and are not.** They are a lookup aid, not evidence: anyone who can write
   OpenSearch can edit them too. A changed or deleted receipt or checkpoint can make a document unprovable
-  (reported unsealed or pending), never falsely proven: the package's proofs come from WS-10's tiles, and
-  the verifier checks the checkpoint signature against a pinned key and each inclusion proof against the
-  signed root. One limit: deleting a document's NEWER receipt while rolling the document back to an older
-  sealed version makes it read `sealed` instead of `superseded`, and `superseded` is not signed, so whoever
-  holds a package file can relabel such a block `sealed` (ADR-013, WP-4 note, item 4).
-- **Evidence package v2 (ADR-013 WP-4).** `evidence_seal.plan()` reads receipts and checkpoints from these
-  indices, then WS-10's tiles read-only from `WS3_SEAL_TILES_DIR` (`services/shared/seal_tiles.py`; the
-  compose mounts the `seal-log` volume `:ro` at `/var/lib/fengarde/seal-tiles`). It uses the largest
-  checkpoint whose root the tiles reproduce, skips receipts whose leaf the tiles do not hold, and gives each
-  alert and event block a `seal` status: sealed, superseded, pending, unsealed or mismatch. Unset or
-  unreadable tiles: every block is pending or unsealed, never sealed.
+  (reported unsealed, or mismatch when WS-10's signed map names another version), never falsely proven:
+  since ADR-013 Amendment 1 the evidence route reads the checkpoint, the per-document map, the inputs and the
+  proofs from WS-10's own files, and uses receipts only to find an older version's leaf (each checked against
+  the tiles). The verifier checks the checkpoint signature against a pinned key, each inclusion proof against
+  the signed root and each map lookup against the signed map root.
+- **Evidence package v3 (ADR-013 Amendment 1; v2 before WS-10's first v2 checkpoint).**
+  `evidence_seal.plan()` reads WS-10's store read-only from `WS3_SEAL_TILES_DIR`
+  (`services/shared/seal_tiles.py` `IndexReader`; the compose mounts the `seal-log` volume `:ro` at
+  `/var/lib/fengarde/seal-tiles`): the newest checkpoint from WS-10's `checkpoints.jsonl` (its root checked
+  against the tiles), the per-document map and the inputs WS-10 received after it. Each alert and event block
+  gets a `seal` status: sealed (the map names this version), pending (WS-10 received it after the
+  checkpoint), superseded (the map names a newer version, and a receipt of this older one is on disk),
+  mismatch (WS-10 has no record of this version: 409), or unsealed. Receipts are queried per document,
+  newest first (`find_doc_receipts`). Alerts and events of another tenant than the incident's get no block.
+  Unset or unreadable store: every block is unsealed, never pending or sealed.
+- **`seal_catchup.py` (ADR-013 Amendment 1, opt-in).** `python services/ws3-indexer/seal_catchup.py
+  --tenant T [--below N]` replays the stored receipts below WS-10's index start onto `seal.catchup`, newest
+  first, and stops at the first leaf without a receipt (gap-free, owner answer 2).
 
 ## Triage API — HTTP, separate listener (grown well past v0.3 C1; refreshed 2026-07-21)
 - `TRIAGE_PORT` (default `8013`), on its own thread alongside the bus consumer.
@@ -135,12 +142,12 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   S13) never has keys: its evidence is `hops` + `grade` from the alerts'
   `lineage`, so an empty `keys` there is by design. A graph without links is served
   unchanged.
-- `GET /incidents/{id}/evidence` (Phase 5; v2 since ADR-013 WP-4) — builds, hash-verifies, and
-  serves this incident's evidence package (`fengarde.evidence-package.v2`, with per-block seals and
-  the signed checkpoint; see "Evidence package v2" above). A block whose stored copy matches no sealed
-  version (`mismatch`) is a verification failure, so the route answers 409 naming the block; the body's
-  `detail` reads "changed after sealing, or seal receipt pending; retry later" (a receipt not yet arrived
-  also fails until it does; ADR-013 WP-4 note, item 3). Serves the package on demand
+- `GET /incidents/{id}/evidence` (Phase 5; v2 since ADR-013 WP-4, v3 since Amendment 1) — builds,
+  hash-verifies, and serves this incident's evidence package (`fengarde.evidence-package.v3`, with per-block
+  seals, map lookups and the signed checkpoint; see "Evidence package v3" above). A block whose stored copy
+  WS-10 has no record of (`mismatch`) is a verification failure, so the route answers 409 naming the block;
+  the body's `detail` reads "changed after sealing (WS-10 has no record of this version)". A version WS-10
+  received but has not checkpointed reads `pending` (200), not 409. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
