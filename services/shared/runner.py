@@ -118,6 +118,16 @@ def _throttled_print_exc(topic: str, exc: BaseException) -> None:
         traceback.print_exc()
 
 
+class WorkerDied(RuntimeError):
+    """A consumer worker thread ended while serve() was still running.
+
+    Raised by serve() only when the caller passes ``fail_on_worker_death=True``.
+    A worker absorbs every ``Exception`` from the bus and the handler, so it can
+    only end early on a failure outside that net: its ``bus_factory()`` call at
+    start (e.g. Sentinel cannot name a master yet) or a ``BaseException``.
+    Without the flag serve() keeps blocking with no consumer left (R3-1)."""
+
+
 class HealthState:
     """Shared liveness signal updated by the topic workers and read by /health.
 
@@ -608,7 +618,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
           topic_workers: "dict[str, int] | None" = None,
           health_check: "Callable[[], str | None] | None" = None,
           health_info: "Callable[[], dict] | None" = None,
-          on_health_bound: "Callable[[int], None] | None" = None) -> None:
+          on_health_bound: "Callable[[int], None] | None" = None,
+          fail_on_worker_death: bool = False) -> None:
     """Run the bus consume loop for every topic in ``handlers`` until shutdown.
 
     Args:
@@ -667,6 +678,15 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             actually bound, once it is listening. Pass ``health_port=0`` with
             it to let the OS pick a free port (tests do this so concurrent
             runs on one machine never collide on a fixed port).
+        fail_on_worker_death: if True, serve() checks its worker threads on
+            every poll and raises ``WorkerDied`` when one has ended while
+            shutdown is not set. The ``finally`` below still stops the other
+            workers and closes the /health server, so the port stops
+            answering. Off by default, so services that run serve() on their
+            main thread keep today's behavior. ws6-inventory turns it on: its
+            consumer runs on a side thread under a restart supervisor
+            (services/ws6-inventory/bus_consumer.py), which needs serve() to
+            return when its consumer is gone.
     """
     if shutdown is None:
         shutdown = threading.Event()
@@ -743,6 +763,16 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     try:
         while not shutdown.is_set():
             shutdown.wait(0.25)
+            if fail_on_worker_death:
+                # Collect the dead workers BEFORE reading shutdown: a worker
+                # ends cleanly only after shutdown is set, and shutdown is never
+                # cleared, so "dead and shutdown still unset" means it died.
+                dead = [t.name for t in workers if not t.is_alive()]
+                if dead and not shutdown.is_set():
+                    err = WorkerDied(f"consumer worker(s) ended unexpectedly: {', '.join(dead)}")
+                    state.mark_error(err)
+                    log.error("consumer worker died", workers=dead)
+                    raise err
     finally:
         shutdown.set()
         for t in workers:
