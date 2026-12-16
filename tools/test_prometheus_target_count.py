@@ -7,8 +7,12 @@ take the list from tools/prom_targets.py, a YAML parse. This checks:
 
   1. the helper returns exactly the YAML's targets for the real file and for every planted form (plain, comment,
      double and single quotes, a flow list), and refuses an empty or malformed list;
-  2. ci.yml's wait step and prom.mjs both call the helper and read the file no other way;
-  3. that check goes red on the old grep and the old matchAll (a bypassed helper), so it cannot pass vacuously.
+  2. ci.yml's wait step and prom.mjs both call the helper and read the file no other way, checked on code with the
+     comments removed: the wait step's one assignment to `want` is exactly the helper line ending `|| exit 1`, and
+     prom.mjs's `const TARGETS =` statement is exactly the execFileSync call of the helper, with TARGETS assigned
+     and changed nowhere else (#339 review L2: a substring check let `|| want=0`, a later `want=7` and a
+     hard-coded list with the helper named in a comment pass);
+  3. that check goes red on every bypass named above and on the old grep and matchAll, so it cannot pass vacuously.
 
 Run: python tools/test_prometheus_target_count.py
 """
@@ -39,11 +43,26 @@ FORMS = [
     ("flow list, mixed quotes", "      - targets: ['canary-d:9104', \"canary-e:9105\", canary-f:9106]\n",
      ["canary-d:9104", "canary-e:9105", "canary-f:9106"]),
     ("flow list with a comment", "      - targets: ['canary-g:9107']  # planted\n", ["canary-g:9107"]),
+    ("IP literals", "      - targets:\n          - 10.0.0.5:9100\n          - '[::1]:9101'\n",
+     ["10.0.0.5:9100", "[::1]:9101"]),
 ]
 MALFORMED = [
     ("a target without a port", "      - targets: ['canary-x']\n"),
+    ("an IP literal without a port", "      - targets: ['10.0.0.5']\n"),
+    ("a port above 65535", "      - targets: ['canary-y:99999']\n"),
     ("a non-string target", "      - targets: [9100]\n"),
 ]
+
+CI_LINE = "want=$(python tools/prom_targets.py --count) || exit 1"
+MJS_STMT = ('const TARGETS = JSON.parse(execFileSync(process.env.PYTHON || "python", '
+            '[path.join(REPO, "tools", "prom_targets.py")], { encoding: "utf8" }));')
+# A shell assignment or read of `want` (want=, want+=, export want=, read want); "$want" is a use, not one.
+_WANT_SET = re.compile(r"(?<![\w$])want\s*[-+*/]?=(?!=)|\bread\b[^\n;|&]*\bwant\b")
+# Any binding of TARGETS, or a change to its contents after the one assignment.
+_TARGETS_SET = re.compile(r"(?<![\w.$])TARGETS\s*=(?!=)")
+_TARGETS_CHANGE = re.compile(
+    r"(?<![\w.$])TARGETS\s*(?:\.\s*(?:push|pop|shift|unshift|splice|fill|sort|reverse|copyWithin)\s*\(|"
+    r"\.\s*length\s*=(?!=)|\[[^\]]*\]\s*=(?!=))")
 
 
 def with_job(real: str, static_configs: str) -> str:
@@ -56,21 +75,43 @@ def ci_step(wf: str) -> str:
     return m.group(0) if m else ""
 
 
+def shell_code(step: str) -> list[str]:
+    """The run block's lines, stripped, without comment lines or trailing comments."""
+    body = step.split("run: |", 1)[1] if "run: |" in step else ""
+    out = []
+    for ln in body.splitlines():
+        ln = re.sub(r"(^|\s)#.*$", "", ln).strip()
+        if ln:
+            out.append(ln)
+    return out
+
+
+def js_code(src: str) -> str:
+    """The module without /* */ blocks or // comments (no string in prom.mjs contains //)."""
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    return "\n".join(re.sub(r"(^|[\s;,{}()])//.*$", r"\1", ln).rstrip() for ln in src.splitlines())
+
+
 def caller_problems(wf: str, mjs: str) -> list[str]:
-    """Both callers must take the targets from the helper and read the file no other way."""
+    """Both callers must take the targets from the helper, exactly, and set them no other way."""
     out = []
     step = ci_step(wf)
-    body = step.split("run: |", 1)[1] if "run: |" in step else ""
-    code = [ln for ln in body.splitlines() if not ln.strip().startswith("#")]
+    code = shell_code(step)
     if not step:
         out.append("ci.yml has no 'Start Prometheus ...' wait step")
-    elif not any(re.search(r"want=\$\(python tools/prom_targets\.py --count\)", ln) for ln in code):
-        out.append("ci.yml's wait step does not take its count from python tools/prom_targets.py --count")
-    if any("prometheus.yml" in ln for ln in code):
-        out.append("ci.yml's wait step reads infra/prometheus.yml itself, around the helper")
-    if "prom_targets.py" not in mjs or "execFileSync" not in mjs:
-        out.append("prom.mjs does not take its targets from tools/prom_targets.py")
-    if re.search(r"readFileSync\([^)]*prometheus\.yml|matchAll\(", mjs):
+    else:
+        sets = [ln for ln in code if _WANT_SET.search(ln)]
+        if sets != [CI_LINE]:
+            out.append(f"ci.yml's wait step must set want once, by exactly {CI_LINE!r}; it sets it by {sets}")
+        if any("prometheus.yml" in ln for ln in code):
+            out.append("ci.yml's wait step reads infra/prometheus.yml itself, around the helper")
+    js = js_code(mjs)
+    stmts = [ln.strip() for ln in js.splitlines() if _TARGETS_SET.search(ln)]
+    if stmts != [MJS_STMT]:
+        out.append(f"prom.mjs must assign TARGETS once, by exactly the helper call {MJS_STMT!r}; got {stmts}")
+    if _TARGETS_CHANGE.search(js):
+        out.append("prom.mjs changes TARGETS after the helper call")
+    if re.search(r"readFileSync\([^)]*prometheus\.yml|matchAll\(", js):
         out.append("prom.mjs reads infra/prometheus.yml itself, around the helper")
     return out
 
@@ -117,19 +158,35 @@ def main() -> int:
     wf, mjs = CI.read_text(encoding="utf-8"), MJS.read_text(encoding="utf-8")
     problems += caller_problems(wf, mjs)
 
-    # 3. the caller check goes red when the helper is bypassed (the line patterns this replaced)
+    # 3. the caller check goes red on every way round the helper (the patterns it replaced, and #339 review L2)
     old_grep = "want=$(grep -cE '^\\s*-\\s*\"?[A-Za-z][A-Za-z0-9._-]*:[0-9]+\"?\\s*(#.*)?$' infra/prometheus.yml)"
     old_match = ('const TARGETS = [...fs.readFileSync(path.join(REPO, "infra", "prometheus.yml"), "utf8")'
                  '.matchAll(/^\\s*-\\s*"?([A-Za-z][A-Za-z0-9._-]*:\\d+)"?\\s*(?:#.*)?$/gm)].map((m) => m[1]);')
-    wf_bypassed = re.sub(r"want=\$\(python tools/prom_targets\.py --count\)[^\n]*", lambda _: old_grep, wf)
-    mjs_bypassed = re.sub(r"const TARGETS = [^\n]*prom_targets\.py[^\n]*", lambda _: old_match, mjs)
-    if wf_bypassed == wf or mjs_bypassed == mjs:
-        problems.append("could not plant the bypass (a caller changed shape): update this test")
+    hard_coded = ('const TARGETS = ["ws1-collectors:8001", "ws2-normalization:8002"];  '
+                  '// JSON.parse(execFileSync("python", ["tools/prom_targets.py"]))')
+    wf_plants = [
+        ("ci.yml's old grep in place of the helper", old_grep),
+        ("ci.yml falling back to want=0 when the helper fails", "want=$(python tools/prom_targets.py --count) || want=0"),
+        ("ci.yml setting want=7 after the helper line", CI_LINE + "\n          want=7"),
+        ("ci.yml with the helper line only in a comment",
+         "# " + CI_LINE + "\n          want=$(grep -c ':80' infra/prometheus.yml)"),
+        ("ci.yml reading want with read", CI_LINE + "\n          read -r want < /dev/null || true"),
+    ]
+    mjs_plants = [
+        ("prom.mjs's old matchAll in place of the helper", old_match),
+        ("prom.mjs with a hard-coded list, the helper named in a comment", hard_coded),
+        ("prom.mjs reassigning TARGETS after the helper", MJS_STMT + "\nlet T2 = 0; TARGETS = [];"),
+        ("prom.mjs trimming TARGETS after the helper", MJS_STMT + "\nTARGETS.splice(7);"),
+    ]
+    if CI_LINE not in wf or MJS_STMT not in mjs:
+        problems.append("could not plant the bypasses (a caller changed shape): update this test")
     else:
-        if not caller_problems(wf_bypassed, mjs):
-            problems.append("the caller check passed with ci.yml's old grep in place of the helper")
-        if not caller_problems(wf, mjs_bypassed):
-            problems.append("the caller check passed with prom.mjs's old matchAll in place of the helper")
+        for label, line in wf_plants:
+            if not caller_problems(wf.replace(CI_LINE, line), mjs):
+                problems.append(f"the caller check passed with {label}")
+        for label, stmt in mjs_plants:
+            if not caller_problems(wf, mjs.replace(MJS_STMT, stmt)):
+                problems.append(f"the caller check passed with {label}")
 
     if problems:
         print(f"[FAIL] Prometheus target count: {len(problems)} problem(s)")
@@ -137,7 +194,7 @@ def main() -> int:
             print("   -", p)
         return 1
     print("[OK] Prometheus target count: ci.yml and prom.mjs take every target from a YAML parse "
-          "(comments, both quote styles, flow lists); a bypassed helper fails the check")
+          "(comments, both quote styles, flow lists, IP literals); every bypass planted fails the check")
     return 0
 
 

@@ -25,8 +25,10 @@
   `exec`. Now the capability decides: a parser module that imports a loader module (`importlib`, `runpy`,
   `pkgutil`, `imp`, `zipimport`) or `builtins`, names `__builtins__` or `exec`/`eval`/`compile`/`__import__`,
   reads `sys.modules`, or uses `sys` other than as a plain public attribute (`getattr(sys, ...)`, `vars(sys)`,
-  `sys.__dict__`) runs the full matrix. It is a wider list of names, not a proof: a loader reached through an object
-  graph is not caught, and the nightly `--all` run covers that within a day. The one exception is `plugins.py`'s
+  `sys.__dict__`) runs the full matrix. It is a wider list of names, not a proof. Not caught: a loader reached
+  through an object graph, via another module (`os.sys`, `from os import sys`), through
+  `globals()['__builtins__']`, or through sys import machinery (`meta_path`, `path_importer_cache`); the nightly
+  `--all` run covers those within a day. The one exception is `plugins.py`'s
   `importlib.metadata` import, scoped to that file and that module.
   `tools/test_ci_fuzz_matrix.py` covers each bypass form and now pins the fuzz workflow's stop token to
   `secrets.token_hex(16)` per run (N2). Both the old filter and a fixed token fail it.

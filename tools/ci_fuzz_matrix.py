@@ -72,8 +72,10 @@ _DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "spec_from_file_loc
 #:   * names ``__builtins__``, or a code-running builtin (``exec``, ``eval``, ``compile``, ``__import__``);
 #:   * reads ``sys.modules``, or uses ``sys`` (or an alias of it) in any way other than a plain public attribute
 #:     (``sys.exit`` is fine; ``getattr(sys, ...)``, ``vars(sys)``, ``sys.__dict__``, ``s = sys`` all trip).
-#: This is still a list of names, only a wider one: a module that reaches a loader through an object graph
-#: (``().__class__.__subclasses__()`` and the like) is not caught. The nightly ``--all`` run fuzzes every target,
+#: This is still a list of names, only a wider one. Not caught: a loader reached through an object graph
+#: (``().__class__.__subclasses__()`` and the like), via another module (``os.sys``, ``from os import sys``),
+#: through ``globals()['__builtins__']``, or through sys import machinery (``meta_path``,
+#: ``path_importer_cache``). The nightly ``--all`` run fuzzes every target,
 #: so such a parser is fuzzed within a day, not on its PR. No parser does any of this today.
 _LOADER_MODULES = frozenset({"importlib", "runpy", "pkgutil", "imp", "zipimport", "builtins"})
 _CODE_BUILTINS = frozenset({"exec", "eval", "compile", "__import__", "execfile", "__builtins__", "builtins"})

@@ -22,7 +22,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "infra" / "prometheus.yml"
-_TARGET = re.compile(r"[A-Za-z][A-Za-z0-9._-]*:\d{1,5}")
+# host:port, where host is a DNS name, an IPv4 literal (10.0.0.5) or a bracketed IPv6 literal ([::1]).
+_TARGET = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\]):(\d{1,5})")
 
 
 def targets(text: str) -> list[str]:
@@ -34,7 +35,8 @@ def targets(text: str) -> list[str]:
     for job in doc.get("scrape_configs") or []:
         for sc in (job or {}).get("static_configs") or []:
             for t in (sc or {}).get("targets") or []:
-                if not isinstance(t, str) or not _TARGET.fullmatch(t):
+                m = _TARGET.fullmatch(t) if isinstance(t, str) else None
+                if not m or int(m.group(1)) > 65535:
                     raise ValueError(f"target {t!r} in job {job.get('job_name')!r} is not a host:port string")
                 out.append(t)
     return out
