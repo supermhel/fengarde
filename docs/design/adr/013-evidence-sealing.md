@@ -1,8 +1,8 @@
 # ADR 013: Sealing evidence at ingest (proving stored data is unchanged since arrival)
 
 **Status:** Accepted (2026-12-03), with the owner's answers to the six open questions (see "Owner answers").
-**Amendment 1** (proposed 2026-12-16): the newest version under the signature and a WS-10 per-document index;
-see "Amendment 1" below.
+**Amendment 1** (accepted 2026-12-16, with the owner's answers): the newest version under the signature and a
+WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -407,11 +407,11 @@ of #335 (2026-12-16); each item states the decision.
 | Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open |
 | "Is it the newest version" (difference 4), and "pending or tampered" for a 409 (difference 3) | **Next WP, an ADR-013 amendment** (now "Amendment 1" below, WP-4b): a WS-10 per-document index holding each document's latest leaf and the hashes received but not yet checkpointed. With it the API answers "pending" only when WS-10 confirms the hash, and anything else stays a 409 for tampering. For offline files, the signed checkpoint commits to each document's latest version (a `doc_id` -> latest-leaf map root, with a lookup proof in the package) |
 
-## Amendment 1: the newest version, signed (proposed 2026-12-16, awaiting owner answers)
+## Amendment 1: the newest version, signed (accepted 2026-12-16)
 
-**Status:** proposed. No code is changed by this section. It follows the owner's decisions of 2026-12-16 on
-the WP-4 limit (differences 3 and 4 above) and folds in the #335 review follow-ups F5, F6 and F7. Work
-package **WP-4b** below builds it, in one PR, after the owner answers the questions at the end.
+**Status:** accepted 2026-12-16 with the owner's answers ("Owner answers to Amendment 1" at the end of this
+section). It follows the owner's decisions of 2026-12-16 on the WP-4 limit (differences 3 and 4 above) and
+folds in the #335 review follow-ups F5, F6 and F7. Work package **WP-4b** below builds it, in one PR.
 
 ### What is wrong today
 
@@ -519,7 +519,7 @@ on the order of 300 M documents a year **[estimate]**). D does not solve the pro
 - Storage: map nodes are written append-only, path-copied once per checkpoint, so each checkpoint keeps its
   own root and WS-3 can read the newest one while WS-10 writes the next. Older versions are only needed until
   no reader holds them; a compaction that rewrites only the live nodes keeps the file near 2D nodes.
-  Compaction is planned in WP-4b only if the measured growth needs it (owner question 4).
+  WP-4b measures the growth; compaction starts when a threshold below is crossed (owner answer 4).
 - WS-10's start-up and background verify also re-hash every input against `leaves.bin` and replay the map,
   comparing each v2 checkpoint's signed `map_root`. That adds about O(N log D) hashes to the full verify
   (N leaves) **[estimate, to be measured in WP-4b with `test_tile_store.py --bench`]**.
@@ -529,12 +529,18 @@ on the order of 300 M documents a year **[estimate]**). D does not solve the pro
 - **Logs.** WS-10 opens existing logs as today. v1 and v2 checkpoints coexist in one `checkpoints.jsonl`; the
   log verify accepts both schemes. The first v2 checkpoint after the upgrade has `map_from` = the log size at
   the upgrade, because older leaves have no stored input.
-- **Catch-up (proposed, opt-in, owner question 2).** A one-shot WS-3 command reads `seal-receipts-*` and
-  publishes each receipt on a new topic `seal.catchup` (`{v: 1, tenant_id, leaf_index, doc_type, doc_id,
-  doc_sha256}`). WS-10 records an input only if its leaf hash equals `leaves.bin` at that index, so a forged
-  or edited receipt is refused; WS-10 still has no OpenSearch access. Once every leaf below `map_from` is
-  accounted for, the next checkpoint signs `map_from: 0`. A receipt deleted from OpenSearch leaves a gap, and
-  `map_from` stays above it: the gap is stated, never guessed.
+- **Catch-up (opt-in, gap-free; owner answer 2).** A one-shot WS-3 command reads `seal-receipts-*` and
+  publishes the receipts below `map_from` on a new topic `seal.catchup` (`{v: 1, tenant_id, leaf_index,
+  doc_type, doc_id, doc_sha256}`), newest leaf first. WS-10 records an input only if its leaf hash equals
+  `leaves.bin` at that index, so a forged or edited receipt is refused; WS-10 still has no OpenSearch
+  access. The receipts come from OpenSearch, so a deleted newer receipt would otherwise bake a rollback into
+  the signed map: the map would name the older version as the newest. So `map_from` may only move back past
+  a leaf when every leaf from there up to the current map start is matched by a verified receipt preimage.
+  WS-10 takes a catch-up record only for leaf `frontier - 1`, where `frontier` is the lowest leaf it holds
+  an unbroken run of inputs from; one unmatched leaf stops the catch-up there, and the documents below it
+  keep today's limits. The next checkpoint applies the newly covered run to the map (an older leaf never
+  replaces a newer entry) and signs the lower `map_from`; `map_from: 0` once every leaf is covered. A test
+  deletes a newer receipt before the catch-up and checks that no map entry names the older version.
 - **Packages.** WS-3 builds `fengarde.evidence-package.v3` when the checkpoint it cites is v2, and v2 (as
   today) when it is v1. v2 files already exported stay verifiable as v2.
 - **Bus contract.** `seal.checkpoints` gains `map_root`, `map_size`, `map_from` and `scheme` (WS-3 stores
@@ -545,15 +551,15 @@ on the order of 300 M documents a year **[estimate]**). D does not solve the pro
 | Package | fengarde-verify v2 (today) | fengarde-verify v3 |
 |---|---|---|
 | v1 | as today (chain only; fails with a pinned key) | the same |
-| v2 | as today, with the G2 limit | the same checks, and every sealed block is listed "newest not proven (v2 package)". With a pinned key: owner question 3 |
+| v2 | as today, with the G2 limit | the same checks; every sealed block is "newest not proven (v2 package)", which with a pinned key fails unless `--allow-unsealed` (owner answer 3a) |
 | v3 | "unknown schema", exit 1: fails closed, never a silent pass. Users upgrade `fengarde-verify` | below |
 
 v3 per block, with a pinned key:
 
 - `sealed`: the inclusion proof as in v2, and the lookup proof gives exactly `(L, h)` under the signed
-  `map_root`. If the signed map names a newer leaf, the file was edited: FAIL, naming the newer leaf (owner
-  question 3, with the alternative of exit 3). For `L < map_from`: "newest not proven (sealed before the
-  per-document index)".
+  `map_root`. If the signed map names a newer leaf, the file was edited: FAIL, exit 1, naming the newer leaf
+  (owner answer 3b). For `L < map_from` (no map entry): "newest not proven (sealed before the per-document
+  index)", which with a pinned key fails unless `--allow-unsealed` (owner answer 3a).
 - `superseded`: the block's own inclusion proof, and the lookup proof gives `(L', h')` with `L' > L` and
   `h' != h`; the newer version's inclusion proof is kept, as in v2. Exit 3, as today.
 - `pending`, `unsealed`, `mismatch`: as v2.
@@ -576,7 +582,7 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
 |---|---|
 | Map, lookup proofs, checkpoint body v2, entry and inner node hashing (pure, no I/O) | `services/shared/sealing.py` (or a sibling `seal_map.py`) |
 | `inputs`, the on-disk map, checkpoint v2 signing, verify and reopen of both | `services/ws10-sealer/` |
-| `seal.catchup` consumer (if question 2 is yes) | `services/ws10-sealer/service.py` |
+| `seal.catchup` consumer, gap-free (owner answer 2), and the WS-3 catch-up command | `services/ws10-sealer/service.py`, `services/ws3-indexer/seal_catchup.py` |
 | Read-only reader for `checkpoints.jsonl`, `inputs` and the map | `services/shared/seal_tiles.py` |
 | Planner on WS-10's files (G1, G3, G4, G5), receipts by `(doc_id, sha256)` newest first | `services/ws3-indexer/evidence_seal.py`, `storage/*` |
 | Package v3, 409 text split, F7 | `evidence_package.py`, `triage_api.py`, console strings |
@@ -589,24 +595,38 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
 | Item | Path to yes |
 |---|---|
 | "Newest now", not "newest as of T" | `--later-checkpoint` with a consistency proof and a fresh lookup proof |
-| Documents sealed only below `map_from` keep the WP-4 limits | the catch-up (question 2); a deleted receipt stays a stated gap |
+| Documents sealed only below `map_from` keep the WP-4 limits | the catch-up (owner answer 2); a deleted receipt stops it, and the gap is stated |
 | Live compose run | the L1 lane with the `seal-log` mount |
 | Host admin, compromised WS-10 | WP-6, WP-7 (unchanged) |
 
-### Questions for the owner
+### Owner answers to Amendment 1 (2026-12-16, relayed by the coordinator)
 
-1. **Commitment:** option A, a sparse Merkle map keyed by document, with its root in a v2 checkpoint
-   (recommended), over a per-checkpoint list (B1/B2), whose verify cost or checkpoint size grows without bound?
-2. **Existing seals:** build the opt-in catch-up (`seal.catchup`, each receipt checked against `leaves.bin`) so
-   `map_from` can reach 0 (recommended), or let the map start at the upgrade and leave older documents at
-   today's limits?
-3. **Verifier defaults with a pinned key:** (a) a block whose newest version is not proven (v2 package, or a
-   leaf below `map_from`) fails unless `--allow-unsealed`, like pending and unsealed today (recommended, after
-   the catch-up); or passes, listed, with "NEWEST NOT PROVEN" in the headline. (b) A v3 block stated `sealed`
-   while the signed map names a newer version: FAIL, exit 1, because the file was edited (recommended); or
-   report it `superseded`, exit 3.
-4. **Map growth:** build the compaction in WP-4b, or only measure the growth and add compaction when it
-   matters (recommended: measure first)?
+1. **Commitment: option A.** A sparse Merkle map keyed by tenant, document type and document id; its
+   `map_root`, `map_size` and `map_from` are signed in checkpoint v2.
+2. **Catch-up: opt-in, and gap-free.** As in Part 3: `map_from` moves back past a leaf only when every leaf
+   from there to the current map start is matched by a verified receipt preimage; one unmatched leaf stops
+   it there, and the documents below keep today's limits. A test deletes a newer receipt before the
+   catch-up and must not produce a map entry that names the older version.
+3. **Verifier defaults with a pinned key.** (a) A block whose newest version is not proven (a v2 package, or
+   a leaf below `map_from`) fails unless `--allow-unsealed` is given. (b) A v3 block stated `sealed` while the
+   signed map names a newer version fails, exit 1.
+4. **Map growth: measure in WP-4b against thresholds written here now.** Compaction work starts when either
+   is crossed:
+
+   | Threshold | Value | Measured by |
+   |---|---|---|
+   | `map.bin` size per tenant | above **1 GB** | the file size; the WS-10 metric `map_bytes` |
+   | Time to cut one checkpoint at the projected one-year document count | above **1 s** | `test_seal_index.py --bench` |
+
+   The owner's numbers are kept. What they mean, from the layout WP-4b builds (**[estimates, to be replaced by
+   the bench's measured numbers in the WP-4b PR]**): a map record is 81 bytes. The live map holds about 2
+   records per document, so 1 GB of live map is about 6.6 million documents. Each checkpoint also appends a
+   copy of the path of every document it changes (about log2 D records each), and those copies dominate:
+   at one event a second they add on the order of 175 MB a day, so the 1 GB threshold is expected to be
+   crossed within weeks of a busy tenant's first v2 checkpoint, and compaction then follows WP-4b. The
+   checkpoint time grows with the documents changed per checkpoint times log2 D, not with D, so the 1 s
+   threshold is expected to hold at a year's count. Compaction cannot shrink the live part (2 records per
+   document): that part is disk sizing, like `leaves.bin`, and is stated in WS-10's INTERFACE.md.
 
 ## Owner sign-off checklist
 
