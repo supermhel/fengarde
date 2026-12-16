@@ -6,7 +6,7 @@ recommendation (section 8). This is a design record. Nothing in `services/`, `co
 Each work package in section 5 becomes its own PR.
 
 **How to read the claims.** Code facts cite `origin/main` `c77b5fb2`. Gap numbers come from
-`docs/proposals/2026-12-ocsf-conformance/measure_gaps.py`, run on 2026-12-04. Its output is committed next to this file
+`docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py`, run on 2026-12-04. Its output is committed next to this file
 as `gap-measurement.json`. Facts about OCSF come from the official schema server for 1.10.0. The export I measured
 against is pinned by sha256 (section 3.1). Anything I did not run or open is marked **[UNVERIFIED]**.
 
@@ -336,9 +336,9 @@ The owner took every recommendation on 2026-12-04 (relayed by the planning sessi
 ```sh
 curl -sL -o ocsf-1.10.0-export-v2.json https://schema.ocsf.io/1.10.0/export/v2/schema
 curl -sL -o ocsf-1.10.0-data-types.json https://schema.ocsf.io/1.10.0/api/data_types
-python docs/proposals/2026-12-ocsf-conformance/measure_gaps.py \
+python docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py \
     --schema ocsf-1.10.0-export-v2.json --types ocsf-1.10.0-data-types.json \
-    --out docs/proposals/2026-12-ocsf-conformance/gap-measurement.json
+    --out docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
 ```
 
 The script refuses downloads whose sha256 differs from the pinned values. It runs on `main` without S6. On #270, the

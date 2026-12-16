@@ -1,13 +1,13 @@
 """S6b design measurement: how far is every event FENGARDE's parsers emit from strict OCSF 1.10.0?
 
-Design artefact for docs/proposals/2026-12-ocsf-conformance.md. NOT a gate test and NOT wired into
+Design artefact for docs/design/proposals/2026-12-ocsf-conformance.md. NOT a gate test and NOT wired into
 run_all_tests.sh: it measures, it does not enforce. Zero infra, standard library only.
 
     curl -sL -o ocsf-1.10.0-export-v2.json https://schema.ocsf.io/1.10.0/export/v2/schema
     curl -sL -o ocsf-1.10.0-data-types.json https://schema.ocsf.io/1.10.0/api/data_types
-    python docs/proposals/2026-12-ocsf-conformance/measure_gaps.py \
+    python docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py \
         --schema ocsf-1.10.0-export-v2.json --types ocsf-1.10.0-data-types.json \
-        --out docs/proposals/2026-12-ocsf-conformance/gap-measurement.json
+        --out docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
 
 Both downloads are checked against the sha256 pinned below (read 2026-12-04); a mismatch stops the run, because a
 different file is a different measurement. ``--allow-unpinned`` runs anyway and records the new hashes.
@@ -43,7 +43,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 for _p in (ROOT / "services" / "ws2-normalization", ROOT / "services", ROOT / "eval" / "twin",
            ROOT / "eval" / "adversarial"):
     sys.path.insert(0, str(_p))

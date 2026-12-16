@@ -1,4 +1,4 @@
-- `docs/proposals/2026-12-ocsf-conformance.md` (roadmap S6b, draft for owner decision): the plan from S6's declared
+- `docs/design/proposals/2026-12-ocsf-conformance.md` (roadmap S6b, draft for owner decision): the plan from S6's declared
   FENGARDE profile to strict OCSF 1.10.0. It defines four levels (L2 structural validity against the pinned official
   schema, L3 upstream meaning) and measures the gap with `measure_gaps.py` against the official 1.10.0 export
   (sha256-pinned): 0 of 1243 events from 21 parsers pass today, with per-parser and per-class tables in
