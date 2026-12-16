@@ -9,9 +9,10 @@ take the list from tools/prom_targets.py, a YAML parse. This checks:
      double and single quotes, a flow list), and refuses an empty or malformed list;
   2. ci.yml's wait step and prom.mjs both call the helper and read the file no other way, checked on code with the
      comments removed: the wait step's one assignment to `want` is exactly the helper line ending `|| exit 1`, and
-     prom.mjs's `const TARGETS =` statement is exactly the execFileSync call of the helper, with TARGETS assigned
-     and changed nowhere else (#339 review L2: a substring check let `|| want=0`, a later `want=7` and a
-     hard-coded list with the helper named in a comment pass);
+     prom.mjs's `const TARGETS =` statement is exactly the frozen execFileSync call of the helper, with TARGETS
+     assigned and changed nowhere else (#339 review L2: a substring check let `|| want=0`, a later `want=7` and a
+     hard-coded list with the helper named in a comment pass). Node then runs that exact statement and every write
+     to the list must throw; the same statement without Object.freeze must not, so the check can tell;
   3. that check goes red on every bypass named above and on the old grep and matchAll, so it cannot pass vacuously.
 
 Run: python tools/test_prometheus_target_count.py
@@ -19,7 +20,9 @@ Run: python tools/test_prometheus_target_count.py
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,15 +57,21 @@ MALFORMED = [
 ]
 
 CI_LINE = "want=$(python tools/prom_targets.py --count) || exit 1"
-MJS_STMT = ('const TARGETS = JSON.parse(execFileSync(process.env.PYTHON || "python", '
-            '[path.join(REPO, "tools", "prom_targets.py")], { encoding: "utf8" }));')
+MJS_STMT = ('const TARGETS = Object.freeze(JSON.parse(execFileSync(process.env.PYTHON || "python", '
+            '[path.join(REPO, "tools", "prom_targets.py")], { encoding: "utf8" })));')
+UNFROZEN_STMT = ('const TARGETS = JSON.parse(execFileSync(process.env.PYTHON || "python", '
+                 '[path.join(REPO, "tools", "prom_targets.py")], { encoding: "utf8" }));')
+# Writes that would shrink or replace the checked list after the helper call.
+WRITES = ["TARGETS.length = 0", "Object.assign(TARGETS, { length: 1 })", "TARGETS.push('extra:1')",
+          "TARGETS[0] = 'x:1'", "TARGETS.splice(0)"]
 # A shell assignment or read of `want` (want=, want+=, export want=, read want); "$want" is a use, not one.
 _WANT_SET = re.compile(r"(?<![\w$])want\s*[-+*/]?=(?!=)|\bread\b[^\n;|&]*\bwant\b")
 # Any binding of TARGETS, or a change to its contents after the one assignment.
 _TARGETS_SET = re.compile(r"(?<![\w.$])TARGETS\s*=(?!=)")
 _TARGETS_CHANGE = re.compile(
     r"(?<![\w.$])TARGETS\s*(?:\.\s*(?:push|pop|shift|unshift|splice|fill|sort|reverse|copyWithin)\s*\(|"
-    r"\.\s*length\s*=(?!=)|\[[^\]]*\]\s*=(?!=))")
+    r"\.\s*length\s*=(?!=)|\[[^\]]*\]\s*=(?!=))"
+    r"|(?:Object\.(?:assign|defineProperty|defineProperties|setPrototypeOf)|Reflect\.\w+)\s*\(\s*TARGETS\b")
 
 
 def with_job(real: str, static_configs: str) -> str:
@@ -116,6 +125,24 @@ def caller_problems(wf: str, mjs: str) -> list[str]:
     return out
 
 
+def node_writes(stmt: str) -> dict | None:
+    """Run ``stmt`` as prom.mjs does (an ES module), then try each write. None when node is not on PATH."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    lines = ['import { execFileSync } from "node:child_process";', 'import path from "node:path";',
+             f"const REPO = {json.dumps(str(ROOT))};", stmt, "const out = {};"]
+    for w in WRITES:
+        lines.append(f"try {{ {w}; out[{json.dumps(w)}] = 'no throw'; }} "
+                     f"catch (e) {{ out[{json.dumps(w)}] = e.constructor.name; }}")
+    lines.append("console.log(JSON.stringify({ targets: TARGETS.length, out }));")
+    r = subprocess.run([node, "--input-type=module", "-e", "\n".join(lines)], capture_output=True, text=True,
+                       env={**os.environ, "PYTHON": sys.executable})
+    if r.returncode != 0:
+        return {"error": (r.stderr or r.stdout).strip()[-300:]}
+    return json.loads(r.stdout)
+
+
 def run_helper(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(HELPER), *args], capture_output=True, text=True)
 
@@ -158,6 +185,24 @@ def main() -> int:
     wf, mjs = CI.read_text(encoding="utf-8"), MJS.read_text(encoding="utf-8")
     problems += caller_problems(wf, mjs)
 
+    # 2b. the frozen list: every write throws, and the unfrozen statement is the control that lets them through
+    frozen, unfrozen = node_writes(MJS_STMT), node_writes(UNFROZEN_STMT)
+    if frozen is None or unfrozen is None:
+        if os.environ.get("CI"):
+            problems.append("node is not on PATH in CI: the frozen-TARGETS check cannot run")
+        else:
+            print("   [SKIP] node not on PATH: the frozen-TARGETS write check did not run here (CI requires it)")
+    elif "error" in frozen or "error" in unfrozen:
+        problems.append(f"node could not run the TARGETS statement: {frozen.get('error') or unfrozen.get('error')}")
+    else:
+        if frozen["targets"] != len(base):
+            problems.append(f"the frozen statement read {frozen['targets']} targets, the YAML has {len(base)}")
+        for w, got in frozen["out"].items():
+            if got != "TypeError":
+                problems.append(f"prom.mjs's TARGETS: `{w}` must throw TypeError, got {got}")
+        if all(got == "TypeError" for got in unfrozen["out"].values()):
+            problems.append("the writes threw on an unfrozen list too: the write check cannot tell frozen apart")
+
     # 3. the caller check goes red on every way round the helper (the patterns it replaced, and #339 review L2)
     old_grep = "want=$(grep -cE '^\\s*-\\s*\"?[A-Za-z][A-Za-z0-9._-]*:[0-9]+\"?\\s*(#.*)?$' infra/prometheus.yml)"
     old_match = ('const TARGETS = [...fs.readFileSync(path.join(REPO, "infra", "prometheus.yml"), "utf8")'
@@ -177,6 +222,8 @@ def main() -> int:
         ("prom.mjs with a hard-coded list, the helper named in a comment", hard_coded),
         ("prom.mjs reassigning TARGETS after the helper", MJS_STMT + "\nlet T2 = 0; TARGETS = [];"),
         ("prom.mjs trimming TARGETS after the helper", MJS_STMT + "\nTARGETS.splice(7);"),
+        ("prom.mjs with the helper call not frozen", UNFROZEN_STMT),
+        ("prom.mjs emptying TARGETS by Object.assign", MJS_STMT + "\nObject.assign(TARGETS, { length: 0 });"),
     ]
     if CI_LINE not in wf or MJS_STMT not in mjs:
         problems.append("could not plant the bypasses (a caller changed shape): update this test")
