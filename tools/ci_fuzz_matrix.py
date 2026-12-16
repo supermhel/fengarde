@@ -63,7 +63,26 @@ def all_targets(root: Path = ROOT) -> list[str]:
 
 #: Calls that import a module by computed name: the graph cannot follow them, so a parser module using one
 #: runs the full matrix. (plugins.py's ``EntryPoint.load()`` loads third-party plugins, never a sibling module.)
-_DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "spec_from_file_location"})
+_DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "spec_from_file_location", "find_spec",
+                              "module_from_spec", "exec_module", "load_module", "run_module", "run_path"})
+#: A list of call names is a deny-list, and a deny-list can be walked around (#331 review N1:
+#: ``getattr(importlib, "import" + "_module")``, ``sys.modules["parsers.a"]``, ``runpy``, ``exec(open(...))``).
+#: So the trigger is the CAPABILITY, by name: a parser module runs the full matrix when it
+#:   * imports a loader module (``importlib``, ``runpy``, ``pkgutil``, ``imp``, ``zipimport``), or ``builtins``;
+#:   * names ``__builtins__``, or a code-running builtin (``exec``, ``eval``, ``compile``, ``__import__``);
+#:   * reads ``sys.modules``, or uses ``sys`` (or an alias of it) in any way other than a plain public attribute
+#:     (``sys.exit`` is fine; ``getattr(sys, ...)``, ``vars(sys)``, ``sys.__dict__``, ``s = sys`` all trip).
+#: This is still a list of names, only a wider one. Not caught: a loader reached through an object graph
+#: (``().__class__.__subclasses__()`` and the like), via another module (``os.sys``, ``from os import sys``),
+#: through ``globals()['__builtins__']``, or through sys import machinery (``meta_path``,
+#: ``path_importer_cache``). The nightly ``--all`` run fuzzes every target,
+#: so such a parser is fuzzed within a day, not on its PR. No parser does any of this today.
+_LOADER_MODULES = frozenset({"importlib", "runpy", "pkgutil", "imp", "zipimport", "builtins"})
+_CODE_BUILTINS = frozenset({"exec", "eval", "compile", "__import__", "execfile", "__builtins__", "builtins"})
+#: The one reviewed exception, by file AND module: plugins.py reads ``importlib.metadata`` entry points to load
+#: third-party parser plugins (never a sibling module). It is not a fuzz target, and a change to it already runs
+#: the full matrix (FULL_PATHS: every non-target module under parsers/). Any other loader import in it still trips.
+_LOADER_EXEMPT = frozenset({("plugins.py", "importlib.metadata")})
 
 
 def _parser_imports(root: Path) -> dict[str, set[str]]:
@@ -88,7 +107,34 @@ def _parser_imports(root: Path) -> dict[str, set[str]]:
         except (OSError, SyntaxError, ValueError):
             raise FullMatrix(f"cannot parse {path.name}")
         deps: set[str] = set()
+        sys_names = {"sys"}  # names bound to the sys module (import sys as s)
         for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                sys_names.update(a.asname or a.name for a in node.names if a.name == "sys")
+        # A sys name may only be the base of a plain public attribute (sys.exit, sys.maxsize). Anything else
+        # (getattr(sys, ...), vars(sys), sys.__dict__, s = sys) could reach sys.modules by a computed name.
+        plain_sys: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and \
+                    node.value.id in sys_names and node.attr != "modules" and not node.attr.startswith("_"):
+                plain_sys.add(id(node.value))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in sys_names and id(node) not in plain_sys:
+                raise FullMatrix(f"sys used other than as sys.<attr> in {path.name}")
+            if isinstance(node, ast.Import) and any(a.name.split(".")[0] in _LOADER_MODULES for a in node.names):
+                raise FullMatrix(f"loader module imported in {path.name}")
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and \
+                    (node.module or "").split(".")[0] in _LOADER_MODULES and \
+                    (path.name, node.module) not in _LOADER_EXEMPT:
+                raise FullMatrix(f"loader module imported in {path.name}")
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "sys" and \
+                    any(a.name in ("modules", "*") for a in node.names):
+                raise FullMatrix(f"sys.modules read in {path.name}")
+            if isinstance(node, ast.Attribute) and node.attr == "modules" and \
+                    isinstance(node.value, ast.Name) and node.value.id in sys_names:
+                raise FullMatrix(f"sys.modules read in {path.name}")
+            if isinstance(node, ast.Name) and node.id in _CODE_BUILTINS:
+                raise FullMatrix(f"code-running builtin {node.id} in {path.name}")
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
                 names = [a.name for a in node.names]

@@ -159,44 +159,22 @@ INSTRUMENTS_RUN_BEFORE_CHECK: tuple[tuple[str, tuple[str, ...]], ...] = (
 CHECK_STANZA = "tools/generate_scorecard.py --check"
 
 # --------------------------------------------------------------------------
-# Freshness inputs
+# Freshness
 # --------------------------------------------------------------------------
-# The artifacts are gitignored and a developer can hold an older one. The
-# freshness guard compares every artifact's mtime against the newest input file
-# the instruments read. The globs below are the COMPLETE set of non-``tools/``
-# inputs (the spec's original glob missed ``contracts/scoring.yaml``,
-# ``contracts/ot-points/``, ``contracts/enrichment/`` and ``contracts/tenants/``,
-# all of which ``services/ws4-detection/main.py`` loads -- so a scoring.yaml
-# edit could move severity and peak-score metrics while an old artifact still
-# passed). A test asserts every ``_CONTRACTS`` directory ws4 loads is covered.
-FRESHNESS_INPUT_GLOBS: tuple[str, ...] = (
-    "contracts/rules/*.yml",
-    "contracts/rules/*.yaml",
-    "contracts/allowlists/*.yml",
-    "contracts/allowlists/*.yaml",
-    "contracts/scoring.yaml",
-    "contracts/ot-points/*.yml",
-    "contracts/ot-points/*.yaml",
-    "contracts/enrichment/*.yml",
-    "contracts/enrichment/*.yaml",
-    "contracts/tenants/*.yml",
-    "contracts/tenants/*.yaml",
-    "services/**/*.py",
-    "services/**/*.yml",
-    "services/**/*.yaml",
-    "services/**/*.json",
-    "eval/**/*.py",
-    "eval/twin/oracle.yaml",
-    "eval/twin/oracle_*.yaml",
-    "eval/adversarial/*.yaml",
-    "eval/attack/coverage_layer.py",
-    # tools/ modules an instrument imports (the rest of tools/ is excluded on
-    # purpose): fire_check replays check_rule_producers' FIXTURES, and every
-    # load_rules() call validates through validate_rules (2026-10-14 review).
-    "tools/check_rule_producers.py",
-    "tools/validate_rules.py",
-    "tools/validate_contract.py",         # shared/ocsf.py validates every event through it
-)
+# The artifacts are gitignored and a developer can hold an older one. Freshness
+# is judged by CONTENT, not by file time: every producer stamps its artifact
+# with ``eval/twin/fingerprint.py``'s ``system_fingerprint`` (a sha256 over the
+# LF-normalized bytes of every instrument input), and the card is refused when
+# any artifact's stamp differs from the fingerprint of the tree being checked.
+# The earlier guard compared file mtimes: git does not keep mtimes, so on a CI
+# checkout it judged nothing, and locally `touch` (or setting a time back)
+# defeated it. ``stamp`` says where each artifact keeps its fingerprint: a dotted
+# path inside the artifact, or ``sidecar:<repo path>`` for the two shapes that
+# cannot hold one (fire_check is a bare list; oracle_consistency is keyed by
+# scenario name). The input set is fingerprint.py's ``_FINGERPRINT_GLOBS``; a
+# test asserts it covers every ws4 contract file and every repo module the
+# producers import.
+SIDECAR = "sidecar:"
 
 #: ws4-detection's contract roots, asserted covered by FRESHNESS_INPUT_GLOBS.
 WS4_CONTRACT_DIRS: tuple[str, ...] = (
@@ -261,6 +239,7 @@ class ArtifactSpec:
     basis_path: str | None         # dotted path; None = artifact carries no basis
     seed_per_scenario: bool = False    # dict[scenario] -> {seed, basis}
     note: str = ""
+    stamp: str = "system_fingerprint"  # dotted path, or "sidecar:<repo path>" (see Freshness above)
 
 
 ARTIFACTS: tuple[ArtifactSpec, ...] = (
@@ -313,6 +292,7 @@ ARTIFACTS: tuple[ArtifactSpec, ...] = (
         required_keys=("report", "metrics", "context", "finding"),
         seed_path="report.seed",
         basis_path="report.basis",
+        stamp="report.system_fingerprint",
         note="Twin scorecard (AI-to-OT only); seed/basis live under `report.`.",
     ),
     ArtifactSpec(
@@ -325,6 +305,7 @@ ARTIFACTS: tuple[ArtifactSpec, ...] = (
         seed_path=None,       # a bare list: no seed and no basis anywhere
         basis_path=None,
         note="A bare LIST of tagged-rule results; it carries no seed and no basis.",
+        stamp=SIDECAR + "eval/attack/out/fire_check.fingerprint.json",
     ),
     ArtifactSpec(
         key="oracle_consistency",
@@ -337,6 +318,7 @@ ARTIFACTS: tuple[ArtifactSpec, ...] = (
         basis_path=None,
         seed_per_scenario=True,
         note="``--out`` writes {scenario: {seed, basis, new, accepted_count, ...}}.",
+        stamp=SIDECAR + "eval/twin/out/oracle_consistency.latest.fingerprint.json",
     ),
 )
 

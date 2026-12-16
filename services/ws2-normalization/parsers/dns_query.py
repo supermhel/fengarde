@@ -127,7 +127,7 @@ class DnsQueryParser(Parser):
         # shared.ocsf.valid_ip) -- an invalid IP placed straight into
         # src_endpoint.ip would fail Contract A's endpoint pattern and
         # dead-letter the whole event.
-        ip = valid_ip(m.group("ip")) or meta.get("ip")
+        ip = valid_ip(m.group("ip")) or valid_ip(meta.get("ip"))
 
         event = self.base_event(
             class_uid=_CLASS,

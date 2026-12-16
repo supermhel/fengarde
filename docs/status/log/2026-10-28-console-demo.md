@@ -1,0 +1,13 @@
+---
+date: 2026-10-28
+area: [console]
+prs: [131]
+migrated: true
+---
+# Console demo: second scenario AI agent -> OT (2026-10-28, branch claude/demo-ai-to-ot-scenario-1ac19a, PR #131 MERGED 2026-10-29, merge commit 3d50ad4)
+
+Moved verbatim from `SSOT.md` section 1 (old line 67) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| **Console demo: second scenario AI agent -> OT (2026-10-28, branch `claude/demo-ai-to-ot-scenario-1ac19a`, PR #131 MERGED 2026-10-29, merge commit `3d50ad4`)** | The hosted static demo (`docs/demo`) has a scenario selector (and `?scenario=ai-ot`) next to the original recorded SSH/DNS replay. **Generated, NOT recorded from a live stack:** `tools/build_ai_ot_fixtures.py` feeds the evaluation twin's deterministic synthetic raw records (`eval/twin/scenario.py`, seed 7) through the real WS-2 -> WS-4 -> WS-5 (StubLLM) -> WS-8 -> WS-9 -> WS-3 code on the in-memory bus and reads the console's answers from the real WS-3 HTTP handler over a MemoryStore, into `services/ws7-dashboard/app/src/demo/fixtures-ai-ot.json`. **What the visitor sees (all pipeline output, none hand-written):** 7 alarms (n8n new webhook exposed; n8n activity outside business hours; AI agent tool call carries a prompt-injection indicator; reached a non-allowlisted domain; accessed credential material; 2 x Modbus/TCP write outside the expected address range), incidents `default:ip:10.20.0.50:20271` (7 members, 6 tactics) and `default:actor:ot-engineer:20271` (5 members), the entity graph, the hash-chained evidence package (reads Verified), the incident report and per-alarm NIS2 drafts in EN and DE. The web-proxy step has no parser and is dead-lettered, the FC3 read raises no alarm, both as in the twin. **Not recorded / edited:** replay compresses the twin's 60 s step spacing 12x (`meta.timeScale`, disclosed in the demo bar as a visible "12x faster · stub AI" suffix on the badge; evidence blocks keep the original times); the 2.5 s / 5 s stage delays are estimates as in the lab scenario; AI verdicts are the StubLLM's (`engine: stub`, no model); inventory, users, audit and service-health panels are the lab recording's, unchanged. **Claims NOT made:** the incident graph joins on shared entities and is order-blind (`eval/SCORECARD.md`): the two incidents share one host and one actor, so this shows the chain correlated by shared entities, not IT-to-OT correlation across different hosts and not a causal graph. Gate: `tools/test_build_ai_ot_fixtures.py` (rebuilds and fails if the committed fixture is stale), `tools/console_e2e/demo.mjs` (42 checks incl. both scenarios, EN and DE). |

@@ -34,6 +34,7 @@ _SERVICES_DIR = Path(__file__).resolve().parent.parent
 if str(_SERVICES_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVICES_DIR))
 
+from shared.ip_utils import canonical_mac  # noqa: E402
 from shared.log import get_logger  # noqa: E402
 
 _log = get_logger("ws6-inventory")
@@ -187,6 +188,15 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def _ts_after(a, b) -> bool:
+    """Whether stored timestamp ``a`` is later than ``b``; compares the strings when either does not parse
+    (legacy rows written before seen_at validation)."""
+    try:
+        return _parse(a) > _parse(b)
+    except (ValueError, TypeError, AttributeError):
+        return str(a) > str(b)
+
+
 def _normalize_seen_at(seen) -> str:
     """M2 (2026-07-30 audit): _parse() (used by resolve() and the H2
     staleness check) assumes an ISO-8601 string, but WS-1's snmp_collector
@@ -298,6 +308,7 @@ class InventoryStore:
         # there is no existing call site to batch across without inventing an
         # API nobody uses yet.
         self.db.commit()
+        self._canonicalize_stored_macs()
 
     def _migrate_pre_tenant_schema(self) -> None:
         """F1 (2026-07-29 audit): a DB file created before tenant_id existed
@@ -348,6 +359,105 @@ class InventoryStore:
         )
         self.db.commit()
 
+    def _canonicalize_stored_macs(self) -> None:
+        """Rewrite MAC keys stored before upserts canonicalized them (2026-12-16).
+
+        Until then a MAC was stored exactly as it arrived, so ``aa:bb:..``, ``AA:BB:..`` and ``AA-BB-..`` could
+        be three asset rows for one device. On open, every key in a non-canonical spelling (lower case or a
+        dash) is moved to its ``AA:BB:CC:DD:EE:FF`` form, per tenant, in one transaction:
+
+        * no canonical row yet: the row is renamed;
+        * a canonical row exists: the two are merged. The row with the later ``last_seen`` gives
+          ``ip_current``, ``last_seen`` and ``status``; each of hostname, vendor, sector and type is its value
+          when set, else the other row's. Both IP histories and protocol sets are kept, and if that leaves more
+          than one open interval, only the one for the resulting ``ip_current`` stays open (see
+          :meth:`_close_extra_open_intervals`). Both caps then apply.
+
+        A stored key that is not a MAC at all (written before validation existed) is left as it is. Fast on an
+        already-canonical store: the scan selects only keys with a lower-case letter or a dash."""
+        bad = "mac <> upper(mac) OR instr(mac, '-') > 0"
+        pairs = {(r["tenant_id"], r["mac"]) for table in ("assets", "ip_history", "protocols")
+                 for r in self.db.execute(f"SELECT DISTINCT tenant_id, mac FROM {table} WHERE {bad}").fetchall()}
+        moves = sorted((t, old, new) for t, old in pairs if old is not None
+                       for new in [canonical_mac(old)] if new is not None and new != old)
+        if not moves:
+            return
+        if self.db.in_transaction:
+            self.db.execute("ROLLBACK")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            merged = 0
+            for tenant_id, old, new in moves:
+                row = self.db.execute("SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, old)).fetchone()
+                target = self.db.execute("SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, new)).fetchone()
+                older_last_seen = None
+                if row is not None and target is None:
+                    self.db.execute("UPDATE assets SET mac=? WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
+                elif row is not None:
+                    older_last_seen = self._merge_asset_rows(tenant_id, row, target)
+                    merged += 1
+                self.db.execute("UPDATE ip_history SET mac=? WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
+                self.db.execute(
+                    "INSERT OR IGNORE INTO protocols(tenant_id,mac,protocol) "
+                    "SELECT tenant_id, ?, protocol FROM protocols WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
+                self.db.execute("DELETE FROM protocols WHERE tenant_id=? AND mac=?", (tenant_id, old))
+                self._close_extra_open_intervals(tenant_id, new, older_last_seen)
+                self._prune_ip_history(tenant_id, new)
+                self._prune_protocols(tenant_id, new)
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        _log.info("canonicalized stored MAC keys", keys=len(moves), merged=merged)
+
+    def _merge_asset_rows(self, tenant_id: str, row, target) -> str | None:
+        """Fold asset ``row`` (a non-canonical key) into ``target`` (its canonical key) and delete ``row``.
+        Returns the ``last_seen`` of the row that lost (the older one)."""
+        try:
+            row_newer = _parse(row["last_seen"]) > _parse(target["last_seen"])
+        except (ValueError, TypeError, AttributeError):
+            row_newer = False  # unreadable timestamp: keep the canonical row's state
+        newer, older = (row, target) if row_newer else (target, row)
+        fields = {k: newer[k] for k in ("ip_current", "last_seen", "status")}
+        for k in ("hostname", "vendor", "sector", "type"):
+            fields[k] = newer[k] if newer[k] is not None else older[k]
+        self.db.execute(
+            "UPDATE assets SET ip_current=?, last_seen=?, status=?, hostname=?, vendor=?, sector=?, type=? "
+            "WHERE tenant_id=? AND mac=?",
+            (fields["ip_current"], fields["last_seen"], fields["status"], fields["hostname"], fields["vendor"],
+             fields["sector"], fields["type"], tenant_id, target["mac"]))
+        self.db.execute("DELETE FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, row["mac"]))
+        return older["last_seen"]
+
+    def _close_extra_open_intervals(self, tenant_id: str, mac: str, older_last_seen: str | None = None) -> None:
+        """After a merge, keep one open ip_history interval, the one that agrees with the asset's ``ip_current``.
+
+        The kept interval is the newest open one for ``ip_current`` (the newest open one overall when none
+        matches). Every other open interval is closed: one that began before the kept one closes where the kept
+        one begins; one that began later (the merged-away row saw that IP more recently opened, but was last
+        seen earlier) closes at that row's ``last_seen``, or at its own start when that is unknown or earlier.
+        Without this, ``ip_current`` and the open interval could name different IPs and ``resolve()`` would
+        miss the device on its current IP until the IP next changed (#338 review M1)."""
+        open_rows = self.db.execute(
+            "SELECT rowid, ip, from_ts FROM ip_history WHERE tenant_id=? AND mac=? AND to_ts IS NULL "
+            "ORDER BY from_ts", (tenant_id, mac)).fetchall()
+        if len(open_rows) < 2:
+            return
+        asset = self.db.execute("SELECT ip_current FROM assets WHERE tenant_id=? AND mac=?",
+                                (tenant_id, mac)).fetchone()
+        current = [r for r in open_rows if asset is not None and r["ip"] == asset["ip_current"]]
+        keep = current[-1] if current else open_rows[-1]
+        for r in open_rows:
+            if r["rowid"] == keep["rowid"]:
+                continue
+            if not _ts_after(r["from_ts"], keep["from_ts"]):
+                close = keep["from_ts"]
+            elif older_last_seen is not None and _ts_after(older_last_seen, r["from_ts"]):
+                close = older_last_seen
+            else:
+                close = r["from_ts"]
+            self.db.execute("UPDATE ip_history SET to_ts=? WHERE rowid=?", (close, r["rowid"]))
+
     # ---- writes ---------------------------------------------------------
     def upsert(self, obs: dict) -> dict | None:
         """Upsert from an Observation {mac, ip, hostname?, protocol?, seen_at,
@@ -378,6 +488,11 @@ class InventoryStore:
         if not mac:
             return None, False  # inventory is MAC-keyed (Contract C)
         _validate_observation(obs)
+        # One device, one key (2026-12-16): the bus path from ws2 passes MACs in either case, and dashes are
+        # accepted too, so store the canonical AA:BB:CC:DD:EE:FF form rather than the spelling that arrived.
+        mac = canonical_mac(mac)
+        if mac is None:  # unreachable while _MAC_FORMAT is narrower than canonical_mac; fail closed anyway
+            raise InvalidObservation("mac does not match the expected XX:XX:XX:XX:XX:XX format")
         tenant_id = _validated_tenant(obs.get("tenant_id"))
         with self._write_lock:
             return self._upsert_locked(obs, mac, tenant_id, on_new_device=on_new_device)
@@ -547,8 +662,10 @@ class InventoryStore:
     def get(self, mac: str, tenant_id: str | None = None) -> dict | None:
         with self._write_lock:
             tenant_id = _validated_tenant(tenant_id)
+            # Look up the canonical key, so any accepted spelling finds the device. Text that is not a MAC
+            # is looked up as given and finds nothing.
             row = self.db.execute(
-                "SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, mac)
+                "SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, canonical_mac(mac) or mac)
             ).fetchone()
             if not row:
                 return None
@@ -561,7 +678,7 @@ class InventoryStore:
             q = "SELECT * FROM assets WHERE tenant_id=?"
             args: list = [tenant_id]
             if mac:
-                q += " AND mac=?"; args.append(mac)
+                q += " AND mac=?"; args.append(canonical_mac(mac) or mac)
             if ip:
                 q += " AND ip_current=?"; args.append(ip)
             if sector:

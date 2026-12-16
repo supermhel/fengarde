@@ -1,0 +1,13 @@
+---
+date: 2026-07-16
+area: [governance]
+prs: []
+migrated: true
+---
+# Adversarial repo-wide bug hunt (2026-07-16/17, 6e3fbe4..f7f6190)
+
+Moved verbatim from `SSOT.md` section 1 (old line 146) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| Adversarial repo-wide bug hunt (2026-07-16/17, `6e3fbe4`..`f7f6190`) | A dedicated review pass over the whole M4/M5 surface (not just a PR diff), owner-requested. **Method, honestly stated**: five parallel review subagents across two rounds all terminated early on a session/usage quota before returning verdicts — a real environment limitation, not a false-negative sweep — so every finding below was independently confirmed by direct code reading (parser source, callers, schema/validation, existing tests), not by trusting agent output. Found and fixed 6 real bugs, each with a regression test verified via a revert/run/restore cycle on the fix's own diff: **F1** (HIGH) cross-tenant pooling in WS-4's stateful window counter key; **F6** (MED/HIGH) `active_directory.py` skipping the M1 OCSF field-type guards every sibling parser already has; **F2** (MEDIUM) `GET /alerts/{id}/report` tenant-gate bypass when the alert doc is absent; **F5** (LOW/MED) `LoginRateLimiter` unbounded growth + missing lock; **F4** (MEDIUM) `tools/restore.py` symlink-escape via extract-before-verify; **F3** (MEDIUM) unvalidated `tenant_id` embedded in OpenSearch index names / config paths (reject-at-edge, per owner decision — never normalize, to avoid a *new* cross-tenant merge bug). **A dedicated follow-up review subagent on just the fix commit (`6e3fbe4`) then caught a real incompleteness in F1 itself** (`f7f6190`): the window *counter* key was tenant-namespaced, but `Rule.alert_key()` — the function that computes the actual `alert_id` persisted to storage and returned to API callers — still wasn't, so two tenants firing in the same window bucket on a shared group_by value got the IDENTICAL alert_id and `find_alert()`'s cross-index-by-id lookup could return the wrong tenant's doc; fixed and independently reverify-verified the same way. That follow-up review re-checked F2-F6 too and found no further issues. Full details, discarded false positives, and the "not yet reviewed" coverage-gap list (bus.py/runner.py redelivery, most parser test-coverage depth, diskguard.py, migrate_opensearch.py, chaos_test.py, generate_sbom.py --check, spool.py atomicity, users.py migrate downgrade) are in the review artifact this pass produced — those gaps are a real follow-up item, not silently dropped. `bash run_all_tests.sh` and `ruff check services/ tools/ eval/` are clean with all fixes applied together. |

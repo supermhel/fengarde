@@ -22,7 +22,7 @@ from typing import Optional
 from .base import (Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH,
                    SEV_CRITICAL, IPV4)
 from .timeutil import to_epoch_ms
-from shared.ocsf import valid_port
+from shared.ocsf import valid_ip, valid_port
 
 # Cisco ASA syslog severity (0-7) -> OCSF severity_id. The old two-level map
 # (<=4 -> MEDIUM else INFO) capped emergency/alert/critical (0/1/2) at MEDIUM,
@@ -104,6 +104,7 @@ class CiscoAsaParser(Parser):
             sector=self.resolve_sector(meta),
         )
 
+        peer_ip = valid_ip(meta.get("ip"))
         if sm is not None:
             src_ip = sm.group("ip")
             if src_ip and _IPV4_FULL.match(src_ip):
@@ -112,10 +113,10 @@ class CiscoAsaParser(Parser):
                 if spt is not None:
                     sep["port"] = spt
                 event["src_endpoint"] = sep
-            elif meta.get("ip"):
-                event["src_endpoint"] = {"ip": meta["ip"]}
-        elif meta.get("ip"):
-            event["src_endpoint"] = {"ip": meta["ip"]}
+            elif peer_ip:
+                event["src_endpoint"] = {"ip": peer_ip}
+        elif peer_ip:
+            event["src_endpoint"] = {"ip": peer_ip}
         if dm is not None:
             dst_ip = dm.group("ip")
             if dst_ip and _IPV4_FULL.match(dst_ip):

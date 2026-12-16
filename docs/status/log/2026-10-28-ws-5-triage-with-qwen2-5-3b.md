@@ -1,0 +1,13 @@
+---
+date: 2026-10-28
+area: [ai-triage]
+prs: []
+migrated: true
+---
+# WS-5 triage with qwen2.5:3b (2026-10-28, same PR): wired, answers every alert, verdicts unusable
+
+Moved verbatim from `SSOT.md` section 1 (old line 74) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| **WS-5 triage with `qwen2.5:3b` (2026-10-28, same PR): wired, answers every alert, verdicts unusable** | Model Q4_K_M, 2.17 GB resident, CPU-only; other sessions' Docker load tests shared the laptop, so latency is indicative only (p50 27.4 s production path). **Fallback and timeouts first: on the full 54 with the shipped prompt, stub share 0%, 0 errors/timeouts, adapter fallback counter 0 (production path and `--direct`, timeout 120 s), so the run measures the model.** Accuracy 1/54 = 1.9% (95% CI 0.3-9.8%): it answered `suspicious` on 52 of 54, abstaining about 96%. **Diagnosis (`variants.py`, protocol fixed beforehand): split BY STORYLINE so no attack or its decoy sits on both sides (DEV 33 cases with 4 as few-shot examples, 29 scored; HOLDOUT 21 = 18 true_positive + 3 false_positive from corpus-b, it_intrusion and phishing_bec, always-malicious baseline 85.7%); the verdict definitions are scenario-agnostic (a unit test forbids scenario words).** An earlier version of this experiment used a per-case split that shared storylines across the sides and a prompt that named scenarios; its numbers are superseded and not quoted. On DEV: shipped prompt 0.0% (97% abstain), definitions 20.7%, definitions + schema 20.7%, forced benign/malicious schema (E) 31.0%, E with sampling 27.6%, few-shot 17.2%; a few rows are errors (Ollama HTTP 500 on one case each in three variants, one 120 s timeout in few-shot), counted as wrong, never stubbed. HOLDOUT (E, picked on DEV): shipped prompt 0.0-4.8% over 3 runs, E 28.6-33.3% over 3 runs (TP recall 16.7-22.2%, every `malicious` call right, FP recall 100% by calling nearly everything `benign`), E with sampling 23.8-38.1% over 2 runs. **Spread: shipped-vs-E min-to-max ranges do not overlap in 3 runs each, but the Wilson 95% intervals on 21 cases do overlap (not a significance test), so that gap is suggestive, not established; E-vs-sampled is within the spread. All stay below the 85.7% always-malicious level.** Verdict on cause: the prompt is part of it (the shipped wording makes it abstain; removing the abstain option does not rescue it), the label ceiling caps what rule and source can decide, and the model shows little signal in the event body. E removes the abstain option, a product change not adopted; WS-5 was not changed. Detail: `RESULTS.md`, `results/variants.json`, `results/2026-10-28.json`. |

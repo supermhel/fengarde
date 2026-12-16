@@ -16,10 +16,8 @@ machine never collide. Checked here:
 
 Two copies of this file running at once is the concurrency proof itself: ``tools/test_gate_concurrency.py`` does that.
 
-Wire format pinned AS IT IS: a successful response carries the data after the function code but not the function-code
-byte itself (``_handle`` sends ``_dispatch``'s result as is); exception responses do carry ``fc | 0x80``. Real Modbus
-puts the function code first in both. That deviation predates this test and is tracked as a follow-up; a fix must
-update the success-response checks below.
+Wire format, as Modbus/TCP frames it: every response PDU starts with a function code, the request's own on success and
+``fc | 0x80`` on an exception. Until 2026-12-16 the success responses left that byte out.
 """
 from __future__ import annotations
 
@@ -86,21 +84,21 @@ def main() -> int:
 
     with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
         resp = request(conn, 1, struct.pack(">BHH", 3, REG_SETPOINT, 2))
-        count, sp, level = struct.unpack(">B2H", resp)
-        check(count == 4 and sp == sim.read_holding(REG_SETPOINT) and level == sim.read_holding(REG_LEVEL),
+        fc, count, sp, level = struct.unpack(">BB2H", resp)
+        check(fc == 3 and count == 4 and sp == sim.read_holding(REG_SETPOINT) and level == sim.read_holding(REG_LEVEL),
               f"(b) FC 3 reads setpoint and level from the sim ({sp}, {level})")
         new_sp = (sim.read_holding(REG_SETPOINT) + 7) % 0x10000
         resp = request(conn, 2, struct.pack(">BHH", 6, REG_SETPOINT, new_sp))
-        check(resp == struct.pack(">HH", REG_SETPOINT, new_sp), "(b) FC 6 echoes the written register")
+        check(resp == struct.pack(">BHH", 6, REG_SETPOINT, new_sp), "(b) FC 6 echoes the function code and the register")
         resp = request(conn, 3, struct.pack(">BHH", 3, REG_SETPOINT, 1))
-        check(struct.unpack(">BH", resp)[1] == new_sp == sim.read_holding(REG_SETPOINT),
+        check(struct.unpack(">BBH", resp) == (3, 2, new_sp) and sim.read_holding(REG_SETPOINT) == new_sp,
               f"(b) FC 3 reads the written setpoint back ({new_sp})")
 
         resp = request(conn, 4, struct.pack(">BHH", 5, COIL_PUMP_ENABLE, 0x0000))
-        check(resp == struct.pack(">HH", COIL_PUMP_ENABLE, 0x0000) and not sim.read_coil(COIL_PUMP_ENABLE),
+        check(resp == struct.pack(">BHH", 5, COIL_PUMP_ENABLE, 0x0000) and not sim.read_coil(COIL_PUMP_ENABLE),
               "(c) FC 5 writes the pump-enable coil off")
         resp = request(conn, 5, struct.pack(">BHH", 1, COIL_PUMP_ENABLE, 1))
-        check(resp == struct.pack(">BB", 1, 0), "(c) FC 1 reads the coil back as off")
+        check(resp == struct.pack(">BBB", 1, 1, 0), "(c) FC 1 reads the coil back as off")
 
         resp = request(conn, 6, struct.pack(">BHH", 3, 100, 1))
         check(resp == struct.pack(">BB", 3 | 0x80, 0x02), "(d) an out-of-range read answers exception 0x02")

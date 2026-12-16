@@ -211,8 +211,8 @@ def run():
           "a rejected trailing-LF mac must not be stored as a second key for the device")
     dash_asset = fstore.upsert({"mac": "AA-BB-CC-00-77-08", "ip": "10.0.0.91",
                                 "seen_at": "2026-06-16T10:00:00+00:00"})
-    check(dash_asset is not None and dash_asset["mac"] == "AA-BB-CC-00-77-08",
-          "a valid dash-separated mac is still accepted")
+    check(dash_asset is not None and dash_asset["mac"] == "AA:BB:CC:00:77:08",
+          "a valid dash-separated mac is still accepted, stored under its canonical colon key")
 
     # --- HTTP layer ---
     srv = ThreadingHTTPServer(("127.0.0.1", 0), ws6.Handler)

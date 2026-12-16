@@ -44,11 +44,15 @@ def resolve_ref(ref, root_schema):
 
 @functools.lru_cache(maxsize=None)
 def _schema_regex(pattern: str) -> "re.Pattern[str]":
-    """Compile a JSON Schema ``pattern`` with its own (ECMA-262) end anchor.
+    """Compile a JSON Schema ``pattern`` with its own (ECMA-262) end anchor and ASCII character classes.
 
     In JSON Schema a ``$`` outside a character class matches only at the end of
     the value. Python's ``$`` also matches before a final newline, so each such
     ``$`` becomes ``\\Z``. Escaped ``\\$`` and ``$`` inside ``[...]`` stay literal.
+
+    ``re.ASCII`` because ECMA-262's ``\\d`` is ``[0-9]`` only, while Python's also matches other Unicode digits.
+    It also narrows ``\\s``, where ECMA-262 does match Unicode whitespace: no schema pattern uses ``\\s``, and
+    ``test_validate_contract.py`` fails if one starts to.
     """
     out, in_class, i = [], False, 0
     while i < len(pattern):
@@ -74,7 +78,7 @@ def _schema_regex(pattern: str) -> "re.Pattern[str]":
             continue
         out.append(c)
         i += 1
-    return re.compile("".join(out))
+    return re.compile("".join(out), re.ASCII)
 
 
 def validate(node, schema, root_schema, path, errors):

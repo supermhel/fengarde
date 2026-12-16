@@ -921,11 +921,17 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    the return, dated inside the covered time, never links either; it cannot be told apart from G, and it is the same
    rule as a child of a process started before the drop never linking. The covered times are held for the last 32 768
    dropped hosts (128-bit key digests), SHARED OUT PER SENDER like hosts: past the cap, the oldest entry of the
-   sender holding the most entries is forgotten (`lineage_dropped_floors_forgotten_total`), so one sender's churn
-   forgets only its own drops (before: 42 768 new-host records from one other token, 2.1 s, made the tracker forget a
-   dropped host's time and probe R's wrong link came back; once the table was full, 32 768 records did). What
-   remains: colluding identities split the table like hosts; about 32 768 identities that each drop one host make it
-   forget (42 769 records from distinct peer addresses, 2.0 s on a dev host, did; UDP addresses can be spoofed). A
+   sender holding the most entries is forgotten (`lineage_dropped_floors_forgotten_total`), so a sender holding no
+   more than an equal share of the table keeps its entries whatever another sender drops, and one holding more can
+   lose its oldest down to that share (two senders: 20 000 entries fell to 16 384 after one other token's 200 000
+   drops). Before the share, 42 768 new-host records from one other token, 2.1 s, made the tracker forget a dropped
+   host's time and probe R's wrong link came back; once the table was full, 32 768 records did. What remains:
+   colluding identities split the table like hosts and shrink the share; about 32 768 identities that each drop one
+   host make it forget a sender's single entry (42 769 records from distinct peer addresses, 2.0 s on a dev host, did;
+   UDP addresses can be spoofed). When that sender holds more, fewer make it forget its oldest entry (22 769 for the
+   oldest of 10 000; forgetting all 10 000 takes 65 535).
+   Reservations do not apply to this table. Path to yes, not built: apply the reserved shares to it too, and count all
+   token-less identities as one sender. A
    covered time in the future (a host whose last epoch is future-dated when dropped) blocks that host's links until
    its clock passes it (recall, that sender's own host only). A host whose first record is future-dated is cold from
    its first real record, not until that date (N16). Memory (S5): images are held as 128-bit digests, so a lifetime
