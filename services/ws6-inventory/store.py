@@ -188,6 +188,15 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def _ts_after(a, b) -> bool:
+    """Whether stored timestamp ``a`` is later than ``b``; compares the strings when either does not parse
+    (legacy rows written before seen_at validation)."""
+    try:
+        return _parse(a) > _parse(b)
+    except (ValueError, TypeError, AttributeError):
+        return str(a) > str(b)
+
+
 def _normalize_seen_at(seen) -> str:
     """M2 (2026-07-30 audit): _parse() (used by resolve() and the H2
     staleness check) assumes an ISO-8601 string, but WS-1's snmp_collector
@@ -361,7 +370,8 @@ class InventoryStore:
         * a canonical row exists: the two are merged. The row with the later ``last_seen`` gives
           ``ip_current``, ``last_seen`` and ``status``; each of hostname, vendor, sector and type is its value
           when set, else the other row's. Both IP histories and protocol sets are kept, and if that leaves more
-          than one open interval, each older one is closed where the newest one starts. Both caps then apply.
+          than one open interval, only the one for the resulting ``ip_current`` stays open (see
+          :meth:`_close_extra_open_intervals`). Both caps then apply.
 
         A stored key that is not a MAC at all (written before validation existed) is left as it is. Fast on an
         already-canonical store: the scan selects only keys with a lower-case letter or a dash."""
@@ -380,17 +390,18 @@ class InventoryStore:
             for tenant_id, old, new in moves:
                 row = self.db.execute("SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, old)).fetchone()
                 target = self.db.execute("SELECT * FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, new)).fetchone()
+                older_last_seen = None
                 if row is not None and target is None:
                     self.db.execute("UPDATE assets SET mac=? WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
                 elif row is not None:
-                    self._merge_asset_rows(tenant_id, row, target)
+                    older_last_seen = self._merge_asset_rows(tenant_id, row, target)
                     merged += 1
                 self.db.execute("UPDATE ip_history SET mac=? WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
                 self.db.execute(
                     "INSERT OR IGNORE INTO protocols(tenant_id,mac,protocol) "
                     "SELECT tenant_id, ?, protocol FROM protocols WHERE tenant_id=? AND mac=?", (new, tenant_id, old))
                 self.db.execute("DELETE FROM protocols WHERE tenant_id=? AND mac=?", (tenant_id, old))
-                self._close_extra_open_intervals(tenant_id, new)
+                self._close_extra_open_intervals(tenant_id, new, older_last_seen)
                 self._prune_ip_history(tenant_id, new)
                 self._prune_protocols(tenant_id, new)
             self.db.commit()
@@ -399,8 +410,9 @@ class InventoryStore:
             raise
         _log.info("canonicalized stored MAC keys", keys=len(moves), merged=merged)
 
-    def _merge_asset_rows(self, tenant_id: str, row, target) -> None:
-        """Fold asset ``row`` (a non-canonical key) into ``target`` (its canonical key) and delete ``row``."""
+    def _merge_asset_rows(self, tenant_id: str, row, target) -> str | None:
+        """Fold asset ``row`` (a non-canonical key) into ``target`` (its canonical key) and delete ``row``.
+        Returns the ``last_seen`` of the row that lost (the older one)."""
         try:
             row_newer = _parse(row["last_seen"]) > _parse(target["last_seen"])
         except (ValueError, TypeError, AttributeError):
@@ -415,17 +427,36 @@ class InventoryStore:
             (fields["ip_current"], fields["last_seen"], fields["status"], fields["hostname"], fields["vendor"],
              fields["sector"], fields["type"], tenant_id, target["mac"]))
         self.db.execute("DELETE FROM assets WHERE tenant_id=? AND mac=?", (tenant_id, row["mac"]))
+        return older["last_seen"]
 
-    def _close_extra_open_intervals(self, tenant_id: str, mac: str) -> None:
-        """After a merge, keep one open ip_history interval: close each older one where the newest begins."""
+    def _close_extra_open_intervals(self, tenant_id: str, mac: str, older_last_seen: str | None = None) -> None:
+        """After a merge, keep one open ip_history interval, the one that agrees with the asset's ``ip_current``.
+
+        The kept interval is the newest open one for ``ip_current`` (the newest open one overall when none
+        matches). Every other open interval is closed: one that began before the kept one closes where the kept
+        one begins; one that began later (the merged-away row saw that IP more recently opened, but was last
+        seen earlier) closes at that row's ``last_seen``, or at its own start when that is unknown or earlier.
+        Without this, ``ip_current`` and the open interval could name different IPs and ``resolve()`` would
+        miss the device on its current IP until the IP next changed (#338 review M1)."""
         open_rows = self.db.execute(
-            "SELECT rowid, from_ts FROM ip_history WHERE tenant_id=? AND mac=? AND to_ts IS NULL ORDER BY from_ts",
-            (tenant_id, mac)).fetchall()
+            "SELECT rowid, ip, from_ts FROM ip_history WHERE tenant_id=? AND mac=? AND to_ts IS NULL "
+            "ORDER BY from_ts", (tenant_id, mac)).fetchall()
         if len(open_rows) < 2:
             return
-        newest_from = open_rows[-1]["from_ts"]
-        for r in open_rows[:-1]:
-            self.db.execute("UPDATE ip_history SET to_ts=? WHERE rowid=?", (newest_from, r["rowid"]))
+        asset = self.db.execute("SELECT ip_current FROM assets WHERE tenant_id=? AND mac=?",
+                                (tenant_id, mac)).fetchone()
+        current = [r for r in open_rows if asset is not None and r["ip"] == asset["ip_current"]]
+        keep = current[-1] if current else open_rows[-1]
+        for r in open_rows:
+            if r["rowid"] == keep["rowid"]:
+                continue
+            if not _ts_after(r["from_ts"], keep["from_ts"]):
+                close = keep["from_ts"]
+            elif older_last_seen is not None and _ts_after(older_last_seen, r["from_ts"]):
+                close = older_last_seen
+            else:
+                close = r["from_ts"]
+            self.db.execute("UPDATE ip_history SET to_ts=? WHERE rowid=?", (close, r["rowid"]))
 
     # ---- writes ---------------------------------------------------------
     def upsert(self, obs: dict) -> dict | None:

@@ -145,6 +145,52 @@ def test_migration():
                 pass
 
 
+def test_merge_keeps_current_ip_open():
+    """#338 review M1: the later-SEEN row can hold the EARLIER-opened interval. The merge takes ip_current from
+    that row, so its interval must be the one left open, or resolve() misses the device on its current IP (and
+    keeps missing it: a later sighting on the same IP opens no new interval)."""
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        InventoryStore(path).db.close()
+        db = sqlite3.connect(path)
+        db.executescript(
+            """
+            INSERT INTO assets(tenant_id,mac,ip_current,last_seen,status,hostname) VALUES
+              ('default','aa:bb:cc:00:00:01','10.0.0.1','2026-12-10T00:00:00+00:00','active','lower'),
+              ('default','AA:BB:CC:00:00:01','10.0.0.2','2026-12-06T00:00:00+00:00','active','upper');
+            INSERT INTO ip_history(tenant_id,mac,ip,from_ts,to_ts) VALUES
+              ('default','aa:bb:cc:00:00:01','10.0.0.1','2026-12-01T00:00:00+00:00',NULL),
+              ('default','AA:BB:CC:00:00:01','10.0.0.2','2026-12-05T00:00:00+00:00',NULL);
+            """)
+        db.commit()
+        db.close()
+        s = InventoryStore(path)
+        mac = "AA:BB:CC:00:00:01"
+        a = s.get(mac)
+        check(a is not None and a["ip_current"] == "10.0.0.1", f"the later-seen row gives ip_current: {a}")
+        hist = {h["ip"]: h for h in (a or {}).get("ip_history", [])}
+        check(hist.get("10.0.0.1", {}).get("to") is None, f"the ip_current interval stays open: {hist}")
+        check(str(hist.get("10.0.0.2", {}).get("to")).startswith("2026-12-06"),
+              f"the other interval closes at its row's last_seen: {hist}")
+
+        def who(ip, at):
+            r = s.resolve(ip, at)
+            return r["mac"] if r else None
+        check(who("10.0.0.1", "2026-12-08T00:00:00+00:00") == mac, "resolve finds the device on its current IP")
+        check(who("10.0.0.2", "2026-12-08T00:00:00+00:00") is None, "the other IP no longer resolves after 12-06")
+        check(who("10.0.0.2", "2026-12-05T12:00:00+00:00") == mac, "the other IP still resolves while it was seen")
+        s.upsert({"mac": mac, "ip": "10.0.0.1", "seen_at": "2026-12-11T00:00:00+00:00"})
+        check(who("10.0.0.1", "2026-12-11T12:00:00+00:00") == mac, "and after the next sighting on the same IP")
+        s.db.close()
+    finally:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.remove(path + suffix)
+            except OSError:
+                pass
+
+
 def test_ws3_uses_shared_form():
     import inventory_write  # ws3's admin path
     for s in ("aa:bb:cc:00:77:0a", " AA-BB-CC-00-77-0A ", "aabbcc00770a"):
@@ -157,6 +203,7 @@ def main() -> int:
     test_three_spellings_one_key()
     test_invalid_still_rejected()
     test_migration()
+    test_merge_keeps_current_ip_open()
     test_ws3_uses_shared_form()
     if FAILS:
         print(f"[FAIL] ws6 MAC canonical key: {len(FAILS)} problem(s)")
