@@ -1,4 +1,5 @@
 """tools/ci_fuzz_matrix.py: the fuzz.yml matrix a change runs (some parsers, all of them, or none)."""
+import ast
 import json
 import subprocess
 import sys
@@ -17,10 +18,10 @@ from parsers import _REGISTRY  # noqa: E402
 P = "services/ws2-normalization/parsers/"
 ALL = M.all_targets()
 
-# 1. The full (nightly) matrix is every registered parser, each with its harness and parser module: the same 23
-#    targets the hand-written list in fuzz.yml named before 2026-12-16.
+# 1. The full (nightly) matrix is every registered parser, each with its harness and parser module. 23 is a floor:
+#    the hand-written list in fuzz.yml named 23 targets before 2026-12-16; a new parser needs no edit here.
 assert ALL == sorted(_REGISTRY), f"full matrix {ALL} != registered parsers {sorted(_REGISTRY)}"
-assert len(ALL) == 23, len(ALL)
+assert len(ALL) >= 23, f"the full matrix lost targets: {len(ALL)} < 23"
 for t in ALL:
     assert (ROOT / P / f"{t}.py").is_file(), f"harness fuzz_{t}.py has no parser module {P}{t}.py"
 
@@ -68,6 +69,24 @@ with tempfile.TemporaryDirectory() as d:
     (root / P / "b.py").write_text("def (:\n")
     assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], "an unreadable parser module fails closed (full matrix)"
 
+    # Every absolute and relative import form the graph follows, at module level or inside a function.
+    (root / P / "__init__.py").write_text("from .a import X\nfrom .c import Y\n")
+    for src in ("from parsers import a\n", "from parsers.a import X\n", "import parsers.a\n", "from . import a\n",
+                "from .a import X\n", "def parse():\n    from parsers import a\n",
+                "from parsers import resolve\n", "from . import resolve\n"):  # a name, not a module: __init__ runs
+        (root / P / "b.py").write_text(src)
+        assert M.targets_for([P + "a.py"], root) == ["a", "b"], f"b.py importing a via {src!r} must fuzz b"
+    # Import forms the graph cannot follow: the full matrix.
+    for src in ("import parsers\n", "def parse():\n    import parsers\n", "from parsers import *\n", "from . import *\n",
+                "import importlib\nm = importlib.import_module('parsers.a')\n",
+                "from importlib import import_module\n", "m = __import__('parsers.a')\n",
+                "from importlib.util import spec_from_file_location\n"):
+        (root / P / "b.py").write_text(src)
+        assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], f"b.py with {src!r} must run the full matrix"
+    (root / P / "b.py").write_text("X = 2\n")
+    (root / P / "test_b.py").write_text("import parsers\nimport importlib\nimportlib.import_module('parsers.b')\n")
+    assert M.targets_for([P + "a.py"], root) == ["a"], "parser tests are not harness code: their imports do not count"
+
 # 6. Drift guard: every repo module a harness loads (parsers package + the OCSF validator, in a fresh
 #    interpreter) is covered: a target module, or a path that runs the full matrix.
 probe = ("import sys, json; sys.path[:0] = [sys.argv[1] + '/services', sys.argv[1] + '/services/ws2-normalization'];"
@@ -80,6 +99,59 @@ loaded = sorted({Path(f).resolve().relative_to(ROOT).as_posix() for f in json.lo
 assert P + "__init__.py" in loaded and "services/shared/ocsf.py" in loaded, loaded
 uncovered = [f for f in loaded if not M.targets_for([f])]
 assert not uncovered, f"harness code that runs no fuzz target when changed (add to FULL_PATHS): {uncovered}"
+
+
+# 6b. The probe above sees only imports made at load time. A services/shared module imported inside a function
+#     (plugins.py imports shared.log that way) is found by scanning the source: every parser module, the harness
+#     code and the validator, then each shared module they import, in turn. Each one must run the full matrix.
+def shared_imports(path: Path) -> set[str]:
+    """``shared`` module names ``path`` imports anywhere in the file."""
+    in_shared = path.parent == ROOT / "services" / "shared"
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names if a.name.split(".")[0] == "shared"}
+        elif isinstance(node, ast.ImportFrom):
+            mod = "shared" + (f".{node.module}" if node.module else "") if node.level == 1 and in_shared else node.module
+            if mod and mod.split(".")[0] == "shared":
+                found.add(mod)
+                found |= {f"{mod}.{a.name}" for a in node.names}  # `from shared import log` names a module
+    return found
+
+
+def shared_file(module: str) -> str | None:
+    """Repo path of a ``shared`` module, or None for a name that is not a module (a function, a constant)."""
+    base = ROOT / "services" / Path(*module.split("."))
+    for f in (base.with_suffix(".py"), base / "__init__.py"):
+        if f.is_file():
+            return f.relative_to(ROOT).as_posix()
+    return None
+
+
+todo = [p for p in (ROOT / P).glob("*.py") if not p.name.startswith("test_")]
+todo += list((ROOT / "tools" / "fuzz").glob("*.py")) + [ROOT / "tools" / "validate_contract.py"]
+scanned: set[Path] = set()
+shared_used: set[str] = set()
+while todo:
+    path = todo.pop()
+    if path in scanned:
+        continue
+    scanned.add(path)
+    for module in shared_imports(path):
+        f = shared_file(module)
+        if f and f not in shared_used:
+            shared_used.add(f)
+            todo.append(ROOT / f)
+assert "services/shared/log.py" in shared_used, "the scan must see plugins.py's function-body import of shared.log"
+missed = sorted(f for f in shared_used if M.targets_for([f]) != ALL)
+assert not missed, f"services/shared modules the parsers or harness import (maybe lazily) that do not run the full matrix " \
+                   f"when changed (add to FULL_PATHS): {missed}"
+with tempfile.TemporaryDirectory() as d:
+    lazy = Path(d) / "lazy.py"
+    lazy.write_text("def parse():\n    from shared.bus import make_bus\n    import shared.sanitize\n", encoding="utf-8")
+    assert shared_imports(lazy) == {"shared.bus", "shared.bus.make_bus", "shared.sanitize"}, shared_imports(lazy)
+    assert shared_file("shared.bus") == "services/shared/bus.py" and shared_file("shared.bus.make_bus") is None
+    assert M.targets_for(["services/shared/bus.py"]) == [], "so a parser that adds such an import must extend FULL_PATHS"
 
 # 7. The workflow: pull_request paths cover everything the script can pick, the matrix comes from the script,
 #    and nightly/manual runs still take the full list.
@@ -102,7 +174,10 @@ for entry in M.FULL_PATHS + (M.FUZZ_DIR, M.PARSERS_DIR):
 assert not triggers("services/ws4-detection/engine.py") and not triggers("README.md")
 assert wf["jobs"]["fuzz"]["strategy"]["matrix"]["target"] == "${{ fromJSON(needs.matrix.outputs.targets) }}"
 assert wf["jobs"]["fuzz"]["if"] == "needs.matrix.outputs.targets != '[]'", "an empty matrix must skip the job, not fail it"
-assert "tools/ci_fuzz_matrix.py -z" in wf_text and "tools/ci_fuzz_matrix.py --all" in wf_text
+pick = "\n".join(line.split("#", 1)[0] for s in wf["jobs"]["matrix"]["steps"] for line in s.get("run", "").splitlines())
+assert "tools/ci_fuzz_matrix.py -z" in pick and "tools/ci_fuzz_matrix.py --all" in pick, "the matrix step calls the filter"
+assert pick.index('"::stop-commands::$stop"') < pick.index("tr '\\0' '\\n'") < pick.index('"::$stop::"'), \
+    "PR file names are printed with workflow commands stopped"
 assert "${{ matrix.target }}" not in "".join(s.get("run", "") for s in wf["jobs"]["fuzz"]["steps"]), \
     "pass the target to run: steps through env, not ${{ }} interpolation"
 

@@ -208,7 +208,14 @@ def _find_matrix_sources() -> set[str]:
         return set(target)
     # 2026-12-16: the matrix is computed by the `matrix` job (tools/ci_fuzz_matrix.py: the parsers a PR touches,
     # every harness on nightly/manual runs). Its full list counts only while fuzz.yml really takes it from there.
-    if target == "${{ fromJSON(needs.matrix.outputs.targets) }}" and "tools/ci_fuzz_matrix.py --all" in text:
+    # The --all call must be code in the matrix job's run: steps, not a comment or text elsewhere in the file.
+    try:
+        steps = w["jobs"]["matrix"]["steps"]
+    except (KeyError, TypeError):
+        return set()
+    run_code = [line.split("#", 1)[0] for s in steps if isinstance(s, dict) for line in str(s.get("run", "")).splitlines()]
+    if target == "${{ fromJSON(needs.matrix.outputs.targets) }}" and \
+            any("tools/ci_fuzz_matrix.py --all" in line for line in run_code):
         sys.path.insert(0, str(ROOT / "tools"))
         import ci_fuzz_matrix
         return set(ci_fuzz_matrix.all_targets(ROOT))

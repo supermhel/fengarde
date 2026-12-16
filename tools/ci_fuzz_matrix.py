@@ -16,8 +16,10 @@ A target is a harness ``tools/fuzz/fuzz_<target>.py``; it fuzzes ``services/ws2-
   in the parsers package that is not a target), the services/shared modules the parsers import, the OCSF
   validator and schema, the rest of tools/fuzz/ (_common.py, make_seeds.py), the seed fixtures, the workflow,
   its pinned requirements, and this filter with its test (a filter edit must be judged by the full matrix).
-  tools/test_ci_fuzz_matrix.py imports the harness code in a fresh interpreter and fails if a module it loads
-  from the repo is not covered here.
+  tools/test_ci_fuzz_matrix.py fails if a repo module the harness code loads is not covered here: it imports
+  that code in a fresh interpreter, and it scans the source for services/shared imports made inside functions.
+* An import the graph cannot follow (a bare ``import parsers``, ``importlib.import_module``, ``__import__``)
+  runs the full matrix, as does a parser module that does not parse.
 * Anything else (other services, tests, docs) runs nothing: fuzz is not a required check, so an empty matrix
   does not block a merge.
 """
@@ -59,10 +61,28 @@ def all_targets(root: Path = ROOT) -> list[str]:
     return sorted(n for n in names if _TARGET_NAME.match(n))
 
 
+#: Calls that import a module by computed name: the graph cannot follow them, so a parser module using one
+#: runs the full matrix. (plugins.py's ``EntryPoint.load()`` loads third-party plugins, never a sibling module.)
+_DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "spec_from_file_location"})
+
+
 def _parser_imports(root: Path) -> dict[str, set[str]]:
-    """Module name -> sibling parser modules it imports (``from .x import``, ``from . import x``, ``parsers.x``)."""
+    """Module name -> sibling parser modules it imports, anywhere in the file (function bodies included).
+
+    Followed: ``from .x import``, ``from . import x``, ``from parsers.x import``, ``from parsers import x``,
+    ``import parsers.x``. A name that is not a module (``from parsers import resolve``) runs the package
+    ``__init__``, which imports every parser, so it counts as importing ``__init__``. Not followable, so it raises
+    FullMatrix: a bare ``import parsers`` (then ``parsers.x.attr``), a star import of the package, and the dynamic
+    imports above. Parser tests are skipped: no harness loads them.
+    """
+    paths = [p for p in (root / PARSERS_DIR).glob("*.py") if not p.name.startswith("test_")]
+    stems = {p.stem for p in paths}
+
+    def sibling(name: str) -> str:
+        return name if name in stems else "__init__"
+
     graph: dict[str, set[str]] = {}
-    for path in (root / PARSERS_DIR).glob("*.py"):
+    for path in paths:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (OSError, SyntaxError, ValueError):
@@ -71,14 +91,26 @@ def _parser_imports(root: Path) -> dict[str, set[str]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
+                names = [a.name for a in node.names]
+                if _DYNAMIC_IMPORTS.intersection(names):
+                    raise FullMatrix(f"dynamic import in {path.name}")
                 if node.level == 1 and mod:
                     deps.add(mod.split(".")[0])
-                elif node.level == 1:
-                    deps.update(a.name for a in node.names)
+                elif node.level == 1 or (node.level == 0 and mod == "parsers"):
+                    if "*" in names:
+                        raise FullMatrix(f"star import of the parsers package in {path.name}")
+                    deps.update(sibling(n) for n in names)
                 elif node.level == 0 and mod.startswith("parsers."):
                     deps.add(mod.split(".")[1])
             elif isinstance(node, ast.Import):
-                deps.update(a.name.split(".")[1] for a in node.names if a.name.startswith("parsers."))
+                for a in node.names:
+                    if a.name == "parsers":
+                        raise FullMatrix(f"bare 'import parsers' in {path.name}")
+                    if a.name.startswith("parsers."):
+                        deps.add(a.name.split(".")[1])
+            elif (isinstance(node, ast.Name) and node.id in _DYNAMIC_IMPORTS) or \
+                    (isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_IMPORTS):
+                raise FullMatrix(f"dynamic import in {path.name}")
         graph[path.stem] = deps
     return graph
 

@@ -66,8 +66,12 @@ jobs:
           targets=""
           if [ "$EVENT" = "pull_request" ]; then
             if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/changed.z"; then
+              # File names come from the PR: stop workflow-command parsing while they are printed.
+              stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
               echo "changed files:"
+              echo "::stop-commands::$stop"
               tr '\0' '\n' < "$RUNNER_TEMP/changed.z"
+              echo "::$stop::"
               targets=$(python3 tools/ci_fuzz_matrix.py -z < "$RUNNER_TEMP/changed.z") || targets=""
             else
               echo "git diff failed -- running the full matrix"
