@@ -470,6 +470,36 @@ def _test_health_info():
         srv.server_close()
 
 
+# serve() takes health_info (ws10) and on_health_bound (#328) together: the OS-assigned port is
+# announced and the /health answer on it carries the health_info keys.
+def _test_serve_health_info_and_bound_port():
+    import json
+    bus = _MemoryBus()
+    topic = _unique_topic("t.health_info_bound")
+    bound = queue.Queue()
+    shutdown = threading.Event()
+    th = threading.Thread(
+        target=runner.serve, args=({topic: ("cg-hi", lambda _p: None)},),
+        kwargs=dict(health_port=0, shutdown=shutdown, service_name="hi-svc", idle_sleep_s=0.05,
+                    install_signal_handlers=False, bus_factory=lambda: bus,
+                    health_info=lambda: {"ingesting": True, "vouching": True},
+                    on_health_bound=bound.put),
+        daemon=True)
+    th.start()
+    try:
+        port = bound.get(timeout=5)
+        check(port != 0, "on_health_bound reports the OS-assigned port alongside health_info")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "hi-svc", "ingesting": True,
+                                           "vouching": True},
+              f"serve() passes health_info through on the announced port ({body})")
+    finally:
+        shutdown.set()
+        th.join(timeout=5)
+    check(not th.is_alive(), "serve() with health_info and on_health_bound exits after shutdown")
+
+
 # --------------------------------------------------------------------------- #
 # P2.3: Metrics counts _process_message outcomes per topic, snapshot() is a
 # plain dict (JSON-able for /metrics).
@@ -638,6 +668,7 @@ def _test_depth_watchdog():
 def main():
     _test_health_degraded()
     _test_health_info()
+    _test_serve_health_info_and_bound_port()
     _test_metrics_counts_outcomes()
     _test_topic_worker_bus_error_increments_metrics()
     _test_topic_worker_bus_error_each_path_counts()
