@@ -20,10 +20,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "eval"))
+sys.path.append(str(ROOT / "eval" / "twin"))  # fingerprint (appended: nothing there may shadow tools/)
 
 import claims  # noqa: E402
 import rule_cascade  # noqa: E402
 import scorecard_registry as reg  # noqa: E402
+import fingerprint  # noqa: E402  (eval/twin: the scorecard input stamp)
 import ssot  # noqa: E402
 
 COPY = ["SSOT.md", "docs/claims.yml", ssot.LOG_README]
@@ -484,8 +486,8 @@ def log_is_outside_the_scorecard_and_rule_cascade_inputs():
     planted.parent.mkdir(parents=True)
     planted.write_text("x = 1\n", encoding="utf-8")
     (planted.parent / "2026-12-04-y.md").write_text("y\n", encoding="utf-8")
-    hits = [p for g in reg.FRESHNESS_INPUT_GLOBS for p in t.glob(g)]
-    assert not hits, f"FRESHNESS_INPUT_GLOBS match the status log: {hits}"
+    hits = fingerprint.fingerprint_files(t)
+    assert not hits, f"the scorecard input fingerprint reads the status log: {hits}"
     assert not any(ssot.LOG_DIR in f for f in reg.DOC_LINT_FILES), reg.DOC_LINT_FILES
     assert not any(ssot.LOG_DIR in f for f in rule_cascade.COUNT_FILES), rule_cascade.COUNT_FILES
 

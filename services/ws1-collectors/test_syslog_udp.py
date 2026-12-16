@@ -498,10 +498,13 @@ class TestIngestSilenceDetection(unittest.TestCase):
         finally:
             server.stop()
 
-    def test_watchdog_warns_once_then_stays_quiet_until_recovery(self):
-        """The watchdog must not re-warn every tick for the duration of one
-        outage (that would drown the one signal that matters in repeats of
-        itself), but must warn again on a SECOND, separate silent period."""
+    def _run_watchdog_outages(self, read_lag_s=0.0):
+        """Two separate outages with a recovery between them. Every wait is on
+        ticks the watchdog actually took (reads of the fake), never on elapsed
+        wall time: a starved watchdog thread then makes the test slower, not
+        red. The old version gave recovery a 40 ms wall-clock window; under a
+        loaded gate the thread could miss it, never see the recovery, and never
+        warn again (#333 fast gate, 2026-12-16)."""
         import threading
         sys.path.insert(0, str(HERE))
         from main import _start_ingest_silence_watchdog  # noqa: E402
@@ -509,12 +512,21 @@ class TestIngestSilenceDetection(unittest.TestCase):
         class _FakeUDP:
             def __init__(self):
                 self.silent = False
+                self.reads = []  # True/False per watchdog tick: what it saw
+
             def seconds_since_last_event(self):
-                return 999.0 if self.silent else 0.0
+                if read_lag_s:
+                    # A descheduled thread: the read lands late and sees
+                    # whatever state the test has moved on to by then.
+                    time.sleep(read_lag_s)
+                seen = self.silent
+                self.reads.append(seen)
+                return 999.0 if seen else 0.0
 
         class _FakeLog:
             def __init__(self):
                 self.warnings = []
+
             def warn(self, msg, **kw):
                 self.warnings.append((msg, kw))
 
@@ -527,40 +539,46 @@ class TestIngestSilenceDetection(unittest.TestCase):
             t = _start_ingest_silence_watchdog(udp, log, shutdown, interval_s=interval_s)
             try:
                 udp.silent = True
-                _poll(lambda: len(log.warnings) >= 1, timeout=1.0)
+                self.assertTrue(_poll(lambda: len(log.warnings) >= 1, timeout=10.0),
+                                "the first outage must warn")
 
-                # Stay silent for several MORE ticks before recovering. This
-                # is a genuinely unavoidable real wait, not flakiness of the
-                # kind the polling changes elsewhere in this test fix: the
-                # property under test is "no SECOND warning fires while
-                # still silent," which is an absence-of-event-over-elapsed-
-                # time claim -- there is no positive event to poll for, so
-                # polling can't replace it. Too short a window and a broken
-                # "warn every tick" implementation wouldn't get a second
-                # tick to fire before recovery, passing by accident (caught
-                # in review: an earlier version of this test raced exactly
-                # that way and could not fail even when the guard was
-                # deliberately removed).
-                time.sleep(interval_s * 5)
+                # "No second warning while still silent" is an absence claim,
+                # so wait for five more ticks that SAW silence, then count.
+                # A warn-every-tick watchdog has fired on those ticks.
+                silent_ticks = udp.reads.count(True)
+                self.assertTrue(
+                    _poll(lambda: udp.reads.count(True) >= silent_ticks + 5, timeout=10.0),
+                    "the watchdog stopped ticking during the outage")
                 self.assertEqual(len(log.warnings), 1,
                                  "must warn exactly once per continuous outage, "
                                  "not once per watchdog tick")
 
-                # Recovery: poll for elapsed time instead of a fixed sleep so
-                # slow CI hosts get more slack before the second outage starts.
-                udp.silent = False  # recovers
-                recovery_start = time.monotonic()
-                _poll(lambda: time.monotonic() - recovery_start >= interval_s * 2,
-                      timeout=1.0)
-                udp.silent = True  # goes silent again -- a NEW, separate outage
-                _poll(lambda: len(log.warnings) >= 2, timeout=2.0)
-                self.assertEqual(len(log.warnings), 2,
-                                 "a second, separate silent period must warn again")
+                # Recovery: hold it until the watchdog has SEEN it.
+                udp.silent = False
+                n = len(udp.reads)
+                self.assertTrue(_poll(lambda: False in udp.reads[n:], timeout=10.0),
+                                "the watchdog never observed the recovery")
+                udp.silent = True  # a NEW, separate outage
+                self.assertTrue(_poll(lambda: len(log.warnings) >= 2, timeout=10.0),
+                                "a second, separate silent period must warn again")
+                self.assertEqual(len(log.warnings), 2)
             finally:
                 shutdown.set()
-                t.join(timeout=2)
+                t.join(timeout=5)
         finally:
             del os.environ["SYSLOG_SILENCE_WARN_S"]
+
+    def test_watchdog_warns_once_then_stays_quiet_until_recovery(self):
+        """The watchdog must not re-warn every tick for the duration of one
+        outage (that would drown the one signal that matters in repeats of
+        itself), but must warn again on a SECOND, separate silent period."""
+        self._run_watchdog_outages()
+
+    def test_watchdog_recovery_survives_a_starved_thread(self):
+        """Control for the 2026-12-16 flake: every read lands 0.1 s late, five
+        times the tick, as on a loaded gate. The old wall-clock recovery
+        window fails this every time; waiting on observed ticks passes."""
+        self._run_watchdog_outages(read_lag_s=0.1)
 
     def test_udp_none_disables_the_watchdog(self):
         """A bind failure (main() logs and stays up for /health only) must not

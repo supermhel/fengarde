@@ -1,0 +1,19 @@
+# Known-flaky CI jobs and tests: the only place a red result may be "known" (docs/guides/ci-gates.md, flake policy).
+#
+# A red job on main is never routine. Within one working day it gets a fix PR, or an entry here. An entry is a
+# promise with a name and a date on it, not a waiver: tools/check_flaky_quarantine.py (fast tier) fails when an
+# entry has no owner, no evidence run, no tracking link, runs longer than 14 days, or is past its expiry. Then the
+# flake is fixed, the entry is renewed with a new reason, or the test is deleted.
+#
+# Entry fields (all required):
+#   id:        job name, or job::test path (e.g. "ha-live", "fast-gate::services/ws1-collectors/test_x.py")
+#   owner:     who fixes it (a GitHub login or a session/workstream name)
+#   opened:    YYYY-MM-DD
+#   expires:   YYYY-MM-DD, at most 14 days after opened
+#   symptom:   the failing line, verbatim enough to grep for
+#   evidence:  CI run id(s) or a log path where it failed
+#   tracking:  the PR or issue that fixes it
+#
+# Empty on 2026-12-16: the two flakes known that day (ha-live's OpenSearch kill, ws1's TCP burst on Windows) are
+# fixed in the PR that added this file.
+quarantine: []

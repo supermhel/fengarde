@@ -40,6 +40,7 @@ def _load(name: str, rel: str):
 
 gs = _load("generate_scorecard", "tools/generate_scorecard.py")
 reg = sys.modules["scorecard_registry"]
+gs_fp = sys.modules["fingerprint"]
 
 
 # --------------------------------------------------------------------------
@@ -217,61 +218,101 @@ def test_hand_edit_and_crlf() -> None:
 # 5. NEGATIVE: provenance + freshness
 # ==========================================================================
 def test_node_modules_cache_is_not_a_freshness_input() -> None:
-    """2026-10-16: a vendored dependency/build cache under services/ (the
-    React console's node_modules/.vite/vitest/results.json) must not mark
-    every artifact STALE. npm ci + vitest run writes those files AFTER an
-    instrument produced its artifact, so if the freshness scan counted them,
-    a healthy tree would always look stale."""
-    import tempfile
+    """2026-10-16: a vendored dependency/build cache under services/ (the React console's node_modules) is not
+    an instrument input. node-gyp ships .py files there, so without the exclusion the input fingerprint would
+    change with every `npm ci` and mark a healthy card STALE."""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        # an artifact and a *freshly written* node_modules cache under services/
-        art = root / "eval" / "attack" / "out" / "fire_check.json"
-        art.parent.mkdir(parents=True, exist_ok=True)
-        art.write_text("{}", encoding="utf-8")
-        t_art = art.stat().st_mtime
-        # wait a hair so the cache is strictly newer than the artifact
-        import time as _t
-        _t.sleep(0.01)
-        cache = root / "services" / "ws7-dashboard" / "app" / "node_modules" / ".vite" / "vitest" / "results.json"
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text("{}", encoding="utf-8")
-        check(cache.stat().st_mtime > t_art,
-              "test setup: cache mtime must exceed the artifact mtime")
-        mtime, name = gs._newest_input_mtime(root)
-        # the cache is the ONLY file matching the globs; without the
-        # node_modules exclusion it would be returned. With it, inputs_mtime
-        # falls back to 0.0 (vacuous) -- which is correct for an isolated
-        # tmp tree, and it must be the cache's own mtime only if excluded.
-        check(name != "services/ws7-dashboard/app/node_modules/.vite/vitest/results.json",
-              "node_modules cache counted as a freshness input")
+        (root / "services" / "ws4").mkdir(parents=True)
+        (root / "services" / "ws4" / "engine.py").write_text("x = 1\n", encoding="utf-8")
+        before = gs.system_fingerprint(root)
+        cache = root / "services" / "ws7-dashboard" / "app" / "node_modules" / "node-gyp" / "gyp" / "gyp.py"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("print('vendored')\n", encoding="utf-8")
+        check(gs.system_fingerprint(root) == before,
+              "a .py file under node_modules changed the input fingerprint")
+        # control: the same file outside node_modules does change it
+        (root / "services" / "ws4" / "plugin.py").write_text("y = 2\n", encoding="utf-8")
+        check(gs.system_fingerprint(root) != before, "control: a new services/*.py left the fingerprint as it was")
+
+
+def test_freshness_is_by_content_not_mtime() -> None:
+    """The planted defect for the freshness guard (2026-12-16 CI audit). The old guard compared mtimes: git keeps
+    none, so on a CI checkout it judged nothing, and locally `touch` on an artifact (or setting an input's time
+    back) passed a card rendered from other inputs. Here an input changes AFTER the artifacts were stamped and
+    every artifact is then touched far into the future: the guard must still say STALE for each one."""
+    import os
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        src = root / "services" / "ws4-detection" / "engine.py"
+        src.parent.mkdir(parents=True)
+        src.write_text("THRESHOLD = 5\n", encoding="utf-8")
+        fp0 = gs.system_fingerprint(root)
+        arts: dict = {}
+        for spec in reg.ARTIFACTS:
+            art = root / spec.path
+            art.parent.mkdir(parents=True, exist_ok=True)
+            if spec.stamp.startswith(reg.SIDECAR):
+                side = root / spec.stamp[len(reg.SIDECAR):]
+                side.parent.mkdir(parents=True, exist_ok=True)
+                side.write_text(json.dumps({"system_fingerprint": fp0}), encoding="utf-8")
+                arts[spec.key] = [] if spec.kind == "list" else {}
+            else:
+                node: dict = {}
+                arts[spec.key] = node
+                parts = spec.stamp.split(".")
+                for part in parts[:-1]:
+                    node = node.setdefault(part, {})
+                node[parts[-1]] = fp0
+            art.write_text(json.dumps(arts[spec.key]), encoding="utf-8")
+        check(not gs.check_freshness(arts, root), "control: freshly stamped artifacts were called stale")
+
+        # the planted defect: an input changes, then every artifact (and sidecar) is touched into the future
+        src.write_text("THRESHOLD = 50\n", encoding="utf-8")
+        future = 4_102_444_800  # 2100-01-01
+        for f in root.rglob("*.json"):
+            os.utime(f, (future, future))
+        probs = gs.check_freshness(arts, root)
+        stale = {p.split(":")[0].removeprefix("[STALE] ") for p in probs}
+        check(stale == set(reg.ARTIFACTS_BY_KEY),
+              f"a changed input with touched artifacts was not STALE for every artifact: {probs}")
+
+        # an artifact that carries no stamp at all is stale too (it cannot show what it measured)
+        for spec in reg.ARTIFACTS:
+            if spec.stamp.startswith(reg.SIDECAR):
+                (root / spec.stamp[len(reg.SIDECAR):]).unlink()
+        empty: dict = {k: ([] if reg.ARTIFACTS_BY_KEY[k].kind == "list" else {}) for k in arts}
+        probs = gs.check_freshness(empty, root)
+        check(len(probs) == len(reg.ARTIFACTS) and all("no input fingerprint" in p for p in probs),
+              f"artifacts without a stamp were not all refused: {probs}")
 
 
 def test_provenance_and_freshness() -> None:
     arts = real_arts()
-    check(not gs.validate_provenance(arts, mtimes={k: 9e9 for k in reg.ARTIFACTS_BY_KEY}),
-          "the real artifact set fails provenance/freshness")
+    same = {k: "f" * 64 for k in reg.ARTIFACTS_BY_KEY}
+    check(not gs.validate_provenance(arts, stamps=same, current="f" * 64),
+          "the real artifact set fails provenance")
 
     bad = copy.deepcopy(arts)
     bad["layer_a"]["seed"] = 11
-    probs = gs.validate_provenance(bad, inputs_mtime=0.0)
+    probs = gs.validate_provenance(bad, stamps=same, current="f" * 64)
     check(any("seed=11" in p for p in probs), "seed 11 was not rejected")
 
     bad = copy.deepcopy(arts)
     bad["scenario_matrix"]["basis"] = "hand-picked"
-    probs = gs.validate_provenance(bad, inputs_mtime=0.0)
+    probs = gs.validate_provenance(bad, stamps=same, current="f" * 64)
     check(any("basis='hand-picked'" in p for p in probs), "a non-harness basis was not rejected")
 
     bad = copy.deepcopy(arts)
     bad["oracle_consistency"]["ai_to_ot"]["seed"] = 3
-    probs = gs.validate_provenance(bad, inputs_mtime=0.0)
+    probs = gs.validate_provenance(bad, stamps=same, current="f" * 64)
     check(any("oracle_consistency.ai_to_ot" in p and "seed=3" in p for p in probs),
           "a per-scenario seed drift was not rejected")
 
-    # a stale artifact (mtime injected older than the newest input)
-    probs = gs.check_freshness(arts, mtimes={k: 1.0 for k in reg.ARTIFACTS_BY_KEY})
-    check(probs and all("stale artifact, rerun the gate" in p for p in probs),
-          f"an old artifact mtime was not rejected: {probs[:2]}")
+    # a stale artifact (stamp injected from other inputs)
+    probs = gs.check_freshness(arts, stamps={k: "0" * 64 for k in reg.ARTIFACTS_BY_KEY}, current="f" * 64)
+    check(len(probs) == len(reg.ARTIFACTS) and all("stale artifact, rerun the gate" in p for p in probs),
+          f"an artifact stamped from other inputs was not rejected: {probs[:2]}")
 
     # fire_check holding {harness_ok: false} (what fire_check.py writes when its
     # canary fails) -- the LOADER must refuse it. The first version of this check
@@ -957,35 +998,43 @@ def test_oracle_shapes_and_storyline_registry() -> None:
 
 
 def test_freshness_covers_every_ws4_contract_input() -> None:
-    globs = reg.FRESHNESS_INPUT_GLOBS
-    matched = {str(p.relative_to(ROOT)).replace("\\", "/")
-               for g in globs for p in ROOT.glob(g) if p.is_file()}
-    present: dict[str, bool] = {}
+    """The input stamp must cover what the producers read: every ws4 contract file (scoring.yaml moved severity
+    and peak-score metrics once while an old artifact passed) and every repo module a producer imports."""
+    import subprocess
+    matched = {p.relative_to(ROOT).as_posix() for p in gs_fp.fingerprint_files(ROOT)}
     for d in reg.WS4_CONTRACT_DIRS:
         check((ROOT / d).is_dir(), f"{d} is not a directory on disk")
-        check(any(g.startswith(d + "/") for g in globs),
-              f"no freshness glob is rooted at {d} -- services/ws4-detection/main.py "
-              f"loads it, so an edit there moves metrics with an old artifact passing")
-        present[d] = any(m.startswith(d + "/") for m in matched)
-    # every contract dir that HOLDS instrument-readable files must be matched.
-    # contracts/tenants/ ships EMPTY by design (see its README), so its glob is
-    # ready rather than vacuous -- the consistency check below encodes that.
-    for d, has in present.items():
-        on_disk = [p for p in (ROOT / d).glob("*") if p.suffix in (".yml", ".yaml")]
-        check(bool(on_disk) == has,
-              f"{d}: {len(on_disk)} yml/yaml file(s) on disk but matched={has}")
-    check(present["contracts/rules"] and present["contracts/ot-points"],
-          f"a contract dir holding real files matched nothing: {present}")
-    check(len(matched) >= 35,
-          f"only {len(matched)} freshness input files matched -- the glob set is "
-          f"effectively vacuous")
+        on_disk = [p.relative_to(ROOT).as_posix() for p in (ROOT / d).glob("*") if p.suffix in (".yml", ".yaml")]
+        missing = sorted(set(on_disk) - matched)
+        check(not missing, f"{d}: ws4 loads these but the input fingerprint skips them: {missing}")
     for f in reg.WS4_CONTRACT_FILES:
-        check(any(g == f for g in globs), f"no freshness glob covers {f} exactly")
-        check(f in matched, f"{f} did not match any input file on disk")
-    # the exact drift the critic called out
+        check(f in matched, f"{f} is not an input of the fingerprint")
     check("contracts/scoring.yaml" in matched,
           "contracts/scoring.yaml is NOT a freshness input -- severity/peak-score "
           "metrics could move while a stale artifact still validated")
+    check(len(matched) >= 35, f"only {len(matched)} input files fingerprinted -- effectively vacuous")
+    # every repo module the producers load must be an input (fingerprint.py itself is the stamper)
+    probe = (
+        "import importlib.util, sys\n"
+        "from pathlib import Path\n"
+        "root = Path(sys.argv[1])\n"
+        "for rel in sys.argv[2:]:\n"
+        "    p = root / rel\n"
+        "    sys.path.insert(0, str(p.parent))\n"
+        "    spec = importlib.util.spec_from_file_location('_producer_' + p.stem, p)\n"
+        "    spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+        "for m in list(sys.modules.values()):\n"
+        "    f = getattr(m, '__file__', None)\n"
+        "    if f and root in Path(f).resolve().parents:\n"
+        "        print(Path(f).resolve().relative_to(root).as_posix())\n")
+    producers = sorted({spec.producer.split()[1] for spec in reg.ARTIFACTS})
+    out = subprocess.run([sys.executable, "-c", probe, str(ROOT.resolve()), *producers],
+                         capture_output=True, text=True, timeout=300)
+    check(out.returncode == 0, f"importing the producers failed: {out.stderr[-500:]}")
+    loaded = {line for line in out.stdout.splitlines() if line}
+    check(len(loaded) >= 20, f"the import probe saw only {len(loaded)} repo modules -- probe broken?")
+    uncovered = sorted(loaded - matched - {"eval/twin/fingerprint.py"})
+    check(not uncovered, f"producers import repo modules the input fingerprint does not cover: {uncovered}")
 
 
 # ==========================================================================
@@ -997,6 +1046,7 @@ def main() -> int:
         test_hand_edit_and_crlf,
         test_provenance_and_freshness,
         test_node_modules_cache_is_not_a_freshness_input,
+        test_freshness_is_by_content_not_mtime,
         test_control_verification_and_none_register,
         test_limits_expire,
         test_per_technique_math,
