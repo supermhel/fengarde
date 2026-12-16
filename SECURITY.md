@@ -417,7 +417,9 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   unreserved slots between them and the other senders. Reservations name
   tokens, so they do not cover token-less input: token-less hosts behind one
   forwarder share its address as one identity. Give collectors per-sender
-  tokens and reservations.
+  tokens and reservations. That does not stop token-less or spoofed input
+  from splitting the unreserved slots. Path to yes, not built: count all
+  token-less identities as one sender.
 - **Lose ancestry for good on a dropped host.** A dropped host comes back
   cold, and a child of any process started before the drop never links
   again. A returning host rejects a link when the child, or the parent
@@ -430,11 +432,19 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   15 minutes just before the drop. The cost: a true parent whose start
   record arrives after the return, dated inside the covered time, never
   links either. These times are held for the last 32 768 dropped hosts,
-  shared out per sender, so one sender's churn forgets only its own; about
-  32 768 colluding identities dropping one host each (42 769 records from
-  distinct peer addresses, about 2 s) can still make the tracker forget
-  one, and the wrong-parent link is then possible again. Reconstructed
-  links are never causal.
+  shared out per sender: past the cap the oldest entry of the sender holding
+  the most is forgotten. A sender holding no more than an equal share keeps
+  its entries whatever another sender drops; one holding more can lose its
+  oldest down to that share (two senders: 20 000 entries fell to 16 384
+  after one other token's 200 000 drops). Colluding identities shrink the
+  share: about 32 768 of them dropping one host each (42 769 records from
+  distinct peer addresses, about 2 s) make the tracker forget a sender's
+  single entry. When that sender holds more, fewer make it forget its oldest
+  entry (22 769 for the oldest of 10 000; forgetting all 10 000 takes
+  65 535). The wrong-parent link is then possible again for a forgotten host.
+  Reservations do not apply to this table. Path to yes, not built: apply the
+  reserved shares to it too, and count all token-less identities as one
+  sender. Reconstructed links are never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 

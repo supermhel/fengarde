@@ -1,8 +1,9 @@
-"""ot_netdevice_failed_logon_burst + ot_netdevice_default_credential_logon fire on siemens_netsyslog output.
+"""ot_netdevice_failed_logon_burst + ot_netdevice_default_credential_logon fire on siemens_netsyslog output;
+the burst rule also counts ruggedcom_ros failed logons (2026-12-16).
 
-Loads the REAL rule YAML and feeds it events produced by the REAL siemens_netsyslog parser. The syslog lines
-are SYNTHETIC (written from the templates in Siemens doc 109805218 V1.0; documentation addresses, made-up users and
-hostnames), so this proves rule-versus-parser agreement on the documented shapes, not behaviour on a capture.
+Loads the REAL rule YAML and feeds it events produced by the REAL siemens_netsyslog and ruggedcom_ros parsers. The
+syslog lines are SYNTHETIC (documentation addresses, made-up users and hostnames, in the shapes the two parsers'
+own tests use), so this proves rule-versus-parser agreement on those shapes, not behaviour on a capture.
 Zero infra (in-process window).
 
 Run: python services/ws4-detection/test_siemens_netdevice_rules.py
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "services" / "ws2-normalization"))
 
 from engine import load_rules  # noqa: E402
+from parsers.ruggedcom_ros import RuggedcomRosParser  # noqa: E402
 from parsers.siemens_netsyslog import SiemensNetSyslogParser  # noqa: E402
 
 RULES_DIR = ROOT / "contracts" / "rules"
@@ -57,6 +59,56 @@ def scalance_fail(host, user, n, src=None):
 def ruggedcom_fail(host, user, src, n):
     return ev(f"<83>Dec  8 10:00:00 {host} confd[812]: login failed, reason='Bad password', user='{user}', "
               f"context='cli', proto='ssh', user ipaddr='{src}'", n)
+
+
+ROS = RuggedcomRosParser()
+
+
+def ros_ev(line, n):
+    e = ROS.parse({"source_type": "ruggedcom_ros", "raw": line,
+                   "meta": {"received_at": T0 + n * 10_000, "ingest_id": f"ros-{n}-{hash(line)}"}})
+    assert e is not None, f"ROS parser dropped: {line}"
+    return e
+
+
+def ros_fail(host, user, n, src=None):
+    # local7 header + ROS's own date/time/level/temperature prefix; Console attempts carry no address
+    proto, tail = ("SSH", f" {src}") if src else ("Console", "")
+    return ros_ev(f"<190>Dec 16 10:00:00 {host} 2026-12-16 10:00:00 INFO 37C "
+                  f"Failed {proto} user '{user}' login attempt{tail}", n)
+
+
+def run_ros():
+    """2026-12-16: the burst rule counts ruggedcom_ros failed logons on the same device key."""
+    e = ros_fail("rsg-cell2", "mallory", 0, "203.0.113.66")
+    check(e["siem"]["source_type"] == "ruggedcom_ros" and e["unmapped"]["siemens"]["device"] == "rsg-cell2",
+          f"sanity: the ROS parser sets source_type and the device key: {e.get('siem')}, {e.get('unmapped')}")
+
+    # FIRES: 5 failed logons on one ROS switch over SSH from 5 addresses -> the 5th fires.
+    r = rule(BURST_ID)
+    got = [r.evaluate(ros_fail("rsg-cell2", f"u{i}", i, f"203.0.113.{20 + i}")) for i in range(5)]
+    check(got == [False] * 4 + [True], f"ROS burst (5 failures, 5 sources, one device): 5th MUST fire, got {got}")
+    # FIRES: console failures carry no source address and still count.
+    r = rule(BURST_ID)
+    got = [r.evaluate(ros_fail("rsg-cell2", "admin", i)) for i in range(5)]
+    check(got == [False] * 4 + [True], f"ROS console burst: 5th MUST fire, got {got}")
+
+    # A SINGLE failure does not fire, nor do 4.
+    check(rule(BURST_ID).evaluate(ros_fail("rsg-cell2", "mallory", 0, "203.0.113.66")) is False,
+          "a single ROS failed logon must NOT fire")
+    r = rule(BURST_ID)
+    check(not any(r.evaluate(ros_fail("rsg-cell2", "admin", i)) for i in range(4)),
+          "4 ROS failures (below threshold) must NOT fire")
+    # Per device: 8 failures over 8 ROS switches stay silent.
+    r = rule(BURST_ID)
+    check(not any(r.evaluate(ros_fail(f"rsg-{i}", "admin", i, "203.0.113.5")) for i in range(8)),
+          "8 ROS failures spread over 8 devices must NOT fire")
+    # Successful ROS logons are not failures.
+    r = rule(BURST_ID)
+    ok = [ros_ev("<190>Dec 16 10:00:00 rsg-cell2 2026-12-16 10:00:00 INFO 37C "
+                 "SSH user 'opsadmin' logged in with admin level 198.51.100.7", i) for i in range(10)]
+    check(all(e["activity_id"] == 1 for e in ok), "sanity: the success lines parse as logons")
+    check(not any(r.evaluate(e) for e in ok), "10 successful ROS logons must NOT fire")
 
 
 def run():
@@ -117,13 +169,14 @@ def run():
 
 def main():
     run()
+    run_ros()
     if FAILS:
         print(f"[FAIL] siemens netdevice rules: {len(FAILS)} problem(s)")
         for f in FAILS:
             print("   -", f)
         sys.exit(1)
     print("[OK] ot_netdevice_failed_logon_burst / ot_netdevice_default_credential_logon fire on siemens_netsyslog "
-          "output and stay silent on near-misses")
+          "output, the burst rule also on ruggedcom_ros output, and both stay silent on near-misses")
 
 
 if __name__ == "__main__":

@@ -260,8 +260,8 @@ class ModbusServer:
         return struct.pack(">B", fc | 0x80) + struct.pack(">B", code)
 
     def _dispatch(self, fc: int, data: bytes) -> bytes | None:
-        """Return the response PDU (after the function code) or None if
-        unsupported. Every address/count is bounds-checked against the sim's
+        """Return the response PDU (function code first, as Modbus frames it) or
+        None if unsupported. Every address/count is bounds-checked against the sim's
         actual register/coil map before indexing -- an out-of-range or
         truncated request returns a proper Modbus exception 0x02 (illegal
         data address) instead of raising IndexError/struct.error and killing
@@ -278,26 +278,26 @@ class ModbusServer:
             for i in range(count):
                 if self.sim.read_coil(addr + i):
                     out[i // 8] |= 1 << (i % 8)
-            return struct.pack(">B", bytecount) + bytes(out)
+            return struct.pack(">BB", fc, bytecount) + bytes(out)
         if fc == _FC_READ_HOLDING:
             count = struct.unpack(">H", data[2:4])[0]
             if not (1 <= count <= 125) or addr + count > _NUM_HOLDING:
                 return self._exception(fc, self._ILLEGAL_DATA_ADDRESS)
             regs = b"".join(struct.pack(">H", self.sim.read_holding(addr + i))
                             for i in range(count))
-            return struct.pack(">B", len(regs)) + regs
+            return struct.pack(">BB", fc, len(regs)) + regs
         if fc == _FC_WRITE_SINGLE_COIL:
             if addr >= _NUM_COILS:
                 return self._exception(fc, self._ILLEGAL_DATA_ADDRESS)
             value = struct.unpack(">H", data[2:4])[0]
             self.sim.write_coil(addr, value == 0xFF00)
-            return struct.pack(">HH", addr, value)
+            return struct.pack(">BHH", fc, addr, value)
         if fc == _FC_WRITE_SINGLE_REGISTER:
             if addr >= _NUM_HOLDING:
                 return self._exception(fc, self._ILLEGAL_DATA_ADDRESS)
             value = struct.unpack(">H", data[2:4])[0]
             self.sim.write_holding(addr, value)
-            return struct.pack(">HH", addr, value)
+            return struct.pack(">BHH", fc, addr, value)
         return None
 
 

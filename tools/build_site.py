@@ -14,7 +14,7 @@ Sources (edit these, never the generated parts):
                            which strings, claims and blocks go where
 
 Generated, in place:
-  <!-- GEN:head|header|footer|tally|rules|parsers|claims|attack-tally|attack|attack-untagged -->
+  <!-- GEN:head|header|footer|tally|area-tally|rules|parsers|claims|attack-tally|attack|attack-untagged -->
   ... <!-- /GEN:... --> blocks
   the English text of every element carrying data-i18n / data-i18n-html / data-i18n-attr
   the inside of every <a class="claim" data-claim="ID"> chip
@@ -191,6 +191,7 @@ def facts(root: Path) -> dict:
                   **{"pass": tally["PASS"], "fail": tally["FAIL"], "insufficient": tally["INSUFFICIENT"],
                      "not_tested": tally["NOT TESTED"], "ahead": tally["AHEAD-OF-EVIDENCE"]})
     return {"counts": counts, "rules": rl, "parsers": parsers(root), "claims": rows, "tally": tally,
+            "areas": claims_mod.area_tally(rows, claims_mod.load_areas(root)),
             "attack": attack, "attack_errors": attack_errors}
 
 
@@ -322,6 +323,20 @@ def block_tally(f: dict, root_prefix: str) -> str:
             + "".join(bar) + f'</div>\n<ul class="tally-legend" data-total="{total}">' + "".join(legend) + "</ul>")
 
 
+def block_area_tally(f: dict) -> str:
+    """Claims per SSOT.md section 1 area (SSOT split, #246): the same counts as docs/CLAIMS.md's area table."""
+    head = "".join(f'<th scope="col"><span class="badge s-{STATUS_CLASS[st]}">{esc(st)}</span></th>' for st in STATUSES)
+    out = ['<div class="area-tally-wrap"><table class="area-tally">',
+           '<thead><tr><th scope="col" data-i18n="cl_area_th">x</th><th scope="col" data-i18n="cl_area_total">x</th>'
+           f'{head}</tr></thead><tbody>']
+    for t in f["areas"]:
+        cells = "".join(f'<td class="n{" z" if not t[st] else ""}">{t[st]}</td>' for st in STATUSES)
+        out.append(f'<tr><th scope="row">{esc(t["title"])} <span class="mono slug">{esc(t["slug"])}</span></th>'
+                   f'<td class="n tot">{t["total"]}</td>{cells}</tr>')
+    out.append("</tbody></table></div>")
+    return "\n".join(out)
+
+
 def block_rules(f: dict) -> str:
     out = []
     for dom, _ in DOMAINS:
@@ -446,6 +461,7 @@ def render_page(text: str, page: tuple, f: dict, s: dict, errors: list[str]) -> 
         "header": lambda: block_header(page),
         "footer": lambda: block_footer(page),
         "tally": lambda: block_tally(f, root_prefix),
+        "area-tally": lambda: block_area_tally(f),
         "rules": lambda: block_rules(f),
         "parsers": lambda: block_parsers(f),
         "claims": lambda: block_claims(f),

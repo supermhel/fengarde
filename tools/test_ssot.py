@@ -20,10 +20,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "eval"))
+sys.path.append(str(ROOT / "eval" / "twin"))  # fingerprint (appended: nothing there may shadow tools/)
 
 import claims  # noqa: E402
 import rule_cascade  # noqa: E402
 import scorecard_registry as reg  # noqa: E402
+import fingerprint  # noqa: E402  (eval/twin: the scorecard input stamp)
 import ssot  # noqa: E402
 
 COPY = ["SSOT.md", "docs/claims.yml", ssot.LOG_README]
@@ -75,9 +77,22 @@ def case(fn):
 
 # ------------------------------------------------------------- real repo + headings
 @case
-def real_repo_passes_and_caps_are_report_only():
+def real_repo_meets_every_cap():
+    # Since M2 the real SSOT.md meets every cap, so --check passes with no cap report at all.
     out = passes(ROOT, "--check")
-    assert "[REPORT] caps not enforced until M4" in out and "SSOT.md is" in out, out
+    assert "[REPORT]" not in out, out
+
+
+@case
+def over_cap_ssot_passes_with_report_until_m4():
+    # While CAPS_ENFORCED is False, an SSOT.md over the 30 KB cap still passes; the caps are only reported.
+    assert ssot.CAPS_ENFORCED is False
+    t = make_tree()
+    ssot_md = t / "SSOT.md"
+    ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
+    out = passes(t, "--check")
+    assert "[REPORT] caps not enforced until M4" in out and "bytes (cap 30720)" in out, out
+    assert "[FAIL]" not in out, out
 
 
 @case
@@ -86,6 +101,8 @@ def caps_fail_once_enforced():
     saved = ssot.CAPS_ENFORCED
     ssot.CAPS_ENFORCED = True
     try:
+        ssot_md = t / "SSOT.md"
+        ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
         fails_with(t, "bytes (cap 30720)")
     finally:
         ssot.CAPS_ENFORCED = saved
@@ -134,6 +151,23 @@ def good_entry_passes_and_is_indexed():
     assert gov.index("2026-12-04") < gov.index("2026-12-01"), gov
     assert "[Claim areas land](docs/status/log/2026-12-04-claim-areas.md)" in out and "| #279 |" in out, out
     assert "### Supply chain (`supply-chain`)\n\nNo entries yet." in out, out
+
+
+@case
+def same_day_entries_order_by_highest_pr():
+    # Dates have day granularity: a same-day tie goes to the highest PR number (a proxy for merge order), not the file name.
+    t = make_tree()
+    entry(t, "2026-12-15-zz-earlier.md", "date: 2026-12-15\narea: [evidence]\nprs: [319]", "# Earlier PR\n\nBody.\n")
+    entry(t, "2026-12-15-aa-later.md", "date: 2026-12-15\narea: [evidence]\nprs: [300, 329]", "# Later PR\n\nBody.\n")
+    entry(t, "2026-12-15-mm-no-pr.md", "date: 2026-12-15\narea: [evidence]\nprs: []", "# No PR\n\nBody.\n")
+    entry(t, "2026-12-14-older.md", "date: 2026-12-14\narea: [evidence]\nprs: [999]", "# Older day\n\nBody.\n")
+    log, problems = ssot.load_log(t)
+    assert not problems, problems
+    order = [e["name"] for e in ssot.newest_first(log)]
+    assert order == ["2026-12-15-aa-later", "2026-12-15-zz-earlier", "2026-12-15-mm-no-pr", "2026-12-14-older"], order
+    out = passes(t, "--print")
+    ev = out.split("(`evidence`)")[1].split("###")[0]
+    assert ev.index("Later PR") < ev.index("Earlier PR") < ev.index("No PR") < ev.index("Older day"), ev
 
 
 @case
@@ -452,8 +486,8 @@ def log_is_outside_the_scorecard_and_rule_cascade_inputs():
     planted.parent.mkdir(parents=True)
     planted.write_text("x = 1\n", encoding="utf-8")
     (planted.parent / "2026-12-04-y.md").write_text("y\n", encoding="utf-8")
-    hits = [p for g in reg.FRESHNESS_INPUT_GLOBS for p in t.glob(g)]
-    assert not hits, f"FRESHNESS_INPUT_GLOBS match the status log: {hits}"
+    hits = fingerprint.fingerprint_files(t)
+    assert not hits, f"the scorecard input fingerprint reads the status log: {hits}"
     assert not any(ssot.LOG_DIR in f for f in reg.DOC_LINT_FILES), reg.DOC_LINT_FILES
     assert not any(ssot.LOG_DIR in f for f in rule_cascade.COUNT_FILES), rule_cascade.COUNT_FILES
 

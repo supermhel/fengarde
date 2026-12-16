@@ -43,7 +43,10 @@ def fingerprint_files(root: Path = ROOT) -> list[Path]:
     out = []
     for path in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
         rel = path.relative_to(root).as_posix()
-        if "__pycache__" in path.parts or path.name.startswith("test_") or rel in _EXCLUDED:
+        # node_modules: vendored dependencies are never inputs (node-gyp ships .py files under the console's
+        # node_modules, which would move the digest on every `npm ci`).
+        if ("__pycache__" in path.parts or "node_modules" in path.parts or path.name.startswith("test_")
+                or rel in _EXCLUDED):
             continue
         if path.suffix in {".pyc", ".json"} and not rel.startswith("contracts/"):
             continue

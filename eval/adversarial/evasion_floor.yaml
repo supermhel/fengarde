@@ -866,7 +866,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.013333
-    fingerprint: 716fe89d66fbe5bb7e6bb7b91bcc7306bb2d13c596d6c0bf15940cd6dc321274
+    fingerprint: 410243b73b00e902273f65ca6e8ae5ddcc2eb2d8a4059249be599f86e7df3d2b
     params:
       ot_netdevice_failed_logon_burst:
         companion_of: null

@@ -1,6 +1,7 @@
 """tools/ci_fuzz_matrix.py: the fuzz.yml matrix a change runs (some parsers, all of them, or none)."""
 import ast
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -80,9 +81,46 @@ with tempfile.TemporaryDirectory() as d:
     for src in ("import parsers\n", "def parse():\n    import parsers\n", "from parsers import *\n", "from . import *\n",
                 "import importlib\nm = importlib.import_module('parsers.a')\n",
                 "from importlib import import_module\n", "m = __import__('parsers.a')\n",
-                "from importlib.util import spec_from_file_location\n"):
+                "from importlib.util import spec_from_file_location\n",
+                # #331 review N1: forms that walked around the call-name deny-list. The trigger is now the
+                # capability (a loader module, sys.modules, a code-running builtin), however the call is spelled.
+                "import sys\nm = sys.modules['parsers.a']\n",
+                "import sys as s\ndef parse():\n    return s.modules.get('parsers.a')\n",
+                "from sys import modules\n",
+                "import importlib\nm = getattr(importlib, 'import' + '_module')('parsers.a')\n",
+                "import importlib.util as u\nspec = u.find_spec('parsers.a')\nm = u.module_from_spec(spec)\n",
+                "import runpy\nrunpy.run_module('parsers.a')\n",
+                "def parse():\n    import runpy\n    return runpy.run_path('a.py')\n",
+                "import pkgutil\n",
+                "exec(open('a.py').read())\n",
+                "f = eval\nf('1')\n",
+                "code = compile('import parsers.a', 'x', 'exec')\n",
+                # #339 review L1: forms that walked around the first capability list.
+                "import builtins\nbuiltins.exec(open('a.py').read())\n",
+                "from builtins import exec as run\n",
+                "m = getattr(__builtins__, '__imp' + 'ort__')('parsers.a')\n",
+                "import sys\nm = getattr(sys, 'mod' + 'ules')['parsers.a']\n",
+                "import sys\nm = vars(sys)['modules']['parsers.a']\n",
+                "import sys\nm = sys.__dict__['modules']['parsers.a']\n",
+                "import sys as s\ndef parse():\n    return getattr(s, 'mod' + 'ules')\n",
+                "import sys\nalias = sys\n",
+                "import sys\ndef f(x):\n    return x\nf(sys)\n"):
         (root / P / "b.py").write_text(src)
         assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], f"b.py with {src!r} must run the full matrix"
+    # The plugins.py exemption is that file and that module only.
+    (root / P / "b.py").write_text("from importlib.metadata import entry_points\n")
+    assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], "importlib.metadata outside plugins.py is a loader"
+    (root / P / "b.py").write_text("X = 2\n")
+    (root / P / "plugins.py").write_text("from importlib.metadata import EntryPoint, entry_points\n")
+    assert M.targets_for([P + "a.py"], root) == ["a"], "plugins.py's entry-point import is the reviewed exception"
+    (root / P / "plugins.py").write_text("from importlib.metadata import entry_points\nimport importlib\n")
+    assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], "any other loader import in plugins.py still trips"
+    (root / P / "plugins.py").unlink()
+    # ...while ordinary attribute calls that share a name stay followable (re.compile is everywhere in parsers/)
+    for src in ("import re\n_X = re.compile('a')\n", "import sys\nsys.exit\n", "import json\njson.loads('1')\n",
+                "import sys\nif sys.version_info >= (3, 11):\n    X = sys.maxsize\n"):
+        (root / P / "b.py").write_text(src)
+        assert M.targets_for([P + "a.py"], root) == ["a"], f"b.py with {src!r} must not run the full matrix"
     (root / P / "b.py").write_text("X = 2\n")
     (root / P / "test_b.py").write_text("import parsers\nimport importlib\nimportlib.import_module('parsers.b')\n")
     assert M.targets_for([P + "a.py"], root) == ["a"], "parser tests are not harness code: their imports do not count"
@@ -178,6 +216,13 @@ pick = "\n".join(line.split("#", 1)[0] for s in wf["jobs"]["matrix"]["steps"] fo
 assert "tools/ci_fuzz_matrix.py -z" in pick and "tools/ci_fuzz_matrix.py --all" in pick, "the matrix step calls the filter"
 assert pick.index('"::stop-commands::$stop"') < pick.index("tr '\\0' '\\n'") < pick.index('"::$stop::"'), \
     "PR file names are printed with workflow commands stopped"
+# #331 review N2: the stop token must be unguessable per run. A fixed token lets a PR file name that contains
+# "::<token>::" resume command processing; the line above passes with `stop=fixedtoken`, so pin the source.
+stop_lines = [line.strip() for line in pick.splitlines() if line.strip().startswith("stop=")]
+assert len(stop_lines) == 1, f"one stop= assignment in the matrix step, got {stop_lines}"
+_tok = re.fullmatch(r"stop=\$\(python3 -c 'import secrets; print\(secrets\.token_hex\((\d+)\)\)'\)", stop_lines[0])
+assert _tok and int(_tok.group(1)) >= 16, \
+    f"the stop token must come from secrets.token_hex(>=16) on each run, got {stop_lines[0]!r}"
 assert "${{ matrix.target }}" not in "".join(s.get("run", "") for s in wf["jobs"]["fuzz"]["steps"]), \
     "pass the target to run: steps through env, not ${{ }} interpolation"
 

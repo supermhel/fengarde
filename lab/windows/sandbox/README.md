@@ -19,7 +19,11 @@ an administrator and a reboot.)
 > second run the same day passed with the lab account's own logon records. The
 > pairing of exit records came after that run. A run on 2026-12-10 with the pairing
 > in place passed: each of the 4000 churn processes had its own start and exit
-> record in both channels, also when counted again on the host by separate code.
+> record in both channels, also when counted again on the host by a separate
+> script that is not in this repository. The 4000 processes used 575 distinct
+> process ids (3425 starts took an id used before), which is why each one has to be
+> paired with its own exit. The capture stays on the owner's machine; the counts
+> are in its `environment.json` (`pid_churn`).
 > CI cannot run a sandbox: it checks this folder statically and runs the counting
 > and waiting functions on made-up lines.
 >

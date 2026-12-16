@@ -487,6 +487,12 @@ def main(argv: list | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(all_findings, fh, indent=2)
+        # The artifact is keyed by scenario name, so its input stamp goes in a sidecar (as fire_check's does):
+        # tools/generate_scorecard.py refuses the card when this stamp differs from the tree being checked.
+        from fingerprint import system_fingerprint
+        sidecar = args.out.with_name(args.out.name.removesuffix(".json") + ".fingerprint.json")
+        sidecar.write_text(json.dumps({"system_fingerprint": system_fingerprint(ROOT)}, indent=2),
+                           encoding="utf-8")
     return rc
 
 

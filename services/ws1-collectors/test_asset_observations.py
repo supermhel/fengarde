@@ -92,6 +92,17 @@ def test_syslog_ip_literal_host_also_emits_nothing():
     check(obs == [], f"syslog emitted an observation for an IP-literal host: {obs!r}")
 
 
+def test_syslog_hostname_with_non_ascii_digits_is_not_an_ip():
+    """``\\d`` also matches other Unicode digits: such a HOSTNAME became ``meta.ip``, which Contract A rejects."""
+    line = "<13>1 2024-06-16T12:00:02Z {host} app 1 - - hello"
+    for host in ("\u0661\u0660.0.0.1", "10.0.0.\uff11"):
+        payload = SyslogCollector().handle_line(line.format(host=host))
+        ip = payload["meta"]["ip"] if payload else None
+        check(ip == "0.0.0.0", f"non-ASCII-digit hostname taken as an IP: {ip!a}")
+    payload = SyslogCollector().handle_line(line.format(host="10.0.0.50"))
+    check(bool(payload) and payload["meta"]["ip"] == "10.0.0.50", "an ASCII IP literal hostname is still used")
+
+
 def test_snmp_emits_observation_when_mac_present():
     """The positive case: SNMP is the collector that CAN identify a device."""
     c = SnmpCollector(devices=[{
@@ -182,6 +193,7 @@ def main():
         test_syslog_emits_no_macless_observation,
         test_syslog_still_exposes_hostname_in_meta,
         test_syslog_ip_literal_host_also_emits_nothing,
+        test_syslog_hostname_with_non_ascii_digits_is_not_an_ip,
         test_snmp_emits_observation_when_mac_present,
         test_snmp_abstains_when_device_answers_hostname_but_no_mac,
         test_netflow_emits_nothing,
