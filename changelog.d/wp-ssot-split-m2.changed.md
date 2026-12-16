@@ -7,5 +7,5 @@
 - Project site claims page: a "Claims per area" table (EN/DE), the same counts as `docs/CLAIMS.md`; tested by
   `tools/test_build_site.py` (table matches the register; moving a claim's area makes the site stale).
 - Late log entries, written from each PR's changelog fragment and claim rows: #320, #322, #324, #326,
-  #327, and one that gives the 2026-12-15 seal follow-up entry its PR (#329).
+  #327, and two that give an entry merged with `prs: []` its PR: the seal follow-up (#329) and WP-4 (#335).
 - Claim row `causal-key-linked` cites the log entries of the W3b and W3c gate runs instead of `SSOT.md`.
