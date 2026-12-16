@@ -67,11 +67,16 @@ _DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "spec_from_file_loc
                               "module_from_spec", "exec_module", "load_module", "run_module", "run_path"})
 #: A list of call names is a deny-list, and a deny-list can be walked around (#331 review N1:
 #: ``getattr(importlib, "import" + "_module")``, ``sys.modules["parsers.a"]``, ``runpy``, ``exec(open(...))``).
-#: So the CAPABILITY is the trigger instead: a parser module that imports any loader module, reads
-#: ``sys.modules`` or names a builtin that runs code from a string runs the full matrix, however it spells
-#: the call. No parser does any of this today.
-_LOADER_MODULES = frozenset({"importlib", "runpy", "pkgutil", "imp", "zipimport"})
-_CODE_BUILTINS = frozenset({"exec", "eval", "compile", "__import__", "execfile"})
+#: So the trigger is the CAPABILITY, by name: a parser module runs the full matrix when it
+#:   * imports a loader module (``importlib``, ``runpy``, ``pkgutil``, ``imp``, ``zipimport``), or ``builtins``;
+#:   * names ``__builtins__``, or a code-running builtin (``exec``, ``eval``, ``compile``, ``__import__``);
+#:   * reads ``sys.modules``, or uses ``sys`` (or an alias of it) in any way other than a plain public attribute
+#:     (``sys.exit`` is fine; ``getattr(sys, ...)``, ``vars(sys)``, ``sys.__dict__``, ``s = sys`` all trip).
+#: This is still a list of names, only a wider one: a module that reaches a loader through an object graph
+#: (``().__class__.__subclasses__()`` and the like) is not caught. The nightly ``--all`` run fuzzes every target,
+#: so such a parser is fuzzed within a day, not on its PR. No parser does any of this today.
+_LOADER_MODULES = frozenset({"importlib", "runpy", "pkgutil", "imp", "zipimport", "builtins"})
+_CODE_BUILTINS = frozenset({"exec", "eval", "compile", "__import__", "execfile", "__builtins__", "builtins"})
 #: The one reviewed exception, by file AND module: plugins.py reads ``importlib.metadata`` entry points to load
 #: third-party parser plugins (never a sibling module). It is not a fuzz target, and a change to it already runs
 #: the full matrix (FULL_PATHS: every non-target module under parsers/). Any other loader import in it still trips.
@@ -104,7 +109,16 @@ def _parser_imports(root: Path) -> dict[str, set[str]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 sys_names.update(a.asname or a.name for a in node.names if a.name == "sys")
+        # A sys name may only be the base of a plain public attribute (sys.exit, sys.maxsize). Anything else
+        # (getattr(sys, ...), vars(sys), sys.__dict__, s = sys) could reach sys.modules by a computed name.
+        plain_sys: set[int] = set()
         for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and \
+                    node.value.id in sys_names and node.attr != "modules" and not node.attr.startswith("_"):
+                plain_sys.add(id(node.value))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in sys_names and id(node) not in plain_sys:
+                raise FullMatrix(f"sys used other than as sys.<attr> in {path.name}")
             if isinstance(node, ast.Import) and any(a.name.split(".")[0] in _LOADER_MODULES for a in node.names):
                 raise FullMatrix(f"loader module imported in {path.name}")
             if isinstance(node, ast.ImportFrom) and node.level == 0 and \

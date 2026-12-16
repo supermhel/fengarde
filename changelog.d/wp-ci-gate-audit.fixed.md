@@ -17,13 +17,17 @@
 - `services/ws1-collectors/test_syslog_tcp_hardening.py`: a connection the client has already closed still holds a
   listen-backlog slot until `accept()` takes it. When the accept thread fell behind on a loaded machine, more than
   128 queued up and Windows refused the rest (`ConnectionRefusedError` 10061; Linux drops the SYN and retries). The
-  burst now keeps fewer than 64 connections waiting to be accepted. New section 6b reruns it with the accept thread
-  started 1.5 s late: the unbounded burst fails it on Windows, and the bounded one passes.
+  burst now keeps at most 64 connections waiting to be accepted. New section 6b reruns it with the accept thread
+  started 1.5 s late and checks the most connections ever waiting at once against that bound, so an unbounded
+  burst fails it on every run and every OS (peaks of 129 to 134 on Windows), not only when Windows refuses.
 - `tools/ci_fuzz_matrix.py`: the dynamic-import fallback was a list of call names, and these forms got around it
   (#331 review N1): `sys.modules[...]`, `getattr(importlib, ...)`, `find_spec` + `module_from_spec`, `runpy`,
   `exec`. Now the capability decides: a parser module that imports a loader module (`importlib`, `runpy`,
-  `pkgutil`, `imp`, `zipimport`), reads `sys.modules` or names `exec`/`eval`/`compile`/`__import__` runs the full
-  matrix. The one exception is `plugins.py`'s `importlib.metadata` import, scoped to that file and that module.
+  `pkgutil`, `imp`, `zipimport`) or `builtins`, names `__builtins__` or `exec`/`eval`/`compile`/`__import__`,
+  reads `sys.modules`, or uses `sys` other than as a plain public attribute (`getattr(sys, ...)`, `vars(sys)`,
+  `sys.__dict__`) runs the full matrix. It is a wider list of names, not a proof: a loader reached through an object
+  graph is not caught, and the nightly `--all` run covers that within a day. The one exception is `plugins.py`'s
+  `importlib.metadata` import, scoped to that file and that module.
   `tools/test_ci_fuzz_matrix.py` covers each bypass form and now pins the fuzz workflow's stop token to
   `secrets.token_hex(16)` per run (N2). Both the old filter and a fixed token fail it.
 - `.github/flaky-quarantine.yml` and `tools/check_flaky_quarantine.py` (fast tier): the flake policy in

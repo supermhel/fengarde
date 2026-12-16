@@ -94,7 +94,17 @@ with tempfile.TemporaryDirectory() as d:
                 "import pkgutil\n",
                 "exec(open('a.py').read())\n",
                 "f = eval\nf('1')\n",
-                "code = compile('import parsers.a', 'x', 'exec')\n"):
+                "code = compile('import parsers.a', 'x', 'exec')\n",
+                # #339 review L1: forms that walked around the first capability list.
+                "import builtins\nbuiltins.exec(open('a.py').read())\n",
+                "from builtins import exec as run\n",
+                "m = getattr(__builtins__, '__imp' + 'ort__')('parsers.a')\n",
+                "import sys\nm = getattr(sys, 'mod' + 'ules')['parsers.a']\n",
+                "import sys\nm = vars(sys)['modules']['parsers.a']\n",
+                "import sys\nm = sys.__dict__['modules']['parsers.a']\n",
+                "import sys as s\ndef parse():\n    return getattr(s, 'mod' + 'ules')\n",
+                "import sys\nalias = sys\n",
+                "import sys\ndef f(x):\n    return x\nf(sys)\n"):
         (root / P / "b.py").write_text(src)
         assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], f"b.py with {src!r} must run the full matrix"
     # The plugins.py exemption is that file and that module only.
@@ -107,7 +117,8 @@ with tempfile.TemporaryDirectory() as d:
     assert M.targets_for([P + "a.py"], root) == ["a", "b", "c"], "any other loader import in plugins.py still trips"
     (root / P / "plugins.py").unlink()
     # ...while ordinary attribute calls that share a name stay followable (re.compile is everywhere in parsers/)
-    for src in ("import re\n_X = re.compile('a')\n", "import sys\nsys.exit\n", "import json\njson.loads('1')\n"):
+    for src in ("import re\n_X = re.compile('a')\n", "import sys\nsys.exit\n", "import json\njson.loads('1')\n",
+                "import sys\nif sys.version_info >= (3, 11):\n    X = sys.maxsize\n"):
         (root / P / "b.py").write_text(src)
         assert M.targets_for([P + "a.py"], root) == ["a"], f"b.py with {src!r} must not run the full matrix"
     (root / P / "b.py").write_text("X = 2\n")
