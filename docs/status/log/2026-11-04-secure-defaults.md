@@ -1,0 +1,13 @@
+---
+date: 2026-11-04
+area: [hardened-access]
+prs: []
+migrated: true
+---
+# Secure defaults (WP-3.2, 2026-11-04, branch wp/3.2-secure-defaults)
+
+Moved verbatim from `SSOT.md` section 1 (old line 55) by the SSOT split (M2, 2026-12-16). History: true when written, not necessarily now; the current state of the area is its `SSOT.md` section 1 row.
+
+| Fact | Value |
+|---|---|
+| **Secure defaults (WP-3.2, 2026-11-04, branch `wp/3.2-secure-defaults`)** | `FENGARDE_PROFILE=prod` gate (`services/shared/prodcheck.py`): refuses to boot until the secure surface exists — `FENGARDE_API_KEY`, `FENGARDE_RBAC_DB` (RBAC must be ON), admin credential (non-default, >= 12 chars; known defaults/admin123/... refused), `REDIS_PASSWORD` on a redis bus (`BUS_BACKEND` case-insensitive) — printing ONE aggregated numbered list and exit 1. Wired at: ws3 daemon + triage `serve()` (full surface), ws6 `serve()` (a provisioned key + Redis password), ws1/2/4/5/8/9 `main` (Redis password only); ws1 HTTP ingest keeps its own token refusal; ws7 (nginx) not wired. Demo/profile-less = byte-for-byte no-op (env-gated; `make demo` untouched). First-boot admin password INTO A FILE (prod-only): `generate_first_boot_password` → `FENGARDE_FIRST_BOOT_FILE` (atomic `O_EXCL` 0600, no overwrite, symlinks refused, rotate+delete header, never logged; refused on Windows; admin created in-process, file is the cross-process lock and is rolled back on failure) — ONLY on an empty user store; non-empty store + file set = error, nothing generated (no silent rotation). The file keeps the secret out of env/`docker inspect`, NOT out of reach of same-uid processes (use tmpfs/secret mount, delete after rotation). Explicit prod-only exception to the standing no-plaintext rule (CodeQL py/clear-text-storage), rationale documented in docs/guides/secure-defaults.md. `require_auth_or_die` (shared authz, used by ws3-indexer + triage) routes through the prod gate first — prod implies auth-required. Second review round: compose forwards `FENGARDE_PROFILE` (+ ws3 `FENGARDE_RBAC_DB`/`FENGARDE_ADMIN_PASSWORD`/`FENGARDE_FIRST_BOOT_FILE`) so prod actually arms; ws3 bootstraps the first admin on the main thread and a stale/unwritable first-boot file is FATAL under prod; unknown non-empty `FENGARDE_PROFILE` (anything but prod/dev/demo) is refused; minimums enforced (API key >= 24, Redis password >= 16, plain-redis `REDIS_URL` must carry the same password); `shared/users.py migrate()` race on concurrent first start fixed. Tests: `tools/test_prodcheck.py` (15 groups, fast tier), `tools/test_compose_prod_env.py`, `services/shared/test_users_migrate_race.py` + ws3 regressions green. config.js key bootstrap untouched (WP-6.1, owner-gated). |
