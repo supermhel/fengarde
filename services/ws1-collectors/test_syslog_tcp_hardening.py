@@ -52,6 +52,44 @@ def conn(port):
     return s
 
 
+BURST_IN_FLIGHT = 64   # well under the listener's backlog of 128
+
+
+def bounded_burst(srv, threads=8, per_thread=20):
+    """8 x 20 connect/send/close, never more than BURST_IN_FLIGHT connections waiting for accept(). Returns the
+    connect errors (an empty list when every connect succeeded)."""
+    lock = threading.Lock()
+    sent = [0]
+    errors: list[str] = []
+
+    def room():
+        with lock:
+            taken = srv.events_conn_accepted + srv.events_conn_refused + srv.events_conn_refused_peer
+            if sent[0] - taken < BURST_IN_FLIGHT:
+                sent[0] += 1
+                return True
+            return False
+
+    def burst():
+        for _ in range(per_thread):
+            if not wait_for(room, 30):
+                errors.append("accept() made no progress for 30 s")
+                return
+            try:
+                s = conn(srv.port)
+                s.sendall(b"x\n")
+                s.close()
+            except OSError as exc:
+                errors.append(repr(exc))
+
+    ts = [threading.Thread(target=burst) for _ in range(threads)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return errors
+
+
 class FlakyBus:
     """Fails produce() until .up is set; records what finally arrives."""
 
@@ -155,21 +193,31 @@ def main() -> int:
     srv = SyslogTCPServer(Bus(), host="127.0.0.1", port=0, max_connections=128, max_connections_per_peer=128)
     srv.start()
     try:
-        def burst():
-            for _ in range(20):
-                s = conn(srv.port)
-                s.sendall(b"x\n")
-                s.close()
-        ts = [threading.Thread(target=burst) for _ in range(8)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
+        errors = bounded_burst(srv)
+        check(not errors, f"the burst's connects must all succeed, got {len(errors)} errors: {errors[:2]}")
         check(wait_for(lambda: srv.events_conn_closed >= 160, 15),
               f"160 clean closes must be counted exactly, got {srv.events_conn_closed}")
         time.sleep(0.3)
         check(srv.events_conn_closed == 160, f"closes must not exceed or lose counts, got {srv.events_conn_closed}")
     finally:
+        srv.stop()
+
+    # 6b. the same burst with the accept thread starved (2026-12-16 flake). A connection the client has closed
+    # still holds a listen-backlog slot until accept() takes it. On a loaded machine the accept thread fell
+    # behind, more than 128 such connections queued, and Windows refuses past the backlog
+    # (ConnectionRefusedError 10061) where Linux drops the SYN and retries. The burst now keeps fewer than
+    # BURST_IN_FLIGHT connections unaccepted, so a slow accept thread slows the test instead of failing it.
+    # Here the accept thread starts 1.5 s late: the unbounded burst got 32 refusals out of 160 this way.
+    srv = SyslogTCPServer(Bus(), host="127.0.0.1", port=0, max_connections=128, max_connections_per_peer=128)
+    late = threading.Timer(1.5, srv.start)
+    late.start()
+    try:
+        errors = bounded_burst(srv)
+        check(not errors, f"a starved accept thread must not make connects fail, got {len(errors)}: {errors[:2]}")
+        check(wait_for(lambda: srv.events_conn_closed >= 160, 15),
+              f"160 closes must be counted with a late accept thread, got {srv.events_conn_closed}")
+    finally:
+        late.join()
         srv.stop()
 
     # 8. shared dispatcher: ONE rate cap, one counter set across UDP and TCP
