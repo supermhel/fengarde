@@ -36,9 +36,10 @@
   a red job never becomes routine. The register is empty: both flakes known on 2026-12-16 are fixed above.
 - `container-smoke` (`ci.yml`) and `tools/console_e2e/prom.mjs`: the expected Prometheus target count came from a
   pattern that skipped a target line with a trailing comment or quotes. A canary with one of eight targets down
-  printed `7 of 7 configured` and passed the wait. Both patterns now accept those forms;
-  `tools/test_prometheus_target_count.py` (fast tier) compares them with a YAML parse of `infra/prometheus.yml`, and
-  the old patterns fail it.
+  printed `7 of 7 configured` and passed the wait. A wider pattern still missed single-quoted targets and flow
+  lists (reported by kubbsdev), so both now take the list from `tools/prom_targets.py`, a YAML parse that fails on
+  an empty or malformed list. `tools/test_prometheus_target_count.py` (fast tier) checks the helper on each form and
+  that both callers use it; the old grep and `matchAll` fail it.
 - `run_all_tests.sh`: the failure summary split section headers into single words, so it could not say which stanza
   failed. It now prints each failing header whole, once; `tools/test_gate_summary.py` (fast tier) plants two
   failing headers, and the old block fails it.

@@ -1,14 +1,14 @@
 // Operations view with Prometheus running: the panel must show real targets and numbers, not the unreachable note.
 // Needs: docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus  (wait ~30 s for scrapes)
 // Usage: node prom.mjs [screenshotPath]
-import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { creds, launch, login, sleep, BASE, REPO } from "./lib.mjs";
 
 // The expected targets are the ones infra/prometheus.yml scrapes (eight since ws10-sealer, 2026-12-08), not a
-// hard-coded count: a new service then has to show up in the panel too. Any "- host:port" list item counts, so a
-// target outside the wsN-name scheme is not skipped.
-const TARGETS = [...fs.readFileSync(path.join(REPO, "infra", "prometheus.yml"), "utf8").matchAll(/^\s*-\s*"?([A-Za-z][A-Za-z0-9._-]*:\d+)"?\s*(?:#.*)?$/gm)].map((m) => m[1]);
+// hard-coded count: a new service then has to show up in the panel too. tools/prom_targets.py reads them with a
+// YAML parse, the same list ci.yml's wait step counts, so quoting, comments and flow lists cannot drop one.
+const TARGETS = JSON.parse(execFileSync(process.env.PYTHON || "python", [path.join(REPO, "tools", "prom_targets.py")], { encoding: "utf8" }));
 if (TARGETS.length === 0) throw new Error("no scrape targets found in infra/prometheus.yml");
 const shot = process.argv[2] || "";
 const C = creds();
