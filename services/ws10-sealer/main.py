@@ -147,10 +147,12 @@ def check_production_keys(keys: KeyMap, trusted: TrustedKeys) -> None:
     wrong = sorted({type(s).__name__ for s in signers if type(s) is not Ed25519Signer})
     if wrong:
         raise StartupRefused(f"only Ed25519Signer may sign in production, got {', '.join(wrong)}")
+    # The membership check runs before the identity check below: TrustedKeys now
+    # comes from services/shared (ADR-013 WP-4) and mypy narrows `trusted` after an `is` test.
+    untrusted = [s.key_id for s in signers if s.key_id not in trusted]
     verify = keys.verify
     if getattr(verify, "__self__", None) is not trusted or getattr(verify, "__func__", None) is not TrustedKeys.verify:
         raise StartupRefused("the verify function must be TrustedKeys.verify")
-    untrusted = [s.key_id for s in signers if s.key_id not in trusted]
     if untrusted:
         raise StartupRefused(f"signing key(s) not in the trusted set: {', '.join(untrusted)}")
 

@@ -251,6 +251,26 @@ class StorageAdapter(abc.ABC):
         """
         return self.index(index, doc_id, document)
 
+    # -- ADR-013 WP-4: what the evidence package cites from WS-10 ------------
+    #
+    # Not abstract: an adapter without them returns nothing, so every block of
+    # its packages reads "unsealed" (stated in the package), never a false seal.
+
+    SEAL_RECEIPTS_MAX = 10_000
+
+    def find_seal_receipts(self, tenant_id: str, doc_ids) -> list[dict]:
+        """Every stored ``seal-receipts`` document of ``tenant_id`` whose
+        ``doc_id`` is in ``doc_ids`` (any doc_type, any day index), at most
+        :attr:`SEAL_RECEIPTS_MAX`. Copies of one receipt stored on two days
+        may both come back; the caller dedupes on the fields."""
+        return []
+
+    def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        """The stored ``seal-checkpoints`` documents of ``tenant_id`` with the
+        largest ``tree_size`` first, at most ``limit`` (a fork at one size
+        stores two: both come back)."""
+        return []
+
     # -- M4.3 versioned REST API: bounded list/browse -----------------------
     #
     # The triage API (v0.3+) can only look an alert up by exact id. M4.3 adds

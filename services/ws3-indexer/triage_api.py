@@ -131,6 +131,8 @@ import rules_view  # noqa: E402
 import nis2_template  # noqa: E402
 import audit  # noqa: E402
 import evidence_package  # noqa: E402
+import evidence_seal  # noqa: E402
+from router import DEFAULT_TENANT  # noqa: E402
 import graph_links  # noqa: E402
 import inventory_write  # noqa: E402
 import admin_api  # noqa: E402
@@ -571,9 +573,19 @@ def _build_incident_evidence(self, incident):
     graph_found = self.deps.store.find_incident_graph(incident_id)
     graph = graph_found[1] if graph_found is not None else None
 
-    pkg = evidence_package.build_evidence_package(
+    # ADR-013 WP-4: package v2. Each alert and event block cites its sealed
+    # version in WS-10's log (receipts and checkpoints WS-3 indexed, proofs
+    # from the tile store mounted read-only at WS3_SEAL_TILES_DIR). WS-3 checks
+    # no signature; fengarde-verify --trusted-key does. A block whose stored
+    # content matches none of its sealed versions fails verify_evidence_package
+    # below, so the route answers 409 naming it.
+    tenant = incident.get("tenant_id") or DEFAULT_TENANT
+    plan = evidence_seal.plan(self.deps.store, tenant,
+                              [("alert", a) for a in alerts] + [("event", e) for e in events])
+    pkg = evidence_package.build_evidence_package_v2(
         incident, alerts, events, graph,
-        now_ms=int(time.time() * 1000), package_id_prefix="ws3-live")
+        now_ms=int(time.time() * 1000), package_id_prefix="ws3-live",
+        seal_of=plan.seal_of, checkpoint=plan.checkpoint)
     failures = evidence_package.verify_evidence_package(pkg)
     return pkg, failures
 

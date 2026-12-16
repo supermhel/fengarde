@@ -257,6 +257,28 @@ def is_complete(missing: dict) -> bool:
     return not missing.get("count") and not missing.get("alerts_without_evidence")
 
 
+def _build_blocks(incident: dict, alerts: list, events: list, graph) -> tuple[str, list, list]:
+    """(incident_id, alerts in chain order, blocks): the chain v1 and v2 share."""
+    if not isinstance(incident, dict) or not incident.get("incident_id"):
+        raise ValueError("incident must be an incidents-topic doc with an incident_id")
+    incident_id = str(incident["incident_id"])
+    alerts_sorted = sorted(alerts, key=lambda a: (_sort_time(a.get("time")), str(a.get("alert_id", ""))))
+    blocks = [_make_block("incident", "incident", 0, copy.deepcopy(incident), ZERO_HASH)]
+    for alert in alerts_sorted:
+        blocks.append(_make_block("alert", f"alert:{alert.get('alert_id')}", len(blocks),
+                                  copy.deepcopy(alert), _header_hash(blocks[-1])))
+    for event in _dedupe_events(events):
+        handle = _event_handle(event)
+        block_id = f"event:{handle}" if handle is not None else f"event:#{len(blocks)}"
+        blocks.append(_make_block("event", block_id, len(blocks),
+                                  copy.deepcopy(event), _header_hash(blocks[-1])))
+    if graph is not None:
+        blocks.append(_make_block("graph", "graph", len(blocks),
+                                  copy.deepcopy(graph), _header_hash(blocks[-1])))
+
+    return incident_id, alerts_sorted, blocks
+
+
 def build_evidence_package(incident: dict, alerts: list, events: list, graph,
                            *, now_ms: int, package_id_prefix: str) -> dict:
     """Build an immutable, hash-chained evidence package for an incident.
@@ -278,23 +300,7 @@ def build_evidence_package(incident: dict, alerts: list, events: list, graph,
     (chronological) -> optional graph. The primary alert, used by
     to_reporting_payload, is the chronological first member alert.
     """
-    if not isinstance(incident, dict) or not incident.get("incident_id"):
-        raise ValueError("incident must be an incidents-topic doc with an incident_id")
-    incident_id = str(incident["incident_id"])
-    alerts_sorted = sorted(alerts, key=lambda a: (_sort_time(a.get("time")), str(a.get("alert_id", ""))))
-    blocks = [_make_block("incident", "incident", 0, copy.deepcopy(incident), ZERO_HASH)]
-    for alert in alerts_sorted:
-        blocks.append(_make_block("alert", f"alert:{alert.get('alert_id')}", len(blocks),
-                                  copy.deepcopy(alert), _header_hash(blocks[-1])))
-    for event in _dedupe_events(events):
-        handle = _event_handle(event)
-        block_id = f"event:{handle}" if handle is not None else f"event:#{len(blocks)}"
-        blocks.append(_make_block("event", block_id, len(blocks),
-                                  copy.deepcopy(event), _header_hash(blocks[-1])))
-    if graph is not None:
-        blocks.append(_make_block("graph", "graph", len(blocks),
-                                  copy.deepcopy(graph), _header_hash(blocks[-1])))
-
+    incident_id, alerts_sorted, blocks = _build_blocks(incident, alerts, events, graph)
     digest = _package_digest(blocks)
     return {
         "schema": SCHEMA,
@@ -320,7 +326,14 @@ def verify_evidence_package(pkg: dict) -> list[str]:
     incident identity). Mutating any block's content, reordering blocks,
     swapping the incident, or altering the hash chain yields at least one
     failure that names the offending block. Never raises on malformed input —
-    it returns failure strings instead."""
+    it returns failure strings instead.
+
+    A v2 package (``fengarde.evidence-package.v2``, ADR-013 WP-4) gets the v2
+    checks (:func:`_verify_v2`): the same chain, plus the manifest block, no
+    unknown keys, and the shape of every seal. Its signature and proofs need a
+    trusted key and are checked by :func:`verify_seals`."""
+    if isinstance(pkg, dict) and pkg.get("schema") == SCHEMA_V2:
+        return _verify_v2(pkg)
     failures: list[str] = []
     _verify_envelope(pkg, failures)
     _verify_chain(pkg, failures)
@@ -393,7 +406,7 @@ def _verify_envelope(pkg: dict, failures: list[str]) -> None:
         failures.append("chain.head_hash must be a 64-char sha256 hex digest")
 
 
-def _verify_chain(pkg: dict, failures: list[str]) -> None:
+def _verify_chain(pkg: dict, failures: list[str], digest_of=None) -> None:
     """The hash-chain verification: recompute every content hash, walk every
     prev_hash link up to the head, and re-derive the package_id digest. This
     is the single function the mutation-soundness test removes; deleting it
@@ -420,7 +433,7 @@ def _verify_chain(pkg: dict, failures: list[str]) -> None:
         if chain.get("head_hash") != prev:
             failures.append("chain.head_hash does not match the recomputed chain root "
                             "(hash chain altered)")
-    digest = _package_digest(blocks)
+    digest = _package_digest(digest_of(blocks) if digest_of is not None else blocks)
     pid = str(pkg.get("package_id", ""))
     if not pid.endswith(":" + digest):
         failures.append(f"package_id {pid!r} does not end with the recomputed content digest "
@@ -429,6 +442,460 @@ def _verify_chain(pkg: dict, failures: list[str]) -> None:
         incident_id = pkg.get("incident_id")
         if incident_id is not None and not pid[: -(len(digest) + 1)].endswith(str(incident_id)):
             failures.append(f"package_id {pid!r} does not name packaged incident {incident_id!r}")
+
+
+# --- package v2 (ADR-013 WP-4): seals, manifest, strict keys ------------------------------
+#
+# A v2 package is the v1 chain plus:
+#   * a `seal` object on every alert and event block (the document's leaf in WS-10's
+#     per-tenant log and its inclusion proof, or why it has none);
+#   * a top-level `seal` section: the signed checkpoint the proofs are against, the
+#     fields left out of a sealed hash, and the storage warning;
+#   * a last block of type `manifest` whose content holds the envelope fields
+#     (schema, incident_id, tenant_id, primary_alert_id, built_at_ms, provenance,
+#     missing_events) and the sha256 of the seal section and of every block seal, so
+#     each of them is in the chain;
+#   * no unknown keys: an extra top-level key or an extra key inside a block fails.
+#
+# The chain itself has no anchor: whoever re-hashes every block end to end can still
+# produce a consistent chain. What a re-hash cannot produce is a seal: a block marked
+# `sealed` is proven by an RFC 9162 inclusion proof of its document leaf against a
+# checkpoint root that WS-10 signed (Ed25519), checked by `verify_seals` with a key the
+# verifier pins (`fengarde-verify --trusted-key`). A key that only comes inside the
+# package proves nothing, so the package carries only the key id.
+#
+# This module stays standard-library only (the offline verifier loads it by path); the
+# Merkle and leaf code (`shared/sealing.py`) and the Ed25519 check
+# (`shared/ed25519_trust.py`) are passed in to `verify_seals`.
+
+SCHEMA_V2 = "fengarde.evidence-package.v2"
+DEFAULT_TENANT = "default"          # ws3-indexer/router.py DEFAULT_TENANT (a test pins them equal)
+SCHEMAS = (SCHEMA, SCHEMA_V2)
+
+#: Fields WS-3 leaves out of a document's sealed hash: changed after WS-3 wrote the
+#: document from the bus (ws3-indexer/seal.py UNSEALED_FIELDS; a test pins the two equal).
+SEAL_UNSEALED_FIELDS: tuple[str, ...] = ("triage",)
+
+#: Exact owner wording (ADR-013 answers 3 and 6); equal to shared.sealing's (a test pins it).
+LOCAL_STORE_WARNING = "local, not write-once: detects changes made through OpenSearch, not by the host admin"
+BACKFILL_LABEL = "state at backfill time, not arrival"
+
+#: Per-block seal statuses.
+#:   sealed      the stored content is a sealed version, and the newest sealed version
+#:               this package found; proof against the package checkpoint
+#:   superseded  the stored content is a sealed version, but a newer sealed version of
+#:               the same document exists (a rollback to an older version, or a stale
+#:               copy); both proofs are carried. Neither a pass nor tamper.
+#:   pending     sealed (a receipt names the leaf), but no proof yet: no checkpoint
+#:               covers the leaf, or the builder had no tile store to read proofs from
+#:   unsealed    no receipt for this document (recorded before sealing was enabled, its
+#:               leaf was refused, or the receipt is not in the store)
+#:   mismatch    receipts exist for this document, but the stored content matches none
+#:               of them: changed after sealing (or its newest receipt has not arrived)
+SEAL_STATUSES = ("sealed", "superseded", "pending", "unsealed", "mismatch")
+SEALED_BLOCK_TYPES = ("alert", "event")
+_V2_BLOCK_TYPES = _BLOCK_TYPES + ("manifest",)
+_V2_TOP_KEYS = ("schema", "package_id", "incident_id", "tenant_id", "built_at_ms", "primary_alert_id",
+                "blocks", "chain", "provenance", "missing_events", "seal")
+_V2_BLOCK_KEYS = ("type", "block_id", "index", "prev_hash", "content_hash", "content")
+_SEAL_SECTION_KEYS = ("unsealed_fields", "checkpoint", "warning")
+_CHECKPOINT_KEYS = ("tenant_id", "kind", "store", "tree_size", "root_hash", "time_ms", "key_id", "signature")
+_SEAL_KEYS = {
+    "sealed": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof"),
+    "superseded": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof", "newest"),
+    "pending": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "reason"),
+    "unsealed": ("status", "reason"),
+    "mismatch": ("status", "doc_type", "doc_id", "doc_sha256", "sealed_versions", "reason"),
+}
+_NEWEST_KEYS = ("doc_sha256", "leaf_index", "inclusion_proof")
+_MAX_PROOF = 64
+_MAX_VERSIONS_LISTED = 20
+
+
+def _strict_canonical(obj) -> str:
+    """shared.sealing.canonical_json as text: NaN and infinity are refused (ValueError)."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def sealed_doc_sha256(content) -> str:
+    """The doc_sha256 WS-3 seals for a stored document: sha256 of the canonical JSON of
+    the document without :data:`SEAL_UNSEALED_FIELDS` (ws3-indexer/seal.sealed_sha256).
+    Raises ValueError/TypeError for content that is not canonical JSON."""
+    if not isinstance(content, dict):
+        raise TypeError("a sealed document is a JSON object")
+    view = {k: v for k, v in content.items() if k not in SEAL_UNSEALED_FIELDS}
+    return _sha256_hex(_strict_canonical(view))
+
+
+def doc_id_of(block_type: str, content) -> str | None:
+    """The id WS-3 indexes (and seals) a document under: an alert's alert_id, an
+    event's siem.ingest_id (ws3-indexer/router.py)."""
+    if not isinstance(content, dict):
+        return None
+    if block_type == "alert":
+        v = content.get("alert_id")
+    elif block_type == "event":
+        v = _as_dict(content.get("siem")).get("ingest_id")
+    else:
+        return None
+    return None if v is None or v == "" else str(v)
+
+
+def _block_seals(blocks) -> list:
+    """[[block_id, seal], ...] for every alert and event block, in chain order: what
+    the manifest's `block_seals_sha256` covers."""
+    return [[b.get("block_id"), b.get("seal")] for b in blocks
+            if isinstance(b, dict) and b.get("type") in SEALED_BLOCK_TYPES]
+
+
+def _manifest_content(pkg: dict, blocks: list) -> dict:
+    return {
+        "schema": SCHEMA_V2,
+        "incident_id": pkg.get("incident_id"),
+        "tenant_id": pkg.get("tenant_id"),
+        "primary_alert_id": pkg.get("primary_alert_id"),
+        "built_at_ms": pkg.get("built_at_ms"),
+        "provenance": pkg.get("provenance"),
+        "missing_events": pkg.get("missing_events"),
+        "seal_sha256": _sha256_hex(_canonical_json(pkg.get("seal"))),
+        "block_seals_sha256": _sha256_hex(_canonical_json(_block_seals(blocks))),
+    }
+
+
+def _evidence_blocks(blocks) -> list:
+    """The blocks the package_id digest covers: every block but the manifest (which
+    holds built_at_ms), so the id stays rebuild-stable as in v1."""
+    return [b for b in blocks if not (isinstance(b, dict) and b.get("type") == "manifest")]
+
+
+def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph, *, now_ms: int,
+                              package_id_prefix: str, seal_of=None, checkpoint: dict | None = None) -> dict:
+    """Build a v2 package: the v1 chain, a `seal` on every alert and event block, the
+    top-level seal section and the manifest block (see the section comment above).
+
+    `seal_of(block_type, content) -> dict | None` gives each alert and event block its
+    seal (WS-3's ``evidence_seal.SealPlan.seal_of``); None, or no `seal_of`, marks the
+    block unsealed. `checkpoint` is the signed checkpoint every proof is against, in its
+    ``seal-checkpoints`` form (tenant_id, kind, store, tree_size, root_hash, time_ms,
+    key_id, signature), or None when there is none. Nothing is checked here: the builder
+    states, :func:`verify_evidence_package` and :func:`verify_seals` check."""
+    incident_id, alerts_sorted, blocks = _build_blocks(incident, alerts, events, graph)
+    for blk in blocks:
+        if blk["type"] not in SEALED_BLOCK_TYPES:
+            continue
+        seal = seal_of(blk["type"], blk["content"]) if seal_of is not None else None
+        blk["seal"] = copy.deepcopy(seal) if seal is not None else {
+            "status": "unsealed", "reason": "no seal information was available to the builder"}
+    cp = None if checkpoint is None else {k: checkpoint.get(k) for k in _CHECKPOINT_KEYS}
+    pkg = {
+        "schema": SCHEMA_V2,
+        "package_id": "",
+        "incident_id": incident_id,
+        # WS-3 routes a document without tenant_id to the tenant "default" (router.py), and
+        # seals it there, so the v2 envelope names that tenant explicitly.
+        "tenant_id": incident.get("tenant_id") or DEFAULT_TENANT,
+        "built_at_ms": now_ms,
+        "primary_alert_id": alerts_sorted[0]["alert_id"] if alerts_sorted else None,
+        "blocks": blocks,
+        "chain": {},
+        "provenance": _build_provenance(alerts_sorted, blocks),
+        "missing_events": missing_events_of(blocks),
+        "seal": {
+            "unsealed_fields": list(SEAL_UNSEALED_FIELDS),
+            "checkpoint": cp,
+            "warning": LOCAL_STORE_WARNING if cp is not None and cp.get("store") == "local" else None,
+        },
+    }
+    blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
+                              _header_hash(blocks[-1])))
+    pkg["package_id"] = f"{package_id_prefix}:{incident_id}:{_package_digest(_evidence_blocks(blocks))}"
+    pkg["chain"] = {"block_count": len(blocks), "head_hash": _header_hash(blocks[-1])}
+    return pkg
+
+
+def _is_int(v, minimum: int = 0) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= minimum
+
+
+def _is_hex(v, n: int) -> bool:
+    return isinstance(v, str) and len(v) == n and all(c in "0123456789abcdef" for c in v)
+
+
+def _is_proof(v) -> bool:
+    return isinstance(v, list) and len(v) <= _MAX_PROOF and all(_is_hex(h, 64) for h in v)
+
+
+def _verify_v2(pkg: dict) -> list[str]:
+    failures: list[str] = []
+    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS)
+    if unknown:
+        failures.append(f"unknown top-level key(s) {unknown}: a v2 package has no unhashed fields")
+    for key in _V2_TOP_KEYS:
+        if key not in pkg:
+            failures.append(f"package missing required key {key!r}")
+    blocks = pkg.get("blocks")
+    if not isinstance(blocks, list) or not blocks:
+        failures.append("package blocks must be a non-empty list")
+        return failures
+    for position, blk in enumerate(blocks):
+        if not isinstance(blk, dict):
+            failures.append(f"blocks[{position}] must be a dict, got {type(blk).__name__}")
+            continue
+        bid = blk.get("block_id")
+        if blk.get("type") not in _V2_BLOCK_TYPES:
+            failures.append(f"block {bid!r} has unknown type {blk.get('type')!r}")
+        if blk.get("index") != position:
+            failures.append(f"block {bid!r} index {blk.get('index')} != chain position {position}")
+        allowed = _V2_BLOCK_KEYS + (("seal",) if blk.get("type") in SEALED_BLOCK_TYPES else ())
+        extra = sorted(str(k) for k in blk if k not in allowed)
+        if extra:
+            failures.append(f"block {bid!r} has unknown key(s) {extra}")
+        if blk.get("type") in SEALED_BLOCK_TYPES and "seal" not in blk:
+            failures.append(f"block {bid!r} has no seal (every alert and event block states one)")
+    first = blocks[0]
+    if isinstance(first, dict):
+        if first.get("type") != "incident":
+            failures.append("first block must be the incident block")
+        content0 = first.get("content")
+        if not isinstance(content0, dict) or content0.get("incident_id") != pkg.get("incident_id"):
+            failures.append("incident block content.incident_id does not match the package incident_id")
+    manifests = [i for i, b in enumerate(blocks) if isinstance(b, dict) and b.get("type") == "manifest"]
+    if manifests != [len(blocks) - 1]:
+        failures.append("a v2 package has exactly one manifest block, and it is the last block")
+    ids = [b["block_id"] for b in blocks if isinstance(b, dict) and isinstance(b.get("block_id"), str)]
+    dups = sorted(x for x, n in Counter(ids).items() if n > 1)
+    if dups:
+        failures.append(f"block_ids not unique: {dups}")
+    chain = pkg.get("chain")
+    if not isinstance(chain, dict) or not _is_hex(chain.get("head_hash"), 64):
+        failures.append("chain.head_hash must be a 64-char sha256 hex digest")
+    _verify_chain(pkg, failures, digest_of=_evidence_blocks)
+    _verify_missing_events(pkg, failures)
+    if manifests == [len(blocks) - 1] and isinstance(blocks[-1], dict):
+        stated = blocks[-1].get("content")
+        expected = _manifest_content(pkg, blocks)
+        if not isinstance(stated, dict):
+            failures.append("manifest block content must be a dict")
+        else:
+            for key in sorted(set(stated) | set(expected)):
+                if stated.get(key, ...) != expected.get(key, ...):
+                    failures.append(f"manifest: {key} does not match the package (edited after the build)")
+    _verify_seal_shapes(pkg, blocks, failures)
+    return failures
+
+
+def _verify_seal_section(pkg: dict, failures: list[str]) -> dict | None:
+    """The top-level seal section's shape; returns the checkpoint (or None)."""
+    section = pkg.get("seal")
+    if not isinstance(section, dict):
+        failures.append("seal section must be an object")
+        return None
+    extra = sorted(str(k) for k in section if k not in _SEAL_SECTION_KEYS)
+    if extra or any(k not in section for k in _SEAL_SECTION_KEYS):
+        failures.append(f"seal section must have exactly the keys {list(_SEAL_SECTION_KEYS)}")
+    if section.get("unsealed_fields") != list(SEAL_UNSEALED_FIELDS):
+        failures.append(f"seal.unsealed_fields must be {list(SEAL_UNSEALED_FIELDS)} (what WS-3 leaves out "
+                        "of a sealed hash)")
+    cp = section.get("checkpoint")
+    if cp is None:
+        if section.get("warning") is not None:
+            failures.append("seal.warning is set but there is no checkpoint")
+        return None
+    if not isinstance(cp, dict) or sorted(cp) != sorted(_CHECKPOINT_KEYS):
+        failures.append(f"seal.checkpoint must have exactly the keys {list(_CHECKPOINT_KEYS)}")
+        return None
+    problems = []
+    if cp.get("tenant_id") != pkg.get("tenant_id"):
+        problems.append("tenant_id is not the package tenant")
+    if not _is_int(cp.get("tree_size"), 1):
+        problems.append("tree_size")
+    if not _is_int(cp.get("time_ms"), 0):
+        problems.append("time_ms")
+    if not _is_hex(cp.get("root_hash"), 64):
+        problems.append("root_hash")
+    if not _is_hex(cp.get("key_id"), 16):
+        problems.append("key_id")
+    if not _is_hex(cp.get("signature"), 128):
+        problems.append("signature")
+    if problems:
+        failures.append(f"seal.checkpoint malformed: {', '.join(problems)}")
+        return None
+    expected_warning = LOCAL_STORE_WARNING if cp.get("store") == "local" else None
+    if section.get("warning") != expected_warning:
+        failures.append(f"seal.warning must be {expected_warning!r} for a checkpoint in store "
+                        f"{cp.get('store')!r}")
+    return cp
+
+
+def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
+    """Every block seal is well formed and names this block's document and content.
+    A `mismatch` always fails. A `sealed` or `superseded` block needs the checkpoint."""
+    cp = _verify_seal_section(pkg, failures)
+    for blk in blocks:
+        if not isinstance(blk, dict) or blk.get("type") not in SEALED_BLOCK_TYPES or "seal" not in blk:
+            continue
+        bid, seal = blk.get("block_id"), blk.get("seal")
+        if not isinstance(seal, dict) or seal.get("status") not in _SEAL_KEYS:
+            failures.append(f"block {bid!r} seal has no valid status")
+            continue
+        status = seal["status"]
+        if sorted(seal) != sorted(_SEAL_KEYS[status]):
+            failures.append(f"block {bid!r} seal ({status}) must have exactly the keys {list(_SEAL_KEYS[status])}")
+            continue
+        if status == "unsealed":
+            if not isinstance(seal.get("reason"), str):
+                failures.append(f"block {bid!r} seal reason must be text")
+            continue
+        content = blk.get("content")
+        if seal.get("doc_type") != blk.get("type"):
+            failures.append(f"block {bid!r} seal names doc_type {seal.get('doc_type')!r}, the block is "
+                            f"{blk.get('type')!r}")
+        if seal.get("doc_id") != doc_id_of(str(blk.get("type")), content):
+            failures.append(f"block {bid!r} seal names a different document id than its content")
+        try:
+            actual = sealed_doc_sha256(content)
+        except (TypeError, ValueError):
+            actual = None
+        if seal.get("doc_sha256") != actual:
+            failures.append(f"block {bid!r} seal names doc_sha256 {str(seal.get('doc_sha256'))[:16]}..., "
+                            f"but the block content hashes to {str(actual)[:16]}... (content changed)")
+        if status == "mismatch":
+            versions = seal.get("sealed_versions")
+            ok = isinstance(versions, list) and all(
+                isinstance(v, dict) and sorted(v) == ["doc_sha256", "leaf_index"] and _is_int(v.get("leaf_index"))
+                and _is_hex(v.get("doc_sha256"), 64) for v in versions)
+            if not ok:
+                failures.append(f"block {bid!r} seal sealed_versions malformed")
+            failures.append(f"block {bid!r} ({blk.get('type')}): its content matches none of the "
+                            f"{len(versions) if isinstance(versions, list) else '?'} sealed version(s) of this "
+                            "document: changed after sealing, or its newest version's receipt has not arrived "
+                            "yet (rebuild the package in a minute)")
+            continue
+        if not _is_int(seal.get("leaf_index")):
+            failures.append(f"block {bid!r} seal leaf_index must be an integer >= 0")
+            continue
+        if status == "pending":
+            if not isinstance(seal.get("reason"), str):
+                failures.append(f"block {bid!r} seal reason must be text")
+            continue
+        # sealed / superseded: proven against the package checkpoint
+        if cp is None:
+            failures.append(f"block {bid!r} is marked {status} but the package carries no checkpoint "
+                            "(missing checkpoint)")
+            continue
+        if seal["leaf_index"] >= cp["tree_size"]:
+            failures.append(f"block {bid!r} leaf {seal['leaf_index']} is not covered by the checkpoint "
+                            f"(tree_size {cp['tree_size']})")
+        if not _is_proof(seal.get("inclusion_proof")):
+            failures.append(f"block {bid!r} inclusion_proof must be a list of 64-hex hashes")
+        if status == "superseded":
+            newest = seal.get("newest")
+            if not isinstance(newest, dict) or sorted(newest) != sorted(_NEWEST_KEYS):
+                failures.append(f"block {bid!r} seal newest must have exactly the keys {list(_NEWEST_KEYS)}")
+                continue
+            if not _is_int(newest.get("leaf_index")) or not _is_hex(newest.get("doc_sha256"), 64) \
+                    or not _is_proof(newest.get("inclusion_proof")):
+                failures.append(f"block {bid!r} seal newest malformed")
+                continue
+            if newest["leaf_index"] <= seal["leaf_index"] or newest["doc_sha256"] == seal.get("doc_sha256"):
+                failures.append(f"block {bid!r} seal newest must be a later leaf with a different hash")
+            if newest["leaf_index"] >= cp["tree_size"]:
+                failures.append(f"block {bid!r} newest leaf {newest['leaf_index']} is not covered by the "
+                                f"checkpoint (tree_size {cp['tree_size']})")
+
+
+def verify_seals(pkg: dict, sealing, trusted) -> dict:
+    """Check a v2 package's seals: the checkpoint signature against the pinned keys, and
+    every sealed or superseded block's inclusion proof against the signed root.
+
+    `sealing` is ``shared/sealing.py`` (leaf input, leaf hash, RFC 9162 proof check,
+    checkpoint body); `trusted` has ``key_id in trusted`` and
+    ``trusted.verify(key_id, body, signature) -> bool`` (``shared/ed25519_trust.TrustedKeys``).
+    Run :func:`verify_evidence_package` first: this assumes the shapes it checks.
+
+    Returns ``{"failures", "counts", "superseded", "pending", "unsealed", "checkpoint",
+    "labels"}``. ``counts`` has one entry per status; ``superseded`` names each such
+    block with its stored and newest hash and leaf index."""
+    failures: list[str] = []
+    blocks = [b for b in pkg.get("blocks") or [] if isinstance(b, dict) and b.get("type") in SEALED_BLOCK_TYPES]
+    counts = {s: 0 for s in SEAL_STATUSES}
+    superseded, pending, unsealed = [], [], []
+    for blk in blocks:
+        raw_seal = blk.get("seal")
+        seal: dict = raw_seal if isinstance(raw_seal, dict) else {}
+        status = seal.get("status")
+        if status in counts:
+            counts[status] += 1
+        if status == "pending":
+            pending.append({"block_id": blk.get("block_id"), "reason": seal.get("reason")})
+        elif status == "unsealed":
+            unsealed.append({"block_id": blk.get("block_id"), "reason": seal.get("reason")})
+    raw_section = pkg.get("seal")
+    section: dict = raw_section if isinstance(raw_section, dict) else {}
+    cp = section.get("checkpoint")
+    labels: list[str] = []
+    signed = False
+    if isinstance(cp, dict):
+        try:
+            body = sealing.checkpoint_body(tenant_id=cp["tenant_id"], kind=cp["kind"], store=cp["store"],
+                                           tree_size=cp["tree_size"], root_hash=cp["root_hash"],
+                                           time_ms=cp["time_ms"], key_id=cp["key_id"])
+            sig = bytes.fromhex(cp["signature"])
+        except (KeyError, TypeError, ValueError) as exc:
+            failures.append(f"checkpoint malformed: {exc}")
+        else:
+            if cp["key_id"] not in trusted:
+                failures.append(f"checkpoint key id {cp['key_id']} is not a trusted key "
+                                "(pin the deployment's public key with --trusted-key)")
+            elif not trusted.verify(cp["key_id"], body, sig):
+                failures.append(f"checkpoint signature does not verify with trusted key {cp['key_id']} "
+                                "(the checkpoint was changed, or not signed by that key)")
+            else:
+                signed = True
+            if cp.get("kind") == "backfill":
+                labels.append(BACKFILL_LABEL)
+            if cp.get("store") == "local":
+                labels.append(LOCAL_STORE_WARNING)
+    elif counts["sealed"] or counts["superseded"]:
+        failures.append("blocks are marked sealed but the package carries no checkpoint (missing checkpoint)")
+
+    def included(tenant, doc_type, doc_id, doc_sha256, leaf_index, proof_hex) -> bool:
+        if not isinstance(cp, dict):
+            return False
+        try:
+            leaf = sealing.leaf_hash(sealing.doc_leaf_input(tenant, doc_type, doc_id, doc_sha256))
+            proof = sealing.proof_from_hex(proof_hex)
+            root = bytes.fromhex(cp["root_hash"])
+        except (TypeError, ValueError, KeyError):
+            return False
+        return sealing.verify_inclusion(leaf_index, cp["tree_size"], leaf, proof, root)
+
+    for blk in blocks:
+        raw_seal = blk.get("seal")
+        seal = raw_seal if isinstance(raw_seal, dict) else {}
+        status = seal.get("status")
+        if status not in ("sealed", "superseded") or not isinstance(cp, dict):
+            continue
+        bid = blk.get("block_id")
+        if not included(cp.get("tenant_id"), seal.get("doc_type"), seal.get("doc_id"), seal.get("doc_sha256"),
+                        seal.get("leaf_index"), seal.get("inclusion_proof")):
+            failures.append(f"block {bid!r}: inclusion proof of leaf {seal.get('leaf_index')} does not match the "
+                            f"checkpoint root (tree_size {cp.get('tree_size')}): the content, its leaf or the "
+                            "proof was changed")
+            continue
+        if status == "superseded":
+            newest = seal.get("newest") or {}
+            if not included(cp.get("tenant_id"), seal.get("doc_type"), seal.get("doc_id"),
+                            newest.get("doc_sha256"), newest.get("leaf_index"), newest.get("inclusion_proof")):
+                failures.append(f"block {bid!r}: inclusion proof of the newer version (leaf "
+                                f"{newest.get('leaf_index')}) does not match the checkpoint root")
+                continue
+            superseded.append({"block_id": bid, "doc_sha256": seal.get("doc_sha256"),
+                               "leaf_index": seal.get("leaf_index"), "newest_doc_sha256": newest.get("doc_sha256"),
+                               "newest_leaf_index": newest.get("leaf_index")})
+    return {"failures": failures, "counts": counts, "superseded": superseded, "pending": pending,
+            "unsealed": unsealed, "signed": signed,
+            "checkpoint": cp if isinstance(cp, dict) else None, "labels": labels}
 
 
 def to_reporting_payload(pkg: dict) -> dict:

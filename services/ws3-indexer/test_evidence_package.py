@@ -217,7 +217,7 @@ def test_deleting_hash_chain_verification_makes_tamper_invisible():
     # tamper (it flips a1's id) also trips it. Disable it here so the test keeps isolating the
     # hash chain; test_edited_missing_events_fails_verification covers the cross-check itself.
     real_missing = evidence_package._verify_missing_events
-    evidence_package._verify_chain = lambda pkg_, failures_: None
+    evidence_package._verify_chain = lambda pkg_, failures_, digest_of=None: None
     evidence_package._verify_missing_events = lambda pkg_, failures_: None
     try:
         without_chain = evidence_package.verify_evidence_package(tampered)
