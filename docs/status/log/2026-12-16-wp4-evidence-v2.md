@@ -28,6 +28,10 @@ in ADR-013's WP-4 note.
 | Consistency proof against a later checkpoint, signed revocation list, missing-events leaf split | none | NOT BUILT |
 | The path on a live stack (`seal-log` mounted read-only into ws3) | none | NOT TESTED |
 
-Next: the signed checkpoint committing to each document's latest leaf (closes the superseded limit; a WS-10
-`doc_id` index alone fixes only the builder side), `fengarde-verify --later-checkpoint`, a live run of the
-sealing path.
+Owner decisions on #335: strict keys and the manifest outside `package_id` accepted; the 409 stays, worded
+"changed after sealing, or seal receipt pending; retry later" in the API and the console (EN and DE).
+
+Next: an ADR-013 amendment, a WS-10 per-document index (latest leaf, plus hashes received but not yet
+checkpointed), so the API answers "pending" only when WS-10 confirms it and anything else stays a 409 for
+tampering; the signed checkpoint committing to each document's latest version for offline files;
+`fengarde-verify --later-checkpoint`; a live run of the sealing path.

@@ -326,8 +326,8 @@ scored event and every re-emitted alert unverifiable.
 
 ## WP-4 implementation note (2026-12-16, awaiting owner review)
 
-What WP-4 builds, and where it differs from the text above. Each difference is listed so the owner can confirm
-or reverse it in review.
+What WP-4 builds, and where it differs from the text above. The owner decided differences 1 to 4 in the review
+of #335 (2026-12-16); each item states the decision.
 
 **Built**
 
@@ -362,22 +362,28 @@ or reverse it in review.
 **Differences from the text above**
 
 1. **Strict keys.** v2 is not "additive with optional fields": a v2 package with an unknown top-level, block,
-   seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash.
+   seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash. Owner: accepted (a new
+   field needs a schema bump).
 2. **The manifest block is last and is not part of `package_id`.** It covers the envelope, the seal section and
    every block's `seal` object by sha256, and is chained like the other blocks. `package_id` is computed over
    the evidence blocks only, so a rebuild with new seal state (a pending leaf that became sealed) keeps the
-   same id. The id names the evidence; the manifest and chain head name this build.
+   same id. The id names the evidence; the manifest and chain head name this build, so anything citing a
+   package cites the chain head too. The manifest makes the envelope hashed (consistency), not signed. Owner:
+   accepted.
 3. **The API refuses a `mismatch` with 409**, like any other verification failure, and names the block. The
    package shows exactly which stored document no longer matches any sealed version. Consequence: a version
    WS-3 has written but whose receipt has not arrived yet (WS-10 down, or within the checkpoint interval) reads
-   `mismatch` until the receipt arrives; the message says to rebuild in a minute. This is an availability
-   cost; the alternative (serve the package with a `mismatch` block) is an owner choice.
+   `mismatch` until the receipt arrives. This is an availability cost. Owner: keep the 409. Until WS-3 can tell
+   the two causes apart, the 409 body (`detail`) and the console say "changed after sealing, or seal receipt
+   pending; retry later", not "tamper evident". The next WP (below) lets the API answer "pending" only when
+   WS-10 confirms it; anything else stays a 409 for tampering.
 4. **`superseded` is stated by the package builder and is not signed.** Receipts are found by `doc_id` in
    `seal-receipts-*`. Someone who can write OpenSearch and deletes the newer receipt together with rolling the
    document back makes the older version read `sealed` (`test_known_limit_receipt_removed` pins this). Wider
    (external review of #335, F3): whoever holds the package file can relabel a `superseded` block `sealed`
    (drop `newest`, re-hash) and it passes; `test_store_tamper_and_rollback` pins this. Detecting a change still
    works; "is it the latest" is not proven, so `sealed` means "a version FENGARDE recorded", not "the newest".
+   Owner: no code in WP-4; the limit stays stated here, in the claim row and in the verifier. Next WP (below).
    Path to yes: the signed checkpoint commits to a `doc_id` -> latest-leaf map root and the package carries a
    lookup proof. A `doc_id` index kept by WS-10 next to the tiles fixes only the builder side.
 5. **Shared modules.** The read-only tile reader (`services/shared/seal_tiles.py`) and the trusted-key list
@@ -397,6 +403,7 @@ or reverse it in review.
 | Raw-leaf proof | WP-5 (raw leaves) |
 | Changes made inside the checkpoint interval | not detectable by design; shorter interval, or WP-6/WP-7 anchoring |
 | Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open |
+| "Is it the newest version" (difference 4), and "pending or tampered" for a 409 (difference 3) | **Next WP, an ADR-013 amendment:** a WS-10 per-document index holding each document's latest leaf and the hashes received but not yet checkpointed. With it the API answers "pending" only when WS-10 confirms the hash, and anything else stays a 409 for tampering. For offline files, the signed checkpoint commits to each document's latest version (a `doc_id` -> latest-leaf map root, with a lookup proof in the package) |
 
 ## Owner sign-off checklist
 

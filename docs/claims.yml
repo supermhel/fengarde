@@ -896,7 +896,7 @@ claims:
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
   note: >-
-    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verified' here means the package is internally consistent (hash chain); the route's own check does not verify signatures. Since ADR-013 WP-4 the package is v2: a stored alert or event that matches no sealed version makes the route answer 409 naming the block, and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verified' here means the package is internally consistent (hash chain); the route's own check does not verify signatures. Since ADR-013 WP-4 the package is v2: a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail: changed after sealing, or seal receipt pending; retry later), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
   exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context

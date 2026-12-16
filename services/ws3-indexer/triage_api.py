@@ -590,6 +590,13 @@ def _build_incident_evidence(self, incident):
     return pkg, failures
 
 
+# The 409 does not say "tamper": since ADR-013 WP-4 a stored version whose seal
+# receipt has not arrived yet (WS-10 down, or inside the checkpoint interval)
+# also fails. Owner decision on #335 (design call 3); a WS-10 per-document index
+# (ADR-013 amendment, next WP) lets the API tell the two apart.
+EVIDENCE_409_DETAIL = "changed after sealing, or seal receipt pending; retry later"
+
+
 def route_get_incident_evidence(self, incident_id: str):
     """GET /incidents/{id}/evidence -- build, hash-verify, and serve this
     incident's evidence package on demand (Phase 5, 2026-09-04).
@@ -621,7 +628,7 @@ def route_get_incident_evidence(self, incident_id: str):
         _LOG.error("evidence package failed verification on build",
                    incident_id=incident_id, failures=failures)
         return self._send(409, {"error": "evidence package failed verification",
-                                "failures": failures})
+                                "detail": EVIDENCE_409_DETAIL, "failures": failures})
     return self._send(200, pkg)
 
 
@@ -673,7 +680,7 @@ def route_post_incident_report(self, incident_id: str):
         _LOG.error("evidence package failed verification on incident-report build",
                    incident_id=incident_id, failures=failures)
         return self._send(409, {"error": "evidence package failed verification",
-                                "failures": failures})
+                                "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
     report = nis2_template.build_incident_report(pkg, verified=True, lang=lang)
     report_index = reporting._report_index()

@@ -138,7 +138,9 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
 - `GET /incidents/{id}/evidence` (Phase 5; v2 since ADR-013 WP-4) — builds, hash-verifies, and
   serves this incident's evidence package (`fengarde.evidence-package.v2`, with per-block seals and
   the signed checkpoint; see "Evidence package v2" above). A block whose stored copy matches no sealed
-  version (`mismatch`) is a verification failure, so the route answers 409 naming the block. Serves the package on demand
+  version (`mismatch`) is a verification failure, so the route answers 409 naming the block; the body's
+  `detail` reads "changed after sealing, or seal receipt pending; retry later" (a receipt not yet arrived
+  also fails until it does; ADR-013 WP-4 note, item 3). Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence

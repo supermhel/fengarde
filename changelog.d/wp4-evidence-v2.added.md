@@ -3,7 +3,9 @@
   superseded, pending, unsealed or mismatch); sealed blocks carry an inclusion proof against a
   WS-10 checkpoint, and a manifest block covers the envelope and every seal. WS-3 reads WS-10's
   tiles read-only (`WS3_SEAL_TILES_DIR`; the compose mounts the `seal-log` volume `:ro`). A stored
-  alert or event that matches no sealed version makes the route answer 409 naming the block.
+  alert or event that matches no sealed version makes the route answer 409 naming the block, with
+  `detail` "changed after sealing, or seal receipt pending; retry later"; the console shows the same
+  text (EN and DE) instead of "tamper evident".
   Proven by `services/ws3-indexer/test_evidence_v2.py` (real WS-3 and WS-10 in one process); not
   run on a live stack.
 - `fengarde-verify` v2: `--trusted-key HEX` (repeatable), `--trusted-keys-file FILE`,
