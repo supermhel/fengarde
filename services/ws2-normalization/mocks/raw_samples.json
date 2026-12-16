@@ -35,6 +35,11 @@
       "source_type": "siemens_netsyslog",
       "raw": "<131>Dec  8 10:00:00 sw-cell3 WBM: User mallory failed to log in from 203.0.113.66.",
       "meta": { "ip": "203.0.113.66", "received_at": 1750000600000 }
+    },
+    {
+      "source_type": "ruggedcom_ros",
+      "raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C Failed SSH user 'mallory' login attempt 203.0.113.66",
+      "meta": { "ip": "203.0.113.66", "received_at": 1750000700000 }
     }
   ]
 }

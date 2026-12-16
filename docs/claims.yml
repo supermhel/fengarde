@@ -556,10 +556,10 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "22 parsers, all to OCSF."
+  claim: "23 parsers, all to OCSF."
   source: README.md
-  readme: "Parsers (22)"
-  quote: "| **Parsers (22)** | ✅ Works |"
+  readme: "Parsers (23)"
+  quote: "| **Parsers (23)** | ✅ Works |"
   status: PASS
   runs_in: gate
   evidence:
@@ -567,7 +567,7 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest."
+  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
   exit: "A parser stops producing valid OCSF, or the count drifts."
 
 - id: cap-live-syslog
@@ -1389,7 +1389,7 @@ claims:
 
 - id: notdone-s7
   area: parsers
-  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog instead (tested on synthetic lines only)."
+  claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog and the ruggedcom_ros parser reads RUGGEDCOM ROS switch security syslog instead (both tested on synthetic lines only, not on a real device)."
   source: README.md
   readme: "S7/PROFINET parser"
   quote: "| S7/PROFINET parser | 🚧 Deferred |"
@@ -1398,6 +1398,7 @@ claims:
   evidence:
     - path: services/ws2-normalization/parsers/__init__.py
     - path: services/ws2-normalization/parsers/siemens_netsyslog.py
+    - path: services/ws2-normalization/parsers/ruggedcom_ros.py
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
   note: >-
@@ -1411,8 +1412,12 @@ claims:
     (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
     Before H1 the row was NOT TESTED with runs_in none. The summary names what the
     parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
-    Parsers row says); the README's Deferred line still says "SCALANCE, RUGGEDCOM",
-    which reads wider (RUGGEDCOM ROS devices are not parsed).
+    Parsers row says).
+    2026-12-15: the README's Deferred line said "SCALANCE, RUGGEDCOM", wider than the parser.
+    The owner chose to make it true: the ruggedcom_ros parser now reads RUGGEDCOM ROS switch
+    security syslog (written from the public ROS v5.5 Configuration Manual C79000-G8976-1472-01,
+    section 1.3; synthetic lines only). The README line and the claim above name exactly what
+    each parser reads, and the guard also checks that ruggedcom_ros is registered.
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
     user-configured through the LSyslog library (Siemens doc 51929235: the PLC program sets the MSGID and
@@ -1871,9 +1876,10 @@ claims:
     times, benign trees and six 4688 attack storylines per host; truth is the builder's process tree and
     never reaches the system under test. Recall 0.99 and coverage 0.99 (the misses are the 60 s cold-host
     guard); nearest-alerted-ancestor links 48 of 48 (n small, per-hop intervals wide). Measured limits,
-    reported not gated: delivery jitter (holds at 10 s; at 60 s the lower bound is 0.949 and recall 0.02,
-    because reordering reads as clock steps); two live holders of one PID (impossible on a real host)
-    drop the untracked precision to 0.941; without a per-sender token two streams under one host name share
+    reported not gated: delivery jitter (holds at 10 s; at 60 s the lower bound is 0.950 and recall 0.025,
+    because reordering reads as clock steps; an exit delivered before its own start is held 10 s and closes
+    it, ADR-012 S13 limit 1); two live holders of one PID (impossible on a real host)
+    drop the untracked precision to 0.942; without a per-sender token two streams under one host name share
     a tracker (10 cross-stream links); a lost parent start whose PID and image match an older process with
     no exit record links to that process (on a host without 4689 graded lifetime_untracked, 10 wrong of
     1924 under 20 % dropped starts; on a host with 4689 only when the old exit is lost too, and then graded
@@ -1909,23 +1915,42 @@ claims:
     22 gradable children fall in the first 60 s (cold-host guard), so recall is 2 of 22. Verdict per grade:
     insufficient_n (n 2 and 0 < 300, hosts 1 < 2; several sandbox runs on one machine count as one host,
     proposal 6.4).
-    Controls: shift_1h and drop_exits behave. Only these 3 of the 12 raw controls in proposal 6.3 ran
-    (swap, pid_shuffle, pid_compress, drop_parent_starts, arrival_jitter, state_loss, clock_step, cross_host
-    and ancestor_chain did not), and the grader keeps controls_ok false until all have run.
-    mirror fails the twin's pooled bar (9 links against a baseline of 2), but the two sides cover different
-    children. The 60 s cold-host guard holds the baseline down. Mirroring moves that window to the END of
-    the capture, so all 9 mirrored links are on children the baseline guard suppressed (each to a later
-    cmd.exe on the real parent's PID). On the 1527 children outside the guard in both runs, mirror emits 0
-    links against a baseline of 1. Mechanism: under mirror a process's 4689 arrives before its own 4688, and
-    the tracker drops an exit with no earlier start, so the reused lifetime stays open. Real reordering
-    (arrival_jitter, ADR limit 2) could do the same. Reported, not re-tuned; the bar stays as it is.
+    Tracker change since the first grade: an exit (4689) that arrives before its own start is held 10 s and
+    closes the late start, within 10 s of the host's present only (ADR-012 S13 limit 1). Under the mirror
+    control 3678 exits were held and 3583 applied; the baseline run held 5, applied 0, and did not move.
+    All 12 raw controls of proposal 6.3 now run on the real records with the twin's bars, and a control
+    with nothing to exercise is not ok. Hold: shift_1h, drop_exits, pid_shuffle (2 links -> 0, little
+    power at n 2), drop_parent_starts (recall 0.09 -> 0.05, precision 1.0), state_loss (the one baseline
+    link inside the restart window is suppressed) and cross_host at observed scope (0 cross-stream links;
+    2 at asserted scope, reported). arrival_jitter is reported: no level emits a link with the guard on.
+    mirror FAILS, also re-measured with the cold-host guard off on both sides, a baseline the guard does
+    not suppress (22 links, 22 correct): 3 mirrored links, all wrong, against a bar of 1.1 (5 %,
+    unchanged); with the tracker before held exits it was 9 (measured locally, not in the JSON). Residual
+    mechanism (traced locally): under mirror each exit of a reused PID arrives while the PID's previous
+    holder is still open and closes that one instead of its own process, so the wrong parent ends at the
+    child's own second and the link is graded lifetime_tracked. Cannot be exercised on this capture, so
+    not ok: swap (no swappable pair), pid_compress (no cell with n >= 300), clock_step (no baseline link
+    straddles the step point, so "no link across" held before any step) and ancestor_chain c and d (no
+    chain past 8 hops, no child with two alerted ancestors; a and b hold with the guard off).
+    controls_ok is false. Every control also ran on the guard-off counterfactual (reported, never gated).
+  recorded:
+    date: "2026-12-15"
+    cmd: "python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json"
+    output: eval/real/rd1-grade-2026-12-10.json
+  why_manual: >-
+    The capture holds raw lab records and identifiers, which are never committed, so no gate or CI job can
+    read it; it is graded locally and only the scrubbed aggregate is committed. The grader itself runs in
+    the gate on a fabricated capture (eval/real/test_rd1_capture_grade.py).
   exit: >-
-    Path to yes: (1) kit change: churn children (and nested children) from a parent started after the capture
-    begins reading and after the 60 s cold-host guard; (2) a capture from a second machine or OS install (run-lab.ps1
-    on a lab VM) and a host without 4689 for the lifetime_untracked grade; (3) mirror re-measured on a baseline the
-    guard does not suppress, and a tracker decision on an exit that arrives before its start (hold it briefly so the
-    late start is closed); (4) the 9 missing proposal 6.3 controls run on the real records. Then n >= 300 per grade
-    from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12 controls holding -> PASS.
+    Path to yes: (1) kit change: churn children (and nested children) from a parent started after the
+    capture begins reading and after the 60 s cold-host guard, plus a chain deeper than 8 hops, a child
+    with two alerted ancestors, a swappable one-child pair and a parent -> child pair straddling the
+    middle of the capture; (2) a capture from a second machine or OS install (run-lab.ps1 on a lab VM)
+    and a host without 4689 for the lifetime_untracked grade; (3) mirror on that larger baseline with the
+    same 5 % bar and, if the residual stays above it, a tracker decision for a parent whose exit falls on
+    the child's own second (the one-holder-off case), taken only if the twin shows it costs no recall.
+    Then n >= 300 per grade from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12
+    controls holding -> PASS.
 
 - id: evidence-tamper-evident
   area: evidence

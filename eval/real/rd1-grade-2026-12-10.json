@@ -239,24 +239,109 @@
   "reconstructed": {
     "controls": {
       "all_ok": false,
-      "controls_not_run": [
-        "swap",
-        "pid_shuffle",
-        "pid_compress",
-        "drop_parent_starts",
-        "arrival_jitter",
-        "state_loss",
-        "clock_step",
-        "cross_host",
-        "ancestor_chain"
-      ],
+      "ancestor_chain": {
+        "a": {
+          "exercised": false,
+          "ok": false,
+          "reason": "no baseline chain with >= 2 hops to break"
+        },
+        "b": {
+          "exercised": false,
+          "ok": false,
+          "reason": "no baseline chain with >= 2 hops to break"
+        },
+        "c": {
+          "chain_entries_past_8_hops": 0,
+          "deep_children": 0,
+          "exercised": false,
+          "ok": false,
+          "ws8_links_past_8_hops": 0
+        },
+        "d": {
+          "children_with_two_alerted_ancestors": 0,
+          "exercised": false,
+          "farther_links": 0,
+          "nearer_links": 0,
+          "ok": false
+        },
+        "ok": false
+      },
+      "arrival_jitter": {
+        "holds_at_s": null,
+        "levels": {
+          "10s": {
+            "clock_steps": 2913,
+            "emitted": 0,
+            "exits_held_applied": 1916,
+            "precision": null,
+            "precision_lb": null,
+            "recall": 0.0
+          },
+          "1s": {
+            "clock_steps": 0,
+            "emitted": 0,
+            "exits_held_applied": 1932,
+            "precision": null,
+            "precision_lb": null,
+            "recall": 0.0
+          },
+          "60s": {
+            "clock_steps": 3734,
+            "emitted": 0,
+            "exits_held_applied": 12,
+            "precision": null,
+            "precision_lb": null,
+            "recall": 0.0
+          }
+        },
+        "note": "reported, not gated (proposal 6.3): the claim names the jitter it holds at; holds_at_s needs n >= 300 at that level",
+        "ok": null,
+        "reported": true
+      },
+      "clock_step": {
+        "baseline_links_across": 0,
+        "clock_steps": 1,
+        "emitted": 2,
+        "exercised": false,
+        "links_across_step": 0,
+        "must": "a baseline link across the step point; none across the 30 s step back; lineage_clock_step_total >= 1",
+        "ok": false
+      },
+      "controls_not_run": [],
+      "cross_host": {
+        "asserted": {
+          "cross_stream_links": 2,
+          "emitted": 4,
+          "redelivered": 8117
+        },
+        "must": "observed scope (per-sender tokens): zero links between the two streams",
+        "note": "one host per capture: the copy names that same host from a second sender; asserted scope (no token) sees the copy as at-least-once redelivery (reported)",
+        "observed": {
+          "cross_stream_links": 0,
+          "emitted": 4,
+          "redelivered": 0
+        },
+        "ok": true
+      },
       "drop_exits": {
         "emitted": 2,
+        "exercised": true,
         "grades": {
           "lifetime_untracked": 2
         },
-        "must": "every emitted link lifetime_untracked",
+        "must": "at least one link emitted (twin bar), and every emitted link lifetime_untracked",
         "ok": true
+      },
+      "drop_parent_starts": {
+        "baseline_precision": 1.0,
+        "baseline_recall": 0.0909,
+        "dropped_starts": 812,
+        "emitted": 1,
+        "must": "recall vs the baseline gradable set drops; pooled precision drops by <= 0.01",
+        "ok": true,
+        "precision": 1.0,
+        "recall_vs_baseline_gradable": 0.0455,
+        "wrong_links": 0
       },
       "mirror": {
         "baseline": 2,
@@ -265,52 +350,20 @@
           "children": 1527,
           "mirror_links": 0
         },
-        "emitted": 9,
+        "emitted": 3,
+        "exits_held": 3678,
+        "exits_held_applied": 3583,
+        "guard_off": {
+          "baseline": 22,
+          "baseline_correct": 22,
+          "emitted": 3,
+          "ok": false,
+          "wrong_vs_sysmon_truth": 3
+        },
         "must": "emitted <= 0.05 x baseline",
         "ok": false,
+        "ok_shipped_guard": false,
         "wrong_links": [
-          {
-            "child_image": "whoami.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
-          {
-            "child_image": "hostname.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
-          {
-            "child_image": "ipconfig.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
-          {
-            "child_image": "whoami.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
-          {
-            "child_image": "ping.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
-          {
-            "child_image": "conhost.exe",
-            "child_outside_guard_in_baseline": false,
-            "parent_image": "cmd.exe",
-            "parent_later_than_child_in_stream": true,
-            "true_parent_image": "cmd.exe"
-          },
           {
             "child_image": "net.exe",
             "child_outside_guard_in_baseline": false,
@@ -333,13 +386,63 @@
             "true_parent_image": "cmd.exe"
           }
         ],
-        "wrong_vs_sysmon_truth": 9
+        "wrong_vs_sysmon_truth": 3
+      },
+      "pid_compress": {
+        "cells": {
+          "win_security/lifetime_tracked": {
+            "n": 2,
+            "precision": 1.0,
+            "verdict": "insufficient_n"
+          },
+          "win_security/lifetime_untracked": {
+            "n": 0,
+            "precision": null,
+            "verdict": "insufficient_n"
+          }
+        },
+        "emitted": 2,
+        "must": "every cell with n >= 300 keeps the precision gate; at least one cell graded",
+        "ok": false,
+        "precision": 1.0,
+        "rejects": {
+          "host_cold": 599,
+          "parent_start_unseen": 3461
+        },
+        "spills": 0
+      },
+      "pid_shuffle": {
+        "baseline_precision": 1.0,
+        "emitted": 0,
+        "exercised": true,
+        "must": "a non-empty baseline; pooled precision <= 0.25 x baseline",
+        "ok": true,
+        "precision": null
       },
       "shift_1h": {
         "baseline": 2,
         "emitted": 2,
         "must": "every child's outcome and grade identical",
         "ok": true
+      },
+      "state_loss": {
+        "baseline_links_inside_window": 1,
+        "baseline_precision": 1.0,
+        "emitted": 1,
+        "exercised": true,
+        "links_inside_lag_guard_after_restart": 0,
+        "must": "a baseline link inside 60 s after the restart point; no link there after the restart; precision drops <= 0.01",
+        "ok": true,
+        "precision": 1.0
+      },
+      "swap": {
+        "hosts": 1,
+        "must": "one pair per host; that pair not linked; every other child's outcome unchanged",
+        "ok": false,
+        "others_changed": 0,
+        "pair_still_linked": 0,
+        "pairs": 0,
+        "swapped_child_linked_elsewhere": 0
       }
     },
     "gate": {
@@ -380,6 +483,267 @@
         "min_precision_lb": 0.95
       }
     },
+    "guard_off_counterfactual": {
+      "controls": {
+        "ancestor_chain": {
+          "a": {
+            "broken": 4,
+            "exercised": true,
+            "ok": true,
+            "tracker_links_past_broken_hop": 0,
+            "ws8_links_past_broken_hop": 0
+          },
+          "b": {
+            "broken": 4,
+            "exercised": true,
+            "ok": true,
+            "tracker_links_past_broken_hop": 0,
+            "ws8_links_past_broken_hop": 0
+          },
+          "c": {
+            "chain_entries_past_8_hops": 0,
+            "deep_children": 0,
+            "exercised": false,
+            "ok": false,
+            "ws8_links_past_8_hops": 0
+          },
+          "d": {
+            "children_with_two_alerted_ancestors": 0,
+            "exercised": false,
+            "farther_links": 0,
+            "nearer_links": 0,
+            "ok": false
+          },
+          "ok": false
+        },
+        "arrival_jitter": {
+          "holds_at_s": null,
+          "levels": {
+            "10s": {
+              "clock_steps": 2913,
+              "emitted": 1,
+              "exits_held_applied": 1916,
+              "precision": 1.0,
+              "precision_lb": 0.2065,
+              "recall": 0.0455
+            },
+            "1s": {
+              "clock_steps": 0,
+              "emitted": 3,
+              "exits_held_applied": 1932,
+              "precision": 1.0,
+              "precision_lb": 0.4385,
+              "recall": 0.1364
+            },
+            "60s": {
+              "clock_steps": 3734,
+              "emitted": 0,
+              "exits_held_applied": 12,
+              "precision": null,
+              "precision_lb": null,
+              "recall": 0.0
+            }
+          },
+          "note": "reported, not gated (proposal 6.3): the claim names the jitter it holds at; holds_at_s needs n >= 300 at that level",
+          "ok": null,
+          "reported": true
+        },
+        "clock_step": {
+          "baseline_links_across": 0,
+          "clock_steps": 1,
+          "emitted": 22,
+          "exercised": false,
+          "links_across_step": 0,
+          "must": "a baseline link across the step point; none across the 30 s step back; lineage_clock_step_total >= 1",
+          "ok": false
+        },
+        "controls_not_run": [],
+        "cross_host": {
+          "asserted": {
+            "cross_stream_links": 22,
+            "emitted": 44,
+            "redelivered": 8117
+          },
+          "must": "observed scope (per-sender tokens): zero links between the two streams",
+          "note": "one host per capture: the copy names that same host from a second sender; asserted scope (no token) sees the copy as at-least-once redelivery (reported)",
+          "observed": {
+            "cross_stream_links": 0,
+            "emitted": 44,
+            "redelivered": 0
+          },
+          "ok": true
+        },
+        "drop_exits": {
+          "emitted": 22,
+          "exercised": true,
+          "grades": {
+            "lifetime_untracked": 22
+          },
+          "must": "at least one link emitted (twin bar), and every emitted link lifetime_untracked",
+          "ok": true
+        },
+        "drop_parent_starts": {
+          "baseline_precision": 1.0,
+          "baseline_recall": 1.0,
+          "dropped_starts": 812,
+          "emitted": 12,
+          "must": "recall vs the baseline gradable set drops; pooled precision drops by <= 0.01",
+          "ok": true,
+          "precision": 1.0,
+          "recall_vs_baseline_gradable": 0.5455,
+          "wrong_links": 0
+        },
+        "failed": [
+          "ancestor_chain",
+          "clock_step",
+          "mirror",
+          "pid_compress",
+          "swap"
+        ],
+        "gating": false,
+        "held": [
+          "cross_host",
+          "drop_exits",
+          "drop_parent_starts",
+          "pid_shuffle",
+          "shift_1h"
+        ],
+        "mirror": {
+          "baseline": 22,
+          "emitted": 3,
+          "exits_held": 3678,
+          "exits_held_applied": 3583,
+          "must": "emitted <= 0.05 x baseline",
+          "ok": false,
+          "wrong_links": [
+            {
+              "child_image": "net.exe",
+              "child_outside_guard_in_baseline": false,
+              "parent_image": "cmd.exe",
+              "parent_later_than_child_in_stream": true,
+              "true_parent_image": "cmd.exe"
+            },
+            {
+              "child_image": "net.exe",
+              "child_outside_guard_in_baseline": false,
+              "parent_image": "cmd.exe",
+              "parent_later_than_child_in_stream": true,
+              "true_parent_image": "cmd.exe"
+            },
+            {
+              "child_image": "whoami.exe",
+              "child_outside_guard_in_baseline": false,
+              "parent_image": "cmd.exe",
+              "parent_later_than_child_in_stream": true,
+              "true_parent_image": "cmd.exe"
+            }
+          ],
+          "wrong_vs_sysmon_truth": 3
+        },
+        "pid_compress": {
+          "cells": {
+            "win_security/lifetime_tracked": {
+              "n": 22,
+              "precision": 1.0,
+              "verdict": "insufficient_n"
+            },
+            "win_security/lifetime_untracked": {
+              "n": 0,
+              "precision": null,
+              "verdict": "insufficient_n"
+            }
+          },
+          "emitted": 22,
+          "must": "every cell with n >= 300 keeps the precision gate; at least one cell graded",
+          "ok": false,
+          "precision": 1.0,
+          "rejects": {
+            "parent_start_unseen": 4060
+          },
+          "spills": 0
+        },
+        "pid_shuffle": {
+          "baseline_precision": 1.0,
+          "emitted": 0,
+          "exercised": true,
+          "must": "a non-empty baseline; pooled precision <= 0.25 x baseline",
+          "ok": true,
+          "precision": null
+        },
+        "shift_1h": {
+          "baseline": 22,
+          "emitted": 22,
+          "must": "every child's outcome and grade identical",
+          "ok": true
+        },
+        "state_loss": {
+          "not_applicable": "the cold-host guard is what state_loss tests; it is off here",
+          "ok": null
+        },
+        "swap": {
+          "hosts": 1,
+          "must": "one pair per host; that pair not linked; every other child's outcome unchanged",
+          "ok": false,
+          "others_changed": 0,
+          "pair_still_linked": 0,
+          "pairs": 0,
+          "swapped_child_linked_elsewhere": 0
+        }
+      },
+      "note": "reported, never gated: the tracker with lag_guard_ms 0 on the same records, so the children of the first 60 s are graded too; state_loss does not apply",
+      "tracker": {
+        "cells": {
+          "win_security/lifetime_tracked": {
+            "hosts": {
+              "machine-1": 22
+            },
+            "n": 22,
+            "precision": {
+              "k": 22,
+              "n": 22,
+              "value": 1.0,
+              "wilson95": [
+                0.8513,
+                1.0
+              ]
+            },
+            "unlabelled": 0
+          },
+          "win_security/lifetime_untracked": {
+            "hosts": {},
+            "n": 0,
+            "precision": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson95": null
+            },
+            "unlabelled": 0
+          }
+        },
+        "children": 4060,
+        "emitted": 22,
+        "gradable": 22,
+        "precision": {
+          "k": 22,
+          "n": 22,
+          "value": 1.0,
+          "wilson95": [
+            0.8513,
+            1.0
+          ]
+        },
+        "recall": {
+          "k": 22,
+          "n": 22,
+          "value": 1.0,
+          "wilson95": [
+            0.8513,
+            1.0
+          ]
+        }
+      }
+    },
     "lineage_metrics": [
       {
         "lineage_chains_emitted": 2,
@@ -391,6 +755,12 @@
         "lineage_evicted_hosts_tomb_cap_total": 0,
         "lineage_evicted_hosts_total": 0,
         "lineage_evicted_pid_units_total": 0,
+        "lineage_exit_displaced_total": 0,
+        "lineage_exit_held_applied_total": 0,
+        "lineage_exit_held_capped_total": 0,
+        "lineage_exit_held_expired_total": 5,
+        "lineage_exit_held_total": 5,
+        "lineage_exits_held": 0,
         "lineage_hosts": 1,
         "lineage_lifetimes": 4060,
         "lineage_missed_exit_total": 0,

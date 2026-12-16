@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -30,7 +31,9 @@ import alert_labeller as lab  # noqa: E402
 import grade as real_grade  # noqa: E402
 
 FAILS: list[str] = []
-SCRATCH = lab.REAL / "out" / "_test_scratch"
+# Per process (gitignored like the rest of eval/real/out/): a fixed name let two gate runs in one checkout rmtree each
+# other's files.
+SCRATCH = lab.REAL / "out" / f"_test_scratch_{os.getpid()}"
 
 
 def check(cond: object, msg: str) -> None:

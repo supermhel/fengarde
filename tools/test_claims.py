@@ -156,7 +156,7 @@ def parser_registry_drift_fails():
     t = make_tree()
     edit(t, "services/ws2-normalization/parsers/__init__.py", ", ZeekJsonParser(),", ", ")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "says 22 for parsers" in out, out
+    assert code == 1 and "says 23 for parsers" in out, out
 
 
 PLANTED_EXCEPTION = {"file": "site", "metrics": {"rules": 46}}
@@ -197,7 +197,7 @@ def site_parser_number_fails():
     t = make_tree()
     edit(t, "docs/evaluators/index.html", "</main>", "<p>19 parsers</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: parsers mentions [19, 22]" in out, out
+    assert code == 1 and "site: parsers mentions [19, 23]" in out, out
 
 
 @case
