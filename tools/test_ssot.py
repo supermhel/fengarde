@@ -75,10 +75,22 @@ def case(fn):
 
 # ------------------------------------------------------------- real repo + headings
 @case
-def real_repo_passes_and_caps_are_report_only():
+def real_repo_meets_every_cap():
     # Since M2 the real SSOT.md meets every cap, so --check passes with no cap report at all.
     out = passes(ROOT, "--check")
     assert "[REPORT]" not in out, out
+
+
+@case
+def over_cap_ssot_passes_with_report_until_m4():
+    # While CAPS_ENFORCED is False, an SSOT.md over the 30 KB cap still passes; the caps are only reported.
+    assert ssot.CAPS_ENFORCED is False
+    t = make_tree()
+    ssot_md = t / "SSOT.md"
+    ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
+    out = passes(t, "--check")
+    assert "[REPORT] caps not enforced until M4" in out and "bytes (cap 30720)" in out, out
+    assert "[FAIL]" not in out, out
 
 
 @case
@@ -137,6 +149,23 @@ def good_entry_passes_and_is_indexed():
     assert gov.index("2026-12-04") < gov.index("2026-12-01"), gov
     assert "[Claim areas land](docs/status/log/2026-12-04-claim-areas.md)" in out and "| #279 |" in out, out
     assert "### Supply chain (`supply-chain`)\n\nNo entries yet." in out, out
+
+
+@case
+def same_day_entries_order_by_highest_pr():
+    # Dates have day granularity: a same-day tie goes to the highest PR number (merge order), not the file name.
+    t = make_tree()
+    entry(t, "2026-12-15-zz-earlier.md", "date: 2026-12-15\narea: [evidence]\nprs: [319]", "# Earlier PR\n\nBody.\n")
+    entry(t, "2026-12-15-aa-later.md", "date: 2026-12-15\narea: [evidence]\nprs: [300, 329]", "# Later PR\n\nBody.\n")
+    entry(t, "2026-12-15-mm-no-pr.md", "date: 2026-12-15\narea: [evidence]\nprs: []", "# No PR\n\nBody.\n")
+    entry(t, "2026-12-14-older.md", "date: 2026-12-14\narea: [evidence]\nprs: [999]", "# Older day\n\nBody.\n")
+    log, problems = ssot.load_log(t)
+    assert not problems, problems
+    order = [e["name"] for e in ssot.newest_first(log)]
+    assert order == ["2026-12-15-aa-later", "2026-12-15-zz-earlier", "2026-12-15-mm-no-pr", "2026-12-14-older"], order
+    out = passes(t, "--print")
+    ev = out.split("(`evidence`)")[1].split("###")[0]
+    assert ev.index("Later PR") < ev.index("Earlier PR") < ev.index("No PR") < ev.index("Older day"), ev
 
 
 @case
