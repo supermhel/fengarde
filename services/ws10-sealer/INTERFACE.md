@@ -271,7 +271,8 @@ on disk; anything else is counted (`catchup_duplicate`, `catchup_gap`, `catchup_
 
 **Disk:** the live map is about 2 records (162 bytes) per document, but the path copies dominate: measured
 about 816 MB a day at 13 leaves a second (ADR-013, owner answer 4), above the 1 GB threshold within days.
-`/metrics` reports `map_bytes` (the largest tenant's `map.bin`). Compaction is the next work package.
+`/metrics` reports `map_bytes` (the largest tenant's `map.bin`). Compaction is the next work package, and no
+release is tagged until it lands (owner decision 2026-12-16).
 
 ## Not built yet
 

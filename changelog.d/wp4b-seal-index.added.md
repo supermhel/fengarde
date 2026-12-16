@@ -14,4 +14,5 @@
   - `services/ws3-indexer/seal_catchup.py` (opt-in): replays stored receipts below the index start onto the
     new `seal.catchup` topic, gap-free.
   - Measured map growth (ADR-013): about 816 MB a day at 13 leaves a second; both owner thresholds are
-    crossed, so map compaction is next. WS-10 reports `map_bytes` on `/metrics`.
+    crossed, so map compaction is next and no release is tagged until it lands. WS-10 reports `map_bytes`
+    on `/metrics`.

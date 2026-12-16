@@ -640,8 +640,10 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
    The growth comes from path copies: each checkpoint appends a new copy of the path of every document it
    changes, so earlier checkpoints stay readable for replay. Compaction cannot shrink the live part (2
    records per document); that part is disk sizing, like `leaves.bin`, and WS-10's INTERFACE.md states it.
-   Compaction is its own work package after WP-4b, for the coordinator to schedule; until it lands, `map_bytes`
-   is reported on WS-10's `/metrics` so an operator sees the growth.
+   **Owner decision (2026-12-16): WP-4b is reviewed and merged on its own merits; compaction is the next work
+   package, and no release is tagged until compaction lands.** Until then `map_bytes` (the largest tenant's
+   `map.bin`, in bytes) is reported on WS-10's `/metrics` so an operator sees the growth (about 816 MB a day
+   at the measured rate).
 
 ## Owner sign-off checklist
 
