@@ -97,8 +97,9 @@ def route_update_user(self, raw_name: str):
         return
     name = unquote(raw_name)
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not _USERNAME.fullmatch(name):
-        return self._send(404, {"error": "no such user"})
+    # No username-format check here: the store lookup is exact, an unknown name
+    # gets 404 from it, and an account stored under an older, looser create check
+    # must stay reachable so an admin can still disable it.
     err = _unknown(body, _UPDATE_FIELDS)
     if err is None and not body:
         err = "nothing to update: send role, password and/or disabled"
