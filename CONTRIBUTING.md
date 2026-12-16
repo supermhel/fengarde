@@ -187,6 +187,9 @@ ruff check services/ tools/
 # mypy: the per-directory loop in ci.yml's "quality" job (mypy <dir> --explicit-package-bases --ignore-missing-imports)
 ```
 
+To see where a run's time goes, wrap it: `GATE_TIER=fast python tools/gate_timing.py -- bash run_all_tests.sh`.
+The output is unchanged, the exit code is the gate's, and the slowest stanzas are listed at the end.
+
 CI gates the eval tiers. It runs them as parallel jobs (table above), so there is no need to run them on your machine
 first. Run one locally only to reproduce a CI failure.
 

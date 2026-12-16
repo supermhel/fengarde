@@ -40,3 +40,9 @@
   failing headers, and the old block fails it.
 - `docs/guides/ci-gates.md`: each required check and the other CI jobs, with the defect planted for it on a scratch
   branch and the job that went red, the weak spots fixed above, and the ones found but not yet fixed.
+- `services/ws1-collectors/test_syslog_udp.py`: the silence-watchdog test gave the recovery between two outages
+  a 40 ms wall-clock window, so a watchdog thread starved on a loaded gate could miss it and never warn again
+  (red once in #333's fast gate). Every wait is now on ticks the watchdog took. A new control delays every read
+  by five ticks: the old window fails it, and warn-every-tick and never-reset watchdogs fail both tests.
+- `tools/gate_timing.py`: runs the gate unchanged, keeps its exit code, and lists the slowest stanzas, so a slow
+  gate can be traced to the stanzas that cost the time.

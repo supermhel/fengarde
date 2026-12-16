@@ -75,14 +75,15 @@ $PY tools/check_lane_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}";
 $PY tools/check_lane_coverage.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== flake policy: every quarantined flake (.github/flaky-quarantine.yml) is owned, evidenced and inside its 14-day expiry =="; LAST_HEADER="== flake policy: quarantine register =="
 $PY tools/check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
-echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target =="; LAST_HEADER="== CI gate self-checks =="
+echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target; the timing wrapper keeps the exit code =="; LAST_HEADER="== CI gate self-checks =="
 $PY tools/test_gate_summary.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_gate_timing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_prometheus_target_count.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
-$PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
-$PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
 $PY tools/validate_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
