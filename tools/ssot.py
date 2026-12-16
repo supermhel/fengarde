@@ -320,9 +320,10 @@ def cap_problems(f: dict) -> list[str]:
 def newest_first(log: list[dict]) -> list[dict]:
     """Entries newest first: by date, then (same day) by the highest PR number, then by name.
 
-    Dates have day granularity; the PR number breaks a same-day tie by merge order, which the file name does not
-    give. An entry with no PR sorts after a same-day entry that has one. Section 1's "Newest log entry" cell is
-    the first entry of the area in this order.
+    Dates have day granularity; the PR number breaks a same-day tie as a proxy for merge order (PR numbers follow
+    opening order, so a PR opened earlier can merge later), which the file name does not give. An entry with no PR
+    sorts after a same-day entry that has one. Section 1's "Newest log entry" cell is the first entry of the area
+    in this order.
     """
     def key(e: dict) -> tuple[str, int, str]:
         return e["date"], max((n for n in e["prs"] if isinstance(n, int)), default=0), e["name"]
@@ -417,8 +418,8 @@ def report(root: Path) -> list[str]:
         out += ["", f"legacy section 1: {len(rows)} table rows (header included), {f['legacy_not_merged']} say "
                 f"'not merged', longest {max((len(r) for r in rows), default=0)} characters"]
     areas, claim_area = register(root)
-    out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, last change "
-            "'2026-12-31, PR #9999', a history link to the area index):"]
+    out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, newest log "
+            "entry '2026-12-31, PR #9999', a history link to the area index):"]
     worst = 0
     for a in areas:
         ids = sorted(c for c, ar in claim_area.items() if ar == a["slug"])
@@ -480,6 +481,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--root", type=Path, default=root, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:  # migrated titles carry arrows; a Windows console's code page cannot print them
+        reconfigure(encoding="utf-8")
     root = a.root
     try:
         if a.print_index:

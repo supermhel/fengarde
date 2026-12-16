@@ -153,7 +153,7 @@ def good_entry_passes_and_is_indexed():
 
 @case
 def same_day_entries_order_by_highest_pr():
-    # Dates have day granularity: a same-day tie goes to the highest PR number (merge order), not the file name.
+    # Dates have day granularity: a same-day tie goes to the highest PR number (a proxy for merge order), not the file name.
     t = make_tree()
     entry(t, "2026-12-15-zz-earlier.md", "date: 2026-12-15\narea: [evidence]\nprs: [319]", "# Earlier PR\n\nBody.\n")
     entry(t, "2026-12-15-aa-later.md", "date: 2026-12-15\narea: [evidence]\nprs: [300, 329]", "# Later PR\n\nBody.\n")

@@ -16,5 +16,5 @@ attack-shaped storylines, two swap shapes, three 12-level chains and paced churn
 | Item | Evidence | Level |
 |---|---|---|
 | On simulated captures, both reconstructed cells reach n >= 300 from 2 machines with no cold-host children; every planned process raises its planned rule; the old design fails | `lab/windows/test_capture_kit.py` (tier fast) | PROVEN (simulated captures only) |
-| The workload and `run-lab.ps1` refuse to run without their confirm switches, and the refusals come first | `tools/test_lab_sandbox.py` | PROVEN (gate) |
+| The workload and `run-lab.ps1` refuse to run without their confirm switches, and the refusals come first | `tools/test_lab_sandbox.py` | PROVEN (gate, static check of the scripts) |
 | A real capture with the new kit, the real-record controls, a `network_flow` truth basis, a per-storyline grader split | none | NOT RUN / NOT BUILT |
