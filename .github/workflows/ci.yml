@@ -918,8 +918,10 @@ jobs:
         run: node tools/console_e2e/mfa.mjs
       - name: Start Prometheus (observability profile) and wait until every target in infra/prometheus.yml is up
         run: |
-          # Every "- host:port" list item in infra/prometheus.yml, the same pattern prom.mjs reads.
-          want=$(grep -cE '^\s*-\s*[A-Za-z][A-Za-z0-9._-]*:[0-9]+\s*$' infra/prometheus.yml)
+          # Every "- host:port" list item in infra/prometheus.yml (quoted or not, a trailing comment allowed), the same
+          # pattern prom.mjs reads. tools/test_prometheus_target_count.py fails when either count differs from a YAML
+          # parse of the file: a target line this pattern skipped was once a target nobody waited for.
+          want=$(grep -cE '^\s*-\s*"?[A-Za-z][A-Za-z0-9._-]*:[0-9]+"?\s*(#.*)?$' infra/prometheus.yml)
           docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus
           for _ in $(seq 1 40); do
             up=$(curl -s http://127.0.0.1:9090/api/v1/targets | python -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(sum(x.get("health") == "up" for x in t))' || echo 0)

@@ -78,6 +78,9 @@ $PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADE
 echo "== flake policy: every quarantined flake (.github/flaky-quarantine.yml) is owned, evidenced and inside its 14-day expiry =="; LAST_HEADER="== flake policy: quarantine register =="
 $PY tools/check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target =="; LAST_HEADER="== CI gate self-checks =="
+$PY tools/test_gate_summary.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_prometheus_target_count.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -1041,6 +1044,9 @@ if [ "$fail" -eq 0 ]; then
 else
   echo "SOME TESTS FAILED"
   echo "failed invocations (by last section header):"
-  echo "$FAILED" | tr ' ' '\n' | grep -v '^$' | sort -u
+  # Every header is "== ... ==" and FAILED joins them with spaces, so " == == " is exactly a boundary. (Splitting on
+  # every space printed single sorted words -- "S3", "h", "hardened" -- that named no section; CI audit 2026-12-16,
+  # tools/test_gate_summary.py.)
+  printf '%s\n' "$FAILED" | awk '{ s = $0; gsub(/ == == /, " ==\n== ", s); print s }' | sed 's/^ *//' | grep -v '^$' | sort -u
 fi
 exit $fail

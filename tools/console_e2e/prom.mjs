@@ -8,7 +8,7 @@ import { creds, launch, login, sleep, BASE, REPO } from "./lib.mjs";
 // The expected targets are the ones infra/prometheus.yml scrapes (eight since ws10-sealer, 2026-12-08), not a
 // hard-coded count: a new service then has to show up in the panel too. Any "- host:port" list item counts, so a
 // target outside the wsN-name scheme is not skipped.
-const TARGETS = [...fs.readFileSync(path.join(REPO, "infra", "prometheus.yml"), "utf8").matchAll(/^\s*-\s*([A-Za-z][A-Za-z0-9._-]*:\d+)\s*$/gm)].map((m) => m[1]);
+const TARGETS = [...fs.readFileSync(path.join(REPO, "infra", "prometheus.yml"), "utf8").matchAll(/^\s*-\s*"?([A-Za-z][A-Za-z0-9._-]*:\d+)"?\s*(?:#.*)?$/gm)].map((m) => m[1]);
 if (TARGETS.length === 0) throw new Error("no scrape targets found in infra/prometheus.yml");
 const shot = process.argv[2] || "";
 const C = creds();
