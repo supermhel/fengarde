@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       eval: ${{ steps.filter.outputs.eval }}
+      ha: ${{ steps.ha.outputs.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -77,6 +78,34 @@ jobs:
             echo "git diff failed -- running the eval jobs"
           fi
           echo "eval=$run_eval" >> "$GITHUB_OUTPUT"
+      - name: Does this PR touch anything the HA profile boots or job ha-live runs?
+        id: ha
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Pushes to main and manual runs always boot the HA profile.
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "ha=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fail closed, as above: a diff that cannot be read runs the job. The paths: every compose file and
+          # infra script, the index mappings provision-ha installs, all service code (the profile boots every
+          # service, and the job takes about 4 minutes), the HA tools and probes, this workflow, its pinned
+          # requirements and the Makefile.
+          # -z keeps unusual file names intact (grep -z reads NUL-separated names; ^ and $ anchor each name).
+          run_ha=true
+          if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/ha-changed.z"; then
+            if grep -qzE '^(infra/|contracts/opensearch-mappings/|services/|tools/(sentinel_failover_live|chaos_failover_test|chaos_failover_probe|ha_promotion)\.py$|\.github/workflows/ci\.yml$|\.github/ci-requirements/|Makefile$)' "$RUNNER_TEMP/ha-changed.z"; then
+              run_ha=true
+            else
+              run_ha=false
+            fi
+          else
+            echo "git diff failed -- running ha-live"
+          fi
+          echo "ha=$run_ha" >> "$GITHUB_OUTPUT"
 
   fast-gate:
     runs-on: ubuntu-latest
@@ -543,11 +572,11 @@ jobs:
       # test-live, never actually run automatically" shape as the CAS test
       # above before this session fixed it. Needs only a single reachable
       # OPENSEARCH_URL (skips cleanly otherwise), so it belongs here --
-      # unlike test_opensearch_ha_failover_live.py (make test-live only,
-      # deliberately NOT wired here: it needs `docker compose kill` against
-      # a real 3-node HA profile, the same "needs actual multi-container
-      # orchestration control, not just a services: container" reason
-      # `make chaos`/`make ha-verify` also stay out of CI).
+      # unlike test_opensearch_ha_failover_live.py, which kills a node of a
+      # real 3-node HA cluster and so cannot run against a services:
+      # container. It runs in job ha-live (2026-12-15), which boots the HA
+      # profile itself, next to `make ha-verify`; `make chaos` runs in
+      # container-smoke.
       - name: Shared OpenSearchStore survives real concurrent request/response cycles
         env:
           OPENSEARCH_URL: http://localhost:9200
@@ -1062,6 +1091,89 @@ jobs:
           REDIS_PASSWORD=ci-config-check-only \
             docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml \
               --profile ha config >/dev/null
+
+  # README rows cap-ha and intro-built-for (docs/claims.yml): the HA profile, booted and killed. Boots the profile
+  # on fresh volumes (Redis primary + 2 replicas + 3 Sentinels, 3-node OpenSearch, the app services on Sentinel),
+  # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
+  # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
+  # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails (the README's CI-enforced bound); under 5 s
+  # and 7-8 s, outside the 5-7 s seen so far, are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
+  # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
+  # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a
+  # job skipped by `if` is not a pending check. Not a required check (the owner decides that).
+  ha-live:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.ha == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The HA profile as `make ha-up` runs it (Makefile COMPOSE + infra/docker-compose.ha.yml, profile ha).
+      COMPOSE_FILE: infra/docker-compose.yml:infra/docker-compose.ha.yml
+      COMPOSE_PROFILES: ha
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: OpenSearch needs vm.max_map_count >= 262144
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Generate the run's Redis password (masked, never printed)
+        run: |
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          echo "REDIS_PASSWORD=$pw" >> "$GITHUB_ENV"
+      - name: Boot the HA profile on fresh volumes
+        run: docker compose up -d --build
+      - name: Wait for the stack to report healthy
+        # Same wait as container-smoke (ps -a counts exited init jobs; pipe-delimited so an empty Health does not
+        # shift ExitCode). Three OpenSearch nodes forming a cluster take longer than one.
+        run: |
+          expected=$(docker compose config --services | wc -l)
+          for _ in $(seq 1 120); do
+            total=$(docker compose ps -a --services | wc -l)
+            ready=$(docker compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' \
+                    | awk -F'|' '($2=="running" && $3!="starting" && $3!="unhealthy") || ($2=="exited" && $4=="0") {c++} END{print c+0}')
+            if [ "$total" -eq "$expected" ] && [ "$ready" -eq "$expected" ]; then
+              echo "stack running ($ready/$expected)"; exit 0
+            fi
+            sleep 5
+          done
+          echo "stack did not reach healthy within 10 minutes"
+          docker compose ps -a
+          exit 1
+      - name: make ha-verify (two Redis master kills; promotion under 8 s, window state and acked writes kept)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+        run: make ha-verify PYTHON=python
+      - name: OpenSearch store indexes through a survivor after a node kill (round-robin)
+        env:
+          FENGARDE_E2E_STRICT: "1"
+          OPENSEARCH_URL: http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203
+        run: python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
+      - name: Collect service logs on failure or cancel (Redis password scrubbed)
+        if: failure() || cancelled()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ha-logs"
+          docker compose ps -a > "$RUNNER_TEMP/ha-logs/ps.txt" 2>&1 || true
+          docker compose logs --timestamps --no-color > "$RUNNER_TEMP/ha-logs/compose.log" 2>&1 || true
+          # The password is hex (openssl rand -hex), so it is safe as a sed pattern.
+          if [ -n "${REDIS_PASSWORD:-}" ]; then
+            sed -i "s/${REDIS_PASSWORD}/***/g" "$RUNNER_TEMP/ha-logs/ps.txt" "$RUNNER_TEMP/ha-logs/compose.log"
+          fi
+          docker compose logs --tail=200 || true
+      - name: Upload service logs on failure or cancel
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ha-live-logs
+          path: ${{ runner.temp }}/ha-logs/
+          retention-days: 7
+      - name: Teardown
+        if: always()
+        run: docker compose down
 
   actionlint:
     runs-on: ubuntu-latest

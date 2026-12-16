@@ -326,7 +326,7 @@ and released in v0.11.0. Phase 5 ([PR #92](https://github.com/supermhel/fengarde
 | **Agent session links** (ADR-012 S12) | ✅ Works (key-linked, never causal) | An MCP agent's session becomes an `agent` key (`scope_trust: declared`) on its alerts, and two alerts of one session link in the incident graph as key-linked, never causal, even under the strongest sender binding the code knows. The key includes the agent runtime and the sender, so the same session id from another runtime or host does not link. Tested end to end in the gate (`tools/test_agent_session_keys.py`) |
 | Entity resolution (WS-9) | ✅ Works | Deterministic entity ids, idempotent under redelivery |
 | Chaos-tested delivery | ✅ Works | `make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts |
-| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion took 5-7 s in each of five consecutive master kills; no message lost, though one run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin both live-kill-tested |
+| HA profile (Redis Sentinel and 3-node OpenSearch) | ✅ Works, opt-in | `make ha-up`; Sentinel failover (promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435; no acked message lost, though one recorded run saw 420 writes refused with `NOREPLICAS` while replicas re-attached, all later reclaimed) and OpenSearch write round-robin, both live-kill-tested in CI job `ha-live` |
 
 **Analyst workflow**
 

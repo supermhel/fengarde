@@ -383,20 +383,16 @@ def _assert_rules() -> list[str]:
 # Assertion #4: every test_*_live*.py is CI-referenced or on the allowlist.
 # ---------------------------------------------------------------------------
 # Intentionally-not-CI live tests, with the stated reason each entry exists.
+#
+# test_opensearch_ha_failover_live.py left this list when CI job ha-live started running it against the HA
+# profile's 3-node cluster (2026-12-15); it is CI-referenced now.
 LIVE_TEST_ALLOWLIST: dict[str, str] = {
-    # make test-live only (ci.yml comments): requires a multi-node HA
-    # OpenSearch cluster CI does not cheaply provision for the sentinel/HA
-    # failover path.
-    "services/ws3-indexer/storage/test_opensearch_ha_failover_live.py": (
-        "make test-live only -- needs a multi-node HA OpenSearch cluster "
-        "(sentinel/HA failover path); CI runs single-node only."
-    ),
-    # driven by tools/sentinel_failover_live.py against a REAL Redis Sentinel
-    # quorum; requires live Sentinel HA infra (check_test_wiring also lists it
-    # as a documented live-only orphan).
+    # Not invoked by a workflow line itself: tools/sentinel_failover_live.py copies it into the ws4 container and
+    # runs it there (`make ha-verify`, which CI job ha-live runs). check_test_wiring also lists it as a
+    # documented live-only file.
     "services/ws4-detection/test_window_sentinel_failover_live.py": (
-        "run via tools/sentinel_failover_live.py against a live Redis Sentinel "
-        "quorum; requires real Sentinel HA infra CI doesn't host."
+        "run in the ws4 container by tools/sentinel_failover_live.py (make ha-verify, CI job ha-live), "
+        "not by a workflow line directly."
     ),
 }
 
