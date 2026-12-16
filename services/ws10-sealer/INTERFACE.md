@@ -3,8 +3,9 @@
 **Status: a running service, fed by WS-3 (WP-2b, WP-3).** It consumes `seal.leaves` and produces signed
 `seal.checkpoints` and `seal.receipts`, and it is in the compose stack and the hardened profile. Since WP-3, WS-3
 publishes a leaf for every event and alert it stores and indexes the checkpoints and receipts
-(`services/ws3-indexer/seal.py`). The evidence package and `fengarde-verify` do not cite checkpoints yet (WP-4).
-The claim row `evidence-tamper-evident` stays NOT TESTED.
+(`services/ws3-indexer/seal.py`). Since WP-4, the evidence package (v2) cites a signed checkpoint and carries an
+inclusion proof per sealed block, read by WS-3 from this service's tiles through a read-only mount, and
+`fengarde-verify` checks them against a pinned key (`services/ws3-indexer/INTERFACE.md`, ADR-013 WP-4 note).
 There is no Helm chart in this repository, so there is no Helm entry.
 
 ## What exists
@@ -19,7 +20,7 @@ There is no Helm chart in this repository, so there is no Helm entry.
 | `tile_store.py` | The tile store: `DiskTree`, the tenant's Merkle tree on disk. `leaves.bin` plus `nodes.bin`, which holds every complete interior subtree hash in the order appends complete them, at an offset computed from its height and index; roots and proofs read O(log n) hashes. In memory only the right frontier (one hash per set bit of the size). `nodes.bin` is derived: never fsynced, recomputed from `leaves.bin` at every open (`TreeStream`, 1 MiB reads) and rebuilt from the first hash that does not match, into a temporary file that is moved in only after the log has verified. |
 | `sealer.py` | `Sealer`: opens every tenant log under its root at construction (`open_all`) and raises if any one fails. By default each open verifies everything; with `defer_verify=True` (the service) each opens fast, and `tick` skips and `checkpoint` refuses (`NotVouched`) a log until its full verify has passed; leaves recovered without a checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries (such as `.lock`) are listed in `skipped_entries`. `tick` runs each tenant on its own and returns a `TickResult`: the checkpoints written and each failing tenant's error, so one bad tenant does not stop the rest. `reopen` drops a tenant's log and opens it again from disk, the only way past `LogPoisoned`. Also the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
 | `insecure_test_signer.py` | `InsecureTestSigner`: **test only, not a signature**. It is an HMAC-SHA256 that stands in so the store can be tested without a crypto dependency. Anyone holding its secret can forge it, and nobody else can check it. |
-| `ed25519_signer.py` | `Ed25519Signer` (from a seed, a PKCS#8 PEM or a generated key) and `TrustedKeys` (key id to public key; refuses the published small-order key encodings, non-canonical encodings (y >= p) and a second key under an existing id; `verify` returns False, never raises, for an unknown id, a non-bytes body or signature, or a wrong signature). |
+| `ed25519_signer.py` | `Ed25519Signer` (from a seed, a PKCS#8 PEM or a generated key); it re-exports `TrustedKeys`, which lives in `services/shared/ed25519_trust.py` since WP-4 so `fengarde-verify` uses the same code (key id to public key; refuses the published small-order key encodings, non-canonical encodings (y >= p) and a second key under an existing id; `verify` returns False, never raises, for an unknown id, a non-bytes body or signature, or a wrong signature). |
 | `Dockerfile` | python:3.12-slim (digest-pinned), hash-pinned requirements, runs as uid 10001. The image has `/var/lib/fengarde/seal` (the logs) and `/run/fengarde/seal-key` (the key), both 0700. |
 | `test_sealer_core.py`, `test_ed25519_signer.py` | Core tests (WP-2a). |
 | `test_service_e2e.py` | WP-2b, memory bus: a `seal.leaves` message in through the shared runner, a signed `seal.checkpoints` message out. It checks the signature from the message fields and the public key alone, an inclusion proof built from `leaves.bin` on disk against the signed root, and a consistency proof between two checkpoints. Also receipts, dedupe, dead letters, chunking and metrics. |
@@ -207,10 +208,11 @@ case `keys` is swapped later. It is a deny-list on that marker; the allow-list a
 **Where the crypto dependency lands:**
 - ws10 needs Ed25519 **sign** and **verify**: sign to cut checkpoints, verify to re-check stored checkpoints at
   startup.
-- `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). The proposal is an optional extra
-  (`pip install fengarde[sealed]`), so v1 verification keeps its single PyYAML dependency. A v2 signature that
-  cannot be checked because the extra is missing is reported as not verified, never as a pass.
-- ws3 needs nothing: it carries signatures and never checks them.
+- `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). It is the optional extra
+  `sealed` (`pip install -e ".[sealed]"`), so v1 verification keeps its single PyYAML dependency. A v2 signature
+  that cannot be checked because the extra is missing is reported as "SEALS NOT CHECKED", never as a pass.
+- ws3 needs nothing: it carries signatures and never checks them. It reads the tiles read-only
+  (`services/shared/seal_tiles.py`) to compute inclusion proofs and to pick a checkpoint whose root they reproduce.
 
 ## Storage guarantee
 
@@ -249,10 +251,10 @@ The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like e
 
 ## Not built yet
 
-- **WS-3 reading proofs.** WS-10 keeps the tree on disk (`leaves.bin`, `nodes.bin`); WS-3 reading proofs from
-  them (a read-only mount, ADR-013) or asking WS-10 for them is a follow-up before WP-4.
+- **A `doc_id` index.** WS-3 finds a document's sealed versions through the receipts in OpenSearch, which anyone
+  who can write OpenSearch can delete (ADR-013 WP-4 note, item 4). A `doc_id` -> leaf index map kept here,
+  read-only to WS-3, would make "superseded" independent of OpenSearch.
 - **ws3 and ws4 on the allow-list.** Only ws10 reads `shared/tenant_allowlist.py` today; WS-3 still indexes
   any tenant its router accepts, whose documents ws10 then dead-letters (counted, logged).
 - **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
-- **The evidence package and `fengarde-verify` v2** (WP-4), which is what moves `evidence-tamper-evident`.
 - **Helm.** There is no Helm chart in this repository.

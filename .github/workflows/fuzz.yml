@@ -2,51 +2,107 @@ name: Nightly fuzz (coverage-guided, matrix of parsers)
 
 # M1 correctness gate (PLAN_C Tier 1.2): coverage-guided byte-level fuzzing,
 # complementing the value-level Hypothesis property tests that run on every
-# push (see contract-tests in ci.yml). Nightly, not per-push -- a useful fuzz
-# budget is minutes, not seconds, and doesn't belong blocking a PR.
+# push (see contract-tests in ci.yml). The full matrix runs nightly and on
+# manual runs -- a useful fuzz budget is minutes, not seconds.
 on:
   schedule:
     - cron: "17 3 * * *"  # 03:17 UTC daily -- off the hour, avoids the GH Actions stampede
   workflow_dispatch: {}     # manual trigger for on-demand runs
-  # R3-30: run a bounded fuzz smoke on PRs touching parsers/fuzz harness so a
-  # regression in a parser is caught at review time, not only by the nightly.
-  # Scope matrix-heavy fuzzing to the paths that actually recomp jthe harness;
-  # paths-only avoids using PR time on unrelated docs/config changes.
+  # R3-30: fuzz on PRs too, so a parser regression is caught at review time, not only by the nightly.
+  # 2026-12-16: a PR fuzzes only the parsers it touches (tools/ci_fuzz_matrix.py picks them from the diff;
+  # code every harness loads still runs the full matrix). The full 23-parser matrix on every PR held the
+  # runner queue for about an hour. These paths are a superset of what the script can pick
+  # (tools/test_ci_fuzz_matrix.py checks it), so other PRs do not start this workflow at all.
   pull_request:
     paths:
       - "services/ws2-normalization/parsers/**"
-      - "services/ws*/**"
+      - "services/shared/__init__.py"
+      - "services/shared/ocsf.py"
+      - "services/shared/ip_utils.py"
+      - "services/shared/causal_keys.py"
+      - "services/shared/envelope.py"
+      - "services/shared/log.py"
+      - "tools/validate_contract.py"
+      - "contracts/ocsf-event.schema.json"
+      - "tools/check_rule_producers.py"
       - "tools/fuzz/**"
+      - ".github/workflows/fuzz.yml"
+      - ".github/ci-requirements/atheris.txt"
+      - ".github/ci-requirements/yaml.txt"
+      - "tools/ci_fuzz_matrix.py"
+      - "tools/test_ci_fuzz_matrix.py"
 
 # Least-privilege default (Scorecard TokenPermissionsID): fuzzing only reads
 # the repo; corpus cache + crash-artifact upload need no extra token scope.
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older fuzz run; nightly and manual runs are never cancelled.
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.pick.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Which parsers does this run fuzz?
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Nightly and manual runs: every parser, as before. Pull requests: the parsers the diff touches.
+          # Fail closed: any problem computing or reading the diff runs the full matrix.
+          # --no-renames lists BOTH sides of a rename; -z + core.quotePath=false keep unusual file names intact.
+          targets=""
+          if [ "$EVENT" = "pull_request" ]; then
+            if git -c core.quotePath=false diff --name-only --no-renames -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/changed.z"; then
+              # File names come from the PR: stop workflow-command parsing while they are printed.
+              stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+              echo "changed files:"
+              echo "::stop-commands::$stop"
+              tr '\0' '\n' < "$RUNNER_TEMP/changed.z"
+              echo "::$stop::"
+              targets=$(python3 tools/ci_fuzz_matrix.py -z < "$RUNNER_TEMP/changed.z") || targets=""
+            else
+              echo "git diff failed -- running the full matrix"
+            fi
+          fi
+          if ! printf '%s' "$targets" | grep -qE '^\[("[a-z0-9_]+"(,"[a-z0-9_]+")*)?\]$'; then
+            [ "$EVENT" != "pull_request" ] || echo "filter failed or printed '$targets' -- running the full matrix"
+            targets=$(python3 tools/ci_fuzz_matrix.py --all)
+          fi
+          echo "targets: $targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
   fuzz:
+    needs: matrix
+    # An empty list means the PR touches no parser: nothing to fuzz (fuzz is not a required check).
+    if: needs.matrix.outputs.targets != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # L8 (2026-08-06 fix): grew from the original 3 to 5 parsers -- db_audit
-      # (GRANT/priv-parse, FIX-3-adjacent) and vmware_vsphere (VM operation
-      # classification) round out the high-value text parsers.
-      # 2026-08-13 audit: extended to all 21 registered parsers (17 at the 2026-08-13 audit; +mail_gateway, m365_audit 2026-10-14; +suricata_eve, zeek_json WP-1.5).
-      # k8s_audit/cloudtrail/modbus_anomaly/inventory_diff use the run_json
-      # harness (tools/fuzz/_common.py) since their parse() requires
-      # raw['raw'] to already be a dict; every other target uses the
-      # original string-based harness (some of those parsers json.loads a
-      # string internally, so the same harness still exercises their real
-      # field-handling logic, not just the isinstance guard).
+      # One job per registered parser (23 on 2026-12-16, every tools/fuzz/fuzz_<target>.py harness; see
+      # tools/ci_fuzz_matrix.py). k8s_audit/cloudtrail/modbus_anomaly/inventory_diff use the run_json
+      # harness (tools/fuzz/_common.py) since their parse() requires raw['raw'] to already be a dict; every
+      # other target uses the original string-based harness (some of those parsers json.loads a string
+      # internally, so the same harness still exercises their real field-handling logic, not just the
+      # isinstance guard).
       matrix:
-        target: [linux_ssh, cisco_asa, windows_eventlog, db_audit, vmware_vsphere,
-                 generic_syslog, dns_query, cef, sysmon, active_directory,
-                 opcua_audit, n8n_audit, mcp_agent,
-                 k8s_audit, cloudtrail, modbus_anomaly, inventory_diff,
-                 mail_gateway, m365_audit, suricata_eve, zeek_json,
-                 siemens_netsyslog, ruggedcom_ros]
+        target: ${{ fromJSON(needs.matrix.outputs.targets) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
@@ -60,18 +116,20 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Fuzz ${{ matrix.target }} for 10 minutes
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          mkdir -p tools/fuzz/corpus/${{ matrix.target }}
+          mkdir -p "tools/fuzz/corpus/$TARGET"
           cd tools/fuzz
           # Seed with the repo's real parser fixtures (never overwrites cached corpus files): without valid-looking
           # records the mutator plateaus at a few dozen edges (measured 2026-10-20).
           python make_seeds.py "$RUNNER_TEMP/seeds"
           # Explicit skip instead of `cp -n`, whose exit status on a skipped file differs across coreutils versions.
-          for f in "$RUNNER_TEMP/seeds/${{ matrix.target }}/"*; do
+          for f in "$RUNNER_TEMP/seeds/$TARGET/"*; do
             [ -e "$f" ] || continue
-            [ -e "corpus/${{ matrix.target }}/$(basename "$f")" ] || cp "$f" "corpus/${{ matrix.target }}/"
+            [ -e "corpus/$TARGET/$(basename "$f")" ] || cp "$f" "corpus/$TARGET/"
           done
-          python fuzz_${{ matrix.target }}.py -max_total_time=600 corpus/${{ matrix.target }}
+          python "fuzz_$TARGET.py" -max_total_time=600 "corpus/$TARGET"
       - name: Upload crashing input (if any)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

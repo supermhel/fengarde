@@ -23,6 +23,11 @@ license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = ["PyYAML>=6.0.2,<7"]
 
+[project.optional-dependencies]
+# fengarde-verify --trusted-key: Ed25519 checkpoint signatures of a v2 evidence package
+# (ADR-013 WP-4). Without it the seals are reported NOT CHECKED, never passed.
+sealed = ["cryptography>=44"]
+
 [project.scripts]
 fengarde-demo = "fengarde_demo:main"
 fengarde-verify = "verify_evidence:main"

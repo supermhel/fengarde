@@ -29,7 +29,15 @@ def check(cond, msg):
 
 def strip(x):
     if isinstance(x, dict):
-        return {k: strip(v) for k, v in x.items() if k not in WALL_CLOCK}
+        drop = set(WALL_CLOCK)
+        # Evidence package v2 (ADR-013 WP-4): the manifest block covers built_at_ms, so its
+        # content_hash and the chain head move with the wall clock too. Every other block hash
+        # and the package_id are still compared.
+        if x.get("type") == "manifest":
+            drop.add("content_hash")
+        if "head_hash" in x and "block_count" in x:
+            drop.add("head_hash")
+        return {k: strip(v) for k, v in x.items() if k not in drop}
     if isinstance(x, list):
         return [strip(v) for v in x]
     return x

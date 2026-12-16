@@ -354,7 +354,8 @@ def block_claims(f: dict) -> str:
             if e.get("cmd"):
                 item += f' <code>{esc(e["cmd"])}</code>'
             ev.append(f"<li>{item}</li>")
-        where = r["source"] + (f" › {r['readme']}" if r.get("readme") else "")
+        anchor = r.get("readme") or r.get("anchor")
+        where = r["source"] + (f" › {anchor}" if anchor else "")
         note = (f'<details><summary data-i18n="cl_note">x</summary><p>{esc_code(r["note"])}</p></details>'
                 if r.get("note") else "")
         out.append(

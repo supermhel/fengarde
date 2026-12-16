@@ -107,7 +107,23 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   open, and a longer value applies to tenants first seen afterwards.
 - `INVENTORY_BUS_HEALTH_PORT` (default `8006`) — health/metrics port for the
   opt-in bus consumer (`runner.serve`'s per-topic acked/failed/deadlettered
-  counters + the API's auth-failure slow counter; gap-hunt #8).
+  counters + the API's auth-failure slow counter; gap-hunt #8). It answers only
+  while the consumer runs: while a restart waits out its back-off, the port is
+  closed, so the healthcheck reports unhealthy. A 200 carries
+  `bus_consumer_restarts`; `/metrics` carries
+  `ws6_inventory.bus_consumer_restarts_total`.
+- `INVENTORY_BUS_RESTART_BACKOFF_MAX_S` (default `30`) — the bus consumer is
+  supervised (R3-1, `bus_consumer.py::run_supervised`). When it dies (`Bus()`
+  fails, or the runner's worker thread ends), it is restarted after 1 s, 2 s,
+  4 s, ... capped at this value. Each restart is logged with the error class.
+  A run of 60 s or more resets the streak.
+- `INVENTORY_BUS_MAX_RESTARTS` (default `10`) — failures in a row before WS-6
+  exits with code 1, so the container restart policy restarts it (the API
+  alone would keep an exit-less process alive). `0` = never exit; then the
+  container stays unhealthy until the bus comes back. For both settings an
+  invalid value (non-numeric, `inf`, `nan`, negative, or a fraction for the
+  count) is logged and replaced by the default; a cap below 1 s is raised
+  to 1 s.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):

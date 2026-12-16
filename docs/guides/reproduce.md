@@ -165,6 +165,37 @@ package from a running stack comes from `GET /incidents/{id}/evidence`.
   as a known limit). Nor does it show that the stored alerts and events are the ones originally
   ingested. See limitations.
 
+### Checking an evidence package offline
+
+This subsection was in the README's Quickstart until 2026-12-16, when the README was shortened;
+the wording is unchanged.
+
+```sh
+fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
+fengarde-verify pkg.json                     # or: python tools/verify_evidence.py pkg.json
+fengarde-verify fixtures/evidence/sample-evidence-package.json   # committed synthetic sample
+```
+
+[`tools/verify_evidence.py`](../../tools/verify_evidence.py) runs WS-3's own `verify_evidence_package()` on the
+file, with no stack, network or service config (it loads one standard-library-only module). It prints
+`PASS`, or one line per failure naming the block (exit 1); a test flips one byte of the sample and
+expects the failure ([`tools/test_verify_evidence.py`](../../tools/test_verify_evidence.py)).
+
+What a PASS covers: the chained blocks (the incident, its alerts, their events and the graph). Their
+content hashes, `prev_hash` links, the chain head, the block count and the `package_id` all recompute,
+so an edit to any of those blocks after export is caught and named.
+
+What a PASS does **not** cover:
+
+- **Fields no hash covers.** The top-level `tenant_id`, `primary_alert_id`, `built_at_ms` and
+  `provenance` (the alert-to-event join list), any extra top-level key, and any extra key added inside
+  a block can be edited and the file still passes. Treat them as unverified. The test pins this as a
+  known limit, so the fix (roadmap S1) has to flip it.
+- **The store.** The package is rebuilt from the store on each request and is not signed or anchored
+  outside it, so a changed store, or blocks re-hashed end to end, gives a package that also passes.
+  It does not show that the alerts and events are the ones originally ingested. A signature or
+  external anchor is roadmap item S1, not built.
+
 ## Limitations
 
 Read these before you quote a result.
@@ -177,12 +208,17 @@ Read these before you quote a result.
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. Nothing is extrapolated to other hardware; see
   [`docs/guides/sizing.md`](sizing.md) and [`benchmark/loadtest.md`](../../benchmark/loadtest.md).
-- **Evidence is rebuilt, not sealed.** The evidence package is built from the store on each request and
-  verified in the same call. It is not signed, not persisted and not anchored outside the store, and its
-  top-level metadata is hashed by nothing. A verifier PASS therefore means "the blocks are consistent
-  with their chain", not "unchanged since ingest"; whoever can change the store can produce a new
-  package that also passes. A signature or external anchor is roadmap
-  item S1, not built. Claim row `evidence-tamper-evident` stays NOT TESTED until it is.
+- **Evidence is rebuilt, not sealed as a whole: only sealed blocks are checked against the seal.** The evidence package is built
+  from the store on each request. Since ADR-013 WP-4 it is v2: each alert and event block that WS-10 has
+  sealed carries an inclusion proof against a signed checkpoint, and a manifest block covers the
+  top-level metadata. `fengarde-verify --trusted-key HEX` then detects a change made to a sealed alert or
+  event after sealing. Claim row `evidence-tamper-evident` is PASS for sealed blocks against a pinned
+  key; it is gate-tested and not run on a live stack. Without `--trusted-key`, and for v1 packages such as the
+  committed sample, a PASS still means only "the blocks are consistent with their chain". Incident and
+  graph blocks are not sealed, the seal log is local rather than write-once (the host admin is not
+  covered), a document changed together with all its receipts deleted reads unsealed (a pinned key fails
+  it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
+  a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. Real triage needs a local Ollama (`OLLAMA_URL`).
 - **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic
