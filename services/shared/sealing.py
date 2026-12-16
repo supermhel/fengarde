@@ -149,6 +149,32 @@ def doc_leaf_input(tenant_id: str, doc_type: str, doc_id: str, doc_hash: str) ->
                            _require_hex("doc_sha256", doc_hash)])
 
 
+#: The longest document leaf input WS-10 seals, in bytes of canonical JSON
+#: (review of #340, M1). WS-10's index stores every input on one inputs.log
+#: line (`seal_index`), so a longer one could only be stored as a gap, and a
+#: gap moves the signed `map_from` up for good. A longer leaf is refused at the
+#: edges instead (WS-3 does not publish it, WS-10 dead-letters it): that one
+#: document stays unsealed, visibly and counted, and no gap opens. This caps the
+#: doc_id: with the fixed parts (scheme, tenant, type, hash: about 150 bytes) a
+#: doc_id may take about 3,800 bytes once JSON-escaped (a non-ASCII character
+#: escapes to 6 or 12 bytes).
+MAX_DOC_LEAF_INPUT = 4000
+
+
+class LeafTooLong(ValueError):
+    """A document leaf input longer than MAX_DOC_LEAF_INPUT (its doc_id is too long)."""
+
+
+def sealable_doc_leaf_input(tenant_id: str, doc_type: str, doc_id: str, doc_hash: str) -> bytes:
+    """`doc_leaf_input`, refusing one WS-10 would not seal: raises LeafTooLong
+    (a ValueError) when it is longer than MAX_DOC_LEAF_INPUT bytes."""
+    leaf_input = doc_leaf_input(tenant_id, doc_type, doc_id, doc_hash)
+    if len(leaf_input) > MAX_DOC_LEAF_INPUT:
+        raise LeafTooLong(f"doc_id too long to seal: the leaf input is {len(leaf_input)} bytes, "
+                          f"at most {MAX_DOC_LEAF_INPUT}")
+    return leaf_input
+
+
 # --- RFC 9162 tree hashing --------------------------------------------------
 
 def leaf_hash(leaf_input: bytes) -> bytes:

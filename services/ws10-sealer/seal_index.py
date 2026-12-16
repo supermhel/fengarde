@@ -48,6 +48,8 @@ H = sealing.HASH_SIZE
 NO_INPUT = b"-"
 LOCAL_KEYS = ("catchup_bytes", "inputs_bytes", "map_ptr", "map_records")
 _MAX_STORED_INPUT = st.MAX_INPUT_LINE - 24
+# Every document leaf WS-10 accepts fits one inputs.log line (review of #340, M1).
+assert sealing.MAX_DOC_LEAF_INPUT <= _MAX_STORED_INPUT
 
 
 class IndexCorrupt(Exception):

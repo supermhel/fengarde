@@ -133,7 +133,8 @@ class LeafPublisher:
         self.bus = bus
         self.clock = clock or (lambda: int(time.time() * 1000))
         self._log = log
-        self.stats = {"leaves_published": 0, "leaf_publish_errors": 0, "leaves_unhashable": 0}
+        self.stats = {"leaves_published": 0, "leaf_publish_errors": 0, "leaves_unhashable": 0,
+                      "leaves_unsealable": 0}
 
     def leaf_for(self, doc: Any) -> dict | None:
         """The leaf message for `doc`, or None when it is not sealed (not an
@@ -154,6 +155,17 @@ class LeafPublisher:
             self._warn("document not sealed: not canonical JSON", doc_type=doc_type,
                        error=type(exc).__name__)
             return None
+        try:
+            sealing.sealable_doc_leaf_input(tenant, doc_type, doc_id, h)
+        except sealing.LeafTooLong:
+            # Review of #340, M1: WS-10 would dead-letter it; the document stays unsealed (its
+            # evidence block reads unsealed), counted here, and no gap opens in WS-10's index.
+            self.stats["leaves_unsealable"] += 1
+            self._warn("document not sealed: doc_id too long to seal", doc_type=doc_type,
+                       doc_id_chars=len(doc_id))
+            return None
+        except ValueError:
+            pass                                   # WS-10 refuses it with its own reason
         return {"v": 1, "tenant_id": tenant, "doc_type": doc_type, "doc_id": doc_id,
                 "doc_sha256": h, "recorded_at_ms": int(self.clock())}
 

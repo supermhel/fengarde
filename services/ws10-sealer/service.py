@@ -104,6 +104,12 @@ class InvalidLeaf(ValueError):
     """A `seal.leaves` message that does not match the contract."""
 
 
+class UnsealableLeaf(InvalidLeaf):
+    """A valid document whose leaf input is longer than
+    `sealing.MAX_DOC_LEAF_INPUT` (its doc_id is too long): dead-lettered and
+    counted, so it stays unsealed and no gap opens (review of #340, M1)."""
+
+
 def parse_leaf(payload: Any) -> dict:
     """Validate one `seal.leaves` payload; returns the fields used. Raises
     InvalidLeaf with a reason that names the field, never the content."""
@@ -119,10 +125,16 @@ def parse_leaf(payload: Any) -> dict:
         raise InvalidLeaf("tenant_id must be a non-empty string")
     try:
         log_store.tenant_dir(Path("."), tenant)                     # the store's tenant-id rules
-        leaf_input = sealing.doc_leaf_input(tenant, payload.get("doc_type"), payload.get("doc_id"),
-                                            payload.get("doc_sha256"))
+        leaf_input = sealing.sealable_doc_leaf_input(tenant, payload.get("doc_type"), payload.get("doc_id"),
+                                                     payload.get("doc_sha256"))
+    except sealing.LeafTooLong as exc:
+        raise UnsealableLeaf(str(exc)) from None
     except ValueError as exc:
         raise InvalidLeaf(str(exc)) from None
+    if not seal_index.storable(tenant, leaf_input):
+        # Never reached for a leaf built above (MAX_DOC_LEAF_INPUT fits a line); kept so that no
+        # seal.leaves message can ever be stored as a gap, which moves map_from up for good.
+        raise UnsealableLeaf("the leaf input cannot be stored in WS-10's index")
     return {"tenant_id": tenant, "doc_type": payload["doc_type"], "doc_id": payload["doc_id"],
             "doc_sha256": payload["doc_sha256"], "leaf_input": leaf_input,
             "leaf_hash": sealing.leaf_hash(leaf_input)}
@@ -143,8 +155,8 @@ def parse_catchup(payload: Any) -> dict:
         raise InvalidLeaf("tenant_id must be a non-empty string")
     try:
         log_store.tenant_dir(Path("."), tenant)
-        leaf_input = sealing.doc_leaf_input(tenant, payload.get("doc_type"), payload.get("doc_id"),
-                                            payload.get("doc_sha256"))
+        leaf_input = sealing.sealable_doc_leaf_input(tenant, payload.get("doc_type"), payload.get("doc_id"),
+                                                     payload.get("doc_sha256"))
     except ValueError as exc:
         raise InvalidLeaf(str(exc)) from None
     return {"tenant_id": tenant, "leaf_index": li, "leaf_input": leaf_input}
@@ -224,6 +236,7 @@ class SealerService:
         self.fatal: str | None = None
         self.last_tick_ms: int | None = None
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
+                         "unsealable_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
                          "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0,
                          "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
@@ -231,6 +244,7 @@ class SealerService:
                          "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0,
                          "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0}
         self.tenants_allowed = tenants
+        self._catchup_warned: dict[str, int] = {}       # tenant -> frontier last warned about (L2)
         if tenants is not None and tenants.stale is not None:
             self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
         self.verify_backoff_s = 0.0                      # longest back-off of a failing log (verify_all); a metric
@@ -327,8 +341,13 @@ class SealerService:
                 except Exception as produce_exc:  # noqa: BLE001 -- not acked, redelivered
                     results[i] = produce_exc
                     continue
-                self.counters["invalid_deadlettered"] += 1
-                _log.warn("invalid seal.leaves message dead-lettered", reason=str(exc))
+                if isinstance(exc, UnsealableLeaf):
+                    self.counters["unsealable_deadlettered"] += 1
+                    _log.warn("seal.leaves message dead-lettered: doc_id too long to seal; the document stays "
+                              "unsealed", reason=str(exc), total=self.counters["unsealable_deadlettered"])
+                else:
+                    self.counters["invalid_deadlettered"] += 1
+                    _log.warn("invalid seal.leaves message dead-lettered", reason=str(exc))
                 continue
             if inner is not None:
                 self.counters["requeued_leaves"] += 1      # a requeued entry that holds a valid leaf
@@ -466,11 +485,17 @@ class SealerService:
                                                            self.clock())
                         for s in statuses:
                             self.counters[f"catchup_{s}"] += 1
-                        if "gap" in statuses:
-                            log = self.sealer.tenant(tenant)
-                            _log.warn("catch-up stopped at a gap: the leaf below the run held has no matching "
-                                      "receipt; documents below it keep the WP-4 limits", tenant=tenant,
-                                      next_needed=log.index.frontier - 1)
+                        if "gap" in statuses or "refused" in statuses:
+                            # One warning per stop, not per batch (review of #340, L2): a replay past a
+                            # refused or missing record sends many batches that all stop at the same leaf.
+                            frontier = self.sealer.tenant(tenant).index.frontier
+                            if self._catchup_warned.get(tenant) != frontier:
+                                self._catchup_warned[tenant] = frontier
+                                _log.warn("catch-up stopped: the leaf below the run held has no matching record "
+                                          "(refused or missing); documents below it keep the WP-4 limits",
+                                          tenant=tenant, next_needed=frontier - 1,
+                                          refused=self.counters["catchup_refused"],
+                                          gap=self.counters["catchup_gap"])
                     except log_store.LogPoisoned as exc:
                         self._poisoned(tenant, exc)
                         err = exc
