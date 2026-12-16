@@ -31,7 +31,8 @@ from shared.envelope import SCHEMA_VERSION, default_tenant, new_trace_id
 # which parses fine but then FAILS Contract A's endpoint pattern -> the whole event
 # is dead-lettered. Attacker-controllable via a "from <ip>" field in a log line, so
 # an out-of-range address must simply not be captured (fall back to meta.ip / none).
-IPV4 = r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+# ``[0-9]``, not ``\d``: Python's ``\d`` also matches other Unicode digits, which Contract A's pattern rejects.
+IPV4 = r"(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
 
 
 # OCSF severity_id values (Contract A).

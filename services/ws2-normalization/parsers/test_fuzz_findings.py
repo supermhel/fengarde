@@ -81,6 +81,12 @@ check(valid_ip("%eth0") is None and valid_ip("1.2.3.4%x") == "1.2.3.4", "bare zo
 ev = parse("db_audit", {"ip": "::%" + chr(0x8a) * 8, "operation": "SELECT", "object": "t", "user": "u", "host": "h"})
 check(ev is None or validate(ev) == [], f"db_audit with a zone-id ip must stay schema-valid: {ev and validate(ev)}")
 
+# cisco_asa: a non-ASCII digit (U+06F9) passed the shared IPV4 regex's ``\d``, and the address reached dst_endpoint
+# (cisco_asa fuzz job, PR #341, once the contract validator matched ``\d`` as ASCII only).
+ev = parse("cisco_asa", "%ASA-6-3:to 0.20.\u06f9.0/8src\r=.2924 src\r1.0.2.0/91804")
+check(ev is not None and "dst_endpoint" not in ev, f"asa: a non-ASCII-digit address must be dropped: {ascii(ev)}")
+check(ev is not None and ev.get("src_endpoint", {}).get("ip") == "1.0.2.0", "asa: the ASCII source address is kept")
+
 if FAILS:
     for f in FAILS:
         print("[FAIL]", f)
