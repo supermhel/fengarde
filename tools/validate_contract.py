@@ -51,6 +51,8 @@ def _schema_regex(pattern: str) -> "re.Pattern[str]":
     ``$`` becomes ``\\Z``. Escaped ``\\$`` and ``$`` inside ``[...]`` stay literal.
 
     ``re.ASCII`` because ECMA-262's ``\\d`` is ``[0-9]`` only, while Python's also matches other Unicode digits.
+    It also narrows ``\\s``, where ECMA-262 does match Unicode whitespace: no schema pattern uses ``\\s``, and
+    ``test_validate_contract.py`` fails if one starts to.
     """
     out, in_class, i = [], False, 0
     while i < len(pattern):

@@ -439,8 +439,9 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   after one other token's 200 000 drops). Colluding identities shrink the
   share: about 32 768 of them dropping one host each (42 769 records from
   distinct peer addresses, about 2 s) make the tracker forget a sender's
-  single entry, and fewer are needed when that sender holds more (22 769 when
-  it holds 10 000). The wrong-parent link is then possible again.
+  single entry. When that sender holds more, fewer make it forget its oldest
+  entry (22 769 for the oldest of 10 000; forgetting all 10 000 takes
+  65 535). The wrong-parent link is then possible again for a forgotten host.
   Reservations do not apply to this table. Path to yes, not built: apply the
   reserved shares to it too, and count all token-less identities as one
   sender. Reconstructed links are never causal.

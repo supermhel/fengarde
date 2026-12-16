@@ -192,6 +192,22 @@ class TestSchemaPatternEndAnchor(unittest.TestCase):
             errs = vc.validate_event(ev, self.schema)
             self.assertTrue(any("src_endpoint.ip" in e for e in errs), f"{ip!r}: {errs}")
 
+    def test_no_schema_pattern_uses_a_class_that_re_ascii_narrows_past_ecma(self):
+        # re.ASCII gives ECMA-262's \d, \w and \b, but ECMA-262's \s also matches Unicode whitespace.
+        def patterns(node):
+            if isinstance(node, dict):
+                if isinstance(node.get("pattern"), str):
+                    yield node["pattern"]
+                for v in node.values():
+                    yield from patterns(v)
+            elif isinstance(node, list):
+                for v in node:
+                    yield from patterns(v)
+
+        found = list(patterns(self.schema))
+        self.assertTrue(found, "no pattern found: the walk is broken")
+        self.assertEqual([p for p in found if "\\s" in p or "\\S" in p], [])
+
     def test_translation_keeps_literal_dollars(self):
         rx = vc._schema_regex
         self.assertIsNotNone(rx(r"^a$").search("a"))

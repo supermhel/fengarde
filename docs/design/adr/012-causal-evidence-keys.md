@@ -928,7 +928,8 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    host's time and probe R's wrong link came back; once the table was full, 32 768 records did. What remains:
    colluding identities split the table like hosts and shrink the share; about 32 768 identities that each drop one
    host make it forget a sender's single entry (42 769 records from distinct peer addresses, 2.0 s on a dev host, did;
-   UDP addresses can be spoofed), and fewer are needed when that sender holds more (22 769 when it holds 10 000).
+   UDP addresses can be spoofed). When that sender holds more, fewer make it forget its oldest entry (22 769 for the
+   oldest of 10 000; forgetting all 10 000 takes 65 535).
    Reservations do not apply to this table. Path to yes, not built: apply the reserved shares to it too, and count all
    token-less identities as one sender. A
    covered time in the future (a host whose last epoch is future-dated when dropped) blocks that host's links until
