@@ -101,8 +101,8 @@ def adapt(payload: dict) -> dict:
     cid = raw.get("docker_id")
     cname = raw.get("docker_name")
     # Both go verbatim into the RFC 3164 line: accept only real-looking identifiers so a crafted name cannot forge header text.
-    cid = cid if isinstance(cid, str) and _ID_RE.match(cid) else None
-    cname = cname if isinstance(cname, str) and _NAME_RE.match(cname) else None
+    cid = cid if isinstance(cid, str) and _ID_RE.fullmatch(cid) else None
+    cname = cname if isinstance(cname, str) and _NAME_RE.fullmatch(cname) else None
     raw_time = raw.get("time")
     stamp = _rfc3164_date(raw_time) if isinstance(raw_time, str) else None
     # No identifier (or no useable time) -> nothing honest to build a header

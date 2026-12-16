@@ -72,7 +72,7 @@ def route_create_user(self):
     err = _unknown(body, _CREATE_FIELDS)
     username, password, role = body.get("username"), body.get("password"), body.get("role")
     tenant = body.get("tenant_id") or session.tenant_id
-    if err is None and (not isinstance(username, str) or not _USERNAME.match(username)):
+    if err is None and (not isinstance(username, str) or not _USERNAME.fullmatch(username)):
         err = "username must be 1-64 chars of letters, digits, _ . @ - (starting with a letter or digit)"
     if err is None:
         err = password_problem(password)
@@ -97,8 +97,9 @@ def route_update_user(self, raw_name: str):
         return
     name = unquote(raw_name)
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not _USERNAME.match(name):
-        return self._send(404, {"error": "no such user"})
+    # No username-format check here: the store lookup is exact, an unknown name
+    # gets 404 from it, and an account stored under an older, looser create check
+    # must stay reachable so an admin can still disable it.
     err = _unknown(body, _UPDATE_FIELDS)
     if err is None and not body:
         err = "nothing to update: send role, password and/or disabled"

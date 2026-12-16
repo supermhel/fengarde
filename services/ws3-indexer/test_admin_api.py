@@ -15,6 +15,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -131,6 +132,9 @@ def test_create_user_validation_csrf_audit():
                          ({**new, "role": "root"}, "unknown role"),
                          ({**new, "is_admin": True}, "unknown field"),
                          ({**new, "username": "../x"}, "bad username"),
+                         ({**new, "username": "bob\n"}, "username ending in LF"),
+                         ({**new, "username": "bob\r\n"}, "username ending in CRLF"),
+                         ({**new, "username": "bob\r"}, "username ending in CR"),
                          ({**new, "tenant_id": "a/b"}, "bad tenant")):
             code, body, _ = _request(port, "POST", "/users", bad, cookie=ck, csrf=cs)
             check(code == 400, f"POST /users with {why} must 400, got {code} {body}")
@@ -154,7 +158,7 @@ def test_create_user_validation_csrf_audit():
 
 
 def test_update_user_role_password_disable_and_session_revocation():
-    srv, port, _, audit = _setup()
+    srv, port, users, audit = _setup()
     try:
         ck, cs = _login(port, "root", ADMIN_PW)
         ana_ck, _ = _login(port, "ana", ANALYST_PW)
@@ -186,6 +190,19 @@ def test_update_user_role_password_disable_and_session_revocation():
             check(code == 400, f"PATCH with {why} must 400, got {code}")
         code, _, _ = _request(port, "PATCH", "/users/nobody", {"role": "analyst"}, cookie=ck, csrf=cs)
         check(code == 404, f"PATCH unknown user must 404, got {code}")
+        # An account stored under an older, looser create check must stay reachable by PATCH so an
+        # admin can disable it; a name that is not stored still gets 404 from the store lookup.
+        for odd in ("eve\n", "eve\r\n", "eve\r"):
+            users.create_user(odd, "eve-password-123", role="analyst", tenant_id="acme")
+            code, body, _ = _request(port, "PATCH", "/users/" + quote(odd), {"disabled": True}, cookie=ck, csrf=cs)
+            check(code == 200 and body.get("disabled") is True and users.get_user(odd)["disabled"],
+                  f"PATCH disabled of a stored name ending {odd[3:]!r} must 200 and disable it, got {code} {body}")
+            check(users.verify_login(odd, "eve-password-123") is None,
+                  f"a disabled stored name ending {odd[3:]!r} must fail login")
+            check(users.get_user("eve") is None, "disabling a stored odd name must not create or touch 'eve'")
+            code, _, _ = _request(port, "PATCH", "/users/" + quote("ghost" + odd[3:]), {"disabled": True},
+                                  cookie=ck, csrf=cs)
+            check(code == 404, f"PATCH of an unknown name ending {odd[3:]!r} must 404, got {code}")
 
         upd = [e for e in audit.entries if e["event"] == "user_update"]
         check(any(e["detail"]["changed"] == ["password"] for e in upd), f"password reset must audit changed=[password]: {upd}")

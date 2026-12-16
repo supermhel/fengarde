@@ -538,6 +538,37 @@ def test_journald_receipt_time_fallback():
           f"the entry's own timestamp must win: {out['raw']!r}")
 
 
+def test_identifiers_match_whole_value():
+    """Header fields are checked as whole values: a line ending after a valid identifier is refused, never copied
+    into the rebuilt line. The plain fixtures still adapt."""
+    j, d = dict(fluentbit_journald.FIXTURE), dict(docker_json.FIXTURE)
+    no_ident = {k: v for k, v in j.items() if k != "SYSLOG_IDENTIFIER"}
+    only_id = {k: v for k, v in d.items() if k != "docker_name"}
+    only_name = {k: v for k, v in d.items() if k != "docker_id"}
+
+    def run(mod, rec):
+        payload = {"source_type": "generic_syslog", "raw": rec, "meta": {}}
+        return payload, mod.adapt(payload)
+
+    for mod, rec in ((fluentbit_journald, j), (docker_json, only_id), (docker_json, only_name)):
+        p, out = run(mod, rec)
+        check(out is not p and isinstance(out.get("raw"), str),
+              f"{mod.__name__}: the plain fixture {rec!r} must still adapt")
+    _, out = run(fluentbit_journald, j)
+    check(out["raw"].split(": ", 1)[0].endswith("web01 sshd[2154]"),
+          f"journald: a plain pid must still be kept, got {out['raw']!r}")
+    for end in ("\n", "\r\n", "\r"):
+        for mod, rec, field in ((fluentbit_journald, j, "_HOSTNAME"), (fluentbit_journald, j, "SYSLOG_IDENTIFIER"),
+                                (fluentbit_journald, no_ident, "_COMM"), (docker_json, only_id, "docker_id"),
+                                (docker_json, only_name, "docker_name")):
+            p, out = run(mod, {**rec, field: rec[field] + end})
+            check(out is p, f"{mod.__name__}: {field} ending {end!r} must leave the record unchanged, got {out!r}")
+        _, out = run(fluentbit_journald, {**j, "_PID": j["_PID"] + end})
+        header = out["raw"].split(": ", 1)[0] if isinstance(out.get("raw"), str) else ""
+        check(header.endswith("web01 sshd"),
+              f"journald: a _PID ending {end!r} must be dropped from the header, got {out.get('raw')!r}")
+
+
 def main():
     tests = [test_fluentbit_winevtlog_sysmon_fixture,
              test_fluentbit_winevtlog_security_fixture,
@@ -553,6 +584,7 @@ def main():
              test_review_fixes_pr150,
              test_review2_pr153,
              test_journald_receipt_time_fallback,
+             test_identifiers_match_whole_value,
              test_extreme_value_sweep_adapters]
     for t in tests:
         t()
