@@ -44,6 +44,15 @@ def test_stamp_meta_idempotent():
           "stamp_meta must not regenerate tenant_id on a second call")
 
 
+def test_tenant_id_validation():
+    from shared.envelope import valid_tenant_id
+    for good in ("default", "acme", "acme-corp", "a", "a" * 63, "0x1"):
+        check(valid_tenant_id(good), f"valid_tenant_id must accept {good!r}")
+    for bad in ("acme\n", "acme\r\n", "acme\r", "\nacme", "acme\x00", "ACME", "-acme", "acme-", "",
+                "a" * 64, "acme corp", "acme_corp", None, 7):
+        check(not valid_tenant_id(bad), f"valid_tenant_id must refuse {bad!r}")
+
+
 def test_default_tenant_env():
     old = os.environ.pop("TENANT_ID", None)
     try:
@@ -94,6 +103,7 @@ def test_base_event_without_meta_still_works():
 
 def main():
     test_stamp_meta_idempotent()
+    test_tenant_id_validation()
     test_default_tenant_env()
     test_new_trace_id_unique()
     test_base_event_propagates_meta_envelope()

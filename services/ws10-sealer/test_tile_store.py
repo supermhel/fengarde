@@ -380,7 +380,8 @@ def _service_restart():
 def bench(n: int) -> None:
     """`python services/ws10-sealer/test_tile_store.py --bench 1000000`: build an
     n-leaf log, reopen it (every checkpoint re-verified) and print the time and
-    the tracemalloc peak. The source of the start-time figures in the docs."""
+    the tracemalloc peak; then the service's fast open (`fast=True`) and its
+    background `verify_files`. The source of the start-time figures in the docs."""
     import time
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -396,6 +397,14 @@ def bench(n: int) -> None:
         _, held, peak = _measure(lambda: open_log(root))
         print(f"[bench] {n} leaves: reopen {took:.1f} s; held {held // 1024} KiB, peak {peak // 1024} KiB; "
               f"files {sizes}")
+        t = time.perf_counter()
+        fast = log_store.TenantLog(root, "t1", its.verifier(K1), fast=True)
+        took_fast = time.perf_counter() - t
+        t = time.perf_counter()
+        res = fast.verify_files(fast.verify_job())
+        took_verify = time.perf_counter() - t
+        print(f"[bench] {n} leaves: fast open {took_fast * 1000:.0f} ms ({fast.open_mode}); "
+              f"background verify {took_verify:.1f} s ({'ok' if res.ok else res.kind})")
 
 
 def main() -> int:

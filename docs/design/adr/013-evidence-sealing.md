@@ -300,20 +300,29 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
 | 5 | B (TSA) and/or C (Rekor)? | Both built as opt-ins, off by default; the docs say an eIDAS-qualified TSA is needed for legal weight, and that Rekor publicly reveals that a deployment exists and when it is active |
 | 6 | Backfill? | An opt-in command whose checkpoints are labelled "state at backfill time, not arrival" |
 
-## WP-3 implementation note (2026-12-15, owner confirmation pending)
+## WP-3 implementation note (2026-12-15, confirmed by the owner 2026-12-15)
 
 WP-3 (PR #319) reads "the document **as first recorded**" (decision, document leaves) as **each version
 WS-3 writes from the bus**: an event's normalized copy and its scored copy (with `siem.score`) are two
 leaves, and each alert re-emission WS-3 writes is one. In a batch, repeats of one id coalesce to one write
-and one leaf, for the payload written. The unsealed fields are exactly `triage`.
+and one leaf, for the payload written. The unsealed fields are exactly `triage`. The owner confirmed this
+reading on 2026-12-15.
+
+Where the leaf comes from: WS-3 publishes a version's leaf **after** OpenSearch has stored it and before it
+acks the bus message (write, then leaf, then ack). A failed write publishes no leaf, a failed publish leaves
+the message unacked so it is redelivered, and in a batch only the payloads the bulk call stored are sealed
+(`services/ws3-indexer/main.py`; `test_seal.py`: failed write -> no leaf, failed publish -> unacked, batch
+seals only written versions). So every sealed version is one OpenSearch really held, and a stored copy that
+matches an older sealed version is an older write, not a failed one.
 
 Consequence: a document rolled back in OpenSearch to an EARLIER sealed version (the normalized copy of a
 scored event; an earlier emission of an alert, with fewer `event_ids`) still has a receipt. "Has a
-receipt" therefore proves only that the content was sealed at some point, not that it is the latest
-version. WP-4's verifier must report a document's sealed versions (receipts by `doc_id`, in leaf order),
-and the package must show a stored copy that is not the newest sealed version. Sealing only the first
-version instead would leave every scored event and every re-emitted alert unverifiable. The owner confirms
-this reading, or picks another, before WP-4.
+receipt" therefore proves only that the content was **sealed at some point**, not that it is the latest
+version, and until WP-4 every claim says exactly that. WP-4's verifier reports a document's sealed versions
+(receipts by `doc_id`, in leaf order) and gives a stored copy that matches an older sealed version its own
+result, **superseded**: neither a pass nor tamper, and it names the hash (and leaf index) of the newest
+sealed version. The package shows it the same way. Sealing only the first version instead would leave every
+scored event and every re-emitted alert unverifiable.
 
 ## Owner sign-off checklist
 

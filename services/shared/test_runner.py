@@ -438,6 +438,69 @@ def _test_health_degraded():
 
 
 # --------------------------------------------------------------------------- #
+# health_info (ws10 follow-up, 2026-12-15): extra state on a 200 /health; it never changes the status,
+# cannot overwrite "status"/"service", and a broken provider is ignored.
+def _test_health_info():
+    import json
+    from http.server import ThreadingHTTPServer
+    state = runner.HealthState()
+    info = {"value": {"ingesting": True, "vouching": False, "status": "nope"}}
+
+    def provider():
+        if info["value"] is None:
+            raise RuntimeError("broken provider")
+        return info["value"]
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), runner._make_health_handler("t", state, health_info=provider))
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t", "ingesting": True, "vouching": False},
+              f"health_info adds its keys to a 200 answer without overwriting status/service ({body})")
+        info["value"] = None
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "t"},
+              f"a broken health_info provider is ignored ({body})")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# serve() takes health_info (ws10) and on_health_bound (#328) together: the OS-assigned port is
+# announced and the /health answer on it carries the health_info keys.
+def _test_serve_health_info_and_bound_port():
+    import json
+    bus = _MemoryBus()
+    topic = _unique_topic("t.health_info_bound")
+    bound = queue.Queue()
+    shutdown = threading.Event()
+    th = threading.Thread(
+        target=runner.serve, args=({topic: ("cg-hi", lambda _p: None)},),
+        kwargs=dict(health_port=0, shutdown=shutdown, service_name="hi-svc", idle_sleep_s=0.05,
+                    install_signal_handlers=False, bus_factory=lambda: bus,
+                    health_info=lambda: {"ingesting": True, "vouching": True},
+                    on_health_bound=bound.put),
+        daemon=True)
+    th.start()
+    try:
+        port = bound.get(timeout=5)
+        check(port != 0, "on_health_bound reports the OS-assigned port alongside health_info")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            body = json.loads(r.read())
+        check(r.status == 200 and body == {"status": "ok", "service": "hi-svc", "ingesting": True,
+                                           "vouching": True},
+              f"serve() passes health_info through on the announced port ({body})")
+    finally:
+        shutdown.set()
+        th.join(timeout=5)
+    check(not th.is_alive(), "serve() with health_info and on_health_bound exits after shutdown")
+
+
+# --------------------------------------------------------------------------- #
 # P2.3: Metrics counts _process_message outcomes per topic, snapshot() is a
 # plain dict (JSON-able for /metrics).
 def _test_metrics_counts_outcomes():
@@ -604,6 +667,8 @@ def _test_depth_watchdog():
 # --------------------------------------------------------------------------- #
 def main():
     _test_health_degraded()
+    _test_health_info()
+    _test_serve_health_info_and_bound_port()
     _test_metrics_counts_outcomes()
     _test_topic_worker_bus_error_increments_metrics()
     _test_topic_worker_bus_error_each_path_counts()

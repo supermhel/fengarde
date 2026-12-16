@@ -32,7 +32,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 from shared import sealing
 
@@ -108,6 +108,31 @@ class DiskTree:
     def frontier_hashes(self) -> int:
         """How many hashes the tree holds in memory (for tests and metrics)."""
         return sum(1 for f in self._frontier if f is not None)
+
+    def frontier(self) -> tuple[int, tuple[bytes | None, ...]]:
+        """The size and a copy of the right frontier, trailing empty levels
+        dropped (compared by the background verify, log_store)."""
+        f = list(self._frontier)
+        while f and f[-1] is None:
+            f.pop()
+        return self._size, tuple(f)
+
+    def load_frontier(self, n: int) -> None:
+        """Set this (empty) tree to `n` leaves by reading its right frontier
+        from the files: one hash per set bit of `n` (O(log n) reads). Nothing
+        is checked here: the frontier comes from `nodes.bin`, which is not
+        trusted until a full verify has recomputed it (the fast open of
+        log_store, which signs nothing before that verify passes)."""
+        if self._size:
+            raise ValueError("load_frontier() needs an empty tree")
+        frontier: list[bytes | None] = [None] * n.bit_length()
+        start = 0
+        with self._reader() as r:
+            for h in range(n.bit_length() - 1, -1, -1):
+                if n >> h & 1:
+                    frontier[h] = r.node(h, start >> h)
+                    start += 1 << h
+        self._frontier, self._size = frontier, n
 
     # --- building ----------------------------------------------------------------
     def _push(self, h: bytes, out: list[bytes]) -> None:
@@ -258,12 +283,14 @@ class DiskTree:
         return self._subproof(r, m - k, lo + k, hi, False) + [self._mth(r, lo, lo + k)]
 
     # --- opening: stream, verify, repair -------------------------------------------
-    def stream(self, n_leaves: int, rebuild_path: Path) -> "TreeStream":
+    def stream(self, n_leaves: int, rebuild_path: Path | None) -> "TreeStream":
         """Start rebuilding this (empty) tree from the first `n_leaves` leaves of
-        `leaves.bin`; see :class:`TreeStream`."""
+        `leaves.bin`; see :class:`TreeStream`. With `rebuild_path=None` the
+        stream only checks: it writes nothing and records the first node of
+        `nodes.bin` that does not match (`mismatch_at`)."""
         if self._size:
             raise ValueError("stream() needs an empty tree")
-        return TreeStream(self, n_leaves, Path(rebuild_path))
+        return TreeStream(self, n_leaves, Path(rebuild_path) if rebuild_path is not None else None)
 
 
 class TreeStream:
@@ -273,12 +300,20 @@ class TreeStream:
     passes its size. Every recomputed node is compared with `nodes.bin`;
     from the first mismatch on, the nodes go to a temporary file instead, and
     :meth:`commit` (called only once the log has verified) moves them into
-    `nodes.bin`. :meth:`abort` removes the temporary file."""
+    `nodes.bin`. :meth:`abort` removes the temporary file.
 
-    def __init__(self, tree: DiskTree, n_leaves: int, rebuild_path: Path):
+    Check-only (`rebuild_path=None`, the background verify): nothing is
+    written; `mismatch_at` is the position of the first node of `nodes.bin`
+    that differs (None: every node matched), and comparing stops there.
+    `on_chunk(leaves_done)` is called after each read of `leaves.bin`."""
+
+    def __init__(self, tree: DiskTree, n_leaves: int, rebuild_path: Path | None,
+                 on_chunk: "Callable[[int], None] | None" = None):
         self.tree = tree
         self.n_leaves = n_leaves
         self.rebuild_path = rebuild_path
+        self.on_chunk = on_chunk
+        self.mismatch_at: int | None = None
         self.nodes_ok = 0                       # leading nodes of nodes.bin that matched
         self.rebuilt = 0                        # nodes written to the rebuild file
         self._leaves: BinaryIO | None = None
@@ -298,6 +333,8 @@ class TreeStream:
     def _next_leaf(self) -> bytes:
         if self._pos == len(self._buf):
             assert self._leaves is not None
+            if self.on_chunk is not None and self.tree.size:
+                self.on_chunk(self.tree.size)
             left = (self.n_leaves - self.tree.size) * H
             self._buf = b""                     # drop the old chunk first: one buffer at a time
             self._buf = self._leaves.read(min(READ_CHUNK, left))
@@ -309,6 +346,14 @@ class TreeStream:
         return h
 
     def _check(self, node: bytes) -> None:
+        if self.rebuild_path is None:                   # check-only
+            if self.mismatch_at is None:
+                stored = self._nodes.read(H) if self._nodes is not None else b""
+                if stored == node:
+                    self.nodes_ok += 1
+                else:
+                    self.mismatch_at = self.nodes_ok
+            return
         if self._out is None:
             stored = self._nodes.read(H) if self._nodes is not None else b""
             if stored == node:
@@ -341,6 +386,8 @@ class TreeStream:
     def abort(self) -> None:
         self._close()
         self._out = None
+        if self.rebuild_path is None:
+            return
         try:
             self.rebuild_path.unlink()
         except FileNotFoundError:
@@ -352,6 +399,8 @@ class TreeStream:
         positions changed past the matching prefix: the longer of the rebuilt
         tail and the old tail (0: `nodes.bin` was already right). No fsync:
         the file is derived, and the next open checks it again."""
+        if self.rebuild_path is None:
+            raise ValueError("a check-only stream has nothing to commit")
         had_out = self._out is not None
         self._close()
         self._out = None

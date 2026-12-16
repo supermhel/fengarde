@@ -217,7 +217,8 @@ def render_prometheus(service_name: str, topics: dict, extra: dict | None = None
 def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                          metrics: "Metrics | None" = None,
                          extra_metrics_fn: "Callable[[], dict] | None" = None,
-                         health_check: "Callable[[], str | None] | None" = None):
+                         health_check: "Callable[[], str | None] | None" = None,
+                         health_info: "Callable[[], dict] | None" = None):
     class _HealthHandler(BaseHTTPRequestHandler):
         timeout = HTTP_TIMEOUT_S
 
@@ -255,7 +256,14 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                     if problem:
                         return self._send(503, {"status": "degraded", "service": service_name,
                                                 "error": str(problem)})
-                return self._send(200, {"status": "ok", "service": service_name})
+                payload = {"status": "ok", "service": service_name}
+                if health_info is not None:
+                    # Extra state for a healthy service (ws10: `ingesting` vs `vouching`); a broken provider is ignored.
+                    try:
+                        payload.update({k: v for k, v in health_info().items() if k not in payload})
+                    except Exception:
+                        pass
+                return self._send(200, payload)
             if path == "/metrics":
                 # FENGARDE-OPEN-BY-DESIGN (WP-0.1-A, assertion #5): /metrics and
                 # /metrics/prom are intentionally unauthenticated -- they expose
@@ -599,6 +607,7 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
           metrics_provider: "Callable[[], dict] | None" = None,
           topic_workers: "dict[str, int] | None" = None,
           health_check: "Callable[[], str | None] | None" = None,
+          health_info: "Callable[[], dict] | None" = None,
           on_health_bound: "Callable[[int], None] | None" = None) -> None:
     """Run the bus consume loop for every topic in ``handlers`` until shutdown.
 
@@ -651,6 +660,9 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
             is the reason and makes ``/health`` answer 503 ``degraded``. An
             exception in the check also answers 503. Without it ``/health``
             reflects bus reachability only.
+        health_info: optional zero-arg callable whose dict is added to a 200
+            ``/health`` answer (ws10: ``ingesting`` and ``vouching``); it never
+            changes the status, and an exception in it is ignored.
         on_health_bound: optional callable given the port the /health server
             actually bound, once it is listening. Pass ``health_port=0`` with
             it to let the OS pick a free port (tests do this so concurrent
@@ -691,7 +703,8 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     if health_port is not None:
         health_srv = ThreadingHTTPServer(
             ("0.0.0.0", health_port),
-            _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check))
+            _make_health_handler(service_name, state, metrics, _combined_metrics_provider, health_check,
+                                 health_info))
         if on_health_bound is not None:
             try:
                 on_health_bound(health_srv.server_address[1])
