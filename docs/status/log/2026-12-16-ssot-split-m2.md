@@ -23,8 +23,11 @@ them (`git log -S`). Areas were set by keyword and then by hand, so a row can si
 
 The section 1 state sentences are new text, written from the claim statuses in `docs/claims.yml` on `714f6f0e` and
 the newest entries here; they state the proven level only and carry no number a test does not read. "Last change"
-is the newest entry of the area, so an area whose recent pull requests added no entry (for example `ha` after
-#327) shows an older date there; its claim rows in `docs/CLAIMS.md` are current.
+is the newest entry of the area, so an area whose recent pull requests added no entry shows an older date there;
+its claim rows in `docs/CLAIMS.md` are current. This step adds one such entry, `2026-12-16-ha-live-ci` (#327).
+Merged without an entry of their own, among others: #320, #322, #323, #324, #326, #328, #330 (and #329, whose
+entry `2026-12-15-seal-followup` carries no PR number).
 
 Not in this step: M3 (CONTRIBUTING.md and CLAUDE.md wording), M4 (caps as failures, the append-only guard in CI,
-section 1 in the scorecard doc lint), and a per-area tally on the project site (it is in `docs/CLAIMS.md` only).
+section 1 in the scorecard doc lint). The per-area tally is now on the project site's claims page too (same counts
+as `docs/CLAIMS.md`, tested by `tools/test_build_site.py`).
