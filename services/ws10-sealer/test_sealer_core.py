@@ -538,7 +538,7 @@ with tempfile.TemporaryDirectory() as td:
     fg = fresh(base)
     fg.append("t1", leaves(2), T0)
     d = log_store.tenant_dir(base, "t1")
-    os.fsync = fsync_failing_on(1)                 # the leaves fsync before the checkpoint
+    os.fsync = fsync_failing_on(2)                 # the leaves fsync before the checkpoint (1 is inputs.log)
     try:
         msg = raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0)
     finally:
@@ -560,7 +560,7 @@ with tempfile.TemporaryDirectory() as td:
     fg.tenant("t1").sync()
     check(fg.tenant("t1").durable_size == 2, "a successful sync() makes every appended leaf durable")
     fg.append("t1", leaves(1, 2), T0)
-    os.fsync = fsync_failing_on(1)
+    os.fsync = fsync_failing_on(2)                 # inputs.log, then leaves.bin
     try:
         msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
     finally:
@@ -571,7 +571,7 @@ with tempfile.TemporaryDirectory() as td:
     check(fresh(base).tenant("t1").size == 2, "the reopen keeps the two fsynced leaves")
     fg = fresh(base)
     fg.append("t1", leaves(1, 2), T0)
-    os.fsync = fsync_failing_on(1, 2)              # the sync, then the fsync of the cut
+    os.fsync = fsync_failing_on(2, 3)              # the leaves sync (after inputs.log), then the fsync of the cut
     try:
         msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
     finally:
@@ -585,6 +585,7 @@ with tempfile.TemporaryDirectory() as td:
     check(halted is not None and "is halted" in halted and "cutting" in halted and "remove HALT" in halted,
           f"a fresh open refuses the halted log, although its fsync at open would now succeed ({halted})")
     (d / log_store.HALT).unlink()                  # the operator's step
+    fresh(base)                                    # its repairs (the input line past the cut leaves) done first
     os.fsync = fsync_failing_on(1)                 # the fsync a log gets at open
     try:
         msg = raises(log_store.LogIntegrityError, fresh, base)
@@ -594,7 +595,7 @@ with tempfile.TemporaryDirectory() as td:
           f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
     fg = fresh(base)
     fg.append("t1", leaves(1, 2), T0)
-    os.fsync = fsync_failing_on(1, 2, 3)           # the sync, the fsync of the cut, then the fsync of HALT
+    os.fsync = fsync_failing_on(2, 3, 4)           # the leaves sync, the fsync of the cut, then the fsync of HALT
     try:
         msg = raises(log_store.LogPoisoned, fg.tenant("t1").sync)
     finally:
@@ -605,14 +606,16 @@ with tempfile.TemporaryDirectory() as td:
     (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:64])   # drop the unsynced leaf for what follows
 
     fg = fresh(base)
-    os.fsync = fsync_failing_on(2)                 # the checkpoints.jsonl fsync, after the line is written
+    fg.checkpoint("t1", T0 + 1)                    # writes map.bin, so the next checkpoint adds no file and no record
+    os.fsync = fsync_failing_on(3)                 # the checkpoints.jsonl fsync, after the line is written
+                                                   # (1 inputs.log, 2 leaves.bin; no new map record)
     try:
         msg = raises(log_store.LogPoisoned, fg.checkpoint, "t1", T0 + 2)
     finally:
         os.fsync = real_fsync
-    check(msg is not None and fg.tenant("t1").poisoned is not None and not fg.tenant("t1").checkpoints,
+    check(msg is not None and fg.tenant("t1").poisoned is not None and len(fg.tenant("t1").checkpoints) == 1,
           f"a failed checkpoint fsync poisons the log, with no in-memory record ({msg})")
-    check(len(fresh(base).tenant("t1").checkpoints) == 1, "the next start re-verifies the written line and keeps it")
+    check(len(fresh(base).tenant("t1").checkpoints) == 2, "the next start re-verifies the written line and keeps it")
 
     real_fsync_dir = log_store._fsync_dir
 
@@ -636,8 +639,21 @@ with tempfile.TemporaryDirectory() as td:
         msg = raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0)
     finally:
         log_store._fsync_dir = real_fsync_dir
-    check(msg is not None and raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0 + 1) is not None,
-          f"a failed directory fsync after a new checkpoints.jsonl poisons the log, and a retry is refused ({msg})")
+    check(msg is not None and "map.bin" in msg and raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0 + 1) is not None,
+          f"a failed directory fsync after a new map.bin poisons the log before the line, and a retry is refused ({msg})")
+    fd2 = fresh(base)
+    check(not fd2.tenant("t1").checkpoints and not (log_store.tenant_dir(base, "t1") / "map.bin").stat().st_size,
+          "the next start has no checkpoint and cuts the map records no checkpoint points at")
+    base = root / "fsyncdir2"
+    fd3 = fresh(base)
+    fd3.append("t1", [b"not a document leaf input", b"another"], T0)    # gaps: no map record, no map.bin
+    log_store._fsync_dir = failing_fsync_dir
+    try:
+        msg = raises(log_store.LogPoisoned, fd3.checkpoint, "t1", T0)
+    finally:
+        log_store._fsync_dir = real_fsync_dir
+    check(msg is not None and "checkpoints.jsonl" in msg and raises(log_store.LogPoisoned, fd3.checkpoint, "t1", T0 + 1)
+          is not None, f"a failed directory fsync after a new checkpoints.jsonl poisons the log, and a retry is refused ({msg})")
     check(len(fresh(base).tenant("t1").checkpoints) == 1, "the next start keeps the written, valid checkpoint")
 
     # --- 12. round-2 review: one failing tenant does not stop tick (R2-S2) -------

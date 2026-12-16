@@ -22,6 +22,7 @@ Standard library only.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import BinaryIO
 
@@ -166,3 +167,235 @@ class TileReader:
         if m < k:
             return self._path(leaves, nodes, m, lo, lo + k) + [self._mth(leaves, nodes, lo + k, hi)]
         return self._path(leaves, nodes, m - k, lo + k, hi) + [self._mth(leaves, nodes, lo, lo + k)]
+
+
+# --- ADR-013 Amendment 1: the per-document index (inputs, map, checkpoints) ----
+#
+#     <root>/<...>/inputs.log      "#from N" then one line per leaf from N on, in leaf order:
+#                                  "<leaf index> <leaf input>" (the input is canonical JSON, ASCII,
+#                                  no newline). Leaves below N were appended before the index existed.
+#     <root>/<...>/catchup.log     inputs for leaves below N, recovered by the catch-up from receipts
+#                                  (each checked against leaves.bin by WS-10): N-1, N-2, ... with no gap.
+#     <root>/<...>/map.bin         the map's nodes, MAP_REC bytes each, append-only, children before
+#                                  their parent; each checkpoint appends the nodes it changed.
+#     <root>/<...>/checkpoints.jsonl  {"body", "sig", "local": {"map_ptr", "map_records", "inputs_bytes"}}:
+#                                  `local` is not signed; a reader recomputes what it points to.
+#
+# The record layout lives here so WS-10's writer and WS-3's reader cannot drift apart.
+
+INPUTS = "inputs.log"
+CATCHUP = "catchup.log"
+MAP = "map.bin"
+CHECKPOINTS = "checkpoints.jsonl"
+INPUTS_HEADER = b"#from "
+MAP_REC = 81
+MAP_NONE = (1 << 64) - 1                 # no child: an empty subtree
+_ENTRY, _INNER = 1, 2
+MAX_INPUT_LINE = 4096
+
+
+def map_record_entry(key: bytes, leaf_index: int, doc_hash: str) -> bytes:
+    return bytes([_ENTRY]) + key + bytes.fromhex(doc_hash) + leaf_index.to_bytes(8, "big") + bytes(8)
+
+
+def map_record_inner(left_hash: bytes, right_hash: bytes, left_ptr: int, right_ptr: int) -> bytes:
+    return bytes([_INNER]) + left_hash + right_hash + left_ptr.to_bytes(8, "big") + right_ptr.to_bytes(8, "big")
+
+
+def decode_map_record(rec: bytes, ptr: int) -> tuple:
+    """("entry", key, leaf_index, doc_sha256) or ("inner", left_hash, right_hash,
+    left_ptr, right_ptr). A child pointer must be below `ptr` (children are
+    written first), so a damaged file cannot make a reader loop. Raises TileError."""
+    if len(rec) != MAP_REC:
+        raise TileError(f"{MAP} record {ptr} is short")
+    if rec[0] == _ENTRY:
+        if rec[73:] != bytes(8):
+            raise TileError(f"{MAP} record {ptr} is malformed")
+        return ("entry", rec[1:33], int.from_bytes(rec[65:73], "big"), rec[33:65].hex())
+    if rec[0] == _INNER:
+        lp, rp = int.from_bytes(rec[65:73], "big"), int.from_bytes(rec[73:81], "big")
+        for p, h in ((lp, rec[1:33]), (rp, rec[33:65])):
+            if p == MAP_NONE:
+                if h != sealing.MAP_EMPTY:
+                    raise TileError(f"{MAP} record {ptr}: an empty child with a hash")
+            elif p >= ptr:
+                raise TileError(f"{MAP} record {ptr}: a child pointer that is not below it")
+        if lp == MAP_NONE and rp == MAP_NONE:
+            raise TileError(f"{MAP} record {ptr}: an inner node without children")
+        return ("inner", rec[1:33], rec[33:65], lp, rp)
+    raise TileError(f"{MAP} record {ptr} has an unknown type")
+
+
+def map_record_hash(decoded: tuple) -> bytes:
+    if decoded[0] == "entry":
+        return sealing.map_entry_hash(decoded[1], decoded[2], decoded[3])
+    return sealing.map_node_hash(decoded[1], decoded[2])
+
+
+def input_line(index: int, leaf_input: bytes) -> bytes:
+    return b"%d %s\n" % (index, leaf_input)
+
+
+def parse_input_line(line: bytes) -> tuple[int, bytes]:
+    """(leaf index, leaf input) of one inputs.log / catchup.log line (without
+    its newline). Raises ValueError."""
+    head, sep, rest = line.partition(b" ")
+    if not sep or not head.isdigit() or (len(head) > 1 and head[:1] == b"0") or not rest:
+        raise ValueError("not an input line")
+    return int(head), rest
+
+
+def doc_of_input(leaf_input: bytes) -> tuple[str, str, str, str] | None:
+    """(tenant, doc_type, doc_id, doc_sha256) of a document leaf input, None for
+    any other leaf (a raw leaf). Raises ValueError for an input that is not the
+    canonical encoding it claims to be."""
+    v = json.loads(leaf_input.decode("ascii"))
+    if not isinstance(v, list) or not v or v[0] != sealing.DOC_LEAF_SCHEME:
+        if isinstance(v, list) and v and v[0] == sealing.RAW_LEAF_SCHEME:
+            return None
+        raise ValueError("unknown leaf input")
+    if len(v) != 5:
+        raise ValueError("document leaf input has the wrong length")
+    _, tenant, doc_type, doc_id, sh = v
+    if sealing.doc_leaf_input(tenant, doc_type, doc_id, sh) != leaf_input:
+        raise ValueError("document leaf input is not canonical")
+    return tenant, doc_type, doc_id, sh
+
+
+class IndexReader(TileReader):
+    """WS-10's per-document index for one tenant, read-only (WS-3's evidence
+    route). Every answer is recomputed from what it reads: the newest
+    checkpoint's root against the tiles, each input line against
+    `leaves.bin`, each map node against its parent's hash; the caller checks
+    the lookup proof against the checkpoint's signed `map_root`."""
+
+    MAX_TAIL = 64 * 1024
+
+    def latest_checkpoint(self) -> dict | None:
+        """The last complete line of `checkpoints.jsonl`, parsed: its body's
+        fields, `signature` (hex) and `_local` (the unsigned pointers). Its
+        body must be canonical and name this tenant, and its root must equal
+        the tiles' root at its size; otherwise TileError. None: no checkpoint."""
+        path = self.dir / CHECKPOINTS
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                end = f.tell()
+                start = max(0, end - self.MAX_TAIL)
+                f.seek(start)
+                tail = f.read(end - start)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise TileError(f"{CHECKPOINTS} unreadable: {type(exc).__name__}") from None
+        lines = tail.split(b"\n")
+        complete = lines[:-1]                    # the last element is "" or a torn line
+        if start > 0:
+            complete = complete[1:]              # the first may be cut by the tail window
+        if not complete:
+            if start > 0:
+                raise TileError(f"{CHECKPOINTS}: no complete line in its last {self.MAX_TAIL} bytes")
+            return None
+        try:
+            rec = json.loads(complete[-1].decode("utf-8"))
+            body_text = rec["body"]
+            body = json.loads(body_text)
+            local = rec.get("local")
+            sig = rec["sig"]
+            if not isinstance(body, dict) or not isinstance(sig, str):
+                raise TypeError("malformed")
+            if sealing.checkpoint_body_of(body) != body_text.encode("ascii"):
+                raise ValueError("not canonical")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise TileError(f"{CHECKPOINTS}: the last line is not a checkpoint ({type(exc).__name__})") from None
+        if body.get("tenant_id") != self.tenant_id:
+            raise TileError(f"{CHECKPOINTS}: the last checkpoint names another tenant")
+        if body.get("scheme") not in sealing.CHECKPOINT_SCHEMES:
+            raise TileError(f"{CHECKPOINTS}: unknown checkpoint scheme")
+        if self.root(body["tree_size"]).hex() != body["root_hash"]:
+            raise TileError(f"{CHECKPOINTS}: the last checkpoint's root does not match {LEAVES}")
+        out = {k: v for k, v in body.items() if k != "scheme"}
+        out["scheme"] = body["scheme"]
+        out["signature"] = sig
+        out["_local"] = local if isinstance(local, dict) else None
+        return out
+
+    def inputs_after(self, cp: dict, limit: int = 200_000):
+        """Yield (leaf index, document tuple) for every leaf WS-10 holds an
+        input for at or after `cp`'s tree size: received, not yet in a
+        checkpoint. Each input is checked against `leaves.bin` at its index;
+        a line that does not match, or a leaf not on disk yet, is skipped."""
+        local = cp.get("_local") or {}
+        off = local.get("inputs_bytes")
+        if not isinstance(off, int) or isinstance(off, bool) or off < 0:
+            raise TileError("the checkpoint has no inputs position")
+        size = self.size()
+        try:
+            f = open(self.dir / INPUTS, "rb")
+        except OSError as exc:
+            raise TileError(f"{INPUTS} unreadable: {type(exc).__name__}") from None
+        with f:
+            f.seek(off)
+            n = 0
+            while n < limit:
+                line = f.readline(MAX_INPUT_LINE + 1)
+                if not line.endswith(b"\n"):
+                    return
+                n += 1
+                try:
+                    index, leaf_input = parse_input_line(line[:-1])
+                except ValueError:
+                    continue
+                if index < cp["tree_size"] or index >= size:
+                    continue
+                try:
+                    if self.leaf_hash_at(index) != sealing.leaf_hash(leaf_input):
+                        continue
+                    doc = doc_of_input(leaf_input)
+                except (TileError, ValueError, UnicodeDecodeError):
+                    continue
+                if doc is not None:
+                    yield index, doc
+
+    def map_lookup(self, cp: dict, key: bytes) -> dict:
+        """The lookup proof of `key` in the map of checkpoint `cp` (a v2
+        checkpoint), read from `map.bin`: {"siblings", "found", "other"} as
+        `sealing.map_lookup` gives it. Raises TileError when the file does not
+        hold a consistent path; the caller checks the proof against the
+        signed `map_root`."""
+        local = cp.get("_local") or {}
+        ptr = local.get("map_ptr")
+        nrec = local.get("map_records")
+        if not isinstance(ptr, int) or isinstance(ptr, bool) or not isinstance(nrec, int) or isinstance(nrec, bool):
+            raise TileError("the checkpoint has no map position")
+        siblings: list[bytes] = []
+        if ptr == -1:
+            return {"siblings": siblings, "found": None, "other": None}
+        if not 0 <= ptr < nrec:
+            raise TileError("the checkpoint's map position is out of range")
+        try:
+            f = open(self.dir / MAP, "rb")
+        except OSError as exc:
+            raise TileError(f"{MAP} unreadable: {type(exc).__name__}") from None
+        with f:
+            expect: bytes | None = None
+            for depth in range(sealing.MAP_KEY_BITS + 1):
+                f.seek(ptr * MAP_REC)
+                rec = decode_map_record(f.read(MAP_REC), ptr)
+                if expect is not None and map_record_hash(rec) != expect:
+                    raise TileError(f"{MAP} record {ptr} does not match its parent")
+                if rec[0] == "entry":
+                    _, k, li, sh = rec
+                    if k == key:
+                        return {"siblings": siblings, "found": (li, sh), "other": None}
+                    return {"siblings": siblings, "found": None, "other": (k, li, sh)}
+                _, lh, rh, lp, rp = rec
+                if sealing.key_bit(key, depth):
+                    siblings.append(lh)
+                    ptr, expect = rp, rh
+                else:
+                    siblings.append(rh)
+                    ptr, expect = lp, lh
+                if ptr == MAP_NONE:
+                    return {"siblings": siblings, "found": None, "other": None}
+            raise TileError(f"{MAP}: a path deeper than 256 bits")

@@ -63,6 +63,11 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   `(tenant_id, tree_size)`), at most 500 per tenant per tick (`PUBLISH_MAX_PER_TICK`), read from the file.
 - **Bad input never blocks a log.** A message that fails validation goes to `seal.leaves.deadletter` with a
   reason that names the field (never the content), is counted, and is acked.
+- **No leaf opens a gap in the index** (review of #340, M1). A document whose leaf input is longer than
+  `shared.sealing.MAX_DOC_LEAF_INPUT` (4,000 bytes of canonical JSON: its `doc_id` is too long) is
+  dead-lettered the same way and counted as `unsealable_deadlettered`; that document stays unsealed and
+  `map_from` does not move. Only a leaf appended through the library call `Sealer.append` with an opaque
+  input is still stored as a gap.
 - **Only allowed tenants get a log** (owner decision 2026-12-15: an allow-list, not a numeric cap). The list
   comes from `shared/tenant_allowlist.py`: `FENGARDE_TENANTS` (comma-separated) if set, else the file
   `FENGARDE_TENANTS_FILE` (default `contracts/tenants/allowed-tenants.txt`, one id per line, `#` comments; in
@@ -249,11 +254,36 @@ One writer per store root: `StoreLock` refuses a second.
 The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like every bus service, and refuses any
 `OPENSEARCH*` variable in the sealer's environment (ADR-013 decision 1: the sealer has no OpenSearch access).
 
+## Per-document index (ADR-013 Amendment 1, WP-4b)
+
+Beside `leaves.bin` each tenant directory holds (`seal_index.py`; read by WS-3 through `shared/seal_tiles.py`):
+
+| File | What |
+|---|---|
+| `inputs.log` | `#from N`, then one line per leaf from N on: `<index> <leaf input>`, or `<index> -` (a gap: no storable input). Fsynced before `leaves.bin`; leaves past the last stored input are cut at the full open (they were never acked). |
+| `catchup.log` | Inputs below N from the opt-in catch-up, in descending, contiguous leaf order (gap-free, owner answer 2). |
+| `map.bin` | The per-document map (key: tenant, doc type, doc id; value: newest leaf and hash), 81-byte records, path-copied per checkpoint, so every checkpoint's map stays readable. |
+
+Every checkpoint is then a v2 checkpoint (`fengarde.seal.checkpoint.v2`): it also signs `map_root`, `map_size` and
+`map_from` (one above the highest leaf WS-10 holds no input for). Its `checkpoints.jsonl` line carries an
+unsigned `local` object (byte positions in the three files), which the full open and the background verify
+replay and compare byte for byte. `seal.checkpoints` messages carry the three map fields.
+
+`seal.catchup` (group `cg-seal-catchup`) takes `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}`
+records, only for the leaf just below the run already held and only if the rebuilt input hashes to the leaf
+on disk; anything else is counted (`catchup_duplicate`, `catchup_gap`, `catchup_refused`, `catchup_invalid`,
+`catchup_no_log`) and acked. Accepted lines are applied by the next checkpoint. A replay that stops at the same
+leaf (a refused or missing record) logs one warning per stop, not one per batch.
+
+**Disk:** the live map is about 2 records (162 bytes) per document, but the path copies dominate: measured
+about 816 MB a day at 13 leaves a second (ADR-013, owner answer 4), above the 1 GB threshold within days.
+`/metrics` reports `map_bytes` (the largest tenant's `map.bin`). Compaction is the next work package, and no
+release is tagged until it lands (owner decision 2026-12-16).
+
 ## Not built yet
 
-- **A `doc_id` index.** WS-3 finds a document's sealed versions through the receipts in OpenSearch, which anyone
-  who can write OpenSearch can delete (ADR-013 WP-4 note, item 4). A `doc_id` -> leaf index map kept here,
-  read-only to WS-3, would make "superseded" independent of OpenSearch.
+- **Map compaction.** `map.bin` keeps every checkpoint's path copies (see above); both owner thresholds are
+  crossed by measurement, so compaction (a verified compacted map the replay can start from) comes next.
 - **ws3 and ws4 on the allow-list.** Only ws10 reads `shared/tenant_allowlist.py` today; WS-3 still indexes
   any tenant its router accepts, whose documents ws10 then dead-letters (counted, logged).
 - **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).

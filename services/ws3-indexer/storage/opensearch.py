@@ -670,6 +670,25 @@ class OpenSearchStore(StorageAdapter):
                 "sort": [{"leaf_index": {"order": "asc"}}]}
         return self._seal_search("seal-receipts-*", body, "seal receipts")
 
+    def find_doc_receipts(self, tenant_id: str, doc_type: str, doc_id: str, *, sha256: str | None = None,
+                          below: int | None = None, limit: int = 100) -> list[dict]:
+        flt: list[dict] = [{"term": {"tenant_id": tenant_id}}, {"term": {"leaf_kind": "doc"}},
+                           {"term": {"doc_type": doc_type}}, {"term": {"doc_id": doc_id}}]
+        if sha256 is not None:
+            flt.append({"term": {"sha256": sha256}})
+        if below is not None:
+            flt.append({"range": {"leaf_index": {"lt": int(below)}}})
+        body = {"size": max(1, min(int(limit), 1000)), "query": {"bool": {"filter": flt}},
+                "sort": [{"leaf_index": {"order": "desc"}}]}
+        return self._seal_search("seal-receipts-*", body, "seal receipts of a document")
+
+    def find_receipts_below(self, tenant_id: str, below: int, limit: int = 500) -> list[dict]:
+        body = {"size": max(1, min(int(limit), 1000)),
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
+                                              {"range": {"leaf_index": {"lt": int(below)}}}]}},
+                "sort": [{"leaf_index": {"order": "desc"}}]}
+        return self._seal_search("seal-receipts-*", body, "seal receipts below an index")
+
     def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
         body = {"size": max(1, min(int(limit), 1000)),
                 "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}}]}},

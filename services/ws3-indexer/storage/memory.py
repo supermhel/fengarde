@@ -93,6 +93,30 @@ class MemoryStore(StorageAdapter):
         out.sort(key=lambda d: d.get("leaf_index", 0))
         return out[:self.SEAL_RECEIPTS_MAX]
 
+    def _receipts(self, tenant_id: str, keep) -> list[dict]:
+        out: list[dict] = []
+        with self._lock:
+            for index, bucket in self._indices.items():
+                if index.startswith("seal-receipts-"):
+                    out += [dict(d) for d in bucket.values() if d.get("tenant_id") == tenant_id and keep(d)]
+        out.sort(key=lambda d: d.get("leaf_index", 0) if isinstance(d.get("leaf_index"), int) else -1, reverse=True)
+        return out
+
+    def find_doc_receipts(self, tenant_id: str, doc_type: str, doc_id: str, *, sha256: str | None = None,
+                          below: int | None = None, limit: int = 100) -> list[dict]:
+        def keep(d):
+            li = d.get("leaf_index")
+            return (d.get("leaf_kind") == "doc" and d.get("doc_type") == doc_type and d.get("doc_id") == doc_id
+                    and (sha256 is None or d.get("sha256") == sha256)
+                    and (below is None or (isinstance(li, int) and li < below)))
+        return self._receipts(tenant_id, keep)[:max(1, int(limit))]
+
+    def find_receipts_below(self, tenant_id: str, below: int, limit: int = 500) -> list[dict]:
+        def keep(d):
+            li = d.get("leaf_index")
+            return isinstance(li, int) and not isinstance(li, bool) and li < below
+        return self._receipts(tenant_id, keep)[:max(1, int(limit))]
+
     def find_seal_checkpoints(self, tenant_id: str, limit: int = 20) -> list[dict]:
         out: list[dict] = []
         with self._lock:

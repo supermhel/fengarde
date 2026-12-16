@@ -133,7 +133,8 @@ class LeafPublisher:
         self.bus = bus
         self.clock = clock or (lambda: int(time.time() * 1000))
         self._log = log
-        self.stats = {"leaves_published": 0, "leaf_publish_errors": 0, "leaves_unhashable": 0}
+        self.stats = {"leaves_published": 0, "leaf_publish_errors": 0, "leaves_unhashable": 0,
+                      "leaves_unsealable": 0}
 
     def leaf_for(self, doc: Any) -> dict | None:
         """The leaf message for `doc`, or None when it is not sealed (not an
@@ -154,6 +155,17 @@ class LeafPublisher:
             self._warn("document not sealed: not canonical JSON", doc_type=doc_type,
                        error=type(exc).__name__)
             return None
+        try:
+            sealing.sealable_doc_leaf_input(tenant, doc_type, doc_id, h)
+        except sealing.LeafTooLong:
+            # Review of #340, M1: WS-10 would dead-letter it; the document stays unsealed (its
+            # evidence block reads unsealed), counted here, and no gap opens in WS-10's index.
+            self.stats["leaves_unsealable"] += 1
+            self._warn("document not sealed: doc_id too long to seal", doc_type=doc_type,
+                       doc_id_chars=len(doc_id))
+            return None
+        except ValueError:
+            pass                                   # WS-10 refuses it with its own reason
         return {"v": 1, "tenant_id": tenant, "doc_type": doc_type, "doc_id": doc_id,
                 "doc_sha256": h, "recorded_at_ms": int(self.clock())}
 
@@ -243,6 +255,18 @@ def checkpoint_doc(payload: Any) -> tuple[str, str, dict]:
            "key_id": _match(payload, "key_id", _KEY_ID),
            "signature": _match(payload, "signature", _SIG),
            "prev_tree_size": prev, "consistency_proof": list(proof)}
+    # ADR-013 Amendment 1: a v2 checkpoint also signs the per-document map; all three or none
+    map_keys = ("map_root", "map_size", "map_from")
+    present = [k for k in map_keys if k in payload]
+    if present:
+        if len(present) != 3:
+            raise InvalidSeal("a v2 checkpoint has map_root, map_size and map_from together")
+        doc["map_root"] = _match(payload, "map_root", _HEX64)
+        doc["map_size"] = _int(payload, "map_size", 0)
+        map_from = _int(payload, "map_from", 0)
+        doc["map_from"] = map_from
+        if map_from > tree_size:
+            raise InvalidSeal("map_from must not exceed tree_size")
     return _index("seal-checkpoints", tenant, time_ms), f"{tree_size}-{_digest(doc)}", doc
 
 

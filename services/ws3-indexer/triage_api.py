@@ -132,7 +132,7 @@ import nis2_template  # noqa: E402
 import audit  # noqa: E402
 import evidence_package  # noqa: E402
 import evidence_seal  # noqa: E402
-from router import DEFAULT_TENANT  # noqa: E402
+from router import DEFAULT_TENANT, route_with_tenant  # noqa: E402
 import graph_links  # noqa: E402
 import inventory_write  # noqa: E402
 import admin_api  # noqa: E402
@@ -566,20 +566,23 @@ def _build_incident_evidence(self, incident):
     # per member id -- was an N+1 (one full cross-index search per alert)
     # on every hit to this shared helper. See StorageAdapter.find_alerts.
     alerts = self.deps.store.find_alerts(member_ids) if member_ids else []
+    # Review finding F7: only the incident's own tenant's documents become blocks; a
+    # referenced event of another tenant is left out and listed in missing_events.
+    tenant = incident.get("tenant_id") or DEFAULT_TENANT
+    alerts = [a for a in alerts if _doc_tenant(a) == tenant]
     event_ids: set[str] = set()
     for alert in alerts:
         event_ids.update(str(e) for e in (alert.get("event_ids") or []))
-    events = self.deps.store.find_events(event_ids) if event_ids else []
+    events = [e for e in (self.deps.store.find_events(event_ids) if event_ids else []) if _doc_tenant(e) == tenant]
     graph_found = self.deps.store.find_incident_graph(incident_id)
     graph = graph_found[1] if graph_found is not None else None
 
-    # ADR-013 WP-4: package v2. Each alert and event block cites its sealed
-    # version in WS-10's log (receipts and checkpoints WS-3 indexed, proofs
-    # from the tile store mounted read-only at WS3_SEAL_TILES_DIR). WS-3 checks
-    # no signature; fengarde-verify --trusted-key does. A block whose stored
-    # content matches none of its sealed versions fails verify_evidence_package
-    # below, so the route answers 409 naming it.
-    tenant = incident.get("tenant_id") or DEFAULT_TENANT
+    # ADR-013 WP-4 and Amendment 1: package v3 (v2 before WS-10's first v2
+    # checkpoint). Each alert and event block cites its version in WS-10's log,
+    # read from WS-10's store mounted read-only at WS3_SEAL_TILES_DIR (its
+    # checkpoint, per-document map, inputs and tiles). WS-3 checks no signature;
+    # fengarde-verify --trusted-key does. A block whose stored content WS-10 has
+    # no record of fails verify_evidence_package below: the route answers 409.
     plan = evidence_seal.plan(self.deps.store, tenant,
                               [("alert", a) for a in alerts] + [("event", e) for e in events])
     pkg = evidence_package.build_evidence_package_v2(
@@ -590,11 +593,17 @@ def _build_incident_evidence(self, incident):
     return pkg, failures
 
 
-# The 409 does not say "tamper": since ADR-013 WP-4 a stored version whose seal
-# receipt has not arrived yet (WS-10 down, or inside the checkpoint interval)
-# also fails. Owner decision on #335 (design call 3); a WS-10 per-document index
-# (ADR-013 amendment, next WP) lets the API tell the two apart.
-EVIDENCE_409_DETAIL = "changed after sealing, or seal receipt pending; retry later"
+# ADR-013 Amendment 1: a version WS-10 received but has not checkpointed yet
+# reads `pending` (200), so a 409 now means WS-10 has no record of the stored
+# version. WP-4's "or seal receipt pending; retry later" is gone.
+EVIDENCE_409_DETAIL = "changed after sealing (WS-10 has no record of this version)"
+
+
+def _doc_tenant(doc) -> str | None:
+    try:
+        return route_with_tenant(doc)[2]
+    except ValueError:
+        return None
 
 
 def route_get_incident_evidence(self, incident_id: str):
