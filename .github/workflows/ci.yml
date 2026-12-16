@@ -916,10 +916,16 @@ jobs:
         run: node tools/console_e2e/check.mjs
       - name: Console MFA sign-in through the form (mfa.mjs)
         run: node tools/console_e2e/mfa.mjs
+      # Installed before the Prometheus steps: tools/prom_targets.py, which both of them use, needs PyYAML.
+      - name: Install PyYAML + redis (hash-locked; prom_targets.py and the chaos test)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-redis.txt
       - name: Start Prometheus (observability profile) and wait until every target in infra/prometheus.yml is up
         run: |
-          # Every "- host:port" list item in infra/prometheus.yml, the same pattern prom.mjs reads.
-          want=$(grep -cE '^\s*-\s*[A-Za-z][A-Za-z0-9._-]*:[0-9]+\s*$' infra/prometheus.yml)
+          # The targets come from a YAML parse (tools/prom_targets.py), the same list prom.mjs reads. Line patterns
+          # missed valid forms (a trailing comment, then single quotes and flow lists, reported by kubbsdev), and a
+          # target the count skipped was a target nobody waited for. tools/test_prometheus_target_count.py checks
+          # the helper on those forms and fails if this step or prom.mjs stops using it.
+          want=$(python tools/prom_targets.py --count) || exit 1
           docker compose -f infra/docker-compose.yml --profile observability up -d --no-deps prometheus
           for _ in $(seq 1 40); do
             up=$(curl -s http://127.0.0.1:9090/api/v1/targets | python -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(sum(x.get("health") == "up" for x in t))' || echo 0)
@@ -931,8 +937,6 @@ jobs:
           exit 1
       - name: Console Prometheus panel (prom.mjs)
         run: node tools/console_e2e/prom.mjs
-      - name: Install the chaos test's deps (hash-locked PyYAML + redis)
-        run: pip install --require-hashes -r .github/ci-requirements/yaml-redis.txt
       - name: Chaos test (40 scenarios, pipeline services SIGKILLed mid-replay; zero lost, zero duplicate alerts)
         # CHAOS_IP_OFFSET=100: scenarios use 203.0.113.101-140, clear of the companion e2e's .21 and .77 above.
         env:

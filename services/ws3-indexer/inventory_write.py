@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 
 from shared.envelope import valid_tenant_id
-from shared.ip_utils import valid_ip
+from shared.ip_utils import canonical_mac, valid_ip
 from shared.log import get_logger
 from shared.outbound_http import no_redirect_urlopen
 
@@ -46,14 +46,14 @@ _TYPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 
 def normalize_mac(raw) -> str | None:
     """Canonical upper-case colon form (what the collectors emit and WS-6 keys
-    on, case-sensitively), or None if `raw` is not a MAC."""
+    on), or None if `raw` is not a MAC. Input must use one separator style."""
     if not isinstance(raw, str):
         return None
-    s = raw.strip().lower()
-    if not _MAC_SHAPE.match(s):
+    s = raw.strip()
+    if not _MAC_SHAPE.match(s.lower()):
         return None
-    hexes = s.replace(":", "").replace("-", "")
-    return ":".join(hexes[i:i + 2] for i in range(0, 12, 2)).upper()
+    # The canonical form itself comes from the shared helper, so WS-6's bus path keys a device the same way.
+    return canonical_mac(s)
 
 
 def validate(body: dict) -> tuple[dict | None, str | None]:

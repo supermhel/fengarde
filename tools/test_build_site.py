@@ -197,6 +197,27 @@ def new_rule_makes_site_stale_then_regenerates():
 
 
 @case
+def claims_page_area_table_matches_the_register():
+    page = (ROOT / "docs/claims/index.html").read_text(encoding="utf-8")
+    rows = build_site.claims_mod.load(ROOT)
+    for t in build_site.claims_mod.area_tally(rows, build_site.claims_mod.load_areas(ROOT)):
+        cells = "".join(f'<td class="n{" z" if not t[st] else ""}">{t[st]}</td>' for st in build_site.STATUSES)
+        assert f'<span class="mono slug">{t["slug"]}</span></th><td class="n tot">{t["total"]}</td>{cells}' in page, \
+            f"area {t['slug']}: row missing or counts differ from docs/claims.yml"
+
+
+@case
+def claim_moved_to_another_area_makes_site_stale():
+    t = make_tree()
+    edit(t, "docs/claims.yml", "  area: entity-resolution\n", "  area: correlation\n")
+    code, out = run(t, "--check")
+    assert code == 1 and "generated site parts are stale" in out, out
+    assert run(t)[0] == 0
+    page = (t / "docs/claims/index.html").read_text(encoding="utf-8")
+    assert '<span class="mono slug">entity-resolution</span></th><td class="n tot">0</td>' in page, "old area kept"
+
+
+@case
 def rule_without_site_domain_fails():
     # a new rule family must be placed in a /rules group, not silently dropped
     t = make_tree()

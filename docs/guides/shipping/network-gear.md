@@ -206,9 +206,10 @@ text, so it maps as a logout), password changes per access level and an account 
 (Account Change, 3003). The brute-force lockout (`Excessive failed ... service locked.`), `closing connection`, 802.1X,
 RADIUS, `clearlogs`,
 configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
-The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines, but the rules
-`ot_netdevice_failed_logon_burst` and `ot_netdevice_default_credential_logon` select `siemens_netsyslog` only; ROS
-failures that carry a source address are counted by `common_bruteforce`.
+The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines. Since 2026-12-16
+`ot_netdevice_failed_logon_burst` counts ROS failed logons on that key too (5 in 300 s on one device, console
+attempts included); `ot_netdevice_default_credential_logon` still selects `siemens_netsyslog` only. ROS failures that
+carry a source address are also counted by `common_bruteforce`.
 
 The templates come from the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020,
 section 1.3 "Logged Security Events"; remote logging in section 4.6.4). The manual prints no concrete date or time

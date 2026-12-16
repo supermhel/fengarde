@@ -1,5 +1,5 @@
 // What a graph edge or link actually is, in ADR-012's fixed vocabulary
-// (docs/adr/012-causal-evidence-keys.md, section 1 and the claim-wording table).
+// (docs/design/adr/012-causal-evidence-keys.md, section 1 and the claim-wording table).
 //
 //   entity-linked  shared actor/ip/device in one alert (every entity edge, forever)
 //   time-ordered   ADR-011 intervals strictly ordered, no key (a path through an entity edge at best)

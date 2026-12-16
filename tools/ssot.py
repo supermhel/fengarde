@@ -2,7 +2,7 @@
 
     python tools/ssot.py                  # = --check
     python tools/ssot.py --check          # hard checks (exit 1) + one line of report-only cap numbers
-    python tools/ssot.py --print          # the log index (by area, then by date, newest first) to stdout
+    python tools/ssot.py --print          # the log index (by area, then newest first: date, PR number) to stdout
     python tools/ssot.py --report         # measurements: size, long lines, sections, legacy section 1, doc lint
     python tools/ssot.py --base REF [--head REF]   # append-only guard: no entry at merge-base(REF, head) changed
     python tools/ssot.py --no-loss OLD    # every non-blank line of OLD survives in SSOT.md or a log body
@@ -52,7 +52,7 @@ STATE_CAP = 300         # characters per section 1 state sentence (owner, #246 Q
 LOG_WRAP = 120          # characters per log body line (tables, code, URLs and migrated entries exempt)
 CAPS_ENFORCED = False   # M4 turns the caps into failures
 
-NEW_HEADER = "| Area | State | Claims | Last change | History |"
+NEW_HEADER = "| Area | State | Claims | Newest log entry | History |"
 ENTRY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md$")
 FRONT_KEYS = ("date", "area", "prs", "claims", "supersedes", "migrated")
 FRONT_REQUIRED = ("date", "area", "prs")
@@ -264,7 +264,7 @@ def check_new_section1(root: Path, text: str) -> list[str]:
         cells = _cells(line)
         where = f"{SSOT}:{n}"
         if len(cells) != 5:
-            problems.append(f"{where}: a section 1 row has 5 cells (Area | State | Claims | Last change | History)")
+            problems.append(f"{where}: a section 1 row has 5 cells (Area | State | Claims | Newest log entry | History)")
             continue
         area = TICK_RE.findall(cells[0])
         if len(area) != 1 or area[0] not in slugs:
@@ -317,11 +317,25 @@ def cap_problems(f: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- index
+def newest_first(log: list[dict]) -> list[dict]:
+    """Entries newest first: by date, then (same day) by the highest PR number, then by name.
+
+    Dates have day granularity; the PR number breaks a same-day tie as a proxy for merge order (PR numbers follow
+    opening order, so a PR opened earlier can merge later), which the file name does not give. An entry with no PR
+    sorts after a same-day entry that has one. Section 1's "Newest log entry" cell is the first entry of the area
+    in this order.
+    """
+    def key(e: dict) -> tuple[str, int, str]:
+        return e["date"], max((n for n in e["prs"] if isinstance(n, int)), default=0), e["name"]
+
+    return sorted(log, key=key, reverse=True)
+
+
 def render_index(root: Path) -> str:
     areas, _ = register(root)
     log, _ = load_log(root)
     superseded = {e["supersedes"]: e["name"] for e in log if e["supersedes"]}
-    newest = sorted(log, key=lambda e: (e["date"], e["name"]), reverse=True)
+    newest = newest_first(log)
 
     def row(e: dict) -> str:
         prs = ", ".join(f"#{n}" for n in e["prs"]) or "none"
@@ -404,8 +418,8 @@ def report(root: Path) -> list[str]:
         out += ["", f"legacy section 1: {len(rows)} table rows (header included), {f['legacy_not_merged']} say "
                 f"'not merged', longest {max((len(r) for r in rows), default=0)} characters"]
     areas, claim_area = register(root)
-    out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, last change "
-            "'2026-12-31, PR #9999', a history link to the area index):"]
+    out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, newest log "
+            "entry '2026-12-31, PR #9999', a history link to the area index):"]
     worst = 0
     for a in areas:
         ids = sorted(c for c, ar in claim_area.items() if ar == a["slug"])
@@ -467,6 +481,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--root", type=Path, default=root, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:  # migrated titles carry arrows; a Windows console's code page cannot print them
+        reconfigure(encoding="utf-8")
     root = a.root
     try:
         if a.print_index:

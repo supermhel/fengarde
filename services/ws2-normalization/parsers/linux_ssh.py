@@ -126,7 +126,7 @@ class LinuxSshParser(Parser):
         ip = valid_ip(ip)
         if not ip:
             ip = None  # malformed octet in the log line -> drop, fall back to meta.ip
-        ip = ip or meta.get("ip")
+        ip = ip or valid_ip(meta.get("ip"))
         verb = {1: "Logon", 2: "Logoff", 4: "Failed logon"}[activity_id]
         message = f"SSH {verb.lower()} for user {user or '?'}"
         if ip:

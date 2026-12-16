@@ -32,11 +32,13 @@ With FENGARDE_E2E_STRICT=1 (that job boots the profile itself) a skip is a failu
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import time
 import uuid
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -152,6 +154,49 @@ def _start_container(container: str) -> None:
             f"{(r.stderr or r.stdout).strip()}")
 
 
+GREEN_TIMEOUT_S = 60
+
+
+def _index_green(store: OpenSearchStore, index: str) -> bool:
+    """True once ``index`` has at least one replica and every copy is started (health green). Records a failure
+    and returns False otherwise."""
+    try:
+        settings = store._request("GET", f"/{index}/_settings")
+        replicas = int(settings[index]["settings"]["index"]["number_of_replicas"])
+    except Exception as exc:  # noqa: BLE001
+        check(False, f"could not read {index}'s replica count before the kill: {type(exc).__name__}: {exc}")
+        return False
+    if replicas < 1:
+        check(False, f"{index} has {replicas} replicas: killing a node would test a single-copy shard, not failover")
+        return False
+    # Polled in short server-side waits: the store's own socket timeout (10 s) is shorter than GREEN_TIMEOUT_S.
+    health: dict = {}
+    deadline = time.monotonic() + GREEN_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            health = store._request("GET", f"/_cluster/health/{index}?wait_for_status=green&timeout=5s")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 408:  # 408 = not green within the 5 s server-side wait: ask again
+                check(False, f"cluster health for {index} returned HTTP {exc.code} before the kill")
+                return False
+            try:
+                health = json.loads(exc.read() or b"{}")
+            except ValueError:
+                health = {}
+            continue
+        except Exception as exc:  # noqa: BLE001
+            check(False, f"cluster health for {index} raised before the kill: {type(exc).__name__}: {exc}")
+            return False
+        if health.get("status") == "green" and not health.get("timed_out"):
+            return True
+    if health.get("status") != "green" or health.get("timed_out"):
+        check(False, f"{index} was not green {GREEN_TIMEOUT_S}s after its first write (status "
+                     f"{health.get('status')!r}, unassigned {health.get('unassigned_shards')}, initializing "
+                     f"{health.get('initializing_shards')}): no node is killed on an unreplicated shard")
+        return False
+    return True
+
+
 def _test_writer_survives_node_kill(store: OpenSearchStore, index: str,
                                     nodes: list[str]) -> None:
     # Precondition: every node is up and the cluster is green-ish.
@@ -173,6 +218,16 @@ def _test_writer_survives_node_kill(store: OpenSearchStore, index: str,
     store.index(index, doc_id, {"n": 1, "stage": "baseline"})
     store._request("POST", f"/{index}/_refresh")
     check(store.count(index) >= 1, "baseline index should be visible to count()")
+
+    # 1b. The kill must hit a REPLICATED shard. The baseline write auto-creates the index (1 primary, 1 replica)
+    # and the replica then recovers from the primary. ha-live failed on main 714f6f0e (2026-12-16) because the
+    # kill came 0.34 s after the index was created: opensearch-1 held the primary, the replica's recovery from it
+    # was interrupted, the shard had no started copy left, and the cluster stayed RED until the node came back.
+    # No client timeout survives that, and the H6 claim (the writer fails over to a survivor) is not about a
+    # shard with a single copy. So: wait for green, and fail (never skip) if it does not come.
+    if not _index_green(store, index):
+        return
+    before_kill = store.count(index)
 
     # 2. Kill ONE node. The HA profile names them opensearch-1..3; the current
     # node may or may not be the one killed -- that's fine, the store must
@@ -213,6 +268,15 @@ def _test_writer_survives_node_kill(store: OpenSearchStore, index: str,
               "write after killing a node must succeed (surviving-node failover)")
     except Exception as exc:  # noqa: BLE001 -- surface the exact failure
         check(False, f"write after killing a node raised: {type(exc).__name__}: {exc}")
+    # ...and nothing acknowledged before the kill is gone: the survivors still serve the baseline document.
+    try:
+        store._request("POST", f"/{index}/_refresh")
+        after = store.count(index)
+        check(after >= before_kill + 1,
+              f"after the kill the index holds {after} document(s), expected the {before_kill} acknowledged "
+              "before it plus the post-kill write")
+    except Exception as exc:  # noqa: BLE001
+        check(False, f"count after killing a node raised: {type(exc).__name__}: {exc}")
 
     # 4. Restore the node (cleanup) so a subsequent run isn't red, and so the
     # environment isn't left with a dead container. A restart failure is a
