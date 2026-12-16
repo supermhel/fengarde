@@ -731,7 +731,8 @@ def test_isolated_cli(world: World, tmp: Path, pkg: dict):
     check("CODE 0" in proc.stdout, f"isolated interpreter: the v2 package passes: {proc.stdout} {proc.stderr}")
     mods_line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("MODS ")), "MODS ?")
     mods = set(json.loads(mods_line[5:].replace("'", '"'))) if mods_line != "MODS ?" else {"?"}
-    allowed = {"__main__", "cryptography", "_cffi_backend", "cffi", "pycparser", "typing_extensions"}
+    # _openssl / _cffi_backend: cryptography's own native bindings, top-level on some Linux builds (seen on CI)
+    allowed = {"__main__", "cryptography", "_cffi_backend", "_openssl", "cffi", "pycparser", "typing_extensions"}
     check(mods <= allowed, f"only cryptography (and its own deps) beside the stdlib: {sorted(mods)}")
     if "cryptography" in mods:
         check("(verified)" in proc.stdout, f"isolated, with the library: the signature is verified: {proc.stdout}")
