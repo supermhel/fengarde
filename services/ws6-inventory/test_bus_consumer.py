@@ -172,6 +172,31 @@ def run() -> None:
     # Gap-hunt #1: a produce failure must not permanently lose the new-device alert.
     run_produce_failure_alert_not_lost()
 
+    run_dash_and_lower_case_mac_announced()
+
+
+def run_dash_and_lower_case_mac_announced():
+    """2026-12-16 (#338 review M2): ws6 accepts a dash-separated MAC, but the
+    inventory_diff parser takes colons only. The notification used to carry
+    the spelling that arrived, so a dash MAC was dropped by the parser after
+    the device was already on file: its one new-device alert was lost. It now
+    goes out in the store's canonical form, as the partition key too."""
+    store = InventoryStore(":memory:")
+    bus = Bus()
+    handler = make_handler(store, bus)
+    for raw, canon in (("aa-bb-cc-40-40-0a", "AA:BB:CC:40:40:0A"), ("aa:bb:cc:40:40:0b", "AA:BB:CC:40:40:0B")):
+        handler({"mac": raw, "ip": "10.20.0.60", "seen_at": "2026-08-05T10:00:00+00:00"})
+        out = list(bus.consume("raw.events", group="cg-test"))
+        check(len(out) == 1, f"{raw}: one notification published, got {len(out)}")
+        if len(out) != 1:
+            continue
+        check(out[0].key == canon, f"{raw}: partition key is the canonical mac, got {out[0].key!r}")
+        check(out[0].payload["raw"]["mac"] == canon, f"{raw}: notification mac is canonical")
+        event = InventoryDiffParser().parse(out[0].payload)
+        check(event is not None and event["src_endpoint"]["mac"] == canon,
+              f"{raw}: the real parser accepts the notification (dash MACs used to be dropped here)")
+        check(store.get(canon) is not None, f"{raw}: the device is stored under the same canonical key")
+
 
 def main() -> None:
     run()

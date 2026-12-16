@@ -252,6 +252,9 @@ echo
 echo "== ws6 upsert persists sector + type (admin add-device dropped both) =="; LAST_HEADER="== ws6 upsert persists sector + type (admin add-device dropped both) =="
 $PY services/ws6-inventory/test_upsert_attrs.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 one canonical MAC key per device (three spellings, stored-key migration) =="; LAST_HEADER="== ws6 one canonical MAC key per device (three spellings, stored-key migration) =="
+$PY services/ws6-inventory/test_mac_canonical.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws6 per-tenant API keys, hashed at rest (F1 2nd follow-up, 2026-07-30 audit) =="; LAST_HEADER="== ws6 per-tenant API keys, hashed at rest (F1 2nd follow-up, 2026-07-30 audit) =="
 $PY services/ws6-inventory/test_keystore.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
