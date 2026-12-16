@@ -173,6 +173,9 @@ sources, tests outside `eval/`) skips them and `contract-tests` still goes green
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
 
+Each job's proof that it can go red, the defect planted for it, and the flake policy (quarantine with an owner and
+an expiry) are in [docs/guides/ci-gates.md](docs/guides/ci-gates.md).
+
 ### Running the gate locally
 
 Owner decision of 2026-12-15: before you push, run only the fast tier, plus ruff and mypy as CI's `quality` job runs
