@@ -64,7 +64,11 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
 
 ## Model
 - MAC = primary key (stable), now scoped `(tenant_id, mac)` since the F1
-  tenant-isolation fix. IP historised as intervals →
+  tenant-isolation fix. The key is always the canonical `AA:BB:CC:DD:EE:FF`
+  form (`shared.ip_utils.canonical_mac`): `aa:bb:..`, `AA:BB:..` and
+  `AA-BB-..` are one device on upsert, get and list. Keys stored in another
+  spelling before 2026-12-16 are renamed, or merged into the canonical row,
+  when the store opens. IP historised as intervals →
   `/assets/resolve?ip=&at=` is historically correct under DHCP churn. SQLite
   store, swappable to OpenSearch `assets` index (Contract E) later.
 - **New-device diff** (`InventoryStore.upsert_with_diff()`): detects a
