@@ -788,6 +788,13 @@ def test_staged_file_owner_only() -> None:
         check(code == 0 and [p for p, _ in seen] == [rot.staged],
               f"the .rotating file is written through hardened_env.write_owner_only: rc {code}, {seen}")
         check(all(problem is None for _, problem in seen), f"the .rotating file is owner-only when written: {seen}")
+        # os.replace moves the staged file onto the env file: the persisted file must still be owner-only
+        # and hold the new values the services were changed to.
+        check(not rot.staged.exists() and _owner_only_problem(path) is None,
+              f"the env file is owner-only after the replace: {_owner_only_problem(path)}")
+        persisted = rh.read_env(path.read_text(encoding="utf-8"))
+        check(stack.os["admin"] == persisted["OPENSEARCH_ADMIN_PASSWORD"] != env["OPENSEARCH_ADMIN_PASSWORD"],
+              "the persisted env file holds the rotated values")
     for label, fake in (("helper reports a problem", lambda p, t, *a, **kw: "mode 0o644 or owner 0 is not owner-only"),
                         ("helper raises", lambda p, t, *a, **kw: (_ for _ in ()).throw(PermissionError(13, "denied")))):
         with tempfile.TemporaryDirectory() as tmp:
