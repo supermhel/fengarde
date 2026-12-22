@@ -88,6 +88,8 @@ it is open and unmerged, so its facts are cited as "on #153"):
   then keeps it is the WP-3 change below, and whether real output has the key
   stays **[UNVERIFIED]** until the lab capture. The Windows 11 lab capture of
   Security and Sysmon is therefore still the first thing to obtain.
+  *(2026-12-22: `LogonGuid` has since been observed on real Sysmon 1 records; see Status, "Sysmon `LogonGuid`
+  observed".)*
 
 ### What is in the real or captured data (inventory)
 
@@ -181,11 +183,17 @@ product ONLY for a link that satisfies all three conditions:
    epoch). No event provides the boot epoch: a 4624 carries no boot time, and
    the candidates (Sysmon Event 4 service-start, Security 4608 startup) are
    different events that would have to be correlated into every logon's scope,
-   which no parser does and no capture has shown. The Sysmon `LogonGuid` may be a
-   per-logon unique id that needs no boot epoch, but the only Sysmon samples in
-   the repo (on #153) are template-derived with invented values, so this is
-   **[UNVERIFIED]** and cannot be relied on; it is a candidate for the lab
-   capture, not a designed basis. Until one is verified, `logon_session` is
+   which no parser does and no capture had shown when this was decided. The Sysmon
+   `LogonGuid` may be a per-logon id that needs no boot epoch; at acceptance this
+   was **[UNVERIFIED]**, because the only Sysmon samples in the repo (on #153)
+   are template-derived with invented values. Real records were looked at on
+   2026-12-22 (see Status, "Sysmon `LogonGuid` observed"): within each capture
+   `LogonId` and `LogonGuid` matched one to one, but the same `LogonGuid` for the
+   three service logons appeared on two separate machine launches from one image,
+   so it is **not unique across cloned or snapshot-resumed machines**, and its
+   layout is observed, not documented by the vendor. It remains a candidate, not
+   a designed basis, and whether it is enough is the owner's decision. Until one
+   is verified, `logon_session` is
    listed but emits no links (the `links[].basis` enum does not include it), and
    `LogonId` extraction in WS-2 is optional groundwork only. A LogonId
    match scoped by host alone is exactly the false-link case the Risks section
@@ -961,8 +969,11 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 2. Cross-incident key hits: count only, or emit a `related_incidents` hint later?
 3. Boot epoch for LogonId scope: no event carries boot time reliably;
    **[UNVERIFIED]** which field (Sysmon `Event 4` start, Security 4608, or
-   Sysmon `LogonGuid`) is usable. Until answered, `logon_session` is not
-   claimable (section 1).
+   Sysmon `LogonGuid`) is usable. Sysmon `LogonGuid` was observed on real
+   records on 2026-12-22 (Status, "Sysmon `LogonGuid` observed"); Sysmon
+   `Event 4` and Security 4608 were not examined. **Open, owner decides:**
+   whether `LogonGuid`, scoped with the host, is enough. Until answered,
+   `logon_session` is not claimable (section 1).
 4. Does the dashboard need to draw `links` at all before WP 7 passes?
 5. Sender authentication: is `siem.sender.ip` (direct ws1, no proxy) enough for
    `observed`, or does the owner want per-host ingest credentials mapped to a
@@ -1056,3 +1067,26 @@ not run on the real storylines (ws4 hashes the raw key material away).
 **agent_session scope implemented 2026-12-03 (S12, branch `wp/s12-agent-session-scope`).** The mcp_agent parser stamps `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` (section 3's "tenant + agent runtime"), and ws4 scopes the `agent` key by canonical JSON `[runtime, qualifier]` (qualifier = `siem.sender.ip`, else `siem.sender.source`, as for a flow), never by a host; no agent id or no qualifier, no key. The runtime is the agent's self-reported name (a product name like `claude-code`, not an instance), so without the qualifier two machines running the same agent would share a key on a shared session string (S12 review SF1; negative test: two sender hosts, same agent and session, two keys, no link). Re-measured on the same twin, seed 7, on top of the twin logon fix above: 161 of 297 attack alerts (0.5421) keyed and 143 of 297 (0.4815) keyed_linkable, the 17 more linkable ones through a declared agent key only; source `mcp_agent` 17/17, family `agent` 17/17; unkeyed 136 (95 `source_emits_no_key`, 37 `no_producer_key_on_record`, 4 `pid_only`, 0 `scope_missing`). Every agent key is `declared`; the `agent_session` links it forms (ai_to_ot 1, supply_chain_ci 2) are key-linked, declared by the agent, never causal. The pooled gate never grades them, in code: `eval/twin/causal_links.DECLARED_BASES` makes an agent_session truth link non-gradable (reason `declared_basis`) and an emitted declared link neither a prediction nor a false positive, so the basis can never become claimable (S12 review SF2; gradable by basis stays process_tree 40, network_flow 21). Test: `tools/test_agent_session_keys.py`.
 
 **Before any logon basis (follow-up, not started).** Two gaps a `logon_session` basis must close first, both found in the #268 review: (1) `shared.causal_keys.canon_logon_id` keeps the well-known service-session ids `0x3e7` (SYSTEM), `0x3e4` (NETWORK SERVICE) and `0x3e5` (LOCAL SERVICE), which every boot of every host reuses, so two unrelated events on one host can share such a key; a basis must drop them. (2) The logon key's scope is the host (`Computer`) with no boot qualifier, so a LogonId reused after a reboot collides; this is the boot-epoch source this ADR already requires before `logon_session` is claimable. Today neither gap reaches a link: ws8 links no logon key.
+
+**Sysmon `LogonGuid` observed 2026-12-22 (open question 3; no decision changed).** Looked at: three Windows Sandbox
+captures (two of 2026-12-08, one of 2026-12-10) and three host lab captures of 2026-11-13. The captures stay private and
+are not in the repository, so this cannot be reproduced from it.
+
+- Every Sysmon 1 record carries `LogonGuid`. Within each capture `LogonId` and `LogonGuid` matched one to one.
+- In all 20 decoded id / GUID pairs the GUID read as: a machine prefix (first group), the logon time in epoch seconds
+  (groups two and three), and the `LogonId` (last 8 bytes, little endian).
+- For the two logons that also had a fresh Security 4624, the embedded time equalled the 4624 time to the second.
+- The SYSTEM logon (`0x3e7`) time was 10 seconds after the host's boot event (Kernel-General 12). One
+  host boot was checked.
+
+Limits:
+
+- The Security 4624 `LogonGuid` was all zeros for all 13 logon ids (local logons), so Security records join only through
+  `LogonId`.
+- Two separate Sandbox launches on 2026-12-08 shared the **same** `LogonGuid` for `0x3e7`, `0x3e4` and `0x3e5` (same
+  image snapshot, same prefix). It is **not** unique across cloned or snapshot-resumed machines, so the host stays in
+  the scope.
+- The layout is observed, not documented by the vendor.
+
+`logon_session` stays unclaimed: no parser, contract or `links[].basis` changes here, and whether this observation
+satisfies the boot-epoch condition of section 1 is the owner's decision.
