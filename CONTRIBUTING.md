@@ -212,16 +212,30 @@ start at once.
 ### Dependabot relocks
 
 The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
-with its own resolver, which has dropped environment markers and a whole marked pin. `tools/check_lock_markers.py` (in
-the fast tier) compares the locks' markers with `.github/ci-requirements/uv-markers.lst` and fails such a PR. To fix it:
+with its own resolver, which has dropped environment markers and a whole marked pin. Its routine version PRs are
+therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer bumps these
+tools by hand, about once a month. Nothing reminds you or checks that it happened. The limit does not cover security
+updates, but Dependabot opens those PRs only when "Dependabot security updates" is on in the repository settings. It was
+off on 2026-12-22; while it is off, an advisory shows only as an alert under Security > Dependabot.
+`tools/check_lock_markers.py` (in the fast tier) compares the locks' markers with
+`.github/ci-requirements/uv-markers.lst` and fails a PR that lost some. To bump by hand, or to redo a Dependabot PR:
 
-1. Make your own branch from the Dependabot branch (or from `main`, then redo the bump with
-   `uv pip compile <f>.in ... --upgrade-package <name>`).
+1. Make your own branch from `main`. In `.github/ci-requirements/`, run this for every `<f>.in` that needs the package
+   (`hypothesis`, for example, is in two of them):
+
+   ```sh
+   uv pip compile <f>.in --universal --python-version 3.12 --generate-hashes --no-annotate -o <f>.txt --upgrade-package <name>
+   ```
+
+   For the monthly bump, use `--upgrade` instead of `--upgrade-package <name>`: it takes the newest version of
+   everything that the `.in` file does not pin. PyYAML and redis are pinned there on purpose, because they must match
+   the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
+   the result and the lock stays as it was.
 2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
    every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
 3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
    `uv-markers.lst` means the markers really differ now; say why in the PR.
-4. Commit with `git commit -s`, open your PR and close Dependabot's.
+4. Commit with `git commit -s`, open your PR and close Dependabot's if there is one.
 
 Run step 2 on any Dependabot PR for these files that adds or removes a package: the offline check cannot see a marker or
 dependency that a new version needs for the first time. The `services/*/requirements.txt` and `eval/requirements.txt`
