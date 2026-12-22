@@ -274,7 +274,7 @@ claims:
 # ----------------------------------------------------------------- Why FENGARDE
 - id: why-ocsf
   area: parsers
-  claim: "OCSF-native: every source normalizes to one schema, so one rule covers SSH, Windows and AD logins."
+  claim: "OCSF-native: every source normalizes to one schema (the events name OCSF 1.10.0 but do not yet validate against it; FENGARDE mapping in contracts/ocsf-classes.md), so one rule covers SSH, Windows and AD logins."
   source: README.md
   readme: "OCSF-native, not retrofitted."
   quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
@@ -286,7 +286,10 @@ claims:
     - path: tools/check_rule_producers.py
       cmd: python tools/check_rule_producers.py
     - path: contracts/rules/common_bruteforce.yml
-  exit: "A parser emits a non-OCSF shape or the brute-force rule stops matching one of the three sources."
+    - path: tools/test_ocsf_profile.py
+      cmd: python tools/test_ocsf_profile.py
+  note: "Not upstream-conformant and not strict-1.10.0-valid: the deviating classes and activities, the per-source mismatches, the missing status_id and the attribute-level gaps (undefined siem object, metadata.original_format and metadata.schema_version, missing required attributes; 0 of 1243 events pass strict validation, measured by S6b on 2026-12-04) are listed in contracts/ocsf-classes.md; test_ocsf_profile.py recomputes the deviations from the hand-written captions and checks the mismatch table."
+  exit: "A parser emits a non-OCSF shape, an event names another OCSF version, a deviation goes unlisted, or the brute-force rule stops matching one of the three sources."
 
 - id: why-ot-it
   area: inventory-ot
@@ -568,7 +571,7 @@ claims:
 
 - id: cap-parsers
   area: parsers
-  claim: "23 parsers, all to OCSF."
+  claim: "23 parsers, all to OCSF: the events name OCSF 1.10.0 but do not yet validate against it (FENGARDE mapping and gaps in contracts/ocsf-classes.md)."
   source: README.md
   readme: "Parsers (23)"
   quote: "| **Parsers (23)** | ✅ Works |"
@@ -579,8 +582,10 @@ claims:
       cmd: python services/ws2-normalization/test_contract.py
     - path: services/ws2-normalization/parsers/__init__.py
     - path: tools/check_counts.py
-  note: "The count is checked against the parser registry by check_counts.py. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
-  exit: "A parser stops producing valid OCSF, or the count drifts."
+    - path: tools/test_ocsf_profile.py
+      cmd: python tools/test_ocsf_profile.py
+  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
+  exit: "A parser stops producing valid OCSF, emits an undeclared class/activity pair, or the count drifts."
 
 - id: cap-live-syslog
   area: parsers
