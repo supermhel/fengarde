@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from alert_labeller import _EMAIL_RE, _MAC_RE, _PROFILE_RE, _V6_RE, _is_v6  # noqa: E402
+from alert_labeller import _EMAIL_RE, _MAC_RE, _V6_RE, _is_v6  # noqa: E402
 
 OUT_RECORDS = "records.ndjson"
 OUT_REPORT = "SCRUB-REPORT.md"
@@ -136,8 +136,17 @@ _WINDOWS_LIVE_RE = re.compile(r"(WindowsLive:\((?:cert|token)\):name=)([A-Za-z0-
 _PUBLIC_CREDENTIALS = frozenset(("windowslive:target=virtualapp/didlogical",))
 _UNC_RE = re.compile(r"(?<![\\\w:.%])\\\\(?![?.]\\)([A-Za-z0-9][A-Za-z0-9_.-]*)")
 _URL_RE = re.compile(r"\b(?:https?|ftp|ldaps?|smb|wss?)://(?:[^/\s\"'@]*@)?([A-Za-z0-9._-]+)", re.I)
+# Like alert_labeller's, but any number of separators: a path quoted twice has four backslashes.
+_PROFILE_RE = re.compile(
+    r"((?:[A-Za-z]:)?[\\/]+Users[\\/]+|/home/)"
+    r"([^\\/\s\"':*?<>|,;](?:[^\\/\"':*?<>|,;\r\n]{0,62}[^\\/\s\"':*?<>|,;])?(?=[\\/\"'\r\n]|$)"
+    r"|[^\\/\s\"':*?<>|,;]+)", re.I)
+_URL_PROFILE_RE = re.compile(r"(?:%5C|%2F)Users(?:%5C|%2F)+((?:(?!%5C|%2F)[^\\/\s\"'&?#])+)", re.I)
+# a computer named as an argument: PowerShell -ComputerName, wmic /node:, /computer:
+_HOST_ARG_RE = re.compile(r"(?:(?<![\w-])-(?:ComputerName|Server)[ \t:]+|/(?:node|computer):)[\"']?"
+                          r"(?![%$\-.(@{\\])([A-Za-z0-9][A-Za-z0-9_.-]*)", re.I)
 # [ \t], not \s: "net user" at the end of a Message line must not swallow the next label.
-_USER_ARG_RE = re.compile(r"(?:/user:|[ \t]-(?:user|username)[ \t]+)[\"']?(?:[^\\/\s\"']+\\)?([^\\/\s\"'*?]+)", re.I)
+_USER_ARG_RE = re.compile(r"(?:/user:|[ \t]-(?:user|username)[ \t]+)[\"']?((?:[^\\/\s\"'*?]+\\)?[^\\/\s\"'*?]+)", re.I)
 _NET_USER_RE = re.compile(r"\bnet1?(?:\.exe)?[\"']?[ \t]+user[ \t]+(?![/\-*%$])([^\s\"'/\\]+)", re.I)
 _SLUG_PROFILE_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]--Users-")
 _ENCODED_FLAG_RE = re.compile(r"(?<![\w-])[-/](e[a-z]{0,13})[ \t]+[\"']?([A-Za-z0-9+/]{8,}={0,2})", re.I)
@@ -225,7 +234,9 @@ def _encoded(text: str, depth: int) -> Iterator[tuple[str, str, str]]:
 
 
 def _profiles(text: str) -> Iterator[tuple[str, str]]:
-    """(folder name, what follows it) for every Windows or POSIX profile path."""
+    """(folder name, what follows it) for every Windows, POSIX or URL-encoded profile path."""
+    for m in _URL_PROFILE_RE.finditer(text):
+        yield m.group(1), "/"
     for m in _PROFILE_RE.finditer(text):
         # "...\SAM\Domains\Account\Users\Names" is a registry key, not a profile folder
         if m.group(1)[1:2] != ":" and text[max(m.start() - 8, 0):m.start()].casefold() == "\\account":
@@ -254,8 +265,10 @@ def _short_name_re(value: str) -> Optional[str]:
 
 
 def _address_re(address: str) -> str:
-    """A learned address wherever it stands, also where the shape rules do not look ("log_10.1.2.3_", "fe80::1.")."""
-    return rf"(?<![0-9a-f.:]){re.escape(address)}(?![0-9a-f:]|\.\d)"
+    """A learned address wherever it stands, also where the shape rules do not look
+    ("log_10.1.2.3_", "fe80::1.", "addr:fe80::1")."""
+    before = r"(?<![0-9a-f.])" if ":" in address else r"(?<![\d.])"
+    return rf"{before}{re.escape(address)}(?![0-9a-f:]|\.\d)"
 
 
 def _whole_word(word: str) -> str:
@@ -495,9 +508,11 @@ class Scrubber:
                 self.learn_user(who)
         for m in _EMAIL_RE.finditer(text):
             self.learn_email(m.group(0))
-        for pattern in (_USER_ARG_RE, _NET_USER_RE):
+        for pattern in (_USER_ARG_RE, _NET_USER_RE):   # "DOMAIN\name" teaches both
             for m in pattern.finditer(text):
                 self.learn_user(m.group(1))
+        for m in _HOST_ARG_RE.finditer(text):
+            self.learn_host(m.group(1).rstrip("."))
         for m in _UNC_RE.finditer(text):
             self.learn_host(m.group(1))
         for m in _URL_RE.finditer(text):
@@ -610,7 +625,8 @@ class Scrubber:
         if self._names:
             if self._name_re is None:
                 alt = "|".join(re.escape(n) for n in sorted(self._names, key=len, reverse=True))
-                self._name_re = re.compile(rf"(?<![A-Za-z0-9])(?:{alt})(?![A-Za-z0-9])", re.I)
+                # "%5Cname": the letter before the name belongs to a URL escape
+                self._name_re = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-F]{{2}}))(?:{alt})(?![A-Za-z0-9])", re.I)
             text = self._name_re.sub(named, text)
         for short, pseudonym in self._short.items():
             text = re.sub(short, lambda m: self._count("user", pseudonym), text, flags=re.I)

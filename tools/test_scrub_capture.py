@@ -228,6 +228,36 @@ def c_script(data: dict) -> str:
     return base64.b64decode(token).decode("utf-16-le")
 
 
+def test_identifiers_in_awkward_places() -> None:
+    """Each command names something made up in a shape that once slipped through."""
+    logon = record("Security", 4624, {"TargetUserName": LAB_USER, "IpAddress": LINK_LOCAL, "WorkstationName": NETBIOS})
+    for label, command, secret in (
+            ("IPv6 after a label", f"echo addr:{LINK_LOCAL} end", "a1b2:c3d4"),
+            ("IPv6 written in full", "ping FE80:0000:0000:0000:A1B2:C3D4:E5F6:7788", "c3d4:e5f6"),
+            ("account with a forward slash", f"runas {NETBIOS}/{LAB_USER}", LAB_USER),
+            ("path quoted twice", 'echo {"p":"C:\\\\Users\\\\zedname\\\\x"}', "zedname"),
+            ("URL-encoded path", "start x?p=C%3A%5CUsers%5Czedname%5Cx", "zedname"),
+            ("PowerShell drive variable", "dir $env:SystemDrive\\Users\\zedname\\x", "zedname"),
+            ("MSYS path", "ls /c/Users/zedname/x", "zedname"),
+            ("domain of /user:", "net use \\\\127.0.0.1\\x /user:zeddom\\zedname", "zeddom"),
+            ("-ComputerName", "Invoke-Command -ComputerName zedhost9 -ScriptBlock {1}", "zedhost9"),
+            ("wmic /node:", 'wmic /node:"zedhost9" os get caption', "zedhost9"),
+            ("UPN", "klist zedname@CORPFAKE.LOCAL", "zedname"),
+    ):
+        raw = as_capture([logon, record("Security", 4688, {"CommandLine": command})])
+        try:
+            payload, _ = sc.scrub_capture(raw, sc.Scrubber())
+        except sc.ScrubError as exc:
+            check(False, f"{label}: refused instead of replaced: {exc}")
+            continue
+        check(secret.lower() not in load(payload)[1]["EventData"]["CommandLine"].lower(), f"{label}: survived")
+    try:
+        sc.scrub_capture(as_capture([record("Security", 4688, {"CommandLine": "cd /t/C--Users-zedname-proj"})]), sc.Scrubber())
+        check(False, "a profile slug of an unknown account must stop the run")
+    except sc.ScrubError as exc:
+        check("profile-path" in str(exc), f"slug: {exc}")
+
+
 def test_extra_and_local_identifiers(tmp: Path) -> None:
     rec = record("Security", 4688, {"CommandLine": "ping otherbox-fake77 & echo localperson9 & echo extraperson3"})
     source = tmp / "records.ndjson"
@@ -373,6 +403,7 @@ def main() -> int:
     for test in tmp_tests:
         with tempfile.TemporaryDirectory(prefix="scrub-capture-") as d:
             test(Path(d))
+    test_identifiers_in_awkward_places()
     test_verify_pass_is_independent_of_replacing()
     if FAILS:
         print(f"FAIL ({len(FAILS)}):")
