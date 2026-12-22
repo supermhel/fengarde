@@ -132,6 +132,23 @@ class CommittedCases(unittest.TestCase):
                     self.assertLessEqual(len(text.split("\n", 1)[1]), build.MAX_BLOCK_CHARS + 1)
 
 
+class CommittedRun(unittest.TestCase):
+    """The committed log belongs to the pinned cases, and the published text says what the log says."""
+
+    def test_results_md_is_generated_from_the_log(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(an.main(["--check"]), 0)
+
+    def test_log_matches_the_cases_and_the_readme(self):
+        records = [json.loads(x) for x in an.CALLS.read_text(encoding="utf-8").splitlines()]
+        for r in (r for r in records if r["type"] == "run"):
+            self.assertEqual((r["context_cases_sha256"], r["model"], r["git_dirty"]), (run.CASES_SHA256, run.MODEL, False))
+        calls = [r for r in records if r["type"] == "call"]
+        dev = {c["case_id"]: c["label"] for c in CASES if c["set"] == "DEV"}
+        self.assertEqual({c["case_id"]: c["label"] for c in calls}, dev)  # HOLDOUT and FRESH stayed unused
+        self.assertEqual((len(calls), {c["verdict"] for c in calls}, {c["error"] for c in calls}), (75, {"benign"}, {None}))
+
+
 class Runner(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
