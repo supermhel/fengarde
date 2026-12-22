@@ -5,7 +5,8 @@
   default `0.0.0.0:5514`), **live syslog over TCP** (`SYSLOG_TCP_HOST`/
   `SYSLOG_TCP_PORT`, default `0.0.0.0:5515`, RFC 6587 framing — `newline`
   default, `octet-counting` via `SYSLOG_TCP_FRAMING`; WP-1.2,
-  `collectors/syslog_tcp_server.py`; TLS/RFC 5425 is the follow-up PR),
+  `collectors/syslog_tcp_server.py`; no TLS on this port; syslog over TLS, RFC 5425, is a separate opt-in
+  listener, see `SYSLOG_TLS_*` below),
   **live HTTP/JSON over TCP** (`POST /v1/ingest`, default `127.0.0.1:8554`,
   WP-1.1; see `docs/guides/ingest-http.md`), plus mock SNMP/NetFlow sources (see
   Mocks) — live SNMP/NetFlow transports are not yet wired.
@@ -35,7 +36,7 @@
     is closed, and `SYSLOG_TCP_MAX_CONNECTIONS` (default 64) bounds concurrent
     peers. Dispatch, rate limiting (token buckets) and the spool fallback
     (`SYSLOG_TCP_SPOOL_PATH`) are the shared `SyslogDispatcher` used by UDP.
-    TLS (RFC 5425) is the follow-up PR.
+    This listener has no TLS; the opt-in RFC 5425 listener is described below (`SYSLOG_TLS_*`).
   - **Extra syslog listeners with a declared `source_type`**
     (`collectors/extra_listeners.py`, `SYSLOG_EXTRA_LISTENERS`): optional
     extra UDP/TCP ports, each declared for one text-line parser, e.g.

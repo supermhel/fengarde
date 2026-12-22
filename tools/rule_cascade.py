@@ -51,7 +51,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES_DIR = "contracts/rules"
 COVERAGE_DOC = "contracts/detection-coverage.md"
 # Files that quote the rule total; CHECK-listed with every number that differs from the real count.
-COUNT_FILES = ("README.md", "SSOT.md", "docs/index.html", "docs/design/architecture.md", "tools/console_e2e/pages.mjs",
+COUNT_FILES = ("README.md", "SSOT.md", "docs/index.html", "docs/design/architecture.md", "docs/guides/capabilities.md",
+               "tools/console_e2e/pages.mjs",
                "tools/console_e2e/README.md")
 _COUNT_RE = re.compile(
     r"(?:\((\d+)\)\s*\*\*"                    # "**Detection rules (46)**"

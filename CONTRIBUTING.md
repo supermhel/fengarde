@@ -121,7 +121,7 @@ ratchet baseline (`eval/twin/baseline_scenarios.json`): those are decisions and 
 
 FENGARDE is built in versioned slices; the pipeline, AI triage, and the parsers
 described elsewhere in this doc are **all shipped today**, not aspirational —
-see [README.md](README.md)'s capability table for the current parser/rule
+see the [capability table](docs/guides/capabilities.md) for the current parser/rule
 counts (they change often enough that hardcoding a number here would go stale
 fast). For
 current status, what's real vs. still a claim, and the forward roadmap, **read
@@ -134,7 +134,8 @@ In short, for triage purposes:
 - A request to **improve the pipeline, a parser, a rule, the dashboard, AI
   triage, multi-tenancy, RBAC, or the report/NIS2 generator** → all in scope,
   very welcome; these are existing, working subsystems, not future milestones.
-- The five parsers listed as 🚧 Planned/Deferred in the README (SNMP, NetFlow,
+- The five parsers listed as 🚧 Planned/Deferred in the
+  [capability table](docs/guides/capabilities.md#not-done) (SNMP, NetFlow,
   custom JSON, proxy/web-gateway, S7/PROFINET) are the current deferred/"good
   first issue" set — check there for what's actually still open before filing
   a duplicate.

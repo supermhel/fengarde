@@ -11,14 +11,16 @@
 # Fields per row
 #   id        stable slug; never reuse a retired id
 #   claim     the claim as the public sees it (short; the README has the long form)
-#   source    where it is said: README.md, a docs page, docs/index.html, or an open PR
+#   source    where it is said: README.md, a docs page (the capability table is
+#             docs/guides/capabilities.md), docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
-#             Why-bullet titles, Try-it rows, capability table rows,
-#             callouts). Every README anchor needs >= 1 row.
-#   anchor    claim-table anchor on a page in tools/claims.py CLAIM_PAGES (the eval
-#             table rows in docs/guides/detection-quality.md, the performance tables
-#             in docs/guides/sizing.md, moved out of the README on 2026-12-16); the
-#             row's `source` is that page. Every such table anchor needs >= 1 row.
+#             Why-bullet titles, Try-it rows, callouts). Every README anchor needs >= 1 row.
+#   anchor    claim-table anchor on a page in tools/claims.py CLAIM_PAGES (the
+#             capability table rows in docs/guides/capabilities.md, moved out of the
+#             README on 2026-12-22; the eval table rows in
+#             docs/guides/detection-quality.md and the performance tables in
+#             docs/guides/sizing.md, moved on 2026-12-16); the row's `source` is
+#             that page. Every such table anchor needs >= 1 row.
 #   quote     verbatim text (whitespace-insensitive) from the README, or, in a row
 #             without a README anchor, from the file named in `source` (the
 #             performance and evaluation claims moved to docs/guides/ on 2026-12-16).
@@ -558,8 +560,8 @@ claims:
 - id: cap-pipeline
   area: pipeline-core
   claim: "Detection pipeline (collect, normalize, detect, index, console) works end to end."
-  source: README.md
-  readme: "Detection pipeline (collect, normalize, detect, index, console)"
+  source: docs/guides/capabilities.md
+  anchor: "Detection pipeline (collect, normalize, detect, index, console)"
   quote: "| Detection pipeline (collect, normalize, detect, index, console) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -572,8 +574,8 @@ claims:
 - id: cap-parsers
   area: parsers
   claim: "23 parsers, all to OCSF: the events name OCSF 1.10.0 but do not yet validate against it (FENGARDE mapping and gaps in contracts/ocsf-classes.md)."
-  source: README.md
-  readme: "Parsers (23)"
+  source: docs/guides/capabilities.md
+  anchor: "Parsers (23)"
   quote: "| **Parsers (23)** | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -584,14 +586,14 @@ claims:
     - path: tools/check_counts.py
     - path: tools/test_ocsf_profile.py
       cmd: python tools/test_ocsf_profile.py
-  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the README says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
+  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the capability table says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
   exit: "A parser stops producing valid OCSF, emits an undeclared class/activity pair, or the count drifts."
 
 - id: cap-live-syslog
   area: parsers
   claim: "Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst."
-  source: README.md
-  readme: "Live syslog routing (console rebuild)"
+  source: docs/guides/capabilities.md
+  anchor: "Live syslog routing (console rebuild)"
   quote: "| **Live syslog routing** (console rebuild) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -602,11 +604,29 @@ claims:
   note: "Routing is gate-tested; the UDP burst that raised the alarm was a recorded live run."
   exit: "Routing test fails."
 
+- id: cap-syslog-tls
+  area: pipeline-core
+  claim: "Opt-in TLS syslog (RFC 5425, port 6514, octet-counting framing) with a required client certificate; off by default; tested without infrastructure only."
+  source: docs/guides/capabilities.md
+  anchor: "TLS syslog (RFC 5425)"
+  quote: "| **TLS syslog** (RFC 5425) | ✅ Works in code, opt-in |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws1-collectors/test_client_cert_identity.py
+      cmd: python services/ws1-collectors/test_client_cert_identity.py
+    - path: infra/docker-compose.mtls.yml
+  note: >-
+    Added 2026-12-22 for the listener PR #322 shipped. The test runs real ws1 listeners on loopback with real TLS
+    handshakes, a generated test PKI and one RFC 3164 message. Not proven: RFC 5424 messages, a live stack with the overlay, or a real shipper (rsyslog,
+    syslog-ng, Fluent Bit, Vector) as the client. Identity details are in row sender-identity-client-cert.
+  exit: "Leaves PASS if the cited test fails. Path to a live claim: boot the hardened profile with the mtls overlay in CI and send one event from a real shipper."
+
 - id: cap-rules
   area: detection
   claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
-  source: README.md
-  readme: "Detection rules (60)"
+  source: docs/guides/capabilities.md
+  anchor: "Detection rules (60)"
   quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
   status: PASS
   runs_in: gate
@@ -615,14 +635,14 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the README says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the capability table says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar
   area: detection
   claim: "Rule grammar: boolean logic, comparisons, CIDR/exact allowlists, time of day; fails closed on malformed input."
-  source: README.md
-  readme: "Rule grammar and prefilter"
+  source: docs/guides/capabilities.md
+  anchor: "Rule grammar and prefilter"
   quote: "| Rule grammar and prefilter | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -635,8 +655,8 @@ claims:
 - id: cap-anti-dormancy
   area: detection
   claim: "CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced."
-  source: README.md
-  readme: "Anti-dormancy and rule-boundary guardrails"
+  source: docs/guides/capabilities.md
+  anchor: "Anti-dormancy and rule-boundary guardrails"
   quote: "| Anti-dormancy and rule-boundary guardrails | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -651,8 +671,8 @@ claims:
 - id: cap-ws8
   area: correlation
   claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
-  source: README.md
-  readme: "Cross-alert correlation (WS-8)"
+  source: docs/guides/capabilities.md
+  anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -664,8 +684,8 @@ claims:
 - id: cap-causal-graph
   area: causal-keys
   claim: "Causal incident graph: works."
-  source: README.md
-  readme: "Causal incident graph"
+  source: docs/guides/capabilities.md
+  anchor: "Causal incident graph"
   quote: "| **Causal incident graph** | ⚠️ Partial |"
   status: INSUFFICIENT
   runs_in: gate
@@ -675,14 +695,14 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/297 (~54%), 143/297 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real-capture PASS: the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
+    The typed DAG with per-edge evidence is tested. The capability table row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/297 (~54%), 143/297 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real-capture PASS: the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
   exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for the qualified row."
 
 - id: cap-ws9
   area: entity-resolution
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
-  source: README.md
-  readme: "Entity resolution (WS-9)"
+  source: docs/guides/capabilities.md
+  anchor: "Entity resolution (WS-9)"
   quote: "| Entity resolution (WS-9) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -694,8 +714,8 @@ claims:
 - id: cap-chaos
   area: pipeline-core
   claim: "`make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts."
-  source: README.md
-  readme: "Chaos-tested delivery"
+  source: docs/guides/capabilities.md
+  anchor: "Chaos-tested delivery"
   quote: "| Chaos-tested delivery | ✅ Works |"
   status: PASS
   runs_in: live-ci
@@ -729,8 +749,8 @@ claims:
 - id: cap-ha
   area: ha
   claim: "HA profile: Sentinel promotion under 8 s, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
-  source: README.md
-  readme: "HA profile (Redis Sentinel and 3-node OpenSearch)"
+  source: docs/guides/capabilities.md
+  anchor: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435"
   status: PASS
   runs_in: live-ci
@@ -747,7 +767,7 @@ claims:
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
   note: >-
-    Reworded 2026-12-15 (owner decision on the PR #327 review): the README states what CI enforces,
+    Reworded 2026-12-15 (owner decision on the PR #327 review): the row states what CI enforces,
     "promotion under 8 s, CI-enforced", with the values of the first CI run, instead of the recorded
     runs' "5-7 s in each of five consecutive master kills". History: on 2026-12-01 the README's "about
     1 s" was corrected to the recorded runs' 6-7 s (item 1) and 5-7 s (five soak rounds);
@@ -765,7 +785,7 @@ claims:
     not 700 alerts flowing through the pipeline as in the recorded run. Each kill waits until the master
     lists both replicas as online, as the recorded rounds waited for them. Each promotion is timed from
     the killed container's exit (State.FinishedAt) to the earliest +switch-master a Sentinel logs, both on
-    the Docker daemon's clock (tools/ha_promotion.py). 8 s or more fails: that is the README's bound.
+    the Docker daemon's clock (tools/ha_promotion.py). 8 s or more fails: that is the row's bound.
     Outside the 5-7 s seen so far (under 5 s, or from 7 s up to 8 s) the job passes with a visible GitHub
     ::warning:: annotation on the run. Under 5 s has been recorded at the same settings: 2.9 s under load
     in docs/design/ws8-shared-correlator-state.md, and 4.3-4.9 s above. Then opensearch-1 is killed, and WS-3's multi-node store
@@ -773,7 +793,7 @@ claims:
     makes a skip a failure. Scope: the job runs on pushes to main, manual
     runs and PRs that touch what the profile boots (job changes, output ha), not on every PR, and it is not
     a required check. It kills twice per run with probe traffic, not five times under 700 alerts at 1/s;
-    the README's "420 writes refused with NOREPLICAS" is the recorded run's, and says so.
+    the row's "420 writes refused with NOREPLICAS" is the recorded run's, and says so.
     First run: CI run 49611876435, job ha-live 152823623857, 2026-12-15 on PR #327 head 7c27dd91 (main
     with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
     after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
@@ -784,8 +804,8 @@ claims:
 - id: cap-console
   area: console
   claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (93 checks, three roles) and mfa.mjs pass live."
-  source: README.md
-  readme: "Console (React) (console rebuild)"
+  source: docs/guides/capabilities.md
+  anchor: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
   status: PASS
   runs_in: live-ci
@@ -830,8 +850,8 @@ claims:
 - id: cap-static-demo
   area: console
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
-  source: README.md
-  readme: "Static console demo (console rebuild)"
+  source: docs/guides/capabilities.md
+  anchor: "Static console demo (console rebuild)"
   quote: "| **Static console demo** (console rebuild) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -858,8 +878,8 @@ claims:
 - id: cap-triage
   area: console
   claim: "Triage workflow: status and note per alert; concurrent writes protected."
-  source: README.md
-  readme: "Triage workflow"
+  source: docs/guides/capabilities.md
+  anchor: "Triage workflow"
   quote: "| Triage workflow | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -871,8 +891,8 @@ claims:
 - id: cap-ai-triage
   area: ai-triage
   claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured."
-  source: README.md
-  readme: "AI triage (local Ollama)"
+  source: docs/guides/capabilities.md
+  anchor: "AI triage (local Ollama)"
   quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured |"
   status: FAIL
   runs_in: manual
@@ -885,8 +905,8 @@ claims:
 - id: cap-reports
   area: nis2
   claim: "Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts."
-  source: README.md
-  readme: "Alert and incident reports"
+  source: docs/guides/capabilities.md
+  anchor: "Alert and incident reports"
   quote: "| Alert and incident reports | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -900,8 +920,8 @@ claims:
 - id: cap-evidence-package
   area: evidence
   claim: "Evidence package: Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure)."
-  source: README.md
-  readme: "Evidence package"
+  source: docs/guides/capabilities.md
+  anchor: "Evidence package"
   quote: "| Evidence package | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -916,8 +936,8 @@ claims:
 - id: cap-ot-context
   area: inventory-ot
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
-  source: README.md
-  readme: "OT business context and exposure scoring"
+  source: docs/guides/capabilities.md
+  anchor: "OT business context and exposure scoring"
   quote: "| OT business context and exposure scoring | ✅ Works, opt-in |"
   status: PASS
   runs_in: gate
@@ -930,8 +950,8 @@ claims:
 - id: cap-auth
   area: hardened-access
   claim: "Opt-in auth, RBAC, MFA/TOTP, append-only audit log."
-  source: README.md
-  readme: "Opt-in auth, RBAC, MFA/TOTP, audit log"
+  source: docs/guides/capabilities.md
+  anchor: "Opt-in auth, RBAC, MFA/TOTP, audit log"
   quote: "| Opt-in auth, RBAC, MFA/TOTP, audit log | ✅ Works, opt-in |"
   status: PASS
   runs_in: gate
@@ -945,8 +965,8 @@ claims:
 - id: cap-sessions
   area: hardened-access
   claim: "Redis-backed sessions, every row HMAC-signed."
-  source: README.md
-  readme: "Redis-backed sessions"
+  source: docs/guides/capabilities.md
+  anchor: "Redis-backed sessions"
   quote: "| Redis-backed sessions | ✅ Works, opt-in |"
   status: PASS
   runs_in: live-ci
@@ -958,8 +978,8 @@ claims:
 - id: cap-tenancy
   area: multi-tenancy
   claim: "Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering."
-  source: README.md
-  readme: "Multi-tenancy"
+  source: docs/guides/capabilities.md
+  anchor: "Multi-tenancy"
   quote: "| Multi-tenancy | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -972,8 +992,8 @@ claims:
 - id: cap-admin-api
   area: hardened-access
   claim: "Admin APIs (/users, /webhooks, rule enable, inventory assets): admin only, CSRF, audited."
-  source: README.md
-  readme: "Admin APIs (console rebuild)"
+  source: docs/guides/capabilities.md
+  anchor: "Admin APIs (console rebuild)"
   quote: "| **Admin APIs** (console rebuild) | ✅ Works, opt-in (RBAC) |"
   status: PASS
   runs_in: gate
@@ -988,15 +1008,15 @@ claims:
     watcher sees the change (test_tenants.py: "cached: not visible until the watcher
     invalidates"; test_hot_reload.py: the watcher picks up real changes when enabled).
     The compose stack sets RULES_RELOAD_INTERVAL_S=5; outside compose the watcher is off
-    by default and a switch needs a WS-4 restart. The README says "next rule reload, every
+    by default and a switch needs a WS-4 restart. The capability table says "next rule reload, every
     5 s in the compose stack" (corrected 2026-12-05 from "within a request", review of #288).
   exit: "Admin API test fails."
 
 - id: cap-rest-api
   area: pipeline-core
   claim: "Versioned REST API, OpenAPI 3.1; spec-versus-code drift is CI-tested."
-  source: README.md
-  readme: "Versioned REST API"
+  source: docs/guides/capabilities.md
+  anchor: "Versioned REST API"
   quote: "| Versioned REST API | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -1008,8 +1028,8 @@ claims:
 - id: cap-webhooks
   area: pipeline-core
   claim: "Outbound webhooks, HMAC-SHA256 signed."
-  source: README.md
-  readme: "Outbound webhooks"
+  source: docs/guides/capabilities.md
+  anchor: "Outbound webhooks"
   quote: "| Outbound webhooks | ✅ Works, opt-in |"
   status: PASS
   runs_in: gate
@@ -1020,8 +1040,8 @@ claims:
 - id: cap-plugins
   area: parsers
   claim: "Parser and rule plugins via entry-point packages."
-  source: README.md
-  readme: "Parser and rule plugins"
+  source: docs/guides/capabilities.md
+  anchor: "Parser and rule plugins"
   quote: "| Parser and rule plugins | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -1034,8 +1054,8 @@ claims:
 - id: cap-twin
   area: eval-harness
   claim: "AI-to-OT digital twin: offline harness, every number harness-measured, honest null where nothing exists."
-  source: README.md
-  readme: "AI-to-OT digital twin (eval/twin/)"
+  source: docs/guides/capabilities.md
+  anchor: "AI-to-OT digital twin (eval/twin/)"
   quote: "| AI-to-OT digital twin (`eval/twin/`) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -1048,8 +1068,8 @@ claims:
 - id: cap-adversarial
   area: adversarial
   claim: "Adversarial mutation validation: blocking 8-axis matrix, curated corpus, advisory nightly adversary."
-  source: README.md
-  readme: "Adversarial mutation validation (eval/adversarial/)"
+  source: docs/guides/capabilities.md
+  anchor: "Adversarial mutation validation (eval/adversarial/)"
   quote: "| Adversarial mutation validation (`eval/adversarial/`) | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -1061,8 +1081,8 @@ claims:
 - id: cap-trend-viewer
   area: eval-harness
   claim: "eval/trend.jsonl viewer renders the nightly history."
-  source: README.md
-  readme: "eval/trend.jsonl viewer"
+  source: docs/guides/capabilities.md
+  anchor: "eval/trend.jsonl viewer"
   quote: "| `eval/trend.jsonl` viewer | ✅ Works |"
   status: PASS
   runs_in: gate
@@ -1073,8 +1093,8 @@ claims:
 - id: cap-agent-session
   area: causal-keys
   claim: "An MCP agent's session gives its alerts an agent key (scope_trust declared); two alerts of one session link key-linked, never causal; another runtime or sender host does not link."
-  source: README.md
-  readme: "Agent session links (ADR-012 S12)"
+  source: docs/guides/capabilities.md
+  anchor: "Agent session links (ADR-012 S12)"
   quote: "as key-linked, never causal, even under the strongest sender binding the code knows"
   status: PASS
   runs_in: gate
@@ -1097,8 +1117,8 @@ claims:
 - id: ops-ism-retention
   area: pipeline-core
   claim: "Every OpenSearch index WS-3 writes has an ISM policy installed by provision.sh or a reasoned exemption; since S7b no index is exempt."
-  source: README.md
-  readme: "Index retention (ISM)"
+  source: docs/guides/capabilities.md
+  anchor: "Index retention (ISM)"
   quote: "Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs"
   status: PASS
   runs_in: gate
@@ -1122,8 +1142,8 @@ claims:
 - id: release-verify
   area: supply-chain
   claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.13.0 (a manual run; release.yml's own trigger conditions for the run after a tag push are not yet proven)."
-  source: README.md
-  readme: "Release signature and provenance check"
+  source: docs/guides/capabilities.md
+  anchor: "Release signature and provenance check"
   quote: "verifies a published release as a consumer would"
   status: PASS
   runs_in: live-ci
@@ -1190,8 +1210,8 @@ claims:
 - id: sender-auth-signed
   area: causal-keys
   claim: "ws1 signs each record's sender id (HMAC-SHA256 under FENGARDE_SENDER_AUTH_KEY) and WS-2 copies it only with a valid signature; a record written directly onto raw.events, signed with another key, or carrying a moved signature keeps asserted keys and is counted."
-  source: README.md
-  readme: "Signed sender id (ADR-012 S2)"
+  source: docs/guides/capabilities.md
+  anchor: "Signed sender id (ADR-012 S2)"
   quote: "ws1 signs each record's sender id (HMAC-SHA256 under `FENGARDE_SENDER_AUTH_KEY`)"
   status: PASS
   runs_in: gate
@@ -1227,8 +1247,8 @@ claims:
 - id: hardened-sender-tokens
   area: hardened-access
   claim: "The hardened profile issues and revokes per-sender HTTP ingest tokens; only a one-shot renderer holds them, and CI boots the profile with two senders and checks the tokens file, ws1's environment and that a sender's events are indexed with its sender id."
-  source: README.md
-  readme: "Per-sender ingest tokens in the hardened profile"
+  source: docs/guides/capabilities.md
+  anchor: "Per-sender ingest tokens in the hardened profile"
   quote: "`tools/hardened_env.py --add-sender <id>` issues a token and `--revoke-sender <id>` removes it"
   status: PASS
   runs_in: live-ci
@@ -1260,8 +1280,8 @@ claims:
 - id: ops-s7b-buckets
   area: pipeline-core
   claim: "WS-3 writes entities and incident-graphs as day buckets by first-seen time with 365-day ISM policies, keeping one document per id (updated where it lives, moved to today's bucket when its own nears retention)."
-  source: README.md
-  readme: "Date-bucketed entities and incident graphs (S7b)"
+  source: docs/guides/capabilities.md
+  anchor: "Date-bucketed entities and incident graphs (S7b)"
   quote: "`entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies"
   status: PASS
   runs_in: live-ci
@@ -1295,8 +1315,8 @@ claims:
 - id: sealing-core
   area: evidence
   claim: "The ADR-013 hash and Merkle library (RFC 9162 tree hash, inclusion and consistency proofs), the ws10-sealer service (per-tenant append-only log, Ed25519-signed checkpoints, nothing signed for a log before it has been verified in full, tenants limited to an allow-list) and ws3's side (a seal.leaves message per stored event and alert, checkpoints and receipts indexed) are gate-tested: on the memory bus every stored event and alert ends with a receipt and a signed checkpoint whose inclusion proof verifies, and a document changed in the store afterwards to content no sealed version had has no receipt. A receipt shows the content was sealed at some point, not that it is the newest version (a rollback to an earlier sealed version still has one; the evidence package v2 verifier reports it as superseded). Evidence packages cite it since WP-4 (row evidence-tamper-evident)."
-  source: README.md
-  readme: "Evidence sealing (ADR-013)"
+  source: docs/guides/capabilities.md
+  anchor: "Evidence sealing (ADR-013)"
   quote: "ws3 publishes a leaf for every event and alert it stores and indexes the signed checkpoints and receipts (WP-3)"
   status: PASS
   runs_in: gate
@@ -1380,14 +1400,14 @@ claims:
     included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
     Path to a live claim: a live run of the sealing path (L1 lane).
-  exit: "Any cited test fails, or a README row claims tamper evidence of packages beyond row evidence-tamper-evident."
+  exit: "Any cited test fails, or a README or capability table row claims tamper evidence of packages beyond row evidence-tamper-evident."
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
   area: parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
-  source: README.md
-  readme: "SNMP, NetFlow, custom-JSON, proxy parsers"
+  source: docs/guides/capabilities.md
+  anchor: "SNMP, NetFlow, custom-JSON, proxy parsers"
   quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
   status: PASS
   runs_in: gate
@@ -1402,18 +1422,18 @@ claims:
     source type is an SNMP, NetFlow (or IPFIX/sFlow), custom-JSON or proxy parser; WS-1's
     SNMP and NetFlow collectors open no socket and are built from the bundled mock files
     (mocks/sample_snmp.json, mocks/sample_netflow.json). "Planned" itself is intent, shown
-    by the README's good-first-issue link, not by a test. The check goes by module and
+    by the capability table's good-first-issue link, not by a test. The check goes by module and
     source-type names (snmp, netflow, ipfix, sflow, custom-json, proxy, squid): a parser
     named otherwise, e.g. for one proxy product, would pass it, so a new parser's review
     still has to move this row. Before H1 the row was NOT TESTED with runs_in none.
-  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the README row move)."
+  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the capability table row move)."
 
 - id: notdone-syslog
   area: pipeline-core
-  claim: "Plaintext TCP syslog (RFC 6587, port 5515) ships; TLS syslog (RFC 5425) and RFC 5424 are planned; UDP is RFC 3164 only."
-  source: README.md
-  readme: "TLS syslog (RFC 5425), RFC 5424"
-  quote: "| TLS syslog (RFC 5425), RFC 5424 | 🚧 Planned | Plaintext TCP syslog"
+  claim: "RFC 5424 syslog is planned: it is not verified on any live ws1 listener; UDP is RFC 3164 only. Plaintext TCP syslog (RFC 6587, port 5515) ships."
+  source: docs/guides/capabilities.md
+  anchor: "RFC 5424 syslog"
+  quote: "| RFC 5424 syslog | 🚧 Planned | RFC 5424 on the live listeners is not verified; UDP is RFC 3164 only."
   status: PASS
   runs_in: gate
   evidence:
@@ -1421,14 +1441,19 @@ claims:
     - path: services/ws1-collectors/test_syslog_tcp.py
       cmd: python services/ws1-collectors/test_syslog_tcp.py
   note: >-
-    D1, 2026-12-02: the row was an under-claim (README said UDP only while a plaintext TCP listener with RFC 6587 framing shipped and is gate-tested). The README row and the ports table now say TCP plaintext ships (unauthenticated, 127.0.0.1 publish by default) and TLS is planned. The RFC 5424 half is stated as "not verified on the live listener": an RFC 5424 collector exists (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once path. Still stale and not touched here: the console's Sources view text (services/ws7-dashboard/app/src/views/sources.i18n.ts, "Syslog over TCP or TLS is not implemented; the listener is UDP only") and docs/index.html "Syslog over TCP/TLS and RFC 5424: Not implemented".
-  exit: "TLS ships (then the README row moves to Works), or the TCP listener test goes red."
+    D1, 2026-12-02: the row was an under-claim (README said UDP only while a plaintext TCP listener with RFC 6587
+    framing shipped and is gate-tested). 2026-12-22: the same row still called TLS syslog planned after PR #322
+    shipped it opt-in; TLS is now row cap-syslog-tls and this row covers RFC 5424 only. An RFC 5424 collector exists
+    (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once
+    path. Still stale and not touched here, because it needs a demo console rebuild: the console's Sources view
+    text (services/ws7-dashboard/app/src/views/sources.i18n.ts, "Syslog over TLS (RFC 5425) is not implemented yet").
+  exit: "RFC 5424 is parsed on a live listener with a test (then the row leaves Not done), or the TCP listener test goes red."
 
 - id: notdone-s7
   area: parsers
   claim: "S7/PROFINET parser deferred: no fixed vocabulary to parse (S7-1200/1500 messages are defined in each PLC program); for Siemens network components the siemens_netsyslog parser reads SCALANCE and RUGGEDCOM RX1400 security syslog and the ruggedcom_ros parser reads RUGGEDCOM ROS switch security syslog instead (both tested on synthetic lines only, not on a real device)."
-  source: README.md
-  readme: "S7/PROFINET parser"
+  source: docs/guides/capabilities.md
+  anchor: "S7/PROFINET parser"
   quote: "| S7/PROFINET parser | 🚧 Deferred |"
   status: PASS
   runs_in: gate
@@ -1439,7 +1464,7 @@ claims:
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
   note: >-
-    H1, 2026-12-15: the claim text above is the README row's own wording; the register's
+    H1, 2026-12-15: the claim text above is the capability table row's own wording (in the README then); the register's
     paraphrase still gave the old reason ("vocabulary behind a Siemens support login"),
     which the README had already dropped (see the 2026-12-08 sentence below). Gate-checked
     (tier fast): no WS-2 parser module or registered source type is an S7, S7comm or
@@ -1448,12 +1473,12 @@ claims:
     document (51929235, read 2026-12-08), not on a test. The parser check goes by names
     (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
     Before H1 the row was NOT TESTED with runs_in none. The summary names what the
-    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
-    Parsers row says).
+    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the
+    capability table's Parsers row says).
     2026-12-15: the README's Deferred line said "SCALANCE, RUGGEDCOM", wider than the parser.
     The owner chose to make it true: the ruggedcom_ros parser now reads RUGGEDCOM ROS switch
     security syslog (written from the public ROS v5.5 Configuration Manual C79000-G8976-1472-01,
-    section 1.3; synthetic lines only). The README line and the claim above name exactly what
+    section 1.3; synthetic lines only). The table row and the claim above name exactly what
     each parser reads, and the guard also checks that ruggedcom_ros is registered.
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
@@ -1462,13 +1487,13 @@ claims:
     The Siemens network components (SCALANCE, RUGGEDCOM RX1400) do publish a fixed security-event list
     (doc 109805218 V1.0); the siemens_netsyslog parser covers those instead, tested on synthetic lines only
     (row cap-parsers). No S7/PROFINET parser exists.
-  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the README row move)."
+  exit: "A parser lands with a contract test (tools/test_claim_guards.py then fails until this row and the capability table row move)."
 
 - id: notdone-prometheus
   area: console
   claim: "Prometheus health panel with data: with the observability profile the Operations panel lists every scrape target (seven when proven on 2026-12-02, eight since ws10-sealer) with scrape ages and per-target event rates; no CPU or memory."
-  source: README.md
-  readme: "Prometheus health panel with data"
+  source: docs/guides/capabilities.md
+  anchor: "Prometheus health panel with data"
   quote: "| Prometheus health panel with data | ✅ Works, opt-in (`observability` profile) |"
   status: PASS
   runs_in: live-ci
@@ -1491,7 +1516,7 @@ claims:
     infra/prometheus.yml has scraped eight since ws10-sealer (2026-12-08), and prom.mjs
     matched only one-digit service names (ws10-sealer:8010 was never counted) and
     expected exactly seven rows. prom.mjs now reads the expected targets from
-    infra/prometheus.yml and needs each one listed and up. The README's "seven" sits
+    infra/prometheus.yml and needs each one listed and up. The capability table's "seven" sits
     in its dated "Proven live 2026-12-02" sentence, which was true on that date, so it
     is left as written. First run: CI run 49471941192, job container-smoke,
     2026-12-15 on PR #320 head bfb3953b: prometheus targets up 8 of 8 configured,
@@ -1706,8 +1731,8 @@ claims:
     credential (today: a per-sender HTTP ingest token); a peer address
     (Docker gateway, NAT, spoofed UDP source) or the shared ingest token never
     yields observed, whatever FENGARDE_WS1_DIRECT says.
-  source: README.md
-  readme: "Sender identity by credential (ADR-012 S2)"
+  source: docs/guides/capabilities.md
+  anchor: "Sender identity by credential (ADR-012 S2)"
   quote: "A causal key reads `observed` only when ws1 verified a per-sender HTTP ingest token"
   status: PASS
   runs_in: gate
@@ -1752,7 +1777,7 @@ claims:
     paths on the bus (unsigned, wrong key, moved signature) and the
     observed/asserted grade of the resulting keys.
     The rule itself is ADR-012 amendment S2 (proposed 2026-12-02, owner
-    decides); the README row (roadmap P2, 2026-12-04) says "ADR amendment
+    decides); the capability table row (roadmap P2, 2026-12-04) says "ADR amendment
     proposed". Per-sender tokens in the hardened profile (#279; booted with
     two senders in CI job hardened-boot, row hardened-profile-live) and the
     signed sender id (#283, this note) are merged. Path to the stronger
@@ -1994,8 +2019,8 @@ claims:
 - id: evidence-tamper-evident
   area: evidence
   claim: "For the alert and event blocks an evidence package marks sealed, fengarde-verify with a pinned --trusted-key detects a change made to the stored document after sealing: the block fails (its proof or content does not match the signed checkpoint, or WS-10 has no record of it). In a v3 package (ADR-013 Amendment 1) a sealed block is also proven to be the newest version of its document as of the signed checkpoint, when its leaf is at or above the signed map_from: a block stated sealed while the signed map names a newer version fails. With a pinned key, unsealed and pending blocks, sealed blocks whose newest version is not proven (below map_from, or any v2 package), and v1 packages fail unless --allow-unsealed is given (v1: always); incident and graph blocks are listed, not verified."
-  source: README.md
-  readme: "Evidence sealing (ADR-013)"
+  source: docs/guides/capabilities.md
+  anchor: "Evidence sealing (ADR-013)"
   quote: "an alert or event changed in the store after sealing fails"
   status: PASS
   runs_in: gate
@@ -2056,7 +2081,7 @@ claims:
     checkpoint read pending and are listed, not verified, until the next checkpoint (SEAL_TICK_S, default 5
     s); with a pinned key they fail unless --allow-unsealed is given. Without the optional cryptography
     extra the verifier says SEALS NOT CHECKED, never PASS for seals.
-  exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README states tamper evidence beyond sealed blocks and a pinned key."
+  exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 
 - id: nis2-draft-causal-heading
   area: nis2
@@ -2090,7 +2115,6 @@ claims:
   area: hardened-access
   claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
   source: README.md
-  readme: "Hardened profile (make up-hardened)"
   quote: "The hardened profile has no open surface in the configuration check"
   status: PASS
   runs_in: gate
@@ -2114,7 +2138,7 @@ claims:
       cmd: python tools/test_hardened_env.py
     - path: docs/guides/hardened-profile.md
   note: >-
-    README row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
+    Capability table row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
     hardened-profile-live: the CI job hardened-boot is a required check on main
     (branch protection, read 2026-12-04); wrong TOTP codes count toward the per-user
     login lockout (test_fix_mfa.py, case 3c); tools/hardened_env.py writes the env
@@ -2158,7 +2182,9 @@ claims:
 - id: hardened-profile-live
   area: hardened-access
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
-  source: "not claimed publicly (guard row; README says the profile was booted by hand twice and CI boots it on every PR)"
+  source: docs/guides/capabilities.md
+  anchor: "Hardened profile (make up-hardened)"
+  quote: "| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR |"
   status: PASS
   runs_in: live-ci
   evidence:

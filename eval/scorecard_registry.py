@@ -133,7 +133,7 @@ RATCHET_ATOMS: dict[str, str] = {
 CARD_PATH = "eval/SCORECARD.md"
 
 #: Files the doc lint reads. SSOT.md is scanned in sections 2 and 3 only.
-DOC_LINT_FILES = ("README.md", "SSOT.md")
+DOC_LINT_FILES = ("README.md", "SSOT.md", "docs/guides/capabilities.md")
 SSOT_SCANNED_SECTIONS = ("2", "3")
 
 #: ``run_all_tests.sh`` is read by the gate-wiring check, the control-wiring

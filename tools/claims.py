@@ -16,11 +16,11 @@ Validation fails (exit 1) when:
   - a row with a `quote` but no README anchor (a claim that lives on another page, such
     as the performance summary moved to docs/guides/sizing.md on 2026-12-16) names a
     `source` that is not a file, or its quote is no longer in that file;
-  - a README claim anchor (hero, intro, Why bullets, callouts, Try-it and capability
+  - a README claim anchor (hero, intro, Why bullets, callouts, Try-it and any capability
     table rows) has no row, or a row points at an anchor the README no longer has;
-  - a claim-table anchor on a page in CLAIM_PAGES (the eval table rows in
-    docs/guides/detection-quality.md, the two performance tables in docs/guides/sizing.md,
-    all moved out of the README on 2026-12-16) has no row whose `source` is that page and
+  - a claim-table anchor on a page in CLAIM_PAGES (the capability table rows in
+    docs/guides/capabilities.md, the eval table rows in docs/guides/detection-quality.md, the two
+    performance tables in docs/guides/sizing.md, all moved out of the README) has no row whose `source` is that page and
     whose `anchor` names it, or a row's `anchor` is not on its page. The tables are found
     the same way as in the README (ROW_TABLES, WHOLE_TABLES).
 
@@ -48,8 +48,10 @@ def _href(repo_path: str) -> str:
 README = Path("README.md")
 # Pages other than the README whose claim tables (ROW_TABLES / WHOLE_TABLES below) are checked like the README's:
 # every table anchor needs a register row with `source` = the page and `anchor` = the anchor. These tables moved
-# out of the README on 2026-12-16; prose, hero and callouts on these pages are not anchors.
-CLAIM_PAGES = (Path("docs/guides/sizing.md"), Path("docs/guides/detection-quality.md"))
+# out of the README (performance and eval tables 2026-12-16, the capability table 2026-12-22); prose, hero and
+# callouts on these pages are not anchors.
+CLAIM_PAGES = (Path("docs/guides/sizing.md"), Path("docs/guides/detection-quality.md"),
+               Path("docs/guides/capabilities.md"))
 
 STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
 RUNS_IN = ("gate", "live-ci", "manual", "none")
@@ -105,8 +107,9 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
         errs.append(f"{where}: a manual row needs 'why_manual': why no gate tier or CI job runs it, and the path to one")
     return errs
 
-# Table headers whose rows are each a claim anchor (first cell, normalized): README capability and Try-it
-# tables; "Command" is the eval table in docs/guides/detection-quality.md (a CLAIM_PAGES page).
+# Table headers whose rows are each a claim anchor (first cell, normalized): the capability tables
+# (docs/guides/capabilities.md) and README Try-it table; "Command" is the eval table in
+# docs/guides/detection-quality.md.
 ROW_TABLES = ("Capability", "Way", "Command")
 # Tables that are one claim each, keyed by how their header starts (the docs/guides/sizing.md performance tables).
 WHOLE_TABLES = {"Zero-infra": "Performance: zero-infra", "Live stack": "Performance: live stack"}

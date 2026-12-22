@@ -103,7 +103,7 @@ python3 tools/claims.py --check     # every README claim has a row, quotes still
 python3 tools/check_counts.py       # README and page counts match contracts/rules and the parser registry
 ```
 
-- **Shows:** the register is complete for the README's claim anchors and has not drifted from the wording.
+- **Shows:** the register is complete for the claim anchors of the README and the claim pages and has not drifted from the wording.
 - **Does not show:** that a PASS row is true. Read the row's evidence and run its `cmd`; that is the check.
   Rows marked FAIL, INSUFFICIENT or AHEAD-OF-EVIDENCE are the project saying where it falls short.
 
