@@ -143,10 +143,12 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 **Operations.** Exit 3 means the service stopped on an integrity failure or a failed cut-back; the log line
 `fatal: stopping the sealer` names the tenant and the reason. Compose restarts it (`restart: unless-stopped`):
 a log that no longer verifies then refuses each start (exit 2) until an operator restores or moves it aside.
-After a failed cut-back, and after a background or periodic verify that failed, the tenant's directory holds
-`HALT` (the reason inside), and each start refuses with `tenant ... is halted`. After a failed verify, find
-out what changed the log (the reason names the checkpoint or node) before removing `HALT`: the next start
-then opens the log fast and the verify thread checks it again before anything is signed. Check the disk, cut `leaves.bin` to a multiple of 32 bytes no longer than the leaves
+After a failed cut-back, after a background or periodic verify that failed, and after a checkpoint refused over
+a changed map record (`checkpoint refused: ...`), the tenant's directory holds `HALT` (the reason inside), and
+each start refuses with `tenant ... is halted`. After a failed verify or a refused checkpoint, find
+out what changed the log (the reason names the checkpoint, node or map record) before removing `HALT`: the next
+start then opens the log fast and the verify thread checks it again before anything is signed, so a record that
+is still changed halts it again. With the original `map.bin` back, the leaves that waited are sealed. Check the disk, cut `leaves.bin` to a multiple of 32 bytes no longer than the leaves
 the error says were fsynced, then delete `HALT`; the next start re-verifies the log. If the error says
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
@@ -268,6 +270,23 @@ Every checkpoint is then a v2 checkpoint (`fengarde.seal.checkpoint.v2`): it als
 `map_from` (one above the highest leaf WS-10 holds no input for). Its `checkpoints.jsonl` line carries an
 unsigned `local` object (byte positions in the three files), which the full open and the background verify
 replay and compare byte for byte. `seal.checkpoints` messages carry the three map fields.
+
+**Every map record that is used is checked first.** A checkpoint reads the stored records on the paths it changes.
+Each must hash to what its parent holds, up to the root record, which must hash to the `map_root` the last
+checkpoint signed (`seal_index.apply_updates`); a checkpoint without map updates checks the root record. A record
+that does not match or cannot be decoded, or a `map.bin` that is missing or too short, means nothing is signed:
+the log halts as after a failed verify (`HALT` with the reason, exit 3, `/health` `stopped: ...`,
+`verify_failures`, `fatal`). An I/O error while reading stops the service without `HALT`, as before. WS-3's lookup
+(`IndexReader.map_lookup`) makes the same check from the signed `map_root` down; when it fails, the package marks the
+block `unsealed` and gives the reason.
+
+- **Not checked by a checkpoint:** records it does not read (off the changed paths), and a pointer it only copies
+  into a new record (a node's hash covers its children's hashes, not where they are stored). Neither can change
+  what is signed. A lookup through such a record is refused, and the next background verify halts the log.
+- **How it is read:** a checkpoint maps `map.bin` into memory read-only and unmaps it before it writes; if the file
+  system cannot map files, it reads as usual. On Linux, a disk read error on a mapped page ends the process
+  (SIGBUS) without the log line and exit code 3 that a failed read gives (documented mmap behaviour, not tested
+  here); nothing is signed in either case.
 
 `seal.catchup` (group `cg-seal-catchup`) takes `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}`
 records, only for the leaf just below the run already held and only if the rebuilt input hashes to the leaf

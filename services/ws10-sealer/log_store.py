@@ -135,6 +135,12 @@ class LogPoisoned(LogIntegrityError):
     until it is reopened, which re-verifies it."""
 
 
+class MapMismatch(LogIntegrityError):
+    """A checkpoint was refused: a stored map record it read is not the one the
+    last signed map root commits to (`seal_index.MapRecordChanged`). A verdict
+    like a failed verify, not an I/O error: the service halts the log."""
+
+
 def _tenant_bytes(tenant_id: Any) -> bytes:
     if not isinstance(tenant_id, str) or not tenant_id:
         raise ValueError("tenant_id must be a non-empty string")
@@ -1103,12 +1109,15 @@ class TenantLog:
                 _fsync_dir(self.dir)
 
     def prepare_checkpoint(self) -> "seal_index.Prepared | None":
-        """The map update the next checkpoint signs (None: no index, v1)."""
+        """The map update the next checkpoint signs (None: no index, v1).
+        Raises MapMismatch when a map record it reads was changed on disk."""
         self._check_writable()
         if self.index.N is None:
             return None
         try:
             return self.index.prepare(self.size)
+        except seal_index.MapRecordChanged as exc:
+            raise MapMismatch(str(self._index_error(exc))) from None
         except (seal_index.IndexCorrupt, OSError) as exc:
             raise self._index_error(exc) from None
 

@@ -99,6 +99,8 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   mismatch (WS-10 has no record of this version: 409), or unsealed. Receipts are queried per document,
   newest first (`find_doc_receipts`). Alerts and events of another tenant than the incident's get no block.
   Unset or unreadable store: every block is unsealed, never pending or sealed.
+  Every map record a lookup reads, the root record included, must match the checkpoint's signed `map_root`;
+  otherwise the block is unsealed and the reason names the record.
 - **`seal_catchup.py` (ADR-013 Amendment 1, opt-in).** `python services/ws3-indexer/seal_catchup.py
   --tenant T [--below N]` replays the stored receipts below WS-10's index start onto `seal.catchup`, newest
   first, and stops at the first leaf without a receipt (gap-free, owner answer 2). With WS-10's store mounted

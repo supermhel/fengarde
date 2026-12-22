@@ -34,9 +34,20 @@ right), so the check is byte for byte.
 Writing (`prepare` -> `log_store.TenantLog.write_checkpoint` -> `commit`):
 the map records are fsynced before the checkpoint line; records past the last
 checkpoint (a crash in between) are cut at the next open.
+
+A map update reads the stored records on the paths it changes and hashes on
+from them. Each one is checked before it is used, against the hash its parent
+holds, up to the root the last checkpoint signed (`apply_updates`), so no
+checkpoint is signed over a record that was changed on disk: a mismatch raises
+`MapRecordChanged`, and the service halts the log as after a failed verify.
+Records off those paths are not read, and a pointer that is only copied is not
+checked (a node's hash does not cover its pointers): the new root is right
+either way, a lookup through such a record fails, and the next background
+verify halts the log.
 """
 from __future__ import annotations
 
+import mmap
 import os
 from pathlib import Path
 from typing import BinaryIO, Callable, NamedTuple
@@ -54,6 +65,10 @@ assert sealing.MAX_DOC_LEAF_INPUT <= _MAX_STORED_INPUT
 
 class IndexCorrupt(Exception):
     """The index files do not match the leaves or the signed checkpoints."""
+
+
+class MapRecordChanged(IndexCorrupt):
+    """A stored map record is not the one the last signed map root commits to."""
 
 
 def storable(tenant_id: str, leaf_input) -> bool:
@@ -76,16 +91,21 @@ class MapDelta(NamedTuple):
     size: int                # documents in the map
 
 
-def apply_updates(read: Callable[[int], tuple], base: int, root_ptr: int, size: int,
+def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_hash: bytes, size: int,
                   updates: dict[bytes, tuple[int, str]]) -> MapDelta:
-    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr` (records
-    below `base` are read with `read(ptr)`, decoded). A key's entry changes
-    only to a higher leaf index: an older leaf (the catch-up) never replaces
-    a newer one. Pure and deterministic."""
+    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr`, whose
+    root is `root_hash` (`read(ptr)` gives a stored record's bytes; the new
+    ones are numbered from `base`). A key's entry changes only to a higher
+    leaf index: an older leaf (the catch-up) never replaces a newer one. Pure
+    and deterministic. Every record read must hash to what its parent holds,
+    the root record to `root_hash`; else MapRecordChanged."""
     new: list[bytes] = []
 
-    def rec(ptr: int) -> tuple:
-        return st.decode_map_record(new[ptr - base], ptr) if ptr >= base else read(ptr)
+    def rec(ptr: int, expect: bytes) -> tuple:
+        try:
+            return st.checked_map_record(read(ptr), ptr, expect, root=ptr == root_ptr)
+        except st.TileError as exc:
+            raise MapRecordChanged(str(exc)) from None
 
     def emit(b: bytes) -> int:
         new.append(b)
@@ -105,11 +125,11 @@ def apply_updates(read: Callable[[int], tuple], base: int, root_ptr: int, size: 
         rp, rh = build(right, depth + 1)
         return emit(st.map_record_inner(lh, rh, lp, rp)), sealing.map_node_hash(lh, rh)
 
-    def upd(ptr: int, depth: int, items: list) -> tuple[int, bytes, int]:
+    def upd(ptr: int, expect: bytes, depth: int, items: list) -> tuple[int, bytes, int]:
         if ptr == st.MAP_NONE:
             p, h = build(items, depth)
             return p, h, len(items)
-        r = rec(ptr)
+        r = rec(ptr, expect)
         if r[0] == "entry":
             _, k0, l0, s0 = r
             merged, seen, changed = [], False, False
@@ -126,7 +146,7 @@ def apply_updates(read: Callable[[int], tuple], base: int, root_ptr: int, size: 
             if not seen:
                 merged.append((k0, l0, s0))
             if len(merged) == 1 and not changed:
-                return ptr, sealing.map_entry_hash(k0, l0, s0), 0
+                return ptr, expect, 0
             merged.sort()
             p, h = build(merged, depth)
             return p, h, len(items) - (1 if seen else 0)
@@ -135,21 +155,21 @@ def apply_updates(read: Callable[[int], tuple], base: int, root_ptr: int, size: 
         _, lh, rh, lp, rp = r
         left = [x for x in items if not sealing.key_bit(x[0], depth)]
         right = [x for x in items if sealing.key_bit(x[0], depth)]
-        nlp, nlh, a1 = upd(lp, depth + 1, left) if left else (lp, lh, 0)
-        nrp, nrh, a2 = upd(rp, depth + 1, right) if right else (rp, rh, 0)
+        nlp, nlh, a1 = upd(lp, lh, depth + 1, left) if left else (lp, lh, 0)
+        nrp, nrh, a2 = upd(rp, rh, depth + 1, right) if right else (rp, rh, 0)
         if nlp == lp and nrp == rp:
-            return ptr, sealing.map_node_hash(lh, rh), 0
+            return ptr, expect, 0
         return emit(st.map_record_inner(nlh, nrh, nlp, nrp)), sealing.map_node_hash(nlh, nrh), a1 + a2
 
+    if root_ptr < 0 and root_hash != sealing.MAP_EMPTY:
+        raise MapRecordChanged("the map has no root record, but its signed root is not the empty map's")
     if not updates:
-        return MapDelta([], root_ptr, _root_hash(rec, root_ptr), size)
+        if root_ptr >= 0:
+            rec(root_ptr, root_hash)             # the root is signed again: its record must still be there
+        return MapDelta([], root_ptr, root_hash, size)
     items = sorted((k, li, sh) for k, (li, sh) in updates.items())
-    p, h, added = upd(st.MAP_NONE if root_ptr < 0 else root_ptr, 0, items)
+    p, h, added = upd(st.MAP_NONE if root_ptr < 0 else root_ptr, root_hash, 0, items)
     return MapDelta(new, -1 if p == st.MAP_NONE else p, h, size + added)
-
-
-def _root_hash(rec: Callable[[int], tuple], root_ptr: int) -> bytes:
-    return sealing.MAP_EMPTY if root_ptr < 0 else st.map_record_hash(rec(root_ptr))
 
 
 class Prepared(NamedTuple):
@@ -226,10 +246,14 @@ class DocIndex:
         other.read_header()
         return other
 
-    def map_reader(self, f: BinaryIO) -> Callable[[int], tuple]:
-        def read(ptr: int) -> tuple:
+    def map_reader(self, f: BinaryIO | mmap.mmap) -> Callable[[int], bytes]:
+        if isinstance(f, mmap.mmap):
+            m = f
+            return lambda ptr: m[ptr * st.MAP_REC:(ptr + 1) * st.MAP_REC]
+
+        def read(ptr: int) -> bytes:
             f.seek(ptr * st.MAP_REC)
-            return st.decode_map_record(f.read(st.MAP_REC), ptr)
+            return f.read(st.MAP_REC)
         return read
 
     def _leaf(self, leaves: BinaryIO, index: int) -> bytes:
@@ -316,17 +340,34 @@ class DocIndex:
                     back_from -= 1
         return updates, (fwd_upto, fwd_off, back_from, back_off, gap)
 
-    def _delta(self, updates: dict, map_f: BinaryIO | None) -> MapDelta:
-        def missing(ptr: int) -> tuple:
-            raise IndexCorrupt(f"{st.MAP} is missing")
+    def _delta(self, updates: dict, map_f: BinaryIO | mmap.mmap | None) -> MapDelta:
+        def missing(ptr: int) -> bytes:
+            raise MapRecordChanged(f"{st.MAP} is missing")
         read = missing if map_f is None else self.map_reader(map_f)
-        return apply_updates(read, self.records, self.root_ptr, self.size, updates)
+        return apply_updates(read, self.records, self.root_ptr, self.root_hash, self.size, updates)
 
     def _open_map(self) -> BinaryIO | None:
         try:
             return open(self.map_path, "rb")
         except FileNotFoundError:
             return None
+
+    def _mapped(self) -> BinaryIO | mmap.mmap | None:
+        """`map.bin` for one cut, mapped read-only: a cut reads thousands of
+        single records, and mapping saves more time than checking them costs.
+        For the cut only, which holds the service lock and unmaps before
+        anything is written: Windows refuses to truncate a mapped file. A
+        file that cannot be mapped (empty, or a file system without mmap) is
+        read as usual."""
+        f = self._open_map()
+        if f is None:
+            return None
+        try:
+            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        except (OSError, ValueError):
+            return f
+        f.close()
+        return m
 
     # --- the replay (full open, background verify) ----------------------------
     def replay_checkpoint(self, cp: dict, leaves: BinaryIO) -> None:
@@ -467,7 +508,7 @@ class DocIndex:
             raise IndexCorrupt(f"{st.INPUTS} reaches leaf {self.fwd_end}, the log holds {tree_size}")
         with open(self.dir / st.LEAVES, "rb") as leaves:
             updates, state = self._collect(tree_size, self.catchup_bytes, leaves)
-        map_f = self._open_map()
+        map_f = self._mapped()
         try:
             delta = self._delta(updates, map_f)
         finally:
@@ -491,7 +532,8 @@ class DocIndex:
         if f is None:
             raise IndexCorrupt(f"{st.MAP} is missing")
         with f:
-            if st.map_record_hash(self.map_reader(f)(self.root_ptr)) != self.root_hash:
+            rec = st.decode_map_record(self.map_reader(f)(self.root_ptr), self.root_ptr)
+            if st.map_record_hash(rec) != self.root_hash:
                 raise IndexCorrupt(f"{st.MAP}: the root record does not match the signed map root")
 
 

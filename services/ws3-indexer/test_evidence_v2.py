@@ -31,7 +31,8 @@ Proven:
    checks).
 5. Pending (no checkpoint yet) and unsealed (no receipt) blocks are reported,
    not passed under --require-sealed; a forged receipt or checkpoint in the
-   store is skipped; the shared tile reader gives WS-10's own proofs.
+   store is skipped; the shared tile reader gives WS-10's own proofs; a changed map
+   record, the root record included, is refused, never cited as sealed.
 6. Amendment 1 (each fails on the WP-4 code): a superseded block relabelled
    sealed fails (F3, owner answer 3b), and so does a v3 package turned into a
    v2 one; a rollback still reads superseded with the newer receipt deleted
@@ -1194,6 +1195,41 @@ def test_tile_reader_matches_ws10():
         pass
 
 
+def test_changed_map_record():
+    """WS-3 checks every map record it reads up to the checkpoint's signed `map_root`, the
+    root record and its unsigned position included: over a changed one no block is called
+    sealed, and the reason names it."""
+    w = World().standard()
+    reader = seal_tiles.IndexReader(w.tmp, "acme")
+    cp = reader.latest_checkpoint()
+    assert cp is not None
+    root_at = cp["_local"]["map_ptr"] * seal_tiles.MAP_REC
+    path, lines = reader.dir / "map.bin", reader.dir / "checkpoints.jsonl"
+    good, good_lines = path.read_bytes(), lines.read_bytes()
+
+    def seals() -> list[tuple[str, str]]:
+        return [(b["seal"]["status"], b["seal"].get("reason", "")) for b in w.build()[0]["blocks"]
+                if b["type"] in ep.SEALED_BLOCK_TYPES]
+    check([st for st, _ in seals()] == ["sealed"] * 6, "an unchanged map: all six blocks sealed")
+    for side, at in (("left", 1), ("right", 33)):
+        raw = bytearray(good)
+        raw[root_at + at] ^= 1
+        path.write_bytes(bytes(raw))
+        out = seals()
+        check(len(out) == 6 and all(st == "unsealed" and "root record" in why and "signed map root" in why
+                                    for st, why in out),
+              f"the {side} hash of the root record changed: no block is called sealed, the reason names it: {out}")
+    path.write_bytes(good)
+    rec = json.loads(good_lines.splitlines()[-1])
+    rec["local"]["map_ptr"] = -1
+    lines.write_bytes(b"\n".join(good_lines.splitlines()[:-1] + [json.dumps(rec).encode(), b""]))
+    out = seals()
+    check(len(out) == 6 and all(st == "unsealed" and "signed map root" in why for st, why in out),
+          f"the unsigned map position changed to 'empty map': refused, not read as absent: {out}")
+    lines.write_bytes(good_lines)
+    check([st for st, _ in seals()] == ["sealed"] * 6, "with the files put back, all six are sealed again")
+
+
 def test_constants():
     check(ep.SEAL_UNSEALED_FIELDS == seal.UNSEALED_FIELDS, "the verifier leaves out exactly WS-3's unsealed fields")
     check(ep.LOCAL_STORE_WARNING == sealing.LOCAL_STORE_WARNING and ep.BACKFILL_LABEL == sealing.BACKFILL_LABEL,
@@ -1310,6 +1346,8 @@ def main() -> int:
         test_forged_store_entries()
         steps.append("tiles")
         test_tile_reader_matches_ws10()
+        steps.append("changed map record")
+        test_changed_map_record()
         steps.append("constants")
         test_constants()
         steps.append("default")
