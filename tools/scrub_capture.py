@@ -63,13 +63,17 @@ OUT_REVIEW = "REVIEW-LIST.txt"
 OUT_CLEARED = "CLEARED.txt"
 PRIVATE_SUFFIX = "-PRIVATE"
 
+# The README, the changelog and every report hold these sentences word for word; a test compares them.
 NOT_COVERED = (
-    "A name or password that is also a public Windows word (an account `max` in running text), or is put",
-    "together from such words only (`service-admin`). Neither the scrubber nor the list shows it.",
-    "A single letter, and a number of one or two digits, when they do not stand in a row.",
-    "A word on the list that the reader takes for harmless.",
-    "Times, process and logon ids, file hashes, versions, port numbers and the message language stay as they",
-    "are, and so do the names of installed software.",
+    "A value made only of public words (`service-admin`), or of single letters and numbers of one or two digits with "
+    "fewer than four of these in a row (`a-7`), or of both: neither the scrubber nor the list shows it.",
+    "A name that is also a Windows word: many common names are taken off the list of public words, but not every name.",
+    "A number or an id in a field that holds only numbers or ids.",
+    "Signs that are neither letters nor digits (emoji), and forms that are the same on every machine: loopback addresses, "
+    "netmasks, constant SIDs, the names of Windows' own accounts, and the numbered markers of the lab kit.",
+    "A word on the review list that the reader takes for harmless.",
+    "Times, process and logon ids, file hashes, versions, port numbers, the message language and the names of installed "
+    "software: they stay as they are.",
 )
 
 _LINE_RE = re.compile(r"^(winevtlog(?:\.\d+)?): \[(\d+(?:\.\d+)?), (\{.*\})\]$")
@@ -1567,9 +1571,7 @@ def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
               "## Records per channel and EventID", "", "| Channel and EventID | Records |", "|---|---:|"]
     lines += [f"| {name} | {count} |" for name, count in stats["events"].items()]
     lines += ["", "## What can still be in the output", ""]
-    for row in NOT_COVERED:   # a row that starts in lower case or with "`" continues the one before
-        lines.append(f"- {row}" if row[0].isupper() else f"  {row}")
-    lines.append("")
+    lines += [*(f"- {row}" for row in NOT_COVERED), ""]
     return "\n".join(lines)
 
 
@@ -1597,15 +1599,21 @@ def write_output(targets: dict[Path, bytes]) -> None:
 
 
 def clear(out_dir: Path, digest: str) -> str:
-    """Note in the output folder that a person has read the review list of exactly this output."""
+    """Note in the output folder that somebody ran this command with the digest of exactly this output."""
     real = hashlib.sha256((out_dir / OUT_RECORDS).read_bytes()).hexdigest()
+    note = out_dir / OUT_CLEARED
+    if note.exists() and real not in note.read_text(encoding="utf-8", errors="replace"):
+        note.unlink()
+        raise ScrubError(f"not cleared: {OUT_RECORDS} has changed since it was cleared, so {OUT_CLEARED} was removed")
     review = (private_folder(out_dir) / OUT_REVIEW).read_text(encoding="utf-8")
     if digest.strip().lower() != real or f"--sha256 {real}\n" not in review:
         raise ScrubError(f"not cleared: the digest, {OUT_RECORDS} and {OUT_REVIEW} do not belong together")
     words = re.search(r"^== Words to check: (\d+) ==$", review, re.M)
     text = (f"Cleared for publication: {OUT_RECORDS} with SHA-256 {real}\n"
-            f"A person has read the review list of this output ({words.group(1) if words else '?'} words) and called it harmless.\n")
-    write_output({out_dir / OUT_CLEARED: text.encode("utf-8")})
+            f"Somebody ran --clear with this digest. The review list of this output has {words.group(1) if words else '?'} words.\n"
+            "This tool cannot know whether anybody has read them.\n")
+    if not note.exists():
+        write_output({note: text.encode("utf-8")})
     return text
 
 
@@ -1624,7 +1632,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--in", dest="source", type=Path, help="Fluent Bit out_file capture")
     ap.add_argument("--out", type=Path, help="output folder (outside the repo or git-ignored)")
-    ap.add_argument("--clear", type=Path, metavar="FOLDER", help="note that the review list of this output folder has been read")
+    ap.add_argument("--clear", type=Path, metavar="FOLDER", help="after reading the review list: mark this output folder as cleared")
     ap.add_argument("--sha256", default="", help="with --clear: the digest at the end of the review list")
     ap.add_argument("--user", action="append", default=[], help="another account name to remove (repeatable)")
     ap.add_argument("--host", action="append", default=[], help="another computer name to remove (repeatable)")
@@ -1642,6 +1650,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             ensure_safe_target(target)
         for folder in (args.out, private):
             ensure_no_linked_work_tree(folder)
+        if (args.out / OUT_CLEARED).exists():   # it belongs to another output
+            raise ScrubError(f"the output folder holds {OUT_CLEARED} of an earlier output; choose a new folder")
         users, hosts = ([], []) if args.no_local_identifiers else local_identifiers()
         raw = args.source.read_bytes()
         payload, stats = scrub_capture(raw, Scrubber(users + args.user, hosts + args.host))

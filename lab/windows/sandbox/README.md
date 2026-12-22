@@ -171,7 +171,7 @@ line, also inside encoded PowerShell commands. The scrubbing machine's own user 
 count as identifiers too.
 
 Then it looks at every word that is left. A word passes when it is on a list of public words
-(Windows messages, commands, cmdlets and program names, Sysmon, this lab kit:
+(Windows messages, commands, cmdlets and program names, Sysmon, the committed files of this lab kit:
 [`scrub_public_words.txt`](../../../tools/scrub_public_words.txt)) or a pseudonym of this run. All
 others stand at the top of `REVIEW-LIST.txt`, as they are written, with a count and the field.
 
@@ -192,16 +192,27 @@ it:
 python tools/scrub_capture.py --clear C:\fb-lab\scrubbed-<run> --sha256 <digest at the end of the list>
 ```
 
-Even then it is **not** proof that nothing is left. These can get through unseen:
+Running that command is the owner's statement that the list was read; the tool cannot check it. If
+the output changes afterwards, `--clear` refuses it and removes the old `CLEARED.txt`. A folder that
+still holds a `CLEARED.txt` is refused for a new run.
 
-- a name or a password made only of public words (`service-admin`, an account called `service` in
-  running text);
-- a single letter, and a number of one or two digits, when they do not stand in a row;
-- a word on the list that the reader takes for harmless.
+Even then it is **not** proof that nothing is left. What can still be in the output:
 
-Installed software, times, file hashes, process and logon ids stay as they are. Only
-`records.ndjson` is scrubbed: the other files in the output folder are not, so never share them as
-they are. Keep the raw `output\` folder out of git.
+- A value made only of public words (`service-admin`), or of single letters and numbers of one
+  or two digits with fewer than four of these in a row (`a-7`), or of both: neither the scrubber
+  nor the list shows it.
+- A name that is also a Windows word: many common names are taken off the list of public words,
+  but not every name.
+- A number or an id in a field that holds only numbers or ids.
+- Signs that are neither letters nor digits (emoji), and forms that are the same on every
+  machine: loopback addresses, netmasks, constant SIDs, the names of Windows' own accounts, and
+  the numbered markers of the lab kit.
+- A word on the review list that the reader takes for harmless.
+- Times, process and logon ids, file hashes, versions, port numbers, the message language and
+  the names of installed software: they stay as they are.
+
+Only `records.ndjson` is scrubbed: the other files in the capture's output folder are not, so never
+share them as they are. Keep the raw `output\` folder out of git.
 
 The scrubber fits this kit, not a normal machine's full System log: it knows the events the kit
 collects and refuses all others (service starts, boots, DNS, registry and many more). It names all

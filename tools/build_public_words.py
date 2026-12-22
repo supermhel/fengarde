@@ -3,16 +3,19 @@
 
     python tools/build_public_words.py --sysmon <folder>\\Sysmon64.exe      (Windows only)
 
-Every word comes from text that Microsoft ships: message tables, version strings and file
-names of Windows, the help of its commands, its cmdlets, and Sysmon's messages. No capture
-is read, and none may be: a word that is on the list because a capture holds it would hide
-exactly what the list is for. Files whose version string does not name Microsoft are skipped,
-so that installed software does not show.
+Every word comes from text that Microsoft ships (message tables, version strings and file
+names of Windows, the help of its commands, its cmdlets, and Sysmon's messages) or from the
+committed scripts of the lab kit, named one by one in KIT. No capture is read, and none may
+be: a word that is on the list because a capture holds it would hide exactly what the list is
+for. Files whose version string does not name Microsoft are skipped, so that installed software
+does not show. Only programs in System32 are started. Run it again when the lab kit changes;
+until then its new words are listed for review, which is safe.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes as C
+import os
 import re
 import struct
 import subprocess
@@ -28,17 +31,24 @@ RT_MESSAGETABLE, RT_VERSION = 11, 16
 # the events the scrubber accepts
 SECURITY = frozenset((4624, 4625, 4634, 4648, 4672, 4688, 4689, 4720, 4722, 4723, 4724, 4725, 4726, 4728, 4729, 4732, 4733, 4738,
                       4798, 4799, 5379))
+KIT = tuple(f"lab/windows/{name}" for name in (
+    "fb-lab.conf", "fblab-common.ps1", "fblab-plan.json", "fblab-workload.ps1", "run-lab.ps1", "sysmon-lab.xml",
+    "sandbox/New-SandboxCapture.ps1", "sandbox/fengarde-capture.wsb.template", "sandbox/sandbox-capture.ps1",
+    "sandbox/start-capture.cmd"))
 HELP = """
-$names = @(cmd /c help | ForEach-Object { $_; if ($_ -cmatch '^([A-Z]{2,12})\\s') { $Matches[1] } })
+$32 = "$env:SystemRoot\\System32"
+$names = @(& "$32\\cmd.exe" /c "$32\\help.exe" | ForEach-Object { $_; if ($_ -cmatch '^([A-Z]{2,12})\\s') { $Matches[1] } })
 $run = @($names | Where-Object { $_ -cmatch '^[A-Z]{2,12}$' -and $_ -notin 'EXIT', 'GRAFTABL', 'DISKPART', 'WMIC', 'SC' })
 $names
 foreach ($n in $run + 'reg', 'net', 'whoami', 'wevtutil', 'certutil', 'netstat', 'ipconfig', 'timeout', 'where') {
-  cmd /c "$n /? < nul 2>&1" | Select-Object -First 400
+  $file = "$32\\$n.exe", "$32\\$n.com" | Where-Object { Test-Path $_ } | Select-Object -First 1   # none: built into cmd
+  if (-not $file) { $file = $n }
+  & "$32\\cmd.exe" /c "$file /? < nul 2>&1" | Select-Object -First 400
 }"""
 CMDLETS = """
 $m = 'Core', 'Management', 'Utility', 'Security', 'LocalAccounts', 'Diagnostics' | ForEach-Object { "Microsoft.PowerShell.$_" }
 Get-Command -CommandType Cmdlet -Module $m | ForEach-Object { $_.Name; $_.Parameters.Keys }
-powershell.exe -? | Out-String"""
+& "$PSHOME\\powershell.exe" -? | Out-String"""
 
 
 def _resources(path: Path, kind: int) -> Iterator[bytes]:
@@ -106,15 +116,26 @@ def file_strings() -> Iterator[str]:
 
 def powershell(script: str) -> str:
     prefix = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
-    done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", prefix + script],
-                          capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    home = SYSTEM32 / "WindowsPowerShell" / "v1.0"
+    # nothing outside System32 can answer for a command or a module, whatever PATH or the current folder hold
+    env = {**os.environ, "PATH": f"{SYSTEM32};{home}", "PATHEXT": ".COM;.EXE", "PSModulePath": str(home / "Modules")}
+    done = subprocess.run([str(home / "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", prefix + script],
+                          capture_output=True, stdin=subprocess.DEVNULL, check=False, cwd=SYSTEM32, env=env)
     return done.stdout.decode("utf-8", "replace")
 
 
+def kit_texts() -> Iterator[str]:
+    """The kit as it is committed: a local change, or a file that lies beside it, adds nothing."""
+    for name in KIT:
+        yield subprocess.run(["git", "-C", str(TARGET.parent.parent), "show", f"HEAD:{name}"],
+                             capture_output=True, check=True).stdout.decode("utf-8-sig")
+
+
 def words(texts: Iterable[str], shortest: int) -> set[str]:
-    """Letters and digits only. Numbers and long hex runs stay out: a person has to see those."""
-    found = {w.casefold() for text in texts for w in re.findall(r"[^\W_]+", text)}
-    return {w for w in found if len(w) >= shortest and not w.isdigit() and "\ufffd" not in w
+    """Letters and digits only. Numbers and long hex runs stay out: a person has to see those. So do the pieces of a
+    word that lost a letter ("J\ufffdger"): they would hide the same pieces of a name."""
+    found = {w.casefold() for text in texts for w in re.findall(r"(?<![^\W_])(?<!\ufffd)[^\W_]+(?![^\W_])(?!\ufffd)", text)}
+    return {w for w in found if len(w) >= shortest and not w.isdigit()
             and not (re.fullmatch(r"[0-9a-f]{6,}", w) and re.search(r"\d", w))}
 
 
@@ -142,10 +163,12 @@ def main() -> int:
          " netstat, ipconfig, timeout and where", words([powershell(HELP)], 2)),
         ("names and parameters of the cmdlets in the Microsoft.PowerShell.* modules of Windows PowerShell 5.1,"
          " and `powershell -?`", words([powershell(CMDLETS)], 2)),
+        ("the committed files of the lab kit in lab/windows that KIT in tools/build_public_words.py names",
+         words(kit_texts(), 3)),
     )
     lines = ["# Words that are the same on every Windows machine. Written by tools/build_public_words.py; do not edit by hand.",
              "# No word is here because a capture holds it. A section starts with [the source of its words]; a word that",
-             "# several sources share stands in the first one. The scrubber also reads the lab kit's own scripts (lab/windows)."]
+             "# several sources share stands in the first one. The scrubber takes public words from this file only."]
     seen: set[str] = set()
     for source, found in sections:
         lines += ["", f"[{source}]"]

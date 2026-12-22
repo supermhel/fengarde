@@ -8,7 +8,8 @@ on every machine.
 ``PublicWords`` turns the question round. It knows no commands, options or places. It names
 every word of the scrubbed records that is neither on a list of public words nor a pseudonym
 of this run, and a person reads those words before the output is shared. So a name or a
-password that no rule foresaw is still seen.
+password that no rule foresaw is still seen, unless it is made of public words or of a few
+short pieces (NOT_COVERED in ``scrub_capture.py``).
 
 Independent of the detection in ``scrub_capture.py``: neither check asks where a name may
 stand. Not independent: both files have rules for the form of an address and of a SID, and
@@ -103,6 +104,13 @@ def _decoded(text: str) -> Iterator[tuple[str, str]]:
             yield run, plain
 
 
+def _readings(t: str) -> list[str]:
+    """The text without the escapes of URLs, HTML, shells, JSON and PowerShell, one kind at a time."""
+    return [unquote(t), html.unescape(t), t.translate(_CHARS_ADDED_BY_SHELLS),
+            re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), t),
+            re.sub(r"(['\"])\s*\+\s*\1", "", t), t.replace('\\"', '"')]
+
+
 def views(text: str) -> list[str]:
     """The text and every reading of it this module knows, at most MAX_VIEWS."""
     seen: dict[str, None] = {}
@@ -112,9 +120,7 @@ def views(text: str) -> list[str]:
         if t in seen:
             continue
         seen[t] = None
-        queue += [unquote(t), html.unescape(t), t.translate(_CHARS_ADDED_BY_SHELLS),
-                  re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), t),
-                  re.sub(r"(['\"])\s*\+\s*\1", "", t), t.replace('\\"', '"'), *(plain for _, plain in _decoded(t))]
+        queue += [*_readings(t), *(plain for _, plain in _decoded(t))]
     return list(seen)
 
 
@@ -324,13 +330,13 @@ class Verifier:
         return sorted(hits)
 
 # -------------------------------------------------------------- public words ---
-_HERE = Path(__file__).resolve().parent
-WORD_FILE = _HERE / "scrub_public_words.txt"
-LAB_KIT = tuple(f"*.{end}" for end in ("ps1", "json", "xml", "conf", "cmd", "template"))
-_WORD = re.compile(r"[^\W_]+")
-# a letter at a time ('a'+'n'+'n'), and four numbers that could be an address (192 168 77 23)
-_SPELLED = re.compile(r"(?<![^\W_])[^\W\d_](?:[^\w\s]{1,5}[^\W\d_](?![^\W_])){3,}")
-_FOUR_NUMBERS = re.compile(r"(?<!\d)\d{1,3}([-_, ])\d{1,3}(?:\1\d{1,3}){2}(?!\d)")
+WORD_FILE = Path(__file__).resolve().parent / "scrub_public_words.txt"   # the only source of public words
+# Signs that belong to the letter before them (vowel signs, accents), and the joiners; \w does not hold them.
+_SIGNS = "[" + "".join(chr(c) for c in range(0x300, 0x1F000) if unicodedata.category(chr(c))[0] == "M") + "\u200c\u200d]"
+_WORD = re.compile(rf"[^\W_]+(?:{_SIGNS}+[^\W_]*)*")
+# Four or more single letters or short numbers in a row, whatever stands between them: a spelled name, a phone number.
+_SHORT = rf"(?:[^\W\d_](?!{_SIGNS})|\d{{1,3}})(?![^\W_])"
+_ROW = re.compile(rf"(?<![^\W_]){_SHORT}(?:(?:(?!{MARK})[\W_])+{_SHORT}){{3,}}")
 _QUAD = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 _PUBLIC_FORMS = re.compile(r"NT.?AUTORIT.{0,2}T(?![^\W_])"      # NT-AUTORITÄT, its umlaut lost by the shipper
                            r"|(?<![^\W_])S-1(?:-\d+)+"          # the Verifier has stopped any SID that is not a constant
@@ -350,19 +356,18 @@ _MACHINE_VALUE = re.compile(
     r"|\d+(?:\.\d+){1,3}(?: \(WinBuild\.160101\.0800\))?", re.I)
 
 
-# Windows uses these words too, but they are given names first: a person looks at them.
-_GIVEN_NAMES = frozenset("""anna art ben bill carol daisy dean don drew eve faith frank gene grace grant guy hans heinz hope ina
-    iris jack jan jean joy jim kai karl kay lee leo mark max may mia nick olive otto page pat paul penny peter pia ray rob rich rose
-    ruth sue ted tim tom uta uwe victor wade will""".split())
+# Windows or the lab kit use these words too, but they are common names: a person looks at them. Not every name is here.
+_NAMES = frozenset("""anna art ben bill carol chen daisy dean dev don drew eve faith frank gene grace grant guy hans heinz hope ina
+    iris jack jan jean joy jim kai karl kay lee leo ma mark max may mia nick olive otto page pat paul penny peter pia ray ren rob
+    robin rich rose ruth sam skip sue ted tim tom uta uwe victor wade will
+    allen alt best blau feld frei gross haupt kurz lang lange le long rot schutz schwarz short weiss""".split())
 
 
 @functools.lru_cache(maxsize=1)
 def _load_public_words() -> frozenset[str]:
-    texts = [line for line in WORD_FILE.read_text(encoding="utf-8").splitlines() if line[:1] not in ("#", "[")]
-    kit = _HERE.parent / "lab" / "windows"
-    texts += [p.read_text(encoding="utf-8-sig") for pattern in LAB_KIT for p in sorted(kit.rglob(pattern)) if "output" not in p.parts]
-    texts += [*PUBLIC_USERS, *PUBLIC_DOMAINS]
-    return frozenset(w.casefold() for t in texts for w in _WORD.findall(t) if not w.isdigit()) - _GIVEN_NAMES
+    lines = [line for line in WORD_FILE.read_text(encoding="utf-8").splitlines() if line[:1] not in ("#", "[")]
+    return frozenset(w.casefold() for t in [*lines, *PUBLIC_USERS, *PUBLIC_DOMAINS] for w in _WORD.findall(t)
+                     if not w.isdigit()) - _NAMES
 
 
 class PublicWords:
@@ -374,25 +379,26 @@ class PublicWords:
         self._cache: dict[str, tuple[str, ...]] = {}
 
     def unknown(self, text: str, depth: int = 0) -> tuple[str, ...]:
-        """Every word of the text that is not known to be harmless, as it is written.
+        """Every word of the text, in every reading of it, that is not known to be harmless, as it is written.
 
-        Not named: a single letter, and a number of one or two digits, unless they stand in a row."""
+        Not named: a single letter, and a number of one or two digits, with fewer than four of these in a row."""
         if text not in self._cache:
             out: list[str] = []
-            t = _PUBLIC_FORMS.sub(" ", self._verifier.blank(text))
+            t = _PUBLIC_FORMS.sub(MARK, self._verifier.blank(unicodedata.normalize("NFC", text)))
             for run, plain in _decoded(t) if depth < 4 else ():
                 if len(run) >= 16 and run in t:   # shown in clear text: nobody can read base64
                     out += self.unknown(plain, depth + 1)
-                    t = t.replace(run, " ")
+                    t = t.replace(run, MARK)
+            for reading in _readings(t) if depth < 4 else ():
+                if reading != t:
+                    out += self.unknown(reading, depth + 1)
             for m in _GUID.finditer(t):
                 if not self._verifier.issued_prefix(m[1]):
                     out.append(m[0])
-            t = _QUAD.sub(lambda m: " " if _public_ip(m[0]) else m[0], _GUID.sub(" ", t))
-            for row in (_SPELLED, _FOUR_NUMBERS):
-                out += (m[0] for m in row.finditer(t))
-            out += (w for w in _WORD.findall(unicodedata.normalize("NFC", t))
-                    if (len(w) > 2 if w.isdigit() else len(w) > 1 and w.casefold() not in self._known))
-            self._cache[text] = tuple(out)
+            t = _QUAD.sub(lambda m: MARK if _public_ip(m[0]) else m[0], _GUID.sub(MARK, t))
+            out += (re.sub(r"\s", " ", m[0]) for m in _ROW.finditer(t))
+            out += (w for w in _WORD.findall(t) if (len(w) > 2 if w.isdigit() else len(w) > 1 and w.casefold() not in self._known))
+            self._cache[text] = tuple(dict.fromkeys(out))
         return self._cache[text]
 
     def of_record(self, record: dict) -> Iterator[tuple[str, str]]:

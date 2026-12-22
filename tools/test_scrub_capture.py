@@ -23,12 +23,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import build_public_words as builder  # noqa: E402
 import scrub_capture as sc  # noqa: E402
 import scrub_shapes as shapes  # noqa: E402
 
@@ -355,7 +357,7 @@ def test_words_to_review() -> None:
     for text, word in (("mytool.exe 20261224", "20261224"), ("x Winter2026", "Winter2026"),
                        ("x 0123456789abcdef0123", "0123456789abcdef0123"),
                        ("x {0F1E2D3C-1111-2222-3333-444455556666}", "0F1E2D3C-1111-2222-3333-444455556666"),
-                       ("x 'z'+'e'+'d'+'a'", "z'+'e'+'d'+'a"), ("x max", "max"), ("x 54_12_34_56", "54_12_34_56")):
+                       ("echo 'z'+'e'+'d'+'a'", "z'+'e'+'d'+'a"), ("x max", "max"), ("echo 54_12_34_56", "54_12_34_56")):
         check(word in words(text), f"{text!r}: {word!r} must be named, unfolded")
     number = shapes.rec("Security", 4688, {"CommandLine": "x", "NewProcessId": "0x1a4c", "ProcessId": 20261224})
     stats = sc.scrub_capture(shapes.as_capture([number]), sc.Scrubber())[1]
@@ -366,6 +368,78 @@ def test_words_to_review() -> None:
     lines = (ROOT / "tools" / "scrub_public_words.txt").read_text(encoding="utf-8").splitlines()
     check(sum(line.startswith("[") and line.endswith("]") for line in lines) >= 5, "every word list states its source")
     check(not any(w.isdigit() for line in lines if line[:1] not in ("#", "[") for w in line.split()), "no bare number is public")
+
+
+def test_short_pieces_are_named() -> None:
+    """A name or a number written in pieces too short to be words of their own: the row is named, and what it decodes to."""
+    def words(text: str) -> list[str]:
+        return [w for _, w in sc.scrub_capture(shapes.as_capture([shapes.cmd("echo " + text)]), sc.Scrubber())[1]["unknown"]]
+
+    for text, word in (("%50%65%74%65%72", "Peter"), ("%52%61%79%6d%75%6e%64", "Raymund"), ("&#80;&#69;&#84;&#69;&#82;", "PETER"),
+                       ("01.23.45.67.89", "01.23.45.67.89"), ("01/23/45/67/89", "01/23/45/67/89"),
+                       ("01 - 23 - 45 - 67 - 89", "01 - 23 - 45 - 67 - 89"), ("192 168 77 23", "192 168 77 23"),
+                       ("p e t e r z", "p e t e r z"), ("p_e_t_e_r_z", "p_e_t_e_r_z"), ("p^e^t^e^r^z", "p^e^t^e^r^z"),
+                       ("P!4$z%7&q#9", "P!4$z%7&q#9"), ("p\ne\nt\ne\nr", "p e t e r"), ("Zed%\u00fcmann", "Zed"),
+                       ("\u0930\u093e\u091c\u0940\u0935", "\u0930\u093e\u091c\u0940\u0935"),      # Hindi
+                       ("\u0930\u093e\u092e", "\u0930\u093e\u092e"), ("\u0938\u0940\u0924\u093e", "\u0938\u0940\u0924\u093e"),
+                       ("\u0bb0\u0bbe\u0b9c\u0bbe", "\u0bb0\u0bbe\u0b9c\u0bbe"),                    # Tamil
+                       ("\u05d3\u05b8\u05bc\u05d5\u05b4\u05d3", "\u05d3\u05b8\u05bc\u05d5\u05b4\u05d3")):   # Hebrew with points
+        check(unicodedata.normalize("NFC", word) in words(text), f"{ascii(text)}: {ascii(word)} must be named: {ascii(words(text))}")
+    for text in ("a-7", "1 2 3", "-n 1 -w", "127.0.0.1"):
+        check(not words(text), f"{text!r} is no row of four: {words(text)}")
+    crossed = shapes.as_capture([shapes.u("annazed"), shapes.cmd("x /a annazed /b annazed /c annazed /d")])
+    payload, stats = sc.scrub_capture(crossed, sc.Scrubber())
+    check(not stats["unknown"] and b"annazed" not in payload, f"no row runs across a pseudonym: {stats['unknown']}")
+
+
+def test_public_words_come_from_one_file(tmp: Path) -> None:
+    """A file in the lab folder must not make its words public: neither a stray one nor a local change to the kit."""
+    shutil.copytree(ROOT / "lab" / "windows", tmp / "lab" / "windows", ignore=shutil.ignore_patterns("output", "tools", "staging"))
+    (tmp / "tools").mkdir()
+    for name in ("scrub_capture.py", "scrub_verify.py", "scrub_public_words.txt"):
+        shutil.copy(ROOT / "tools" / name, tmp / "tools" / name)
+    box = tmp / "lab" / "windows" / "sandbox"
+    for stray in ("tools/fluent-bit/conf/parsers.conf", "staging/tools/x.conf", "Output/run-1/environment.json", "notes.json"):
+        (box / stray).parent.mkdir(parents=True, exist_ok=True)
+        (box / stray).write_text("Host zedsrv1\nUser annazed\nPasswd Ab9zzzQ\n", encoding="utf-8")
+    with (tmp / "lab" / "windows" / "fb-lab.conf").open("a", encoding="utf-8") as handle:
+        handle.write("\n# quillmann\n")
+    (tmp / "in").write_bytes(shapes.as_capture([shapes.cmd("echo annazed Ab9zzzQ zedsrv1 quillmann")]))
+    done = subprocess.run([sys.executable, "-B", str(tmp / "tools" / "scrub_capture.py"), "--in", str(tmp / "in"),
+                           "--out", str(tmp / "o"), "--no-local-identifiers"], capture_output=True, text=True, check=False)
+    listed = (tmp / "o-PRIVATE" / sc.OUT_REVIEW).read_text(encoding="utf-8") if done.returncode == 3 else ""
+    for word in ("annazed", "Ab9zzzQ", "zedsrv1", "quillmann"):
+        check(f"\t{word}\t" in listed, f"exit {done.returncode}: {word!r} stands in a file of the lab folder and must still be listed")
+
+
+def test_word_list_and_its_builder(tmp: Path) -> None:
+    public = sys.modules["scrub_verify"]._load_public_words()
+    names = set("robin sam skip chen ren schwarz lang weiss kurz max will grant ben ger ln".split())
+    check(not names & public, f"likely names, or pieces of broken words, on the public list: {sorted(names & public)}")
+    whole = builder.words(["J\ufffdger K\ufffdln Gr\ufffdn M\u00fcller ganz"], 2)
+    check(whole == {"m\u00fcller", "ganz"}, f"no piece of a broken word is public: {sorted(whole)}")
+    kit = [ROOT / name for name in builder.KIT]
+    check(all(p.is_file() for p in kit), f"kit files that do not exist: {[p.name for p in kit if not p.is_file()]}")
+    if sys.platform != "win32":
+        return
+    (tmp / "tree.bat").write_text("@echo quillmann\n", encoding="ascii")
+    before = os.environ["PATH"]
+    os.environ["PATH"] = f"{tmp};{before}"
+    try:
+        found = builder.powershell("(Get-Command tree, where.exe).Source").split()
+    finally:
+        os.environ["PATH"] = before
+    check(len(found) == 2 and all(f.lower().startswith("c:\\windows\\system32\\") for f in found), f"not System32: {found}")
+
+
+def test_limits_are_the_same_everywhere() -> None:
+    limits = " ".join(sc.NOT_COVERED)
+    for path in ("lab/windows/sandbox/README.md", "changelog.d/wp-capture-scrubber.added.md"):
+        file = ROOT / path
+        if not file.exists():   # a release folds the fragment into CHANGELOG.md
+            continue
+        flat = " ".join(re.sub(r"(?m)^- ", "", file.read_text(encoding="utf-8")).split())
+        check(limits in flat, f"{path} must name the limits in the words of NOT_COVERED")
 
 
 def test_names_that_are_ordinary_words() -> None:
@@ -457,11 +531,22 @@ def test_review_list_and_clearing(tmp: Path) -> None:
     check(digest in review[-200:], "the digest that clears the output is at the end of the list")
     check(run_cli("--clear", str(out), "--sha256", digest)[0] == 0 and digest in (out / sc.OUT_CLEARED).read_text(encoding="utf-8"),
           "clearing notes the digest")
-    (out / sc.OUT_CLEARED).unlink()
+    note = (out / sc.OUT_CLEARED).read_text(encoding="utf-8")
+    check("person has read" not in note and "cannot know" in note, f"the note claims more than the tool knows: {note}")
+    check(run_cli("--clear", str(out), "--sha256", digest)[0] == 0 and (out / sc.OUT_CLEARED).exists(), "clearing twice is no error")
     with (out / sc.OUT_RECORDS).open("ab") as handle:
         handle.write(b"x")
     changed = hashlib.sha256((out / sc.OUT_RECORDS).read_bytes()).hexdigest()
-    check(all(run_cli("--clear", str(out), "--sha256", d)[0] == 1 for d in (digest, changed)), "a changed output is not cleared")
+    for wrong in (digest, changed):
+        check(run_cli("--clear", str(out), "--sha256", wrong)[0] == 1, "a changed output is not cleared")
+        check(not (out / sc.OUT_CLEARED).exists(), "the note of the output as it was must not stay")
+
+    (out / sc.OUT_CLEARED).write_text(note, encoding="utf-8")
+    for old in (out / sc.OUT_RECORDS, out / sc.OUT_REPORT, private / sc.OUT_REVIEW):
+        old.unlink()
+    code, err = run_cli("--in", str(source), "--out", str(out), "--no-local-identifiers")
+    check(code == 1 and sc.OUT_CLEARED in err and [p.name for p in out.iterdir()] == [sc.OUT_CLEARED],
+          f"no new output beside the note of another one: {code} {err}")
 
     source.write_bytes(as_capture([shapes.cmd("whoami /all")], "\n"))
     code, err = run_cli("--in", str(source), "--out", str(tmp / "known"), "--no-local-identifiers")
@@ -636,12 +721,14 @@ def test_output_folder_guards(tmp: Path) -> None:
 
 def main() -> int:
     tmp_tests = (test_scrubs_every_planted_identifier, test_extra_and_local_identifiers, test_refuses_what_it_cannot_read,
-                 test_refuses_leftovers, test_output_folder_guards, test_review_list_and_clearing, test_names_all_refused_event_types)
+                 test_refuses_leftovers, test_output_folder_guards, test_review_list_and_clearing,
+                 test_names_all_refused_event_types, test_public_words_come_from_one_file, test_word_list_and_its_builder)
     for test in tmp_tests:
         with tempfile.TemporaryDirectory(prefix="scrub-capture-") as d:
             test(Path(d))
     for plain in (test_shapes_that_once_got_through, test_checks_share_nothing_with_the_detection, test_ordinary_commands_pass,
-                  test_words_to_review, test_names_that_are_ordinary_words,
+                  test_words_to_review, test_short_pieces_are_named, test_limits_are_the_same_everywhere,
+                  test_names_that_are_ordinary_words,
                   test_one_account_one_pseudonym, test_result_does_not_depend_on_the_key, test_secrets_are_replaced_everywhere):
         plain()
     test_verify_pass_is_independent_of_replacing()

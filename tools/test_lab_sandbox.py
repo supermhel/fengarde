@@ -286,7 +286,7 @@ def test_readme():
     # a scrubbed capture is not proven clean: the owner's review and what can still get through must stay in
     flat = " ".join(r.replace("*", "").split())
     for need in ("the owner reviews the output before any of it goes into a branch", "read all of `review-list.txt`",
-                 "not proof that nothing is left", "a name or a password made only of public words",
+                 "not proof that nothing is left", "a value made only of public words",
                  "never share it or its folder", "not cleared for publication", "not a normal machine's full system log"):
         check(need in flat, f"README must say {need!r}")
     # the scrub instruction must not point at the dangling B7 notes or claim the labeller accepts this file
