@@ -90,7 +90,7 @@ const en = {
   limitItems: [
     "Syslog lines carry no product label: WS-2 hands a line to cisco_asa, linux_ssh, cef or dns_query only when that parser recognises it. Every other line goes to generic_syslog, which reads RFC 3164 headers only; lines without one, such as IOS output, are dead-lettered.",
     "RFC 5424 senders (syslog-ng syslog() driver, rsyslog RFC 5424 templates): generic_syslog reads RFC 3164 headers only; other lines are dead-lettered.",
-    "Syslog over TLS (RFC 5425) is off by default. It needs the opt-in overlay (make up-hardened MTLS=1, port 6514), a client certificate from your client CA for every sender and octet-counting framing; it has not been run on a live stack yet, and RFC 5424 messages over it are not verified. Plain TCP syslog (RFC 6587 framing) listens on port 5515, published on 127.0.0.1 only in the shipped compose file.",
+    "Syslog over TLS (RFC 5425) is off by default. It needs the opt-in overlay (make up-hardened MTLS=1, port 6514, published on 127.0.0.1 unless FENGARDE_MTLS_BIND is set; setup in docs/guides/hardened-profile.md), a client certificate from your client CA for every sender and octet-counting framing. The listener has not been run on a live stack yet, and RFC 5424 messages over it are not verified. Plain TCP syslog (RFC 6587 framing) listens on port 5515, published on 127.0.0.1 only in the shipped compose file.",
     "SNMP and NetFlow: WS-1 reads bundled mock files only; live polling and flow receivers are not wired.",
     "The UDP and TCP listeners are unauthenticated: keep them on a trusted segment or behind a VPN.",
   ],
@@ -185,7 +185,7 @@ const de: typeof en = {
   limitItems: [
     "Syslog-Zeilen nennen ihr Produkt nicht: WS-2 gibt eine Zeile nur dann an cisco_asa, linux_ssh, cef oder dns_query, wenn dieser Parser sie erkennt. Alle anderen Zeilen gehen an generic_syslog, das nur RFC-3164-Köpfe liest; Zeilen ohne solchen Kopf, etwa IOS-Ausgaben, landen in der Dead-Letter-Queue.",
     "Absender mit RFC 5424 (syslog-ng-Treiber syslog(), rsyslog-Vorlagen für RFC 5424): generic_syslog liest nur RFC-3164-Köpfe; andere Zeilen landen in der Dead-Letter-Queue.",
-    "Syslog über TLS (RFC 5425) ist standardmäßig ausgeschaltet. Nötig sind das zuschaltbare Overlay (make up-hardened MTLS=1, Port 6514), für jeden Absender ein Client-Zertifikat Ihrer Client-CA und Octet-Counting-Framing; es lief noch nicht auf einem Live-Stack, und RFC-5424-Nachrichten darüber sind nicht verifiziert. Einfaches TCP-Syslog (Framing nach RFC 6587) lauscht auf Port 5515, in der mitgelieferten Compose-Datei nur auf 127.0.0.1 veröffentlicht.",
+    "Syslog über TLS (RFC 5425) ist standardmäßig ausgeschaltet. Nötig sind das zuschaltbare Overlay (make up-hardened MTLS=1, Port 6514, ohne FENGARDE_MTLS_BIND nur auf 127.0.0.1 veröffentlicht; Einrichtung in docs/guides/hardened-profile.md), für jeden Absender ein Client-Zertifikat Ihrer Client-CA und Octet-Counting-Framing. Der TLS-Listener lief noch nicht auf einem Live-Stack, und RFC-5424-Nachrichten darüber sind nicht verifiziert. Einfaches TCP-Syslog (Framing nach RFC 6587) lauscht auf Port 5515, in der mitgelieferten Compose-Datei nur auf 127.0.0.1 veröffentlicht.",
     "SNMP und NetFlow: WS-1 liest nur mitgelieferte Mock-Dateien; echtes Polling und Flow-Empfang sind nicht angebunden.",
     "Die UDP- und TCP-Listener sind nicht authentifiziert: Nur in einem vertrauenswürdigen Segment oder hinter einem VPN betreiben.",
   ],
