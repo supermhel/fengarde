@@ -18,9 +18,11 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -360,6 +362,174 @@ def test_scrub_mac_profile_path_sid():
     check(lab.publish_dir(ok, d / "dst_ok") == 1, "well-known SIDs / public profiles must publish")
 
 
+# (what, text, the parts of the value that must be gone). Every value is made up.
+_SID = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+_MAC = "0a:1b:2c:3d:4e:5f"
+_V6 = "fe80::a1b2:c3d4:e5f6:7788"
+_SHAPES = (
+    ("path quoted twice", r"C:\\\\Users\\\\zedbob\\\\x", ("zedbob",)),
+    ("path quoted three times", "C:" + "\\" * 8 + "Users" + "\\" * 8 + "zedbob" + "\\" * 8 + "x", ("zedbob",)),
+    ("apostrophe in a profile name", r"C:\Users\Sean O'Zedbrien\x", ("Sean", "Zedbrien")),
+    ("apostrophe, no separator after", "\"C:\\Users\\Sean O'Zedbrien\"", ("Sean", "Zedbrien")),
+    ("comma in a profile name", r"C:\Users\Zedbrien, Sean\x", ("Sean", "Zedbrien")),
+    ("semicolon in a profile name", r"C:\Users\zed;bob\x", ("zed", "bob")),
+    ("quoted path segment", "C:\\Users\\\"Ann Zedsmith\"\\x", ("Ann", "Zedsmith")),
+    ("relative profile path", r"cd Users\zedbob\x", ("zedbob",)),
+    ("URL-escaped profile path", "file:///C:%5CUsers%5Czedbob%5Cx", ("zedbob",)),
+    ("old Windows profile path", r"C:\Documents and Settings\zedbob\x", ("zedbob",)),
+    ("home path with backslashes", r"\\wsl$\Ubuntu\home\zedbob\x", ("zedbob",)),
+    ("SID glued to text", "TaskUser" + _SID + "Core", ("1111111111", "3333333333", "1001")),
+    ("SID after a hyphen", "x-" + _SID, ("1111111111",)),
+    ("SID with a fifth number", _SID + "-500", ("1111111111", "-500")),
+    ("cut SID", "S-1-5-21-1111111111-2222222222", ("1111111111",)),
+    ("Entra ID SID", "S-1-12-1-1111111111-2222222222-3333333333-4444444444", ("1111111111",)),
+    ("SID with underscores", _SID.replace("-", "_"), ("1111111111",)),
+    ("e-mail, non-ASCII name", "from zoëq@zedcorp.test", ("zo", "zedcorp")),
+    ("e-mail, apostrophe", "from sean.o'zedbrien@zedcorp.test", ("sean", "zedbrien")),
+    ("e-mail, non-ASCII domain", "from annazed@zédcorp.test", ("annazed", "dcorp")),
+    ("e-mail, punycode TLD", "to annazed@zedcorp.xn--p1ai", ("annazed", "zedcorp", "p1ai")),
+    ("e-mail, URL-escaped", "x?u=annazed%40zedcorp.test", ("annazed", "zedcorp")),
+    ("e-mail, quoted name", '"anna zed"@zedcorp.test', ("anna", "zedcorp")),
+    ("user@host", "ssh annazed@zedsrv1 uptime", ("annazed", "zedsrv1")),
+    ("user@address", "ssh annazed@192.168.77.23 uptime", ("annazed", "192.168")),
+    ("user@[IPv6]", "scp annazed@[" + _V6 + "]:/x", ("annazed", "a1b2")),
+    ("account in a URL", "https://annazed:x@git.zedcorp.test/x", ("annazed", "zedcorp")),
+    ("IPv4 between underscores", "type log_192.168.77.23_old.txt", ("192.168",)),
+    ("IPv4 glued to a letter", "ip192.168.77.23x", ("192.168",)),
+    ("IPv4 with dashes", "host ip-192-168-77-23 up", ("192-168",)),
+    ("IPv4 after an SNMP OID", "1.3.6.1.2.1.4.20.1.1.192.168.77.23", ("77.23",)),
+    ("IPv6 after a label", "addr:" + _V6 + " end", ("a1b2", "7788")),
+    ("IPv6 before a full stop", "peer " + _V6 + ".", ("a1b2",)),
+    ("IPv6 before a colon", _V6 + ": refused", ("a1b2",)),
+    ("IPv6 between underscores", "log_" + _V6 + "_old", ("a1b2",)),
+    ("IPv6 with an IPv4 tail", "2001:db8:a1b2::192.168.77.23", ("a1b2", "192.168")),
+    ("IPv6 after a hex-letter label", "add:2001:db8:a1b2:c3d4:e5f6:7788:99aa:bbcc", ("a1b2", "bbcc")),
+    ("MAC after a label", "mac:" + _MAC, ("1b:2c",)),
+    ("MAC before a colon", _MAC + ": timeout", ("1b:2c",)),
+    ("MAC before a dash", _MAC.replace(":", "-") + "-eth0", ("1b-2c",)),
+    ("two MACs in an iptables line", "MAC=" + _MAC + ":aa:bb:cc:dd:ee:01:08:00 SRC=", ("1b:2c", "bb:cc")),
+    ("MAC, Cisco form", "host 0a1b.2c3d.4e5f on Gi0/1", ("0a1b", "2c3d")),
+    ("MAC, no separator", "client 0A1B2C3D4E5F lease", ("0A1B2C3D4E5F",)),
+    ("MAC, 0x form", "network address 0x001122334455", ("001122334455",)),
+    ("MAC with underscores", _MAC.replace(":", "_"), ("1b_2c",)),
+    ("MAC without leading zeros", "0:1b:2c:3:4e:5f", ("1b:2c",)),
+    ("user=DOMAIN\\name", r"login user=ZEDCORP\annazed ok", ("annazed", "ZEDCORP")),
+    ("user= with a space", 'user="Anna Zedmann" ok', ("Anna", "Zedmann")),
+    ("user=, non-ASCII", "user=zoëzed ok", ("zo", "zed")),
+    ("user=, two letters", "user=zq ok", ("zq",)),
+    ("user= in escaped JSON", r'{\"user\": \"annazed\"}', ("annazed",)),
+    ("prefixed user=", "target_user=annazed TargetUserName: annazed", ("annazed",)),
+    ("AWS ARN", "by arn:aws:iam::123456789012:user/annazed ok", ("annazed", "123456789012")),
+    ("host with an underscore", "log_zedsrv.zedcorp.test", ("zedsrv", "zedcorp")),
+    ("host, non-ASCII", "to zédsrv.fr now", ("dsrv",)),
+    ("Windows default computer name", "from DESKTOP-ZED1234 now", ("ZED1234",)),
+    ("UNC server", r"net use \\zedsrv1\share", ("zedsrv1",)),
+    ("UNC server, forward slashes", "smbclient //zedsrv1/share", ("zedsrv1",)),
+)
+# The scrub does not handle these; publish must refuse them.
+_REFUSED_ONLY = (
+    ("spaced profile name cut in a sentence", r"C:\Users\Ann Marie Zedsmith logged in: ok", "profile-path"),
+    ("name in front of an e-mail address", "From: Anna Zedmann <annazed@zedcorp.test>", "email"),
+    ("unclosed user= value", 'user="Anna Zedmann', "user"),
+    ("defanged IPv4", "192.168.77[.]23", "ipv4"),
+    ("full-width digits and dots", "\uff11\uff10\uff0e\uff10\uff0e\uff10\uff0e\uff15", "ipv4"),
+    ("zero-width character inside", "192.168.\u200b77.23", "ipv4"),
+    ("HTML-escaped e-mail", "annazed&#64;zedcorp", "email"),
+    ("binary SID", "0105000000000005150000004712a1b2c3d4e5f60718293a4b5c", "sid"),
+)
+
+
+def test_scrub_shapes_and_rescan():
+    """Each shape was missed or cut by the old patterns. The scrub must remove it, the
+    re-scan must pass the result, and the re-scan must see the raw value on its own."""
+    for what, text, parts in _SHAPES:
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        msg = out["message"].lower()
+        check(not any(p.lower() in msg for p in parts), f"{what}: value survived the scrub")
+        check(lab.find_private(out) == [], f"{what}: re-scan refuses the scrubbed text: {lab.find_private(out)}")
+        check(lab.find_private({"message": text}), f"{what}: re-scan does not see the raw value")
+    for what, text, kind in _REFUSED_ONLY:
+        hits = lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": text}))
+        check(f"$.message: {kind}" in hits, f"{what}: publish would accept it ({hits})")
+
+
+def test_rescan_shares_no_scrub_pattern():
+    # A pattern used on both sides makes the re-scan blind exactly where the scrub is.
+    used = set(re.findall(r"\b_[A-Z0-9]+(?:_[A-Z0-9]+)*_RE\b", Path(lab.__file__).read_text(encoding="utf-8")
+                          .split("    def text(self", 1)[1].split("    def _walk(", 1)[0]))
+    check(len(used) >= 12 and "_PROFILE_RE" in used, f"scrub patterns not found: {sorted(used)}")
+    saved = {n: getattr(lab, n) for n in used}
+    try:
+        for n in used:
+            setattr(lab, n, re.compile(r"(?!)"))  # matches nothing
+        for what, text, _ in _SHAPES:
+            check(lab._text_hits(text), f"{what}: the re-scan depends on a scrub pattern")
+    finally:
+        for n, rx in saved.items():
+            setattr(lab, n, rx)
+
+
+def test_scrub_joins_and_public_text():
+    s = lab.Scrubber(b"k")
+    user = s.name("user", "zedbob")
+    for text in (r"C:\Users\zedbob\x", r"C:\\Users\\zedbob\\x", "ssh zedbob@10.0.0.5", r"user=ZEDCORP\zedbob",
+                 "'C:\\Users\\zedbob' -x 'D:\\y'", "cp '/home/zedbob' '/home/zedeve/x'"):
+        check(user in s.text(text), f"the user must keep one pseudonym: {s.text(text)}")
+    check(len({re.search("mac-[0-9a-f]{12}", s.text(t)).group(0) for t in (  # type: ignore[union-attr]
+        _MAC, _MAC.upper().replace(":", "-"), "0a1b.2c3d.4e5f", "0x0A1B2C3D4E5F", "a:1b:2c:3d:4e:5f")}) == 1,
+        "one MAC must keep one pseudonym in every spelling")
+    check(s.text("ip-10-0-0-5") == "ip-" + s.text("10.0.0.5"), "one IPv4 must keep one pseudonym")
+    # a learned name is found in any case, next to "_", and without its domain
+    out = lab.Scrubber(b"k").scrub_doc({"user": r"ZEDCORP\annazed", "host": "zedbox",
+                                       "message": r"ANNAZED ran D:\annazed_old on ZEDBOX in zedcorp"})
+    check(not re.search("annazed|zedbox|zedcorp", out["message"], re.I), f"learned name survived: {out['message']}")
+    # public text stays readable and publishes
+    for text in ("S-1-5-18 S-1-5-32-544 S-1-5-64-10 S-1-16-12288", "[Convert]::FromBase64String std::add",
+                 "2026-12-10 17:34:15 status 0xC000006D", "id 4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f",
+                 "https://localhost:8080/x", r"NT AUTHORITY\SYSTEM BUILTIN\Users", r"C:\Users\Public\x",
+                 r"C:\Users\%USERNAME%\x", "_.map $x=@{a=1} Foo @args", "GET /home/ HTTP/1.1"):
+        check(s.text(text) == text and lab._text_hits(text) == [],
+              f"public text changed or refused: {s.text(text)} {lab._text_hits(text)}")
+
+
+def test_publish_gaps_outside_the_patterns():
+    d = scratch()
+    base = {"alert_id": "alert-0123456789ab"}
+    # a name given as a JSON number
+    out = lab.Scrubber(b"k").scrub_doc({"user": 481516, "ok": True})
+    check("481516" not in json.dumps(out) and out["ok"] is True, f"numeric name survived: {out}")
+    for i, (what, rec) in enumerate((("numeric name", {**base, "user": 481516}),
+                                     ("address in a rule fact", {**base, "rule_title": "burst from 192.168.77.23"}),
+                                     ("private value as a key", {**base, "m": {"annazed@zedcorp.test": {"user": "zq"}}}))):
+        try:
+            lab.publish_dir(stamped_dir(d / f"g{i}", [rec]), d / f"dst{i}")
+            check(False, f"publish must REFUSE: {what}")
+        except ValueError as exc:
+            check(not any(p in str(exc) for p in ("481516", "192.168", "annazed", "zq")), f"{what}: value echoed: {exc}")
+    # a repeated JSON key: json keeps the last value, so the first was copied unseen
+    dup = stamped_dir(d / "dup", [{**base, "message": "ok"}])
+    line = (dup / "alerts.jsonl").read_text(encoding="utf-8").replace('"message": "ok"', '"message": "zedbob", "message": "ok"')
+    (dup / "alerts.jsonl").write_text(line, encoding="utf-8")
+    lab.publish_dir(dup, d / "dst_dup")
+    check("zedbob" not in (d / "dst_dup" / "alerts.jsonl").read_text(encoding="utf-8"), "hidden repeated key was published")
+    # the file name is published too
+    named = stamped_dir(d / "named", [base])
+    (named / "alerts.jsonl").rename(named / "log_192.168.77.23.jsonl")
+    try:
+        lab.publish_dir(named, d / "dst_named")
+        check(False, "a private file name must refuse")
+    except ValueError as exc:
+        check("192.168" not in str(exc), f"file name echoed: {exc}")
+
+
+def test_scrub_is_linear_on_long_tokens():
+    # An encoded command line is one long token; the old patterns needed minutes for this.
+    start = time.monotonic()
+    for token in ("a" * 50_000, "0a1b2c3d" * 6_000, "a." * 25_000):
+        lab._text_hits(lab.Scrubber(b"k").text(token))
+    check(time.monotonic() - start < 30, f"long tokens took {time.monotonic() - start:.0f} s")
+
+
 def test_output_paths_must_be_ignored():
     # finding 9 (+7 --dst): refuse targets git check-ignore does not cover
     d = scratch()
@@ -479,6 +649,8 @@ def main() -> int:
              test_ip_pseudonyms_consistent_and_collision_free,
              test_scrub_file_multiline_labels_and_note,
              test_publish_gate, test_scrub_mac_profile_path_sid, test_scrub_profile_path_user_with_spaces,
+             test_scrub_shapes_and_rescan, test_rescan_shares_no_scrub_pattern, test_scrub_joins_and_public_text,
+             test_publish_gaps_outside_the_patterns, test_scrub_is_linear_on_long_tokens,
              test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
@@ -489,7 +661,7 @@ def main() -> int:
         shutil.rmtree(SCRATCH, ignore_errors=True)
     if FAILS:
         print(f"[FAIL] alert_labeller: {len(FAILS)} problem(s)")
-        for f in FAILS[:30]:
+        for f in FAILS[:200]:
             print("  -", f)
         return 1
     print(f"[OK] alert_labeller: {len(tests)} test groups - export+omitted, corrupt-label safety, "

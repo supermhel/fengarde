@@ -93,15 +93,27 @@ mapping:
   occurs inside free text (`message`, etc.) of every file in the run. Scrubbing
   is deliberately aggressive (e.g. `process.name` is also hashed): the scrubbed
   copy exists for rule-level grading, not forensics;
-- MAC addresses (`aa:bb:cc:dd:ee:ff`, `00-11-22-33-44-55`) → `mac-<h>`;
-- Windows SIDs in the domain/machine range (`S-1-5-21-…`) → `sid-<h>`, and any
-  value under a `sid` / `*_sid` / `*usersid` key → `user-<h>` (like a name
-  key). Well-known SIDs (`S-1-5-18`, `S-1-5-32-544`, …) are public constants
-  and stay readable;
+- also by shape: `user@host` and `user@address`, the account in a URL
+  (`https://name:password@…`, the password is dropped), the server of a UNC path
+  or URL without a dot (`\\server\share`), Windows default computer names
+  (`DESKTOP-…`, `LAPTOP-…`, `WIN-…`, `MININT-…`) and AWS ARNs;
+- a value found under a name key is replaced in any upper/lower case and next to an
+  underscore; `DOMAIN\name` and `name@domain` also teach the bare name. Product
+  names (`metadata.product.name`) are not learned;
+- MAC addresses → `mac-<h>`: with colons, dashes or underscores, in the Cisco form
+  (`aabb.ccdd.eeff`), without separators and with `0x`, also behind a label or two in
+  a row (iptables `MAC=`);
+- Windows SIDs in the domain/machine range (`S-1-5-21-…`) and every SID with a
+  number of six or more digits (Entra ID `S-1-12-1-…`, service and logon-session
+  SIDs) → `sid-<h>`, also when glued to other text. Any value under a `sid` /
+  `*_sid` / `*usersid` key → `user-<h>` (like a name key). Well-known SIDs
+  (`S-1-5-18`, `S-1-5-32-544`, …) are public constants and stay readable;
 - the user segment of profile paths (`C:\Users\<name>\…`, `C:/Users/…`,
-  `/Users/…`, `/home/<name>/…`) → the same `user-<h>` pseudonym the name gets
-  elsewhere; the path shape is kept. `Public`, `Default`, `Shared` and unexpanded
-  variables (`%USERNAME%`, `$USER`) are left alone;
+  `/Users/…`, `/home/<name>/…`, `Documents and Settings`) → the same `user-<h>`
+  pseudonym the name gets elsewhere; the path shape is kept. Any number of
+  separators counts (a path quoted twice has four backslashes), `%5C` and `%2F` too,
+  and the name may hold spaces and `'` `,` `;`. `Public`, `Default`, `Shared` and
+  unexpanded variables (`%USERNAME%`, `$USER`) are left alone;
 - `alert_id` → `alert-<h>` (make_alert ids are `rule:group:bucket`, so they
   embed the source IP/user). Review and labels must therefore be scrubbed in
   the **same run** (`--labels`) so their ids line up;
@@ -117,9 +129,25 @@ and outside the repo.
 
 `publish` does **not** trust the stamp (it is self-declared and the digest is
 an integrity check, not authenticity). It validates every line of every file
-first (stamp + digest + an independent re-scan for IPs, hostnames, emails,
-`user=` forms and un-pseudonymised name fields), reports where and what kind
+first (stamp + digest + an independent re-scan), reports where and what kind
 of hit — never the value — and copies nothing unless everything passes.
+
+The re-scan uses **none of the scrub's patterns**: with a shared pattern, a value
+the scrub cannot see would be invisible to the check as well. It is also stricter. It
+first undoes URL, HTML and JSON escapes, look-alike and zero-width characters and
+`[.]`, removes the pseudonyms the scrub writes, and then refuses whatever still has
+the outline of an identifier. Some of what it refuses the scrub does not handle:
+
+- a profile name with spaces and no separator after it, in the middle of a sentence
+  (`C:\Users\Ann Marie Smith logged in: …`), because the end of the name is unknown.
+  This also refuses harmless text there (`C:\Users\bob ran x: …`);
+- a display name in front of an address (`Ann Smith <ann@…>`);
+- an unclosed `user="Ann Smith` in a message that was cut off;
+- escaped or disguised values (`192.168.1[.]5`, full-width digits), binary SIDs.
+
+To publish after such a refusal, correct that text in the **review** file and run
+`scrub` again (editing the scrubbed copy breaks its digest). File names are checked
+too, and `publish` writes the records it scanned, not a copy of the file.
 
 ## Grading
 
@@ -146,7 +174,11 @@ WP-2.3 report takes). Step 4+ can run anywhere — the scrub makes the
 artifacts shareable, which is the only way a labelled file ever leaves the
 box. Known limit: the scrub is pattern- and key-based, so free text carrying a
 private value that is neither under a name key nor regex-shaped (a bare
-nickname in prose) is not caught; skim the published files before sharing. Only the patterns
+nickname in prose, `for user bob from`, `net user bob`, a single-label server name after
+`-ComputerName`, a name under a key that is not a name key such as `vm`) is not caught
+unless the same name also sits under a name key; skim the published files before sharing.
+**Passwords, tokens and other secrets, GUIDs (a MachineGuid too), phone numbers, base64 text
+and addresses written as one number are not looked for at all.** Only the patterns
 listed above are scrubbed (and re-checked by `publish`): other private shapes
 are NOT caught, e.g. MACs written `0011.2233.4455` or `001122334455`, UNC
 paths (`\\server\share\bob`), profile roots other than `Users`/`home`,

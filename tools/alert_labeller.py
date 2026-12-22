@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import os
@@ -39,6 +40,8 @@ import re
 import secrets
 import subprocess
 import sys
+import unicodedata
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
@@ -46,31 +49,76 @@ ROOT = Path(__file__).resolve().parents[1]
 REAL = ROOT / "eval" / "real"
 VERDICTS = ("tp", "fp", "unknown")
 
-_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-_V6_RE = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]{2,39}(?![\w:.])")
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
-_HOST_RE = re.compile(r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}\b")
-_USER_RE = re.compile(r"\buser(?:name)?[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9_.@$-]{3,64})", re.I)
-_PSEUDO_RE = re.compile(r"^(?:user|host)-[0-9a-f]{8}$")
-_ALERT_PSEUDO_RE = re.compile(r"^alert-[0-9a-f]{12}$")
-# MAC (colon or dash, one separator style per address), Windows/POSIX profile
-# paths (user segment only) and domain/machine SIDs (S-1-5-21-...). Well-known
-# SIDs (S-1-5-18, S-1-5-32-544, ...) are public constants and stay readable.
+# ---- scrub patterns ----------------------------------------------------------
+# "(?<![^\W_])" / "(?![^\W_])" = not glued to a letter or digit. Unlike \b, an
+# underscore counts as a boundary, so "log_192.168.1.5_old" is still an address.
+_IP_RE = re.compile(r"(?<!\d)(?:\d{1,3}\.){3,}\d{1,3}(?!\d)")
+# "ip-10-0-0-5", "10_0_0_5"; not the inside of a SID or of a longer number row
+_IP_DASHED_RE = re.compile(
+    r"(?<!\d)(?<!\d[-_])(?<!S-)\d{1,3}([-_])\d{1,3}\1\d{1,3}\1\d{1,3}(?!\d|[-_]\d)", re.I)
+# A candidate only: _v6_part decides. May follow a label ("addr:fe80::1"), may be
+# followed by ":", "." or a dotted-quad tail ("2001:db8::10.0.0.5").
+_V6_RE = re.compile(
+    r"(?<![0-9A-Z])(?<!::)(?=[0-9A-F]{1,4}:|::)[0-9A-F:]{2,60}(?<![0-9A-F]:)"
+    r"(?:(?<=:)\d{1,3}(?:\.\d{1,3}){3})?(?![0-9A-Z]|(?:\.\d{1,3}){3})", re.I)
+_EMAIL_RE = re.compile(
+    r"(?<![\w.%+-])[\w.%+-][\w.%+'-]*@(?:[\w-]+\.)+[^\W\d_](?:[\w-]*[^\W_])")
+# What _EMAIL_RE leaves: user@host, user@10.0.0.5, "a b"@x.test, a%40x.test
+_AT_RE = re.compile(
+    r"(\"[^\"\r\n]{1,64}\"|(?<![\w.%+-])[\w.%+-][\w.%+'-]*?)(@|%40)(?=[\w\[])((?:[\w.-]*\w)?)")
+_USERINFO_RE = re.compile(r"(?<=://)([^/\s\"'<>:@]+)(?::[^/\s\"'<>]*)?@")
+# A dotted name; it is a host up to its last label that looks like a TLD.
+_DOTTED_RE = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+_TLD_RE = re.compile(r"(?:xn--[\w-]+|[^\W\d_]{2,})(?![^\W_])")
+# Host names without a dot: the server of a UNC path or URL, and the names
+# Windows setup hands out.
+_SERVER_RE = re.compile(
+    r"((?<=://)|(?<![\w:.%)\]}$~+\\/-])[\\/]{2,})([^\W_][\w$-]*)(?![\w$-]|\.\w)")
+_MACHINE_RE = re.compile(
+    r"(?<![^\W_])(?i:DESKTOP|LAPTOP|MININT|WIN)-(?:[A-Z0-9]{7,15}|(?=[a-z]*\d)[a-z0-9]{7,15})(?![^\W_])")
+# An AWS ARN names the account number and often the user or bucket.
+_ARN_RE = re.compile(r"(?<![^\W_])arn:[\w-]+:[^\s\"',;<>|&]+", re.I)
+_NOT_SERVER = frozenset({"localhost", "device", "users", "home", "documents", "windows", "program",
+                         "registry", "wsl$"})
+_USER_RE = re.compile(
+    r"(user(?:[ _-]?name)?\\*[\"']?\s*[:=]+\s*\\*[\"']?)"
+    r"((?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')[^'\r\n]{1,256}(?=')|[^\s\"',;&|<>]{1,256})", re.I)
+_PSEUDO_RE = re.compile(r"^(?:user|host)-[0-9a-f]{8}\Z")
+_ALERT_PSEUDO_RE = re.compile(r"^alert-[0-9a-f]{12}\Z")
+# MAC: colon or dash, one separator style per address. No limit on what follows,
+# so "mac:<mac>", "<mac>: text" and the iptables MAC= row (two addresses in a
+# row) all match. The other spellings are in _MAC_OTHER_RE.
 _MAC_RE = re.compile(
-    r"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
-# The user segment may contain spaces ("C:\Users\Ann Marie Smith\x"). The first
-# alternative takes up to 64 chars including inner spaces, but only when a path
-# separator, a quote or the end of the line follows (the name is then delimited);
-# otherwise the second alternative takes the first whitespace-free token, so
-# "C:\Users\bob ran x" scrubs "bob" and keeps " ran x". A spaced name that ends
-# mid-sentence with no delimiter is the one shape still cut at the first space.
+    r"(?<![0-9A-Za-z])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Za-z])")
+_MAC_OTHER_RE = re.compile(
+    r"(?<![0-9A-Z])(?:[0-9A-F]{4}\.[0-9A-F]{4}\.[0-9A-F]{4}"      # Cisco
+    r"|[0-9A-F]{2}(?:_[0-9A-F]{2}){5}"                            # file names
+    r"|[0-9A-F]{1,2}(?::[0-9A-F]{1,2}){5}"                        # 0:1b:2c:3:4e:5f
+    r"|0x[0-9A-F]{12}"                                            # Windows DHCP events
+    r"|(?<!-)(?=\d*[A-F])(?=[A-F]*\d)[0-9A-F]{12})(?![0-9A-Z])", re.I)
+# Private SIDs: the domain/machine range S-1-5-21-..., and every SID with a long
+# number in it (Entra ID S-1-12-1-..., virtual machines, logon sessions). May be
+# glued to text ("TaskUserS-1-5-21-...Core"). Well-known SIDs (S-1-5-18,
+# S-1-5-32-544, ...) hold short numbers only: public constants, kept readable.
+_SID_RE = re.compile(r"S([-_])1\1(?:5\1(?:21)(?:\1\d+)+|\d+(?:\1\d+)*?\1\d{6,}(?:\1\d+)*)", re.I)
+_WELLKNOWN_SID_RE = re.compile(r"^S-1-\d+(?:-\d+)*\Z", re.I)
+# Profile paths, user segment only. A separator is any run of slashes or
+# backslashes (each round of JSON/shell quoting doubles a backslash) or a URL
+# escape. The segment may hold spaces and ' , ; ("Sean O'Neill", "Neill, Sean"):
+#   1. up to the next separator, whatever is inside;
+#   2. up to a closing quote or the end of the line; an apostrophe belongs to the
+#      name only between two letters;
+#   3. otherwise the first word, so "C:\Users\bob ran x: y" keeps " ran x: y". A
+#      spaced name in that position is cut at the space; publish refuses it.
+_SEP = r"(?:[\\/]|%5C|%2F)+"
+_IN = r"(?!%5C|%2F)[^\\/\":*?<>|\r\n\t]"       # inside a segment
+_EDGE = r"(?!%5C|%2F)[^\\/\":*?<>|\r\n\t ',;]"  # its first and last character
 _PROFILE_RE = re.compile(
-    r"((?:[A-Za-z]:)?[\\/]{1,2}Users[\\/]{1,2}|/home/)"
-    r"([^\\/\s\"':*?<>|,;](?:[^\\/\"':*?<>|,;\r\n]{0,62}[^\\/\s\"':*?<>|,;])?(?=[\\/\"'\r\n]|$)"
-    r"|[^\\/\s\"':*?<>|,;]+)", re.I)
+    rf"((?:(?<![^\W_])|(?<=%5C)|(?<=%2F))(?<!HKEY_)(?:Users|home|Documents and Settings){_SEP}[\"']*)"
+    rf"({_EDGE}(?:(?:{_IN}){{0,126}}{_EDGE})?(?={_SEP})"
+    rf"|{_EDGE}(?:(?:(?!'){_IN}|(?<=\w)'(?=\w)){{0,126}}{_EDGE})?(?=[\"'\r\n]|$)"
+    rf"|(?:{_EDGE}|(?<=\w)'(?=\w))+)", re.I)
 _PROFILE_PUBLIC = frozenset({"public", "default", "shared", "all users", "default user"})
-_SID_RE = re.compile(r"(?<![\w-])S-1-5-21(?:-\d+){3,4}(?!\d)", re.I)
-_WELLKNOWN_SID_RE = re.compile(r"^S-1-\d+(?:-\d+)*$", re.I)
 _PSEUDO_NET = ipaddress.ip_network("198.18.0.0/15")  # RFC 2544 benchmark range
 
 # Values under these keys are private by key semantics (a bare 'jdoe' matches
@@ -113,6 +161,17 @@ def _is_v6(tok: str) -> bool:
     return True
 
 
+def _v6_part(tok: str) -> str:
+    """The IPv6 address inside a _V6_RE candidate, or "". One group too many is a
+    label made of hex letters ("add:2001:...") or a port."""
+    if _is_v6(tok):
+        return tok
+    for part in (tok.partition(":")[2], tok.rpartition(":")[0]):
+        if _is_v6(part) and any(len(g) != 2 for g in part.split(":")):  # else a row of MACs
+            return part
+    return ""
+
+
 class Scrubber:
     """One real->pseudonym map per run. Names/ids are HMAC-SHA256 under a
     secret that is never stored in any output (unsalted hashes are
@@ -124,6 +183,7 @@ class Scrubber:
         self._ips: dict[str, str] = {}
         self._used: set[str] = set()
         self._known: dict[str, str] = {}   # private value -> "user"|"host"
+        self._folded: dict[str, str] = {}  # its casefolded form -> private value
         self._known_re: Optional[re.Pattern] = None
 
     def _h(self, label: str, value: str, n: int) -> str:
@@ -153,23 +213,68 @@ class Scrubber:
         """Collect values under name keys so free text elsewhere is cleaned."""
         if isinstance(node, dict):
             for k, v in node.items():
-                self.learn(v, str(k).lower())
+                if k != "product":  # "Sysmon" is a public name; replacing it everywhere helps nobody
+                    self.learn(v, str(k).lower())
         elif isinstance(node, list):
             for v in node:
                 self.learn(v, key)
         elif isinstance(node, str) and key in _NAME_KEYS:
-            if (len(node) >= 2 and not _PSEUDO_RE.match(node) and node not in self._known
-                    and node.lower() not in ("user", "host", "alert", "ip6")):  # pseudonym prefixes
-                self._known[node] = "host" if key in _HOST_KEYS else "user"
-                self._known_re = None
+            self._learn_name("host" if key in _HOST_KEYS else "user", node)
+            # "DOMAIN\name" and "name@domain" also teach the name on its own
+            m = re.fullmatch(r"([^\\/:@]+)\\+([^\\/:@]+)|([^\\/:@]+)@[^\\/:@]+", node)
+            if m and key not in _HOST_KEYS:
+                if m.group(1):
+                    self._learn_name("host", m.group(1))
+                self._learn_name("user", m.group(2) or m.group(3))
+
+    def _learn_name(self, kind: str, value: str) -> None:
+        if (len(value) >= 2 and not _PSEUDO_RE.match(value) and value not in self._known
+                and value.lower() not in ("user", "host", "alert", "ip6", "mac", "sid")):  # pseudonym prefixes
+            self._known[value] = kind
+            self._folded.setdefault(value.casefold(), value)
+            self._known_re = None
+
+    def _as(self, kind: str, value: str) -> str:
+        return value if _PSEUDO_RE.match(value) else self.name(kind, value)
 
     def text(self, text: str) -> str:
         def v6(m):
-            return f"ip6-{self._h('ip6', m.group(0), 8)}" if _is_v6(m.group(0)) else m.group(0)
+            tok = m.group(0)
+            part = _v6_part(tok)
+            # "::ffff:10.0.0.5": the IPv4 rule below handles the address
+            if not part or ("." in part and ipaddress.IPv6Address(part).ipv4_mapped):
+                return tok
+            return tok.replace(part, f"ip6-{self._h('ip6', part, 8)}")
+
+        def mac(m):
+            plain = re.sub(r"[:._-]|^0x", "", ":".join(
+                g.zfill(2) for g in m.group(0).lower().replace("-", ":").split(":")))
+            return f"mac-{self._h('mac', ':'.join(re.findall('..', plain)), 12)}"
 
         def email(m):
-            local, _, dom = m.group(0).partition("@")
-            return f"{self.name('user', local)}@{self.name('host', dom)}"
+            local, _, dom = m.group(0).rpartition("@")
+            return f"{self._as('user', local)}@{self.name('host', dom)}"
+
+        def at(m):
+            who, sign, where = m.groups()
+            if where and not _IP_RE.match(where):  # an address is the IPv4 rule's job
+                where = self._as("host", where)
+            return self._as("user", who.strip('"')) + sign + where
+
+        def server(m):
+            if m.group(2).lower() in _NOT_SERVER:
+                return m.group(0)
+            return m.group(1) + self._as("host", m.group(2))
+
+        def ipv4(m):
+            octets = m.group(0).split(".")
+            if len(octets) > 5:  # an address at the end of an SNMP OID: replace it all
+                return self.ip(m.group(0))
+            return ".".join([self.ip(".".join(octets[:4])), *octets[4:]])  # tcpdump: <ip>.<port>
+
+        def dashed(m):
+            octets = re.split("[-_]", m.group(0))
+            return self.ip(".".join(octets)) if all(int(o) < 256 for o in octets) else m.group(0)
 
         def profile(m):
             who = m.group(2)
@@ -177,22 +282,53 @@ class Scrubber:
                 return m.group(0)
             return m.group(1) + self.name("user", who)
 
-        text = _MAC_RE.sub(
-            lambda m: f"mac-{self._h('mac', m.group(0).lower().replace('-', ':'), 12)}", text)
-        text = _SID_RE.sub(lambda m: f"sid-{self._h('sid', m.group(0).upper(), 8)}", text)
-        text = _PROFILE_RE.sub(profile, text)
-        text = _EMAIL_RE.sub(email, text)
-        text = _IP_RE.sub(lambda m: self.ip(m.group(0)), text)
+        def host(m):
+            labels = m.group(0).split(".")
+            for i in range(len(labels) - 1, 0, -1):
+                tld = _TLD_RE.match(labels[i])
+                if tld:
+                    real = ".".join([*labels[:i], tld.group(0)])
+                    name = real.lstrip("-_.")
+                    if name == tld.group(0):  # "_.map": nothing in front of it
+                        break
+                    return real[:-len(name)] + self.name("host", name) + m.group(0)[len(real):]
+            return m.group(0)
+
+        def user(m):
+            value = m.group(2)
+            core = value.rstrip("\\.:!? ")
+            parts = re.split(r"([\\/@]+|%5C)", core)  # DOMAIN\name, name@host
+            for i in range(0, len(parts), 2):
+                if re.search(r"[^\W_]", parts[i]) and not _IP_RE.fullmatch(parts[i]):
+                    parts[i] = self._as("user" if i == len(parts) - 1 else "host", parts[i])
+            return m.group(1) + "".join(parts) + value[len(core):]
+
+        def known(m):
+            real = m.group(0)
+            if real not in self._known:
+                real = self._folded.get(real.casefold(), real)
+            return self.name(self._known.get(real, "user"), real)
+
+        text = _ARN_RE.sub(lambda m: self.name("user", m.group(0)), text)
+        # IPv6 before MAC: six short groups inside an address are not a MAC.
         text = _V6_RE.sub(v6, text)
-        text = _HOST_RE.sub(lambda m: self.name("host", m.group(0)), text)
-        text = _USER_RE.sub(
-            lambda m: m.group(0).replace(m.group(1), self.name("user", m.group(1))), text)
+        text = _MAC_OTHER_RE.sub(mac, _MAC_RE.sub(mac, text))
+        text = _SID_RE.sub(
+            lambda m: f"sid-{self._h('sid', m.group(0).upper().replace('_', '-'), 8)}", text)
+        text = _USERINFO_RE.sub(lambda m: self._as("user", m.group(1)) + "@", text)
+        text = _PROFILE_RE.sub(profile, text)
+        text = _AT_RE.sub(at, _EMAIL_RE.sub(email, text))
+        text = _SERVER_RE.sub(server, text)
+        text = _MACHINE_RE.sub(lambda m: self.name("host", m.group(0)), text)
+        text = _IP_RE.sub(ipv4, text)
+        text = _IP_DASHED_RE.sub(dashed, text)
+        text = _DOTTED_RE.sub(host, text)
+        text = _USER_RE.sub(user, text)
         if self._known:
             if self._known_re is None:
                 alt = "|".join(re.escape(v) for v in sorted(self._known, key=len, reverse=True))
-                self._known_re = re.compile(rf"(?<!\w)(?:{alt})(?!\w)")
-            text = self._known_re.sub(
-                lambda m: self.name(self._known[m.group(0)], m.group(0)), text)
+                self._known_re = re.compile(rf"(?<![^\W_])(?:{alt})(?![^\W_])", re.I)
+            text = self._known_re.sub(known, text)
         return text
 
     def _walk(self, node: object, key: str, top: bool) -> object:
@@ -218,6 +354,8 @@ class Scrubber:
                     return node
                 return self.name("user", node)
             return self.text(node)
+        if key in _NAME_KEYS and isinstance(node, (int, float)) and not isinstance(node, bool):
+            return self.name("host" if key in _HOST_KEYS else "user", str(node))
         return node
 
     def scrub_doc(self, doc: dict) -> dict:
@@ -227,22 +365,77 @@ class Scrubber:
         return self._walk(doc, "", True)  # type: ignore[return-value]
 
 
+# ---- publish re-scan ---------------------------------------------------------
+# Shares no pattern with the scrub (only the key lists and _NOT_SERVER), so a shape
+# the scrub cannot see is not invisible here too. It is stricter on purpose: it
+# first undoes quoting and escaping, takes out the pseudonyms the scrub writes, and
+# then refuses anything that still has the outline of an identifier, also inside a
+# longer word. A refused record is fixed in the REVIEW file, then scrubbed again.
+_MARK = "\ue000"  # stands for one pseudonym; a private-use character, not \w
+_OURS_RE = re.compile(r"(?:user|host|sid|ip6)-[0-9a-f]{8}|(?:mac|alert)-[0-9a-f]{12}"
+                      r"|(?<!\d)198\.1[89]\.\d{1,3}\.\d{1,3}(?!\d)")
+_SCAN = tuple((kind, re.compile(rx, re.I)) for kind, rx in (
+    ("sid", r"s[-_.:/ ]?1[-_.:/](?:5[-_.:/]21[-_.:/]\d|\d{1,2}(?:[-_.:/]\d{1,10})*[-_.:/]\d{6,10}(?!\d))"),
+    ("sid", r"(?<!\d)\d{6,10}([-_])\d{6,10}\1\d{6,10}(?!\d)"),       # a SID without its head
+    ("sid", r"01[0-9a-f]{2}0{10}[0-9a-f]{2}15000000[0-9a-f]{8}"),    # a binary SID in hex
+    ("mac", r"(?<!\d)[0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5}|(?<!\d)[0-9a-f]{2}([-_.])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}"),
+    ("mac", r"(?<![0-9a-f.])[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}(?![0-9a-f]|\.\d)"),
+    ("mac", r"(?<![0-9a-f-])(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{12}(?![0-9a-f])|0x[0-9a-f]{12}(?![0-9a-f])"),
+    ("ipv4", r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)"),
+    ("ipv4", r"(?<!\d)(?<!\d[-_])(?<!s-)(?:1?\d?\d|2[0-4]\d|25[0-5])(?:([-_])(?:1?\d?\d|2[0-4]\d|25[0-5]))"
+             r"(?:\1(?:1?\d?\d|2[0-4]\d|25[0-5])){2}(?!\d|[-_]\d)"),
+    ("user", r"arn:[\w-]+:[\w-]*:"),  # an AWS ARN
+    # an @ between two things of which one is not a pseudonym, text stuck to the
+    # local part, and the display name in front of an address
+    ("email", rf"[\w.+%'\"!#$&*-]@[\w\[\"{_MARK}]|{_MARK}@[\w\"]|[\w.+%!#$*?~^-]{_MARK}@|[\w\"'.)]\s*<{_MARK}@"),
+    ("host", r"[^\W_][-_]*\.(?:xn--[\w-]+|[^\W\d_]{2,})(?![^\W_])"),
+    ("host", rf"[\w-]\.{_MARK}|{_MARK}\.[^\W\d_]{{2,}}(?![^\W_])"),
+    ("host", r"(?:desktop|laptop|minint|win)-(?:(?-i:[A-Z0-9]{6,15})|(?=[a-z]*\d)[a-z0-9]{6,15})(?![^\W_])"),
+))
+_SCAN_SERVER_RE = re.compile(rf"(?:://|(?<![\w:.%)\]}}$~+\\/{_MARK}-])[\\/]{{2,}})([^\\/\s:\"'<>?#]+)")
+_SCAN_PROFILE_RE = re.compile(
+    r"(?<![^\W_])(?<!hkey_)(?:users|home|documents and settings)/[\"']*([^/\r\n\"]*)", re.I)
+_SCAN_USER_RE = re.compile(
+    r"user(?:[ _-]?name)?[\"'/]*\s*[:=]+\s*/*(\"[^\"\r\n]*|'[^'\r\n]*|[^\s\"',;&|<>]*)", re.I)
+
+
+def _plain(s: str) -> str:
+    """``s`` with look-alike characters, URL/HTML/JSON escapes and [.] undone."""
+    s = "".join(c for c in unicodedata.normalize("NFKC", s) if unicodedata.category(c) != "Cf")
+    for _ in range(3):  # quoted more than once
+        s = urllib.parse.unquote(html.unescape(s))
+    s = re.sub(r"(?<!\\)\\+u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), s)
+    return re.sub(r"[\[({]([.:@])[\])}]", r"\1", s)
+
+
+def _profile_leftover(seg: str) -> bool:
+    """Does this path segment after Users/ or home/ still hold (part of) a name?"""
+    if seg.startswith(_MARK):
+        # "<pseudonym>'Neill", "<pseudonym>, Sean", "<pseudonym> Marie": a name the
+        # scrub may have cut. A drive letter after it is the next path.
+        rest = re.match(r"(?:[._-]|['\u2019,;]? ?)([^\W_]+)(:?)", seg[1:])
+        return bool(rest and not (len(rest.group(1)) == 1 and rest.group(2)))
+    if seg[:1].isspace() or re.match(r"%\w+%|\$[\w{]|\{\w+\}|[*.]", seg):
+        return False
+    if re.match(r"(?:public|default(?: user)?|shared|all users)(?![^\W_])", seg, re.I):
+        return False
+    return bool(re.search(r"[^\W_]", seg))
+
+
 def _text_hits(s: str) -> list[str]:
-    hits = []
-    hits += ["mac" for _ in _MAC_RE.finditer(s)]
-    hits += ["sid" for _ in _SID_RE.finditer(s)]
-    hits += ["profile-path" for m in _PROFILE_RE.finditer(s) if _profile_user_private(m.group(2))]
-    for m in _IP_RE.finditer(s):
-        try:
-            if ipaddress.ip_address(m.group(0)) in _PSEUDO_NET:
-                continue
-        except ValueError:
-            pass
-        hits.append("ipv4")
-    hits += ["ipv6" for m in _V6_RE.finditer(s) if _is_v6(m.group(0))]
-    hits += ["email" for _ in _EMAIL_RE.finditer(s)]
-    hits += ["host" for _ in _HOST_RE.finditer(s)]
-    hits += ["user" for m in _USER_RE.finditer(s) if not _PSEUDO_RE.match(m.group(1))]
+    plain = _OURS_RE.sub(_MARK, _plain(s).replace(_MARK, ""))
+    flat = re.sub(r"[\\/]+", "/", plain)  # any number of either separator is one
+    hits = [kind for kind, rx in _SCAN for _ in rx.finditer(flat)]
+    for m in re.finditer(r"[0-9a-f:]+", flat, re.I):
+        groups = [g for g in m.group(0).split(":") if g]
+        if (("::" in m.group(0) and any(len(g) in (3, 4) and re.search(r"\d", g) for g in groups))
+                or len(groups) >= 8):
+            hits.append("ipv6")
+    hits += ["profile-path" for m in _SCAN_PROFILE_RE.finditer(flat) if _profile_leftover(m.group(1))]
+    hits += ["host" for m in _SCAN_SERVER_RE.finditer(plain)
+             if re.match(r"\w", m.group(1)) and m.group(1).lower() not in _NOT_SERVER]
+    hits += ["user" for m in _SCAN_USER_RE.finditer(flat)
+             if re.search(r"[^\W_]", m.group(1))]
     return hits
 
 
@@ -253,10 +446,13 @@ def find_private(node: object, path: str = "$", key: str = "", top: bool = True)
     hits: list[str] = []
     if isinstance(node, dict):
         for k, v in node.items():
-            if top and k in _SAFE_TOP:
+            if top and k in _SAFE_TOP and not isinstance(v, (dict, list)):
+                # copied as is by the scrub; a rule id may look like a host name
+                hits += [f"{path}.{k}: {h}" for h in _text_hits(str(v)) if h not in ("host", "user")]
                 continue
-            hits += [f"{path}.<key>: {h}" for h in _text_hits(str(k))]
-            hits += find_private(v, f"{path}.{k}", str(k).lower(), False)
+            in_key = _text_hits(str(k))
+            hits += [f"{path}.<key>: {h}" for h in in_key]
+            hits += find_private(v, f"{path}.{'<key>' if in_key else k}", str(k).lower(), False)
     elif isinstance(node, list):
         for i, v in enumerate(node):
             hits += find_private(v, f"{path}[{i}]", key, False)
@@ -267,12 +463,13 @@ def find_private(node: object, path: str = "$", key: str = "", top: bool = True)
         elif key in _NAME_KEYS:
             if not _PSEUDO_RE.match(node):
                 hits.append(f"{path}: name field not pseudonymised")
-        elif _is_sid_key(key):
-            if not (_PSEUDO_RE.match(node)
-                    or (_WELLKNOWN_SID_RE.match(node) and not _SID_RE.search(node))):
+        elif _is_sid_key(key) and not _PSEUDO_RE.match(node):
+            if not re.fullmatch(r"S-1(?:-\d{1,5})+", node, re.I) or node.upper().startswith("S-1-5-21-"):
                 hits.append(f"{path}: sid field not pseudonymised")
         else:
             hits += [f"{path}: {h}" for h in _text_hits(node)]
+    elif key in _NAME_KEYS and isinstance(node, (int, float)) and not isinstance(node, bool):
+        hits.append(f"{path}: name field not pseudonymised")
     return hits
 
 
@@ -473,9 +670,18 @@ def publish_dir(src_dir: Path, dst_dir: Path) -> int:
     if not src_dir.is_dir():
         raise NotADirectoryError(str(src_dir))
     files = [p for p in sorted(src_dir.iterdir()) if p.is_file() and p.suffix != ".lock"]
-    for path in files:
+    checked: list[tuple[str, bytes]] = []
+    for nr, path in enumerate(files, 1):
+        named = [h for h in _text_hits(path.stem) if h != "host"]
+        if named:
+            raise ValueError(f"file {nr} of {len(files)}: the file NAME looks private - the lane "
+                             f"refuses to publish ({'; '.join(named[:5])})")
         try:
             recs = read_jsonl_strict(path)
+            # publish what is scanned below, not the file text: a repeated JSON key
+            # would keep a value there that no reader and no scan ever sees
+            checked.append((path.name, "".join(
+                json.dumps(rec, ensure_ascii=False) + "\n" for rec in recs).encode("utf-8")))
         except (ValueError, OSError) as exc:
             raise ValueError(f"{path.name}: unreadable/not JSONL ({exc})") from exc
         for n, rec in enumerate(recs, 1):
@@ -489,9 +695,8 @@ def publish_dir(src_dir: Path, dst_dir: Path) -> int:
                     f"{path.name}:{n}: stamped but still looks private - the lane "
                     f"refuses to publish ({'; '.join(hits[:5])})")
     dst_dir.mkdir(parents=True, exist_ok=True)
-    for path in files:
-        (dst_dir / path.name).write_text(path.read_text(encoding="utf-8"),
-                                         encoding="utf-8", newline="\n")
+    for name, payload in checked:
+        (dst_dir / name).write_bytes(payload)
     return len(files)
 
 
