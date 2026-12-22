@@ -131,8 +131,8 @@ catching it until the owner did).** Before marking any roadmap phase SHIPPED
 in this file, verify these public-facing surfaces are still accurate against
 what actually landed — a doc going stale is not itself the failure; nobody
 checking it at the phase boundary is:
-- `README.md` — "What's real" table, architecture diagram/WS table, version
-  header (last tagged release).
+- `README.md` — "What is real" summary, architecture section, version (last tagged release).
+- `docs/guides/capabilities.md` — the capability table and its version header.
 - `docs/index.html` (the GitHub Pages tour) — architecture step count/cards,
   hero positioning copy.
 - `SECURITY.md` — release-artifact verification section, if the release

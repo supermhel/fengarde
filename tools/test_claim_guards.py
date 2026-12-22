@@ -116,7 +116,7 @@ def _parser_modules() -> set[str]:
 
 @case
 def planned_parsers_are_not_registered_and_snmp_netflow_read_mocks():
-    """notdone-parsers: the README's 'Planned' row stays true while none of the four parsers exists."""
+    """notdone-parsers: the capability table's 'Planned' row stays true while none of the four parsers exists."""
     planned = re.compile(r"snmp|netflow|ipfix|sflow|custom[_-]?json|json[_-]?custom|proxy|squid", re.I)
     hits = sorted(t for t in _registered_source_types() | _parser_modules() if planned.search(t))
     assert not hits, (f"a planned parser now exists ({hits}): move the README 'Not done' row and register row "

@@ -188,7 +188,8 @@ def test_deviations() -> None:
 
 def test_wording() -> None:
     texts = {p: (ROOT / p).read_text(encoding="utf-8") for p in
-             ("README.md", "SSOT.md", "docs/claims.yml", "contracts/ocsf-classes.md")}
+             ("README.md", "SSOT.md", "docs/claims.yml", "contracts/ocsf-classes.md",
+              "docs/guides/capabilities.md")}
     banned = re.compile(r"(?i)ocsf[- ](conformant|compliant)|(conformant|compliant) (to|with) ocsf|fully ocsf")
     hits = [f"{p}: {m.group(0)}" for p, t in texts.items() for m in banned.finditer(t)]
     _check("(d) no public doc calls FENGARDE OCSF-conformant / compliant", not hits, str(hits))

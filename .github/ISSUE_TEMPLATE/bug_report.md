@@ -7,11 +7,11 @@ assignees: ''
 ---
 
 <!--
-Before filing: check the "What's real" table in the README (or SSOT.md for the
+Before filing: check the capability table (docs/guides/capabilities.md; or SSOT.md for the
 full authoritative status) — most of the pipeline is real and working, so a
 mismatch there is usually a genuine bug, not an unimplemented feature. The
 only parsers still genuinely deferred are SNMP, NetFlow, custom JSON, a
-proxy/web-gateway parser, and S7/PROFINET (see README's Planned table) — a
+proxy/web-gateway parser, and S7/PROFINET (see its Not done table) — a
 report about any of these five is a feature request, not a bug. WS-5 AI
 triage is real (local Ollama by default, with a documented stub fallback when
 OLLAMA_URL is unset/unreachable) — a wrong/missing verdict when Ollama is

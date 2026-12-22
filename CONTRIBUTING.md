@@ -121,7 +121,7 @@ ratchet baseline (`eval/twin/baseline_scenarios.json`): those are decisions and 
 
 FENGARDE is built in versioned slices; the pipeline, AI triage, and the parsers
 described elsewhere in this doc are **all shipped today**, not aspirational —
-see [README.md](README.md)'s capability table for the current parser/rule
+see the [capability table](docs/guides/capabilities.md) for the current parser/rule
 counts (they change often enough that hardcoding a number here would go stale
 fast). For
 current status, what's real vs. still a claim, and the forward roadmap, **read

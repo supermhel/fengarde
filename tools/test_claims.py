@@ -114,7 +114,7 @@ def copied_tree_passes():
 @case
 def readme_rule_count_mismatch_fails():
     t = make_tree()
-    edit(t, "README.md", "**Detection rules (60)**", "**Detection rules (59)**")
+    edit(t, "docs/guides/capabilities.md", "**Detection rules (60)**", "**Detection rules (59)**")
     code, out = run(check_counts.main, t)
     assert code == 1 and "Detection rules (N)' says 59" in out, out
 
@@ -154,7 +154,7 @@ def capitalised_stray_count_fails():
 @case
 def readme_pattern_removed_fails():
     t = make_tree()
-    edit(t, "README.md", "rules carry a MITRE tag", "rules are tagged")
+    edit(t, "docs/guides/capabilities.md", "rules carry a MITRE tag", "rules are tagged")
     code, out = run(check_counts.main, t)
     assert code == 1 and "MITRE share not found" in out, out
 
@@ -248,9 +248,9 @@ def site_without_pages_fails():
 @case
 def readme_claim_without_row_fails():
     t = make_tree()
-    edit(t, "README.md", "| Triage workflow |", "| Planted capability | ✅ Works | x |\n| Triage workflow |")
+    edit(t, "docs/guides/capabilities.md", "| Triage workflow |", "| Planted capability | ✅ Works | x |\n| Triage workflow |")
     code, out = run(claims.main, t, "--check")
-    assert code == 1 and "README claim has no register row: 'Planted capability'" in out, out
+    assert code == 1 and "docs/guides/capabilities.md claim has no register row: 'Planted capability'" in out, out
 
 
 @case
@@ -265,17 +265,49 @@ def why_bullet_without_row_fails():
 def changed_claim_wording_fails():
     # e.g. a PR flips a capability row to "Partial" without touching the register
     t = make_tree()
-    edit(t, "README.md", "| Entity resolution (WS-9) | ✅ Works |", "| Entity resolution (WS-9) | ⚠️ Partial |")
+    edit(t, "docs/guides/capabilities.md", "| Entity resolution (WS-9) | ✅ Works |", "| Entity resolution (WS-9) | ⚠️ Partial |")
     code, out = run(claims.main, t, "--check")
-    assert code == 1 and "quote no longer in README.md" in out, out
+    assert code == 1 and "(cap-ws9): quote no longer in docs/guides/capabilities.md" in out, out
 
 
 @case
 def removed_readme_claim_fails():
     t = make_tree()
-    edit(t, "README.md", "| Outbound webhooks |", "| Outgoing hooks |")
+    edit(t, "docs/guides/capabilities.md", "| Outbound webhooks |", "| Outgoing hooks |")
     code, out = run(claims.main, t, "--check")
-    assert code == 1 and "anchor that no longer exists: 'Outbound webhooks'" in out, out
+    assert code == 1 and ("register row points at a docs/guides/capabilities.md "
+                          "anchor that no longer exists: 'Outbound webhooks'") in out, out
+
+
+@case
+def deleted_capability_row_fails():
+    t = make_tree()
+    p = t / "docs/guides/capabilities.md"
+    lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [ln for ln in lines if not ln.startswith("| Versioned REST API |")]
+    assert len(kept) == len(lines) - 1, "test setup: the REST API row is not there exactly once"
+    p.write_text("".join(kept), encoding="utf-8")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and ("register row points at a docs/guides/capabilities.md anchor that no longer exists: "
+                          "'Versioned REST API'") in out, out
+
+
+@case
+def missing_capability_page_fails():
+    t = make_tree()
+    (t / "docs/guides/capabilities.md").unlink()
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "docs/guides/capabilities.md: claim page missing" in out, out
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/guides/capabilities.md: missing" in out, out
+
+
+@case
+def stray_capability_page_count_fails():
+    t = make_tree()
+    edit(t, "docs/guides/capabilities.md", "Every row below", "Ships 62 rules. Every row below")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "docs/guides/capabilities.md: '62 rules' mentioned" in out, out
 
 
 @case
