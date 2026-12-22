@@ -97,7 +97,8 @@ mapping:
   switches (`/node:`, `-ComputerName`), Windows default computer names
   (`DESKTOP-…`, `LAPTOP-…`, `WIN-…`, `MININT-…`), AWS ARNs and account numbers
   behind an account label. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
-  `Account Name:`, XML `<Data Name=…>`, JSON inside a string;
+  `Account Name:`, XML `<Data Name=…>`, JSON inside a string. A label may follow an
+  escaped line break or tab (`\n`, `\r`, `\t`, as JSON held in a string writes them);
 - every value under a key from the name list (`user`, `host`, `domain`,
   `computername`, `owner`, `tenant`, `caller`, `sender`, …, the four
   parser-written fields `unmapped.directory.object_dn` and `.value`,
@@ -105,8 +106,11 @@ mapping:
   "Value": …}` pairs) is replaced, and then replaced wherever it occurs in any
   text of every file in the run, in any case and next to an underscore.
   `DOMAIN\name`, `name@domain`, an LDAP name, a host's first label and a computer
-  account's name without `$` teach those shorter names too. Product names
-  (`metadata.product.name`) are not learned;
+  account's name without `$` teach those shorter names too (a first label that is a
+  common word such as `mail` or a folder word such as `files` is not taught). Three fields are not
+  taught to other text: `metadata.product.name`, `unmapped.directory.value` and
+  `unmapped.mcp.server` (a server is often called `files` or `git`, which would
+  rewrite every such word). The last two are still replaced where they stand;
 - before a text field is written, `scrub` looks once more for every name it
   learned, with escapes undone (URL, HTML, JSON, `+` for a space, another
   Unicode form). If one is still readable, the **whole field** is replaced by one
@@ -165,8 +169,12 @@ still match. Some of that the scrub does not replace:
 - a profile name with spaces, two spaces or a parenthesis, where the end of the
   name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
   harmless text there (`C:\Users\bob ran x: …`);
-- a display name in front of an address (`Ann Smith <ann@…>`), a second word
-  after `User Name:` or after a comma, an unclosed `user="Ann Smith`;
+- a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
+  second word after `User Name:` or `Account Name:`, or after a comma behind
+  `user=`, an unclosed `user="Ann Smith`;
+- a user or host pseudonym followed by `=` and a word, or by `:` and one last
+  word: the scrub may have taken the label of what follows. A line such as
+  `zedbox: started` is refused too;
 - LDAP names without `DC=`;
 - MAC addresses made of digits only or letters only, spaced, or in a DUID;
 - addresses with a date or a port attached by dashes or underscores, wildcard and
@@ -192,6 +200,18 @@ the published files before you share them.** Known to pass:
 - **a name under a key that is not on the list** (`vm`, `server`, `device`,
   `node`, `cn`, `subject`, …), a name used as a dictionary key, a value split
   into a list (`argv`, address parts);
+- **the second word of an unquoted name:** `user=Anna Zedmann logged on`,
+  `User: Anna Zedmann`, `Display Name: …`, `Full Name: …`, `owner: …`,
+  `User Name: anna zedmann` (lower case), `ZEDCORP\Anna Zedmann`. After a tab or in
+  quotes, as Windows messages write it, the whole name goes;
+- **a value in brackets behind a label:** `user=<name>` (mail server logs),
+  `owner=(name)`, `acct={name}`;
+- **parts the scrub does not take:** `SN=` and `GN=` in an LDAP name, a domain that
+  starts with a digit, the domain of a host name given alone
+  (`zedbox.zedcorp.test` does not teach `zedcorp`), the CEF names `suser`,
+  `duser`, `shost`, `dhost` as JSON keys (as `key=value` text they are handled), a
+  service principal right after an escaped line break (`\ncifs/srv1`), an address
+  in triple quotes with `%40`, the MCP server name in other text;
 - **a learned name written differently:** words reordered, glued to other
   characters, a number of fewer than five digits, a name learned only from
   `metadata.product.name`;

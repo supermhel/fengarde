@@ -599,7 +599,7 @@ _F_RECORDS = (
     ("9 directory fields", {"unmapped": {"directory": {"object_dn": _DN, "value": "cifs/ZEDSRV9"}}},
      ("Zedmann", "zedcorp", "ZEDSRV9")),
     ("9 ot and mcp fields", {"unmapped": {"ot": {"server_id": "zedplc9"}, "mcp": {"server": "zedcrm"}},
-                             "message": "zedcrm/read_file on zedplc9"}, ("zedplc9", "zedcrm")),
+                             "message": "read_file on zedplc9"}, ("zedplc9", "zedcrm")),
     ("9 keys in foreign data", {"TargetUserName": "annazed", "ComputerName": "zedbox9", "src_user": "bobzed",
                                 "owner": "zedowner", "email_addr": "evezed"},
      ("annazed", "zedbox9", "bobzed", "zedowner", "evezed")),
@@ -626,6 +626,8 @@ _ORDINARY = (
     r"NT AUTHORITY\SYSTEM started C:\Windows\System32\cmd.exe", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
     r"Window Manager\DWM-1 S-1-5-90-0-1", "GET /users/42 HTTP/1.1", "Started Session 4711 of User root.",
     "to=annazed@zedcorp.test, size=12", "KB5034123 installed 2026-12-22-10-00-00", "build 10.0.26300.1234",
+    "sudo:   annazed : TTY=pts/0 ; PWD=/home/annazed ; USER=root ; COMMAND=/bin/ls", "203.0.113.9: Connection refused",
+    r"icacls D:\x /grant OTHERZED\annazed:F",
     "Account Name:\t\t-", "GUID 4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f", "cd /home/$USER && ls", "python3.11 -V",
 )
 
@@ -707,10 +709,61 @@ def test_review_files_ids_and_odd_input():
         check("refuses to publish" in str(exc), f"unclear refusal: {exc}")
 
 
+# (row, record text): a rule that runs before the label rules took the label word,
+# so the name behind it was published.
+_TAKEN_LABELS = (
+    ("table: MCP argument, line break", r'{"text": "login failed\nuser=annazed"}'),
+    ("table: host/username", "Invalid host/username: annazed"),
+    ("table: DOMAIN\\username", r"Unknown DOMAIN\username: annazed"),
+    ("table: escaped tab", r'level=error msg="login failed\tuser=annazed"'),
+    ("MCP, name then words", r'{"text": "login failed\nUser: annazed is locked"}'),
+    ("acct= after a break", r"login failed\r\nacct=annazed"),
+    ("hostname= after a break", r"server up\nhostname=annazed"),
+    ("Account Name after a break", r"x\r\nAccount Name: annazed"),
+    ("indented label", r"x\n\tworkstation: annazed"),
+    ("service prefix", "ldap/account: annazed"),
+    ("//username", "//username: annazed"),
+    ("dotted label", "ssh.account: annazed"),
+    ("dotted label, =", "src.hostname=annazed"),
+    ("user.name", "actor.user.name: annazed"),
+    ("value that is itself a label", "login: acct=annazed"),
+)
+
+
+def test_labels_are_not_taken():
+    for what, text in _TAKEN_LABELS:
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check("annazed" not in out["message"], f"{what}: survived: {out['message']!r}")
+        check(lab.find_private(out) == [], f"{what}: scrubbed text refused: {lab.find_private(out)}")
+    # the re-scan sees the class by itself: a pseudonym where the label was
+    for text in ("Invalid host/host-0a1b2c3d: annazed", r"Unknown host-0a1b2c3d\user-0a1b2c3d: annazed",
+                 r"login host-0a1b2c3d\user-0a1b2c3d=annazed", "host-0a1b2c3d: annazed"):
+        check("$.message: eaten-label" in lab.find_private({"message": text}), f"publish would accept: {text!r}")
+
+
+def test_mcp_server_name_stays_in_its_field():
+    d = scratch()
+    rev = d / "rev"
+    rev.mkdir()
+    program = r"Process created: C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"
+    recs = [{"alert_id": "a1", "unmapped": {"mcp": {"server": "files"}}, "message": "tool call"},
+            {"alert_id": "a2", "message": program},
+            {"alert_id": "a3", "dst_endpoint": {"hostname": "files.zedcorp.test"}}]
+    (rev / "alerts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    rc, _, err = run(lab.main, ["scrub", "--dir", str(rev), "--out", str(d / "s")])
+    check(rc == 0, f"scrub: {err!r}")
+    rc, _, err = run(lab.main, ["publish", "--src", str(d / "s"), "--dst", str(d / "p")])
+    check(rc == 0, f"a server called 'files' refused the whole set: {err!r}")
+    first, second, _ = jl(d / "s" / "alerts.jsonl")
+    check(first["unmapped"]["mcp"]["server"].startswith("host-"), f"server field kept: {first}")
+    check("Program Files\\Microsoft Office" in second["message"], f"path rewritten: {second['message']}")
+
+
 def test_scrub_and_rescan_stay_linear():
     # Each of these grew with the square of its length: seconds at 8,000 to 16,000 characters.
     for what, token in (("quotes inside a word", "a'" * 20_000), ("full-width digits", "\uff11" * 40_000),
-                        ("other digits", "\u0661" * 40_000), ("backslashes after user", "user" + "\\" * 40_000)):
+                        ("other digits", "\u0661" * 40_000), ("backslashes after user", "user" + "\\" * 40_000),
+                        ("a label's value in front of =", "acct=" + "a" * 40_000 + "=")):
         start = time.monotonic()
         lab._text_hits(lab.Scrubber(b"k").text(token))
         lab._text_hits(token)
@@ -839,7 +892,8 @@ def main() -> int:
              test_scrub_shapes_and_rescan, test_rescan_shares_no_scrub_pattern, test_scrub_joins_and_public_text,
              test_publish_gaps_outside_the_patterns, test_scrub_is_linear_on_long_tokens,
              test_review_findings, test_ordinary_text_still_publishes, test_review_files_ids_and_odd_input,
-             test_scrub_and_rescan_stay_linear,
+             test_scrub_and_rescan_stay_linear, test_labels_are_not_taken,
+             test_mcp_server_name_stays_in_its_field,
              test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]

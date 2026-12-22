@@ -21,8 +21,9 @@ is git-ignored, and every OUTPUT path (label/export/scrub/publish/grade) is
 refused unless ``git check-ignore`` covers it. SCRUB pseudonymises ips,
 hostnames, users and alert ids with HMAC-SHA256 under a secret that is never
 written to the output; the stamp is an integrity check, not authenticity, so
-``publish`` independently re-scans the content and refuses on any private-
-looking value.
+``publish`` re-scans the content with patterns of its own and refuses what they
+match. Neither step proves a file holds nothing private: docs/guides/labelling.md
+lists what passes.
 
 All subcommands are pure file operations; tests are synthetic (tools/test_
 alert_labeller.py) and never touch the bus.
@@ -133,7 +134,7 @@ _FILE_EXT_RE = re.compile(
     r"xlsx?|pdf|zip|db|etl|mui|nls|cat|inf|pf|png|jpg|csv|ya?ml|md|so|ocx|drv|scr|cpl|msc|hta|wsf|jar|bak|old)\Z",
     re.I)
 _USER_RE = re.compile(
-    r"(user(?:[ _-]?name)?\\*[\"']?\s*[:=]+>?\s*\\*[\"']?)"
+    r"(user(?:[ _.-]?name)?\\*[\"']?\s*[:=]+>?\s*\\*[\"']?)"
     r"((?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')(?:[^'\r\n]|(?<=\w)'(?=\w)){1,256}(?=')"
     r"|(?:[^\s\"',;&|<>]|(?<=\w)'(?=\w)){1,256})", re.I)
 # Other words that label a name in text ("acct=x", "Workstation Name: x").
@@ -144,9 +145,10 @@ _USER_WORDS = (r"acct|(?:target|subject|src|dst)?[ _-]?account(?:[ _-]?name)?|sa
                r"|user[_-]?id|(?:s|d|r|src|dst)[_-]?user|login|logon(?:[ _-]?name)?|logname|owner|caller"
                r"|principal(?:[ _-]?name)?|tenant(?:[_-]?id)?|display[ _-]?name|full[ _-]?name")
 _LABEL_RE = re.compile(
-    rf"(?<![A-Za-z])((?:(?P<host>{_HOST_WORDS})|{_USER_WORDS})\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?)"
+    rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))((?:(?P<host>{_HOST_WORDS})|{_USER_WORDS})"
+    r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?)"
     r"(?P<value>(?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')[^'\r\n]{1,256}(?=')|(?<=\t)[^\t\r\n]{1,256}"
-    r"|(?:[^\s\"',;&|<>()\[\]{}=\\]|\\(?=[\w$]))+)(?![\w.$-]*=)", re.I)
+    r"|(?![\w.$-]*=)(?:[^\s\"',;&|<>()\[\]{}=\\]|\\(?=[\w$]))+)", re.I)  # not "login: acct=x"
 # a quoted key with a string or a list behind it, in JSON held inside a string
 _JSON_RE = re.compile(
     r"((?<!\\)\\*\"(?P<key>name|user|host|hostname|owner|login|account|username|email|computer)\\*\"\s*:\s*)"
@@ -221,6 +223,9 @@ _NAME_KEYS = _HOST_KEYS | {
 # Fields the WS-2 parsers write a name into under a key too common to list above.
 _NAME_PATHS = {("directory", "object_dn"): "user", ("directory", "value"): "user",
                ("ot", "server_id"): "host", ("mcp", "server"): "host"}
+# Replaced in their own field only: an attribute value is not a name, and an MCP
+# server is often called "files" or "git", which would rewrite every such word.
+_NOT_LEARNED = frozenset({("directory", "value"), ("mcp", "server")})
 # Never learned as a name: pseudonym prefixes and placeholders
 _NEVER_LEARN = frozenset({"user", "host", "alert", "ip6", "mac", "sid", "event", "default", "null", "none",
                           "unknown", "n/a", "localhost"})
@@ -381,7 +386,7 @@ class Scrubber:
             if _EMAIL_RE.fullmatch(node):
                 self._learn_name("user", node.rpartition("@")[0])
             kind = _key_kind(key, parent)
-            if not kind or (parent, key) == ("directory", "value"):  # an attribute value, not a name
+            if not kind or (parent, key) in _NOT_LEARNED:
                 return
             self._learn_name(kind, node)
             # "DOMAIN\name" and "name@domain" also teach the name on its own
@@ -414,7 +419,8 @@ class Scrubber:
         # Windows logs mix "srv.corp.test" with "SRV", and "SRV$" with "SRV"
         if kind == "host" and "." in value and not _IP_RE.fullmatch(value):
             first = value.split(".")[0]
-            if len(first) >= 3 and not first.isdigit() and first.lower() not in _GENERIC_LABELS:
+            # not a folder word either: "files.corp.test" must not rewrite "C:\Program Files"
+            if len(first) >= 3 and not first.isdigit() and first.lower() not in _GENERIC_LABELS | _NOT_DOMAIN:
                 self._learn_name("host", first)
         if value.endswith("$") and len(value) > 3:
             self._learn_name("host", value[:-1])
@@ -558,6 +564,13 @@ class Scrubber:
         text = _LOCAL_RE.sub(local_part, text)
         text = _USERINFO_RE.sub(lambda m: self._as("user", m.group(1)) + "@", text)
         text = _PROFILE_RE.sub(profile, text)
+        # Each rule below can take the label word itself ("host/username:", "x\nuser=",
+        # "ssh.account:"), so the user= and label rules run here first as well. A value
+        # with an "@" waits for the address rules, which tell the name from the host.
+        def early(rule):
+            return lambda m: m.group(0) if "@" in m.group(0) or "%40" in m.group(0) else rule(m)
+
+        text = _LABEL_RE.sub(early(label), _USER_RE.sub(early(user), text))
         text = _SPN_RE.sub(lambda m: m.group(1) + self._as("host", m.group(2)), text)
         text = _TILDE_RE.sub(lambda m: "~" + self._as("user", m.group(1)), text)
         text = _DOMAIN_USER_RE.sub(domain_user, text)
@@ -644,6 +657,12 @@ _MARK = "\ue000"  # stands for one pseudonym; a private-use character, not \w
 _OURS_RE = re.compile(r"(?:user|host|sid|ip6)-[0-9a-f]{8}|(?:mac|alert|event)-[0-9a-f]{12}"
                       r"|(?<!\d)198\.1[89]\.\d{1,3}\.\d{1,3}(?!\d)")
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+# A user or host pseudonym where a label sits, with a name still behind it: the scrub
+# took the label word ("host/username: x"), so nothing else knows x is a name. ":"
+# counts only in front of one last word; "host-...: connection reset" is a message.
+_NAMED_RE = re.compile(r"(?:user|host)-[0-9a-f]{8}")
+_EATEN_LABEL_RE = re.compile(
+    "\ue001(?:=[\"']?[^\\W\\d_]|[ \t]*:[ \t]+[\"']?[^\\W\\d_][\\w.$-]*[\"']?[ \t]*(?=$|[\r\n\"',;)\\]}]))")
 _SCAN = tuple((kind, re.compile(rx, re.I)) for kind, rx in (
     ("sid", r"s[-_.:/ ]?1[-_.:/](?:5[-_.:/]21[-_.:/ ]\d|\d{1,2}(?:[-_.:/]\d{1,10})*[-_.:/]\d{6,10}(?!\d))"),
     ("sid", r"(?<!\d)\d{6,10}([-_])\d{6,10}\1\d{6,10}(?!\d)"),       # a SID without its head
@@ -696,14 +715,14 @@ _SCAN_PROFILE_RE = re.compile(
     r"(?<![^\W_])(?<!hkey_)(?:users\$?|home\d?|documents and settings|(?<=:/)profiles|(?<=var/)mail"
     r"|(?<=var/spool/)mail)/[\"']*([^/\r\n\"]*)", re.I)
 _SCAN_USER_RE = re.compile(
-    r"user(?:[ _-]?name)?[\"'/]*\s*[:=]+>?\s*/*(\"[^\"\r\n]*|'[^'\r\n]*|[^\s\"',;&|<>]*)", re.I)
+    r"user(?:[ _.-]?name)?[\"'/]*\s*[:=]+>?\s*/*(\"[^\"\r\n]*|'[^'\r\n]*|[^\s\"',;&|<>]*)", re.I)
 # A wider list of labels than the scrub's: refusing is cheap, replacing is not.
 _SCAN_LABEL_RE = re.compile(
-    r"(?<![a-z])(?!localhost)(?:[a-z]{0,8}[_ -]?host(?:[ _-]?name)?|(?:computer|workstation)(?:[ _-]?name)?"
+    r"(?:(?<![a-z])|(?<=\\[nrt]))(?!localhost)(?:[a-z]{0,8}[_ -]?host(?:[ _-]?name)?|(?:computer|workstation)(?:[ _-]?name)?"
     r"|(?:dev|src|dst|server|domain|account)[ _-]?name|acct|account|domain|fqdn|samaccountname|userprincipalname"
     r"|upn|user[ _-]?id|[sdr]user|login|logon|logname|owner|caller|principal|tenant|display[ _-]?name"
     r"|full[ _-]?name|cn)"
-    r"[\"'\\]*\]?[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\\[]*([^\s\"',;&|<>()\[\]{}=]*)(?![\w.$-]*=)", re.I)
+    r"[\"'\\]*\]?[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\\[]*(?![\w.$-]*=)([^\s\"',;&|<>()\[\]{}=]*)", re.I)
 _SCAN_JSON_RE = re.compile(
     r"\"(?:name|user|host|hostname|owner|login|account|username|user_name|email|computer)[\"\\]*\s*:\s*\\*"
     r"(\[[^\[\]{}]*\]|\"[^\"\\\r\n]*)", re.I)
@@ -784,6 +803,8 @@ def _text_hits(s: str) -> list[str]:
     plain = _OURS_RE.sub(_MARK, _plain(s).replace(_MARK, ""))
     flat = re.sub(r"[\\/]+", "/", plain)  # any number of either separator is one
     hits = [kind for kind, rx in _SCAN for _ in rx.finditer(flat)]
+    named = _OURS_RE.sub(_MARK, _NAMED_RE.sub("\ue001", _plain(s).replace("\ue001", "")))
+    hits += ["eaten-label" for _ in _EATEN_LABEL_RE.finditer(named)]
     bare = _SCAN_SIDHEAD_RE.sub(" ", _SCAN_DATE_RE.sub(" ", flat))
     hits += ["ipv4" for _ in _SCAN_DASHED_RE.finditer(bare)]
     for m in re.finditer(r"[0-9a-f:]+", flat, re.I):

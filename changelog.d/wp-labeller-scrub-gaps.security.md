@@ -2,11 +2,15 @@
   twice, SIDs glued to text, IPv6 and MAC addresses behind a label, `DOMAIN\name`, LDAP names, labelled names (`acct=`,
   `Account Name:`), UNC and share servers, service principals, mail-gateway senders and cloud account numbers came
   through unchanged or cut, as did `siem.tenant` and four parser-written name fields. The `publish` re-scan used the same
-  patterns, so it reported nothing. All of these are now replaced or refused.
+  patterns, so it reported nothing. These shapes are now replaced or refused; some longer forms of them still pass (a
+  second word of an unquoted name, values in brackets).
+- A label word can no longer be taken by another rule (`Invalid host/username: …`, `DOMAIN\username: …`,
+  `ssh.account: …`), and labels are found after an escaped line break (`\nuser=…` in JSON held in a string). The
+  re-scan refuses a pseudonym standing where a label was.
 - `scrub` now checks its own output: if a name it learned is still readable once escapes are undone, the whole field is
   replaced. It also refuses an input file named after one, replaces free text under `missing_event_ids`, survives a cut
-  emoji (it left an empty `alerts.jsonl` that `publish` accepted) and no longer slows down with the square of a long
-  input's length.
+  emoji (it left an empty `alerts.jsonl` that `publish` accepted), and the long inputs that took time with the square of
+  their length now run in about a second at 40,000 characters.
 - The re-scan has its own patterns. `publish` also refuses a private-looking file name (a host name too), a file with no
   records and a number under a name key, and writes the records it scanned instead of copying the file. It can refuse
   harmless text; then correct the review file and scrub again.
