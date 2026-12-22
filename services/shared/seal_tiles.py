@@ -340,7 +340,9 @@ class IndexReader(TileReader):
         """Yield (leaf index, document tuple) for every leaf WS-10 holds an
         input for at or after `cp`'s tree size: received, not yet in a
         checkpoint. Each input is checked against `leaves.bin` at its index;
-        a line that does not match, or a leaf not on disk yet, is skipped."""
+        a line that does not match, or a leaf not on disk yet, is skipped.
+        TileError when the checkpoint's position (it is not signed) is not one
+        in the file."""
         local = cp.get("_local") or {}
         off = local.get("inputs_bytes")
         if not isinstance(off, int) or isinstance(off, bool) or off < 0:
@@ -351,6 +353,8 @@ class IndexReader(TileReader):
         except OSError as exc:
             raise TileError(f"{INPUTS} unreadable: {type(exc).__name__}") from None
         with f:
+            if off > f.seek(0, 2):
+                raise TileError(f"the checkpoint's inputs position is past the end of {INPUTS}")
             f.seek(off)
             n = 0
             while n < limit:

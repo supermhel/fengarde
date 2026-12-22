@@ -41,7 +41,8 @@ READ_CHUNK = 1 << 20                      # leaves.bin is streamed 1 MiB at a ti
 
 
 class TreeReadError(OSError):
-    """A hash the tree needs is missing from its file (it was cut or replaced
+    """A hash the tree needs is missing from its file, or the hashes read are
+    not those of the tree in memory (a file was cut, replaced or changed
     underneath the open log)."""
 
 
@@ -233,6 +234,44 @@ class DiskTree:
         if len(data) != (hi - lo) * H:
             raise TreeReadError(f"{self.leaves_path.name} is shorter than the open log")
         return [data[i:i + H] for i in range(0, len(data), H)]
+
+    def checked_leaves(self, ranges: list[tuple[int, int]]) -> Callable[[int], bytes]:
+        """The leaf hashes of `ranges` (disjoint `[lo, hi)`), as a function of
+        the leaf index, read once from `leaves.bin` and given out only if they
+        are the leaves of this tree: hashed up with the nodes beside them they
+        must give the root held in memory, the one a checkpoint signs. Neither
+        file is trusted: a change to one can make this raise TreeReadError,
+        never let another leaf through."""
+        held: list[tuple[int, int, bytes]] = []
+
+        def leaf(i: int) -> bytes:
+            for lo, hi, data in held:
+                if lo <= i < hi:
+                    return data[(i - lo) * H:(i - lo + 1) * H]
+            raise TreeReadError(f"leaf {i} is not one of the leaves that were checked")
+
+        def mth(lo: int, hi: int) -> bytes:
+            n = hi - lo
+            if n & (n - 1) == 0 and lo % n == 0 and all(hi <= a or b <= lo for a, b, _ in held):
+                return r.node(n.bit_length() - 1, lo // n)
+            if n == 1:
+                return leaf(lo)
+            k = sealing._split(n)
+            return sealing.node_hash(mth(lo, lo + k), mth(lo + k, hi))
+
+        with self._reader() as r:
+            for lo, hi in ranges:
+                if r.leaves is None:
+                    raise TreeReadError(f"{self.leaves_path.name} is missing")
+                r.leaves.seek(lo * H)
+                data = r.leaves.read((hi - lo) * H)
+                if len(data) != (hi - lo) * H:
+                    raise TreeReadError(f"{self.leaves_path.name} is shorter than the open log")
+                held.append((lo, hi, data))
+            if held and mth(0, self._size) != self._frontier_root():
+                raise TreeReadError(f"{self.leaves_path.name} or {self.nodes_path.name} was changed: the leaves read "
+                                    "do not give the root of the tree held in memory")
+        return leaf
 
     def inclusion_proof(self, index: int, tree_size: int | None = None) -> list[bytes]:
         """RFC 9162 PATH(index, D[tree_size])."""

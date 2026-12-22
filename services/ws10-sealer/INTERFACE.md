@@ -144,11 +144,16 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 `fatal: stopping the sealer` names the tenant and the reason. Compose restarts it (`restart: unless-stopped`):
 a log that no longer verifies then refuses each start (exit 2) until an operator restores or moves it aside.
 After a failed cut-back, after a background or periodic verify that failed, and after a checkpoint refused over
-a changed map record (`checkpoint refused: ...`), the tenant's directory holds `HALT` (the reason inside), and
-each start refuses with `tenant ... is halted`. After a failed verify or a refused checkpoint, find
-out what changed the log (the reason names the checkpoint, node or map record) before removing `HALT`: the next
-start then opens the log fast and the verify thread checks it again before anything is signed, so a record that
-is still changed halts it again. With the original `map.bin` back, the leaves that waited are sealed. Check the disk, cut `leaves.bin` to a multiple of 32 bytes no longer than the leaves
+a changed leaf, input line or map record (`checkpoint refused: ...`), the tenant's directory holds `HALT` (the
+reason inside), and each start refuses with `tenant ... is halted`. A halt stops sealing for every tenant, not only
+the damaged one: the service stops, and it does not start while any log under its root is halted. After a failed
+verify or a refused checkpoint, find out what changed the log (the reason names the checkpoint, node, file or map
+record) and put the original files back before removing `HALT`: the next start then opens the log fast and the
+verify thread checks it again before anything is signed, so a map record, or a leaf or input that a checkpoint
+covers, that is still changed halts it again. A leaf or input after the last checkpoint that is still changed may
+no longer be noticed; compare those with the receipts WS-3 stored (they name each leaf's document and hash). With
+the original files back, the leaves that waited are sealed. After a failed cut-back, check the disk, cut
+`leaves.bin` to a multiple of 32 bytes no longer than the leaves
 the error says were fsynced, then delete `HALT`; the next start re-verifies the log. If the error says
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
@@ -181,8 +186,9 @@ ws10-sealer`) and do the same check before starting it again.
   change them after open (Storage guarantee, below).
 - **The dedupe map** is filled from `leaves.bin` after the log has verified, without verifying again; a leaf
   changed in between can only make a delivery look new (a second leaf) or a duplicate of a leaf the host
-  writer changed. The next open refuses that change only where a checkpoint covers the leaf; a leaf after the
-  last checkpoint is signed as it stands by the next one (the local-store limit, Storage guarantee).
+  writer changed. A leaf after the last checkpoint that changes while the log is open is refused by the next
+  checkpoint; one that changed before the log was opened is signed as it stands (the local-store limit, Storage
+  guarantee).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
   what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
@@ -271,18 +277,33 @@ Every checkpoint is then a v2 checkpoint (`fengarde.seal.checkpoint.v2`): it als
 unsigned `local` object (byte positions in the three files), which the full open and the background verify
 replay and compare byte for byte. `seal.checkpoints` messages carry the three map fields.
 
-**Every map record that is used is checked first.** A checkpoint reads the stored records on the paths it changes.
-Each must hash to what its parent holds, up to the root record, which must hash to the `map_root` the last
-checkpoint signed (`seal_index.apply_updates`); a checkpoint without map updates checks the root record. A record
-that does not match or cannot be decoded, or a `map.bin` that is missing or too short, means nothing is signed:
-the log halts as after a failed verify (`HALT` with the reason, exit 3, `/health` `stopped: ...`,
-`verify_failures`, `fatal`). An I/O error while reading stops the service without `HALT`, as before. WS-3's lookup
-(`IndexReader.map_lookup`) makes the same check from the signed `map_root` down; when it fails, the package marks the
-block `unsealed` and gives the reason.
+**What a checkpoint reads back from disk is checked first**, against what the sealer holds in memory
+(`seal_index.DocIndex.prepare`):
 
-- **Not checked by a checkpoint:** records it does not read (off the changed paths), and a pointer it only copies
+- **Leaves.** The hashes of the leaves it applies, new and caught up, are read once and must be leaves of the tree
+  whose root the same checkpoint signs: hashed up with their neighbours in the tree they must give the root in
+  memory (`DiskTree.checked_leaves`).
+- **Inputs.** Each line of `inputs.log` and `catchup.log` must hash to its leaf. A gap line has nothing to hash, so
+  the lines must also end where the sealer's own count says, with the same highest gap.
+- **Map records.** Each stored record on the paths it changes must hash to what its parent holds, up to the root
+  record, which must hash to the `map_root` the last checkpoint signed (`seal_index.apply_updates`); a checkpoint
+  without map updates checks the root record.
+
+If one does not match or cannot be decoded, or a file is missing or too short, nothing is signed: the log halts as
+after a failed verify (`HALT` with the reason, exit 3, `/health` `stopped: ...`, `verify_failures`, `fatal`). An I/O
+error while reading stops the service without `HALT`, as before. WS-3's lookup (`IndexReader.map_lookup`) makes the
+same check of map records from the signed `map_root` down; when it fails, the package marks the block `unsealed` and
+gives the reason.
+
+- **Not checked by a checkpoint:** map records it does not read (off the changed paths), and a pointer it only copies
   into a new record (a node's hash covers its children's hashes, not where they are stored). Neither can change
   what is signed. A lookup through such a record is refused, and the next background verify halts the log.
+- **Not seen when a log is opened:** a change to leaves and inputs that no checkpoint covers yet, made before a start
+  or before a reopen after a failed write. Nothing signed says what they were: opening only checks that each input
+  fits its leaf, and takes them otherwise as they stand on disk (the local-store limit, Storage guarantee).
+- **No repair for a copied pointer.** Once later checkpoints have copied a changed pointer into their own records,
+  putting the original records back does not repair those, and the log stays halted. There is no tool yet that
+  rebuilds the map.
 - **How it is read:** a checkpoint maps `map.bin` into memory read-only and unmaps it before it writes; if the file
   system cannot map files, it reads as usual. On Linux, a disk read error on a mapped page ends the process
   (SIGBUS) without the log line and exit code 3 that a failed read gives (documented mmap behaviour, not tested

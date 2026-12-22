@@ -1229,6 +1229,22 @@ def test_changed_map_record():
     lines.write_bytes(good_lines)
     check([st for st, _ in seals()] == ["sealed"] * 6, "with the files put back, all six are sealed again")
 
+    # the position in inputs.log is not signed either; without it nobody can say which versions wait for a
+    # checkpoint, so nothing is called sealed, and a version that waits is not called a mismatch
+    v2 = event("ev-0", "acme", NOW)
+    v2["src_endpoint"]["port"] += 7
+    w.send("scored.events", v2)
+    w.seal_round(checkpoint=False)
+    check(sorted(st for st, _ in seals()) == ["pending"] + ["sealed"] * 5, "a new version waits for its checkpoint")
+    for value in (10 ** 30, 2 ** 62, len((reader.dir / "inputs.log").read_bytes()) + 1, -1, None, "7", True):
+        rec["local"] = {**cp["_local"], "inputs_bytes": value}
+        lines.write_bytes(b"\n".join(good_lines.splitlines()[:-1] + [json.dumps(rec).encode(), b""]))
+        out = seals()
+        check(len(out) == 6 and all(st == "unsealed" and "inputs position" in why for st, why in out),
+              f"the unsigned inputs position changed to {value!r}: every block unsealed, with the reason: {out}")
+    lines.write_bytes(good_lines)
+    check(sorted(st for st, _ in seals()) == ["pending"] + ["sealed"] * 5, "with the line put back, as before")
+
 
 def test_constants():
     check(ep.SEAL_UNSEALED_FIELDS == seal.UNSEALED_FIELDS, "the verifier leaves out exactly WS-3's unsealed fields")

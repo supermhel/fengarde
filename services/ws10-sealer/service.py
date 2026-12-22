@@ -55,10 +55,12 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   sealer and writes `HALT`; one where only `nodes.bin` differs is reopened in
   full, which rebuilds it, as at a full start. `verify_all(periodic=True)`
   re-checks every log at low priority and halts on any mismatch.
-- **A checkpoint never signs over a changed map record** (ADR-013 Amendment
-  1). The cut checks every record of `map.bin` it reads up to the last signed
-  map root (`seal_index.apply_updates`). A mismatch signs nothing and halts as
-  a failed verify does: `HALT`, `verify_failures`, stopped.
+- **A checkpoint never signs over a leaf, input or map record changed under the
+  open log** (ADR-013 Amendment 1). The cut checks what it reads back: leaves
+  against the tree in memory, input lines against the leaves and the positions
+  in memory, records of `map.bin` up to the last signed map root
+  (`seal_index.DocIndex.prepare`). A mismatch signs nothing and halts as a
+  failed verify does: `HALT`, `verify_failures`, stopped.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
   re-reads and re-verifies it. If the reopen finds a log that no longer
@@ -693,8 +695,8 @@ class SealerService:
 
     def _halt(self, log: log_store.TenantLog, reason: str) -> None:
         """A failed background verify, or a checkpoint refused over a changed
-        map record (caller holds the lock): write HALT, so no later start opens
-        this log until an operator looks, then stop."""
+        file (caller holds the lock): write HALT, so no later start opens this
+        log until an operator looks, then stop."""
         self.counters["verify_failures"] += 1
         note = log.halt(reason)
         self._fail(f"{reason}; {note}")

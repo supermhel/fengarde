@@ -136,9 +136,10 @@ class LogPoisoned(LogIntegrityError):
 
 
 class MapMismatch(LogIntegrityError):
-    """A checkpoint was refused: a stored map record it read is not the one the
-    last signed map root commits to (`seal_index.MapRecordChanged`). A verdict
-    like a failed verify, not an I/O error: the service halts the log."""
+    """A checkpoint was refused: a leaf, an input line or a map record it read
+    back is not the one the sealer holds or last signed (`seal_index.DocIndex.
+    prepare`), or one of the files is gone. A verdict like a failed verify, not
+    an I/O error: the service halts the log."""
 
 
 def _tenant_bytes(tenant_id: Any) -> bytes:
@@ -1110,15 +1111,15 @@ class TenantLog:
 
     def prepare_checkpoint(self) -> "seal_index.Prepared | None":
         """The map update the next checkpoint signs (None: no index, v1).
-        Raises MapMismatch when a map record it reads was changed on disk."""
+        Raises MapMismatch when what it reads was changed on disk."""
         self._check_writable()
         if self.index.N is None:
             return None
         try:
-            return self.index.prepare(self.size)
-        except seal_index.MapRecordChanged as exc:
+            return self.index.prepare(self.size, self.log.checked_leaves)
+        except (seal_index.IndexCorrupt, tile_store.TreeReadError, FileNotFoundError) as exc:
             raise MapMismatch(str(self._index_error(exc))) from None
-        except (seal_index.IndexCorrupt, OSError) as exc:
+        except OSError as exc:
             raise self._index_error(exc) from None
 
     def write_checkpoint(self, body: bytes, sig: bytes, prep: "seal_index.Prepared | None" = None) -> dict:
