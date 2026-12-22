@@ -464,7 +464,7 @@ start time), Cisco ASA messages, DNS query logs, any source with no id the syste
 itself assigned. A `src_ip` match, a shared username or a MITRE tactic order is
 `entity-linked` or `time-ordered` and is not upgraded.
 
-What the owner had when this was written (2026-11-06): a real Windows 11 Fluent Bit 4.2.8 capture of the
+What the owner had when this was written (2026-11-07): a real Windows 11 Fluent Bit 4.2.8 capture of the
 Application channel (on #153; it settled the nested-`EventData` shape), but no
 Windows Security or Sysmon capture yet. A Windows 11 lab with Sysmon installed
 and an administrator-run Security channel was to produce EID 1/3/10/11 with
@@ -1000,9 +1000,9 @@ Tick each line (or edit it) before any code starts.
   the Windows record facts as updated against #153: the old adapter fixture is a
   2023 transcribed Windows Server Sysmon specimen (keys only inside `Message`),
   while #153 carries a real Windows 11 Application-channel capture (no causal
-  key) showing the `EventData` nesting that its adapter flattens; apart from
-  that transcription, there was no real Security or Sysmon record when this was
-  written (both have been captured since, see Status).
+  key) showing the `EventData` nesting that its adapter flattens; the project
+  had captured no Security or Sysmon record when this was written (both have
+  been captured since, see Status).
 - [ ] 2. Approve the vocabulary: `entity-linked`, `time-ordered`, `key-linked`,
   `causal`, and that entity edges are never called causal.
 - [ ] 3. Approve the three conditions (key, order via ADR-011, every hop keyed)
