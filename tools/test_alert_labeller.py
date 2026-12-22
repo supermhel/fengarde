@@ -454,7 +454,9 @@ def test_scrub_shapes_and_rescan():
 
 
 def test_rescan_shares_no_scrub_pattern():
-    # A pattern used on both sides makes the re-scan blind exactly where the scrub is.
+    # Proves only this: with every pattern of the scrub switched off, the re-scan still
+    # sees the raw form of each shape in _SHAPES. It cannot show that the two never
+    # miss the same shape.
     used = set(re.findall(r"\b_[A-Z0-9]+(?:_[A-Z0-9]+)*_RE\b", Path(lab.__file__).read_text(encoding="utf-8")
                           .split("    def text(self", 1)[1].split("    def _walk(", 1)[0]))
     check(len(used) >= 12 and "_PROFILE_RE" in used, f"scrub patterns not found: {sorted(used)}")
@@ -528,6 +530,191 @@ def test_scrub_is_linear_on_long_tokens():
     for token in ("a" * 50_000, "0a1b2c3d" * 6_000, "a." * 25_000):
         lab._text_hits(lab.Scrubber(b"k").text(token))
     check(time.monotonic() - start < 30, f"long tokens took {time.monotonic() - start:.0f} s")
+
+
+# One made-up fixture per finding of the review of PR #351.
+# (finding, text, parts): the scrub removes the parts, the re-scan passes the result
+# and sees the raw text on its own.
+_F_REPLACED = (
+    ("1 LDAP name", "changed CN=Anna Zedmann,OU=Sales,DC=zedcorp,DC=test (by x)", ("Zedmann", "zedcorp", "Sales")),
+    ("2 DOMAIN\\user", r"icacls D:\x /grant OTHERZED\annazed:F", ("annazed", "OTHERZED")),
+    ("2 domain\\user, lower case", r"schtasks /ru otherzed\svc-zedsql /tr y", ("svc-zedsql", "otherzed")),
+    ("3 acct= hostname=", 'acct="annazed" hostname=zedbox9 res=failed', ("annazed", "zedbox9")),
+    ("3 Windows message layout", "Account Name:\t\tAnna Zedmann\r\nWorkstation Name:\tZEDBOX9\r\n",
+     ("Zedmann", "zedbox9")),
+    ("3 devname= srcname=", 'devname="ZEDFW9" srcname="ZEDBOX9"', ("zedfw9", "zedbox9")),
+    ("3 JSON in a string", '{"user": {"name": "annazed"}, "host": "zedbox9", "owner": "bobzed"}',
+     ("annazed", "zedbox9", "bobzed")),
+    ("3 JSON list", '{"user":["annazed","bobzed"]}', ("annazed", "bobzed")),
+    ("3 XML data", "<Data Name='TargetUserName'>annazed</Data>", ("annazed",)),
+    ("3 hash rocket", '{:user=>"annazed"}', ("annazed",)),
+    ("3 command switch", "wmic /node:ZEDSRV9 process list", ("zedsrv9",)),
+    ("4 apostrophe", "login user=o'zedbrien ok", ("zedbrien",)),
+    ("4 apostrophe in quotes", "login user='Sean O'Zedbrien' ok", ("Sean", "zedbrien")),
+    ("6 UNC after text", r"Path:\\zedsrv1\share", ("zedsrv1",)),
+    ("6 UNC long form", r"\\?\UNC\zedsrv1\share\x", ("zedsrv1",)),
+    ("6 Mup device", r"\Device\Mup\zedsrv1\share", ("zedsrv1",)),
+    ("6 URL with escaped slashes", r'{"url":"http:\/\/zedsrv1\/login"}', ("zedsrv1",)),
+    ("6 labels ending in a digit", "to dc01.zedcorp1.lan1 now", ("dc01", "zedcorp1")),
+    ("6 profile name after $", r"C:\Users\$annazed\x", ("annazed",)),
+    ("6 /home2", "/home2/annazed/x", ("annazed",)),
+    ("6 D:\\Profiles", r"D:\Profiles\annazed\x", ("annazed",)),
+    ("6 personal share", r"\\zedsrv1\annazed$\x", ("annazed",)),
+    ("7 H3C MAC", "MAC 0a1b-2c3d-4e5f learned", ("0a1b-2c3d",)),
+    ("7 HP MAC", "port 3 0a1b2c-3d4e5f", ("0a1b2c",)),
+    ("7 FTP PASV", "227 Entering Passive Mode (192,168,77,23,195,80)", ("192,168,77",)),
+    ("8 VERP", "from=<bounce-77-annazed=zedcorp.test@list.zedmail.test>", ("annazed",)),
+    ("8 SRS", "from=<SRS0=ab=cd=zedcorp.test=annazed@fwd.zedmail.test>", ("annazed", "zedcorp")),
+    ("8 Kerberos instance", "Client: annazed/admin@ZEDCORP.TEST", ("annazed", "zedcorp")),
+    ("8 & in the local part", "to anna&zed@zedcorp.test", ("anna",)),
+    ("9 service principal", "TGS for cifs/ZEDSRV1 issued", ("zedsrv1",)),
+    ("11 accountId in JSON", '{"accountId":"123456789012"}', ("123456789012",)),
+    ("11 account in prose", "assumed role in account 123456789012", ("123456789012",)),
+)
+# (finding, text, kind): not replaced, so publish must refuse.
+_F_REFUSED = (
+    ("4 second word after User Name", "User Name: Anna Zedmann logged on", "user"),
+    ("4 comma name", "user=Zedmann,Anna ok", "user"),
+    ("1 LDAP name without DC=", "uid=annazed,ou=people,o=zedorg", "ldap-name"),
+    ("3 lone CN=", "subject CN=Anna Zedmann", "labelled-name"),
+    ("6 MAC of digits only", "lease for 005056123456 renewed", "mac"),
+    ("6 MAC of letters only", "client aabbccddeeff lease", "mac"),
+    ("6 dashes and a port", "conn 192-168-77-23-443 closed", "ipv4"),
+    ("6 underscores and a port", "flow_192_168_77_23_443", "ipv4"),
+    ("6 date in front", "dump 2026-12-22-192-168-77-23", "ipv4"),
+    ("6 default name without a digit", "from desktop-qwertzu now", "host"),
+    ("7 spaced MAC", "client 0A 1B 2C 3D 4E 5F", "mac"),
+    ("7 DUID", "DUID 000100012a3b4c5d0a1b2c3d4e5f", "mac"),
+    ("7 HP MAC with a colon", "port 3 0a1b2c:3d4e5f", "mac"),
+    ("7 wildcard address", "allow 192.168.77.*", "ipv4"),
+    ("7 short CIDR", "route 192.168.77/24", "ipv4"),
+    ("7 auditd socket address", "saddr=02000016C0A84D170000000000000000", "ipv4"),
+    ("low: parenthesis after a profile name", r"C:\Users\Anna (Zedmann) logged in: ok", "profile-path"),
+    ("low: two spaces in a profile name", r"C:\Users\Anna  Zedmann logged in: ok", "profile-path"),
+)
+_DN = "CN=Anna Zedmann,OU=Sales,DC=zedcorp,DC=test"
+# (finding, record, parts) for values that sit in fields, or are learned from one
+_F_RECORDS = (
+    ("9 siem.tenant", {"siem": {"tenant": "zedcustomer"}}, ("zedcustomer",)),
+    ("9 directory fields", {"unmapped": {"directory": {"object_dn": _DN, "value": "cifs/ZEDSRV9"}}},
+     ("Zedmann", "zedcorp", "ZEDSRV9")),
+    ("9 ot and mcp fields", {"unmapped": {"ot": {"server_id": "zedplc9"}, "mcp": {"server": "zedcrm"}},
+                             "message": "zedcrm/read_file on zedplc9"}, ("zedplc9", "zedcrm")),
+    ("9 keys in foreign data", {"TargetUserName": "annazed", "ComputerName": "zedbox9", "src_user": "bobzed",
+                                "owner": "zedowner", "email_addr": "evezed"},
+     ("annazed", "zedbox9", "bobzed", "zedowner", "evezed")),
+    ("9 Name/Value pair", {"data": [{"Name": "TargetUserName", "Value": "annazed"}]}, ("annazed",)),
+    ("5 short host name", {"device": {"hostname": "zedbox.zedcorp.test"}, "message": "logon on ZEDBOX ok"},
+     ("zedbox",)),
+    ("5 NetBIOS domain", {"device": {"domain": "zedcorp.test"}, "message": "domain ZEDCORP ok"}, ("zedcorp",)),
+    ("5 computer account", {"user": {"name": "ZEDBOX$"}, "message": "logon from ZEDBOX ok"}, ("zedbox",)),
+    ("5 numeric name", {"user": 481516, "message": "badge 481516 refused"}, ("481516",)),
+    ("5 e-mail field", {"email_addr": "annazed@zedcorp.test", "message": "for annazed ok"}, ("annazed",)),
+    ("1 name learned from a DN", {"unmapped": {"directory": {"object_dn": _DN}}, "message": "reset for Anna Zedmann"},
+     ("Zedmann",)),
+)
+# A learned name that only shows once escapes are undone: the whole field goes.
+_F_ESCAPED = (("URL", "Anna Zedmann", "q=Anna%20Zedmann"), ("plus", "Anna Zedmann", "q=Anna+Zedmann"),
+              ("JSON", "zo\u00ebzed", r"hi zo\u00ebzed ok"), ("combining accent", "zo\u00ebzed", "hi zoe\u0308zed ok"),
+              ("sharp s", "strau\u00dfzed", "hi STRAUSSZED ok"))
+# Ordinary text: scrub what it must, then publish has to accept it.
+_ORDINARY = (
+    "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.9  user=root",
+    "npm install @types/node@20.11.5 lodash@4.17.21", "/usr/lib/systemd/system/getty@tty1.service:12: Unknown key",
+    "docker pull registry.example.test/app@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    r"C:\Program Files (x86)\Foxit Software\Foxit Reader\FoxitPDFReader.exe",
+    r"NT AUTHORITY\SYSTEM started C:\Windows\System32\cmd.exe", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+    r"Window Manager\DWM-1 S-1-5-90-0-1", "GET /users/42 HTTP/1.1", "Started Session 4711 of User root.",
+    "to=annazed@zedcorp.test, size=12", "KB5034123 installed 2026-12-22-10-00-00", "build 10.0.26300.1234",
+    "Account Name:\t\t-", "GUID 4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f", "cd /home/$USER && ls", "python3.11 -V",
+)
+
+
+def test_review_findings():
+    for what, text, parts in _F_REPLACED:
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(not any(p.lower() in out["message"].lower() for p in parts), f"{what}: survived: {out['message']!r}")
+        check(lab.find_private(out) == [], f"{what}: scrubbed text refused: {lab.find_private(out)}")
+        check(lab.find_private({"message": text}), f"{what}: re-scan does not see the raw text")
+    for what, text, kind in _F_REFUSED:
+        hits = lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": text}))
+        check(f"$.message: {kind}" in hits, f"{what}: publish would accept it ({hits})")
+    for what, rec, parts in _F_RECORDS:
+        out = lab.Scrubber(b"k").scrub_doc(rec)
+        dump = json.dumps(out, ensure_ascii=False).lower()
+        check(not any(p.lower() in dump for p in parts), f"{what}: survived: {dump}")
+        check(lab.find_private(out) == [], f"{what}: scrubbed record refused: {lab.find_private(out)}")
+    for what, name, text in _F_ESCAPED:
+        s = lab.Scrubber(b"k")
+        out = s.scrub_doc({"user": name, "message": text})
+        check(re.fullmatch(r"user-[0-9a-f]{8}", out["message"]) and s.withheld == 1,
+              f"5 {what}: learned name still readable: {out['message']!r}")
+
+
+def test_ordinary_text_still_publishes():
+    for text in _ORDINARY:
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {lab.find_private(out)}")
+    for path in sorted((ROOT / "contracts" / "rules").glob("*.yml")):
+        for field in ("id", "title"):
+            for m in re.finditer(rf"^{field}:\s*(.+?)\s*$", path.read_text(encoding="utf-8"), re.M):
+                value = m.group(1).strip("\"'")
+                check(lab.find_private({f"rule_{field}": value}) == [], f"rule {field} refused: {path.name}")
+
+
+def test_review_files_ids_and_odd_input():
+    d = scratch()
+    base = {"alert_id": "alert-0123456789ab"}
+    # 10: a host or machine name in a file name
+    for i, name in enumerate(("DESKTOP-ZED1234.jsonl", "alerts-zedsrv1.zedcorp.test.jsonl")):
+        src = stamped_dir(d / f"n{i}", [base])
+        (src / "alerts.jsonl").rename(src / name)
+        try:
+            lab.publish_dir(src, d / f"dst_n{i}")
+            check(False, f"file name {i} must refuse")
+        except ValueError as exc:
+            check("zed" not in str(exc).lower(), f"file name echoed: {exc}")
+    rev = d / "rev"
+    rev.mkdir()
+    (rev / "zedbox9.jsonl").write_text(json.dumps({"alert_id": "a1", "device": {"hostname": "zedbox9"}}) + "\n",
+                                       encoding="utf-8")
+    rc, _, err = run(lab.main, ["scrub", "--dir", str(rev), "--out", str(d / "s_named")])
+    check(rc == 2 and "zedbox9" not in err and not (d / "s_named").exists(), f"learned name in a file name: {rc} {err!r}")
+    # rule facts: a title naming a server and a user
+    title = lab._stamp({**base, "rule_title": "Logon to zedsrv1.zedcorp.test by user=annazed"})
+    check({"$.rule_title: host", "$.rule_title: user"} <= set(lab.find_private(title)), "private title accepted")
+    # old dumps listed counted values among the event ids
+    uid = "4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f"
+    rec = {**base, "missing_event_ids": [uid, "annazed", "zedbox9"]}
+    out = lab.Scrubber(b"k").scrub_doc(rec)
+    check(out["missing_event_ids"][0] == uid and "annazed" not in json.dumps(out) and "zedbox9" not in json.dumps(out),
+          f"missing ids: {out['missing_event_ids']}")
+    check(lab.find_private(out) == [], f"scrubbed ids refused: {lab.find_private(out)}")
+    check(len(lab.find_private(rec)) == 2, f"raw ids accepted: {lab.find_private(rec)}")
+    # a cut emoji must not leave an empty file that publish then accepts
+    cut = d / "cut"
+    cut.mkdir()
+    (cut / "alerts.jsonl").write_text(json.dumps({"alert_id": "a1", "message": "wait \ud83d"}) + "\n", encoding="utf-8")
+    rc, _, err = run(lab.main, ["scrub", "--dir", str(cut), "--out", str(d / "s_cut")])
+    check(rc == 0 and len(jl(d / "s_cut" / "alerts.jsonl")) == 1, f"cut emoji: rc={rc} {err!r}")
+    hollow = d / "hollow"
+    hollow.mkdir()
+    (hollow / "alerts.jsonl").write_text("", encoding="utf-8")
+    try:
+        lab.publish_dir(hollow, d / "dst_hollow")
+        check(False, "an empty file must refuse")
+    except ValueError as exc:
+        check("refuses to publish" in str(exc), f"unclear refusal: {exc}")
+
+
+def test_scrub_and_rescan_stay_linear():
+    # Each of these grew with the square of its length: seconds at 8,000 to 16,000 characters.
+    for what, token in (("quotes inside a word", "a'" * 20_000), ("full-width digits", "\uff11" * 40_000),
+                        ("other digits", "\u0661" * 40_000), ("backslashes after user", "user" + "\\" * 40_000)):
+        start = time.monotonic()
+        lab._text_hits(lab.Scrubber(b"k").text(token))
+        lab._text_hits(token)
+        check(time.monotonic() - start < 10, f"{what}: {time.monotonic() - start:.0f} s")
 
 
 def test_output_paths_must_be_ignored():
@@ -651,6 +838,8 @@ def main() -> int:
              test_publish_gate, test_scrub_mac_profile_path_sid, test_scrub_profile_path_user_with_spaces,
              test_scrub_shapes_and_rescan, test_rescan_shares_no_scrub_pattern, test_scrub_joins_and_public_text,
              test_publish_gaps_outside_the_patterns, test_scrub_is_linear_on_long_tokens,
+             test_review_findings, test_ordinary_text_still_publishes, test_review_files_ids_and_odd_input,
+             test_scrub_and_rescan_stay_linear,
              test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
