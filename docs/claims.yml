@@ -1445,8 +1445,8 @@ claims:
     framing shipped and is gate-tested). 2026-12-22: the same row still called TLS syslog planned after PR #322
     shipped it opt-in; TLS is now row cap-syslog-tls and this row covers RFC 5424 only. An RFC 5424 collector exists
     (services/ws1-collectors/collectors/syslog_collector.py) but ws1 main only drives it from the mock-file run_once
-    path. Still stale and not touched here, because it needs a demo console rebuild: the console's Sources view
-    text (services/ws7-dashboard/app/src/views/sources.i18n.ts, "Syslog over TLS (RFC 5425) is not implemented yet").
+    path. The console's Sources view text (services/ws7-dashboard/app/src/views/sources.i18n.ts) called TLS syslog
+    not implemented until it was corrected on 2026-12-22, with a demo console rebuild.
   exit: "RFC 5424 is parsed on a live listener with a test (then the row leaves Not done), or the TCP listener test goes red."
 
 - id: notdone-s7
