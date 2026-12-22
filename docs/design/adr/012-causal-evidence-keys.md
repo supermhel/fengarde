@@ -67,8 +67,8 @@ it is open and unmerged, so its facts are cited as "on #153"):
   carry only positional `StringInserts` and no `EventData`. #153's adapter now
   flattens `EventData` into the top level (system keys win on collision). It also
   records that `TimeCreated` carries the current, not the event-time, UTC offset
-  (DST), which matters for ADR-011 ordering. What it did NOT settle: on that date no
-  Security (needs administrator) or Sysmon record had been captured, so whether real
+  (DST), which matters for ADR-011 ordering. What it did NOT settle: on that date the
+  project had captured no Security (needs administrator) or Sysmon record, so whether real
   Sysmon `ProcessGuid` / `ParentProcessGuid` / `LogonGuid` / `LogonId` appear in
   `EventData` was **[UNVERIFIED]**. #153's `windows-sysmon-eventdata.fluentbit.json` and
   `windows-security.fluentbit.json` are template-derived (values invented), and
@@ -94,7 +94,7 @@ it is open and unmerged, so its facts are cited as "on #153"):
 ### What is in the real or captured data (inventory)
 
 Fixtures available locally (on `main`): the transcribed Fluent Bit Sysmon EID 1
-record above (1 record, not a capture); `winlogbeat.py` fixtures
+record above (1 record, a hand transcription with no capture file); `winlogbeat.py` fixtures
 (template-derived, not captured: 4688 with `NewProcessId`, `ParentProcessId`,
 `SubjectLogonId`; 4624 with `TargetLogonId`). On unmerged #153 additionally: one
 REAL Windows 11 Application-channel record (no causal key) and template-derived
@@ -109,8 +109,10 @@ results and raw timing files only, no event corpus.
 
 Per source, causal keys that exist in the real log format versus what the parser
 keeps today. "Real format" claims about Microsoft/Sysmon event layouts are from my
-knowledge of the documented schemas, not from a capture in this repo, so they are
-**[UNVERIFIED]** until the lab capture.
+knowledge of the documented schemas, not from a capture in this repo, and they were
+**[UNVERIFIED]** when written. Lab captures were made later, from 2026-11-13 (private,
+not in this repo); the table has not been re-checked field by field against them, so
+treat such a claim as unverified unless the Status section records the observation.
 
 | Source (parser) | Causal keys in the real format | Kept today | Dropped today | Strength |
 |---|---|---|---|---|
@@ -183,10 +185,11 @@ product ONLY for a link that satisfies all three conditions:
    epoch). No event provides the boot epoch: a 4624 carries no boot time, and
    the candidates (Sysmon Event 4 service-start, Security 4608 startup) are
    different events that would have to be correlated into every logon's scope,
-   which no parser does and no capture had shown when this was decided. The Sysmon
-   `LogonGuid` may be a per-logon id that needs no boot epoch; at acceptance this
-   was **[UNVERIFIED]**, because the only Sysmon samples in the repo (on #153)
-   are template-derived with invented values. Real records were looked at on
+   which no parser does and no capture had shown when this was written
+   (2026-11-07). The Sysmon `LogonGuid` may be a per-logon id that needs no boot
+   epoch; this was **[UNVERIFIED]** when written, because the only
+   `EventData`-shaped Sysmon samples in the repo (on #153) were template-derived
+   with invented values, and it was still marked so at acceptance. Real records were looked at on
    2026-12-22 (see Status, "Sysmon `LogonGuid` observed"): within each capture
    `LogonId` and `LogonGuid` matched one to one, but two separate machine
    launches had the same `LogonGuid` for the three service logons, so it is
@@ -461,7 +464,7 @@ start time), Cisco ASA messages, DNS query logs, any source with no id the syste
 itself assigned. A `src_ip` match, a shared username or a MITRE tactic order is
 `entity-linked` or `time-ordered` and is not upgraded.
 
-What the owner had when this was decided: a real Windows 11 Fluent Bit 4.2.8 capture of the
+What the owner had when this was written (2026-11-06): a real Windows 11 Fluent Bit 4.2.8 capture of the
 Application channel (on #153; it settled the nested-`EventData` shape), but no
 Windows Security or Sysmon capture yet. A Windows 11 lab with Sysmon installed
 and an administrator-run Security channel was to produce EID 1/3/10/11 with
@@ -523,8 +526,11 @@ CI lane (not local).
   Message-only record from a Windows Server host and the winlogbeat fixtures are
   template-derived. On #153 there is one real Windows 11 record, but from the
   Application channel with no causal key; the Sysmon and Security samples there
-  are template-derived. No real Sysmon or Security record is committed (real records
-  have been read since 2026-11-13; the captures are private).
+  are template-derived. The one real Sysmon record in the repo is that transcription:
+  a Sysmon event 1 from a published 2023 post, in `adapters/fluentbit_winevtlog.py`
+  (`test_adapters.py:76` calls it "The REAL capture"), not byte-exact and with no
+  capture file. No Sysmon or Security record from the project's own captures is
+  committed (real records have been read since 2026-11-13; the captures are private).
 
 ## Alternatives considered and rejected
 
@@ -994,9 +1000,9 @@ Tick each line (or edit it) before any code starts.
   the Windows record facts as updated against #153: the old adapter fixture is a
   2023 transcribed Windows Server Sysmon specimen (keys only inside `Message`),
   while #153 carries a real Windows 11 Application-channel capture (no causal
-  key) showing the `EventData` nesting that its adapter flattens; no real
-  Security or Sysmon record existed when this was written (both have been
-  captured since, see Status).
+  key) showing the `EventData` nesting that its adapter flattens; apart from
+  that transcription, there was no real Security or Sysmon record when this was
+  written (both have been captured since, see Status).
 - [ ] 2. Approve the vocabulary: `entity-linked`, `time-ordered`, `key-linked`,
   `causal`, and that entity edges are never called causal.
 - [ ] 3. Approve the three conditions (key, order via ADR-011, every hop keyed)
