@@ -10,8 +10,10 @@ updates:
   # `update-types` scopes the ignore to regular version-update PRs only --
   # per GitHub's documented Dependabot behavior, a security-advisory update
   # is NOT a `version-update:*` type and is therefore NOT covered by this
-  # ignore rule, so a real CVE on either package still opens a PR. Ignoring
-  # convenience bumps must not also mute the security channel.
+  # ignore rule. Ignoring convenience bumps must not also mute the security
+  # channel. That channel needs the repository setting "Dependabot security
+  # updates", which was off on 2026-12-22: until it is on, an advisory shows
+  # as an alert under Security > Dependabot and opens no PR.
   - package-ecosystem: "pip"
     directory: "/services/ws1-collectors"
     schedule:
@@ -109,9 +111,10 @@ updates:
   # Dependabot relocks these with its own resolver and drops environment
   # markers or marked pins (last: #346, #347, twice each), so routine version
   # PRs are off here (limit 0) and the tools are bumped by hand with uv, see
-  # CONTRIBUTING.md "Dependabot relocks". The limit does not apply to security
-  # updates: a PR for an advisory still opens. tools/check_lock_markers.py fails
-  # it when markers are lost; redo it the same way, do not hand-edit the lock.
+  # CONTRIBUTING.md "Dependabot relocks". The limit does not cover security
+  # updates, but those need the repository setting named above. If such a PR
+  # opens, tools/check_lock_markers.py fails it when markers are lost; redo it
+  # the same way, do not hand-edit the lock.
   - package-ecosystem: "pip"
     directory: "/.github/ci-requirements"
     schedule:
@@ -119,7 +122,7 @@ updates:
     open-pull-requests-limit: 0
     # Same policy as the service directories above: PyYAML and redis are bumped by hand across ALL pip directories in one
     # PR (tools/check_lane_coverage.py A6 fails any CI file that drifts from the version the services ship; Dependabot
-    # PR #114 hit exactly that). Security advisories still open PRs (not a version-update type).
+    # PR #114 hit exactly that). The ignore does not cover security updates (not a version-update type).
     ignore:
       - dependency-name: "PyYAML"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
