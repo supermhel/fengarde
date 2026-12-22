@@ -76,7 +76,7 @@ occurrence; the zone database must exist in the ws2 image (`zoneinfo` worked in 
 | unset | 3600 s late | exact |
 | `Europe/Berlin` | exact | exact |
 
-With no tzdata installed the setting was ignored with one warning, as described above. **Not covered:** an event inside the repeated autumn hour (this log had none; the nearest, at 02:53:44Z, is about 1 h 54 min after the switch), the `Security` and Sysmon channels, and Winlogbeat. Fluent Bit 5.1.5 did not start on this host in this run (`socketpair: No error`, as on 2026-11-05; it ran on 2026-11-13), so only 4.2.8 was measured. The records stay private and are not in the repository.
+With no tzdata installed the setting was ignored with one warning, as described above. **Not covered:** an event inside the repeated autumn hour (this log had none; the nearest records are 21 h 23 min before the switch and, at 02:53:44Z, about 1 h 54 min after it), the `Security` and Sysmon channels, and Winlogbeat. Fluent Bit 5.1.5 did not start on this host in this run (`socketpair: No error`, as on 2026-11-05; it ran on 2026-11-13), so only 4.2.8 was measured. The records stay private and are not in the repository.
 
 The `http` output half (`Format json_lines`, `Header`, `Json_Date_Key false`, bearer header) is the same output block run live in the Docker/journald/n8n recipes: ws1 accepted the records.
 
