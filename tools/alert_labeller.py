@@ -133,10 +133,10 @@ _FILE_EXT_RE = re.compile(
     r"\.(?:exe|dll|sys|ps1|psm1|bat|cmd|com|vbs|js|py|sh|msi|lnk|tmp|log|txt|dat|evtx|xml|json|ini|conf|cfg|docx?|"
     r"xlsx?|pdf|zip|db|etl|mui|nls|cat|inf|pf|png|jpg|csv|ya?ml|md|so|ocx|drv|scr|cpl|msc|hta|wsf|jar|bak|old)\Z",
     re.I)
-_USER_RE = re.compile(
-    r"(user(?:[ _.-]?name)?\\*[\"']?\s*[:=]+>?\s*\\*[\"']?)"
-    r"((?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')(?:[^'\r\n]|(?<=\w)'(?=\w)){1,256}(?=')"
-    r"|(?:[^\s\"',;&|<>]|(?<=\w)'(?=\w)){1,256})", re.I)
+_USER_LABEL = r"user(?:[ _.-]?name)?\\*[\"']?\s*[:=]+>?\s*\\*[\"']?"
+_USER_VALUE = (r"(?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')(?:[^'\r\n]|(?<=\w)'(?=\w)){1,256}(?=')"
+               r"|(?:[^\s\"',;&|<>]|(?<=\w)'(?=\w)){1,256}")
+_USER_RE = re.compile(rf"({_USER_LABEL})({_USER_VALUE})", re.I)
 # Other words that label a name in text ("acct=x", "Workstation Name: x").
 _HOST_WORDS = (r"(?:s|d|r|l|dvc|src|dst|client|remote|target|source|dest)?[_-]?host(?:[ _-]?name)?"
                r"|(?:target|subject|source|client)?[ _-]?(?:computer|workstation)(?:[ _-]?name)?"
@@ -149,6 +149,16 @@ _LABEL_RE = re.compile(
     r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?)"
     r"(?P<value>(?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')[^'\r\n]{1,256}(?=')|(?<=\t)[^\t\r\n]{1,256}"
     r"|(?![\w.$-]*=)(?:[^\s\"',;&|<>()\[\]{}=\\]|\\(?=[\w$]))+)", re.I)  # not "login: acct=x"
+# Labels searched alone in the raw text, each with the value that may follow it.
+_BEHIND = (
+    ("user", re.compile(_USER_LABEL, re.I), re.compile(_USER_VALUE, re.I)),
+    ("host", re.compile(rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))(?:{_HOST_WORDS})\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?",
+                        re.I), re.compile(r"[^\s\"',;&|<>()\[\]{}=]{1,256}")),
+)
+# a drive path or a URL is not a name; the path and address rules take its parts
+_PATH_OR_URL_RE = re.compile(r"[a-z][\w+.-]*:[\\/]", re.I)
+# "name@host", as against "@name" or "name@"
+_ADDRESS_IN_RE = re.compile(r"(?:[\w.%+-]|(?<=\w)[\"'])(?:@|%40)[\w\[]")
 # a quoted key with a string or a list behind it, in JSON held inside a string
 _JSON_RE = re.compile(
     r"((?<!\\)\\*\"(?P<key>name|user|host|hostname|owner|login|account|username|email|computer)\\*\"\s*:\s*)"
@@ -197,6 +207,7 @@ _ROOTS = (r"(?:Users\$?|home\d?|Documents and Settings|(?<=:\\)Profiles|(?<=:/)P
           r"|(?<=var/)mail|(?<=var/spool/)mail)")
 _PROFILE_RE = re.compile(
     rf"((?:(?<![^\W_])|(?<=%5C)|(?<=%2F))(?<!HKEY_){_ROOTS}{_SEP}[\"']*)"
+    rf"(?!(?:Users\$?|home\d?){_SEP})"  # "/home//home/x": the folder is the inner one
     rf"({_EDGE}(?:(?:{_IN}){{0,126}}{_EDGE})?(?={_SEP})"
     rf"|{_EDGE}(?:(?:(?!'){_IN}|(?<=\w)'(?=\w)){{0,126}}{_EDGE})?(?=[\"'\r\n]|$)"
     rf"|(?:{_EDGE}|(?<=\w)'(?=\w))+)", re.I)
@@ -229,6 +240,11 @@ _NOT_LEARNED = frozenset({("directory", "value"), ("mcp", "server")})
 # Never learned as a name: pseudonym prefixes and placeholders
 _NEVER_LEARN = frozenset({"user", "host", "alert", "ip6", "mac", "sid", "event", "default", "null", "none",
                           "unknown", "n/a", "localhost"})
+# Behind a label, but never a name: label words, placeholders, public folder words
+# and the word after an empty field ("user= from 10.0.0.1").
+_NOT_BEHIND_RE = re.compile("|".join(
+    [_HOST_WORDS, _USER_WORDS, r"user(?:[ _.-]?name)?", "name", "from|for|to|of|on|at|in|by|with|and|or|not|is|was|the",
+     *map(re.escape, sorted(_NEVER_LEARN | _NOT_SERVER | _PROFILE_PUBLIC))]), re.I)
 # First labels of a host name too common to replace on their own
 _GENERIC_LABELS = frozenset({
     "www", "mail", "ftp", "smtp", "imap", "api", "web", "app", "dns", "vpn", "dev", "test", "srv", "server",
@@ -564,11 +580,11 @@ class Scrubber:
         text = _LOCAL_RE.sub(local_part, text)
         text = _USERINFO_RE.sub(lambda m: self._as("user", m.group(1)) + "@", text)
         text = _PROFILE_RE.sub(profile, text)
-        # Each rule below can take the label word itself ("host/username:", "x\nuser=",
-        # "ssh.account:"), so the user= and label rules run here first as well. A value
-        # with an "@" waits for the address rules, which tell the name from the host.
+        # Rules below can take the label word itself ("host/username:", "x\nuser=",
+        # "ssh.account:"), so the user= and label rules run here first as well. A
+        # "name@host" waits for the address rules, which tell the name from the host.
         def early(rule):
-            return lambda m: m.group(0) if "@" in m.group(0) or "%40" in m.group(0) else rule(m)
+            return lambda m: m.group(0) if _ADDRESS_IN_RE.search(m.group(0)) else rule(m)
 
         text = _LABEL_RE.sub(early(label), _USER_RE.sub(early(user), text))
         text = _SPN_RE.sub(lambda m: m.group(1) + self._as("host", m.group(2)), text)
@@ -596,9 +612,38 @@ class Scrubber:
             text = self._known_re.sub(known, text)
         return text
 
+    def _left_behind(self, raw: str, out: str) -> str:
+        """``out`` without the names that stand behind a user or host label in ``raw``.
+
+        The rules run one after another, and one can take the label word itself
+        ("home/username: x"), so that nothing marks x any more. Comparing with the
+        raw text does not depend on their order. It applies to this field only."""
+        words = set(re.findall(r"[^\W_]+", out))
+        left: dict[str, str] = {}
+        seen: set[str] = set()  # each part is judged once: "user=user=..." repeats them
+        for kind, label, value in _BEHIND:
+            for found in label.finditer(raw):
+                v = value.match(raw, found.end())
+                if not v or _PATH_OR_URL_RE.match(v.group()):
+                    continue
+                for part in re.split(r"[\\/@:=]+|%5C|%40", v.group()):
+                    part = part.strip(".!?$ ")
+                    if part in seen:
+                        continue
+                    seen.add(part)
+                    first = re.search(r"[^\W_]+", part)
+                    if (first and len(part) > 1 and first.group() in words and not _OURS_RE.fullmatch(part)
+                            and not _NOT_A_NAME_RE.match(part) and not _NOT_BEHIND_RE.fullmatch(part)):
+                        left[part] = kind
+        if not left:
+            return out
+        names = "|".join(re.escape(p) for p in sorted(left, key=len, reverse=True))
+        rx = re.compile(rf"({_OURS_RE.pattern})|(?<![^\W_])(?:{names})(?![^\W_])")  # group 1: leave it
+        return rx.sub(lambda m: m.group(1) or self.name(left[m.group()], m.group()), out)
+
     def _checked(self, value: str) -> str:
         """The scrubbed ``value``; a pseudonym for all of it if a learned name is left."""
-        out = self.text(value)
+        out = self._left_behind(_utf8(value), self.text(value))
         if self.survives(out):
             self.withheld += 1
             return self.name("user", value)
@@ -713,7 +758,7 @@ _SCAN_SHARE_RE = re.compile(
     rf"{_MARK}\\+(?!(?:ipc|admin|print|fax|sysvol|netlogon)\$)[a-z][\w.-]{{1,63}}\$(?![\w$])", re.I)
 _SCAN_PROFILE_RE = re.compile(
     r"(?<![^\W_])(?<!hkey_)(?:users\$?|home\d?|documents and settings|(?<=:/)profiles|(?<=var/)mail"
-    r"|(?<=var/spool/)mail)/[\"']*([^/\r\n\"]*)", re.I)
+    r"|(?<=var/spool/)mail)/(?!(?:users\$?|home\d?)/)[\"']*([^/\r\n\"]*)", re.I)
 _SCAN_USER_RE = re.compile(
     r"user(?:[ _.-]?name)?[\"'/]*\s*[:=]+>?\s*/*(\"[^\"\r\n]*|'[^'\r\n]*|[^\s\"',;&|<>]*)", re.I)
 # A wider list of labels than the scrub's: refusing is cheap, replacing is not.

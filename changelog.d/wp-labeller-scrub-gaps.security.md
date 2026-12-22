@@ -4,9 +4,11 @@
   through unchanged or cut, as did `siem.tenant` and four parser-written name fields. The `publish` re-scan used the same
   patterns, so it reported nothing. These shapes are now replaced or refused; some longer forms of them still pass (a
   second word of an unquoted name, values in brackets).
-- A label word can no longer be taken by another rule (`Invalid host/username: …`, `DOMAIN\username: …`,
-  `ssh.account: …`), and labels are found after an escaped line break (`\nuser=…` in JSON held in a string). The
-  re-scan refuses a pseudonym standing where a label was.
+- A rule that takes a label word as a name (`Invalid host/username: …`, `home/username: …`, `login: user: @…`) no
+  longer leaves the real name behind it: every name that stands behind a `user` or host label in the raw text is
+  replaced wherever it is still in that field. The label word itself can still be replaced. Labels are found after an
+  escaped line break (`\nuser=…` in JSON held in a string), and the re-scan refuses a user or host pseudonym followed
+  by `=` and a word, or by `:` and one last word.
 - `scrub` now checks its own output: if a name it learned is still readable once escapes are undone, the whole field is
   replaced. It also refuses an input file named after one, replaces free text under `missing_event_ids`, survives a cut
   emoji (it left an empty `alerts.jsonl` that `publish` accepted), and the long inputs that took time with the square of

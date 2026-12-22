@@ -18,6 +18,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
 import shutil
 import sys
@@ -741,6 +742,66 @@ def test_labels_are_not_taken():
         check("$.message: eaten-label" in lab.find_private({"message": text}), f"publish would accept: {text!r}")
 
 
+# Another rule took the label word, so the name behind a user or host label stayed.
+_STILL_BEHIND = (
+    "login: user: @annazed joined",
+    "Login: username = @annazed joined",
+    "host: user: @annazed ok",
+    "owner: username: annazed@ (deleted)",
+    "Invalid host/username: @annazed is locked",
+    r"Unknown DOMAIN\username: @annazed is locked",
+    "host/username: annazed@: denied",
+    "Wrong home/username: annazed is locked",
+    "Missing Users/username: annazed is locked",
+    "arn:aws:iam::123456789012:user: annazed is locked",
+    "OU=Sales,DC=user: annazed is locked",
+    "Wrong home/hostname: zedsrv9 is down",
+    "login: host: @zedsrv9 up",
+    "arn:aws:iam::123456789012:host: zedsrv9 is down",
+    r"Unknown DOMAIN\acct: @annazed is locked",  # "@name" is no address: the label rule takes it first
+    "Invalid host/acct: @annazed",
+    "ldap/acct: @annazed ok",
+    r"/home//home/annazed/x",
+    "C:\\Users\\\\Users\\annazed\\x",
+)
+
+
+def test_a_name_behind_a_label_never_stays():
+    for text in _STILL_BEHIND:
+        name = "zedsrv9" if "zedsrv9" in text else "annazed"
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(name not in out["message"], f"{name} survived {text!r}: {out['message']!r}")
+        check(lab.find_private(out) == [], f"{text!r} refused: {lab.find_private(out)}")
+    # control: an empty user field costs one word, no other word, number or field
+    rec = {"message": "user= from 10.0.0.1; denied from policy 4624", "detail": "from user list 4624"}
+    out = lab.Scrubber(b"k").scrub_doc(rec)
+    check("; denied from policy 4624" in out["message"], f"words blanked: {out['message']!r}")
+    check(out["detail"] == rec["detail"], f"another field changed: {out['detail']!r}")
+
+
+def test_no_random_shape_leaves_a_name_behind_a_user_label():
+    # Context, label, separator, quoting, value and ending at random, with a fixed seed.
+    parts = (
+        ("", "x ", r"login failed\n", "login: ", "account: ", "host: ", "owner: ", "acct=", "host/", "ldap/",
+         "DOMAIN\\", "home/", "/home/", "Users/", "//", "ssh.", "arn:aws:iam::123456789012:", "OU=Sales,DC=", "CN=",
+         "user: "),
+        ("user", "User", "username", "user_name", "user name", "userName", "user.name"),
+        ("=", ": ", ":", " = ", "=>"),
+        ("{}", '"{}"', "'{}'"),
+        ("annazed", "@annazed", "annazed@", "annazed.", "ZEDCORP\\annazed", "annazed@zedcorp.test",
+         "annazed%40zedcorp.test"),
+        ("", " is locked", " ok", ": denied", " (deleted)", "; next", r"\nretry"),
+    )
+    rnd, left = random.Random(351), []
+    for _ in range(3000):
+        before, label, sep, quote, value, after = (rnd.choice(p) for p in parts)
+        text = before + label + sep + quote.format(value) + after
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})["message"]
+        if "annazed" in out:
+            left.append((text, out))
+    check(not left, f"{len(left)} of 3000 keep the name, e.g. {left[:3]}")
+
+
 def test_mcp_server_name_stays_in_its_field():
     d = scratch()
     rev = d / "rev"
@@ -767,6 +828,12 @@ def test_scrub_and_rescan_stay_linear():
         start = time.monotonic()
         lab._text_hits(lab.Scrubber(b"k").text(token))
         lab._text_hits(token)
+        check(time.monotonic() - start < 10, f"{what}: {time.monotonic() - start:.0f} s")
+    # the comparison with the raw text: many names behind labels, long label chains
+    for what, token in (("names behind labels", " ".join(f"user=n{i} n{i}" for i in range(2_500))),
+                        ("a chain of user labels", "user=" * 8_000), ("a chain of host labels", "host:" * 8_000)):
+        start = time.monotonic()
+        lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": token}))
         check(time.monotonic() - start < 10, f"{what}: {time.monotonic() - start:.0f} s")
 
 
@@ -893,7 +960,8 @@ def main() -> int:
              test_publish_gaps_outside_the_patterns, test_scrub_is_linear_on_long_tokens,
              test_review_findings, test_ordinary_text_still_publishes, test_review_files_ids_and_odd_input,
              test_scrub_and_rescan_stay_linear, test_labels_are_not_taken,
-             test_mcp_server_name_stays_in_its_field,
+             test_mcp_server_name_stays_in_its_field, test_a_name_behind_a_label_never_stays,
+             test_no_random_shape_leaves_a_name_behind_a_user_label,
              test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
