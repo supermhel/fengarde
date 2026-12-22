@@ -1,7 +1,7 @@
 ---
 date: 2026-12-22
 area: [parsers, causal-keys]
-prs: []
+prs: [348]
 ---
 # Lab: real DST boundary with Fluent Bit winevtlog, and Sysmon LogonGuid on real records
 
