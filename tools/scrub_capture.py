@@ -2,34 +2,35 @@
 """Scrub a Windows lab capture (Fluent Bit ``out_file`` text) before anyone reviews it for sharing.
 
     python tools/scrub_capture.py --in <capture>/records.ndjson --out <folder outside the repo>
+    python tools/scrub_capture.py --clear <that folder> --sha256 <the digest at the end of the review list>
 
-Input lines look like ``winevtlog.0: [<epoch>, {json}]``. The output folder gets
-``records.ndjson`` (same line shape), ``SCRUB-REPORT.md`` (counts only, no original
-value) and ``REVIEW-LIST.txt`` (every distinct command shape and text shape of the
-scrubbed records, short enough to read). Replaced by pseudonyms: computer and domain
-names, user names (also their 8.3 and slug forms), SIDs that are not Windows constants,
-profile paths, MAC and IP addresses, e-mail addresses, Windows Live device ids, the
-machine prefix of Sysmon GUIDs, and passwords, tokens and keys that stand in a known
-place on a command line. Base64 command text is decoded, scrubbed and encoded again.
-The pseudonyms are HMAC-SHA256 under a random key that lives only in this process, so
-one run is consistent and two runs cannot be joined.
+Input lines look like ``winevtlog.0: [<epoch>, {json}]``. Replaced by pseudonyms: computer and
+domain names, user names (also their 8.3 and slug forms), SIDs that are not Windows constants,
+profile paths, MAC and IP addresses, e-mail addresses, Windows Live device ids, the machine
+prefix of Sysmon GUIDs, and passwords, tokens and keys that stand in a known place on a command
+line. Base64 command text is decoded, scrubbed and encoded again. The pseudonyms are HMAC-SHA256
+under a random key that lives only in this process, so one run is consistent and two runs cannot
+be joined.
 
-The user name, profile folder and computer name of the machine that runs the
-scrubber count as known identifiers too (``--no-local-identifiers`` turns that
-off); ``--user`` and ``--host`` add more.
+The user name, profile folder and computer name of the machine that runs the scrubber count as
+known identifiers too (``--no-local-identifiers`` turns that off); ``--user`` and ``--host`` add
+more.
 
-Fail closed. Nothing is written when a line does not parse, when a record has a field
-this tool does not know, when StringInserts or Message hold a value that is in no
-EventData field, when a name or address field holds a shape it cannot read, or when
-the check of the result (``scrub_verify.py``, which shares no pattern with the
-detection here) finds something that could identify. Error messages name the line,
-field and category, never the value. An output folder inside a git work tree is
-refused unless git ignores it.
+Fail closed. Nothing is written when a line does not parse, when a record has a field this tool
+does not know, when StringInserts or Message hold a value that is in no EventData field, when a
+name or address field holds a shape it cannot read, or when a value of such a field, an address
+or a SID is left in the result. Error messages name the line, field and category, never the
+value. An output folder inside a git work tree is refused unless git ignores it.
 
-What can still get through: ``NOT_COVERED`` below, repeated in every report. A person
-reads ``REVIEW-LIST.txt`` before any of the output is shared.
+Written: ``records.ndjson`` (same line shape) and ``SCRUB-REPORT.md`` (counts only) in the output
+folder, and ``REVIEW-LIST.txt`` in a second folder beside it, ``<out>-PRIVATE``. That list starts
+with every word that is on no list of public words (``scrub_verify.py``), so it can hold names and
+passwords: never share that folder. While it names a word, the capture is not cleared.
 
-Exit codes: 0 written, 1 refused (nothing written), 2 usage or unexpected error.
+What can still get through: ``NOT_COVERED`` below, repeated in every report.
+
+Exit codes: 0 written and no word to review, 1 refused (nothing written), 2 usage or unexpected
+error, 3 written but NOT cleared for publication.
 """
 from __future__ import annotations
 
@@ -52,24 +53,23 @@ from typing import Callable, Iterable, Iterator, Optional, Union
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scrub_verify import (  # noqa: E402  (public Windows names only: the check shares no pattern)
-    GENERIC, MARK, PRIVATE_SUFFIXES, PUBLIC_DOMAINS, PUBLIC_USERS, TENANT_SUFFIXES, Verifier, public_host)
+from scrub_verify import (  # noqa: E402  (the two checks, and the public names they share)
+    GENERIC, PRIVATE_SUFFIXES, PUBLIC_DOMAINS, PUBLIC_USERS, TENANT_SUFFIXES, PublicWords, Verifier, public_host)
 
 OUT_RECORDS = "records.ndjson"
 OUT_REPORT = "SCRUB-REPORT.md"
 OUT_REVIEW = "REVIEW-LIST.txt"
 
+OUT_CLEARED = "CLEARED.txt"
+PRIVATE_SUFFIX = "-PRIVATE"
+
 NOT_COVERED = (
-    "A bare name in running text or in an argument position this tool does not know (`echo annsmith`,",
-    "`myscript.cmd srv01`), when no field, path or known argument of the capture holds the same name.",
-    "A free comment (`net user x /comment:...`), a task, service, share or file name that says something.",
-    "A secret in a place that does not say it is one (`mytool.exe Winter2026`), and a password that",
-    "starts with `-` or `/`.",
-    "Encodings other than base64, hex, URL, JSON and HTML escapes; text built from character codes.",
-    "GUIDs that are not Sysmon's and do not start with the Sysmon machine prefix (a tenant or disk id).",
-    "Phone numbers, serial numbers, an IP address written as one number, and a two-letter name part.",
-    "Company, product and file names of installed software, the message language, times, process and",
-    "logon ids and file hashes stay as they are.",
+    "A name or password that is also a public Windows word (an account `max` in running text), or is put",
+    "together from such words only (`service-admin`). Neither the scrubber nor the list shows it.",
+    "A single letter, and a number of one or two digits, when they do not stand in a row.",
+    "A word on the list that the reader takes for harmless.",
+    "Times, process and logon ids, file hashes, versions, port numbers and the message language stay as they",
+    "are, and so do the names of installed software.",
 )
 
 _LINE_RE = re.compile(r"^(winevtlog(?:\.\d+)?): \[(\d+(?:\.\d+)?), (\{.*\})\]$")
@@ -160,29 +160,39 @@ _LIVE_TARGET_RE = re.compile(r"WindowsLive:\((?:cert|token)\):name=[A-Za-z0-9_-]
 _PUBLIC_CREDENTIALS = frozenset(("windowslive:target=virtualapp/didlogical",))
 
 # ---- hosts
-_UNC_RE = re.compile(r"(?<![\w\\:.%])(?:\\{2,}[?.]\\+UNC\\+|\\{2,}(?![?.]\\))([A-Za-z0-9][A-Za-z0-9_.-]*)", re.I)
+# not after "C:" or a folder, where the separators of a path are only doubled; "/LOG:\\srv" and "/c\\srv" are options
+_UNC_RE = re.compile(r"(?:(?<![\w\\:.%])|(?<=:)(?<![^\w*/-][A-Za-z]:)(?<!^[A-Za-z]:)|(?<=[\s\"'][-/]\w)|(?<=[\s\"'][-/]\w\w))"
+                     r"(?:\\{2,}[?.]\\+UNC\\+|\\{2,}(?![?.]\\))([A-Za-z0-9][A-Za-z0-9_.-]*)", re.I | re.M)
 _SLASH_UNC_RE = re.compile(r"(?:(?<=[\s\"'=(])|^)//([A-Za-z0-9][A-Za-z0-9_.-]*)/")
 _URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://(?:([^/\s\"'@:]*)(?::([^/\s\"'@]*))?@)?(?:\[[^\]]*\]|([A-Za-z0-9._-]+))", re.I)
 _FQDN_RE = re.compile(r"(?<![\w.-])(?:[\w-]+\.)+(?:%s)(?![\w-]|\.\w)" % "|".join(
     [re.escape(s) for s in TENANT_SUFFIXES] + list(PRIVATE_SUFFIXES)), re.I)
+_ENDINGS = """com org net eu info biz cloud dev app shop online site tech store group company gmbh berlin hamburg koeln bayern
+    de at ch li nl be lu fr it es pt uk ie us ca au nz dk se fi cz hu ro gr tr ru ua jp cn kr br mx za io ai co me tv""".split()
+# two letters that end file names more often than host names; with three labels the others count as a country
+_FILE_ENDINGS = "ax cc cs db go gz hs js kt la mk md ml mm mo pl pm ps py qm rb rc rs sh so tf ts ui vb vc xz am in is"
 _PUBLIC_FQDN_RE = re.compile(   # one case only: "System.Net" and "COMMAND.COM" are no hosts
-    r"(?<![\w.\\/@-])(?!(?:more|tree|mode|chcp|format|command|diskcomp|diskcopy|graftabl|edit)\.com)"
-    r"((?:[a-z0-9-]+\.)+(?:com|org|net|de|eu|io|at|ch|fr|uk|us|info|biz|cloud|dev|app)"
-    r"|(?:[A-Z0-9-]+\.){2,}(?:COM|ORG|NET|DE|EU|IO|AT|CH|FR|UK|US|INFO|BIZ|CLOUD|DEV|APP))(?![\w.-])")
-_DEFAULT_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?!WIN-?(?:X|ARM)?(?:32|64|86)(?![0-9A-Z]))"
-                              r"(?:DESKTOP|LAPTOP|WIN|PC|NB|SRV|WS|VM|MININT|EC2AMAZ)-(?=[A-Z]*\d)[A-Z0-9]{5,15}(?![A-Za-z0-9])", re.I)
+    r"(?<![\w.-])(?!(?:more|tree|mode|chcp|format|command|diskcomp|diskcopy|graftabl|edit)\.com)(?!(?<=\\)[\w-]+\.com\b)"
+    rf"((?:[a-z0-9-]+\.)+(?:{'|'.join(_ENDINGS)})|(?:[A-Z0-9-]+\.){{2,}}(?:{'|'.join(_ENDINGS).upper()})"
+    rf"|(?:[a-z0-9-]*[a-z][a-z0-9-]*\.){{2,}}(?!(?:{'|'.join(_FILE_ENDINGS.split())})\b)[a-z]{{2}})(?![\w.-])")
+_DEFAULT_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?!(?i:WIN-?(?:X|ARM)?(?:32|64|86))(?![0-9A-Za-z]))"
+                              r"(?:(?i:(?:DESKTOP|LAPTOP|WIN|PC|NB|SRV|WS|VM|MININT|EC2AMAZ)-(?=[A-Z]*\d)[A-Z0-9]{5,15})"
+                              # without a digit only the exact length that Windows gives out, in capitals
+                              r"|(?:(?:DESKTOP|MININT|EC2AMAZ)-[A-Z]{7}|LAPTOP-[A-Z]{8}|WIN-[A-Z]{11}))(?![A-Za-z0-9])")
 # ---- folders that carry an account name; any number of separators, a path quoted twice has four backslashes
 _PROFILE_RE = re.compile(
     r"(?:[\\/]+(?:Users|Benutzer|Documents and Settings|Dokumente und Einstellungen|Utilisateurs|Usuarios)\$?"
     r"|(?:(?<=[\s\"'=:,;(>])|^|(?<![\w\\/])[\\/]{2,}[\w.-]+)[\\/]+(?:home|homes|homedirs?|userhomes|profiles?|userdata|userprofiles?)\$?)"
     r"[\\/]+([^\\/\"\r\n]*)(?=([\\/\"\r\n]|$))", re.I)   # the separator stays, the next path may start with it
+_STEP_BACK_RE = re.compile(r"[\\/]+(?!\.\.?[\\/])[^\\/\"\r\n]+[\\/]+\.\.(?=[\\/])|[\\/]+\.(?=[\\/])")   # "\Public\..", "\."
+_OWN_PROFILE_RE = re.compile(r"%(?:userprofile|public)%|%homedrive%%homepath%|\$\{?env:(?:userprofile|public)\}?|\$home\b", re.I)
 _ONEDRIVE_RE = re.compile(r"OneDrive - ([^\\/\"\r\n:*?<>|]+)", re.I)   # the folder is named after the company
 _SHAREPOINT_RE = re.compile(r"/personal/([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)", re.I)
 _FOLDER_VARIABLE_RE = re.compile(r"%\w+%|\$\{?env:\w+\}?|\$\{?user(?:name)?\}?|\$_(?:\.\w+)*|\$\(.*|<[^<>]*>|\{\d*\}|\*", re.I)
 _MAIL_RE = re.compile(r"([^\s\"'<>()\[\]{},;:=@\\/|&%]+)@(?!v?\d+\.\d|latest\b)([A-Za-z0-9_][\w.-]*)")
 # ---- arguments
 _VALUE = r"(?:\\?\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s\"',;&|<>(){}]+)"
-_LIST = rf"@?\(?[ \t]*{_VALUE}(?:[ \t]*,[ \t]*{_VALUE})*"
+_LIST = rf"@?\(?[ \t]*{_VALUE}(?:[ \t]*,\s*{_VALUE})*"   # a list may go on in the next line
 _VALUE_RE = re.compile(_VALUE)
 _HOST_OPTION_RE = re.compile(rf"(?<![\w-])(?:--?|/)"
                              r"(?:comp(?:u(?:t(?:er?\w*)?)?)?|cn|server\w*|node|machine\w*|host(?:name)?|dnshostname|vmname|dc|domain)"
@@ -233,10 +243,11 @@ _PLACES: tuple[tuple[str, re.Pattern, tuple[str, ...]], ...] = tuple((n, re.comp
     ("rename", rf"\bcall[ \t]+rename[ \t]+({_VALUE})", ("host",)),
     ("obj=", rf"\bobj=[ \t]*({_VALUE})", ("user",)),
     ("wlan", rf"\b(?:ssid|name|profile)=({_VALUE})", ("host",)),
+    ("/u:", rf"(?<![\w-])/u:({_VALUE})", ("user",)),
     ("/fullname:", rf"/fullname:({_VALUE})", ("user",)),
     ("address=", rf"\b(?:connect|listen)address=({_VALUE})", ("host",)),
     ("peerlist:", rf"peerlist:({_VALUE})", ("host",)),
-    ("/", r"(?<![\w/\\.-])(?:cifs|termsrv|mssqlsvc|wsman|rpcss|ldap|krbtgt)/([\w.-]+)", ("host",)),
+    ("/", r"(?<![\w/\\.-])(?:cifs|termsrv|mssqlsvc|wsman|rpcss|ldap|krbtgt|host|http)/(?!\d)([\w.-]+)", ("host",)),
     ("cookie", r"\bcookie:[ \t]*([^\"'\r\n]+)", ("secret",)),
 ))
 _SSH_TAKES_VALUE = frozenset("liopPFJLRDbcmSW")   # options of ssh and scp that are followed by a value
@@ -271,6 +282,11 @@ _FIRST_HOST_ONLY = frozenset("ssh sftp nc ncat telnet enter-pssession etsn new-p
 _HOST_PROGRAMS = _FIRST_HOST_ONLY | frozenset("""ping tracert traceroute pathping nslookup ftp tftp psping test-connection
     test-netconnection tnc resolve-dnsname nmap nbtstat test-wsman get-adcomputer remove-computer finger quser qwinsta dig""".split())
 _GLUED = frozenset("7z 7za 7zr rar winrar mysql mysqldump".split())
+# program -> kind of the value written right after a one-letter option (-Usa); these letters are case-sensitive
+_GLUED_KINDS = {**dict.fromkeys(("sqlcmd", "osql", "bcp"), {"S": "host", "U": "user", "P": "secret"}),
+                **dict.fromkeys(("curl", "wget"), {"u": "user"}), **dict.fromkeys(("ssh", "scp", "sftp"), {"l": "user"}),
+                **dict.fromkeys(("mysql", "mysqldump"), {"u": "user", "h": "host"}),
+                **dict.fromkeys(("psql", "pg_dump"), {"U": "user", "h": "host"}), "sshpass": {"p": "secret"}}
 _CMDLET = r"(?:new|get|set|remove|enable|disable|add|rename|unlock|search)-(?:local|ad)(?:user|account\w*|group\w*|serviceaccount)"
 _PROGRAM_RE = re.compile(rf"(?<![\w.-])({'|'.join(sorted(map(re.escape, _PROGRAMS), key=len, reverse=True))}|{_CMDLET})"
                          r"(?:\.exe|\.com)?(?=[\"']?(?:\s|$))[\"']?", re.I)
@@ -287,6 +303,10 @@ _IP = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
 class ScrubError(Exception):
     """The run stops and nothing is written. The message never holds a value."""
+
+
+class UnknownEvent(ScrubError):
+    """A record of an event type this tool does not know. All of them are named before the run stops."""
 
 
 def _safe_name(key: str) -> str:
@@ -374,8 +394,21 @@ def _unescaped(text: str) -> str:
     return text
 
 
+def _straight(text: str) -> str:
+    r"""The text with "\Public\..\" and "\.\" walked, to see which folder a path means; never written."""
+    text = _OWN_PROFILE_RE.sub(r"C:\\Users\\Public", text)
+    for _ in range(20):
+        shorter = _STEP_BACK_RE.sub("", text, count=1)
+        if shorter == text:
+            break
+        text = shorter
+    return text
+
+
 def _profiles(text: str) -> Iterator[tuple[str, bool]]:
     """(folder name, is its end certain) for every folder directly under a profile root."""
+    if re.search(r"[\\/]\.\.?[\\/]", text) and _straight(text) != text:
+        yield from _profiles(_straight(text))
     for m in _PROFILE_RE.finditer(text):
         folder, end = m.group(1), m.group(2)
         before = re.sub(r"[\\/]+", "/", text[max(m.start(1) - 60, 0):m.start(1)]).casefold()
@@ -388,6 +421,8 @@ def _profiles(text: str) -> Iterator[tuple[str, bool]]:
         if not certain:
             folder = re.split(r"\s+(?=[-/&|<>]|\S?:)|[&|<>)\]}*?:]|'(?!\w)", folder)[0]
         folder = folder.strip(" ',;.")
+        if len(folder) == 1 and folder.isalnum():
+            raise ScrubError("a profile folder with a one-character name cannot be replaced safely")
         if folder and not _FOLDER_VARIABLE_RE.fullmatch(folder):
             yield folder.strip("${}"), certain
 
@@ -451,7 +486,8 @@ def _inner(text: str, start: int, end: int) -> tuple[int, int]:
 
 
 def _arguments(text: str) -> Iterator[tuple[str, int, int]]:
-    """(kind, start, end) of every place on a command line known to take an account, a computer or a secret."""
+    """(kind, start, end) of every place on a command line known to take an account, a computer or a secret.
+    "user!" and "host!" are written right after the letter of an option ("-Usa")."""
     for pattern, kind in ((_HOST_OPTION_RE, "host"), (_USER_OPTION_RE, "user"), (_USER_PAIR_RE, "user"), (_HOST_PAIR_RE, "host")):
         for m in pattern.finditer(text):
             for v in _VALUE_RE.finditer(text, m.start(1), m.end(1)):
@@ -523,6 +559,15 @@ def _program_arguments(text: str, name: str, pos: int) -> Iterator[tuple[str, in
     for index, (start, end) in enumerate(args):
         if ssh and index and text[args[index - 1][0]:args[index - 1][1]] in {f"-{c}" for c in _SSH_TAKES_VALUE}:
             continue   # the value of the option before it
+        close = re.match(r"[\"']?-([A-Za-z])(?!ri\b|se[BD])(?=[^-:=\s])(.+)$", text[start:end], re.S)   # not -Uri, -UseB...
+        role = _GLUED_KINDS.get(name, {}).get(close.group(1)) if close else None
+        if close and role:
+            first, last = _inner(text, start + close.start(2), end)
+            cut = text.find(":", first, last) if name in ("curl", "wget") else -1
+            yield role + "!", first, cut if cut > 0 else last
+            if cut > 0:
+                yield "secret", cut + 1, last
+            continue
         opt = re.match(r"[\"']?(?:--?|/)([A-Za-z][\w-]*)(?:[:=](.*))?$", text[start:end], re.S)
         if not opt:
             glued = re.match(r"[\"']?-(hp|p)(.+)$", text[start:end], re.S) if name in _GLUED else None
@@ -597,15 +642,29 @@ def _program_arguments(text: str, name: str, pos: int) -> Iterator[tuple[str, in
             yield from (("secret", *span) for span in rest if not re.match(r"\\\\|[a-z]:$|\*$|lpt\d", text[slice(*span)], re.I))
 
 
-def _is_secret(value: str) -> bool:
-    return bool(value.strip()) and value.casefold() not in ("*", "true", "false", "null", "yes", "no", "none") \
-        and not value.startswith(("(", "[")) and not _VARIABLE_RE.fullmatch(value)
+_POWERSHELL_RE = re.compile(r"powershell|pwsh|\$\w+\s*=|(?<![\w-])(?:get|set|new|add|start|invoke|convertto|enable|enter)-[a-z]", re.I)
+
+
+def _is_secret(value: str, text: str = "") -> bool:
+    """``text`` is the command: outside PowerShell "$Password1" is no variable, but what was typed."""
+    if not value.strip() or value.casefold() in ("*", "true", "false", "null", "yes", "no", "none"):
+        return False
+    if value.startswith("(") or re.match(r"\[[\w.]+\](?:::|[$(\"'\[])", value):   # a call, a cast
+        return False
+    if re.fullmatch(r"\$\w+", value) and text and not _POWERSHELL_RE.search(text):
+        return True
+    return not _VARIABLE_RE.fullmatch(value)
+
+
+def _glued_spans(text: str) -> list[tuple[int, int]]:
+    """Names without a gap before them, where a search for the name does not find a word; up to the first backslash."""
+    return sorted({(s, s + len(re.split(r"[\\/@]", text[s:e])[0])) for kind, s, e in _arguments(text) if kind[-1] == "!"})
 
 
 def _secret_spans(text: str) -> list[tuple[int, int]]:
     """Where a password, token or key stands; spans that overlap are joined."""
     out: list[tuple[int, int]] = []
-    for start, end in sorted((s, e) for kind, s, e in _arguments(text) if kind == "secret" and _is_secret(text[s:e])):
+    for start, end in sorted((s, e) for kind, s, e in _arguments(text) if kind == "secret" and _is_secret(text[s:e], text)):
         if out and start < out[-1][1]:
             out[-1] = (out[-1][0], max(end, out[-1][1]))
         else:
@@ -625,6 +684,7 @@ class Scrubber:
         self.distinct: collections.Counter = collections.Counter()
         self.replaced: collections.Counter = collections.Counter()
         self.verifier = Verifier()
+        self.words = PublicWords(self.verifier)
         self._names: dict[str, tuple[str, str]] = {}   # lower-case spelling -> (pseudonym, category)
         self._sids: dict[str, str] = {}
         self._ips: dict[str, str] = {}
@@ -905,10 +965,10 @@ class Scrubber:
                     or value.casefold() in _PUBLIC_CREDENTIALS):
                 raise ScrubError(f"{where}: a stored credential target of an unknown kind")
 
-    def _learn_argument(self, kind: str, value: str) -> None:
-        value = value.strip()
+    def _learn_argument(self, kind: str, value: str, text: str = "") -> None:
+        kind, value = kind.rstrip("!"), value.strip()
         if kind == "secret":
-            if _is_secret(value):
+            if _is_secret(value, text):
                 self.learn_secret(value)
             return
         if (len(value) < 2 or value[0] in "-/$%@*[<({" or value.casefold() in _COMMON or re.match(r"[A-Za-z]:[\\/]|\.+[\\/]", value)
@@ -957,7 +1017,7 @@ class Scrubber:
                 self._learn_argument("user", m.group(1))
                 self._learn_argument("host", m.group(2))
         for kind, start, end in _arguments(text):
-            self._learn_argument(kind, text[start:end])
+            self._learn_argument(kind, text[start:end], text)
         for pattern in (_UNC_RE, _SLASH_UNC_RE, _FQDN_RE, _DEFAULT_NAME_RE):
             for m in pattern.finditer(text):
                 host = m.group(m.lastindex or 0)
@@ -1047,6 +1107,11 @@ class Scrubber:
             if text[start:end].casefold() not in self._pseudonyms:
                 text = text[:start] + self._count("secret", self.learn_secret(text[start:end])) + text[end:]
 
+        for start, end in reversed(_glued_spans(text)):
+            found = self._names.get(text[start:end].lower())
+            if found:
+                text = text[:start] + self._count(found[1], found[0]) + text[end:]
+
         def sid(m: re.Match) -> str:
             fake = self._sids.get(m.group(0).upper())
             return self._count("sid", fake) if fake else m.group(0)
@@ -1089,6 +1154,8 @@ class Scrubber:
             return m.group(1) + self._count("device-id", fake) if fake else m.group(0)
 
         def named(m: re.Match) -> str:
+            if m.group(0).casefold() in self._pseudonyms:   # an account may be called "user" or "host"
+                return m.group(0)
             found = self._names.get(m.group(0).lower())
             return self._count(found[1], found[0]) if found else m.group(0)
 
@@ -1102,7 +1169,7 @@ class Scrubber:
                 if names:
                     self._name_res.append(re.compile(
                         rf"(?:(?<!{edge})|(?<=%[0-9A-F]{{2}})|(?<=%25[0-9A-F]{{2}})|(?<=\\u00[0-9A-F]{{2}}))"
-                        rf"(?:{'|'.join(map(re.escape, names))})(?!{edge})", re.I))
+                        rf"(?:(?:user|host|secret|service)-[0-9a-f]{{8}}|(?:{'|'.join(map(re.escape, names))})(?!{edge}))", re.I))
         for form, pseudonym in self._patterns.items():
             text = re.sub(form, lambda m: self._count(pseudonym.partition("-")[0], pseudonym), text, flags=re.I)
         for pattern in self._name_res:
@@ -1117,7 +1184,8 @@ class Scrubber:
         """Categories of anything identifying still in a scrubbed string: a value this run learned,
         or whatever the independent check finds suspicious."""
         hits: set[str] = set()
-        low = text.lower()
+        self.verifier.issue(self._pseudonyms)
+        low = self.verifier.blank(text).lower()
         for name, (_, category) in self._names.items():
             if name in low and (len(name) >= 5 and name not in _COMMON
                                 or re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", low)):
@@ -1127,7 +1195,6 @@ class Scrubber:
                     and re.search(rf"(?<!\d){re.escape(real)}(?!\d)", low))
         if any(form in low for real in self._macs for form in (real, real.replace(":", "-"), real.replace(":", ""))):
             hits.add("mac")
-        self.verifier.issue(self._pseudonyms)
         hits.update(self.verifier.findings(text, version))
         return sorted(hits)
 
@@ -1184,7 +1251,7 @@ def walk_record(record: dict, number: int) -> Iterator[tuple[str, str, str]]:
     def leaf(kind: Optional[str], path: str, value: object) -> Iterator[tuple[str, str, str]]:
         where = f"line {number}, field {path}"
         if kind is None:   # also when it is empty: the field name itself would be copied unchecked
-            raise ScrubError(f"{where}: a field this tool does not know")
+            raise UnknownEvent(f"{where}: a field this tool does not know")
         if isinstance(value, str):
             yield kind, path, value
         elif not (value is None or isinstance(value, (bool, int, float))):
@@ -1211,7 +1278,7 @@ _NAME_LABEL_RE = re.compile(r"user|account|domain|computer|host|server|login|wor
                             r"|benutzer|konto|rechner|arbeitsstation|adress", re.I)
 
 
-def check_structure(record: dict, number: int) -> None:
+def check_structure(record: dict, number: int, words: PublicWords) -> None:
     """Windows builds StringInserts and Message from the EventData values. A value that is in no
     EventData field was never classified, so the run stops."""
     def norm(value: object) -> str:
@@ -1221,10 +1288,13 @@ def check_structure(record: dict, number: int) -> None:
     if not data:
         kinds = _NO_DATA.get((record["Channel"], record.get("EventID", 0)))
         if kinds is None and (any(i not in (None, "", "-") for i in inserts) or message.strip()):
-            raise ScrubError(f"line {number}: text in a record without EventData, of an event this tool does not know")
+            raise UnknownEvent(f"line {number}: text in a record without EventData, of an event this tool does not know")
         if kinds is not None and len(inserts) > len(kinds):
             raise ScrubError(f"line {number}, field StringInserts: more values than this event has")
-        return
+        if kinds is not None and any(kind == "text" and not re.fullmatch(r"(?:%%)?\d*", str(item or ""))
+                                     for kind, item in zip(kinds, inserts)):
+            raise ScrubError(f"line {number}, field StringInserts: text where this event has an error number")
+        data, inserts = {str(n): v for n, v in enumerate(inserts)}, []   # for the rows of the Message
     whole = [str(v) for v in data.values() if v is not None]
     known = {norm(v) for v in whole} | {norm(row) for v in whole for row in v.splitlines()} | {"", "-"}
     for index, item in enumerate(inserts):
@@ -1239,7 +1309,7 @@ def check_structure(record: dict, number: int) -> None:
         named = _NAME_LABEL_RE.search(m.group(1)) and norm(m.group(2)) not in ("yes", "no", "ja", "nein")
         if named or len(m.group(2).split()) <= 6:
             translated -= 1
-            if named or translated < 0:
+            if named or translated < 0 or words.unknown(m.group(2)):   # Windows translates "%%1833" into words of its own
                 raise ScrubError(f"line {number}, field Message: a value that is in no EventData field")
 
 
@@ -1249,7 +1319,18 @@ def scrub_capture(raw: bytes, scrubber: Scrubber) -> tuple[bytes, dict]:
     strings: dict[str, None] = {}   # every distinct string, in input order
     fields: list[tuple[str, str, str]] = []
     events: collections.Counter = collections.Counter()
+    refused: dict[str, list[str]] = {}
     for number, _, _, record in records:
+        event = record.get("EventID")
+        name = f"{record['Channel']} {event if isinstance(event, int) else '?'}"
+        try:
+            for _ in walk_record(record, number):
+                pass
+            check_structure(record, number, scrubber.words)
+        except UnknownEvent as exc:
+            refused.setdefault(name, []).append(str(exc))
+            continue
+        events[name] += 1
         sysmon = record["Channel"].startswith("Microsoft-Windows-Sysmon")
         for kind, path, value in walk_record(record, number):
             # a message is learned, replaced and checked row by row: most rows repeat, and no rule spans two rows
@@ -1260,9 +1341,9 @@ def scrub_capture(raw: bytes, scrubber: Scrubber) -> tuple[bytes, dict]:
                 scrubber.versions.add(value)
             if sysmon and path in ("EventData.ProcessGuid", "EventData.ParentProcessGuid", "EventData.LogonGuid"):
                 scrubber.learn_prefix(value, f"line {number}, field {path}")
-        check_structure(record, number)
-        event = record.get("EventID")
-        events[f"{record['Channel']} {event if isinstance(event, int) else '?'}"] += 1
+    if refused:
+        rows = [f"{name}: {len(found)} records, the first at {found[0]}" for name, found in sorted(refused.items())]
+        raise ScrubError(f"{len(refused)} event types this tool cannot read\n  " + "\n  ".join(rows))
 
     # Hosts first and the longest name first, so "HOST$", "HOST\name" and the NetBIOS form are one machine.
     # Names with a letter the shipper mangled come last, so they find the account they belong to.
@@ -1316,16 +1397,37 @@ def scrub_capture(raw: bytes, scrubber: Scrubber) -> tuple[bytes, dict]:
         payload = (newline.join(out_lines) + newline).encode("utf-8")
     except UnicodeEncodeError:
         raise ScrubError("a record holds a lone surrogate and cannot be written") from None
-    review = render_review(cleaned)
-    if any(scrubber.leftovers(re.sub(r"<(?:user|host|secret|service|ip|mac|device)>", MARK, line)) for line in review.splitlines()):
-        raise ScrubError(f"{OUT_REVIEW}: still identifying after scrubbing")
+    scrubber.verifier.issue(scrubber._pseudonyms)
+    unknown = collections.Counter(pair for record in cleaned for pair in scrubber.words.of_record(record))
     found = scrubber.distinct - scrubber.given
     return payload, {"records": len(records), "events": dict(sorted(events.items())),
                      "distinct": dict(sorted(found.items())), "given": dict(sorted(scrubber.given.items())),
-                     "replaced": dict(sorted(scrubber.replaced.items())), "review": review}
+                     "replaced": dict(sorted(scrubber.replaced.items())),
+                     "unknown": unknown, "shapes": render_shapes(cleaned)}
 
 
 # ----------------------------------------------------------- review list -------
+def render_words(unknown: collections.Counter) -> list[str]:
+    """Every word that is on no public list, as it is written: nothing here is folded or cut."""
+    fields: dict[str, set[str]] = {}
+    counts: collections.Counter = collections.Counter()
+    for (field, word), count in unknown.items():
+        fields.setdefault(word, set()).add(field)
+        counts[word] += count
+    lines = [f"== Words to check: {len(counts)} ==",
+             "Not public words and not pseudonyms of this run. A name, a company, a place or a password here is a leak:",
+             "run the scrubber again with --user or --host for it, or do not share the output.", "count\tword\tfields"]
+    return lines + [f"{counts[w]}\t{w}\t{', '.join(sorted(fields[w]))}" for w in sorted(counts, key=lambda w: (w.casefold(), w))]
+
+
+def render_review(stats: dict, output_digest: str, out_dir: Path) -> str:
+    return "\n".join([
+        f"PRIVATE. This file can hold names and passwords. Share {OUT_RECORDS} only, never this file or its folder.", "",
+        *render_words(stats["unknown"]), "", *stats["shapes"],
+        "== When every line above has been read and is harmless ==",
+        f'python tools/scrub_capture.py --clear "{out_dir}" --sha256 {output_digest}', ""])
+
+
 def _shape(text: str, depth: int = 0) -> str:
     """The text with everything that varies from record to record folded, so equal commands count as one."""
     for token, decoded, _ in list(_encoded(text, depth)) if depth < 3 else []:
@@ -1342,7 +1444,7 @@ def _shape(text: str, depth: int = 0) -> str:
     return text.strip()
 
 
-def render_review(records: list) -> str:
+def render_shapes(records: list) -> list[str]:
     """Every distinct shape of the scrubbed records: command lines, message rows, other values."""
     commands: collections.Counter = collections.Counter()
     rows: collections.Counter = collections.Counter()
@@ -1368,16 +1470,15 @@ def render_review(records: list) -> str:
         for row in message.splitlines():
             if row.strip():
                 rows[(event, _shape(row))] += 1
-    lines = ["Review list: every distinct shape in the scrubbed records. Read all of it before sharing anything.",
-             "Made from the scrubbed text only. Numbers, ids and pseudonyms are folded (#, <hex>, <guid>, <user>, <host>, <secret>);",
-             "base64 is shown decoded. A name, a company or a password you recognise here is a leak: do not share the output.", ""]
+    lines = ["The words above in context. Here numbers, ids and pseudonyms are folded (#, <hex>, <guid>, <user>, <host>, <secret>)",
+             "and base64 is decoded, so this part alone does not show everything.", ""]
     for title, table in (("Command lines", commands), ("Message rows (<value> is a field value)", rows),
                          ("Other field values", values)):
         lines += [f"== {title}: {len(table)} distinct ==", "count\tshape"]
         ordered = sorted(table.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1]))
         lines += [f"{count}\t{': '.join(p for p in key if p)}" for key, count in ordered]
         lines.append("")
-    return "\n".join(lines)
+    return lines
 
 
 # ---------------------------------------------------------------- output -------
@@ -1446,13 +1547,15 @@ def ensure_no_linked_work_tree(out: Path) -> None:
 
 
 def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
+    words = len({word for _, word in stats["unknown"]})
     lines = ["# Scrub report", "",
              "Counts only. No original value is in this file, and the pseudonym key was not saved.", "",
              f"- Records: {stats['records']}",
              f"- Input SHA-256: `{input_digest}`",
              f"- Output SHA-256 (`{OUT_RECORDS}`): `{output_digest}`",
-             "- Check of the result: no learned identifier left, and nothing the independent check calls suspicious.",
-             "  That is not proof that nothing is left: see \"What can still be in the output\".", "",
+             *([f"- **NOT CLEARED FOR PUBLICATION: {words} words to review.** They are on no list of public words.",
+                f"  Read them in `{OUT_REVIEW}`, in the private folder beside this one. `{OUT_CLEARED}` appears here after that."]
+               if words else ["- Words to review: none. Every word is a public word or a pseudonym of this run."]), "",
              "## Identifiers", "",
              "Distinct values found in the capture, and how many places were rewritten "
              "(one value usually sits in several fields and in the message text).", "",
@@ -1466,21 +1569,24 @@ def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
     lines += ["", "## What can still be in the output", ""]
     for row in NOT_COVERED:   # a row that starts in lower case or with "`" continues the one before
         lines.append(f"- {row}" if row[0].isupper() else f"  {row}")
-    lines += ["", f"Read all of `{OUT_REVIEW}` before any of the output is shared. It lists every distinct shape in",
-              "the scrubbed records, so a name or a password that got through is visible there.", ""]
+    lines.append("")
     return "\n".join(lines)
 
 
-def write_output(out_dir: Path, payload: bytes, report: str, review: str) -> None:
-    targets = {out_dir / OUT_RECORDS: payload, out_dir / OUT_REVIEW: review.encode("utf-8"),
-               out_dir / OUT_REPORT: report.encode("utf-8")}
+def private_folder(out_dir: Path) -> Path:
+    """Where the review list goes: beside the output folder, so that nobody shares it with the folder."""
+    out = out_dir.resolve()
+    return out.with_name(out.name + PRIVATE_SUFFIX)
+
+
+def write_output(targets: dict[Path, bytes]) -> None:
     for target in targets:
         if target.exists():
             raise ScrubError(f"{target.name} already exists in the output folder; choose a new folder")
-    out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     try:
         for target, data in targets.items():
+            target.parent.mkdir(parents=True, exist_ok=True)
             with open(target, "xb") as handle:
                 written.append(target)
                 handle.write(data)
@@ -1488,6 +1594,19 @@ def write_output(out_dir: Path, payload: bytes, report: str, review: str) -> Non
         for target in written:
             target.unlink(missing_ok=True)
         raise
+
+
+def clear(out_dir: Path, digest: str) -> str:
+    """Note in the output folder that a person has read the review list of exactly this output."""
+    real = hashlib.sha256((out_dir / OUT_RECORDS).read_bytes()).hexdigest()
+    review = (private_folder(out_dir) / OUT_REVIEW).read_text(encoding="utf-8")
+    if digest.strip().lower() != real or f"--sha256 {real}\n" not in review:
+        raise ScrubError(f"not cleared: the digest, {OUT_RECORDS} and {OUT_REVIEW} do not belong together")
+    words = re.search(r"^== Words to check: (\d+) ==$", review, re.M)
+    text = (f"Cleared for publication: {OUT_RECORDS} with SHA-256 {real}\n"
+            f"A person has read the review list of this output ({words.group(1) if words else '?'} words) and called it harmless.\n")
+    write_output({out_dir / OUT_CLEARED: text.encode("utf-8")})
+    return text
 
 
 def local_identifiers() -> tuple[list[str], list[str]]:
@@ -1503,30 +1622,46 @@ def local_identifiers() -> tuple[list[str], list[str]]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    ap.add_argument("--in", dest="source", required=True, type=Path, help="Fluent Bit out_file capture")
-    ap.add_argument("--out", required=True, type=Path, help="output folder (outside the repo or git-ignored)")
+    ap.add_argument("--in", dest="source", type=Path, help="Fluent Bit out_file capture")
+    ap.add_argument("--out", type=Path, help="output folder (outside the repo or git-ignored)")
+    ap.add_argument("--clear", type=Path, metavar="FOLDER", help="note that the review list of this output folder has been read")
+    ap.add_argument("--sha256", default="", help="with --clear: the digest at the end of the review list")
     ap.add_argument("--user", action="append", default=[], help="another account name to remove (repeatable)")
     ap.add_argument("--host", action="append", default=[], help="another computer name to remove (repeatable)")
     ap.add_argument("--no-local-identifiers", action="store_true",
                     help="do not treat this machine's user and computer name as identifiers")
     args = ap.parse_args(argv)
+    if not args.clear and not (args.source and args.out):
+        ap.error("--in and --out are needed (or --clear and --sha256)")
     try:
-        for name in (OUT_RECORDS, OUT_REVIEW, OUT_REPORT):
-            ensure_safe_target(args.out / name)
-        ensure_no_linked_work_tree(args.out)
+        if args.clear:
+            print(clear(args.clear, args.sha256), end="")
+            return 0
+        private = private_folder(args.out)
+        for target in (args.out / OUT_RECORDS, args.out / OUT_REPORT, private / OUT_REVIEW):
+            ensure_safe_target(target)
+        for folder in (args.out, private):
+            ensure_no_linked_work_tree(folder)
         users, hosts = ([], []) if args.no_local_identifiers else local_identifiers()
         raw = args.source.read_bytes()
         payload, stats = scrub_capture(raw, Scrubber(users + args.user, hosts + args.host))
-        report = render_report(stats, hashlib.sha256(raw).hexdigest(), hashlib.sha256(payload).hexdigest())
-        write_output(args.out, payload, report, stats["review"])
+        digest = hashlib.sha256(payload).hexdigest()
+        write_output({args.out / OUT_RECORDS: payload,
+                      args.out / OUT_REPORT: render_report(stats, hashlib.sha256(raw).hexdigest(), digest).encode("utf-8"),
+                      private / OUT_REVIEW: render_review(stats, digest, args.out).encode("utf-8")})
     except ScrubError as exc:
         print(f"refused, nothing written: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:   # a traceback or an exception text could quote a record
         print(f"error, nothing written: {type(exc).__name__}", file=sys.stderr)
         return 2
-    print(f"wrote {stats['records']} records, {OUT_REVIEW} and {OUT_REPORT} to {args.out}")
-    return 0
+    print(f"wrote {stats['records']} records and {OUT_REPORT} to {args.out}")
+    words = len({word for _, word in stats["unknown"]})
+    if not words:
+        return 0
+    print(f"NOT CLEARED FOR PUBLICATION: {words} words to review in {private / OUT_REVIEW}\n"
+          f"That file is private: it can hold names and passwords. The command that clears the output is at its end.", file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

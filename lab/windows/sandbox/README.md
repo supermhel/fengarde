@@ -160,34 +160,52 @@ a folder outside the repository:
 python tools/scrub_capture.py --in lab\windows\sandbox\output\<run>\records.ndjson --out C:\fb-lab\scrubbed-<run>
 ```
 
-It writes three files: the scrubbed `records.ndjson`, `SCRUB-REPORT.md` (counts only) and
-`REVIEW-LIST.txt` (every distinct command and text shape, with numbers folded and base64
-decoded, short enough to read from start to end). It replaces computer, domain and account
-names (also 8.3 and slug forms), SIDs that are not Windows constants, profile paths, IP and
-MAC addresses, e-mail addresses, Windows Live device ids, the Sysmon GUID machine prefix,
-and passwords, tokens and keys in known places on a command line, also inside encoded
-PowerShell commands. The scrubbing machine's own user and computer name count as
-identifiers too.
+In that folder it writes the scrubbed `records.ndjson` and `SCRUB-REPORT.md` (counts only).
+In a second folder beside it, `<out>-PRIVATE`, it writes `REVIEW-LIST.txt`. **That file can hold
+names and passwords: never share it or its folder.**
 
-It writes nothing when a line does not parse, when a field is unknown, when a record's
-text holds a value that is in none of its fields, or when the check of the result finds
-something suspicious. That check is separate from the detection and stricter, so it can
-also stop on harmless text; the message names the line and the field. A clean run is still
-**not** proof that nothing is left. These can get through:
+It replaces computer, domain and account names (also 8.3 and slug forms), SIDs that are not
+Windows constants, profile paths, IP and MAC addresses, e-mail addresses, Windows Live device
+ids, the Sysmon GUID machine prefix, and passwords, tokens and keys in known places on a command
+line, also inside encoded PowerShell commands. The scrubbing machine's own user and computer name
+count as identifiers too.
 
-- a bare name in running text or in an argument the tool does not know (`echo annsmith`),
-  when nothing else in the capture says that it is a name;
-- a password in a place that does not say it is one (`mytool.exe Winter2026`), or one that
-  starts with `-` or `/`;
-- a free comment, and task, service, share or file names that say something;
-- text built from character codes, or in an encoding other than base64, hex, URL, JSON or
-  HTML escapes;
-- GUIDs that are not Sysmon's (a tenant or disk id), serial and phone numbers.
+Then it looks at every word that is left. A word passes when it is on a list of public words
+(Windows messages, commands, cmdlets and program names, Sysmon, this lab kit:
+[`scrub_public_words.txt`](../../../tools/scrub_public_words.txt)) or a pseudonym of this run. All
+others stand at the top of `REVIEW-LIST.txt`, as they are written, with a count and the field.
 
-Installed software, times, file hashes, process and logon ids stay as they are. So **the owner
-reviews the output before any of it goes into a branch**: read all of `REVIEW-LIST.txt`. Only
-`records.ndjson` is scrubbed: the other files in the output folder are not, so never share
-them as they are. Keep the raw `output\` folder out of git.
+| Exit code | Meaning |
+|---|---|
+| 0 | written, no word to review |
+| 1 | refused, nothing written: a line, field, event type or structure it does not know, or a known identifier left |
+| 2 | wrong usage or an unexpected error |
+| 3 | written, but **not cleared for publication**: there are words to review |
+
+**The owner reviews the output before any of it goes into a branch**: read all of
+`REVIEW-LIST.txt`. If a word there is a name, a company, a place or a password, run the scrubber
+again with `--user` or `--host` for it, into a new folder. If all of them are harmless, run the command at the
+end of the list. It is tied to the SHA-256 of exactly this output and writes `CLEARED.txt` beside
+it:
+
+```powershell
+python tools/scrub_capture.py --clear C:\fb-lab\scrubbed-<run> --sha256 <digest at the end of the list>
+```
+
+Even then it is **not** proof that nothing is left. These can get through unseen:
+
+- a name or a password made only of public words (`service-admin`, an account called `service` in
+  running text);
+- a single letter, and a number of one or two digits, when they do not stand in a row;
+- a word on the list that the reader takes for harmless.
+
+Installed software, times, file hashes, process and logon ids stay as they are. Only
+`records.ndjson` is scrubbed: the other files in the output folder are not, so never share them as
+they are. Keep the raw `output\` folder out of git.
+
+The scrubber fits this kit, not a normal machine's full System log: it knows the events the kit
+collects and refuses all others (service starts, boots, DNS, registry and many more). It names all
+refused event types at once, so you can filter them out of the capture first.
 
 ## Limits
 

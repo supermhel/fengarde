@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -22,7 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,8 +152,8 @@ def test_scrubs_every_planted_identifier(tmp: Path) -> None:
     source.write_bytes(as_capture(capture_records()))
     out = tmp / "clean"
     code, err = run_cli("--in", str(source), "--out", str(out), "--no-local-identifiers")
-    check(code == 0, f"clean fabricated capture must be written, got {code}: {err}")
-    if code != 0:
+    check(code == 3, f"clean fabricated capture must be written, got {code}: {err}")
+    if code != 3:
         return
     payload = (out / sc.OUT_RECORDS).read_bytes()
     report = (out / sc.OUT_REPORT).read_text(encoding="utf-8")
@@ -225,7 +226,7 @@ def test_scrubs_every_planted_identifier(tmp: Path) -> None:
 
     # a second run uses another key
     other = tmp / "again"
-    check(run_cli("--in", str(source), "--out", str(other), "--no-local-identifiers")[0] == 0, "second run")
+    check(run_cli("--in", str(source), "--out", str(other), "--no-local-identifiers")[0] == 3, "second run")
     check(load((other / sc.OUT_RECORDS).read_bytes())[0]["Computer"] != host, "two runs must not be joinable")
 
 
@@ -234,19 +235,41 @@ def c_script(data: dict) -> str:
     return base64.b64decode(token).decode("utf-16-le")
 
 
-# Shapes the tool refuses instead of replacing. A false stop is fine; the list pins that all others are replaced.
+# What the planted text says once it is decoded has to be named, not the encoded text.
+ENCODED_SHAPES = {"basic header", "base64 utf-8 path", "hex text", "url-safe base64 command", "url-safe base64 path"}
+# Shapes the tool refuses, and shapes it does not replace but names in the review list. All others are replaced.
 STOPS = {
     "no EventData, names only in StringInserts", "no EventData, names only in Message",
     "EventData lacks the user, Message has it", "System event with empty EventData, inserts filled",
     "user name as a JSON number", "one-character user name", "one-character host name", "4-letter account glued to a word",
-    "initial plus surname", "umlaut mangled in Message only", "folder starting with $ or {", "WSL slug", "IPv6 with a zone",
-    "-Credential", "short base64 host", "Windows Live target tail", "Sysmon GUID without dashes",
+    "initial plus surname", "umlaut mangled in Message only", "Windows Live target tail", "Sysmon GUID without dashes",
     "System/NETLOGON 5719, no EventData", "System/DHCP 1001 with the card address", "System/DNS 1014 private name",
     "System 7045, account only in inserts", "CONTROL System 7045 with EventData is refused",
-    "Security 4624 with EventData null", "extra insert beyond EventData", "ConvertTo-SecureString -String", "wlan key",
-    "cmd carets", "PowerShell concatenation", "SID with underscores", "hex text", "percent letters", "unreadable blob",
-    "unknown null field", "unknown top field", "Sysmon without EventData", "MAC digits only bare", "Add-Computer", "netdom",
-    "Get-LocalUser wildcard", "rclone obscure", "sqlplus", "bitsadmin",
+    "Security 4624 with EventData null", "extra insert beyond EventData", "SID with underscores", "unknown null field",
+    "unknown top field", "Sysmon without EventData", "MAC digits only bare", "1 System 7023, label row in Message",
+    "1 System 7023, name in the error text", "1 French label, three %% values spare", "1 Security 1102 without EventData",
+    "6 IPv4 zero-padded",
+}
+LISTED = {
+    "WSL slug", "short base64 host", "cmd carets", "PowerShell concatenation", "hex text", "percent letters",
+    "unreadable blob", "Add-Computer", "netdom", "Get-LocalUser wildcard", "rclone obscure", "sqlplus", "bitsadmin",
+    "curl short host", "curl host:8000", "iwr short host", "icm positional", "Invoke-Command positional",
+    "Restart-Computer positional", "Rename-Computer positional", "-CimSession", "-DnsName", "certificate subject",
+    "openssl -subj", "winrm -r:", "dcdiag /s:", "repadmin", "msra /offerra", "certutil -config", "plink positional",
+    "Host header", "batch %COMPUTERNAME% test", "server list variable", "pipe to Test-Connection", "netdom renamecomputer",
+    "rdp file text", "tasklist /fi", "taskkill /fi", "hidden account in the registry (T1564.002)", "ADSI WinNT local",
+    "ADSI WinNT add to group", "PSCredential -ArgumentList", "[PSCredential]::new", "[NetworkCredential]::new", "NTAccount",
+    "FileSystemAccessRule", "net share /GRANT", "batch %USERNAME% test", "XPath event query", "LDAP filter cn",
+    "LDAP filter displayName", "New-MgUser -DisplayName", "New-Mailbox names", "git --author", "GitHub account in a URL",
+    "GitHub account, ssh form", "labelled user:", "rdp file user", "SQL login", "Get-ADPrincipalGroupMembership",
+    "cd C:\\Users then name", "Join-Path", "Get-ChildItem -Filter", "8.3 of Documents and Settings",
+    "CamelCase account, name elsewhere spaced", "CamelCase account, surname only", "joined account, spaced elsewhere",
+    "certutil -p", "signtool /p", "unzip -P", "rasdial", "netsh hostednetwork key=", "bare ...KEY variable", "--key",
+    "PAT variable", "Windows product key", "pass-the-hash, empty LM", "golden ticket krbtgt hash", "Authorization: token",
+    "Slack webhook", "function key ?code=", "$p then ConvertTo-SecureString", "Set-ItemProperty positional",
+    "Sysinternals autologon", "binary SID in hex", "public IPv4 with underscores", "EUI-64", "3 folder with & in quotes",
+    "4 quoted option with a spaced name", "4 -ComputerName after a backtick line break", "5 short name glued on both sides",
+    "5 three-letter name glued", "5 first name of a joined account", "6 IPv4 with spaces", "6 MAC as 0x bytes",
 }
 
 
@@ -273,28 +296,92 @@ def without_learning_and_replacing() -> Iterator[None]:
             setattr(sc.Scrubber, n, f)
 
 
+def outcome(records: list[dict], secrets: list[str], encoded: bool = False, enough: Callable = all) -> tuple[str, str]:
+    """("replaced" / "refused" / "listed" / "unseen", output or error). "listed": every word of a planted value that is
+    still in the output stands in the words to review, so the exit code is not 0. ``encoded``: the planted value is base64
+    or hex of a command that names "annazed", and that name has to stand there. ``enough=any``: one word of the value will do
+    ("Zed-Secret-77" is named as "Zed", because "secret" is a public word)."""
+    try:
+        payload, stats = sc.scrub_capture(shapes.as_capture(records), sc.Scrubber())
+    except sc.ScrubError as exc:
+        return "refused", re.sub(r"field [\w.\[\]]+", "", str(exc))   # the message names the field, not its value
+    body = payload.decode("utf-8")
+    left = [s for s in secrets if s in body.lower()]
+    listed = [word.casefold() for _, word in stats["unknown"]]
+    seen = all(enough(any(part in word for word in listed) for part in re.findall(r"[^\W_]{2,}", "annazed" if encoded else s))
+               for s in left)
+    return "replaced" if not left else "listed" if seen else "unseen", body
+
+
 def test_shapes_that_once_got_through() -> None:
-    stops = set()
+    found: dict[str, set[str]] = {"replaced": set(), "refused": set(), "listed": set(), "unseen": set()}
     for label, records, secrets in shapes.SHAPES:
-        written, body = scrubbed(records)
-        if not written:
-            stops.add(label)
-            body = re.sub(r"field [\w.\[\]]+", "", body)   # the message names the field, not its value
-        for secret in secrets:
-            check(secret not in body.lower(), f"{label}: {'survived' if written else 'the error message quotes it'}")
+        encoded = label in ENCODED_SHAPES
+        verdict, body = outcome(records, secrets, encoded)
+        found[verdict].add(label)
+        if verdict == "refused":
+            check(not any(secret in body.lower() for secret in secrets), f"{label}: the error message quotes it")
         with without_learning_and_replacing():
-            alone, _ = scrubbed(records)
-        check(not alone or not secrets, f"{label}: the independent check alone lets it through")
-    check(stops == STOPS, f"refused but not listed: {sorted(stops - STOPS)}; listed but not refused: {sorted(STOPS - stops)}")
+            check(outcome(records, secrets, encoded, any)[0] != "unseen", f"{label}: the two checks alone do not show it")
+    check(len({label for label, _, _ in shapes.SHAPES}) == len(shapes.SHAPES), "two shapes have the same label")
+    check(not found["unseen"], f"in the output, and nobody is told: {sorted(found['unseen'])}")
+    for name, pinned in (("refused", STOPS), ("listed", LISTED)):
+        check(found[name] == pinned, f"{name}, but not pinned: {sorted(found[name] - pinned)}; pinned, but not {name}: "
+                                     f"{sorted(pinned - found[name])}")
 
 
-def test_check_shares_nothing_with_the_detection() -> None:
-    """The check must not import the code whose misses it has to see."""
-    tree = ast.parse((ROOT / "tools" / "scrub_verify.py").read_text(encoding="utf-8"))
+def test_checks_share_nothing_with_the_detection() -> None:
+    """The checks must not import the code whose misses they have to see, nor hold a copy of its patterns."""
+    trees = {n: ast.parse((ROOT / "tools" / f"{n}.py").read_text(encoding="utf-8")) for n in ("scrub_verify", "scrub_capture")}
+    tree = trees["scrub_verify"]
     imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     imported |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     local = {p.stem for p in (ROOT / "tools").glob("*.py")}
     check(not imported & local, f"scrub_verify.py must stay on its own, imports {sorted(imported & local)}")
+    texts = [{n.value for n in ast.walk(t) if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) > 20}
+             for t in trees.values()]
+    check(not texts[0] & texts[1], f"the same pattern in both files: {sorted(texts[0] & texts[1])}")
+
+
+def test_words_to_review() -> None:
+    """The control for the word check: ordinary lines of the lab pass without a word, one foreign word is named as written."""
+    def words(*commands: str) -> set[str]:
+        return {w for _, w in sc.scrub_capture(shapes.as_capture([shapes.cmd(c) for c in commands]), sc.Scrubber())[1]["unknown"]}
+
+    lab = ["C:\\Windows\\System32\\cmd.exe /d /c rem FBLAB-G01 n123", "whoami.exe /all", "net.exe localgroup Administratoren",
+           "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Windows\\System32\\a.ps1",
+           "wevtutil.exe cl FBLAB-K1-nolog", "cmd.exe /c dir C:\\Users\\Public", "ping -n 1 127.0.0.1"]
+    check(words(*lab) == set(), f"ordinary lab lines name words: {sorted(words(*lab))}")
+    for text, word in (("mytool.exe 20261224", "20261224"), ("x Winter2026", "Winter2026"),
+                       ("x 0123456789abcdef0123", "0123456789abcdef0123"),
+                       ("x {0F1E2D3C-1111-2222-3333-444455556666}", "0F1E2D3C-1111-2222-3333-444455556666"),
+                       ("x 'z'+'e'+'d'+'a'", "z'+'e'+'d'+'a"), ("x max", "max"), ("x 54_12_34_56", "54_12_34_56")):
+        check(word in words(text), f"{text!r}: {word!r} must be named, unfolded")
+    number = shapes.rec("Security", 4688, {"CommandLine": "x", "NewProcessId": "0x1a4c", "ProcessId": 20261224})
+    stats = sc.scrub_capture(shapes.as_capture([number]), sc.Scrubber())[1]
+    check(not stats["unknown"], f"a number in a number field is no word: {stats['unknown']}")
+    wrong = shapes.rec("Security", 4688, {"CommandLine": "x", "NewProcessId": "annazed"})
+    stats = sc.scrub_capture(shapes.as_capture([wrong]), sc.Scrubber())[1]
+    check(("NewProcessId", "annazed") in stats["unknown"], "text in a number field must be named")
+    lines = (ROOT / "tools" / "scrub_public_words.txt").read_text(encoding="utf-8").splitlines()
+    check(sum(line.startswith("[") and line.endswith("]") for line in lines) >= 5, "every word list states its source")
+    check(not any(w.isdigit() for line in lines if line[:1] not in ("#", "[") for w in line.split()), "no bare number is public")
+
+
+def test_names_that_are_ordinary_words() -> None:
+    for name in ("user", "host", "secret", "service"):
+        verdict, body = outcome([shapes.u(name), shapes.cmd(f"dir D:\\{name}\\x")], [f"d:\\\\{name}\\\\x"])
+        check(verdict == "replaced", f"an account called {name!r}: {verdict} {body[-200:]}")
+    verdict, body = outcome([shapes.cmd("npm install react@18.2.0")], [])
+    check(verdict == "replaced" and "react@18.2.0" in body, f"a package version is no e-mail address: {body[-120:]}")
+
+
+def test_names_all_refused_event_types(tmp: Path) -> None:
+    raw = as_capture([record("Security", 4616, {"NewTime": "x"}), record("System", 7036, {"param1": "x"}),
+                      record("Security", 4616, {"NewTime": "y"}), record("System", 6005, None, "Started.")])
+    refused(tmp, "events", raw, "3 event types this tool cannot read")
+    _, err = run_cli("--in", str(tmp / "events.ndjson"), "--out", str(tmp / "o"), "--no-local-identifiers")
+    check(all(part in err for part in ("Security 4616: 2 records, the first at line 1", "System 7036: 1", "System 6005: 1")), err)
 
 
 def test_ordinary_commands_pass() -> None:
@@ -343,22 +430,42 @@ def test_secrets_are_replaced_everywhere() -> None:
     check(len(set(re.findall(r"secret-[0-9a-f]{8}", body))) == 1, "one secret, one pseudonym")
 
 
-def test_review_list(tmp: Path) -> None:
+def test_review_list_and_clearing(tmp: Path) -> None:
     source = tmp / "records.ndjson"
-    source.write_bytes(as_capture(capture_records() + [record("Security", 4688, {"CommandLine": "whoami /all"})] * 2))
-    out = tmp / "o"
+    source.write_bytes(as_capture(capture_records() + [record("Security", 4688, {"CommandLine": "mytool.exe Winter2026"})] * 2))
+    out, private = tmp / "o", tmp / "o-PRIVATE"
     code, err = run_cli("--in", str(source), "--out", str(out), "--no-local-identifiers")
-    check(code == 0, f"review list run: {err}")
-    if code:
+    check(code == 3 and "NOT CLEARED FOR PUBLICATION" in err and "words to review" in err, f"words left are no success: {code} {err}")
+    if code != 3:
         return
-    review = (out / sc.OUT_REVIEW).read_text(encoding="utf-8")
+    check(sorted(p.name for p in out.iterdir()) == [sc.OUT_REPORT, sc.OUT_RECORDS], "the review list must not be in the shared folder")
+    review = (private / sc.OUT_REVIEW).read_text(encoding="utf-8")
+    report = (out / sc.OUT_REPORT).read_text(encoding="utf-8")
     for planted in PLANTED:
         check(planted not in review.lower(), f"review list holds an original value: {planted}")
-    check(sum("whoami /all" in line for line in review.splitlines()) == 1, "a repeated command is listed once")
+    check(review.startswith("PRIVATE.") and "never this file or its folder" in review, "the list must say that it is private")
+    first = review.index("== Words to check")
+    check(first < review.index("== Command lines") and "\n2\tWinter2026\tCommandLine\n" in review[first:],
+          "the unknown words come first, unfolded, with a count and the field")
+    check("winter2026" not in report.lower() and "NOT CLEARED FOR PUBLICATION" in report, "the report counts the words and names none")
     for part in ("Get-Content", "notes.txt", "cmd.exe /c dir", "net use", "Kontoname", "WindowsLive"):
         check(part in review, f"review list lacks {part!r} (an encoded command is listed in clear text)")
-    report = (out / sc.OUT_REPORT).read_text(encoding="utf-8")
-    check(sc.OUT_REVIEW in report and all(line in report for line in sc.NOT_COVERED), "report must name the list and the limits")
+    check(all(line in report for line in sc.NOT_COVERED), "report must name the limits")
+
+    digest = hashlib.sha256((out / sc.OUT_RECORDS).read_bytes()).hexdigest()
+    check(run_cli("--clear", str(out), "--sha256", "0" * 64)[0] == 1 and not (out / sc.OUT_CLEARED).exists(), "wrong digest")
+    check(digest in review[-200:], "the digest that clears the output is at the end of the list")
+    check(run_cli("--clear", str(out), "--sha256", digest)[0] == 0 and digest in (out / sc.OUT_CLEARED).read_text(encoding="utf-8"),
+          "clearing notes the digest")
+    (out / sc.OUT_CLEARED).unlink()
+    with (out / sc.OUT_RECORDS).open("ab") as handle:
+        handle.write(b"x")
+    changed = hashlib.sha256((out / sc.OUT_RECORDS).read_bytes()).hexdigest()
+    check(all(run_cli("--clear", str(out), "--sha256", d)[0] == 1 for d in (digest, changed)), "a changed output is not cleared")
+
+    source.write_bytes(as_capture([shapes.cmd("whoami /all")], "\n"))
+    code, err = run_cli("--in", str(source), "--out", str(tmp / "known"), "--no-local-identifiers")
+    check(code == 0 and not err, f"no unknown word: exit 0, got {code} {err}")
 
 
 def test_extra_and_local_identifiers(tmp: Path) -> None:
@@ -376,8 +483,8 @@ def test_extra_and_local_identifiers(tmp: Path) -> None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    check(code == 0, f"local identifiers run failed: {err}")
-    if code == 0:
+    check(code == 3, f"local identifiers run failed: {err}")
+    if code == 3:
         out = (tmp / "o" / sc.OUT_RECORDS).read_text(encoding="utf-8").lower()
         for name in ("otherbox-fake77", "localperson9", "extraperson3"):
             check(name not in out, f"identifier from this machine or the command line survived: {name}")
@@ -435,7 +542,7 @@ def test_refuses_leftovers(tmp: Path) -> None:
     source.write_bytes(as_capture([record("Security", 4624, logon),
                                    record("Security", 4688, {"CommandLine": f"type log_{LAN_IP}_old.txt"})]))
     code, err = run_cli("--in", str(source), "--out", str(tmp / "underscored"), "--no-local-identifiers")
-    check(code == 0 and LAN_IP not in (tmp / "underscored" / sc.OUT_RECORDS).read_text(encoding="utf-8"),
+    check(code == 3 and LAN_IP not in (tmp / "underscored" / sc.OUT_RECORDS).read_text(encoding="utf-8"),
           f"a learned address between underscores must be replaced: {code} {err}")
     refused(tmp, "glued-extra", one({"CommandLine": "type svc-fake9backup"}), "(user)", "--user", "svc-fake9")
 
@@ -457,11 +564,13 @@ def test_verify_pass_is_independent_of_replacing() -> None:
     scrubber = sc.Scrubber()
     sc.scrub_capture(as_capture(capture_records()), scrubber)
     samples = {"user": LAB_USER, "host": NETBIOS, "sid": USER_SID, "ip": LAN_IP, "mac": MAC, "guid-prefix": CHILD_GUID,
-               "device-id": DEVICE, "email": "nobody@nowhere-fake.test", "profile-path": "C:\\Users\\stranger\\x"}
+               "device-id": DEVICE}
     for category, value in samples.items():
         check(category in scrubber.leftovers(value), f"verify pass misses a {category}")
     check("sid" in scrubber.leftovers("S-1-5-21-9-8-7-500"), "an unlearned SID must be reported")
     check("ip" in scrubber.leftovers("10.9.8.7"), "an unlearned address must be reported")
+    for text in ("nobody@nowhere-fake.test", "C:\\Users\\stranger\\x"):
+        check(scrubber.words.unknown(text), f"the word check must name {text!r}")
     check(scrubber.leftovers("S-1-5-18 127.0.0.1 224.0.0.251 ff02::fb [Convert]::Add 12:34:56 C:\\Users\\Public\\x") == [],
           "constants must not be reported")
 
@@ -484,14 +593,14 @@ def test_output_folder_guards(tmp: Path) -> None:
         code, err = scrub(repo / ".git" / "x")
         check(code == 1 and ".git folder" in err, f".git must be refused: {code} {err}")
         code, err = scrub(repo / "private" / "clean")
-        check(code == 0, f"a git-ignored folder is allowed: {code} {err}")
+        check(code == 3, f"a git-ignored folder is allowed: {code} {err}")
     else:
         check(False, "git is needed to test the work tree guard")
 
     out = tmp / "once"
     code, err = scrub(out)
-    check(code == 0, f"first write: {code} {err}")
-    if code != 0:
+    check(code == 3, f"first write: {code} {err}")
+    if code != 3:
         return
     before = (out / sc.OUT_RECORDS).read_bytes()
     code, err = scrub(out)
@@ -510,7 +619,7 @@ def test_output_folder_guards(tmp: Path) -> None:
         code, _ = scrub(tmp / "half")
     finally:
         del sc.open  # type: ignore[attr-defined]
-    left = [p.name for p in (tmp / "half").glob("*")]
+    left = [p.name for p in (*(tmp / "half").glob("*"), *(tmp / "half-PRIVATE").glob("*"))]
     check(code != 0 and len(calls) == 3 and not left, f"a failed write must remove its files: {code} {len(calls)} {left}")
 
     if shutil.which("git"):   # a work tree set by core.worktree has no .git in it
@@ -527,11 +636,12 @@ def test_output_folder_guards(tmp: Path) -> None:
 
 def main() -> int:
     tmp_tests = (test_scrubs_every_planted_identifier, test_extra_and_local_identifiers, test_refuses_what_it_cannot_read,
-                 test_refuses_leftovers, test_output_folder_guards, test_review_list)
+                 test_refuses_leftovers, test_output_folder_guards, test_review_list_and_clearing, test_names_all_refused_event_types)
     for test in tmp_tests:
         with tempfile.TemporaryDirectory(prefix="scrub-capture-") as d:
             test(Path(d))
-    for plain in (test_shapes_that_once_got_through, test_check_shares_nothing_with_the_detection, test_ordinary_commands_pass,
+    for plain in (test_shapes_that_once_got_through, test_checks_share_nothing_with_the_detection, test_ordinary_commands_pass,
+                  test_words_to_review, test_names_that_are_ordinary_words,
                   test_one_account_one_pseudonym, test_result_does_not_depend_on_the_key, test_secrets_are_replaced_everywhere):
         plain()
     test_verify_pass_is_independent_of_replacing()

@@ -1,0 +1,502 @@
+# Words that are the same on every Windows machine. Written by tools/build_public_words.py; do not edit by hand.
+# No word is here because a capture holds it. A section starts with [the source of its words]; a word that
+# several sources share stands in the first one. The scrubber also reads the lab kit's own scripts (lab/windows).
+
+[message tables of adtschema.dll (the events the scrubber accepts), msobjs.dll, netevent.dll and services.exe, German and English]
+3des abbrechen aber abfrage abfragen abfragestatus abgelaufen abgelehnt abgemeldet abgeschlossen abhängigkeiten abhören ablaufzeit
+ablaufzeitpunkt abmeldeereignisse abmelden abmeldung abonnieren about abschnitt abschnittzustand accept access accessed accordance account
+accounted accounts ace action active activity add added addfile additional addmember address addsubdirectory adjustdefaultdacl adjusted
+adjustgroups adjustprivileges adjustsessionid admin administer administerserver administrative administrativen administrator administratoren
+administratorkonto administratormodus administratorrechte administrators advise aes agreement aktiv aktivieren aktiviert aktivität aktuelle
+akzeptieren alert all alle allgemeine allowed allowedtodelegateto als also alten alter always among amp anbieter anbieterschreibzugriff and
+andere anderen angefordert angeforderte angegeben angegebene angegebenen angemeldet angemeldete angepassten angezeigt anhalten anhand
+anhängen anmelde anmeldeanforderung anmeldeereignis anmeldefähigkeit anmeldeinformationen anmeldeinformations anmeldeinformationsverwaltung
+anmeldekonto anmelden anmeldeprozess anmeldesitzung anmeldetyp anmeldetypfeld anmeldeversuch anmeldezeiten anmeldung annehmen anonym
+anonymous another anpassen anschluss anspruchserstellung anspruchsüberprüfung antragsteller antragstellerfelder antragstellerfeldern
+antwortdienst anwendung anwendungen anwendungsgruppenverwaltung anwendungsisolation anzeigen anzeigename anzumelden anzunehmen api app
+appcontainer appcontainers appenddata application arbeitsspeicher arbeitsspeicherquoten arbeitsstation arbeitsstationsname
+arbeitsstationvertrauenskonto are assign assignasprimary assigned assignment atome atoms attempt attempted attempts attribute attributes auch
+audit auditing auf aufgaben aufgehoben aufgetreten aufgezählt aufgrund auflisten auflistungen aufrufen aufrufprozess aufrufprozessname
+auftrag aufzeichnen aufzählen aufzählungen aus ausdrücklich ausführen ausführmethode ausführt ausführung ausgeben ausgehend ausgeschlossen
+ausgewiesenen auslagerungsdatei ausnahmeregeln ausschliessen auswirkung authenticate authentication authentifizierung
+authentifizierungsdienst authentifizierungsinformationen authentifizierungslast authentifizierungspaket authentifizierungsrichtlinienänderung
+authip authnoencap authorization auto automatisch autorisierungsinformationen autorisierungsrichtlinienänderung available backup bad base
+basispriorität batch bedeutet been beenden beendet beendigungsstatus befehl bei beim beinhalten bekannt bekannten benachrichtigen benutzer
+benutzerarbeitsstationen benutzerkontensteuerung benutzerkontensteuerungs benutzerkontensteuerungsrichtlinie benutzerkontensteuerungswert
+benutzerkontenverwaltung benutzerkonto benutzername benutzerparameter benutzerprinzipalname benutzerrechten benutzerrichtlinie benutzers
+benutzerschlüssel benötigt berechtigt berechtigungen beschriftung beschränktes besitz besondere best beste beteiligt beträgt between
+bezeichner bezeichnet bidirectional bidirektional big bildschirm binary bind bindungsumleitung binär bis bit blank bleiben blob block
+blockieren boolean boolesch boot built but caller callout can capabilities cases cause central certificate certification cga change changed
+changegroupmembership changepassword changes channel check checks child choose chooses claim claims clipboard closure command commands common
+commonly communicate complete component computer computerbasis computerkontoverwaltung computerschlüssel configurable configuration
+configurations configured connect connection connecttoserver consistency contents context continue control controller controllers correlate
+correlated create created createdomain createglobalgroup createlocalgroup createpipeinstance createuser creation creator credential
+credentials cryptographic currently dac dacl darf das dass data database datagram datagrammdaten datei dateifreigabe dateisystem daten
+datenstrom datenstrompaket dauerhaftes dde deaktivieren deaktiviert debug decrypt default delegate delegated delegation delegieren delegiert
+delegierung delegierungszwecke delete deletechild deleted dem demselben den denied dependencies der derivation derzeit des descriptor
+desjenigen desktop desktops dessen destroyed detailed detaillierte device die dienst dienstag dienstcontroller dienstdatenbank
+dienstdatenbanksperre dienste diensten diensthärtung dienstkonfiguration dienstkonto diensts dienstspezifische diensttickets dies diesem
+diesen dieser dieses directly directory direkt disable disabled disallowmmconfig display displayed distribution document does dokument domain
+domäne domänen domänenanmeldeinformationen domäneneinstellungen domänenübergreifendes don donnerstag doppeltes dos down dpapi dritte drive
+driver drop drucken drucker druckerserver due duplicate duplizieren durch durchführen durchlaufene durchlaufenen durchsuchen during dword eap
+ecdsa ecp edge effect egress eigenschaft ein einbeziehen eindeutig eindeutiger eine einem einen einer eines eingaben eingehend eingeschlossen
+eingeschränkte eingeschränkter eingeschränktes einstellungen einzelprozessprofil elemente elevated elevation empfangen empfindliche empty
+enable enabled encrypt encrypted endian endpoint endpunktabschluss enterprise entfernen entfernt enthalten entschlüsseln entspricht enumerate
+enumerated enumeratedomains enumerations environment ereignis ereignisse ereignisses ereigniszustand erfolg erfolgreich erforderlich
+erfordert erhalten erhöhen erhöhten ermitteln ermöglichen error erste erstellen erstellerprozess erstellerprozessname erstellt erweitern
+erweiterungsmodus erzwingen established event events exclude exclusive exe execute existing exit exited exklusiven expand expiration expire
+expired expires explicit explicitly expliziten export extend extended extension extent failed fails failure fall falsch false fehlender
+fehler fehlerinformationen fehlerursache fehlgeschlagen feld felder feldern fenster festlegen festlegung field fields file filter filtering
+filterplattform filterplattformverbindung final find fips firewall firewallquarantäne first flag flow fluss folder folgendem following for
+force fortsetzen forward fqbn freitag fresh friday from full function funktion funktionierend funktionsanbieter funktionseigenschaft fwp
+fällen für ganze gcm geben geheimen geheimes geheimvertrag gelesen gelöscht gemäss generated generation generator generiert generierten
+geplanten geprüft geräteansprüche gerätzugriffsbit gesendet gesendete gesetzt gespeicherte gesperrt gestartet get getlocalgroupmembership
+gewährt geändert geänderte gibt global globale globalen gmac good granted group groups gruppe gruppen gruppendomäne gruppenmitgliedschaft
+gruppenname grösse gsm guard guid gültig handelt handle handleänderung hardening hardware hardwareumgebung has hash hashwerts hauptmodus have
+hergestellt herunterfahren hinzufügen hinzugefügt history home hook hours häufigsten icmp identification identifier identifikation identität
+identitätswechsel identitätswechselebene ids ike ikev1 ikev2 immer impersonate impersonation import inbound include inconsistent increase
+increment indicate indicates information informationen ingress inhalt initialisieren initializeserver initiate initiator inkonsistent input
+inspection inspektionsunterebene instance instanz integer integrierten integrity integritätsrichtlinienprüfung interactive interaktiv
+interdomain intermediate into invalid ipsec isolation issue ist items jeweiligen job journal kanallesemeldung kanalschreibmeldung kann kanäle
+kdc kein keine kenntnis kennungen kennwort kennwortparameter kennworts kennwortänderung kerberos kernel kernelobjekt key keyedevent keys kind
+knowledge known kommunikation komponente konfigurationen konfigurierbare konfiguriert konnte konnten konsistenzüberprüfung konten
+kontenverwaltung kontext konto kontoanmeldung kontoanmeldungsereignisse kontodomäne kontoinformationen kontoname kontos kontosperrung
+kontoverwaltungsereignisse korrelation korrelieren korreliert kryptografischen label laden lang last leer leere left length lesen lesevorgang
+letzte letzten level lightweight limited limits line lines link linked list listaccounts listdirectory listen listgroups listmembers load
+local lock locked lockout log logged logoff logon lokale lokalen lokaler long lookup lookupdomain lookupids lsa länge läuft löschen mac
+machine made main management manager manchen mandanteneinschränkungen mandatory manipulation map match max maximalen maximum may md5 meist
+meistens meldungskennung member membership memory menu menü message method missing mit mitglied mitglieder mittwoch mns mode modified
+modifizieren modify monday montag most mpssvc multi mutant mutantzustand möchte nachschlagen nachverfolgung name namen names nativ native
+nein netlogon network netzwerk netzwerkadresse netzwerkfelder netzwerkfeldern netzwerkinformationen netzwerkrichtlinienserver neue neuen
+neuer neues neustarts never new nicht nichtverwendete nie non none normal normalerweise normales not notify ntlm null number nur nutzlast
+object objects objekt objekte objekttyps objektzugriff objektzugriffsereignisse occured occurred occurs oder off offset ohne old only open
+operation operations optionen options ordner ordners originated other out outbound owner ownership p256 p384 paarweise package packet
+pagefile pair paket pakete paketname parameter parameters parent partial participated password path pause payload per perform performs
+permanent permit persisted persistent persistenten pipeinstanz platform play playback plug poke policy port portfreigabe positiv positively
+posix pre preauth preshared prevention primary primär primäre primären principal print printers priority privat private privilege privileges
+pro process profil profile profilpfad program programm property protect protection protocol protocols protokollen provide provider prozess
+prozessbeendigung prozessbeendung prozessbefehlszeile prozesserstellung prozesses prozessinformationen prozessname prozessquoten
+prozesssitzungs prozessspeicher prozessvertrauensbezeichnung public publish quarantine quelle quellnetzwerkadresse quellport query
+querysource quick quota quotas quoten qword random read readaccount readattributes readdata readea readgeneralinformation readgroupmembership
+readinformation readlogon readotherparameters readpasswordparameters readpreferences reaktivieren reason reboots receive recht rechte rechten
+rechteverwendungsereignisse record redirect reg regelebene regeln registrierung registrierungstyp registrierungswert registry relationships
+release remote remoteanmeldeanforderung remotecomputer remotely remotezugriff removable remove removed removemember replaced replication
+request requested require required requirements reset resource responder ressourcenfreigabe ressourcenzuordnung restore restricted
+restriction restrictions resume retrieve richtlinie richtlinien richtlinieninformationen richtlinienänderung richtlinienänderungen
+richtlinienänderungsereignisse right rights rpc rule rules run runas sam same samstag saturday scheduled schlüssel schlüsselableitung
+schlüsseldatei schlüsselexportüberprüfungen schlüssellänge schlüsseln schlüssels schlüsselwert schnellmodus schreiben schreibzugriff schutz
+schutzmodus schützen screen script sec second secret section security selbst self semaphore semaphorenzustand send senden sensible sensitive
+sent server serverdienst serververtrauenskonto service services session set setpassword settings setzen sha sha1 share sharing shut shutdown
+shutdownserver sich sicherheit sicherheits sicherheitsaktivierte sicherheitsaktivierten sicherheitsattribute sicherheitsbeschreibung
+sicherheitsgruppenverwaltung sicherheitsstatusänderung sicherheitssystemerweiterung sicherung sid sids sie sign signature
+signaturverifizierung signieren sind single sitzungsschlüssel sitzungsschlüssels size skriptpfad smartcard some sonntag source special
+specific specified specifying speichervorgang sperren spezielle speziellen spezifische ssl sspi staging stammlaufwerk stammverzeichnis
+standard standardkontingentgrenzen standardmässige standardregeln start started starten startzeit state static status steuern
+steuerungsbefehle stop stopped storage stored stream string struktur sub subject sublayer subprocess subscribe success successfully such
+suchen sunday supported suspend switch symbolic symbolische synchronize sys system systemereignisse systemintegrität systemleistungsprofil
+systemrichtlinie systems systemzeit take target tasks temp tenant teredo terminate terminated terminating termination text that the third
+this thread threadbeendung threadinformationen threadkontext threads thursday ticket tickets ticketvorgänge time timer token
+tokenelevationtypedefault tokenelevationtypefull tokenelevationtypelimited tokenerhöhungstyp tokenhandle tokenrechten tokens too tracking
+transited transport traversal traverse tree treiber tritt true trust trusted tuesday tunnel typ type typen types uac umfang umleitung
+unbekannt unbekannte unbekannter unchecked und undefined undefinierter undefiniertes uneingeschränkter ungültig ungültiges unique unknown
+unload unlocked unprotect unsigned unsignierte unsolicited unterbrechen untergeordneten untergeordnetes unternehmensdatenschutz
+unterprotokoll unterprozess unterschlüssel unterstatus unterstützt unterverzeichnis unused ursprung use used user useraccountcontrol users
+using validation value veranlassen verbinden verbindliche verbindungsumleitung verfügbar verification verknüpfte verknüpfung verlassen
+verlauf verletzt verschlüsseln verschlüsseltem versucht verteilergruppenverwaltung vertrauenskonto vertrauensstellung vertraulichen vertraut
+vertraute vertrauten vertrauter verwalten verweigert verwenden verwendet verwendete verwendung verworfene verzeichnis verzeichnisdienste
+verzeichnisdienstreplikation verzeichnisdienstzugriff verzeichnisdienständerungen veröffentlichen view violation virtual virtuellen
+virtuelles vollständiger vollständiges vom von vorabüberprüfung vorauthentifizierung vordefiniertes vorgang vorhandener vorinstallierter
+vornehmen vorwärts vswitch wahr wait wake war waren warnung warten was wechselmedien wechseln wednesday weitere welche welchem wenn werden
+were wert wertes wertänderungsüberwachung when where which whom whose wie wiederherstellung will window windows windowstation winlogon wird
+wise with without wmi workstation workstations write writeaccount writeattributes writedata writeea writeotherparameters
+writepasswordparameters writepreferences wurde wurden yes zahl zeichenfolge zeigt zeiteinschränkung zeitgeberzustand zentrale zentraler zero
+zerstört zertifikat zertifizierungsdienste zielantragsteller zielkonto zielserver zielservername zufallszahlen zufallszahlengenerierung
+zugegriffen zugelassen zugewiesen zugewiesene zugewiesenen zugreifen zugriff zugriffsfilter zugriffsmarke zugriffsrechte zugriffsregel
+zugriffssteuerungseintrag zulassen zulässige zum zuordnen zur zurückzusetzen zustand zuweisen zuweisung zuweisungsvorgang zweite zwischen
+zwischenablage zwischendienste ändern änderungen änderungsbenachrichtigung änderungsstatus öffentlich öffentlichen öffnen über übergeordnetem
+übergeordneten übernehmen überprüfung übertragene übertragenen überwachen überwachung überwachungsabfrage überwachungsanforderungen
+überwachungseinstellung überwachungsprotokoll überwachungsprotokolls überwachungsrichtlinienabfrage
+
+[message table of Sysmon64.exe (Sysinternals)]
+archived calltrace clientinfo clipboardchange commandline company config configurationfilehash connected consumer createremotethread
+creationutctime currentdirectory description destination destinationhostname destinationip destinationisipv6 destinationport
+destinationportname details detected dns dnsquery driverload eventnamespace eventtype executable fileblockexecutable fileblockshredding
+filecreate filecreatestreamhash filecreatetime filedelete filedeletedetected fileexecutabledetected fileversion grantedaccess hashes image
+imageload imageloaded info initiated integritylevel isexecutable loaded logonguid logonid networkconnect newname newthreadid originalfilename
+parentcommandline parentimage parentprocessguid parentprocessid parentuser pipe pipeevent pipename previouscreationutctime processaccess
+processcreate processguid processid processtampering processterminate product queryname queryresults querystatus rawaccessread registryevent
+renamed report rulename schemaversion shredding signaturestatus signed sourcehostname sourceimage sourceip sourceisipv6 sourceport
+sourceportname sourceprocessguid sourceprocessid sourcethreadid sourceuser startaddress startfunction startmodule sysmon tampering
+targetfilename targetimage targetobject targetprocessguid targetprocessid targetuser terminalsessionid utctime version wmievent
+wmieventconsumer wmieventconsumertofilter wmieventfilter
+
+[file names and version strings of the .exe files in C:\Windows\System32 whose company is Microsoft, German and English]
+accessibility acl acls acquire acquisition activation activesync activex adaptability adapter administration adressbuch advanced agent
+agentactivationruntime agentactivationruntimestarter agentservice aggregator aggregatorhost aitstatic aktion aktionen aktivierung
+aktivierungsclient aktuell alerts alg allgemeiner allows analyzer anmeldeanwendung anmeldeerinnerung anmeldungsänderung anmerkungstool
+annotation anschlüssen antwort anwendungsebene anwendungshost anwendungskompatibilitätsdatenbank anzeigewechsel apis
+apphostnameregistrationverifier apphostregistrationverifier appid appidcertstorecheck appidpolicyconverter appidtel applet
+applicationframehost applications applysettingstemplatecatalog applytrustoffline approvechildrequest apps appservice appvclient
+appvdllsurrogate appverif appvnice appvshnotify appx arbeitsprozess archive arp assessment assignedaccessguard assistance assistant assistent
+assistenten assistive associates association atbroker attrib attribut audio audioadg audiodg audiogeräte auditpol aufgabe aufgabenplanung
+ausführbare ausführbaren ausgeführten ausgewählten auswahl auswählen auth authentifizierungshost authentifizierungsprogramm authhost
+authority autocathost autochk autodownload autofstx automatic automatische autoplay axinstui background backgroundplayback backgroundtaskhost
+backgroundtransferhost bar barrierefreiheit based bash bcdboot bcdedit bde bdechangepin bdehdcfg bdetasknotify bdeuisrv bdeunlock bedienung
+befehlseingabe befehlsprozessor befehlszeilen befehlszeilenprogramm befehlszeilenschnittelle befehlszeilenschnittstelle befehlszeilentool
+befehlverarbeitungen benachrichtungshilfsprogramm benutzerabfrage benutzerauflösung benutzerdefinierte benutzerdefiniertes
+benutzerinitalisierung benutzerkennwort benutzerkonten benutzerkontensteuerungsneustart benutzermodus bereinigung
+bereitstellungshilfsprogramm berichterstellung beschädigten besitzrechte betriebssystem bfsvc bietet bilderfassungs bildschirmlupe
+bildschirmtastatur bioiso biometrics bitlocker bitlockerdeviceencryption bitlockerwizard bitlockerwizardelev bits bitsadmin blb blockebenen
+bluetooth bootim bootsect brennen bridge bridgeunattend broker browser browserexport bsdtar bthudtask builder burning button bytecode
+bytecodegenerator bzw cab cabinet cache cacls calc calculator calibration camera camerasettingsuihost captions card cast casting castsrv
+catalog categorization ccg census center certenrollctrl certreq certutil cexecsvc changepk changing character charmap checking
+checknetisolation chglogon chgport chgusr chkdsk chkntfs choice cidiag cimprovider cimprovider2 cipher citool cleanmgr cleanup cleartype
+cliconfg client clientconsole clip clipdls cliprenew clipup clone cloud cloudbenachrichtigungen cloudexperiencehost cloudexperiencehostbroker
+cloudnotifications clsid cmd cmdiag cmdkey cmdl32 cmdline cmimageworker cmmon32 cmproxyd cmstp codeintegrity cofire collector collects color
+colorcpl com commandtool comp compact companion compare compatibility compattelrunner compmgmtlauncher comppkgsrv compress compute
+computerdefaults computereinstellungen computerleistungseinstellungen computers computerschutzeinstellungen computerschutzes
+computerstandards computerverwaltungs configuring conhost consent console consolidator container containerausführungs containing content
+conversion convert converter converts convertvhd cookie coordinator copies copy core corebind coredpussvr corp corporation corrupted counters
+cover cpl creates credentialenrollmentmanager credentialuibroker credwiz cscript cscunpintool csrss ctf ctfmon cttune cttunesvr current
+custom custominstallexec customshellhost cwa d3d10warp d3dconfig dashost dataexchangehost datastorecachedumptool dateien dateikomprimierung
+dateipfade dateisignaturverifizierung dateiträgerüberprüfung dateiverschlüsselung dateiversionsverlauf dateizuordnung dateiübertragung
+datenabfrage datenausführungsverhinderung datenträgerabbildern datenträgerbereinigung datenträgerbeschriftung datenträgerdiagnose
+datenträgerdienst datenträgerleistung dccw dcom dcomcnfg ddo ddodiag debugging decoder dedup deduplizierungsdiensts defaults defender defrag
+defragmenter defragmentierungsmodul deinstallation dekomprimierungshilfsprogramm delayed deleting demand dependency deployment deren
+desktopfenster desktopimgdownldr desktopverbindungs detection devicecensus devicecredentialdeployment deviceeject deviceenroller
+devicepairing devicepairingwizard deviceproperties devices dfdwiz dfrgui diagnose diagnoseprogramm diagnosetool diagnosis diagnostic
+diagnostics diagwizard dial dialer dialog dialogbroker dialogfeld dienststeuerungs digitizer digitizerkalibrierungstool directplay directx
+directxdatabaseupdater disassociates disc disconnection discovery disk diskpart diskperf diskraid disksnapshot diskusage dism dispdiag
+displays displayswitch distributed djoin dll dllhost dllhst3g dmcertinst dmcfghost dmclient dmnotificationbroker dmomacpmo dnscache
+dnscacheugc domänenbeitritt doskey download dpapimig dpiscaling dpnsvr drahtlos drahtlosmodus driverquery drivers drm druckeinstellungen
+druckertreibersoftware druckhilfsprogramm drvinst drvqry dsmusertask dsreg dsregcmd dstokenclean dtdump dump dusm dusmtask dvdplay dwm dwwin
+dxcap dxdiag dxgi dxgiadaptercache dxpserver eap3host ease easeofaccessdialog easinvoker easpolicymanagerbrokerhost editor edp edpcleanup
+edpnotify edu eduprintprov efs efsui ehstorauthn eigenständiges eingabeschnittstelle eingabeumschaltung einmaliges einrichtung einstellung
+eject encryption end energieeinstellungs engine enhanced enrollcomserver enrollment enterpise enthält entsperren enumerates eoaexperiences
+ereignisablaufverfolgung ereignisanzeige ereigniskonvertierung ereignisprotokoll ereignissammlung ergebnisse erleichterte ermittlungstool
+ermöglicht ersetzen erstellung erweiterbare erweiterte erweitertes erwerben esentutl eudcedit evaluator evcreate eventcmd eventcreate
+eventvwr evntcmd evntwin exchange executes execution expandierungshilfsprogramm expansion experiences explorer exporter exportieren
+extensibility extensibilitätsframework extensible extrac32 extract extraction extractor extractr family farbkalibrierung farbsystemsteuerung
+fault fax fclip features feedback feeds fehlerberichterstattung fhmanagew filedialogbroker filehistory files findstr finger fixmapi fltmc
+flyout fod fodhelper folders fondue font fontdrvhost fontview forfiles forwarder foundation frame framework freigaben fsavailux fsiso fsquirt
+fstx fsutil ftp fvenotify fveprompt fxscover fxssvc fxsunatd führt game gamebar gamebarpresencewriter gameinput gameinputhostservice
+gameinputsvc gamepanel gastcomputedienst gateway gatewaydienst generic generisches genvalobj gerät geräte geräteigenschaften geräten
+geräteserver gerätetreiberinstallation getmac geöffnete gpresult gprslt gpscript gpt gpupdate grant graph graphisolierung grep grpconv
+gruppenrichtlinien grupppenrichtlinien guest handler handlern handlers hardwareeinstellungen hcsdiag hdwwiz health hebt hello help helper
+herunterfahrprogramm hibernate hiberrsm hilfe hilfeprogramm hilfsprogramm hintergrundtask hintergrundtasks hnsdiag host hostcomputedienst
+hostname hostnamen hostprozess hostserver hostserverdienst html http hvax64 hvc hvix64 hvsievaluator hvsiproxyapp hvsisettingsworker hyper
+hypervisor hält icacls icon ics icsunattend ie4uinit ie4ushowie iesettingsync ieunatt iexpress imagewartung imds immersive immersiven
+immersivetpmvscmgrsvr impact indexer indexerstellung inf infdefaultinstall infrastructure ini init initialisierungs initialization
+initializer initializes initiatorkonfigurationstool injector inputswitchtoasthandler ins install installation installationsdienst
+installationsprogramm installed installer interface internet internetdrucken invoker iotstartup ipconfig iscsi iscsicli iscsicpl ism isoburn
+isv jit jitservice join katalogs kerneltransaktionsverwaltung keyboard kit klist kms konfigurations konfigurationshilfsprogramm
+konfigurationsprogramm konfigurationstool konsolenfenster konsolenregistrierungsprogramm konsolidator konvertierung kopiert ksetup ktmutil
+la57 la57setup ladeprogramm laid lan language languagecomponentsinstaller languagecomponentsinstallercomhandler laufwerkschlüsselung
+laufwerksoptimierung laufwerksverschlüsselung laufwerkverschlüsselung laufwerkvorbereitungstool laufzeit laufzeitprozess launch launcher
+launching launchtm launchwinapp lautstärkemixer layer leak legacy legacynetuxhost legalcopyright leistungsindikatoren
+leistungsprotokollierungs leistungsüberwachung lhdfrgui license licensemanagershellext licensing licensingdiag licensingui linux liste
+listener listet lists live livecaptions lizenzdiagnosetool lizenzierungsbenutzeroberfläche loader location locator lockapphost
+lockscreencontent lockscreencontentserver lodctr logagent logman logonui logs lpkinstall lpksetup lpremove lsaiso lsass lua magnifier magnify
+maintenance makecab maker malicious malware manage managedinstaller managedwindowsvm managers managing mapi mapping mavinject mavinject64
+mblctr mbr mbr2gpt mcbuilder mdeserver mdm mdmagent mdmappinstaller mdmdiagnosticstool mdres mdsched media mehrbenutzerabfrage menus mfpmp
+microsoft microsoftedgebchost microsoftedgecp microsoftedgesh microsoftâ midi midisrv migration mixer mlengine mlenginestub mmc mmga
+mmgaserver mobile mobility mobilitätscenter mobsync module monitor monotificationux monotificationuxstub more mount mountvol mpnotify
+mpsigstub mptf mptfgenericservice mrinfo mrt mschedexe msconfig msdt msdtc msfeedssync msg mshta msiexec msinfo msinfo32 msra
+msspellcheckinghost mstsc mtstocom mua mui muiunattend multicast multicastinformationen multidigimon multiple multiuser
+nachrichtenhilfsprogramm nachverfolgungstool narrator nbtinfo nbtstat ndadmin ndkperfcmd ndkping net net1 netbios netbt netbtugc netcfg
+netcfgnotifyobjecthost netevtfwdr nethost netio netiougc netplwiz netplwizexe netsh netstat netzwerkbefehlsshell netzwerkisolations
+neuprotokollierung neustart newdev ngciso nic nltest nltestrk nmbind nmscrub notepad notification notifications notifier nslookup ntfs
+ntkrnlmp ntoskrnl ntprint nvspinfo näherungs odbc odbcad32 odbcconf ofdeploy offers office oma omadmclient omadmprc once onedrive
+onedrivesetup oobe oobefodsetup oobeshellhost openfiles openwith operating opnfiles optimizer optionalfeatures ordnet osk osloader over
+pacjsworker pack packaged packagedcwalauncher packageinspector packages page pairing pairtool paketabhängigkeit paketmonitor panel party
+passwordonwakesettingflyout pathping pauses pcalua pcaui pcwrun perf perfmon performance phone phoneactivate phonebook pick picker pickerhost
+picture pin pinenrollmentbroker ping pipeline pkgmgr pktmon placeholder plasrv player playready plugin plugins pluton plutonqcservice pnp
+pnpunattend pnputil poqexec portable pos power powercfg preparation presence presentation presentationhost presentationsettings prevhost
+preview primitivvorgänge printbrm printbrmui printer printfilterpipelinesvc printing printisolationhost printui problem problembehandlung
+problemberichterstattung processes processing processor production productname profilinstallation progman programmgruppen
+programmkompatibilitätsassistent programmzugriff prokontingent properties proquota protected protokolldateien provision provisioning
+provlaunch provtool proximity proximityuxhost proxy prozessabfrage prozesse prproc präsentationsanpassung psr push pwlauncher qappsrv qgrep
+qprocess queries quser qwinsta ras rasautou rasdial rasdlui raserver rasphone rdma rdmaperf rdmaping rdp rdpclip rdpinit rdpinput rdpsa
+rdpsaproxy rdpsauachelper rdpshell rdpsign rdrleakdiag readclouddatasettings reader reagentc recdisc recorder recover recovery recoverydrive
+refs refsdedupsvc refsutil regedt32 regini register registerserver registration registrierungs regsvr32 rekey rekeywiz relog relogging
+relpost reminder remoteapp remotedesktop remotedesktopdienste remotedesktopdiensten remotedesktopverbindung remoteposworker
+remoteunterstützung remoteunterstützungs remotezugriffswählhilfe removal renamer repair reparatur reparaturdatenträger reparaturtool replace
+reporter reporting resetengine resets resmon resolver response ressourcen ressourcenverlustdiagnose restart results rgnupdt
+richtlinienbewerter rmactivate rmclient rmttpmvscmgrsvr robocopy route router rpcping rrinstaller rsop rstrui ruhezustand rundll rundll32
+runexehelper runlegacycplelevated running runonce runtime runtimebroker rwinsta safety sammelt sandbox scan schedule scheduler
+schlüsselmigrations schriftartenanzeige schrittaufzeichnung schtasks scm screenmagnifier scripted scriptrunner scrub sdbinst sdchange sdclt
+sdiagnhost search searchfilterhost searchindexer searchprotocolhost secedit secinit sector secure securekernel securityhealthhost
+securityhealthservice securityhealthsystray selected sendet sensor sensordataservice sensordatendienst sensorruntimebroker servicing
+sessionmsg sethc sets setspn setting setup setupapi setupcl setuphilfsprogramm setuptool setupugc setx setzt sfc shadow shell shellappruntime
+shellhost shortcut show showdesktop shrpubw shrwiz sichern sicherungsmodul signal signierungstool sigverif sih sihclient sihost sitzungen
+sitzungs sitzungsabfrage sitzungsnachrichtenserver siuf skriptdiagnose slidetoshutdown slui smart smartcards smartscreen smss snap snapin
+sndvol snetcfg snmp snmptrap software softwarelogo softwareschutzplattform sort sortierungshilfsprogramm space spaceagent spaceman spaces
+spaceutil spatial spatialaudiolicensesrv spatiallicensesrv speicherdiagnose speicherdiagnosetool speichern speicherplätze spell spielleiste
+spn spooler spoolersubsystem spoolsv spoolsvworker sppextcomobj sppsvc sprachausgabe sprachpaket sprachpaketinstaller sprachzugriff sql sqm
+srdelayed srtasks ssp ssystempropertiesprotection stage standalone standardinstallation standby startanwendung starter
+startkonfigurationsdaten startoptionen startprogramm startsektoränderungs startup steps steuerelement steuerungsprogramm stordiag store stub
+subscription subst subsystem support surrogate svchost sxs sxstrace sync syncappvpublishingserver synccontroller synchost synchronization
+sysinfo sysreseterr sysreseterrexe systembewertungstool systemeigener systemeinstellungen systemeinstellungenentfernengerät systeminfo
+systeminformationen systemintegritätsüberprüfung systemklontool systemkonfigurations systempropertiesadvanced systempropertiescomputername
+systempropertiesdataexecutionprevention systempropertieshardware systempropertiesperformance systempropertiesprotection
+systempropertiesremote systemremoteeinstellungen systemsettingsadminflows systemsettingsbroker systemsettingsremovedevice systemsteuerung
+systemsteuerungsobjekt systemsteuerungsoption systemuwplauncher systemwiederherstellung systemzurücksetzung systray tabcal takeown takes tapi
+tapiunattend tar task taskhostw taskkill tasklist taskmgr tastaturverlauf tastenkombinationen tcb tcblaunch tcmsetup tcp tcpip tcpsvcs
+technology telefonieverwaltungssetup telefonische telemetry telephony terminal terminates test thumbnail thumbnailextractionhost thunking
+tieringengineservice tiers timeout timezone toast tokenbrokercookies tool tpm tpminit tpmtool tpmvscmgr tpmvscmgrsvr trace tracer traceroute
+traceroutebefehl tracerpt tracert tracing transaction transfer translator trap travel treiberabfrage treiberframework
+treiberkonfigurationsprogramm treiberpaketen treiberüberprüfungs trennen tresor troubleshooter troubleshooting trustlet tscon tsdiscon tskill
+tssigntool tstheme tsthemes tswbprxy tswpfwrp ttdinject tttracer tuner typeperf tzsync tzutil ucpdmgr ucsvc uev uevagentpolicygenerator
+uevappmonitor uevtemplatebaselinegenerator uevtemplateconfigitemgenerator uia uieorchestrator uieorchestratorstub uimanager uimgrbroker
+umgebungsvariablen unattend unattended unbeaufsichtigte unbeaufsichtigten undocked unicode uninstall unlock unlodctr unregmp2 update
+updateability updatecli updatehilfsprogramm updater upfc upgraderesultsui upload upnp upnpcont upprinterinstaller uri useraccountbroker
+useraccountcontrolsettings userdatasource userinit usermode usoclient utcdecoderhost utilities utility utilman utilman2 variables vault
+vaultcmd vbs vds vdsldr verbindungs verclsid vergleichen verifier verifiergui versionsmeldungssymbol verwaltung verwaltungsanwendungen
+verwaltungsdienst verwaltungshilfsprogramm verwaltungstool vfpctrl vhd viewer virtualization virtuelle virtueller vmcompute vmcomputeagent
+vmconnect vmms vmplatformca vmsp vmwp voice voiceaccess volume volumeschattenkopie volumewartung vorbereiteten vpn vsgraphics
+vsgraphicsdesktopengine vsgraphicsremoteengine vssadmin vssvc w32time w32tm waitfor wallpaper wallpaperhost warp warteschlange wartet wartung
+wbadmin wbengine wcodstub wcsetupagent web wecutil werfault werfaultsecure wermgr wevtutil wextract wfs whoami wia wiaacmgr wiawow64
+wiederaufnahme wiedergabe wiederherstellen wiederherstellungs wiederherstellungsmedien wifitask wimfltr wimserv win32 winbiodatamodel
+winbiodatamodeloobe windowsactiondialog windowssandbox windowssandboxclient windowsupdateelevatedinstaller windowsâ wininit winload winpe
+winresume winrm winrs winrshost winrtnet winrtnetmuahostserver winsat winver wireless wizard wizards wkspbroker wksprt wlanext wlrmdr wlrmndr
+wmpdmc work worker workfolders wowreg32 wpcmon wpctok wpdshextautoplay wpnpinst wpr wrapper writer wscadminui wscollect wscript wsl wslconfig
+wsman wsmanhttpconfig wsmprovhost wsqmcons wsreset wuapihost wuauclt wudfcompanionhost wudfhost wusa wwa wwahost wählhilfe xblgamesave
+xblgamesavetask xcopy xwizard zeichen zeichenfolgensuche zeichentabelle zeitdienst zeitplandienst zeitzonen zertifikatregistrierungs
+zertifizierungsstellen zone zuordnung zurücksetzen zustimmungsbenutzeroberfläche zwischenablagenüberwachung änderungstool übernimmt
+überprüfungskonfigurations überwachungsrichtlinienprogramm أداة إزالة البرامج الضارة
+
+[output of `help` and of `<command> /?` for the commands it lists, and for reg, net, whoami, wevtutil, certutil, netstat, ipconfig, timeout and where]
+0b 0x 0x0 0x1 0x12 0x20 0x3 0x4 0x6 0xc 8dot3name 8punkt3 a1 ab abbildname abbildnamen abbruchfehler abh abhängig abk
+ablaufverfolgungsverwaltung abnehmendem abovenormal abrufen abschnitts absolut absoluten abstand abweichende abwärts abzufragen abzurufen
+abzuschlie aces acht aclfile acme ad adaptername adca addchain addecccurve addenrollmentserver addpolicyserver addprechain addstore
+administratorrechten adresse adressen adtemplate affinity affinitätsmaske ai aktive aktiven aktivierter aktualisiert aktualisierung aktuellen
+aktuelles akzeptiert al algorithmen algorithmus allcompartments allein allen aller alles allgemein allgemeinen alphabetisch alt alternative
+am amd64 an analyse analysepunkte analysepunktverwaltung analysieren anderer anderes andernfalls anders aneinander anf anfang anforderung
+anforderungen anführungs anführungsstrichen anführungszei anführungszeichen angabe angaben ange angeben angef angefangen angefügt angegebenes
+angeh angehalten angeheftet angenommen angepasst angesehen angewendet anheftungsregeln anmeldeinformationsspeicher anmerkungen anordnung
+anschliessend ansi ansonsten anstatt anstelle antwort0 antwort1 antworten anwenden anwendungsprozesses anzahl anzeige anzeigemodus
+anzeigenamen anzeigesemantik anzugeben anzupassen anzuzeigen anzuzeigenden application1 application2 arbeiten arbeitet architecture
+archivattribut archivdatei archivieren archivierende archiviert archivierten archivierter argument argumente argumenten arithmetische
+arithmetischen arm arm64 as ascii asn assoc attest attr attributen au aufeinander aufforderung aufgabeninformationen aufgabennamen
+aufgefordert aufgeführten aufgelistet aufgelöst aufgerufen aufgerufenen aufheben auflistet auflistung auflösung aufruf aufrufe auftauchen
+auftragsdatei auftragsheader auftragsname auftragsoptionen auftragszusammenfassung auftreten auftritt aufweisen aufweist aufz aufzurufen
+ausdr ausdruck ausdrucks ausdrücke ausf ausfdatei ausführliche ausführungsstunden ausgabe ausgabeformat ausgabetyp ausgabezeile ausge
+ausgeblendeten ausgef ausgeführt ausgeführte ausgeführter ausgegangen ausgegeben ausgelassen ausgelassenen ausgew ausgewertet ausl auslassung
+auslistende ausnahme ausrufezeichen ausschlie ausser ausserhalb ausstehende ausstehenden ausw auswertungsprogramm auswirken auswirkungen
+auszuf auszuführen auszuführende auszuwerten auszuwertenden authentifizierungstyp autoregistrierungsereignis autorisierungsstamm autorität
+autorun backupdb backupkey bandbreite base64 bat batchbefehl batchdatei batchdateien batchkontext batchparametern batchprogramm
+batchprogramms batchskriptdatei batchskripts baud beachten beachtet bearbeiten bearbeitet bearbeitung bedachten bedarf bedeutende bedeutung
+bedingt bedingung bedingungen beendigung beendigungscode befehle befehlen befehls befehlsanzeige befehlsaufrufen befehlseingaben
+befehlserweiterungen befehlsfolge befehlsinterpreter befehlsinterpreters befehlsname befehlsnamen befehlsprozessorerweiterungen
+befehlsprozessors befehlsshell befehlsskript befehlsskripts befehlsspeichers befehlstrennzeichen befehlszeile befehlszeilendienstprogramm
+befehlszeilenoption befehlszeilenoptionen befehlszeilenreferenz befinden befindet beginn beginnen beginnend beginnt begonnen begrenzung beh
+behalten behandelt behandlung behavior behebt beibehalten beide beiden beider beispiel beispiele beispielen beispielsweise beizubehalten
+bekannte beliebige beliebigen beliebiger beliebiges belownormal ben benennt benutzerdefiniert benutzerkontext benutzeroberfläche
+benutzerspezifischen benutzerzugriffsrechte ber berechnet berechnungen berechtigung berechtigungsmaske bereich bereichs
+bereinigungsnachrichten bereinstimmen bereinstimmendem bereinstimmenden bereinstimmt bereinstimmung bereitet bereitgestellten bereits
+bereitstellung bereitstellungs bereitstellungspunkt berfl bergeordneten bericht bermittelt berpr berschreiben berschreibt bersicht
+berspringen berspringt bersprungen berwachungseinstellungen besch beschreibung beschränkt besitzende besitzer besitzerinformationen besonders
+bessere bestandteil bestehen bestehend bestehenden bestehender besteht bestimmen bestimmt bestimmten bestimmtes bestätigen bestätigung
+bestätigungsaufforderung betr betrachtet betrieb betriebssystemkonfiguration bevor bevorzugten bewegen bewirken bewirkt bez bezeichnung
+bezieht bezogen bezüglich bildet bildschirminhalt bildschirmseite bin bindungen binärdatei binärdateien binäre bisher bisherige bitweise blau
+bleibt bootcfg break breakpoint breitformat bricht buchstaben by bypassio byte bytes ca cacheeinstr cacheeintr caches cainfo call cannot
+catemplates cd cert chain chcp chdir chen chenfolge chste chsten chten ci ck cke cken ckgesetzt cksicht cksichtigt ckt cl classid clear clfs
+cls cluster clustergr clusterketten cmdcmdline cmdextversion code codepage codepagenummer codepagestatus codiert codierte collection cols
+comm compactos completionchar computerarchitektur computerobjektinformationen computerspezifische comspec con containervererbung convertepf
+copyall copycmd copyflags count cp cpu cputime credstore crl cryptui csv ctl cursor cursors cvtarea d1 da dabei dacls dadurch dafür daher
+damit dann dar darin darstellt darunterliegende dasselbe dat data1 data2 databaselocations date datei1 datei2 datei3 dateialter
+dateiattribute dateiattributen dateiauswahloptionen dateibesitz dateidatens dateidatensatzes dateiensatz dateierweiterung dateierweiterungen
+dateierweiterungszuordnungen dateifehlern dateigrösse dateigrössen dateigrössenschwellenwert dateiinformationen dateiklassen
+dateiklassifizierung dateikopie dateikopien dateikopieren dateiliste datein dateiname dateiname1 dateiname2 dateinamen dateinamenergänzung
+dateinamens dateis dateisatz dateisicherheit dateispezifische dateisteuerung dateisysteme dateisystemeigenschaften dateisysteminformationen
+dateisystems dateisystemverhaltens dateityp dateitypen dateivergleich datenbank datenbankpfad datendepots datenredundanz datenströme datentr
+datenträger datenträgers datname dats datsou datum davon dax dazu dazugeh db dc dcinfo dcopy de debugger decode decodehex decodiert
+defaultcolor defined definieren definiert definierten definition deinstallieren deinstalliert deklarieren deklariert dekomprimiert del delay
+delayedexpansion deleteecccurve deleteenrollmentserver deletehellocontainer deletepolicyserver deleterow delims delreg delstore deltasperrl
+denen denn denselben deny derselben desselben dev devdrv developer dezember dezimale dezimalformat dezimalzahl dezimalzahlen dhcp di dienen
+dienstezertifikat dienstname dient diese dieselbe digte digten digungen dir dircmd direktanweisung direktzugriffsspeichermodus dirty
+disabledelayedexpansion disableextensions disconnect diskette displaydns displayecccurve do doc dokumentieren dollarzeichen dom doppel
+doppelpunkt doppelte doppelten doppelter dort downloadocsp dp dp1 dpi dr drei dringend druckausgabe druckbaren druckt drücken dscp dspublish
+dst dtr dumppfx dupliziert durchgang durchgeführt durchsucht dynamicfilelist dynamisch dynamische dürfen eas eben ebene ebenen ebenfalls ecc
+echo edium efsraw eigenedatei eigenedatei1 eigenes eigenschaften eigentlichen einbezogen einfach einfache einfachen einfaches einfügen
+eingabe eingabeaufforderung eingabeaufforderungsfenster eingabeaufforderungsfensters eingabeaufforderungzeichenfolge eingabeauforderung
+eingabetaste eingabezeile eingeben eingef eingefügt eingegeben eingegebener eingehalten eingereiht eingeschränkt eingestellte eingetragen
+einige einigen einlegen einmal eins einsame einschlie einschliesslich einschr einschränkung einschränkungsoptionen eintr eintrag einträge
+einzelne einzelnen einzige einzubeziehen einzugeben einzuschliessen el element elften else empfangszeit empfohlen en enabledelayedexpansion
+enableextensions enangabe encode ende endes endet endgültigen endlocal endpunkte enrollmentserverurl enth enthaltenen entinfo entries entry
+entschlüsselt entsprechend entsprechende entsprechenden entweder entwickler entwicklerszenarien enum enumstore env eof eol ep epf epl eq equ
+er erase ereignisherausgeber ereignismanifestdateien ereignisprotokollen eren erfolglosen erfolgreicher erfolgsmeldungen erfolgt erfordern
+erfüllt erfüllter ergebnis ergebnisses ergänzung ergänzungen erh erheblichen erhält erhöht erinnert erkannt erkennen erlaubt erlaubten erm
+ermittelt erneuert erneut erneuten erreichen erreicht errorlevel ersetzbare ersetzbarer ersetzt ersetzung erstellendes erstellte erstellten
+erstellter ersten ertönt erw erwartet erweitert erweiterten erweiterter erweiterung erweiterungen erweiterungsfähig erzielen erzwingt
+erzwungen es esc escape escapezeichen eta etc ethernet eventuell examples exename exfat exist existiert exklusives expandiert explizit
+explizite exportiert exportiertes externen extra extrahiert f1 f10 f7 f8 f9 falls farbattribut farbattribute farbe farbein fasst fat fat32 fc
+feature fehlercodes fehlerfrei fehlerhaft fehlerhafte fehlerhaften fehlermeldungen fehlern fehlerstufe fehleschlägen fehlschl fehlt fen
+fensters fenstertitel ferngesteuertes fest feste festgelegt festgelegten festlegt festplattenpartitionen festzustellen ffentlich ffentlicht
+ffneten fft fg fi filename filesystem filtername filters filtert finden findet findsid firmware fix flags floor flushcache flushdns fo folge
+folgen folgende folgenden folgender folgendermassen folgendes folgt forceofflinefix fordert form format formate formaten formatieren
+formatierenden formatiert formatierung formatierungszeichen formats fort fortgefahren fortgesetzt fortsetzung fp fqdn fragen fragmentierung
+fragt freeorphanedchains frei freier freigabe freigabenamen freigegeben freigegebene freigegebenen freizugeben fs fsi fsinfo fsummen ft ftype
+ftza1 ftzai fully fung fungen funktionen funktionieren funktioniert funktionsf fw fährt fügt fünf ga garbage ge gebenen gebrauch gebundene
+gebundenen gedruckt gedrückt geerbt gefolgt gefunden gefundene gefundenen gegebenen gegensatz gegenüber gehen gehostet geht gehört geladenen
+gelb gelockerte gelten gemeinsam gemeinsamen gen genannten genau gend generatehpkpheader generatepinrulesctl generatesstfromwu generieren
+genutzt genutzten geplant geplante geq ger gerätetreiberstatus gesamte geschieht geschrieben gesetztem gespeichert gespeicherten gestaltet
+gesucht gesuchten getconfig getcrl getentries getentryandproof getkey getproofbyhash getreg getrennt getrennte getrennten getroots getsth
+getsthconsistency gew gewechselt gewählten gewünschten geöffnet geöffneten ggf giga gilt gl gleich gleiche gleichen gleichheitszeichen
+gleichzeitig gli glich gliche glicht globaler goto gp gpreport gr grafisch grafische granularität grau gro gross grossbuchstaben grosse grund
+grundfarbe gruppenrichtlinieninformationen gruppierung grössen grösser grün gründe gt gtr gw gültige gültigen gültigkeitsbereich
+gültigkeitsbereiches haben handhabung handles hardcoded hardlink hardlinkverwaltung hashfile hat haupt hauptgrundnummer head header heisst
+hellblau hellgelb hellgrau hellgrün helllila hellrot helltürkis helpmsg her heraus herausgeberkonfigurationsinformationen herausgebern
+herunter herunterladen hex hexadezimal hexadezimale hexadezimalen hexadezimalzahl hexadezimalziffern hh hhmm hier hiermit hig higen high
+highestnumanodenumber hilfeinformationen hilfemeldung hilfenachricht hilfetext hilfetexte hilfezeile hilfreich hin hinter hintergrund
+hintergrundfarben hintergrundprozess hinweis hinweise hinzu hinzuf hinzugef hinzugefügte hkey hlen hlt hlte hlten hnt holte hosten hosting
+hotfix hpkp hrbare hrbaren hren hrend hrlichen hrt hrten hrter hrung hrungszugriff hs ht hybrid hängen häufig höchsten höher ia icmpv6 id
+identisch identische idle idsr if ig ige igh ignorieren ignoriert ihn ihnen ihre ihren ihrer im imagename impliziert impliziertes implizit
+importcert importiert importkms importpfx impuls in indem indexeintr indizierte indizierten inhalte inheritance initialisiert
+initiierungscountdown inklusive innerhalb insert insgesamt instabil installationsverzeichnis installcert installdefaulttemplates installieren
+installierenden installiert installierten instanzen integrit intensiv interaktive interaktiven internen interner interpretiert interval
+intervall intervallsekunden inverse io iomaxsize iorate ip ipg ipv4 ipv6 is isvalid it ja jahr jahre jede jedem jeden jeder jedes jedoch
+jegliche jetzt jjjjmmtt kabel kanonische kanonisches kaufmännisches kb kehrt keinen kennworteingabe kennzeichen kette kilo kilobytes klammer
+klammern klasse klassen klausel kleiner kleinere kleineren kleinschreibung klonen kmg knoten knotennummer knotens kombination kombinieren
+kombiniert kommagetrennte kommas kommentar kommentare kommunizieren kompaktester kompatibel kompatibilitätsgründen kompensiert komponenten
+komprimieren komprimiert komprimierte komprimierung komprimierungsvorgang komprimierungszustand konfiguration konfigurationsinformationen
+konfliktl konsole konsolenanwendung konsolenausgabe kontingentverwaltung kontrolle konvertierende konvertiert konvertierte kopfdaten kopie
+kopieabladungs kopieren kopierende kopierenden kopierflag kopierflags kopieroptionen kopierparameter kopierten kopierter kopiervorgang
+kopiervorgangs kopiervorgänge kopiervorgängen korrigiert kraft kriterien krypto kurve kurz kurze kurzname kurznamen können lange langes
+langnamen langsamen lauf laufenden laufwerk laufwerk1 laufwerk2 laufwerkbezeichnung laufwerkbuchstabe laufwerkbuchstaben laufwerke laufwerks
+lauschende lauschport lauschports lautet lbn le leases lediglich leeren leerer leert leerzeichen leerzeilen legt leichter leistung leitet leq
+lesbar lesbare lese lesegesch lesesteuerung lesezugriff letzter letztes lev lfsm lich liefert liegen liegt liest lila linken links
+listenformat listsize literaler literals llen localgroup logik logisch logische logsize lokal lokales losgel low lptn lss lt lter ltig lzx
+länger lässt löschenden löscht ma machineinfo macht macrofile macros makro makrodefinitionen makroname makronamen makros mal male man
+manifest manifestdatei markclean marke marken markiert markierte mask maxage maximal maximale maximales maximiert maxlad mb md mechanismus
+mega mehr mehrere mehreren mehrerer mehrstufiges meldet meldung meldungen meldungstext memusage mergepfx metadaten metazeichens million min
+minage mindestens mini minimale minimales minimieren minimiert minlad minuten mir miteinander miteinbezogen mitgeteilt mithilfe mkdir mklink
+mm modul modules modulname moduloperatoren modus mon monäre mot mov move mp ms mt multithreadkopien muss muster möchten möglich mögliche
+möglicherweise möglichkeit möglichkeiten müssen n1 nach nachdem nacheinander nachfrage nachher nachweis namenergänzung
+namenergänzungsfunktionen namens nc ndern ndert nderung nderungen nderungszugriff ndig ndige ndigen ndische ndl ne neben nebengrundnummer
+negativ negotiate nencontrolleri nennamen neq networkdirect netzlaufwerk netzwerkdateien netzwerkkomprimierung netzwerkkonnektivität
+netzwerkpfad netzwerkpfade netzwerkressource netzwerkverbindungen neu neuanmeldung neuere neukonfigurierung neustartanmeldung neustartf
+neustartmodus nfl ngc nge ngen ngende ngig ngige nglich ngt nh ni nichts niedriger njh njs nkungen nnen nnn nnnn no noch noclone nocopy
+nodcopy nodd node nommen nooffload norepairlogs normale normalen nosd nosecurity note notrim np ns nt nul nullen numa numerische numerischen
+numerischer nummer nutzen nx1 nxi nächste nächsten nötig nützlich ob oben obersten obige obj objectid objektvererbung ocsp octs odsr offline
+offlineattribut offlinebetriebs offlinedateien offlinescanandfix oi oid ok oktale oktalen on online onlinebefehlen onlinebefehlsverzeichnis
+onlinehilfe onlinehilfethemen onlinereparatur operand operatoren operators optimale optimiert optimierte optimierung option optionale
+optionales optionsnamen optionswerten or ordnern ordnerstruktur ordnungsgemäss ordnungsgemässe overstrike ow p1 packs paketen parameterliste
+parametern parity partitionen pathcompletionchar pathext pattern pausiert perl perlskript perm pf pfad pfad1 pfad2 pfadangabe pfade
+pfadeinstellung pfadeinträge pfaden pfadname pfadnamen pfads pfadübereinstimmung pfung pfx physischer physisches pi pid pingadmin pl plant
+plattformen platzhalter platzhaltern platzhalterzeichen pluszeichen policycache popd portnummern ports position positive pr priorität
+prioritätsklasse priv privaten problemlos programmausführung programme prompt proof proto protokoll protokolldatei protokolldateiverwaltung
+protokolle protokolliert protokollierungsoptionen protokollkonfigurationsinformationen protokollnamen protokolls protokollspezifischer
+protokollstatistiken protokollstatusinformationen prozent prozentsatz prozessoraffinitätsmaske prozessoren prozessormaske präfix publisher
+publishers pulse punkt purge pushd qe qflags qualified quell quelldatei quelldateien quellverzeichnis quellverzeichnisstruktur quellzeit quit
+ra rashcnet rashcneto rate raw rc rd rden re rea reagiert reagierte realtime rechts recoverkey referenzen regedit registerdns registriert
+registrierten registrierungseinstellungen registrierungsrichtlinie registrierungsrichtlinien registrierungsrichtlinienvorlagen
+registrierungsserver registrierungsserveranwendung registrierungsvariablen regul reihenfolge reinstall rekursiv relativ release6 rem
+remotebenutzern remotecomputers remotenamen remoteprozessen remotesystem remotevorg ren rename renew renew6 renewcert repairstore
+reparaturprotokolle repariert reparsepoint responding ressourcenmanager rest restoredb restorekey resubmit ret revision revoke rh richtig
+richtliniensatzes richtlinienserveranwendung rigen rlichen rmdir robustes roots rot routingtabelle rtlich rtliche rts rufen ruft rx rzungen
+rückfrage rückgabecode rückschritt s1 sacls satz satzes save sc schalten schalter schaltet schbenachrichtigung schema schen schl schleife
+schlie schliessen schliessende schliesslich schliesst schlüsselwort schlüsselwörter schnell schnellen schnellformatierung schnellster
+schreibgesch schreibgeschützte schreibgeschützter schreibweise schritt schritte schrittweite scht schwarz schzugriff scinfo scope scroots
+scrubbingdatei sct sdcleanup sddl secfix sehr sei sein seine seines seit seite seitenvorschubzeichen seitenweise sektor sektoren sektorgr
+sekunde sekunden selben selbstreparaturverwaltung select semantik semikolon semikolons senkrechter separate separaten separates sequenz
+sercache sercaches serieller seriennummer serverdatenbankreihe sessionname setattributes setcasites setclassid setclassid6 setextension
+setintegritylevel setlocal setowner setreg sg sha256checksums shared shift showclassid showclassid6 showsid si sicherheitsbeschreibungsdaten
+sicherheitseinstellungen sicherheitsinformationen sicherheitspatch sicherheitsproblem sichert sicherungsmodus sidnew sidold siehe signalton
+signiert signierte sinkt sitzungsname sitzungsnummer sj skip skript skripts sl smr so sobald sodass sofern sofort soft solche soll sollen
+sollte sollten somit sommerzeit sondern sonderzeichen sortiert sortierung sowie sowohl sp sp1 spalten spaltenüberschrift sparse sparsestatus
+speicher speicherbereich speicherbus speicherlatenzen speichernutzung speicherort speicherplatz speicherplatzes speicherreserveverwaltung
+speichert speichertieringeigenschaften speicherverwendung sperrliste sperrlisten sperrt spiegelt spotfix sprungziele spur spuren später ss
+ssel sselnachweises sselpaar ssels sselsicherheitsbeschreibungen sselten sselung sselzuordnung ssen ssig ssige sst st stammelemente
+stammzertifikate standardeinstellungen standardgateway standardgr standardkonfiguration standardm standardmässig standardmässigen
+standardtrennzeichen standardwert standardwerts standardzertifikatvorlagen startdatenbank startet startladenvorganges startmenü starts
+startverzeichnis statistics statistiken statt stattdessen statusbericht stehen stehende steht stelle stellen stellt stellungen sternchen
+steuert steuerung steuerzeichen steuerzeichens sth stillen stiller storagereserve str1 str2 strg strich strings stromversorgungsfehler stunde
+stunden subnetzmaske substitute suche suchpfad suchschema sucht suchzeichenfolge suchzeichenfolgen suffix suspended svc symbol symbolischen
+synchronisieren syncwithwu syntax syntaxmeldung system32 systemattributen systemauslastung systemdatei systemdateien systemen systemfehler
+systemgerät systemkomprimierungszustand systemressourcen systemsicherheitszugriff systemvolumeinformationen systemzustand sz sätze sätzen t1
+tab table tabulatoren tabulatorzeichen tage tastaturwiederholrate taste tatsächlich tausendertrennzeichen tbd tcainfo tcpv6 te tee teil
+teilmenge template templatecas temporäre temporären ten teren testatus textdatei textdateien texts textzeile tg there threshold ti tiering
+tigte tigung timfix titel titelleiste title tn to transaktionaler transaktionsverwaltung transparente trefferdateinamen trennt trennzeichen
+trim try ts tsbezeichnungen txf txt typs tze tzen tzt tzte tzten tzter tzung türkis udf udp udpv6 uhrzeit uhrzeitangaben ui um umfasst
+umgeben umgebung umgebungs umgebungsvariable umgebungsvariablenerweiterung umgebungsvariablenwerts umgebungsänderungen umgeht umgekehrt
+umgekehrten umgekehrter umgeleitet umgewandelt umleiten umschalten umschalttaste umschliessende umschliessenden umzubenennen umzubenennende
+unabh unabhängig unbenan unerwartet unerwartete ung ungefähre ungepuffertem ungepufferter ungesch ungleich ungültigen ungültiger uni uniform
+unilog untbr unten unter unterdr unterdrückt untergeordnet unterhalb unternehmensinformationen unterordnern unterschied unterschiede
+unterschieden unterschiedliche unterschiedlicher unterst unterstützen unterstützte unterstützung unterverzeichnisse unterverzeichnissen url
+urlcache urls ursache ursprüngliche ursprünglichen usebackq username usn usw var variable variablen variablenerweiterung
+variablenerweiterungen variablenname variablennamen variablennamens variablenwerte variablenwerten variablenwerts ver veraltet veranlasst
+verarbeitenden verarbeitet verarbeitung verbessert verbesserungen verbindung verbindungen verbindungsentlastung verbindungsherstellung
+verbindungsname verbindungspunkte verbindungsvorlage verbindungsziele verbleibenden verbracht vererben vererbt vererbte vererbten vererbung
+vererbungsoptionen vererbungsrechte verf verfügt verfügung vergleich vergleiche vergleichenden vergleichsoperator vergleichsoperatoren
+vergleichsvorgang vergleicht verglichen verhalten verifiziert verify verifyct verifyctl verifykeys verifystore verkn verknüpften
+verknüpfungen verknüpfungspunkte verknüpfungsziele vermeiden vermeidet vermieden vernünftige verringert verringerung verschieben
+verschiebenden verschiebt verschiebung verschiedene verschiedenen verschl verschlüsselten verschoben versehentlich versetzt versionen
+versionsformat versionsnummer versteckte versuchen verteilen verwaiste verwaltet verwaltungsschnittstelle verwechslungen verweigerte
+verweigerten verweigerungen verweis verweisen verweist verwendenden verwendeten verwirrend verworfen verz verz1 verz2 verzeichis
+verzeichnisbefehle verzeichnisbäume verzeichnisergänzung verzeichnisinformationen verzeichnisliste verzeichnisname verzeichnisnamen
+verzeichnisnamenergänzung verzeichnisse verzeichnissen verzeichnisses verzeichnisstapel verzeichnisstruktur verzeichnisstrukturen
+verzeichnisverbindung verzögerte verzögerten verzögerter verändert viele vier vierstellig viewdelstore viewstore vista vocsproot vol vollen
+vollqualifizierte vollst vollständig vollständigen vollzugriff volumebezeichnung volumegr volumename volumenamen volumes volumeverwaltung vor
+vorab vorangehende vorangestellt vorangestellten voraus vorausgesetzt vordergrund vordergrundfarbe vordergrundfarben voreingestellt
+voreinstellung vorg vorge vorgesehen vorgänge vorhanden vorhandene vorhandenen vorher vorherigen vorheriger vorkommen vorlage vorlagen
+vorliegen vorrang vorwarnung vroot wa wagenrücklauf wahlweise wann wartezeit wbem wd wdac wea webproxy websitenamen webstammverz wechsel
+wechselt weder weil weisen weiss weissem weist weiter weiteren weitergegeben weiterhin welchen welcher welches wendet wenig wer
+werkbuchstaben werte werten werterweiterung wertet werts wichtigsten wieder wiederhergestellt wiederherstellungsblobs
+wiederherstellungsskripts wiederherzustellen wiederholen wiederholungsfehler wiederholungsoptionen wiederholungsversuchen willk wim windir
+windowtitle winnt wired wmic wo wobei wodurch wollen word wort wortposition worts wortw wählt während würde x1 x86 xa xc xd xf xi xj xjd xjf
+xl xml xn xo xon xpress16k xpress4k xpress8k xx xxx xyz yy yyy z1 zahlen zb zehn zei zeichendarstellung zeichenfolge1 zeichenfolge2
+zeichenfolgen zeichenkette zeichenketten zeichenklasse zeichenoffset zeichens zeichensatzes zeigen zeile zeilen zeilenanfang zeilenende
+zeilenendekommentare zeilennummer zeilennummern zeilenposition zeilenvorschub zeilenweise zeit zeitangabe zeitaufw zeitaufwand zeitlimit
+zeitpläne zeitpunkt zeitstempel zeitunterschiede zeitüberschreitung zeitüberschreitungsperiode zerlegt zertifikatansicht zertifikatdatei
+zertifikatdienste zertifikatdiensts zertifikatdisposition zertifikate zertifikateigenschaften zertifikaten zertifikatkette zertifikatschema
+zertifikatspeicher zertifikatsperrliste zertifizierungsstelle zertifizierungsstelleninformationen zertifizierungsstellenzertifikat zi ziel
+zielbenutzer zielbenutzername zielbezeichnung zielcomputer zieldatei zieldateien zieldateinamen zieldateisysteme zielort ziels
+zielverzeichnis zielverzeichnisses zielvolumens zielzeit ziffern zu zuerst zufällig zufällige zug zugelassenen zugeordnet zugriffs
+zugriffsarten zugriffsverweigerung zugriffsverweigerungsfehler zul zuletzt zulässig zulässiges zuordnungen zuordnungseinheiten
+zuordnungseinheitsgr zuordnungsoperator zurzeit zurück zurückgegeben zurückgibt zurückkehren zusammen zusammenfassung zusammenfassungsdaten
+zusammenh zusätzlich zusätzliche zusätzlichen zutreffend zuvor zuzuweisen zuzuweisende zwar zwei zweier zweimal zweiten zwingt
+zwischenverzeichnis zyklen zyklus ähnliche älter ältere älteren ändert änderung änderungszeiten änderungszeitpunkt änderungszeitstempel
+öffnende übereinstimmen übereinstimmenden übereinstimmt übergeben übergeordnete überprüft überschreiben überschreibt überschrieben
+überspringen überspringt übersprungen überträgt überwacht überwachungsinformationen übrigen
+
+[names and parameters of the cmdlets in the Microsoft.PowerShell.* modules of Windows PowerShell 5.1, and `powershell -?`]
+accessmode adminroles after alias aliasdefinitions aliasestoexport allowredirection any apartment apartments appdomainname
+applicationarguments applicationbase applicationname arbeitsverzeichnis arg args argumentcompleter argumentlist array ascustomobject asjob
+assembliestoload assembly assemblyname aufrufoperator ausführungsrichtlinie authenticodesignature author autoremovejob base64encodedcommand
+befehlsargumente befehlsparametern befehlstext before begin benutzenden benutzerdefinierten benutzerrollenfunktionen beschreibt bindestrich
+blendet canceltimeout category ccontains ceq certificatethumbprint cge cgt checkpoint childitem childjobstate cimnamespace cimresourceuri
+cimsession cin cle clike clixml clrversion clt cmatch cmdlet cmdletstoexport cmsmessage cne cnotcontains cnotin cnotlike cnotmatch
+commandname commandparameters commandtype companyname compatiblepseditions computerinfo computermachinepassword computername computerrestore
+computerrestorepoint computersecurechannel configurationname configurationtypename confirm connectionuri containerid contains
+controlpanelitem convertfrom convertto copyright copyrightbanner counter culture defaultcommandprefix definitionname definitionpath
+deserialisierte destinationpath directorypath disablenamechecking dotnetframeworkversion dscresourcestoexport eingegebenen
+enablenetworkaccess encodedcommand encoding endpunkt endpunkts engineevent enter environmentvariables erroraction errorvariable eventlog
+eventsubscriber executionpolicy expression fensterstil filecatalog filelist filepath filterscript foreach formatdata formatstoprocess
+fullyqualifiedmodule fullyqualifiedname functionality functiondefinitions functionstoexport geschweifte geschwungene gesendeten getbytes
+gridview groupmanagedserviceaccount hasmoredata helpinfouri hidden hidecomputername hostprocessinfo iconuri idletimeout idletimeoutsec
+includechildjob includeportinspn indisconnectedsession informationaction informationvariable initializationscript inputformat inputobject
+instanceid invoke isnot item itemproperty itempropertyvalue jobname json keep komplexe konfigurationsendpunkt konsolendatei languagemode
+licenseuri like limit listavailable listimported literalpath localgroupmember localizeddata localuser logname lädt mailmessage
+maxconcurrentcommandspersession maxconcurrentusers maxconnectionretrycount maxidletimeoutsec maximized maximumreceiveddatasizepercommand
+maximumreceiveddatasizepercommandmb maximumreceivedobjectsize maximumreceivedobjectsizemb maximumredirection maximumversion
+maxmemorypersessionmb maxprocessespersession maxsessions maxsessionsperuser measure membername minimized minimumversion moduleinfo modulelist
+modulemanifest modulemember modulestoimport moduleversion mountuserdrive mta multithread nestedmodules newest noclobber nocompression
+noencryption noexit nologo nomachineprofile nonewscope noninteractive noprofile norecurse noservicerestart notcontains notin notlike notmatch
+noun objectevent opentimeout operationtimeout outbuffer output outputbufferingmode outputformat outtarget outvariable paging parametername
+parameternamen parametertype passthru person pfxcertificate pipelinevariable pop powershell powershellhostname powershellhostversion
+powershellversion prefix privatedata processidletimeoutsec processorarchitecture profils progress projecturi proxyaccesstype
+proxyauthentication proxycredential psbreakpoint psc1 pscallstack psconsolefile psdebug psdrive psedition psexecutionpolicypreference
+pshostprocess pshostprocessinfo psprovider psremoting psrolecapabilityfile pssession pssessioncapability pssessionconfiguration
+pssessionconfigurationfile pssessionoption pssnapin pstransportoption psversion punkts pwsh recurse recyclebin refresh registered
+registrierter releasenotes remainingscripts remotingendpunkte requiredassemblies requiredgroups requiredmodules requiredversion resolve
+restmethod returnresult role roledefinitions rootmodule runas32 runasadministrator runascredential runasvirtualaccount
+runasvirtualaccountgroups runspace runspacedebug schrägstrich scriptblock scriptstoprocess securestring securitydescriptorsddl serialisiertes
+sessionoption sessiontype sessiontypeoption showcommandinfo showsecuritydescriptorui showwindow singlethread sitzung skipcacheck skipcncheck
+skipnetworkprofilecheck skiprevocationcheck skriptblock skriptblocks skriptdateipfad skriptparametern sleep sourcepath split sqlsnapin sta
+standardeingabe startbefehle startupscript step strict strictmode stringdata style tags textzeichenfolgen threadapartmentstate threadoptions
+throttlelimit timespan tobase64string totalcount tracesource transcript transcriptdirectory transportoption typedata typestoprocess uiculture
+unblock undo unregister usedefaultcredentials userdrivemaximumsize usesharedprocess usessl useutf16 variabledefinitions variablestoexport
+verb verbose verhindert verzeichnispfads visiblealiases visiblecmdlets visibleexternalcommands visiblefunctions visibleproviders vmid vmname
+voran warning warningaction warningvariable webrequest webserviceproxy whatif wide windowstyle winevent wmiinstance wmimethod wmiobject
+worden workingdirectory writeevents writejobinresults wären zeichenfolgenversion

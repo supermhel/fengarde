@@ -2,8 +2,9 @@
   folder outside the repository. Computer, domain and account names, non-constant SIDs, profile paths,
   IP and MAC addresses, e-mail addresses, device ids, the Sysmon GUID machine prefix, and passwords and
   tokens in known command-line places become pseudonyms under a random key that is never saved; GUID
-  joins survive. A separate, stricter check (`tools/scrub_verify.py`) stops the run on a suspicious
-  leftover, and nothing is written when a line, field or structure is not understood. The output has a
-  counts-only report and a short list of every distinct command and text shape for the owner to read.
-  Proven on fabricated records by `tools/test_scrub_capture.py`. Not covered: a bare name or password in
-  a place that does not say what it is, and unusual encodings; the owner reviews every output.
+  joins survive. Nothing is written when a line, field, event type or structure is not understood. Every
+  word left that is neither on a list of public words (`tools/scrub_public_words.txt`, built from
+  Windows' own files) nor a pseudonym goes to a private review list, and the run ends with exit code 3,
+  "not cleared for publication", until the owner has read the list and cleared exactly that output.
+  Proven on fabricated records by `tools/test_scrub_capture.py`. Not covered: a name or password made
+  only of public words. It fits the sandbox kit's events, not a normal machine's full System log.
