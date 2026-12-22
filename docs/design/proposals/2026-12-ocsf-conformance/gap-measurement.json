@@ -1,0 +1,1121 @@
+{
+ "schema": {
+  "url": "https://schema.ocsf.io/1.10.0/export/v2/schema",
+  "sha256": "66bfcbc7d92861b2c5614526317d73f389928747edbe420f4ff24bc43dc042ec",
+  "types_url": "https://schema.ocsf.io/1.10.0/api/data_types",
+  "types_sha256": "3cf2f5f4823cfcc4be50f09cd3c2a805212f84c941bf41ed4d2bbd82032f31cb",
+  "pinned": true
+ },
+ "corpus": "ws2 mock samples + twin storylines seed 7 + one generic_syslog line, parser output only",
+ "target_uid_remap": {
+  "1002": 1007,
+  "3003": 3007,
+  "4002": 4003
+ },
+ "events": 1243,
+ "strict_clean_events": 0,
+ "events_with_problem_kind": {
+  "class_mismatch": 528,
+  "enum_violation": 528,
+  "profile_undeclared": 113,
+  "recommended_missing": 1243,
+  "required_missing": 969,
+  "type_uid_mismatch": 528,
+  "unknown_attribute": 1243
+ },
+ "per_source": {
+  "active_directory": {
+   "events": 100,
+   "strict_clean": 0,
+   "classes": {
+    "3002": 100
+   },
+   "kinds": {
+    "recommended_missing": 100,
+    "required_missing": 100,
+    "unknown_attribute": 100
+   },
+   "problems": {
+    "recommended_missing: account_switch_type": 100,
+    "recommended_missing: account_switch_type_id": 100,
+    "recommended_missing: auth_protocol": 100,
+    "recommended_missing: auth_protocol_id": 100,
+    "recommended_missing: certificate": 100,
+    "recommended_missing: dst_endpoint": 100,
+    "recommended_missing: is_mfa": 100,
+    "recommended_missing: is_remote": 100,
+    "recommended_missing: logon_type": 100,
+    "recommended_missing: logon_type_id": 100,
+    "recommended_missing: observables": 100,
+    "recommended_missing: service": 100,
+    "recommended_missing: session": 100,
+    "recommended_missing: status_code": 100,
+    "recommended_missing: status_detail": 100,
+    "recommended_missing: status_id": 100,
+    "recommended_missing: timezone_offset": 100,
+    "required_missing: user": 100,
+    "unknown_attribute: metadata.original_format": 100,
+    "unknown_attribute: metadata.schema_version": 100,
+    "unknown_attribute: siem": 100
+   }
+  },
+  "cef": {
+   "events": 12,
+   "strict_clean": 0,
+   "classes": {
+    "3002": 12
+   },
+   "kinds": {
+    "recommended_missing": 12,
+    "required_missing": 12,
+    "unknown_attribute": 12
+   },
+   "problems": {
+    "recommended_missing: account_switch_type": 12,
+    "recommended_missing: account_switch_type_id": 12,
+    "recommended_missing: auth_protocol": 12,
+    "recommended_missing: auth_protocol_id": 12,
+    "recommended_missing: certificate": 12,
+    "recommended_missing: is_mfa": 12,
+    "recommended_missing: is_remote": 12,
+    "recommended_missing: logon_type": 12,
+    "recommended_missing: logon_type_id": 12,
+    "recommended_missing: observables": 12,
+    "recommended_missing: service": 12,
+    "recommended_missing: session": 12,
+    "recommended_missing: status_code": 12,
+    "recommended_missing: status_detail": 12,
+    "recommended_missing: status_id": 12,
+    "recommended_missing: timezone_offset": 12,
+    "required_missing: user": 12,
+    "unknown_attribute: metadata.original_format": 12,
+    "unknown_attribute: metadata.schema_version": 12,
+    "unknown_attribute: siem": 12
+   }
+  },
+  "cisco_asa": {
+   "events": 71,
+   "strict_clean": 0,
+   "classes": {
+    "4001": 71
+   },
+   "kinds": {
+    "recommended_missing": 71,
+    "unknown_attribute": 71
+   },
+   "problems": {
+    "recommended_missing: connection_info": 71,
+    "recommended_missing: initiator_id": 71,
+    "recommended_missing: is_src_dst_assignment_known": 71,
+    "recommended_missing: observables": 71,
+    "recommended_missing: proxy": 71,
+    "recommended_missing: status_code": 71,
+    "recommended_missing: status_detail": 71,
+    "recommended_missing: status_id": 71,
+    "recommended_missing: timezone_offset": 71,
+    "recommended_missing: traffic": 71,
+    "recommended_missing: url": 71,
+    "unknown_attribute: metadata.original_format": 71,
+    "unknown_attribute: metadata.schema_version": 71,
+    "unknown_attribute: siem": 71
+   }
+  },
+  "cloudtrail": {
+   "events": 55,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 43,
+    "3002": 12
+   },
+   "kinds": {
+    "recommended_missing": 55,
+    "required_missing": 55,
+    "unknown_attribute": 55
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 55,
+    "recommended_missing: observables": 55,
+    "recommended_missing: status_code": 55,
+    "recommended_missing: status_detail": 55,
+    "recommended_missing: status_id": 55,
+    "recommended_missing: timezone_offset": 55,
+    "unknown_attribute: metadata.original_format": 55,
+    "unknown_attribute: metadata.schema_version": 55,
+    "unknown_attribute: siem": 55,
+    "recommended_missing: http_request": 43,
+    "recommended_missing: http_response": 43,
+    "recommended_missing: resources": 43,
+    "required_missing: api": 43,
+    "recommended_missing: account_switch_type": 12,
+    "recommended_missing: account_switch_type_id": 12,
+    "recommended_missing: auth_protocol": 12,
+    "recommended_missing: auth_protocol_id": 12,
+    "recommended_missing: certificate": 12,
+    "recommended_missing: is_mfa": 12,
+    "recommended_missing: is_remote": 12,
+    "recommended_missing: logon_type": 12,
+    "recommended_missing: logon_type_id": 12,
+    "recommended_missing: service": 12,
+    "recommended_missing: session": 12,
+    "required_missing: user": 12
+   }
+  },
+  "db_audit": {
+   "events": 29,
+   "strict_clean": 0,
+   "classes": {
+    "6005": 29
+   },
+   "kinds": {
+    "recommended_missing": 29,
+    "unknown_attribute": 29
+   },
+   "problems": {
+    "recommended_missing: database": 29,
+    "recommended_missing: databucket": 29,
+    "recommended_missing: http_request": 29,
+    "recommended_missing: http_response": 29,
+    "recommended_missing: observables": 29,
+    "recommended_missing: query_info": 29,
+    "recommended_missing: status_code": 29,
+    "recommended_missing: status_detail": 29,
+    "recommended_missing: status_id": 29,
+    "recommended_missing: table": 29,
+    "recommended_missing: timezone_offset": 29,
+    "recommended_missing: type_id": 29,
+    "unknown_attribute: metadata.original_format": 29,
+    "unknown_attribute: metadata.schema_version": 29,
+    "unknown_attribute: siem": 29
+   }
+  },
+  "dns_query": {
+   "events": 52,
+   "strict_clean": 0,
+   "classes": {
+    "4002": 52
+   },
+   "kinds": {
+    "class_mismatch": 52,
+    "enum_violation": 52,
+    "recommended_missing": 52,
+    "type_uid_mismatch": 52,
+    "unknown_attribute": 52
+   },
+   "problems": {
+    "class_mismatch: 4002 -> 4003": 52,
+    "enum_violation: class_uid=4002": 52,
+    "recommended_missing: answers": 52,
+    "recommended_missing: flag_ids": 52,
+    "recommended_missing: observables": 52,
+    "recommended_missing: opcode_id": 52,
+    "recommended_missing: proxy": 52,
+    "recommended_missing: query": 52,
+    "recommended_missing: query_time": 52,
+    "recommended_missing: rcode": 52,
+    "recommended_missing: rcode_id": 52,
+    "recommended_missing: response_time": 52,
+    "recommended_missing: status": 52,
+    "recommended_missing: status_code": 52,
+    "recommended_missing: status_detail": 52,
+    "recommended_missing: status_id": 52,
+    "recommended_missing: timezone_offset": 52,
+    "recommended_missing: transaction_id": 52,
+    "type_uid_mismatch: type_uid 400201 -> 400301": 52,
+    "unknown_attribute: metadata.original_format": 52,
+    "unknown_attribute: metadata.schema_version": 52,
+    "unknown_attribute: siem": 52
+   }
+  },
+  "generic_syslog": {
+   "events": 1,
+   "strict_clean": 0,
+   "classes": {
+    "1002": 1
+   },
+   "kinds": {
+    "class_mismatch": 1,
+    "enum_violation": 1,
+    "recommended_missing": 1,
+    "required_missing": 1,
+    "type_uid_mismatch": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "class_mismatch: 1002 -> 1007": 1,
+    "enum_violation: class_uid=1002": 1,
+    "recommended_missing: actual_permissions": 1,
+    "recommended_missing: exit_code": 1,
+    "recommended_missing: injection_type": 1,
+    "recommended_missing: injection_type_id": 1,
+    "recommended_missing: launch_type": 1,
+    "recommended_missing: launch_type_id": 1,
+    "recommended_missing: module": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: requested_permissions": 1,
+    "recommended_missing: status": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: terminating_signal": 1,
+    "recommended_missing: terminating_signal_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "required_missing: device": 1,
+    "required_missing: process": 1,
+    "type_uid_mismatch: type_uid 100201 -> 100701": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1,
+    "unknown_attribute: src_endpoint": 1
+   }
+  },
+  "inventory_diff": {
+   "events": 1,
+   "strict_clean": 0,
+   "classes": {
+    "4001": 1
+   },
+   "kinds": {
+    "recommended_missing": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "recommended_missing: connection_info": 1,
+    "recommended_missing: dst_endpoint": 1,
+    "recommended_missing: initiator_id": 1,
+    "recommended_missing: is_src_dst_assignment_known": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: proxy": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "recommended_missing: traffic": 1,
+    "recommended_missing: url": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1
+   }
+  },
+  "k8s_audit": {
+   "events": 2,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 2
+   },
+   "kinds": {
+    "recommended_missing": 2,
+    "required_missing": 2,
+    "unknown_attribute": 2
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 2,
+    "recommended_missing: http_request": 2,
+    "recommended_missing: http_response": 2,
+    "recommended_missing: observables": 2,
+    "recommended_missing: resources": 2,
+    "recommended_missing: status_code": 2,
+    "recommended_missing: status_detail": 2,
+    "recommended_missing: status_id": 2,
+    "recommended_missing: timezone_offset": 2,
+    "required_missing: api": 2,
+    "unknown_attribute: metadata.original_format": 2,
+    "unknown_attribute: metadata.schema_version": 2,
+    "unknown_attribute: siem": 2
+   }
+  },
+  "linux_ssh": {
+   "events": 26,
+   "strict_clean": 0,
+   "classes": {
+    "3002": 26
+   },
+   "kinds": {
+    "recommended_missing": 26,
+    "required_missing": 26,
+    "unknown_attribute": 26
+   },
+   "problems": {
+    "recommended_missing: account_switch_type": 26,
+    "recommended_missing: account_switch_type_id": 26,
+    "recommended_missing: auth_protocol": 26,
+    "recommended_missing: auth_protocol_id": 26,
+    "recommended_missing: certificate": 26,
+    "recommended_missing: dst_endpoint": 26,
+    "recommended_missing: is_mfa": 26,
+    "recommended_missing: is_remote": 26,
+    "recommended_missing: logon_type": 26,
+    "recommended_missing: logon_type_id": 26,
+    "recommended_missing: observables": 26,
+    "recommended_missing: service": 26,
+    "recommended_missing: session": 26,
+    "recommended_missing: status_code": 26,
+    "recommended_missing: status_detail": 26,
+    "recommended_missing: status_id": 26,
+    "recommended_missing: timezone_offset": 26,
+    "required_missing: user": 26,
+    "unknown_attribute: metadata.original_format": 26,
+    "unknown_attribute: metadata.schema_version": 26,
+    "unknown_attribute: siem": 26
+   }
+  },
+  "m365_audit": {
+   "events": 1,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 1
+   },
+   "kinds": {
+    "recommended_missing": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 1,
+    "recommended_missing: http_request": 1,
+    "recommended_missing: http_response": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: resources": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1
+   }
+  },
+  "mail_gateway": {
+   "events": 1,
+   "strict_clean": 0,
+   "classes": {
+    "4009": 1
+   },
+   "kinds": {
+    "recommended_missing": 1,
+    "required_missing": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "recommended_missing: command": 1,
+    "recommended_missing: dst_endpoint": 1,
+    "recommended_missing: email_auth": 1,
+    "recommended_missing: from": 1,
+    "recommended_missing: message_trace_uid": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: protocol_name": 1,
+    "recommended_missing: smtp_hello": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "recommended_missing: to": 1,
+    "required_missing: direction_id": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1
+   }
+  },
+  "mcp_agent": {
+   "events": 65,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 65
+   },
+   "kinds": {
+    "recommended_missing": 65,
+    "required_missing": 65,
+    "unknown_attribute": 65
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 65,
+    "recommended_missing: http_request": 65,
+    "recommended_missing: http_response": 65,
+    "recommended_missing: observables": 65,
+    "recommended_missing: resources": 65,
+    "recommended_missing: status_code": 65,
+    "recommended_missing: status_detail": 65,
+    "recommended_missing: status_id": 65,
+    "recommended_missing: timezone_offset": 65,
+    "required_missing: api.request.uid": 65,
+    "unknown_attribute: metadata.original_format": 65,
+    "unknown_attribute: metadata.schema_version": 65,
+    "unknown_attribute: siem": 65
+   }
+  },
+  "modbus_anomaly": {
+   "events": 4,
+   "strict_clean": 0,
+   "classes": {
+    "4001": 4
+   },
+   "kinds": {
+    "recommended_missing": 4,
+    "unknown_attribute": 4
+   },
+   "problems": {
+    "recommended_missing: connection_info": 4,
+    "recommended_missing: initiator_id": 4,
+    "recommended_missing: is_src_dst_assignment_known": 4,
+    "recommended_missing: observables": 4,
+    "recommended_missing: proxy": 4,
+    "recommended_missing: status_code": 4,
+    "recommended_missing: status_detail": 4,
+    "recommended_missing: status_id": 4,
+    "recommended_missing: timezone_offset": 4,
+    "recommended_missing: traffic": 4,
+    "recommended_missing: url": 4,
+    "unknown_attribute: metadata.original_format": 4,
+    "unknown_attribute: metadata.schema_version": 4,
+    "unknown_attribute: siem": 4
+   }
+  },
+  "n8n_audit": {
+   "events": 1,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 1
+   },
+   "kinds": {
+    "recommended_missing": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 1,
+    "recommended_missing: http_request": 1,
+    "recommended_missing: http_response": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: resources": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1
+   }
+  },
+  "opcua_audit": {
+   "events": 7,
+   "strict_clean": 0,
+   "classes": {
+    "3002": 5,
+    "6003": 2
+   },
+   "kinds": {
+    "recommended_missing": 7,
+    "unknown_attribute": 7,
+    "required_missing": 5
+   },
+   "problems": {
+    "recommended_missing: dst_endpoint": 7,
+    "recommended_missing: observables": 7,
+    "recommended_missing: status_code": 7,
+    "recommended_missing: status_detail": 7,
+    "recommended_missing: status_id": 7,
+    "recommended_missing: timezone_offset": 7,
+    "unknown_attribute: metadata.original_format": 7,
+    "unknown_attribute: metadata.schema_version": 7,
+    "unknown_attribute: siem": 7,
+    "recommended_missing: account_switch_type": 5,
+    "recommended_missing: account_switch_type_id": 5,
+    "recommended_missing: auth_protocol": 5,
+    "recommended_missing: auth_protocol_id": 5,
+    "recommended_missing: certificate": 5,
+    "recommended_missing: is_mfa": 5,
+    "recommended_missing: is_remote": 5,
+    "recommended_missing: logon_type": 5,
+    "recommended_missing: logon_type_id": 5,
+    "recommended_missing: service": 5,
+    "recommended_missing: session": 5,
+    "required_missing: user": 5,
+    "recommended_missing: http_request": 2,
+    "recommended_missing: http_response": 2,
+    "recommended_missing: resources": 2
+   }
+  },
+  "suricata_eve": {
+   "events": 136,
+   "strict_clean": 0,
+   "classes": {
+    "4002": 87,
+    "4001": 49
+   },
+   "kinds": {
+    "recommended_missing": 136,
+    "required_missing": 136,
+    "unknown_attribute": 136,
+    "class_mismatch": 87,
+    "enum_violation": 87,
+    "type_uid_mismatch": 87
+   },
+   "problems": {
+    "recommended_missing: observables": 136,
+    "recommended_missing: proxy": 136,
+    "recommended_missing: status": 136,
+    "recommended_missing: status_code": 136,
+    "recommended_missing: status_detail": 136,
+    "recommended_missing: status_id": 136,
+    "recommended_missing: timezone_offset": 136,
+    "required_missing: connection_info.direction_id": 136,
+    "unknown_attribute: metadata.original_format": 136,
+    "unknown_attribute: metadata.schema_version": 136,
+    "unknown_attribute: siem": 136,
+    "class_mismatch: 4002 -> 4003": 87,
+    "enum_violation: class_uid=4002": 87,
+    "recommended_missing: answers": 87,
+    "recommended_missing: flag_ids": 87,
+    "recommended_missing: opcode_id": 87,
+    "recommended_missing: query": 87,
+    "recommended_missing: query_time": 87,
+    "recommended_missing: rcode": 87,
+    "recommended_missing: rcode_id": 87,
+    "recommended_missing: response_time": 87,
+    "recommended_missing: transaction_id": 87,
+    "type_uid_mismatch: type_uid 400201 -> 400301": 87,
+    "recommended_missing: initiator_id": 49,
+    "recommended_missing: is_src_dst_assignment_known": 49,
+    "recommended_missing: traffic": 49,
+    "recommended_missing: url": 49
+   }
+  },
+  "sysmon": {
+   "events": 256,
+   "strict_clean": 0,
+   "classes": {
+    "4001": 113,
+    "1002": 87,
+    "1001": 56
+   },
+   "kinds": {
+    "recommended_missing": 256,
+    "unknown_attribute": 256,
+    "required_missing": 143,
+    "profile_undeclared": 113,
+    "class_mismatch": 87,
+    "enum_violation": 87,
+    "type_uid_mismatch": 87
+   },
+   "problems": {
+    "recommended_missing: observables": 256,
+    "recommended_missing: status_code": 256,
+    "recommended_missing: status_detail": 256,
+    "recommended_missing: status_id": 256,
+    "recommended_missing: timezone_offset": 256,
+    "unknown_attribute: metadata.original_format": 256,
+    "unknown_attribute: metadata.schema_version": 256,
+    "unknown_attribute: siem": 256,
+    "required_missing: device": 143,
+    "unknown_attribute: src_endpoint": 143,
+    "profile_undeclared: actor (host)": 113,
+    "recommended_missing: connection_info": 113,
+    "recommended_missing: initiator_id": 113,
+    "recommended_missing: is_src_dst_assignment_known": 113,
+    "recommended_missing: proxy": 113,
+    "recommended_missing: traffic": 113,
+    "recommended_missing: url": 113,
+    "class_mismatch: 1002 -> 1007": 87,
+    "enum_violation: class_uid=1002": 87,
+    "recommended_missing: actual_permissions": 87,
+    "recommended_missing: exit_code": 87,
+    "recommended_missing: injection_type": 87,
+    "recommended_missing: injection_type_id": 87,
+    "recommended_missing: launch_type": 87,
+    "recommended_missing: launch_type_id": 87,
+    "recommended_missing: module": 87,
+    "recommended_missing: requested_permissions": 87,
+    "recommended_missing: terminating_signal": 87,
+    "recommended_missing: terminating_signal_id": 87,
+    "required_missing: process": 87,
+    "type_uid_mismatch: type_uid 100201 -> 100701": 81,
+    "recommended_missing: component": 56,
+    "recommended_missing: create_mask": 56,
+    "recommended_missing: file_diff": 56,
+    "recommended_missing: file_result": 56,
+    "required_missing: file": 56,
+    "type_uid_mismatch: type_uid 100205 -> 100705": 6
+   }
+  },
+  "vmware_vsphere": {
+   "events": 18,
+   "strict_clean": 0,
+   "classes": {
+    "6003": 18
+   },
+   "kinds": {
+    "recommended_missing": 18,
+    "required_missing": 18,
+    "unknown_attribute": 18
+   },
+   "problems": {
+    "recommended_missing: http_request": 18,
+    "recommended_missing: http_response": 18,
+    "recommended_missing: observables": 18,
+    "recommended_missing: resources": 18,
+    "recommended_missing: status_code": 18,
+    "recommended_missing: status_detail": 18,
+    "recommended_missing: status_id": 18,
+    "recommended_missing: timezone_offset": 18,
+    "required_missing: api": 18,
+    "unknown_attribute: metadata.original_format": 18,
+    "unknown_attribute: metadata.schema_version": 18,
+    "unknown_attribute: siem": 18
+   }
+  },
+  "windows_eventlog": {
+   "events": 83,
+   "strict_clean": 0,
+   "classes": {
+    "3002": 45,
+    "1002": 23,
+    "3003": 15
+   },
+   "kinds": {
+    "recommended_missing": 83,
+    "required_missing": 83,
+    "unknown_attribute": 83,
+    "class_mismatch": 38,
+    "enum_violation": 38,
+    "type_uid_mismatch": 38
+   },
+   "problems": {
+    "recommended_missing: observables": 83,
+    "recommended_missing: status_code": 83,
+    "recommended_missing: status_detail": 83,
+    "recommended_missing: status_id": 83,
+    "recommended_missing: timezone_offset": 83,
+    "unknown_attribute: metadata.original_format": 83,
+    "unknown_attribute: metadata.schema_version": 83,
+    "unknown_attribute: siem": 83,
+    "required_missing: user": 60,
+    "recommended_missing: account_switch_type": 45,
+    "recommended_missing: account_switch_type_id": 45,
+    "recommended_missing: auth_protocol": 45,
+    "recommended_missing: auth_protocol_id": 45,
+    "recommended_missing: certificate": 45,
+    "recommended_missing: is_mfa": 45,
+    "recommended_missing: is_remote": 45,
+    "recommended_missing: logon_type": 45,
+    "recommended_missing: logon_type_id": 45,
+    "recommended_missing: service": 45,
+    "recommended_missing: session": 45,
+    "class_mismatch: 1002 -> 1007": 23,
+    "enum_violation: class_uid=1002": 23,
+    "recommended_missing: actual_permissions": 23,
+    "recommended_missing: exit_code": 23,
+    "recommended_missing: injection_type": 23,
+    "recommended_missing: injection_type_id": 23,
+    "recommended_missing: launch_type": 23,
+    "recommended_missing: launch_type_id": 23,
+    "recommended_missing: module": 23,
+    "recommended_missing: requested_permissions": 23,
+    "recommended_missing: terminating_signal": 23,
+    "recommended_missing: terminating_signal_id": 23,
+    "required_missing: device": 23,
+    "required_missing: process": 23,
+    "unknown_attribute: src_endpoint": 23,
+    "class_mismatch: 3003 -> 3007": 15,
+    "enum_violation: class_uid=3003": 15,
+    "recommended_missing: auth_factors": 15,
+    "recommended_missing: iam_roles": 15,
+    "recommended_missing: policies": 15,
+    "recommended_missing: privileges": 15,
+    "recommended_missing: resources": 15,
+    "recommended_missing: updated_user": 15,
+    "enum_violation: activity_id=6": 10,
+    "type_uid_mismatch: type_uid 100206 -> 100706": 10,
+    "type_uid_mismatch: type_uid 300305 -> 300705": 8,
+    "type_uid_mismatch: type_uid 100204 -> 100704": 7,
+    "type_uid_mismatch: type_uid 100203 -> 100703": 4,
+    "type_uid_mismatch: type_uid 300306 -> 300706": 3,
+    "type_uid_mismatch: type_uid 100202 -> 100702": 2,
+    "type_uid_mismatch: type_uid 300301 -> 300701": 2,
+    "type_uid_mismatch: type_uid 300304 -> 300704": 2
+   }
+  },
+  "zeek_json": {
+   "events": 322,
+   "strict_clean": 0,
+   "classes": {
+    "4002": 263,
+    "4001": 59
+   },
+   "kinds": {
+    "recommended_missing": 322,
+    "required_missing": 322,
+    "unknown_attribute": 322,
+    "class_mismatch": 263,
+    "enum_violation": 263,
+    "type_uid_mismatch": 263
+   },
+   "problems": {
+    "recommended_missing: observables": 322,
+    "recommended_missing: proxy": 322,
+    "recommended_missing: status": 322,
+    "recommended_missing: status_code": 322,
+    "recommended_missing: status_detail": 322,
+    "recommended_missing: status_id": 322,
+    "recommended_missing: timezone_offset": 322,
+    "required_missing: connection_info.direction_id": 322,
+    "unknown_attribute: metadata.original_format": 322,
+    "unknown_attribute: metadata.schema_version": 322,
+    "unknown_attribute: siem": 322,
+    "class_mismatch: 4002 -> 4003": 263,
+    "enum_violation: class_uid=4002": 263,
+    "recommended_missing: answers": 263,
+    "recommended_missing: flag_ids": 263,
+    "recommended_missing: opcode_id": 263,
+    "recommended_missing: query": 263,
+    "recommended_missing: query_time": 263,
+    "recommended_missing: rcode": 263,
+    "recommended_missing: rcode_id": 263,
+    "recommended_missing: response_time": 263,
+    "recommended_missing: transaction_id": 263,
+    "type_uid_mismatch: type_uid 400201 -> 400301": 263,
+    "recommended_missing: initiator_id": 59,
+    "recommended_missing: is_src_dst_assignment_known": 59,
+    "recommended_missing: traffic": 59,
+    "recommended_missing: url": 59
+   }
+  }
+ },
+ "per_class": {
+  "1001": {
+   "target": "1001 file_activity",
+   "events": 56,
+   "strict_clean": 0,
+   "sources": {
+    "sysmon": 56
+   },
+   "kinds": {
+    "recommended_missing": 56,
+    "required_missing": 56,
+    "unknown_attribute": 56
+   },
+   "problems": {
+    "recommended_missing: component": 56,
+    "recommended_missing: create_mask": 56,
+    "recommended_missing: file_diff": 56,
+    "recommended_missing: file_result": 56,
+    "recommended_missing: observables": 56,
+    "recommended_missing: status_code": 56,
+    "recommended_missing: status_detail": 56,
+    "recommended_missing: status_id": 56,
+    "recommended_missing: timezone_offset": 56,
+    "required_missing: device": 56,
+    "required_missing: file": 56,
+    "unknown_attribute: metadata.original_format": 56,
+    "unknown_attribute: metadata.schema_version": 56,
+    "unknown_attribute: siem": 56,
+    "unknown_attribute: src_endpoint": 56
+   }
+  },
+  "1002": {
+   "target": "1007 process_activity",
+   "events": 111,
+   "strict_clean": 0,
+   "sources": {
+    "sysmon": 87,
+    "windows_eventlog": 23,
+    "generic_syslog": 1
+   },
+   "kinds": {
+    "class_mismatch": 111,
+    "enum_violation": 111,
+    "recommended_missing": 111,
+    "required_missing": 111,
+    "type_uid_mismatch": 111,
+    "unknown_attribute": 111
+   },
+   "problems": {
+    "class_mismatch: 1002 -> 1007": 111,
+    "enum_violation: class_uid=1002": 111,
+    "recommended_missing: actual_permissions": 111,
+    "recommended_missing: exit_code": 111,
+    "recommended_missing: injection_type": 111,
+    "recommended_missing: injection_type_id": 111,
+    "recommended_missing: launch_type": 111,
+    "recommended_missing: launch_type_id": 111,
+    "recommended_missing: module": 111,
+    "recommended_missing: observables": 111,
+    "recommended_missing: requested_permissions": 111,
+    "recommended_missing: status_code": 111,
+    "recommended_missing: status_detail": 111,
+    "recommended_missing: status_id": 111,
+    "recommended_missing: terminating_signal": 111,
+    "recommended_missing: terminating_signal_id": 111,
+    "recommended_missing: timezone_offset": 111,
+    "required_missing: device": 111,
+    "required_missing: process": 111,
+    "unknown_attribute: metadata.original_format": 111,
+    "unknown_attribute: metadata.schema_version": 111,
+    "unknown_attribute: siem": 111,
+    "unknown_attribute: src_endpoint": 111,
+    "type_uid_mismatch: type_uid 100201 -> 100701": 82,
+    "enum_violation: activity_id=6": 10,
+    "type_uid_mismatch: type_uid 100206 -> 100706": 10,
+    "type_uid_mismatch: type_uid 100204 -> 100704": 7,
+    "type_uid_mismatch: type_uid 100205 -> 100705": 6,
+    "type_uid_mismatch: type_uid 100203 -> 100703": 4,
+    "type_uid_mismatch: type_uid 100202 -> 100702": 2,
+    "recommended_missing: status": 1
+   }
+  },
+  "3002": {
+   "target": "3002 authentication",
+   "events": 200,
+   "strict_clean": 0,
+   "sources": {
+    "active_directory": 100,
+    "windows_eventlog": 45,
+    "linux_ssh": 26,
+    "cef": 12,
+    "cloudtrail": 12,
+    "opcua_audit": 5
+   },
+   "kinds": {
+    "recommended_missing": 200,
+    "required_missing": 200,
+    "unknown_attribute": 200
+   },
+   "problems": {
+    "recommended_missing: account_switch_type": 200,
+    "recommended_missing: account_switch_type_id": 200,
+    "recommended_missing: auth_protocol": 200,
+    "recommended_missing: auth_protocol_id": 200,
+    "recommended_missing: certificate": 200,
+    "recommended_missing: is_mfa": 200,
+    "recommended_missing: is_remote": 200,
+    "recommended_missing: logon_type": 200,
+    "recommended_missing: logon_type_id": 200,
+    "recommended_missing: observables": 200,
+    "recommended_missing: service": 200,
+    "recommended_missing: session": 200,
+    "recommended_missing: status_code": 200,
+    "recommended_missing: status_detail": 200,
+    "recommended_missing: status_id": 200,
+    "recommended_missing: timezone_offset": 200,
+    "required_missing: user": 200,
+    "unknown_attribute: metadata.original_format": 200,
+    "unknown_attribute: metadata.schema_version": 200,
+    "unknown_attribute: siem": 200,
+    "recommended_missing: dst_endpoint": 143
+   }
+  },
+  "3003": {
+   "target": "3007 user_management",
+   "events": 15,
+   "strict_clean": 0,
+   "sources": {
+    "windows_eventlog": 15
+   },
+   "kinds": {
+    "class_mismatch": 15,
+    "enum_violation": 15,
+    "recommended_missing": 15,
+    "required_missing": 15,
+    "type_uid_mismatch": 15,
+    "unknown_attribute": 15
+   },
+   "problems": {
+    "class_mismatch: 3003 -> 3007": 15,
+    "enum_violation: class_uid=3003": 15,
+    "recommended_missing: auth_factors": 15,
+    "recommended_missing: iam_roles": 15,
+    "recommended_missing: observables": 15,
+    "recommended_missing: policies": 15,
+    "recommended_missing: privileges": 15,
+    "recommended_missing: resources": 15,
+    "recommended_missing: status_code": 15,
+    "recommended_missing: status_detail": 15,
+    "recommended_missing: status_id": 15,
+    "recommended_missing: timezone_offset": 15,
+    "recommended_missing: updated_user": 15,
+    "required_missing: user": 15,
+    "unknown_attribute: metadata.original_format": 15,
+    "unknown_attribute: metadata.schema_version": 15,
+    "unknown_attribute: siem": 15,
+    "type_uid_mismatch: type_uid 300305 -> 300705": 8,
+    "type_uid_mismatch: type_uid 300306 -> 300706": 3,
+    "type_uid_mismatch: type_uid 300301 -> 300701": 2,
+    "type_uid_mismatch: type_uid 300304 -> 300704": 2
+   }
+  },
+  "4001": {
+   "target": "4001 network_activity",
+   "events": 297,
+   "strict_clean": 0,
+   "sources": {
+    "sysmon": 113,
+    "cisco_asa": 71,
+    "zeek_json": 59,
+    "suricata_eve": 49,
+    "modbus_anomaly": 4,
+    "inventory_diff": 1
+   },
+   "kinds": {
+    "recommended_missing": 297,
+    "unknown_attribute": 297,
+    "profile_undeclared": 113,
+    "required_missing": 108
+   },
+   "problems": {
+    "recommended_missing: initiator_id": 297,
+    "recommended_missing: is_src_dst_assignment_known": 297,
+    "recommended_missing: observables": 297,
+    "recommended_missing: proxy": 297,
+    "recommended_missing: status_code": 297,
+    "recommended_missing: status_detail": 297,
+    "recommended_missing: status_id": 297,
+    "recommended_missing: timezone_offset": 297,
+    "recommended_missing: traffic": 297,
+    "recommended_missing: url": 297,
+    "unknown_attribute: metadata.original_format": 297,
+    "unknown_attribute: metadata.schema_version": 297,
+    "unknown_attribute: siem": 297,
+    "recommended_missing: connection_info": 189,
+    "profile_undeclared: actor (host)": 113,
+    "recommended_missing: status": 108,
+    "required_missing: connection_info.direction_id": 108,
+    "recommended_missing: dst_endpoint": 1
+   }
+  },
+  "4002": {
+   "target": "4003 dns_activity",
+   "events": 402,
+   "strict_clean": 0,
+   "sources": {
+    "zeek_json": 263,
+    "suricata_eve": 87,
+    "dns_query": 52
+   },
+   "kinds": {
+    "class_mismatch": 402,
+    "enum_violation": 402,
+    "recommended_missing": 402,
+    "type_uid_mismatch": 402,
+    "unknown_attribute": 402,
+    "required_missing": 350
+   },
+   "problems": {
+    "class_mismatch: 4002 -> 4003": 402,
+    "enum_violation: class_uid=4002": 402,
+    "recommended_missing: answers": 402,
+    "recommended_missing: flag_ids": 402,
+    "recommended_missing: observables": 402,
+    "recommended_missing: opcode_id": 402,
+    "recommended_missing: proxy": 402,
+    "recommended_missing: query": 402,
+    "recommended_missing: query_time": 402,
+    "recommended_missing: rcode": 402,
+    "recommended_missing: rcode_id": 402,
+    "recommended_missing: response_time": 402,
+    "recommended_missing: status": 402,
+    "recommended_missing: status_code": 402,
+    "recommended_missing: status_detail": 402,
+    "recommended_missing: status_id": 402,
+    "recommended_missing: timezone_offset": 402,
+    "recommended_missing: transaction_id": 402,
+    "type_uid_mismatch: type_uid 400201 -> 400301": 402,
+    "unknown_attribute: metadata.original_format": 402,
+    "unknown_attribute: metadata.schema_version": 402,
+    "unknown_attribute: siem": 402,
+    "required_missing: connection_info.direction_id": 350
+   }
+  },
+  "4009": {
+   "target": "4009 email_activity",
+   "events": 1,
+   "strict_clean": 0,
+   "sources": {
+    "mail_gateway": 1
+   },
+   "kinds": {
+    "recommended_missing": 1,
+    "required_missing": 1,
+    "unknown_attribute": 1
+   },
+   "problems": {
+    "recommended_missing: command": 1,
+    "recommended_missing: dst_endpoint": 1,
+    "recommended_missing: email_auth": 1,
+    "recommended_missing: from": 1,
+    "recommended_missing: message_trace_uid": 1,
+    "recommended_missing: observables": 1,
+    "recommended_missing: protocol_name": 1,
+    "recommended_missing: smtp_hello": 1,
+    "recommended_missing: status_code": 1,
+    "recommended_missing: status_detail": 1,
+    "recommended_missing: status_id": 1,
+    "recommended_missing: timezone_offset": 1,
+    "recommended_missing: to": 1,
+    "required_missing: direction_id": 1,
+    "unknown_attribute: metadata.original_format": 1,
+    "unknown_attribute: metadata.schema_version": 1,
+    "unknown_attribute: siem": 1
+   }
+  },
+  "6003": {
+   "target": "6003 api_activity",
+   "events": 132,
+   "strict_clean": 0,
+   "sources": {
+    "mcp_agent": 65,
+    "cloudtrail": 43,
+    "vmware_vsphere": 18,
+    "k8s_audit": 2,
+    "opcua_audit": 2,
+    "m365_audit": 1,
+    "n8n_audit": 1
+   },
+   "kinds": {
+    "recommended_missing": 132,
+    "unknown_attribute": 132,
+    "required_missing": 128
+   },
+   "problems": {
+    "recommended_missing: http_request": 132,
+    "recommended_missing: http_response": 132,
+    "recommended_missing: observables": 132,
+    "recommended_missing: resources": 132,
+    "recommended_missing: status_code": 132,
+    "recommended_missing: status_detail": 132,
+    "recommended_missing: status_id": 132,
+    "recommended_missing: timezone_offset": 132,
+    "unknown_attribute: metadata.original_format": 132,
+    "unknown_attribute: metadata.schema_version": 132,
+    "unknown_attribute: siem": 132,
+    "recommended_missing: dst_endpoint": 114,
+    "required_missing: api.request.uid": 65,
+    "required_missing: api": 63
+   }
+  },
+  "6005": {
+   "target": "6005 datastore_activity",
+   "events": 29,
+   "strict_clean": 0,
+   "sources": {
+    "db_audit": 29
+   },
+   "kinds": {
+    "recommended_missing": 29,
+    "unknown_attribute": 29
+   },
+   "problems": {
+    "recommended_missing: database": 29,
+    "recommended_missing: databucket": 29,
+    "recommended_missing: http_request": 29,
+    "recommended_missing: http_response": 29,
+    "recommended_missing: observables": 29,
+    "recommended_missing: query_info": 29,
+    "recommended_missing: status_code": 29,
+    "recommended_missing: status_detail": 29,
+    "recommended_missing: status_id": 29,
+    "recommended_missing: table": 29,
+    "recommended_missing: timezone_offset": 29,
+    "recommended_missing: type_id": 29,
+    "unknown_attribute: metadata.original_format": 29,
+    "unknown_attribute: metadata.schema_version": 29,
+    "unknown_attribute: siem": 29
+   }
+  }
+ }
+}
