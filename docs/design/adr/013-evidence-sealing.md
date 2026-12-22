@@ -3,7 +3,7 @@
 **Status:** Accepted (2026-12-03), with the owner's answers to the six open questions (see "Owner answers").
 **Amendment 1** (accepted 2026-12-16, with the owner's answers): the newest version under the signature and a
 WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
-**Amendment 2** (proposed 2026-12-22, not accepted, nothing built): compacting WS-10's map; see "Amendment 2" below.
+**Amendment 2** (proposed 2026-12-22, owner questions answered the same day, not yet reviewed, nothing built): compacting WS-10's map; see "Amendment 2" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -957,9 +957,18 @@ can follow later.
 | One-year numbers on a real 62 GB map with a cold cache | A test host with the disk for it; until then no statement about it |
 | Host admin, compromised WS-10 | WP-6, WP-7 (unchanged) |
 
-### Open questions for the owner
+### Owner questions and answers (2026-12-22, relayed by the coordinator)
 
-None of these is decided. Steps 1 and 2 fit every answer; step 3 needs question 1.
+The owner chose option (a), the recommendation, for all six:
+
+1. **Size:** limit the waste. The file may be 1 GB or twice the live map, whichever is larger; the disk need is published.
+2. **Bursts:** split the limit. Sealing is never blocked for more than 1 s; the signature may come a few seconds later.
+3. **`inputs.log`:** keep the document ids for now, say so in the documentation, decide with the retention work.
+4. **Full recompute:** only on command.
+5. **Too little disk to compact:** keep sealing, with an error log, a metric and a `/health` warning.
+6. **Release:** all eight steps before a release is tagged.
+
+The questions as they were asked:
 
 **1. What should the 1 GB limit mean, now that the live map alone passes it after about 6 days at this rate?**
 
