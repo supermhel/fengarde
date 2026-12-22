@@ -1,4 +1,4 @@
-"""Zero-infra checks for the HA live lane's host side (CI job ha-live, README row cap-ha).
+"""Zero-infra checks for the HA live lane's host side (CI job ha-live, claim row cap-ha).
 
     python tools/test_ha_promotion.py
 

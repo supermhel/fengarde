@@ -141,8 +141,9 @@ console's views are in **[docs/guides/running-the-stack.md](docs/guides/running-
 ## What is real
 
 Summary of `main` (last tagged release: `v0.13.0`). Every capability and its limits are in the
-**[capability table](docs/guides/capabilities.md)**; if it disagrees with [SSOT.md](SSOT.md), SSOT wins. Detection numbers:
-**[`benchmark/`](benchmark/)**.
+**[capability table](docs/guides/capabilities.md)**; if it disagrees with [SSOT.md](SSOT.md), SSOT wins. CI checks the
+quoted wording of each row, and of the performance and evaluation claims on their own pages, against the claim
+register; other prose is not enforced row by row. Detection numbers: **[`benchmark/`](benchmark/)**.
 
 **Works and is checked by tests in CI** (each row says how far):
 

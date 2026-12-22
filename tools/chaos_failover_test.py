@@ -8,7 +8,7 @@ for the contract under test and why refused writes are not violations.
 Requires the HA profile (`make ha-up`). Skips cleanly without it; with
 FENGARDE_E2E_STRICT=1 (CI job ha-live, which boots the profile itself) a skip
 fails instead. Also times the promotion (tools/ha_promotion.py) and fails at
-8 s or more (README row cap-ha: under 8 s, CI-enforced).
+8 s or more (claim row cap-ha: under 8 s, CI-enforced).
 """
 from __future__ import annotations
 

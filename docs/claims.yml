@@ -618,7 +618,7 @@ claims:
     - path: infra/docker-compose.mtls.yml
   note: >-
     Added 2026-12-22 for the listener PR #322 shipped. The test runs real ws1 listeners on loopback with real TLS
-    handshakes and a generated test PKI. Not proven: a live stack with the overlay, or a real shipper (rsyslog,
+    handshakes, a generated test PKI and one RFC 3164 message. Not proven: RFC 5424 messages, a live stack with the overlay, or a real shipper (rsyslog,
     syslog-ng, Fluent Bit, Vector) as the client. Identity details are in row sender-identity-client-cert.
   exit: "Leaves PASS if the cited test fails. Path to a live claim: boot the hardened profile with the mtls overlay in CI and send one event from a real shipper."
 
@@ -695,7 +695,7 @@ claims:
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
   note: >-
-    The typed DAG with per-edge evidence is tested. The README row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/297 (~54%), 143/297 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real-capture PASS: the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
+    The typed DAG with per-edge evidence is tested. The capability table row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/297 (~54%), 143/297 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real-capture PASS: the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
   exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for the qualified row."
 
 - id: cap-ws9
@@ -767,7 +767,7 @@ claims:
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
   note: >-
-    Reworded 2026-12-15 (owner decision on the PR #327 review): the README states what CI enforces,
+    Reworded 2026-12-15 (owner decision on the PR #327 review): the row states what CI enforces,
     "promotion under 8 s, CI-enforced", with the values of the first CI run, instead of the recorded
     runs' "5-7 s in each of five consecutive master kills". History: on 2026-12-01 the README's "about
     1 s" was corrected to the recorded runs' 6-7 s (item 1) and 5-7 s (five soak rounds);
@@ -785,7 +785,7 @@ claims:
     not 700 alerts flowing through the pipeline as in the recorded run. Each kill waits until the master
     lists both replicas as online, as the recorded rounds waited for them. Each promotion is timed from
     the killed container's exit (State.FinishedAt) to the earliest +switch-master a Sentinel logs, both on
-    the Docker daemon's clock (tools/ha_promotion.py). 8 s or more fails: that is the README's bound.
+    the Docker daemon's clock (tools/ha_promotion.py). 8 s or more fails: that is the row's bound.
     Outside the 5-7 s seen so far (under 5 s, or from 7 s up to 8 s) the job passes with a visible GitHub
     ::warning:: annotation on the run. Under 5 s has been recorded at the same settings: 2.9 s under load
     in docs/design/ws8-shared-correlator-state.md, and 4.3-4.9 s above. Then opensearch-1 is killed, and WS-3's multi-node store
@@ -793,7 +793,7 @@ claims:
     makes a skip a failure. Scope: the job runs on pushes to main, manual
     runs and PRs that touch what the profile boots (job changes, output ha), not on every PR, and it is not
     a required check. It kills twice per run with probe traffic, not five times under 700 alerts at 1/s;
-    the README's "420 writes refused with NOREPLICAS" is the recorded run's, and says so.
+    the row's "420 writes refused with NOREPLICAS" is the recorded run's, and says so.
     First run: CI run 49611876435, job ha-live 152823623857, 2026-12-15 on PR #327 head 7c27dd91 (main
     with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
     after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
@@ -2138,7 +2138,7 @@ claims:
       cmd: python tools/test_hardened_env.py
     - path: docs/guides/hardened-profile.md
   note: >-
-    README row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
+    Capability table row "Hardened profile" (roadmap P2, 2026-12-04) summarises this row and
     hardened-profile-live: the CI job hardened-boot is a required check on main
     (branch protection, read 2026-12-04); wrong TOTP codes count toward the per-user
     login lockout (test_fix_mfa.py, case 3c); tools/hardened_env.py writes the env

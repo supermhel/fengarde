@@ -119,13 +119,13 @@ def planned_parsers_are_not_registered_and_snmp_netflow_read_mocks():
     """notdone-parsers: the capability table's 'Planned' row stays true while none of the four parsers exists."""
     planned = re.compile(r"snmp|netflow|ipfix|sflow|custom[_-]?json|json[_-]?custom|proxy|squid", re.I)
     hits = sorted(t for t in _registered_source_types() | _parser_modules() if planned.search(t))
-    assert not hits, (f"a planned parser now exists ({hits}): move the README 'Not done' row and register row "
+    assert not hits, (f"a planned parser now exists ({hits}): move the capability table's 'Not done' row and register row "
                       "notdone-parsers to what it does, with its contract test")
     ws1 = ROOT / "services" / "ws1-collectors"
     for name in ("snmp_collector.py", "netflow_collector.py"):
         src = (ws1 / "collectors" / name).read_text(encoding="utf-8")
         assert not re.search(r"^\s*(import socket|from socket\b|import pysnmp|from pysnmp)", src, re.M), \
-            f"{name} opens a socket or SNMP session now: the README's 'read mock files today' is stale"
+            f"{name} opens a socket or SNMP session now: the capability table's 'read mock files today' is stale"
     main = (ws1 / "main.py").read_text(encoding="utf-8")
     assert 'SnmpCollector(devices_file=str(MOCKS / "sample_snmp.json"))' in main, "ws1 SNMP is no longer the mock file"
     assert 'NetflowCollector(flows_file=str(MOCKS / "sample_netflow.json"))' in main, \
@@ -139,9 +139,9 @@ def s7_profinet_parser_is_deferred_and_netsyslog_covers_siemens_network_gear():
     """notdone-s7: no S7/PROFINET parser; the Siemens network components go to siemens_netsyslog and ruggedcom_ros."""
     types = _registered_source_types()
     hits = sorted(t for t in types | _parser_modules() if re.search(r"(^|_)s7(_|$)|s7comm|profinet", t, re.I))
-    assert not hits, f"an S7/PROFINET parser exists now ({hits}): move the README row and row notdone-s7"
-    assert "siemens_netsyslog" in types, "siemens_netsyslog is no longer registered: README row S7/PROFINET is stale"
-    assert "ruggedcom_ros" in types, "ruggedcom_ros is no longer registered: README row S7/PROFINET is stale"
+    assert not hits, f"an S7/PROFINET parser exists now ({hits}): move the capability table row and row notdone-s7"
+    assert "siemens_netsyslog" in types, "siemens_netsyslog is no longer registered: capability table row S7/PROFINET is stale"
+    assert "ruggedcom_ros" in types, "ruggedcom_ros is no longer registered: capability table row S7/PROFINET is stale"
 
 
 @case

@@ -5,8 +5,10 @@
 `/v1/ingest`), and REMOVES every host publish of those two services — in
 this profile the console and the HTTP ingest answer **only over TLS (443)**.
 Syslog (5514/udp, 5515/tcp) is not proxied and no longer published at all, so
-it is unreachable from outside the compose network until syslog-over-TLS
-(RFC 5425, a WP-1.2 follow-up) exists.
+it is unreachable from outside the compose network in this profile. Syslog over
+TLS (RFC 5425, port 6514) is a separate opt-in for the hardened profile
+(`make up-hardened MTLS=1`, a client certificate is required), see
+[hardened-profile.md](hardened-profile.md#sender-identity-by-client-certificate-adr-012-s2-m).
 
 > **Warning: loopback by default; do not expose the console on a LAN without authentication.**
 > Caddy publishes `127.0.0.1:443` (like the base file's console at
