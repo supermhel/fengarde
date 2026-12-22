@@ -153,14 +153,24 @@ and time zone. The script replaces the throwaway `fblabuser` password with
 `REDACTED-LAB-PASSWORD` in the copy it writes out (the count is in
 `environment.json`); everything else is still there.
 
-**There is no committed scrubber for this file format yet.** `records.ndjson` is
-Fluent Bit `out_file` text (lines like `winevtlog: [<timestamp>, {...}]`), not JSON
-lines, and `tools/alert_labeller.py` reads strict JSON lines, so it rejects the file.
-The B7 slice was scrubbed with a one-off script that is not in the repo. Until a
-record scrubber exists, nothing from a capture is committed. When one does, the
-owner reviews its output before it goes into a branch, and before the folder is
-shared or moved the first run should be searched for your Windows user name and your
-repo path (`output\` is git-ignored, but check). Keep the raw `output\` folder out of git.
+Scrub `records.ndjson` with `tools/scrub_capture.py`, from the repository root, into
+a folder outside the repository:
+
+```powershell
+python tools/scrub_capture.py --in lab\windows\sandbox\output\<run>\records.ndjson --out C:\fb-lab\scrubbed-<run>
+```
+
+It writes a scrubbed `records.ndjson` and `SCRUB-REPORT.md` (counts only). It replaces
+computer and account names (also 8.3 and slug forms), SIDs that are not Windows
+constants, profile paths, IP and MAC addresses, e-mail addresses, Windows Live device
+ids and the Sysmon GUID machine prefix, also inside encoded PowerShell commands, and
+it counts the scrubbing machine's own user and computer name as identifiers. It writes
+nothing when a line does not parse, a field it does not know holds a value, or an
+identifier is left after scrubbing. It cannot see a name that only appears in free
+text in a shape it has no pattern for, so **the owner reviews the output before any of
+it goes into a branch.** Only `records.ndjson` is scrubbed: the other files in the
+output folder are not, so never share them as they are. Keep the raw `output\` folder
+out of git.
 
 ## Limits
 

@@ -279,7 +279,7 @@ def test_readme():
     r = text(SB / "README.md").lower()
     for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
                  "scrub", "owner", "who runs it", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
-                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "no committed scrubber"):
+                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "tools/scrub_capture.py"):
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
         check(need in r, f"README must mention {need!r}")

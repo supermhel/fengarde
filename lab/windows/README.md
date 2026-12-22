@@ -183,6 +183,8 @@ controls that will use these shapes are not written yet (a separate work item).
 The throwaway `fblabuser` password appears in the captured command lines; the
 script replaces it with `REDACTED-LAB-PASSWORD` in the copy it writes out.
 Everything else identifying (computer name, account names, SIDs, LAN addresses) is
-still there. **Never commit a capture.** There is no committed scrubber for this
-format yet; any record entering the repository is scrubbed and reviewed by the
-owner first.
+still there. **Never commit a capture.** Scrub `records.ndjson` with
+`tools/scrub_capture.py` (see
+[`sandbox/README.md`](sandbox/README.md#before-anything-is-committed)); any record
+entering the repository is scrubbed with it and reviewed by the owner first. The
+owner's rule that a personal machine's captures are never published still holds.
