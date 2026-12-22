@@ -160,17 +160,34 @@ a folder outside the repository:
 python tools/scrub_capture.py --in lab\windows\sandbox\output\<run>\records.ndjson --out C:\fb-lab\scrubbed-<run>
 ```
 
-It writes a scrubbed `records.ndjson` and `SCRUB-REPORT.md` (counts only). It replaces
-computer and account names (also 8.3 and slug forms), SIDs that are not Windows
-constants, profile paths, IP and MAC addresses, e-mail addresses, Windows Live device
-ids and the Sysmon GUID machine prefix, also inside encoded PowerShell commands, and
-it counts the scrubbing machine's own user and computer name as identifiers. It writes
-nothing when a line does not parse, a field it does not know holds a value, or an
-identifier is left after scrubbing. It cannot see a name that only appears in free
-text in a shape it has no pattern for, so **the owner reviews the output before any of
-it goes into a branch.** Only `records.ndjson` is scrubbed: the other files in the
-output folder are not, so never share them as they are. Keep the raw `output\` folder
-out of git.
+It writes three files: the scrubbed `records.ndjson`, `SCRUB-REPORT.md` (counts only) and
+`REVIEW-LIST.txt` (every distinct command and text shape, with numbers folded and base64
+decoded, short enough to read from start to end). It replaces computer, domain and account
+names (also 8.3 and slug forms), SIDs that are not Windows constants, profile paths, IP and
+MAC addresses, e-mail addresses, Windows Live device ids, the Sysmon GUID machine prefix,
+and passwords, tokens and keys in known places on a command line, also inside encoded
+PowerShell commands. The scrubbing machine's own user and computer name count as
+identifiers too.
+
+It writes nothing when a line does not parse, when a field is unknown, when a record's
+text holds a value that is in none of its fields, or when the check of the result finds
+something suspicious. That check is separate from the detection and stricter, so it can
+also stop on harmless text; the message names the line and the field. A clean run is still
+**not** proof that nothing is left. These can get through:
+
+- a bare name in running text or in an argument the tool does not know (`echo annsmith`),
+  when nothing else in the capture says that it is a name;
+- a password in a place that does not say it is one (`mytool.exe Winter2026`), or one that
+  starts with `-` or `/`;
+- a free comment, and task, service, share or file names that say something;
+- text built from character codes, or in an encoding other than base64, hex, URL, JSON or
+  HTML escapes;
+- GUIDs that are not Sysmon's (a tenant or disk id), serial and phone numbers.
+
+Installed software, times, file hashes, process and logon ids stay as they are. So **the owner
+reviews the output before any of it goes into a branch**: read all of `REVIEW-LIST.txt`. Only
+`records.ndjson` is scrubbed: the other files in the output folder are not, so never share
+them as they are. Keep the raw `output\` folder out of git.
 
 ## Limits
 

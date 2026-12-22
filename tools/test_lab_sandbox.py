@@ -283,6 +283,11 @@ def test_readme():
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
         check(need in r, f"README must mention {need!r}")
+    # a scrubbed capture is not proven clean: the owner's review and what can still get through must stay in
+    flat = " ".join(r.replace("*", "").split())
+    for need in ("the owner reviews the output before any of it goes into a branch", "read all of `review-list.txt`",
+                 "not proof that nothing is left", "a password in a place that does not say it is one"):
+        check(need in flat, f"README must say {need!r}")
     # the scrub instruction must not point at the dangling B7 notes or claim the labeller accepts this file
     check("b7 notes" not in r, "README must not point at B7 notes that do not exist")
 

@@ -4,27 +4,30 @@
     python tools/scrub_capture.py --in <capture>/records.ndjson --out <folder outside the repo>
 
 Input lines look like ``winevtlog.0: [<epoch>, {json}]``. The output folder gets
-``records.ndjson`` (same line shape) and ``SCRUB-REPORT.md`` (counts only, no
-original value). Computer and domain names, user names (also their 8.3 and slug
-forms), SIDs that are not Windows constants, profile paths, MAC and IP addresses,
-e-mail addresses, Windows Live device ids and the machine prefix of Sysmon GUIDs
-become pseudonyms. Base64 command text is decoded, scrubbed and encoded again.
-The pseudonyms are HMAC-SHA256 under a random key that lives only in this
-process, so one run is consistent and two runs cannot be joined.
+``records.ndjson`` (same line shape), ``SCRUB-REPORT.md`` (counts only, no original
+value) and ``REVIEW-LIST.txt`` (every distinct command shape and text shape of the
+scrubbed records, short enough to read). Replaced by pseudonyms: computer and domain
+names, user names (also their 8.3 and slug forms), SIDs that are not Windows constants,
+profile paths, MAC and IP addresses, e-mail addresses, Windows Live device ids, the
+machine prefix of Sysmon GUIDs, and passwords, tokens and keys that stand in a known
+place on a command line. Base64 command text is decoded, scrubbed and encoded again.
+The pseudonyms are HMAC-SHA256 under a random key that lives only in this process, so
+one run is consistent and two runs cannot be joined.
 
 The user name, profile folder and computer name of the machine that runs the
 scrubber count as known identifiers too (``--no-local-identifiers`` turns that
 off); ``--user`` and ``--host`` add more.
 
-Fail closed. Nothing is written when a line does not parse, when a field this
-tool does not know holds a value, when a name or address field holds a shape it
-cannot read, or when the verify pass still finds a learned identifier or an
-identifier pattern. Error messages name the line, field and category, never the
-value. An output folder inside a git work tree is refused unless git ignores it.
+Fail closed. Nothing is written when a line does not parse, when a record has a field
+this tool does not know, when StringInserts or Message hold a value that is in no
+EventData field, when a name or address field holds a shape it cannot read, or when
+the check of the result (``scrub_verify.py``, which shares no pattern with the
+detection here) finds something that could identify. Error messages name the line,
+field and category, never the value. An output folder inside a git work tree is
+refused unless git ignores it.
 
-What it cannot find: an identifier that appears only in free text in a shape no
-pattern here covers (a bare host name in a command, a name hidden by an encoding
-other than base64). The owner reads the output before any of it is shared.
+What can still get through: ``NOT_COVERED`` below, repeated in every report. A person
+reads ``REVIEW-LIST.txt`` before any of the output is shared.
 
 Exit codes: 0 written, 1 refused (nothing written), 2 usage or unexpected error.
 """
@@ -43,21 +46,38 @@ import re
 import secrets
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Union
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from alert_labeller import _EMAIL_RE, _MAC_RE, _V6_RE, _is_v6  # noqa: E402
+from scrub_verify import (  # noqa: E402  (public Windows names only: the check shares no pattern)
+    GENERIC, MARK, PRIVATE_SUFFIXES, PUBLIC_DOMAINS, PUBLIC_USERS, TENANT_SUFFIXES, Verifier, public_host)
 
 OUT_RECORDS = "records.ndjson"
 OUT_REPORT = "SCRUB-REPORT.md"
+OUT_REVIEW = "REVIEW-LIST.txt"
+
+NOT_COVERED = (
+    "A bare name in running text or in an argument position this tool does not know (`echo annsmith`,",
+    "`myscript.cmd srv01`), when no field, path or known argument of the capture holds the same name.",
+    "A free comment (`net user x /comment:...`), a task, service, share or file name that says something.",
+    "A secret in a place that does not say it is one (`mytool.exe Winter2026`), and a password that",
+    "starts with `-` or `/`.",
+    "Encodings other than base64, hex, URL, JSON and HTML escapes; text built from character codes.",
+    "GUIDs that are not Sysmon's and do not start with the Sysmon machine prefix (a tenant or disk id).",
+    "Phone numbers, serial numbers, an IP address written as one number, and a two-letter name part.",
+    "Company, product and file names of installed software, the message language, times, process and",
+    "logon ids and file hashes stay as they are.",
+)
 
 _LINE_RE = re.compile(r"^(winevtlog(?:\.\d+)?): \[(\d+(?:\.\d+)?), (\{.*\})\]$")
 _CHANNELS = ("Security", "System", "Microsoft-Windows-Sysmon/Operational")
 
 # --------------------------------------------------------------- schema --------
 # Every field this tool accepts, with the kind that says what it may hold. A field
-# that is not listed stops the run unless it is empty, "-", null or a boolean.
+# that is not listed always stops the run: its name alone may say something.
 _TOP = {
     "ProviderName": "text", "ProviderGuid": "text", "Qualifiers": "text", "EventID": "text",
     "Version": "text", "Level": "text", "Task": "text", "Opcode": "text", "Keywords": "text",
@@ -88,11 +108,12 @@ _SECURITY = {
     **_kinds("ip", "IpAddress"),
     **_kinds("nodn", "MemberName AllowedToDelegateTo"),
     **_kinds("credential", "TargetName"),
+    **_kinds("home", "HomeDirectory HomePath ProfilePath"),
     **_kinds("text", """AccountExpires AuthenticationPackageName CallerProcessId CallerProcessName ClientProcessId
-        CommandLine CountOfCredentialsReturned Dummy ElevatedToken FailureReason HomeDirectory HomePath
+        CommandLine CountOfCredentialsReturned Dummy ElevatedToken FailureReason
         ImpersonationLevel IpPort KeyLength LmPackageName LogonGuid LogonHours LogonProcessName LogonType
         NewProcessId NewProcessName NewUacValue OldUacValue ParentProcessName PasswordLastSet PrimaryGroupId
-        PrivilegeList ProcessCreationTime ProcessId ProcessName ProfilePath ReadOperation RemoteCredentialGuard
+        PrivilegeList ProcessCreationTime ProcessId ProcessName ReadOperation RemoteCredentialGuard
         RestrictedAdminMode ReturnCode ScriptPath Status SubStatus SubjectLogonId TargetLinkedLogonId
         TargetLogonGuid TargetLogonId TokenElevationType TransmittedServices Type UserAccountControl
         UserParameters VirtualAccount"""),
@@ -102,56 +123,164 @@ _SYSTEM = {
     10016: {**_kinds("text", "param1 param2 param3 param4 param5 param9 param10 param11"),
             "param6": "domain", "param7": "user", "param8": "sid"},
 }
-_KNOWN_KEYS = frozenset(_TOP) | frozenset(_SYSMON) | frozenset(_SECURITY) | frozenset(k for d in _SYSTEM.values() for k in d)
+# Events that Windows writes without EventData: the kind of each StringInserts value.
+# Any other record without EventData stops the run, because nothing says what its text holds.
+_NO_DATA = {("System", 7023): ("service", "text", "service")}   # service name, error number, service key in hex
 
 # ------------------------------------------------------- public constants ------
-_PUBLIC_USERS = frozenset(s.casefold() for s in (
-    "SYSTEM", "LOCAL SERVICE", "NETWORK SERVICE", "ANONYMOUS LOGON", "Lokaler Dienst", "Netzwerkdienst",
-    "ANONYMOUS-ANMELDUNG", "Administrator", "Administrators", "Administratoren", "Guest", "Guests", "Gast",
-    "DefaultAccount", "defaultuser0", "Users", "Benutzer", "None", "Kein", "Backup Operators",
-    "Sicherungs-Operatoren", "ContainerAdministrator", "ContainerUser", "TrustedInstaller", "Everyone",
-    "LocalSystem", "Public", "Default", "Default User", "All Users", "Shared"))
-_PUBLIC_DOMAINS = frozenset(s.casefold() for s in (
-    "WORKGROUP", "NT AUTHORITY", "NT-AUTORITÄT", "NT SERVICE", "NT VIRTUAL MACHINE", "Builtin", "VORDEFINIERT",
-    "Window Manager", "Font Driver Host", "User Manager", "localhost", "."))
 # Fluent Bit mangles the umlaut of "NT-AUTORITÄT" into other code points.
 _MANGLED_AUTHORITY_RE = re.compile(r"^NT.?AUTORIT.{0,2}T$", re.I)
 _VIRTUAL_ACCOUNT_RE = re.compile(r"^(?:DWM|UMFD)-\d+$", re.I)
 _CONSTANT_RE = re.compile(r"^(?:-|%%\d+|%\{S-[\d-]+\}|NULL SID)?$")
-# Names too common to search for inside other words; they are matched as whole words only.
-_GENERIC = frozenset(("user", "host", "admin", "test", "lab", "local", "service", "system", "account", "default",
-                      "public", "owner", "guest", "work", "home", "utility"))
-_PUBLIC_URL_SUFFIXES = ("microsoft.com", "windows.com", "windows.net", "w3.org", "example.com", "example.org",
-                        "example.net")
+# Words of commands and paths. Never learned from free text, where a wrong guess would rewrite every command.
+_COMMON = GENERIC | frozenset("""exe com bat cmd dll ps1 vbs txt log csv xml json zip dir type copy move del echo exit start call set
+    for not ran run get query add delete create show list view all any this that with from into name names file files data temp tmp
+    new old backup bin src out build docs documents downloads desktop pictures music videos appdata roaming programs program windows
+    system32 powershell pwsh net user users active yes true false null nul sc reg use share print open read write""".split())
 _NO_MAC = ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff")
 
 _PUBLIC_SID_RE = re.compile(
     r"^S-1-(?:0-0|1-0|2-[01]|3-\d+|5-(?:\d|1\d|20)|5-32-\d+|5-64-\d+|5-80-0|5-90-0(?:-\d+)?|5-93-2-[12]"
     r"|5-96-0(?:-\d+)?|5-113|5-114|16-\d+)$", re.I)
-_SID_ANY_RE = re.compile(r"(?<![A-Za-z0-9-])S-1-\d+(?:-\d+)+(?![\d-])", re.I)   # also after "_"
-_IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
-_GUID_RE = re.compile(r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{8})(-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+_SID_ANY_RE = re.compile(r"S-1-\d+(?:-\d+)+", re.I)   # also glued: "TaskUserS-1-5-21-...-1001Core"
+_IPV4_RE = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+_PRIVATE_QUAD_RE = re.compile(r"(?<!\d)((?:10([-_.])\d{1,3}|172([-_.])(?:1[6-9]|2\d|3[01])|192([-_.])168|169([-_.])254)"
+                              r"(?:[-_.]\d{1,3}){2})(?!\d)")
+_WINSXS_RE = re.compile(r"_[0-9a-f]{16}_$", re.I)
+_V6_RUN_RE = re.compile(r"[0-9A-Fa-f]{0,4}(?::{1,2}[0-9A-Fa-f]{1,4}){1,8}(?:::)?")
+_MAC_RE = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}([:._ -]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+    r"|(?<![0-9A-Fa-f.:-])[0-9A-Fa-f]{4}([.:-])[0-9A-Fa-f]{4}\2[0-9A-Fa-f]{4}(?![0-9A-Fa-f:-])"
+    r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{6}[:-][0-9A-Fa-f]{6}(?![0-9A-Fa-f-])"
+    r"|(?:(?<![0-9A-Za-z-])|(?<=0x)|(?<=0X))(?=[0-9]*[A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Za-z])")
+_GUID_RE = re.compile(r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{8})(-?)([0-9A-Fa-f]{4}\2[0-9A-Fa-f]{4}\2[0-9A-Fa-f]{4}\2[0-9A-Fa-f]{12})"
                       r"(?![0-9A-Fa-f])")
 _WINDOWS_LIVE_RE = re.compile(r"(WindowsLive:\((?:cert|token)\):name=)([A-Za-z0-9_-]+)", re.I)
+_LIVE_TARGET_RE = re.compile(r"WindowsLive:\((?:cert|token)\):name=[A-Za-z0-9_-]+(?:;serviceuri=(\*|[A-Za-z0-9.-]+))?", re.I)
 _PUBLIC_CREDENTIALS = frozenset(("windowslive:target=virtualapp/didlogical",))
-_UNC_RE = re.compile(r"(?<![\\\w:.%])\\\\(?![?.]\\)([A-Za-z0-9][A-Za-z0-9_.-]*)")
-_URL_RE = re.compile(r"\b(?:https?|ftp|ldaps?|smb|wss?)://(?:[^/\s\"'@]*@)?([A-Za-z0-9._-]+)", re.I)
-# Like alert_labeller's, but any number of separators: a path quoted twice has four backslashes.
+
+# ---- hosts
+_UNC_RE = re.compile(r"(?<![\w\\:.%])(?:\\{2,}[?.]\\+UNC\\+|\\{2,}(?![?.]\\))([A-Za-z0-9][A-Za-z0-9_.-]*)", re.I)
+_SLASH_UNC_RE = re.compile(r"(?:(?<=[\s\"'=(])|^)//([A-Za-z0-9][A-Za-z0-9_.-]*)/")
+_URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://(?:([^/\s\"'@:]*)(?::([^/\s\"'@]*))?@)?(?:\[[^\]]*\]|([A-Za-z0-9._-]+))", re.I)
+_FQDN_RE = re.compile(r"(?<![\w.-])(?:[\w-]+\.)+(?:%s)(?![\w-]|\.\w)" % "|".join(
+    [re.escape(s) for s in TENANT_SUFFIXES] + list(PRIVATE_SUFFIXES)), re.I)
+_PUBLIC_FQDN_RE = re.compile(   # one case only: "System.Net" and "COMMAND.COM" are no hosts
+    r"(?<![\w.\\/@-])(?!(?:more|tree|mode|chcp|format|command|diskcomp|diskcopy|graftabl|edit)\.com)"
+    r"((?:[a-z0-9-]+\.)+(?:com|org|net|de|eu|io|at|ch|fr|uk|us|info|biz|cloud|dev|app)"
+    r"|(?:[A-Z0-9-]+\.){2,}(?:COM|ORG|NET|DE|EU|IO|AT|CH|FR|UK|US|INFO|BIZ|CLOUD|DEV|APP))(?![\w.-])")
+_DEFAULT_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?!WIN-?(?:X|ARM)?(?:32|64|86)(?![0-9A-Z]))"
+                              r"(?:DESKTOP|LAPTOP|WIN|PC|NB|SRV|WS|VM|MININT|EC2AMAZ)-(?=[A-Z]*\d)[A-Z0-9]{5,15}(?![A-Za-z0-9])", re.I)
+# ---- folders that carry an account name; any number of separators, a path quoted twice has four backslashes
 _PROFILE_RE = re.compile(
-    r"((?:[A-Za-z]:)?[\\/]+Users[\\/]+|/home/)"
-    r"([^\\/\s\"':*?<>|,;](?:[^\\/\"':*?<>|,;\r\n]{0,62}[^\\/\s\"':*?<>|,;])?(?=[\\/\"'\r\n]|$)"
-    r"|[^\\/\s\"':*?<>|,;]+)", re.I)
-_URL_PROFILE_RE = re.compile(r"(?:%5C|%2F)Users(?:%5C|%2F)+((?:(?!%5C|%2F)[^\\/\s\"'&?#])+)", re.I)
-# a computer named as an argument: PowerShell -ComputerName, wmic /node:, /computer:
-_HOST_ARG_RE = re.compile(r"(?:(?<![\w-])-(?:ComputerName|Server)[ \t:]+|/(?:node|computer):)[\"']?"
-                          r"(?![%$\-.(@{\\])([A-Za-z0-9][A-Za-z0-9_.-]*)", re.I)
-# [ \t], not \s: "net user" at the end of a Message line must not swallow the next label.
-_USER_ARG_RE = re.compile(r"(?:/user:|[ \t]-(?:user|username)[ \t]+)[\"']?((?:[^\\/\s\"'*?]+\\)?[^\\/\s\"'*?]+)", re.I)
-_NET_USER_RE = re.compile(r"\bnet1?(?:\.exe)?[\"']?[ \t]+user[ \t]+(?![/\-*%$])([^\s\"'/\\]+)", re.I)
-_SLUG_PROFILE_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]--Users-")
-_ENCODED_FLAG_RE = re.compile(r"(?<![\w-])[-/](e[a-z]{0,13})[ \t]+[\"']?([A-Za-z0-9+/]{8,}={0,2})", re.I)
-_VERSION_LABEL = "FileVersion: "   # how a Sysmon message writes the FileVersion field
+    r"(?:[\\/]+(?:Users|Benutzer|Documents and Settings|Dokumente und Einstellungen|Utilisateurs|Usuarios)\$?"
+    r"|(?:(?<=[\s\"'=:,;(>])|^|(?<![\w\\/])[\\/]{2,}[\w.-]+)[\\/]+(?:home|homes|homedirs?|userhomes|profiles?|userdata|userprofiles?)\$?)"
+    r"[\\/]+([^\\/\"\r\n]*)(?=([\\/\"\r\n]|$))", re.I)   # the separator stays, the next path may start with it
+_ONEDRIVE_RE = re.compile(r"OneDrive - ([^\\/\"\r\n:*?<>|]+)", re.I)   # the folder is named after the company
+_SHAREPOINT_RE = re.compile(r"/personal/([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)", re.I)
+_FOLDER_VARIABLE_RE = re.compile(r"%\w+%|\$\{?env:\w+\}?|\$\{?user(?:name)?\}?|\$_(?:\.\w+)*|\$\(.*|<[^<>]*>|\{\d*\}|\*", re.I)
+_MAIL_RE = re.compile(r"([^\s\"'<>()\[\]{},;:=@\\/|&%]+)@(?!v?\d+\.\d|latest\b)([A-Za-z0-9_][\w.-]*)")
+# ---- arguments
+_VALUE = r"(?:\\?\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s\"',;&|<>(){}]+)"
+_LIST = rf"@?\(?[ \t]*{_VALUE}(?:[ \t]*,[ \t]*{_VALUE})*"
+_VALUE_RE = re.compile(_VALUE)
+_HOST_OPTION_RE = re.compile(rf"(?<![\w-])(?:--?|/)"
+                             r"(?:comp(?:u(?:t(?:er?\w*)?)?)?|cn|server\w*|node|machine\w*|host(?:name)?|dnshostname|vmname|dc|domain)"
+                             rf"(?:[ \t]*[:=][ \t]*|[ \t]+)({_LIST})", re.I)
+_USER_OPTION_RE = re.compile(rf"(?<![\w-])(?:--?|/)"
+                             r"(?:user(?:name|id|principalname)?|cred(?:ential)?|login(?:name)?|logon(?:name)?|account(?:name)?"
+                             rf"|members?|identity|samaccountname|runasuser|owner)(?:[ \t]*[:=][ \t]*|[ \t]+)({_LIST})", re.I)
+_USER_PAIR_RE = re.compile(rf"(?<![\w-])(?:user|username|user[_ ]?id|uid|login|account|accountname|owner|samaccountname)(?:\\?[\"'])?"
+                           rf"(?:[ \t]*=[ \t]*|[ \t]*:[ \t]*(?=\\?[\"']))({_VALUE})", re.I)
+_HOST_PAIR_RE = re.compile(rf"(?<![\w-])"
+                           r"(?:computer|computername|host|hostname|server|servername|machine|machinename|data source|domain)"
+                           r"(?:\\?[\"'])?"
+                           rf"(?:[ \t]*=[ \t]*|[ \t]*:[ \t]*(?=\\?[\"']))({_VALUE})", re.I)
+_SECRET_WORD = (r"(?:password|passwort|passwd|passphrase|kennwort|pass|pwd|secret|api[_-]?key|access[_-]?key|account[_-]?key"
+                r"|key[_-]?material|recovery[_-]?key|(?<!publickey)token|bearer|psk|ntlm|rc4|aes128|aes256)")
+_SECRET_VALUE = r"(?:\\?\"[^\"\r\n]*\"|\\?'[^'\r\n]*'|(?!\()[^\s\"';&|<>]+)"   # a password may hold a comma or a bracket
+_SECRET_NAME = rf"[\w.-]*?(?:{_SECRET_WORD}|(?<![A-Za-z])(?:sig|pw))(?:value|text|plain|in|out)?"
+_SECRET_PAIR_RE = re.compile(rf"(?:(?<![A-Za-z])|(?<=[_-])){_SECRET_NAME}(?:\\?[\"'])?[ \t]*"
+                             rf"(?:=|:(?!/|\\(?![\"'])))[ \t]*({_SECRET_VALUE})", re.I)
+_SECRET_OPTION_RE = re.compile(rf"(?<![\w-])(?:--?|/){_SECRET_NAME}[ \t]+(?![-/])({_SECRET_VALUE})", re.I)
+_SETX_RE = re.compile(rf"\bsetx?(?:\.exe)?[ \t]+[\"']?{_SECRET_NAME}[\"']?[ \t]+(?![=/])({_SECRET_VALUE})", re.I)
+_NUMERIC_KEY_RE = re.compile(r"(?<!\d)(\d{6}(?:-\d{6}){7})(?!\d)")   # a BitLocker recovery key
+# reg add ... /v DefaultPassword ... /d value; Set-ItemProperty ... -Name DefaultPassword -Value value
+_REG_VALUE_RE = re.compile(rf"(?:/v|-Name)[ \t]+[\"']?([\w.-]+)[\"']?(?=[ \t])"
+                           rf"[^\r\n&|]*?[ \t](?:/d|-Value)[ \t]+({_SECRET_VALUE})", re.I)
+_CREDENTIAL_CALL_RE = re.compile(r"(?:PSCredential|NetworkCredential)[ \t]*\(?[ \t]*[\"']([^\"'\r\n]+)[\"']"
+                                 r"(?:[ \t]*,[ \t]*[\"']([^\"'\r\n]+)[\"'])?", re.I)
+_CONNECT_CALL_RE = re.compile(r"(?:GetHostEntry|GetHostAddresses|GetHostByName|GetHostByAddress|TcpClient|UdpClient|\.Connect"
+                              r"|ConnectAsync|BeginConnect"
+                              r"|\.Send(?:PingAsync)?)[ \t]*\([ \t]*[\"']([\w.-]+)", re.I)
+_HOST_PORT_RE = re.compile(r"(?<![\w:\\/.@-])([A-Za-z][\w.-]*):"
+                           r"(?:2[1235]|53|80|88|135|139|389|443|445|636|1433|3306|3389|5432|598[56]|8080|8443)(?![\w:])")
+_LOGIN_AT_RE = re.compile(r"(?<![\w/:@.-])(?:([\w.-]+)/)?(?!(?:mailto|sip|sips|xmpp|acct|smtp):)"
+                          r"([\w.-]+):([^\s@\"'/]+)@(?=[\w.-]+)", re.I)
+_GRANT_RE = re.compile(r"/(?:grant|deny|remove|setowner|findsid|substitute|g|p)(?::[rgd])?"
+                       r"[ \t]+[\"']?((?:[^\s\"':*\\/]+\\{1,2})?[^\s\"':*\\/]+)(?=[:\"']|[ \t]|$)", re.I)
+_WMIC_NAME_RE = re.compile(r"\bwhere[ \t]+[(\"' ]*(?:name|caption|fullname)[ \t]*(?:=|like)[ \t]*[\"'\\]*([^\"'\\\r\n)]+)", re.I)
+_FILTER_RE = re.compile(r"\b(name|samaccountname|username|userprincipalname|displayname|owner|mail"
+                        r"|computername|pscomputername)[ \t]+-c?(?:eq|like|match)"
+                        r"[ \t]+[\"']+([^\"'\r\n]+)", re.I)
+# (what must be in the text, pattern, kind of each group)
+_PLACES: tuple[tuple[str, re.Pattern, tuple[str, ...]], ...] = tuple((n, re.compile(p, re.I), k) for n, p, k in (
+    ("-p", rf"(?<!\S)-[ul][ \t]+({_VALUE})[^\r\n&|]*?[ \t]-p[ \t]+(?!-)({_SECRET_VALUE})", ("user", "secret")),
+    ("dc=", r"(?<![\w-])cn=([^,\"'/\r\n]+)", ("user",)),
+    ("dc=", r"(?<![\w-])(?:dc|ou)=([^,\"'/\r\n\s]+)", ("host",)),
+    ("user.", rf"\buser\.(?:name|email)(?:[ \t]+|=)({_VALUE})", ("user",)),
+    ("rename", rf"\brename-computer\b[^\r\n&|]*?-newname[ \t]+({_VALUE})", ("host",)),
+    ("rename", rf"\bcall[ \t]+rename[ \t]+({_VALUE})", ("host",)),
+    ("obj=", rf"\bobj=[ \t]*({_VALUE})", ("user",)),
+    ("wlan", rf"\b(?:ssid|name|profile)=({_VALUE})", ("host",)),
+    ("/fullname:", rf"/fullname:({_VALUE})", ("user",)),
+    ("address=", rf"\b(?:connect|listen)address=({_VALUE})", ("host",)),
+    ("peerlist:", rf"peerlist:({_VALUE})", ("host",)),
+    ("/", r"(?<![\w/\\.-])(?:cifs|termsrv|mssqlsvc|wsman|rpcss|ldap|krbtgt)/([\w.-]+)", ("host",)),
+    ("cookie", r"\bcookie:[ \t]*([^\"'\r\n]+)", ("secret",)),
+))
+_SSH_TAKES_VALUE = frozenset("liopPFJLRDbcmSW")   # options of ssh and scp that are followed by a value
+_TOKEN_RE = re.compile(
+    r"(AKIA[0-9A-Z]{12,}|ASIA[0-9A-Z]{12,}|gh[opsur]_\w{16,}|github_pat_\w{16,}|glpat-[\w-]{12,}|xox[a-z]-[\w-]{8,}|AIza[\w-]{20,}"
+    r"|\bsk-[\w-]{16,}|eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]*|\b[0-9A-Fa-f]{32}:[0-9A-Fa-f]{32}\b)"
+    r"|\b(?:Bearer|Basic)[ \t]+([^\s\"'$]{6,})")
+# program -> (options that name an account, a computer, a secret)
+_PROGRAMS: dict[str, tuple[str, str, str]] = {
+    **dict.fromkeys("""schtasks tasklist taskkill systeminfo driverquery gpresult getmac openfiles eventcreate whoami
+                       csvde ldifde""".split(),
+                    ("u ru", "s", "p rp")),
+    **dict.fromkeys("dsquery dsadd dsmod dsget".split(), ("u name samid upn fn ln display email", "s", "p pwd")),
+    "setspn": ("L R", "", ""),
+    "mstsc": ("", "v", ""), "winrs": ("u", "r", "p"), "wevtutil": ("u", "r", "p"), "shutdown": ("", "m", ""),
+    **dict.fromkeys("psexec psexec64 pskill pslist psservice psloggedon psinfo paexec".split(), ("u", "", "p")),
+    **dict.fromkeys("plink pscp psftp putty kitty".split(), ("l", "", "pw")), **dict.fromkeys(("ssh", "scp", "sftp"), ("l", "", "")),
+    "sshpass": ("", "", "p"), "manage-bde": ("", "", "rp pw"), "takeown": ("u", "s", "p"),
+    "wsl": ("u", "", ""), "sudo": ("u", "", ""), **dict.fromkeys(("curl", "wget"), ("u", "", "")),
+    **dict.fromkeys(("mysql", "mysqldump"), ("u", "h", "p")), **dict.fromkeys(("psql", "pg_dump"), ("U", "h", "")),
+    **dict.fromkeys(("sqlcmd", "osql", "bcp"), ("U u", "S s", "P p")), "nltest": ("", "server dsgetdc", ""),
+    "cmdkey": ("user", "add generic delete", "pass"),
+    **dict.fromkeys("crackmapexec nxc netexec evil-winrm smbclient xfreerdp rdesktop".split(), ("u U d", "i v", "p H")),
+    **dict.fromkeys("7z 7za 7zr rar winrar".split(), ("", "", "p hp")),
+    **dict.fromkeys("net net1 msg query su chown icacls cacls convertto-securestring get-credential".split(), ("", "", "")),
+    **dict.fromkeys("""ping tracert traceroute pathping nslookup telnet ftp tftp psping test-connection test-netconnection tnc
+        resolve-dnsname enter-pssession etsn nc ncat nmap nbtstat test-wsman get-adcomputer remove-computer finger quser
+        qwinsta dig new-pssession new-cimsession dnscmd""".split(),
+                    ("", "", "")),
+}
+_FIRST_HOST_ONLY = frozenset("ssh sftp nc ncat telnet enter-pssession etsn new-pssession new-cimsession dnscmd".split())
+_HOST_PROGRAMS = _FIRST_HOST_ONLY | frozenset("""ping tracert traceroute pathping nslookup ftp tftp psping test-connection
+    test-netconnection tnc resolve-dnsname nmap nbtstat test-wsman get-adcomputer remove-computer finger quser qwinsta dig""".split())
+_GLUED = frozenset("7z 7za 7zr rar winrar mysql mysqldump".split())
+_CMDLET = r"(?:new|get|set|remove|enable|disable|add|rename|unlock|search)-(?:local|ad)(?:user|account\w*|group\w*|serviceaccount)"
+_PROGRAM_RE = re.compile(rf"(?<![\w.-])({'|'.join(sorted(map(re.escape, _PROGRAMS), key=len, reverse=True))}|{_CMDLET})"
+                         r"(?:\.exe|\.com)?(?=[\"']?(?:\s|$))[\"']?", re.I)
+_ARG_RE = re.compile(r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|;(?=\S)|[^\s&|<>;])+")
+_ENCODED_FLAG_RE = re.compile(r"(?<![\w-])[-/](e[a-z]{0,13})[ \t:]+[\"']?([A-Za-z0-9+/_-]{8,}={0,2})", re.I)
 _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
+_B64_CALL_RE = re.compile(r"FromBase64String\(\s*[\"']([A-Za-z0-9+/]+={0,2})[\"']", re.I)
+_VARIABLE_RE = re.compile(r"%\w+%|%%?\w|\$\(.*"
+                          r"|\$\{?(?:env:)?(?:p|pw|pass\w*|pwd\w*|cred\w*|secret\w*|sec\w*|token\w*|key\w*|_)\}?", re.I)
+_VERSION_LABEL = "FileVersion: "   # how a Sysmon message writes the FileVersion field
 
 _IP = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
@@ -165,11 +294,11 @@ def _safe_name(key: str) -> str:
 
 
 def _public_user(value: str) -> bool:
-    return bool(_CONSTANT_RE.match(value) or value.casefold() in _PUBLIC_USERS or _VIRTUAL_ACCOUNT_RE.match(value))
+    return bool(_CONSTANT_RE.match(value) or value.casefold() in PUBLIC_USERS or _VIRTUAL_ACCOUNT_RE.match(value))
 
 
 def _public_domain(value: str) -> bool:
-    return bool(_CONSTANT_RE.match(value) or value.casefold() in _PUBLIC_DOMAINS or _MANGLED_AUTHORITY_RE.match(value))
+    return bool(_CONSTANT_RE.match(value) or value.casefold() in PUBLIC_DOMAINS or _MANGLED_AUTHORITY_RE.match(value))
 
 
 def _parse_ip(value: str) -> Optional[_IP]:
@@ -190,8 +319,8 @@ def _public_ip(ip: _IP) -> bool:
     if ip.is_unspecified or ip.is_loopback:
         return True
     if ip.version == 4:
-        # multicast group addresses and the netmask / broadcast shapes
-        return ip.is_multicast or str(ip).startswith("255.")
+        # multicast group addresses, the netmask / broadcast shapes, and "4.0.0.0" (a version or a whole /8)
+        return ip.is_multicast or str(ip).startswith("255.") or str(ip).endswith(".0.0.0")
     # ff02::1 style groups; a solicited-node group (ff02::1:ffxx:xxxx) carries host bits
     return ip.is_multicast and not str(ip).startswith("ff02::1:ff")
 
@@ -215,17 +344,19 @@ def _decode_b64(token: str) -> Optional[tuple[str, str]]:
 
 def _encoded_flags(text: str) -> Iterator[str]:
     """Arguments of PowerShell's -EncodedCommand (any prefix of the name, or -ec)."""
-    if not re.search(r"powershell|pwsh", text, re.I):
-        return
+    shell = re.search(r"powershell|pwsh", text, re.I)
     for m in _ENCODED_FLAG_RE.finditer(text):
         flag = m.group(1).lower()
+        if not (shell or flag.startswith("enc")):
+            continue
         if flag == "ec" or "encodedcommand".startswith(flag):
             yield m.group(2)
 
 
 def _encoded(text: str, depth: int) -> Iterator[tuple[str, str, str]]:
     """(token, decoded text, encoding) of every base64 run that holds text."""
-    for token in dict.fromkeys([*(m.group(0) for m in _B64_RE.finditer(text)), *_encoded_flags(text)]):
+    tokens = [*(m.group(0) for m in _B64_RE.finditer(text)), *_encoded_flags(text), *(m.group(1) for m in _B64_CALL_RE.finditer(text))]
+    for token in dict.fromkeys(tokens):
         decoded = _decode_b64(token)
         if decoded:
             if depth >= 3:
@@ -233,46 +364,257 @@ def _encoded(text: str, depth: int) -> Iterator[tuple[str, str, str]]:
             yield token, decoded[0], decoded[1]
 
 
-def _profiles(text: str) -> Iterator[tuple[str, str]]:
-    """(folder name, what follows it) for every Windows, POSIX or URL-encoded profile path."""
-    for m in _URL_PROFILE_RE.finditer(text):
-        yield m.group(1), "/"
+def _unescaped(text: str) -> str:
+    """The text with URL (also twice encoded) and JSON escapes undone, to learn from; never written."""
+    for _ in range(3):
+        plain = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), unquote(text))
+        if plain == text:
+            break
+        text = plain
+    return text
+
+
+def _profiles(text: str) -> Iterator[tuple[str, bool]]:
+    """(folder name, is its end certain) for every folder directly under a profile root."""
     for m in _PROFILE_RE.finditer(text):
-        # "...\SAM\Domains\Account\Users\Names" is a registry key, not a profile folder
-        if m.group(1)[1:2] != ":" and text[max(m.start() - 8, 0):m.start()].casefold() == "\\account":
+        folder, end = m.group(1), m.group(2)
+        before = re.sub(r"[\\/]+", "/", text[max(m.start(1) - 60, 0):m.start(1)]).casefold()
+        if before.endswith("domains/account/users/"):   # a registry key: only what follows "Names\" is an account
+            if folder.casefold() == "names" and end in "\\/" and end:
+                yield re.split(r"[\\/\s\"']", text[m.end():].lstrip("\\/"), maxsplit=1)[0], True
+            if folder.casefold().startswith("names") or re.match(r"[0-9a-f]{8}\b", folder, re.I):
+                continue
+        certain = end in ("\\", "/") and not (re.search(r"[:*?<>|&]|'(?!\w)", folder) or folder.endswith(" "))
+        if not certain:
+            folder = re.split(r"\s+(?=[-/&|<>]|\S?:)|[&|<>)\]}*?:]|'(?!\w)", folder)[0]
+        folder = folder.strip(" ',;.")
+        if folder and not _FOLDER_VARIABLE_RE.fullmatch(folder):
+            yield folder.strip("${}"), certain
+
+
+_TRANSLIT = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "ø": "oe", "å": "aa", "æ": "ae",
+             "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th"}
+
+
+def _fuzzy_re(name: str) -> str:
+    """A name with letters outside ASCII, also decomposed, transliterated, stripped or mangled by the shipper."""
+    out = []
+    for c in unicodedata.normalize("NFC", name.lower()):
+        if c.isascii():
+            out.append(re.escape(c))
             continue
-        who = m.group(2)
-        if not who.startswith(("%", "$", "{", "<")):
-            yield who, text[m.end():m.end() + 1]
+        plain = unicodedata.normalize("NFD", c)
+        forms = {c, plain, plain[0], _TRANSLIT.get(c, c)}
+        out.append(f"(?:{'|'.join(sorted(map(re.escape, forms), key=len, reverse=True))}|[\ue000-\uf8ff\ufffd?_]{{1,2}})")
+    return "".join(out)
 
 
-def _name_variants(value: str) -> set[str]:
-    """The spellings Windows and tools give one account: joined, slugged, URL-encoded."""
+def _name_parts(value: str) -> list[str]:
+    parts = re.split(r"[\s._\-,;'’()]+", value)
+    return [p for p in parts if len(p) >= 3 and p.casefold() not in _COMMON and not p.isdigit()]
+
+
+def _name_variants(value: str, parts: bool) -> set[str]:
+    """The spellings Windows and tools give one account: joined, slugged, URL-encoded, and each part."""
     out = {value}
-    parts = [p for p in re.split(r"[ ._-]+", value) if p]
-    if len(parts) > 1:
-        out.update(sep.join(parts) for sep in ("", " ", "-", "_", ".", "%20", "+"))
-        out.update(p for p in parts if len(p) >= 4 and p.casefold() not in _GENERIC)
+    split = [p for p in re.split(r"[\s._\-,;]+", value) if p]
+    if len(split) > 1:
+        out.update(sep.join(split) for sep in ("", " ", "-", "_", ".", "%20", "+"))
+    if parts:
+        out.update(_name_parts(value))
     return out
 
 
 def _short_name_re(value: str) -> Optional[str]:
-    """8.3 form: first six usable characters (or two plus a hash) and ~N."""
-    stem = re.sub(r"[^A-Za-z0-9_$!#%&'()@^`{}-]", "", value)
-    if len(stem) < 3 or (len(value) <= 8 and stem == value):
+    """8.3 form: first six usable characters (or two plus a hash), ~N, and three letters of an extension."""
+    base, dot, ext = value.rpartition(".")
+    if not dot:
+        base, ext = value, ""
+    stem = re.sub(r"[ .]", "", base)
+    if len(stem) < 2 or (len(base) <= 8 and stem == base and len(ext) <= 3 and value.isascii()):
         return None
-    return rf"(?<![A-Za-z0-9])(?:{re.escape(stem[:6])}|{re.escape(stem[:2])}[0-9A-F]{{4}})~\d+"
+
+    def form(count: int) -> str:
+        return "".join(re.escape(c) if c.isascii() and c not in "+,;=[]" else r"[^\\/\s~]{0,2}" for c in stem[:count])
+    tail = rf"(?:\.{re.escape(ext[:3])})?" if ext.isascii() and ext else ""
+    return rf"(?<![A-Za-z0-9])(?:{form(6)}|{form(2)}[0-9A-F]{{4}})~\d+{tail}"
 
 
-def _address_re(address: str) -> str:
-    """A learned address wherever it stands, also where the shape rules do not look
-    ("log_10.1.2.3_", "fe80::1.", "addr:fe80::1")."""
-    before = r"(?<![0-9a-f.])" if ":" in address else r"(?<![\d.])"
-    return rf"{before}{re.escape(address)}(?![0-9a-f:]|\.\d)"
+# ----------------------------------------------------------- command lines -----
+def _inner(text: str, start: int, end: int) -> tuple[int, int]:
+    """The span without the quotes around it (also ``\\"``)."""
+    while start < end and (text[start] in "\"'" or text.startswith('\\"', start)):
+        start += 2 if text[start] == "\\" else 1
+    while end > start and text[end - 1] in "\"'":
+        end -= 2 if text[end - 2:end - 1] == "\\" and end - 2 >= start else 1
+    return start, end
 
 
-def _whole_word(word: str) -> str:
-    return rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])"
+def _arguments(text: str) -> Iterator[tuple[str, int, int]]:
+    """(kind, start, end) of every place on a command line known to take an account, a computer or a secret."""
+    for pattern, kind in ((_HOST_OPTION_RE, "host"), (_USER_OPTION_RE, "user"), (_USER_PAIR_RE, "user"), (_HOST_PAIR_RE, "host")):
+        for m in pattern.finditer(text):
+            for v in _VALUE_RE.finditer(text, m.start(1), m.end(1)):
+                yield (kind, *_inner(text, v.start(), v.end()))
+    for pattern in (_SECRET_PAIR_RE, _SECRET_OPTION_RE, _SETX_RE):
+        for m in pattern.finditer(text):
+            yield ("secret", *_inner(text, m.start(1), m.end(1)))
+    for pattern in (_TOKEN_RE, _NUMERIC_KEY_RE):
+        for m in pattern.finditer(text):
+            yield "secret", m.start(m.lastindex or 0), m.end(m.lastindex or 0)
+    for m in _REG_VALUE_RE.finditer(text):
+        name = m.group(1)
+        kind = "secret" if re.fullmatch(_SECRET_NAME, name, re.I) else "user" if re.search(r"user|owner|login", name, re.I) \
+            else "host" if re.search(r"domain|host|computer|server", name, re.I) else ""
+        if kind:
+            yield (kind, *_inner(text, m.start(2), m.end(2)))
+    for pattern, kinds in ((_CREDENTIAL_CALL_RE, ("user", "secret")), (_LOGIN_AT_RE, ("host", "user", "secret")),
+                           (_CONNECT_CALL_RE, ("host",)), (_HOST_PORT_RE, ("host",))):
+        for m in pattern.finditer(text):
+            yield from ((kind, m.start(n), m.end(n)) for n, kind in enumerate(kinds, 1) if m.group(n))
+    if re.search(r"\bi?cacls\b", text, re.I):
+        yield from (("user", m.start(1), m.end(1)) for m in _GRANT_RE.finditer(text))
+    if re.search(r"useraccount|sysaccount|\bgroup\b|computersystem|netlogin", text, re.I):
+        yield from (("user", m.start(1), m.end(1)) for m in _WMIC_NAME_RE.finditer(text))
+    for m in _FILTER_RE.finditer(text):
+        if m.group(1).casefold() != "name" or re.search(r"-(?:AD|Local)|useraccount", text, re.I):
+            yield "host" if "computer" in m.group(1).casefold() else "user", m.start(2), m.end(2)
+    low = text.casefold()
+    for need, pattern, roles in _PLACES:
+        if need in low:
+            for m in pattern.finditer(text):
+                yield from ((kind, *_inner(text, m.start(n), m.end(n))) for n, kind in enumerate(roles, 1))
+    for m in _URL_RE.finditer(text):
+        if m.group(1):
+            yield "user", m.start(1), m.end(1)
+        if m.group(2):
+            yield "secret", m.start(2), m.end(2)
+    for m in _PROGRAM_RE.finditer(text):
+        yield from _program_arguments(text, m.group(1).casefold(), m.end())
+
+
+def _program_arguments(text: str, name: str, pos: int) -> Iterator[tuple[str, int, int]]:
+    args: list[tuple[int, int]] = []
+    while True:
+        gap = re.compile(r"[ \t]*").match(text, pos)
+        arg = _ARG_RE.match(text, gap.end() if gap else pos)
+        if arg is None:
+            break
+        args.append(arg.span())
+        pos = arg.end()
+
+    def values(index: int) -> Iterator[tuple[int, int]]:
+        """The argument at ``index`` and those that commas join to it, one by one."""
+        while index < len(args):
+            start, end = args[index]
+            if re.match(r"[\"']?[-/]", text[start:end]):
+                return
+            for v in _VALUE_RE.finditer(text, start, end):
+                yield _inner(text, v.start(), v.end())
+            index += 1
+            if not text[start:end].endswith(","):
+                return
+
+    cmdlet = "-" in name and name not in _PROGRAMS
+    users, hosts, hidden = ("name newname fullname description displayname givenname surname", "", "") if cmdlet else _PROGRAMS[name]
+    kinds = {**dict.fromkeys(users.split(), "user"), **dict.fromkeys(hosts.split(), "host"), **dict.fromkeys(hidden.split(), "secret")}
+    plain: list[tuple[int, int]] = []
+    ssh = name in ("ssh", "scp", "sftp")
+    for index, (start, end) in enumerate(args):
+        if ssh and index and text[args[index - 1][0]:args[index - 1][1]] in {f"-{c}" for c in _SSH_TAKES_VALUE}:
+            continue   # the value of the option before it
+        opt = re.match(r"[\"']?(?:--?|/)([A-Za-z][\w-]*)(?:[:=](.*))?$", text[start:end], re.S)
+        if not opt:
+            glued = re.match(r"[\"']?-(hp|p)(.+)$", text[start:end], re.S) if name in _GLUED else None
+            if glued:
+                yield ("secret", *_inner(text, start + glued.start(2), end))
+            elif not re.match(r"-", text[start:end]):
+                plain.append(_inner(text, start, end))
+            continue
+        flag = opt.group(1)
+        kind = kinds.get(flag) or kinds.get(flag.casefold())
+        if kind and opt.group(2):
+            span = _inner(text, start + opt.start(2), end)
+            if kind == "user" and name in ("curl", "wget") and ":" in text[slice(*span)]:
+                cut = text.index(":", span[0])
+                yield "user", span[0], cut
+                yield "secret", cut + 1, span[1]
+            elif kind == "secret":
+                yield (kind, *span)
+            else:
+                for v in _VALUE_RE.finditer(text, *span):
+                    yield (kind, *_inner(text, v.start(), v.end()))
+        elif kind == "secret":
+            if index + 1 < len(args) and not re.match(r"[\"']?/", text[slice(*args[index + 1])]):
+                yield ("secret", *_inner(text, *args[index + 1]))
+        elif kind:
+            for start2, end2 in values(index + 1):
+                cut = text.find(":", start2, end2) if name in ("curl", "wget") else -1
+                if cut > 0:
+                    yield "secret", cut + 1, end2
+                yield kind, start2, cut if cut > 0 else end2
+        elif name in _GLUED:
+            for wanted in ("hp", "p", "u"):   # replaced in place: "-uann" is one word
+                prefix = flag[:len(wanted)] if "mysql" not in name and flag[:len(wanted)].casefold() == wanted else wanted
+                if flag.startswith(prefix) and len(flag) > len(prefix) and text[start:end].startswith("-"):
+                    yield "secret", start + 1 + len(prefix), end
+                    break
+    if name == "scp":
+        for start, end in plain:   # host:path
+            remote = re.match(r"([A-Za-z][\w.-]+):(?!\\)", text[start:end])
+            if remote:
+                yield "host", start, start + remote.end(1)
+    if name in _HOST_PROGRAMS:
+        for span in plain[:1] if name in _FIRST_HOST_ONLY else plain:
+            if "@" not in text[slice(*span)]:
+                yield ("host", *span)
+    elif name in ("get-credential", "msg") or cmdlet:
+        # a cmdlet's first word is the account only when no option comes before it
+        if plain and (not cmdlet or plain[0][0] - args[0][0] <= 1):
+            yield ("user", *plain[0])
+    elif name in ("query", "su", "chown"):
+        rest = plain
+        if name == "query":
+            rest = plain[1:] if plain and text[slice(*plain[0])].casefold() in ("user", "session") else []
+        for start, end in rest[:1]:
+            cut = text.find(":", start, end)
+            yield "user", start, cut if cut > 0 else end
+    elif name == "convertto-securestring":
+        for index, (start, end) in enumerate(args[:-1]):
+            if text[start:end].casefold() == "-string":
+                yield ("secret", *_inner(text, *args[index + 1]))
+        yield from (("secret", *span) for span in plain[:1])
+    elif name in ("net", "net1") and plain:
+        sub, rest = text[slice(*plain[0])].casefold(), plain[1:]
+        if sub in ("user", "users"):
+            yield from (("user", *span) for span in rest[:1])
+            yield from (("secret", *span) for span in rest[1:2])
+        elif sub in ("localgroup", "group"):
+            yield from (("user", *span) for span in rest)
+        elif sub in ("send", "name"):
+            yield from (("user", *span) for span in rest[:1])
+        elif sub == "use":
+            yield from (("secret", *span) for span in rest if not re.match(r"\\\\|[a-z]:$|\*$|lpt\d", text[slice(*span)], re.I))
+
+
+def _is_secret(value: str) -> bool:
+    return bool(value.strip()) and value.casefold() not in ("*", "true", "false", "null", "yes", "no", "none") \
+        and not value.startswith(("(", "[")) and not _VARIABLE_RE.fullmatch(value)
+
+
+def _secret_spans(text: str) -> list[tuple[int, int]]:
+    """Where a password, token or key stands; spans that overlap are joined."""
+    out: list[tuple[int, int]] = []
+    for start, end in sorted((s, e) for kind, s, e in _arguments(text) if kind == "secret" and _is_secret(text[s:e])):
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
+
+
+_SERVICES = frozenset("""cifs host http https termsrv ldap mssqlsvc rpcss wsman krbtgt dns gc restrictedkrbhost kadmin nfs ftp
+    microsoftoffice16_data:ssp:user""".split())
 
 
 class Scrubber:
@@ -282,21 +624,26 @@ class Scrubber:
         self._key = key if key is not None else secrets.token_bytes(32)
         self.distinct: collections.Counter = collections.Counter()
         self.replaced: collections.Counter = collections.Counter()
-        self._names: dict[str, tuple[str, str]] = {}   # casefolded spelling -> (pseudonym, category)
+        self.verifier = Verifier()
+        self._names: dict[str, tuple[str, str]] = {}   # lower-case spelling -> (pseudonym, category)
         self._sids: dict[str, str] = {}
         self._ips: dict[str, str] = {}
         self._macs: dict[str, str] = {}
         self._devices: dict[str, str] = {}
         self._prefixes: dict[str, str] = {}
-        self._short: dict[str, str] = {}   # 8.3 regex -> pseudonym
+        self._guids: set[str] = set()      # GUIDs that Sysmon wrote: only their machine prefix changes
+        self._patterns: dict[str, str] = {}   # regex of 8.3 forms and of names outside ASCII -> pseudonym
         self._pseudonyms: set[str] = set()
         self.versions: set[str] = set()    # whole FileVersion values: their quads are not addresses
         self._ip_fields: set[str] = set()
-        self._name_re: Optional[re.Pattern] = None
+        self._short_folders: set[str] = set()
+        self._name_res: Optional[list[re.Pattern]] = None
         for host in extra_hosts:
             self.learn_host(host)
+            self.verifier.forbid("host", host)
         for user in extra_users:
             self.learn_user(user)
+            self.verifier.forbid("user", user)
         self.given = self.distinct.copy()
 
     # ------------------------------------------------------------ pseudonyms --
@@ -311,67 +658,102 @@ class Scrubber:
         self._pseudonyms.add(value.casefold())
         return value
 
-    def _add_names(self, spellings: set[str], pseudonym: str, category: str) -> None:
+    def _add_names(self, spellings: Iterable[str], pseudonym: str, category: str) -> None:
         for s in spellings:
-            key = s.casefold()
+            key = s.lower()
             if len(s) >= 2 and key not in self._names and key not in self._pseudonyms:
                 self._names[key] = (pseudonym, category)
-                self._name_re = None
+                self._name_res = None
+                if not key.isascii():
+                    self._patterns.setdefault(rf"(?<![^\W\d_]){_fuzzy_re(key)}(?![^\W\d_])", pseudonym)
 
-    def learn_user(self, value: str) -> None:
+    def _known(self, value: str) -> Optional[str]:
+        """The pseudonym of a name learned before, also when the shipper mangled a letter of it."""
+        found = self._names.get(value.lower())
+        if found:
+            return found[0]
+        if not value.isascii() or "?" in value:
+            for pattern, pseudonym in self._patterns.items():
+                if re.fullmatch(pattern, value, re.I):
+                    return pseudonym
+        return None
+
+    def learn_user(self, value: str, *, parts: bool = True, alias: Optional[str] = None) -> Optional[str]:
+        """Returns the pseudonym, or None for a public account and for a value that is no name."""
         value = value.strip()
-        if _public_user(value):
-            return
+        if _public_user(value) or value.casefold() in self._pseudonyms:
+            return None
         if _SID_ANY_RE.fullmatch(value):
             self.learn_sid(value)
-            return
-        if "\\" in value:
-            domain, _, name = value.rpartition("\\")
+            return None
+        if "\\" in value or ("/" in value and "@" not in value):
+            domain, _, name = value.replace("/", "\\").rpartition("\\")
             self.learn_host(domain)
-            self.learn_user(name)
-            return
+            return self.learn_user(name)
         if value.endswith("$"):
             self.learn_host(value[:-1])
-            return
-        if "@" in value:
+            return None
+        if "@" in value.strip("@"):
             self.learn_email(value)
-            return
-        key = value.casefold()
-        if len(value) < 2 or key in self._names or key in self._pseudonyms:
-            return
-        pseudonym = self._unique(lambda n: f"user-{self._h(f'user{n}', key)[:8]}")
-        self.distinct["user"] += 1
-        self._add_names(_name_variants(value), pseudonym, "user")
+            return None
+        known = self._known(value)
+        if known or len(value) < 2:
+            return known
+        key = value.lower()
+        pseudonym = alias or self._unique(lambda n: f"user-{self._h(f'user{n}', key)[:8]}")
+        if not alias:
+            self.distinct["user"] += 1
+        self._add_names(_name_variants(value, parts), pseudonym, "user")
         short = _short_name_re(value)
         if short:
-            self._short[short] = pseudonym
+            self._patterns.setdefault(short, pseudonym)
+        return pseudonym
 
     def learn_email(self, value: str) -> None:
-        key = value.casefold()
-        if key in self._names:
+        """The address, the account before the @ (also on its own) and the mail domain."""
+        if value.lower() in self._names:
             return
-        pseudonym = self._unique(lambda n: f"user-{self._h(f'email{n}', key)[:8]}")
+        local, _, domain = value.rpartition("@")
+        pseudonym = None
+        if local.casefold() not in _COMMON and not _public_user(local):
+            pseudonym = self.learn_user(local)
+        key = value.lower()
+        self._add_names({value}, pseudonym or self._unique(lambda n: f"user-{self._h(f'email{n}', key)[:8]}"), "email")
         self.distinct["email"] += 1
-        self._add_names({value}, pseudonym, "email")
+        if not public_host(domain) and domain.casefold() not in _COMMON:
+            self.learn_host(domain, machine=False)
 
-    def learn_host(self, value: str, *, machine: bool = True) -> None:
-        """``machine=False`` (a URL host) keeps the first label and the DNS suffix as ordinary words."""
+    def learn_secret(self, value: str) -> str:
+        """A secret is replaced where it stands; one that is no ordinary word is also searched for elsewhere."""
+        fake = f"secret-{self._h('secret', value)[:8]}"
+        if fake not in self._pseudonyms:
+            self._pseudonyms.add(fake)
+            self.distinct["secret"] += 1
+        if len(value) >= 5 and value.casefold() not in _COMMON and not _public_user(value):
+            self._add_names({value}, fake, "secret")
+        return fake
+
+    def learn_host(self, value: str, *, machine: bool = True, labels: bool = False) -> None:
+        """``machine=False`` (a URL host) keeps the first label and the DNS suffix as ordinary words;
+        ``labels`` (the domain of a computer in a field) takes every label."""
         value = value.strip().strip("\\").rstrip("$")
-        if "/" in value:   # a service principal name: "cifs/host.domain:445"
-            value = value.split("/")[1]
+        if "/" in value:   # a service principal name, "cifs/host.domain:445", or "host/share"
+            first, second = value.split("/")[:2]
+            value = second if first.casefold() in _SERVICES else first
         if _parse_ip(value) is None and value.count(":") == 1:
             value = value.split(":")[0]
-        if _public_domain(value):
+        value = value.strip(".") if value != "." else value
+        if _public_domain(value) or value.casefold() in self._pseudonyms:
             return
         if _parse_ip(value) is not None:
             self.learn_ip(value)
             return
-        key = value.casefold()
-        if len(value) < 2 or key in self._names or key in self._pseudonyms:
+        key = value.lower()
+        if len(value) < 2 or key in self._names:
             return
         label = value.split(".", 1)[0]
         # one machine: "name.domain.tld", "name" and the 15-character NetBIOS form
-        for known in (label.casefold(), label.casefold()[:15]):
+        for known in (label.lower(), label.lower()[:15]):
             if known in self._names and self._names[known][1] == "host":
                 pseudonym = self._names[known][0]
                 break
@@ -380,14 +762,18 @@ class Scrubber:
             self.distinct["host"] += 1
         spellings = {value}
         if machine:
-            if label.casefold() not in _GENERIC and len(label) >= 3:
+            if label.casefold() not in _COMMON and len(label) >= 3:
                 spellings.add(label)
             if len(label) > 15:
                 spellings.add(label[:15])
-        self._add_names(spellings, pseudonym, "host")
+        if labels or any(key.endswith("." + s) for s in (*PRIVATE_SUFFIXES, *TENANT_SUFFIXES)):
+            tenant = next((s for s in TENANT_SUFFIXES if key.endswith("." + s)), "")
+            own = value[:-len(tenant) - 1] if tenant else value.rpartition(".")[0]
+            spellings.update(p for p in own.split(".") if len(p) >= 4 and p.casefold() not in _COMMON and not p.isdigit())
+        self._add_names(sorted(spellings), pseudonym, "host")
         suffix = value.partition(".")[2]
-        if machine and "." in suffix:   # "corp.example-ad.local" of "name.corp.example-ad.local"
-            self.learn_host(suffix, machine=False)
+        if machine and "." in suffix and not public_host(suffix) and suffix.casefold() not in TENANT_SUFFIXES:
+            self.learn_host(suffix, machine=False, labels=True)   # "corp.example-ad.local" of "name.corp.example-ad.local"
 
     def learn_sid(self, value: str) -> None:
         sid = value.upper()
@@ -427,7 +813,7 @@ class Scrubber:
         self.distinct["ip"] += 1
 
     def learn_mac(self, value: str) -> None:
-        key = value.lower().replace("-", ":")
+        key = re.sub(r"(..)(?=.)", r"\1:", re.sub(r"[^0-9a-f]", "", value.lower()))
         if key in _NO_MAC or key in self._macs or key in self._pseudonyms:
             return
         digest = self._h("mac", key)
@@ -445,30 +831,53 @@ class Scrubber:
         self._pseudonyms.add(fake)
         self.distinct["device-id"] += 1
 
-    def learn_prefix(self, guid: str) -> None:
-        m = _GUID_RE.search(guid)
-        if not m:
+    def learn_prefix(self, guid: str, where: str = "GUID") -> None:
+        if guid in ("", "-"):
             return
+        m = _GUID_RE.fullmatch(guid.strip("{}"))
+        if not m or not m.group(2):
+            raise ScrubError(f"{where}: a Sysmon GUID in an unknown form")
         key = m.group(1).lower()
-        if key == "00000000" or key in self._prefixes or key in self._pseudonyms:
+        if key == "00000000":
+            return
+        self._guids.add(m.group(0).lower())
+        if key in self._prefixes or key in self._pseudonyms:
             return
         self._prefixes[key] = self._unique(lambda n: self._h(f"guid{n}", key)[:8])
+        self.verifier.forbid("prefix", key)
         self.distinct["guid-prefix"] += 1
 
     # ------------------------------------------------------------- learning ---
     def learn_field(self, kind: str, value: str, where: str) -> None:
+        if kind in ("user", "host", "domain", "account"):
+            pieces = value.split(",") if kind == "host" else [value]
+            for piece in (p.strip() for whole in pieces for p in whole.split("\\")):
+                if len(piece.rstrip("$")) == 1 and piece not in ("-", "."):
+                    raise ScrubError(f"{where}: a one-character name cannot be replaced safely")
+            self.verifier.forbid("user" if kind in ("user", "account") else "host", value)
         if kind == "user":
             self.learn_user(value)
         elif kind == "host":
             for part in value.split(","):
-                self.learn_host(part)
+                self.learn_host(part, labels=True)
+                if "/" in part and part.split("/")[0].casefold() not in _SERVICES:
+                    self.learn_host(part.split("/")[1], labels=True)
         elif kind == "domain":
-            self.learn_host(value)
+            self.learn_host(value, labels=True)
         elif kind == "account":
             domain, sep, name = value.rpartition("\\")
             if sep:
-                self.learn_host(domain)
+                self.learn_host(domain, labels=True)
             self.learn_user(name)
+        elif kind == "home":   # "D:\homes\annsmith": the last folder is the account
+            name = re.split(r"[\\/]+", value.rstrip("\\/"))[-1]
+            if not (_CONSTANT_RE.match(value) or name.startswith("%")):
+                self.verifier.forbid("user", name)
+                self.learn_user(name)
+        elif kind == "service":   # a display name is free text, and per-user services carry an id
+            if len(value) >= 2 and value.lower() not in self._names:
+                self.distinct["service"] += 1
+                self._add_names({value}, self._unique(lambda n: f"service-{self._h(f'service{n}', value.lower())[:8]}"), "service")
         elif kind == "sid":
             if _CONSTANT_RE.match(value):
                 return
@@ -477,6 +886,7 @@ class Scrubber:
                 raise ScrubError(f"{where}: a SID field holds something that is not a SID")
             for sid in found:
                 self.learn_sid(sid)
+                self.verifier.forbid("sid", sid)
         elif kind == "ip":
             if _CONSTANT_RE.match(value) or value.casefold() == "localhost":
                 return
@@ -484,86 +894,141 @@ class Scrubber:
             if parsed is None:
                 raise ScrubError(f"{where}: an address field holds something that is not an address")
             self.learn_ip(value)
+            self.verifier.forbid("ip", value)
             self._ip_fields.add(_unmapped(parsed).compressed)
         elif kind == "nodn":
             if not _CONSTANT_RE.match(value):
                 raise ScrubError(f"{where}: a directory name or delegation target is not supported")
         elif kind == "credential":
-            if not (_WINDOWS_LIVE_RE.fullmatch(value.split(";", 1)[0]) or _CONSTANT_RE.match(value)
+            live = _LIVE_TARGET_RE.fullmatch(value)
+            if not ((live and (live.group(1) in (None, "*") or public_host(live.group(1)))) or _CONSTANT_RE.match(value)
                     or value.casefold() in _PUBLIC_CREDENTIALS):
                 raise ScrubError(f"{where}: a stored credential target of an unknown kind")
 
+    def _learn_argument(self, kind: str, value: str) -> None:
+        value = value.strip()
+        if kind == "secret":
+            if _is_secret(value):
+                self.learn_secret(value)
+            return
+        if (len(value) < 2 or value[0] in "-/$%@*[<({" or value.casefold() in _COMMON or re.match(r"[A-Za-z]:[\\/]|\.+[\\/]", value)
+                or re.fullmatch(r"\d{1,4}", value)):
+            return   # an option, a variable, a path or an ordinary word; the check of the result decides about the rest
+        if kind == "user":
+            self.learn_user(value)
+        elif not public_host(value):
+            self.learn_host(value)
+
     def learn_text(self, text: str, depth: int = 0) -> None:
-        """Identifiers recognisable by shape, wherever they sit."""
+        """Identifiers recognisable by shape or by the place they stand in."""
         for m in _SID_ANY_RE.finditer(text):
             self.learn_sid(m.group(0))
         for m in _MAC_RE.finditer(text):
             self.learn_mac(m.group(0))
         for value in self._text_ips(text):
             self.learn_ip(value)
-        for who, after in _profiles(text):
-            first = who.split(" ", 1)[0]
-            # "C:\Users\Public downloads": a public folder followed by an argument
-            if not (re.search(r"~\d+$", who) or (first != who and after not in ("\\", "/") and _public_user(first))):
+        for who, certain in _profiles(text):
+            if re.search(r"~\d+(?:\.\w{1,3})?$", who):
+                self._short_folders.add(who)   # after every account is known: it may be the short form of one
+                continue
+            if certain:
                 self.learn_user(who)
-        for m in _EMAIL_RE.finditer(text):
-            self.learn_email(m.group(0))
-        for pattern in (_USER_ARG_RE, _NET_USER_RE):   # "DOMAIN\name" teaches both
+                continue
+            # no separator closes the folder name: take the first word, and the whole phrase as the same account
+            first, *others = who.split(" ")
+            alias = self.learn_user(first.strip("',;")) if first.casefold() not in PUBLIC_USERS else None
+            if others:
+                alias = self.learn_user(who, parts=False, alias=alias) or alias
+                for word in others:
+                    if word[:1].isupper() and _name_parts(word):
+                        self.learn_user(word.strip("',;"), alias=alias)
+        for m in _ONEDRIVE_RE.finditer(text):
+            if m.group(1).strip().casefold() not in ("personal", "persönlich", "privat"):
+                self.learn_host(m.group(1).strip())
+        for m in _SHAREPOINT_RE.finditer(text):   # "/personal/ann_smith_corp_com"
+            words = [w for w in m.group(1).split("_") if w]
+            alias = self.learn_user("_".join(words[:-2]) if len(words) > 2 else words[0])
+            self._add_names({m.group(1), *(w for w in words[:-1] if len(w) >= 4 and w.casefold() not in _COMMON)},
+                            alias or f"user-{self._h('site', m.group(1))[:8]}", "user")
+        for m in _MAIL_RE.finditer(text):
+            if "." in m.group(2):
+                self.learn_email(m.group(0).rstrip("."))
+            else:   # "ssh ann@srv01"
+                self._learn_argument("user", m.group(1))
+                self._learn_argument("host", m.group(2))
+        for kind, start, end in _arguments(text):
+            self._learn_argument(kind, text[start:end])
+        for pattern in (_UNC_RE, _SLASH_UNC_RE, _FQDN_RE, _DEFAULT_NAME_RE):
             for m in pattern.finditer(text):
-                self.learn_user(m.group(1))
-        for m in _HOST_ARG_RE.finditer(text):
-            self.learn_host(m.group(1).rstrip("."))
-        for m in _UNC_RE.finditer(text):
-            self.learn_host(m.group(1))
-        for m in _URL_RE.finditer(text):
-            host = m.group(1).rstrip(".")
-            if not any(host.casefold() == s or host.casefold().endswith("." + s) for s in _PUBLIC_URL_SUFFIXES):
-                self.learn_host(host, machine=False)
+                host = m.group(m.lastindex or 0)
+                if not public_host(host) and not _LOGIN_AT_RE.search(host):
+                    self.learn_host(host)
+        for pattern, group in ((_URL_RE, 3), (_PUBLIC_FQDN_RE, 1)):
+            for m in pattern.finditer(text):
+                if m.group(group) and not public_host(m.group(group)):
+                    self.learn_host(m.group(group), machine="." not in m.group(group))
         for m in _WINDOWS_LIVE_RE.finditer(text):
             self.learn_device(m.group(2))
         for _, decoded, _ in _encoded(text, depth):
             self.learn_text(decoded, depth + 1)
+        plain = _unescaped(text)
+        if plain != text and depth < 3:
+            self.learn_text(plain, depth + 1)
 
     def learn_account_refs(self, texts: Iterable[str]) -> None:
         r"""``KNOWNHOST\name`` names an account; needs every host learned first."""
-        hosts = [n for n, (_, category) in self._names.items() if category == "host"]
-        if not hosts:
-            return
+        hosts = [n for n, (_, category) in self._names.items() if category == "host"] or ["\0"]
         alt = "|".join(re.escape(h) for h in sorted(hosts, key=len, reverse=True))
         # not after a backslash: "\\HOST\share" names a share, not an account
         ref = re.compile(rf"(?<![A-Za-z0-9\\])(?:{alt})\\{{1,2}}([^\\/:*?\"<>|\s,;=()']+)(?![\\/])", re.I)
 
         def scan(text: str, depth: int) -> None:
             for m in ref.finditer(text):
-                self.learn_user(m.group(1).rstrip("."))
+                self._learn_argument("user", m.group(1).rstrip("."))
             for _, decoded, _ in _encoded(text, depth):
                 scan(decoded, depth + 1)
 
         for text in texts:
             scan(text, 0)
+        for folder in sorted(self._short_folders):
+            if not any(re.fullmatch(form, folder, re.I) for form in self._patterns):
+                self.learn_user(folder, parts=False)
 
     def _is_version(self, text: str, start: int, value: str) -> bool:
-        """A dotted quad is a file version only where a file version is written."""
-        if value in self._ip_fields:
+        """A dotted quad is a file version only where a file version is written, and never when it is a private address."""
+        if value in self._ip_fields or _PRIVATE_QUAD_RE.fullmatch(value):
             return False
-        return text in self.versions or text[:start].endswith(_VERSION_LABEL)
+        return text in self.versions or (value in self.versions and text[:start].endswith(_VERSION_LABEL)) \
+            or bool(_WINSXS_RE.search(text[max(start - 18, 0):start]))
 
     def _text_ips(self, text: str) -> Iterator[str]:
         for m in _IPV4_RE.finditer(text):
-            value = m.group(0)
-            if _parse_ip(value) is None:
-                continue
-            # WinSxS folder names carry versions between underscores
-            if text[max(m.start() - 1, 0):m.start()] == "_" and text[m.end():m.end() + 1] == "_":
-                continue
-            if self._is_version(text, m.start(), value):
-                continue
-            yield value
-        for m in _V6_RE.finditer(text):
-            value = m.group(0)
-            # "[Type]::Add" is valid IPv6 syntax; a real address has two groups or more
-            if _is_v6(value) and len([g for g in value.split(":") if g]) >= 2:
-                yield value
+            if _parse_ip(m.group(0)) is not None and not self._is_version(text, m.start(), m.group(0)):
+                yield m.group(0)
+        for m in _PRIVATE_QUAD_RE.finditer(text):   # also "ip-10-20-30-40" and one inside a longer dotted run
+            quad = re.sub(r"[-_]", ".", m.group(0))
+            if _parse_ip(quad) is not None:
+                yield quad
+        for m in _V6_RUN_RE.finditer(text):
+            found = self._v6(m)
+            if found:
+                yield m.group(0)[found[0]:found[1]]
+
+    @staticmethod
+    def _v6(m: re.Match) -> Optional[tuple[int, int]]:
+        """The part of a run of hex groups that is an address: "mac:fe80::1" starts with a label."""
+        run, start, end = m.group(0), 0, len(m.group(0))
+        if run[:1] != ":" and re.match(r"\w", m.string[max(m.start() - 1, 0):m.start()]):
+            start = run.index(":")
+        if re.match(r"\.\d", m.string[m.end():m.end() + 2]):   # "::ffff:10.1.2.3": the IPv4 rule takes the rest
+            end = run.rindex(":")
+        if run[start:start + 1] == ":" and run[start:start + 2] != "::":
+            start += 1
+        value = run[start:end]
+        # "[Type]::Add" is valid IPv6 syntax; a real address has two groups or more
+        if _parse_ip(value) is None or len([g for g in value.split(":") if g]) < 2:
+            return None
+        return start, end
 
     # ------------------------------------------------------------ replacing ---
     def _count(self, category: str, replacement: str) -> str:
@@ -578,116 +1043,92 @@ class Scrubber:
             clean = self.text(decoded, depth + 1)
             if clean != decoded:
                 text = text.replace(token, self._count("encoded-command", base64.b64encode(clean.encode(encoding)).decode()))
+        for start, end in reversed(_secret_spans(text)):
+            if text[start:end].casefold() not in self._pseudonyms:
+                text = text[:start] + self._count("secret", self.learn_secret(text[start:end])) + text[end:]
 
         def sid(m: re.Match) -> str:
             fake = self._sids.get(m.group(0).upper())
             return self._count("sid", fake) if fake else m.group(0)
 
         def mac(m: re.Match) -> str:
-            fake = self._macs.get(m.group(0).lower().replace("-", ":"))
-            return self._count("mac", fake.replace(":", m.group(1))) if fake else m.group(0)
+            fake = self._macs.get(re.sub(r"(..)(?=.)", r"\1:", re.sub(r"[^0-9a-f]", "", m.group(0).lower())))
+            if not fake:
+                return m.group(0)
+            digits = iter(fake.replace(":", ""))   # keep the separators as they are written
+            return self._count("mac", "".join(next(digits) if c.isalnum() else c for c in m.group(0)))
 
         def address(m: re.Match) -> str:
-            parsed = _parse_ip(m.group(0))
-            if parsed is None:
+            real = re.sub(r"[-_]", ".", m.group(0))
+            if _parse_ip(real) is None or real not in self._ips or self._is_version(m.string, m.start(), real):
                 return m.group(0)
-            real = _unmapped(parsed).compressed
-            if real not in self._ips or self._is_version(m.string, m.start(), real):
-                return m.group(0)
-            return self._count("ip", self._ips[real])
+            separator = "." if "." in m.group(0) else "-" if "-" in m.group(0) else "_"
+            return self._count("ip", self._ips[real].replace(".", separator))
 
-        def prefix(m: re.Match) -> str:
+        def address6(m: re.Match) -> str:
+            found = self._v6(m)
+            parsed = _parse_ip(m.group(0)[found[0]:found[1]]) if found else None
+            real = _unmapped(parsed).compressed if parsed else ""
+            if not found or real not in self._ips:
+                return m.group(0)
+            return m.group(0)[:found[0]] + self._count("ip", self._ips[real]) + m.group(0)[found[1]:]
+
+        def guid(m: re.Match) -> str:
             fake = self._prefixes.get(m.group(1).lower())
             if fake is None:
                 return m.group(0)
-            return self._count("guid-prefix", (fake.upper() if m.group(1).isupper() else fake) + m.group(2))
+            rest = m.group(3)
+            if m.group(0).lower() not in self._guids:   # the MachineGuid itself, or one no Sysmon field holds
+                digits = iter(self._h("machine-guid", m.group(0).lower().replace("-", "")))
+                rest = "".join(next(digits) if c.isalnum() else c for c in rest)
+            new = fake + m.group(2) + rest
+            return self._count("guid-prefix", new.upper() if m.group(0).isupper() else new)
 
         def device(m: re.Match) -> str:
             fake = self._devices.get(m.group(2).casefold())
             return m.group(1) + self._count("device-id", fake) if fake else m.group(0)
 
-        text = _SID_ANY_RE.sub(sid, text)
-        text = _MAC_RE.sub(mac, text)
-        text = _V6_RE.sub(address, text)
-        text = _IPV4_RE.sub(address, text)
-        for real, fake in self._ips.items():
-            if real in text.lower():
-                text = re.sub(_address_re(real),
-                              lambda m: m.group(0) if self._is_version(m.string, m.start(), real) else self._count("ip", fake),
-                              text, flags=re.I)
-        text = _GUID_RE.sub(prefix, text)
-        text = _WINDOWS_LIVE_RE.sub(device, text)
-
         def named(m: re.Match) -> str:
-            found = self._names.get(m.group(0).casefold())
+            found = self._names.get(m.group(0).lower())
             return self._count(found[1], found[0]) if found else m.group(0)
 
-        if self._names:
-            if self._name_re is None:
-                alt = "|".join(re.escape(n) for n in sorted(self._names, key=len, reverse=True))
-                # "%5Cname": the letter before the name belongs to a URL escape
-                self._name_re = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-F]{{2}}))(?:{alt})(?![A-Za-z0-9])", re.I)
-            text = self._name_re.sub(named, text)
-        for short, pseudonym in self._short.items():
-            text = re.sub(short, lambda m: self._count("user", pseudonym), text, flags=re.I)
+        if self._name_res is None:
+            self._name_res = []
+            ordered = sorted(self._names, key=len, reverse=True)
+            # a digit or "_" may stand next to a name ("zoey2024"), but not next to a two-letter one;
+            # "%5Cname", "%255Cname" and "\u005cname": the letter before the name belongs to an escape
+            for names, edge in (([n for n in ordered if len(n) > 2], r"[^\W\d_]"),
+                                ([n for n in ordered if len(n) == 2], r"[A-Za-z0-9]")):
+                if names:
+                    self._name_res.append(re.compile(
+                        rf"(?:(?<!{edge})|(?<=%[0-9A-F]{{2}})|(?<=%25[0-9A-F]{{2}})|(?<=\\u00[0-9A-F]{{2}}))"
+                        rf"(?:{'|'.join(map(re.escape, names))})(?!{edge})", re.I))
+        for form, pseudonym in self._patterns.items():
+            text = re.sub(form, lambda m: self._count(pseudonym.partition("-")[0], pseudonym), text, flags=re.I)
+        for pattern in self._name_res:
+            text = pattern.sub(named, text)
+        for pattern, replace in ((_SID_ANY_RE, sid), (_MAC_RE, mac), (_V6_RUN_RE, address6), (_IPV4_RE, address),
+                                 (_PRIVATE_QUAD_RE, address), (_GUID_RE, guid), (_WINDOWS_LIVE_RE, device)):
+            text = pattern.sub(replace, text)
         return text
 
     # -------------------------------------------------------------- verify ----
-    def leftovers(self, text: str, depth: int = 0) -> list[str]:
-        """Categories of anything identifying still in a scrubbed string."""
+    def leftovers(self, text: str, version: str = "") -> list[str]:
+        """Categories of anything identifying still in a scrubbed string: a value this run learned,
+        or whatever the independent check finds suspicious."""
         hits: set[str] = set()
-        low = text.casefold()
+        low = text.lower()
         for name, (_, category) in self._names.items():
-            if len(name) >= 5 and name not in _GENERIC:
-                if name in low:   # inside a longer word too
-                    hits.add(category)
-            elif name in low and re.search(_whole_word(name), low):
+            if name in low and (len(name) >= 5 and name not in _COMMON
+                                or re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", low)):
                 hits.add(category)
-        for short in self._short:
-            if re.search(short, text, re.I):
-                hits.add("user")
-        for m in _SID_ANY_RE.finditer(text):
-            if not (_PUBLIC_SID_RE.match(m.group(0)) or m.group(0).casefold() in self._pseudonyms):
-                hits.add("sid")
-        for real in self._sids:
-            parts = real.split("-")
-            if parts[2:4] == ["5", "21"] and len(parts) >= 7 and "-".join(parts[4:7]) in low:
-                hits.add("sid")
-        for m in _MAC_RE.finditer(text):
-            key = m.group(0).lower().replace("-", ":")
-            if key not in self._pseudonyms and key not in _NO_MAC:
-                hits.add("mac")
-        if any(mac.replace(":", "") in low for mac in self._macs):
+        hits.update(category for table, category in ((self._devices, "device-id"), (self._ips, "ip"))
+                    for real in table if real in low and not (table is self._ips and self._is_version(low, low.index(real), real))
+                    and re.search(rf"(?<!\d){re.escape(real)}(?!\d)", low))
+        if any(form in low for real in self._macs for form in (real, real.replace(":", "-"), real.replace(":", ""))):
             hits.add("mac")
-        for value in self._text_ips(text):
-            parsed = _parse_ip(value)
-            if parsed is not None and not (_public_ip(parsed) or _unmapped(parsed).compressed in self._pseudonyms):
-                hits.add("ip")
-        for real in self._ips:
-            if real in low and any(not self._is_version(text, m.start(), real) for m in re.finditer(_address_re(real), low)):
-                hits.add("ip")
-        for who, _ in _profiles(text):
-            if not (who.casefold() in self._pseudonyms or _public_user(who)
-                    or (_public_user(who.split(" ", 1)[0]) and " " in who)):
-                hits.add("profile-path")
-        for m in _SLUG_PROFILE_RE.finditer(text):
-            rest = low[m.end():]
-            if not (rest[:13] in self._pseudonyms or rest.startswith(("public", "default"))):
-                hits.add("profile-path")
-        for m in _EMAIL_RE.finditer(text):
-            if m.group(0).casefold() not in self._pseudonyms:
-                hits.add("email")
-        for prefix in self._prefixes:
-            if prefix in low and re.search(rf"(?<![0-9a-f]){prefix}(?![0-9a-f])", low):
-                hits.add("guid-prefix")
-        for device in self._devices:
-            if device in low:
-                hits.add("device-id")
-        for m in _WINDOWS_LIVE_RE.finditer(text):
-            if m.group(2).casefold() not in self._pseudonyms:
-                hits.add("device-id")
-        for _, decoded, _ in _encoded(text, depth):
-            hits.update(self.leftovers(decoded, depth + 1))
+        self.verifier.issue(self._pseudonyms)
+        hits.update(self.verifier.findings(text, version))
         return sorted(hits)
 
 
@@ -738,15 +1179,18 @@ def walk_record(record: dict, number: int) -> Iterator[tuple[str, str, str]]:
     else:
         data_fields = _SYSMON
 
+    insert_kinds = () if record.get("EventData") else _NO_DATA.get((channel, record.get("EventID", 0)), ())
+
     def leaf(kind: Optional[str], path: str, value: object) -> Iterator[tuple[str, str, str]]:
         where = f"line {number}, field {path}"
-        if kind is None:
-            if not (value is None or isinstance(value, bool) or value in ("", "-")):
-                raise ScrubError(f"{where}: a field this tool does not know holds a value")
-        elif isinstance(value, str):
+        if kind is None:   # also when it is empty: the field name itself would be copied unchecked
+            raise ScrubError(f"{where}: a field this tool does not know")
+        if isinstance(value, str):
             yield kind, path, value
         elif not (value is None or isinstance(value, (bool, int, float))):
             raise ScrubError(f"{where}: unexpected nested value")
+        elif kind != "text" and value is not None:
+            raise ScrubError(f"{where}: a name, SID or address field holds a number")
 
     for key, value in record.items():
         kind = _TOP.get(key)
@@ -755,9 +1199,48 @@ def walk_record(record: dict, number: int) -> Iterator[tuple[str, str, str]]:
                 yield from leaf(data_fields.get(name), f"EventData.{_safe_name(name)}", item)
         elif kind == "inserts" and isinstance(value, list):
             for index, item in enumerate(value):
-                yield from leaf("text", f"StringInserts[{index}]", item)
+                yield from leaf(insert_kinds[index] if index < len(insert_kinds) else "text", f"StringInserts[{index}]", item)
+        elif kind in ("data", "inserts"):
+            if value is not None:
+                raise ScrubError(f"line {number}, field {key}: unexpected type")
         else:
-            yield from leaf(None if kind in ("data", "inserts") else kind, _safe_name(key), value)
+            yield from leaf(kind, _safe_name(key), value)
+
+
+_NAME_LABEL_RE = re.compile(r"user|account|domain|computer|host|server|login|workstation|address"
+                            r"|benutzer|konto|rechner|arbeitsstation|adress", re.I)
+
+
+def check_structure(record: dict, number: int) -> None:
+    """Windows builds StringInserts and Message from the EventData values. A value that is in no
+    EventData field was never classified, so the run stops."""
+    def norm(value: object) -> str:
+        return str(value).strip().rstrip(".").casefold()
+
+    data, inserts, message = record.get("EventData"), record.get("StringInserts") or [], record.get("Message") or ""
+    if not data:
+        kinds = _NO_DATA.get((record["Channel"], record.get("EventID", 0)))
+        if kinds is None and (any(i not in (None, "", "-") for i in inserts) or message.strip()):
+            raise ScrubError(f"line {number}: text in a record without EventData, of an event this tool does not know")
+        if kinds is not None and len(inserts) > len(kinds):
+            raise ScrubError(f"line {number}, field StringInserts: more values than this event has")
+        return
+    whole = [str(v) for v in data.values() if v is not None]
+    known = {norm(v) for v in whole} | {norm(row) for v in whole for row in v.splitlines()} | {"", "-"}
+    for index, item in enumerate(inserts):
+        if item is not None and norm(item) not in known:
+            raise ScrubError(f"line {number}, field StringInserts[{index}]: a value that is in no EventData field")
+    # "%%1833" is written out in the message language, so as many short values may differ
+    translated = sum(len(re.findall(r"%%\d+", v)) for v in whole)
+    for row in message.splitlines():
+        m = re.match(r"\s*([^:\t]{2,60}):[ \t]+(.*\S)", row)
+        if not m or norm(m.group(2)) in known or re.fullmatch(r"<[^<>]*>", m.group(2)):
+            continue
+        named = _NAME_LABEL_RE.search(m.group(1)) and norm(m.group(2)) not in ("yes", "no", "ja", "nein")
+        if named or len(m.group(2).split()) <= 6:
+            translated -= 1
+            if named or translated < 0:
+                raise ScrubError(f"line {number}, field Message: a value that is in no EventData field")
 
 
 def scrub_capture(raw: bytes, scrubber: Scrubber) -> tuple[bytes, dict]:
@@ -769,83 +1252,197 @@ def scrub_capture(raw: bytes, scrubber: Scrubber) -> tuple[bytes, dict]:
     for number, _, _, record in records:
         sysmon = record["Channel"].startswith("Microsoft-Windows-Sysmon")
         for kind, path, value in walk_record(record, number):
-            strings[value] = None
+            # a message is learned, replaced and checked row by row: most rows repeat, and no rule spans two rows
+            strings.update(dict.fromkeys(value.splitlines() if path == "Message" else [value]))
             if kind not in ("text", "inserts"):
                 fields.append((kind, f"line {number}, field {path}", value))
             if path == "EventData.FileVersion":
                 scrubber.versions.add(value)
             if sysmon and path in ("EventData.ProcessGuid", "EventData.ParentProcessGuid", "EventData.LogonGuid"):
-                scrubber.learn_prefix(value)
+                scrubber.learn_prefix(value, f"line {number}, field {path}")
+        check_structure(record, number)
         event = record.get("EventID")
         events[f"{record['Channel']} {event if isinstance(event, int) else '?'}"] += 1
 
     # Hosts first and the longest name first, so "HOST$", "HOST\name" and the NetBIOS form are one machine.
-    for kind, where, value in sorted(fields, key=lambda f: (f[0] != "host", -len(f[2]) if f[0] == "host" else 0)):
-        scrubber.learn_field(kind, value, where)
+    # Names with a letter the shipper mangled come last, so they find the account they belong to.
+    seen: set[tuple[str, str]] = set()
+    for kind, where, value in sorted(fields, key=lambda f: (f[0] != "host", bool(re.search("[\ue000-\uf8ff\ufffd?]", f[2])),
+                                                            -len(f[2]) if f[0] == "host" else 0)):
+        if (kind, value) not in seen:
+            seen.add((kind, value))
+            scrubber.learn_field(kind, value, where)
     for value in strings:
         scrubber.learn_text(value)
     scrubber.learn_account_refs(strings)
 
-    cache: dict[str, tuple[str, collections.Counter, list[str]]] = {}
+    cache: dict[tuple[str, str], tuple[str, collections.Counter, list[str]]] = {}
 
-    def clean_value(node: object, number: int) -> object:
+    def clean_value(node: object, where: str, version: str) -> object:
         if isinstance(node, dict):
-            for key in node:
-                if key not in _KNOWN_KEYS and scrubber.leftovers(key):
-                    raise ScrubError(f"line {number}: a field name is identifying")
-            return {k: clean_value(v, number) for k, v in node.items()}
+            return {k: clean_value(v, f"{where}.{_safe_name(k)}" if "field" in where else f"{where}, field {_safe_name(k)}", version)
+                    for k, v in node.items()}
         if isinstance(node, list):
-            return [clean_value(v, number) for v in node]
-        if isinstance(node, int) and not isinstance(node, bool):
+            return [clean_value(v, f"{where}[{i}]", version) for i, v in enumerate(node)]
+        if isinstance(node, (int, float)) and not isinstance(node, bool):
             if scrubber.leftovers(str(node)):
-                raise ScrubError(f"line {number}: a number is a known identifier")
+                raise ScrubError(f"{where}: a number is a known identifier")
             return node
         if not isinstance(node, str):
             return node
-        if node not in cache:
+        if where.endswith("field Message") and re.search(r"[\r\n]", node):
+            return "".join(str(clean_value(row, where, version)) if row.strip() else row for row in re.split(r"([\r\n]+)", node))
+        key = (node, version if version and version in node else "")
+        if key not in cache:
             before = scrubber.replaced.copy()
             clean = scrubber.text(node)
-            cache[node] = (clean, scrubber.replaced - before, scrubber.leftovers(clean))
+            cache[key] = (clean, scrubber.replaced - before, scrubber.leftovers(clean, key[1]))
         else:
-            scrubber.replaced.update(cache[node][1])
-        clean, _, hits = cache[node]
+            scrubber.replaced.update(cache[key][1])
+        clean, _, hits = cache[key]
         if hits:
-            raise ScrubError(f"line {number}: still identifying after scrubbing ({', '.join(hits)})")
+            raise ScrubError(f"{where}: still identifying after scrubbing ({', '.join(hits)})")
         return clean
 
-    out_lines = []
+    out_lines, cleaned = [], []
     for number, tag, stamp, record in records:
-        body = json.dumps(clean_value(record, number), ensure_ascii=False, separators=(",", ":"))
+        version = (record.get("EventData") or {}).get("FileVersion")
+        clean_record = clean_value(record, f"line {number}", version if isinstance(version, str) else "")
+        cleaned.append(clean_record)
+        body = json.dumps(clean_record, ensure_ascii=False, separators=(",", ":"))
         out_lines.append(f"{tag}: [{stamp}, {body}]")
     newline = "\r\n" if b"\r\n" in raw else "\n"
     try:
         payload = (newline.join(out_lines) + newline).encode("utf-8")
     except UnicodeEncodeError:
         raise ScrubError("a record holds a lone surrogate and cannot be written") from None
+    review = render_review(cleaned)
+    if any(scrubber.leftovers(re.sub(r"<(?:user|host|secret|service|ip|mac|device)>", MARK, line)) for line in review.splitlines()):
+        raise ScrubError(f"{OUT_REVIEW}: still identifying after scrubbing")
     found = scrubber.distinct - scrubber.given
     return payload, {"records": len(records), "events": dict(sorted(events.items())),
                      "distinct": dict(sorted(found.items())), "given": dict(sorted(scrubber.given.items())),
-                     "replaced": dict(sorted(scrubber.replaced.items()))}
+                     "replaced": dict(sorted(scrubber.replaced.items())), "review": review}
+
+
+# ----------------------------------------------------------- review list -------
+def _shape(text: str, depth: int = 0) -> str:
+    """The text with everything that varies from record to record folded, so equal commands count as one."""
+    for token, decoded, _ in list(_encoded(text, depth)) if depth < 3 else []:
+        text = text.replace(token, f"<base64: {_shape(decoded, depth + 1)}>")
+    for pattern, replacement in (
+            (r"\b(user|host|secret|service)-[0-9a-f]{8}(?![0-9A-Za-z])", r"<\1>"),
+            (r"198([._-])1[89]\1\d+\1\d+|(?:fe80:|2001:db8:)[0-9a-f:]+", "<ip>"),
+            (r"\b02[a-p]{14}\b", "<device>"), (r"\b02([-:. _])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}\b", "<mac>"),
+            (r"\b02[0-9a-fA-F]{2}([.:-])[0-9a-fA-F]{4}\1[0-9a-fA-F]{4}\b|\b02[0-9a-fA-F]{4}[:-][0-9a-fA-F]{6}\b", "<mac>"),
+            (r"\{?[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}?", "<guid>"),
+            (r"0x[0-9A-Fa-f]+", "<hex>"), (r"(?<![0-9A-Za-z])(?=[A-Fa-f]*\d)[0-9A-Fa-f]{8,}(?![0-9A-Za-z])", "<hex>"), (r"\d+", "#"),
+            (r"\s*[\r\n]+\s*", " <newline> ")):
+        text = re.sub(pattern, replacement, text)
+    return text.strip()
+
+
+def render_review(records: list) -> str:
+    """Every distinct shape of the scrubbed records: command lines, message rows, other values."""
+    commands: collections.Counter = collections.Counter()
+    rows: collections.Counter = collections.Counter()
+    values: collections.Counter = collections.Counter()
+    for record in records:
+        data = record.get("EventData") or {}
+        for name, value in data.items():
+            if isinstance(value, str) and value:
+                if name.endswith("CommandLine"):
+                    commands[("", _shape(value))] += 1
+                else:
+                    values[(name, _shape(value))] += 1
+        for name, value in record.items():
+            if isinstance(value, str) and name not in ("Message", "TimeCreated"):
+                values[(name, _shape(value))] += 1
+        if not data:
+            for value in record.get("StringInserts") or []:
+                values[("StringInserts", _shape(str(value)))] += 1
+        message = record.get("Message") or ""
+        for value in sorted((v for v in data.values() if isinstance(v, str) and len(v) > 3), key=len, reverse=True):
+            message = message.replace(value, "<value>")
+        event = f"{record['Channel'].rpartition('/')[0].rpartition('-')[2] or record['Channel']} {record.get('EventID')}"
+        for row in message.splitlines():
+            if row.strip():
+                rows[(event, _shape(row))] += 1
+    lines = ["Review list: every distinct shape in the scrubbed records. Read all of it before sharing anything.",
+             "Made from the scrubbed text only. Numbers, ids and pseudonyms are folded (#, <hex>, <guid>, <user>, <host>, <secret>);",
+             "base64 is shown decoded. A name, a company or a password you recognise here is a leak: do not share the output.", ""]
+    for title, table in (("Command lines", commands), ("Message rows (<value> is a field value)", rows),
+                         ("Other field values", values)):
+        lines += [f"== {title}: {len(table)} distinct ==", "count\tshape"]
+        ordered = sorted(table.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1]))
+        lines += [f"{count}\t{': '.join(p for p in key if p)}" for key, count in ordered]
+        lines.append("")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- output -------
+def _git(folder: Path, *args: str) -> subprocess.CompletedProcess:
+    redirects = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+    env = {k: v for k, v in os.environ.items() if k not in redirects}
+    return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, env=env)
+
+
+# a temp folder can hold tens of thousands of folders; there, only the ones named like a repository are opened
+_MANY_FOLDERS = 2000
+
+
+def _linked_work_trees(target: Path) -> Iterator[tuple[Path, Path]]:
+    """(git folder, work tree) of repositories whose ``core.worktree`` or environment puts the work tree
+    elsewhere: that work tree has no ``.git`` in it. Looks at the folders beside each parent of the
+    target, at the current folder and at this script's repository."""
+    folders = dict.fromkeys((*target.parents, Path.cwd(), *Path.cwd().parents, Path(__file__).resolve().parent.parent))
+    candidates = [Path(p) for p in (os.environ.get("GIT_DIR"),) if p] + [f / ".git" for f in folders]
+    for folder in folders:
+        try:
+            with os.scandir(folder) as entries:
+                children = [e for e in entries if e.is_dir()]
+        except OSError:
+            continue
+        for child in children:
+            # a bare repository by the usual names ("dotfiles.git", ".dotfiles"), or a normal one beside the target
+            if child.name.endswith(".git") or child.name.startswith("."):
+                candidates.append(Path(child.path))
+            if len(children) <= _MANY_FOLDERS:
+                candidates.append(Path(child.path, ".git"))
+    for git_dir in dict.fromkeys(candidates):
+        try:
+            text = Path(git_dir, "config").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^\s*worktree\s*=\s*\"?([^\"\r\n#;]+)", text, re.M | re.I)
+        if m:
+            yield git_dir, Path(os.path.normpath(git_dir / m.group(1).strip().replace("\\\\", "\\")))
+    if os.environ.get("GIT_WORK_TREE"):
+        yield Path(os.environ.get("GIT_DIR", ".git")), Path(os.environ["GIT_WORK_TREE"]).resolve()
+
+
 def ensure_safe_target(path: Path) -> None:
     """Refuse a path inside a git work tree unless that repository ignores it."""
     target = path.resolve()
+    refusal = ScrubError(f"refusing to write {path.name}: the target is in a git work tree and not git-ignored")
     if any(part.casefold() == ".git" for part in target.parts):
         raise ScrubError("refusing to write inside a .git folder")
     repo = next((d for d in target.parents if (d / ".git").exists()), None)
-    if repo is None:
-        return
-    redirects = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
-    env = {k: v for k, v in os.environ.items() if k not in redirects}
-    try:
-        code = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--", str(target)],
-                              capture_output=True, env=env).returncode
-    except OSError:
-        code = 1
-    if code != 0:
-        raise ScrubError(f"refusing to write {path.name}: the target is in a git work tree and not git-ignored")
+    if repo is not None:
+        try:
+            if _git(repo, "check-ignore", "-q", "--", str(target)).returncode != 0:
+                raise refusal
+        except OSError:
+            raise refusal from None
+
+
+def ensure_no_linked_work_tree(out: Path) -> None:
+    """Refuse a folder that another repository claims as its work tree, ignored or not."""
+    target = out.resolve()
+    own = {d for d in (target, *target.parents) if (d / ".git").exists()}   # checked by ensure_safe_target
+    for _, tree in _linked_work_trees(target / OUT_RECORDS):
+        if tree.resolve() in (target, *target.parents) and tree.resolve() not in own:
+            raise ScrubError("refusing to write: the target is the work tree of a repository that lies elsewhere (core.worktree)")
 
 
 def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
@@ -854,7 +1451,8 @@ def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
              f"- Records: {stats['records']}",
              f"- Input SHA-256: `{input_digest}`",
              f"- Output SHA-256 (`{OUT_RECORDS}`): `{output_digest}`",
-             "- Verify pass: no learned identifier and no identifier pattern left.", "",
+             "- Check of the result: no learned identifier left, and nothing the independent check calls suspicious.",
+             "  That is not proof that nothing is left: see \"What can still be in the output\".", "",
              "## Identifiers", "",
              "Distinct values found in the capture, and how many places were rewritten "
              "(one value usually sits in several fields and in the message text).", "",
@@ -865,18 +1463,17 @@ def render_report(stats: dict, input_digest: str, output_digest: str) -> str:
     lines += ["", f"Also searched for, from the command line and the scrubbing machine: {given}.", "",
               "## Records per channel and EventID", "", "| Channel and EventID | Records |", "|---|---:|"]
     lines += [f"| {name} | {count} |" for name, count in stats["events"].items()]
-    lines += ["", "## Not covered", "",
-              "- A name that appears only in free text, in a shape no pattern covers (for example a bare host",
-              "  name typed in a command).",
-              "- Text hidden by an encoding other than base64.",
-              "- Not rewritten on purpose: timestamps, process and logon ids, file hashes, message language,",
-              "  public Windows accounts and SIDs, loopback and multicast addresses.",
-              "- Read the output before any of it is shared.", ""]
+    lines += ["", "## What can still be in the output", ""]
+    for row in NOT_COVERED:   # a row that starts in lower case or with "`" continues the one before
+        lines.append(f"- {row}" if row[0].isupper() else f"  {row}")
+    lines += ["", f"Read all of `{OUT_REVIEW}` before any of the output is shared. It lists every distinct shape in",
+              "the scrubbed records, so a name or a password that got through is visible there.", ""]
     return "\n".join(lines)
 
 
-def write_output(out_dir: Path, payload: bytes, report: str) -> None:
-    targets = {out_dir / OUT_RECORDS: payload, out_dir / OUT_REPORT: report.encode("utf-8")}
+def write_output(out_dir: Path, payload: bytes, report: str, review: str) -> None:
+    targets = {out_dir / OUT_RECORDS: payload, out_dir / OUT_REVIEW: review.encode("utf-8"),
+               out_dir / OUT_REPORT: report.encode("utf-8")}
     for target in targets:
         if target.exists():
             raise ScrubError(f"{target.name} already exists in the output folder; choose a new folder")
@@ -900,8 +1497,8 @@ def local_identifiers() -> tuple[list[str], list[str]]:
     users.append(re.split(r"[\\/]", profile.rstrip("\\/"))[-1])
     hosts = [os.environ.get("COMPUTERNAME") or "", os.environ.get("USERDOMAIN") or ""]
     # "user" or "admin" as this machine's account would rewrite every command that uses the word
-    return ([u for u in users if u and u.casefold() not in _GENERIC | {"root", "runner"}],
-            [h for h in hosts if h and h.casefold() not in _GENERIC])
+    return ([u for u in users if u and u.casefold() not in GENERIC | {"root", "runner"}],
+            [h for h in hosts if h and h.casefold() not in GENERIC])
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -914,20 +1511,21 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="do not treat this machine's user and computer name as identifiers")
     args = ap.parse_args(argv)
     try:
-        for name in (OUT_RECORDS, OUT_REPORT):
+        for name in (OUT_RECORDS, OUT_REVIEW, OUT_REPORT):
             ensure_safe_target(args.out / name)
+        ensure_no_linked_work_tree(args.out)
         users, hosts = ([], []) if args.no_local_identifiers else local_identifiers()
         raw = args.source.read_bytes()
         payload, stats = scrub_capture(raw, Scrubber(users + args.user, hosts + args.host))
         report = render_report(stats, hashlib.sha256(raw).hexdigest(), hashlib.sha256(payload).hexdigest())
-        write_output(args.out, payload, report)
+        write_output(args.out, payload, report, stats["review"])
     except ScrubError as exc:
         print(f"refused, nothing written: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:   # a traceback or an exception text could quote a record
         print(f"error, nothing written: {type(exc).__name__}", file=sys.stderr)
         return 2
-    print(f"wrote {stats['records']} records and {OUT_REPORT} to {args.out}")
+    print(f"wrote {stats['records']} records, {OUT_REVIEW} and {OUT_REPORT} to {args.out}")
     return 0
 
 
