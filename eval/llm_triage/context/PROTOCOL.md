@@ -190,4 +190,20 @@ It cannot show:
 
 ## Deviations
 
-None yet.
+All of these were made on 2026-12-22 while building the cases, before any model call.
+
+1. **Unrelated events for HOLDOUT come from both frozen splits.** One HOLDOUT case needs 39 unrelated events
+   and its own split has 29.
+2. **Unrelated events are spread over fewer steps where the length requires it.** Drawn evenly over all
+   steps, they made the digest two to four times as long as B's, because a mixed sample does not summarise
+   well. The builder now starts with all steps and goes down to 8, 4, 2 and 1 until the length is within
+   20 % of B, with 40 draws each, still 200 in total. For the list layout almost nothing changes. For the
+   digest, most controls are now the events of a single other step, so C mostly shows a coherent activity
+   of somebody else.
+3. **Four digest controls still miss the 20 % goal** (ratios 1.27 to 1.99): three in DEV and one in FRESH.
+4. **Events whose text contains a label word, storyline name or step name are left out of the unrelated
+   events.** One such event names a real tool, `modbus_write`, that is also a step name.
+5. **The one FRESH case per storyline and rule is kept separately for attacks and false alarms.** Otherwise
+   `bystander_stale_password` would be dropped as a repeat of an attack on the same rule. The counts in the
+   table above already assumed this.
+6. **"Numeric class ids" includes the numeric activity and severity ids.**
