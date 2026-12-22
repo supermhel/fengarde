@@ -215,12 +215,13 @@ for (const role of ["admin", "analyst", "readonly"]) {
   page.off("request", onRuleReq); page.off("response", onRuleRes);
   // Sources: the first-event check must recognise a real syslog line even though WS-2 routes it to linux_ssh
   await page.goto(`${BASE}/#/sources`); await sleep(1200);
-  // C1: syslog transport wording (plain TCP 5515 ships, TLS is planned), EN and DE; the old text said "UDP only" / "nur UDP"
+  // C1: syslog transport wording (plain TCP 5515 ships, TLS is opt-in on 6514), EN and DE; the old texts said "UDP only" / "nur UDP"
+  // and later "TLS is not implemented yet" / "noch nicht implementiert"
   const srcEn = await page.textContent("main");
-  ok("admin: Sources names TCP 5515 syslog and TLS as planned (EN)", srcEn.includes("TCP 5515") && srcEn.includes("RFC 5425") && !srcEn.includes("UDP only"));
+  ok("admin: Sources names TCP 5515 syslog and TLS as opt-in (EN)", srcEn.includes("TCP 5515") && srcEn.includes("RFC 5425) is off by default") && srcEn.includes("MTLS=1, port 6514") && srcEn.includes("client certificate") && srcEn.includes("not been run on a live stack") && !srcEn.includes("not implemented yet") && !srcEn.includes("UDP only"));
   await page.click('.top .seg button:has-text("DE")'); await sleep(300);
   const srcDe = await page.textContent("main");
-  ok("admin: Sources names TCP 5515 syslog and TLS as planned (DE)", srcDe.includes("TCP 5515") && srcDe.includes("RFC 5425") && !srcDe.includes("nur UDP"));
+  ok("admin: Sources names TCP 5515 syslog and TLS as opt-in (DE)", srcDe.includes("TCP 5515") && srcDe.includes("RFC 5425) ist standardmäßig ausgeschaltet") && srcDe.includes("MTLS=1, Port 6514") && srcDe.includes("Client-Zertifikat") && srcDe.includes("noch nicht auf einem Live-Stack") && !srcDe.includes("noch nicht implementiert") && !srcDe.includes("nur UDP"));
   await page.click('.top .seg button:has-text("EN")'); await sleep(300);
   await page.locator("button", { hasText: /rsyslog/i }).first().click();
   const sender = `198.51.100.${(stamp % 200) + 20}`;
