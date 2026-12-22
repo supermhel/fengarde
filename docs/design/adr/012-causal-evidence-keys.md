@@ -67,10 +67,10 @@ it is open and unmerged, so its facts are cited as "on #153"):
   carry only positional `StringInserts` and no `EventData`. #153's adapter now
   flattens `EventData` into the top level (system keys win on collision). It also
   records that `TimeCreated` carries the current, not the event-time, UTC offset
-  (DST), which matters for ADR-011 ordering. What it does NOT settle: no Security
-  (needs administrator) or Sysmon record has ever been captured, so whether real
+  (DST), which matters for ADR-011 ordering. What it did NOT settle: on that date the
+  project had captured no Security (needs administrator) or Sysmon record, so whether real
   Sysmon `ProcessGuid` / `ParentProcessGuid` / `LogonGuid` / `LogonId` appear in
-  `EventData` is still **[UNVERIFIED]**. #153's `windows-sysmon-eventdata.fluentbit.json` and
+  `EventData` was **[UNVERIFIED]**. #153's `windows-sysmon-eventdata.fluentbit.json` and
   `windows-security.fluentbit.json` are template-derived (values invented), and
   its `windows.md` says so; they show the adapter and parser handle that
   *assumed* shape, nothing more.
@@ -86,13 +86,15 @@ it is open and unmerged, so its facts are cited as "on #153"):
   #153's flattening, a map-mode Sysmon record whose `EventData` holds
   `ProcessGuid` would reach the parser as a flat key; whether the Sysmon parser
   then keeps it is the WP-3 change below, and whether real output has the key
-  stays **[UNVERIFIED]** until the lab capture. The Windows 11 lab capture of
-  Security and Sysmon is therefore still the first thing to obtain.
+  was **[UNVERIFIED]** until a lab capture, which made the Windows 11 lab capture of
+  Security and Sysmon the first thing to obtain.
+  *(Added 2026-12-22: Security and Sysmon records have been captured since, from 2026-11-13. Sysmon 1 records carry
+  `ProcessGuid` (Status, "Real lab slice") and `LogonGuid` (Status, "Sysmon `LogonGuid` observed").)*
 
 ### What is in the real or captured data (inventory)
 
 Fixtures available locally (on `main`): the transcribed Fluent Bit Sysmon EID 1
-record above (1 record, not a capture); `winlogbeat.py` fixtures
+record above (1 record, a hand transcription with no capture file); `winlogbeat.py` fixtures
 (template-derived, not captured: 4688 with `NewProcessId`, `ParentProcessId`,
 `SubjectLogonId`; 4624 with `TargetLogonId`). On unmerged #153 additionally: one
 REAL Windows 11 Application-channel record (no causal key) and template-derived
@@ -107,8 +109,10 @@ results and raw timing files only, no event corpus.
 
 Per source, causal keys that exist in the real log format versus what the parser
 keeps today. "Real format" claims about Microsoft/Sysmon event layouts are from my
-knowledge of the documented schemas, not from a capture in this repo, so they are
-**[UNVERIFIED]** until the lab capture.
+knowledge of the documented schemas, not from a capture in this repo, and they were
+**[UNVERIFIED]** when written. Lab captures were made later, from 2026-11-13 (private,
+not in this repo); the table has not been re-checked field by field against them, so
+treat such a claim as unverified unless the Status section records the observation.
 
 | Source (parser) | Causal keys in the real format | Kept today | Dropped today | Strength |
 |---|---|---|---|---|
@@ -181,11 +185,20 @@ product ONLY for a link that satisfies all three conditions:
    epoch). No event provides the boot epoch: a 4624 carries no boot time, and
    the candidates (Sysmon Event 4 service-start, Security 4608 startup) are
    different events that would have to be correlated into every logon's scope,
-   which no parser does and no capture has shown. The Sysmon `LogonGuid` may be a
-   per-logon unique id that needs no boot epoch, but the only Sysmon samples in
-   the repo (on #153) are template-derived with invented values, so this is
-   **[UNVERIFIED]** and cannot be relied on; it is a candidate for the lab
-   capture, not a designed basis. Until one is verified, `logon_session` is
+   which no parser does and no capture had shown when this was written
+   (2026-11-07). The Sysmon `LogonGuid` may be a per-logon id that needs no boot
+   epoch; this was **[UNVERIFIED]** when written, because the only
+   `EventData`-shaped Sysmon samples in the repo (on #153) were template-derived
+   with invented values, and it was still marked so at acceptance. Real records were looked at on
+   2026-12-22 (see Status, "Sysmon `LogonGuid` observed"): within each capture
+   `LogonId` and `LogonGuid` matched one to one, but two separate machine
+   launches had the same `LogonGuid` for the three service logons, so it is
+   **not unique across machines**. Both launches also reported the same computer
+   name, so scoping by host does not separate them. The colliding logons are the
+   three service ids a basis must drop anyway, and no user-logon collision was
+   seen. The layout is observed; the vendor documentation was not searched for
+   it. `LogonGuid` remains a candidate, not a designed basis, and whether it is
+   enough is the owner's decision. Until one is verified, `logon_session` is
    listed but emits no links (the `links[].basis` enum does not include it), and
    `LogonId` extraction in WS-2 is optional groundwork only. A LogonId
    match scoped by host alone is exactly the false-link case the Risks section
@@ -451,13 +464,14 @@ start time), Cisco ASA messages, DNS query logs, any source with no id the syste
 itself assigned. A `src_ip` match, a shared username or a MITRE tactic order is
 `entity-linked` or `time-ordered` and is not upgraded.
 
-What the owner has: a real Windows 11 Fluent Bit 4.2.8 capture of the
+What the owner had when this was written (2026-11-07): a real Windows 11 Fluent Bit 4.2.8 capture of the
 Application channel (on #153; it settled the nested-`EventData` shape), but no
 Windows Security or Sysmon capture yet. A Windows 11 lab with Sysmon installed
-and an administrator-run Security channel would produce EID 1/3/10/11 with
-GUIDs and Security 4624/4688 with LogonIds; that capture is the missing
-real-data input, and it is what settles whether real map-mode Sysmon output
-carries `ProcessGuid` / `ParentProcessGuid` / `LogonGuid` in `EventData`. The EVTX corpus is available only through the
+and an administrator-run Security channel was to produce EID 1/3/10/11 with
+GUIDs and Security 4624/4688 with LogonIds; that capture was the missing
+real-data input for whether real map-mode Sysmon output
+carries `ProcessGuid` / `ParentProcessGuid` / `LogonGuid` in `EventData`. Security and Sysmon records have been
+captured since, from 2026-11-13 (see Status; the captures are private). The EVTX corpus is available only through the
 CI lane (not local).
 
 ### 5. Work packages (order and size)
@@ -512,7 +526,11 @@ CI lane (not local).
   Message-only record from a Windows Server host and the winlogbeat fixtures are
   template-derived. On #153 there is one real Windows 11 record, but from the
   Application channel with no causal key; the Sysmon and Security samples there
-  are template-derived. No real Sysmon or Security record exists anywhere.
+  are template-derived. The one real Sysmon record in the repo is that transcription:
+  a Sysmon event 1 from a published 2023 post, in `adapters/fluentbit_winevtlog.py`
+  (`test_adapters.py:76` calls it "The REAL capture"), not byte-exact and with no
+  capture file. No Sysmon or Security record from the project's own captures is
+  committed (real records have been read since 2026-11-13; the captures are private).
 
 ## Alternatives considered and rejected
 
@@ -961,8 +979,13 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
 2. Cross-incident key hits: count only, or emit a `related_incidents` hint later?
 3. Boot epoch for LogonId scope: no event carries boot time reliably;
    **[UNVERIFIED]** which field (Sysmon `Event 4` start, Security 4608, or
-   Sysmon `LogonGuid`) is usable. Until answered, `logon_session` is not
-   claimable (section 1).
+   Sysmon `LogonGuid`) is usable. Sysmon `LogonGuid` was observed on real
+   records on 2026-12-22 (Status, "Sysmon `LogonGuid` observed"); Sysmon
+   `Event 4` and Security 4608 were not examined. **Open, owner decides:**
+   whether `LogonGuid` is enough. Scoping by host did not separate the two
+   launches that collided; they collided only on the three service ids a basis
+   must drop anyway, and no user-logon collision was seen. Until answered,
+   `logon_session` is not claimable (section 1).
 4. Does the dashboard need to draw `links` at all before WP 7 passes?
 5. Sender authentication: is `siem.sender.ip` (direct ws1, no proxy) enough for
    `observed`, or does the owner want per-host ingest credentials mapped to a
@@ -977,8 +1000,9 @@ Tick each line (or edit it) before any code starts.
   the Windows record facts as updated against #153: the old adapter fixture is a
   2023 transcribed Windows Server Sysmon specimen (keys only inside `Message`),
   while #153 carries a real Windows 11 Application-channel capture (no causal
-  key) showing the `EventData` nesting that its adapter flattens; no real
-  Security or Sysmon record exists yet.
+  key) showing the `EventData` nesting that its adapter flattens; the project
+  had captured no Security or Sysmon record when this was written (both have
+  been captured since, see Status).
 - [ ] 2. Approve the vocabulary: `entity-linked`, `time-ordered`, `key-linked`,
   `causal`, and that entity edges are never called causal.
 - [ ] 3. Approve the three conditions (key, order via ADR-011, every hop keyed)
@@ -1040,7 +1064,7 @@ and `eval/SCORECARD.md`; thresholds are unchanged (40 gradable links, 4 storylin
 storyline, `key_shuffle` to <= 0.25 x baseline). Pooled over the 9 storylines whose oracle declares `causal_links`
 (seed 7, real parsers, real ws4, real ws8): 61 gradable links (40 `process_tree`, 21 `network_flow`), largest storyline
 share 0.131, precision, recall and direction accuracy 61/61, `key_shuffle` precision 0.125 and recall 0.098, verdict
-`pass`. **All telemetry is synthetic and builder-authored**; no real Sysmon, Zeek or Suricata capture exists, and sender
+`pass`. **All telemetry is synthetic and builder-authored**; no real Sysmon, Zeek or Suricata capture goes into this gate, and sender
 scope is asserted by the record, so the allowed wording stays "key-linked", not "causal". Two honest limits: the
 shuffle collapse has a chance component (19 of 20 seeds collapse; seed 1 leaves precision 0.275), and `key_forge` is
 not run on the real storylines (ws4 hashes the raw key material away).
@@ -1056,3 +1080,31 @@ not run on the real storylines (ws4 hashes the raw key material away).
 **agent_session scope implemented 2026-12-03 (S12, branch `wp/s12-agent-session-scope`).** The mcp_agent parser stamps `siem.key_scope = {sensor: "mcp_agent", runtime: <agent id>}` (section 3's "tenant + agent runtime"), and ws4 scopes the `agent` key by canonical JSON `[runtime, qualifier]` (qualifier = `siem.sender.ip`, else `siem.sender.source`, as for a flow), never by a host; no agent id or no qualifier, no key. The runtime is the agent's self-reported name (a product name like `claude-code`, not an instance), so without the qualifier two machines running the same agent would share a key on a shared session string (S12 review SF1; negative test: two sender hosts, same agent and session, two keys, no link). Re-measured on the same twin, seed 7, on top of the twin logon fix above: 161 of 297 attack alerts (0.5421) keyed and 143 of 297 (0.4815) keyed_linkable, the 17 more linkable ones through a declared agent key only; source `mcp_agent` 17/17, family `agent` 17/17; unkeyed 136 (95 `source_emits_no_key`, 37 `no_producer_key_on_record`, 4 `pid_only`, 0 `scope_missing`). Every agent key is `declared`; the `agent_session` links it forms (ai_to_ot 1, supply_chain_ci 2) are key-linked, declared by the agent, never causal. The pooled gate never grades them, in code: `eval/twin/causal_links.DECLARED_BASES` makes an agent_session truth link non-gradable (reason `declared_basis`) and an emitted declared link neither a prediction nor a false positive, so the basis can never become claimable (S12 review SF2; gradable by basis stays process_tree 40, network_flow 21). Test: `tools/test_agent_session_keys.py`.
 
 **Before any logon basis (follow-up, not started).** Two gaps a `logon_session` basis must close first, both found in the #268 review: (1) `shared.causal_keys.canon_logon_id` keeps the well-known service-session ids `0x3e7` (SYSTEM), `0x3e4` (NETWORK SERVICE) and `0x3e5` (LOCAL SERVICE), which every boot of every host reuses, so two unrelated events on one host can share such a key; a basis must drop them. (2) The logon key's scope is the host (`Computer`) with no boot qualifier, so a LogonId reused after a reboot collides; this is the boot-epoch source this ADR already requires before `logon_session` is claimable. Today neither gap reaches a link: ws8 links no logon key.
+
+**Sysmon `LogonGuid` observed 2026-12-22 (open question 3; no decision changed).** Looked at: three Windows Sandbox
+captures (two of 2026-12-08, one of 2026-12-10) and three host lab captures of 2026-11-13. The captures stay private and
+are not in the repository, so this cannot be reproduced from it.
+
+- Every Sysmon 1 record carries `LogonGuid`. Within each capture `LogonId` and `LogonGuid` matched one to one.
+- In all 14 distinct decoded id / GUID pairs (20 rows, counted per capture) the GUID read as: a prefix (first group),
+  the logon time in epoch seconds (groups two and three), and the `LogonId` (last 8 bytes, little endian). The prefix
+  was the same in all three Sandbox captures although one had a different computer name, so it does not identify a
+  machine.
+- For the two logons that also had a fresh Security 4624, the embedded time equalled the 4624 time to the second.
+- The SYSTEM logon (`0x3e7`) time was 10 seconds after the host's boot event (Kernel-General 12). One
+  host boot was checked.
+
+Limits:
+
+- The Security 4624 `LogonGuid` was all zeros in all 25 records (10 distinct logon ids). These were service and
+  local-account logons, so only for those is it shown that Security records join through `LogonId` alone; no domain
+  logon was looked at.
+- Two separate Sandbox launches on 2026-12-08 shared the **same** `LogonGuid` for `0x3e7`, `0x3e4` and `0x3e5`, so it
+  is **not** unique across machines. (That both started from one image snapshot is inferred from their equal logon
+  times, not checked.) Both launches reported the same computer name, so scoping by host does not separate them. The
+  colliding logons are the three service ids a basis must drop anyway ("Before any logon basis" above); no user-logon
+  collision was seen. The key hash also holds the authenticated sender, which was not examined.
+- The layout is observed; the vendor documentation was not searched for it.
+
+`logon_session` stays unclaimed: no parser, contract or `links[].basis` changes here, and whether this observation
+satisfies the boot-epoch condition of section 1 is the owner's decision.

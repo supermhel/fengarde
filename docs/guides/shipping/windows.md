@@ -7,7 +7,7 @@
 > **Windows, run once on 2026-11-05 (Windows 11, Fluent Bit 4.2.8, normal user, Application and System channels only):** the `winevtlog` input exists in the
 > Windows build and a modified copy of this config (`Channels Application,System`; the committed file lists `Security`, `System` and Sysmon) ran against a real ws1 listener; the shape Fluent Bit actually emits differed from what the adapter assumed (event data is nested under `EventData`) and the
 > adapter was fixed. **NOT run in that first pass:** the `Security` channel (needs an administrator), the Sysmon channel (not installed), Fluent Bit 5.x on Windows (5.1.5 would not start here; it did run on 2026-11-13, below), TLS.
-> **Second Windows run, 2026-11-13 (Windows 11 de-DE, Fluent Bit 4.2.8, administrator, Sysmon installed):** the `Security` channel did run (4624, 4625, 4688, 4720 seen) and so did Sysmon (EventIDs 1, 3, 5, 11 seen). It found that Security 4625 (failed logon) was dropped; fixed below. **Fluent Bit 5.1.5 on Windows ran the same day** and produced records with the same keys and the same WS-2 results. Security 4798 (~3,100 records, unmapped) is dropped by a Lua filter in the config (tested on Linux only). Security 4648 is mapped since 2026-11-19 (template-derived test only; the 3 lab records were not re-run). Still **NOT run:** a real DST boundary, TLS, a real Winlogbeat, the 4798 filter on the Windows build.
+> **Second Windows run, 2026-11-13 (Windows 11 de-DE, Fluent Bit 4.2.8, administrator, Sysmon installed):** the `Security` channel did run (4624, 4625, 4688, 4720 seen) and so did Sysmon (EventIDs 1, 3, 5, 11 seen). It found that Security 4625 (failed logon) was dropped; fixed below. **Fluent Bit 5.1.5 on Windows ran the same day** and produced records with the same keys and the same WS-2 results. Security 4798 (~3,100 records, unmapped) is dropped by a Lua filter in the config (tested on Linux only). Security 4648 is mapped since 2026-11-19 (template-derived test only; the 3 lab records were not re-run). A real DST boundary was read on 2026-12-22 (`System` and `Application` only, see [Time zone and DST](#time-zone-and-dst)). Still **NOT run:** an event inside the repeated autumn hour, a DST boundary on `Security` or Sysmon, TLS, a real Winlogbeat, the 4798 filter on the Windows build.
 > See the [Verification log](README.md#verification-log).
 >
 > **The `[INPUT]` of the committed `fluent-bit-windows.conf` (`Security`, `System`, `Microsoft-Windows-Sysmon/Operational`) ran as written on 2026-11-13** (administrator, Sysmon installed, Fluent Bit 4.2.8 and 5.1.5; the lab wrote to a local file instead of the `http` output). The `[OUTPUT]` section and the Lua 4798 filter were not run as written on Windows. `Ignore_Missing_Channels true` is there because a missing channel otherwise stops the whole input.
@@ -68,6 +68,15 @@ invalid or unknown zone name is ignored with one warning in the ws2 log (`is tzd
 Trade-offs: it is one zone for **all** `fluentbit-winevtlog` senders reaching that ws2 (hosts in other zones need their own ws2 or Winlogbeat); a wall-clock time in the repeated autumn hour is ambiguous and resolves to its first
 occurrence; the zone database must exist in the ws2 image (`zoneinfo` worked in the shipped `python:3.12-slim` image; a slimmer base without `tzdata` would hit the ignore-with-warning path). Where DST accuracy matters, prefer
 **Winlogbeat**, which emits UTC timestamps (no recipe config shipped; see below).
+
+**Measured at a real DST boundary (2026-12-22).** One Windows host in `Europe/Berlin`, Fluent Bit 4.2.8, not elevated, `winevtlog` on `System` and `Application`, limited by `Event_Query` to 2026-10-24..26 UTC, so it spans the switch of 2026-10-25 01:00Z; read in winter time. The truth for each record is the UTC time the Windows event API gives for its `EventRecordID`. There were 436 distinct records, 50 before the switch and 386 after, and **every one printed `+0100`**. Through the adapter from `main` at `1079e1f4`:
+
+| `FENGARDE_WINEVTLOG_TZ` | 50 records before the switch | 386 records after it |
+|---|---|---|
+| unset | 3600 s late | exact |
+| `Europe/Berlin` | exact | exact |
+
+With no tzdata installed the setting was ignored with one warning, as described above. **Not covered:** an event inside the repeated autumn hour (this log had none; the nearest records are 21 h 23 min before the switch and, at 02:53:44Z, about 1 h 54 min after it), the `Security` and Sysmon channels, and Winlogbeat. Fluent Bit 5.1.5 did not start on this host in this run (`socketpair: No error`, as on 2026-11-05; it ran on 2026-11-13), so only 4.2.8 was measured. The records stay private and are not in the repository.
 
 The `http` output half (`Format json_lines`, `Header`, `Json_Date_Key false`, bearer header) is the same output block run live in the Docker/journald/n8n recipes: ws1 accepted the records.
 
