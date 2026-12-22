@@ -50,6 +50,20 @@ class TestPortGuard(unittest.TestCase):
             {"operation": "VM.Delete", "vm": "v", "ipAddress": "10.0.0.1", "port": "443"}))
         self.assertEqual(ev["src_endpoint"]["port"], 443)
 
+    def test_vmware_out_of_range_port_dropped(self):
+        # Review of #270: a fuzzed "-443" passed through as src_endpoint.port = -443, the contract validator
+        # rejected the event and it was dead-lettered. A port outside 0-65535 is dropped; the event is kept.
+        p = VmwareVsphereParser()
+        for bad in ("-443", -1, "65536", 70000, "-0x1"):
+            ev = p.parse(_raw({"operation": "VM.Delete", "vm": "v1", "ipAddress": "10.0.0.1",
+                               "userName": "u", "port": bad}))
+            self.assertIsNotNone(ev)
+            self.assertNotIn("port", ev.get("src_endpoint", {}), f"port={bad!r} kept")
+            self.assertEqual(validate(ev), [], f"port={bad!r} produced invalid event")
+        for edge in (0, "65535"):
+            ev = p.parse(_raw({"operation": "VM.Delete", "vm": "v1", "ipAddress": "10.0.0.1", "port": edge}))
+            self.assertEqual(ev["src_endpoint"]["port"], int(edge))
+
     def test_batch_survives_raising_parser(self):
         # a parser that raises must dead-letter one record, not abort normalize_one
         import main  # ws2 entrypoint (added to path via SERVICES/HERE)

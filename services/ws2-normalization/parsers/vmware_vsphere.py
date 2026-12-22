@@ -34,6 +34,13 @@ def _safe_int(value):
     except (ValueError, TypeError):
         return None
 
+
+def _safe_port(value):
+    """A TCP/UDP port in 0-65535, else None: an out-of-range port (a fuzzed "-443") would fail the contract
+    validator and dead-letter the whole event, so the field is dropped instead."""
+    port = _safe_int(value)
+    return port if port is not None and 0 <= port <= 65535 else None
+
 # FIX 12: operation keyword -> (activity_id, severity), severity from the shared
 # cross-source rubric (base.SEV_BY_CATEGORY, P2.2). Listed as an ordered
 # tuple-list with DELETE/DESTROY/REMOVE checked BEFORE DEPLOY/CREATE so
@@ -111,7 +118,7 @@ class VmwareVsphereParser(Parser):
                 sep["ip"] = src_ip
             if src_host:
                 sep["hostname"] = src_host
-            port = _safe_int(rec.get("port"))
+            port = _safe_port(rec.get("port"))
             if port is not None:
                 sep["port"] = port
             event["src_endpoint"] = sep

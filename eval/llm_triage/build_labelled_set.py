@@ -96,6 +96,12 @@ POST_SNAPSHOT_RULES = (
     "0de0758f-a62c-405b-adcf-fb1d602cd321",  # win_certutil_download
     "f909babc-7b4d-46f3-a2eb-b0ea711fa8c9",  # win_local_account_created
 )
+# S6 (2026-12, #270): live events name OCSF 1.10.0; the committed real-model results were measured on events that
+# said 1.1.0, so the STORED eval payload keeps that one string. Only metadata.version, only in the stored payload:
+# detection runs on the full 1.10.0 event. Consequence, stated plainly: the models have no committed measurement on
+# the new string. Dropping this pin means regenerating and re-running run_eval.py and variants.py for every model.
+# test_llm_triage_eval.py fails if the live version or the pinned value stops matching this comment.
+FROZEN_OCSF_VERSION = "1.1.0"
 _EVAL_TENANT = "llm-eval"
 _FROZEN_TENANTS: list = []  # one temp tenants dir per process, created on first use
 
@@ -133,8 +139,15 @@ def _level(rule_levels: list[str]) -> str:
     return _LEVEL_ORDER[idx]
 
 
+def _pin_version(event: dict) -> dict:
+    """Set metadata.version of a stored payload to the measured value (see FROZEN_OCSF_VERSION)."""
+    if "version" in event.get("metadata", {}):
+        event["metadata"]["version"] = FROZEN_OCSF_VERSION
+    return event
+
+
 def _project_frozen(event: dict) -> dict:
-    """Return a deep copy of `event` without the POST_SNAPSHOT_FIELDS (empty parents pruned)."""
+    """Return a deep copy of `event` without the POST_SNAPSHOT_FIELDS (empty parents pruned), version pinned."""
     out = copy.deepcopy(event)
     for path in POST_SNAPSHOT_FIELDS:
         parts = path.split(".")
@@ -149,7 +162,7 @@ def _project_frozen(event: dict) -> dict:
             for depth in range(len(parts) - 1, 0, -1):  # prune parents the removal emptied
                 if not chain[depth]:
                     chain[depth - 1].pop(parts[depth - 1], None)
-    return out
+    return _pin_version(out)
 
 
 def _run(items, group: str, label: str, source: str, cases: list, excluded: list):
