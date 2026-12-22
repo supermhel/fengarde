@@ -212,11 +212,14 @@ start at once.
 ### Dependabot relocks
 
 The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
-with its own resolver, which has dropped environment markers and a whole marked pin. `tools/check_lock_markers.py` (in
-the fast tier) compares the locks' markers with `.github/ci-requirements/uv-markers.lst` and fails such a PR. To fix it:
+with its own resolver, which has dropped environment markers and a whole marked pin. Its routine version PRs are
+therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer bumps these
+tools by hand, about once a month. PRs for security advisories still open. `tools/check_lock_markers.py` (in the fast
+tier) compares the locks' markers with `.github/ci-requirements/uv-markers.lst` and fails a PR that lost some. To bump
+by hand, or to redo such a PR:
 
-1. Make your own branch from the Dependabot branch (or from `main`, then redo the bump with
-   `uv pip compile <f>.in ... --upgrade-package <name>`).
+1. Make your own branch from `main` and redo the bump with `uv pip compile <f>.in ... --upgrade-package <name>` (or
+   start from the Dependabot branch).
 2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
    every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
 3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
