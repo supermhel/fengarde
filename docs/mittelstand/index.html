@@ -80,7 +80,7 @@
       </div>
       <div class="row">
         <h3 class="cond" data-i18n="mi_p4_t">Connect a device</h3>
-        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. Plaintext TCP on 5515 (RFC 6587 framing) also ships; TLS syslog (RFC 5425) and RFC 5424 are planned. Both listeners are unauthenticated: trusted network or VPN only.</p>
+        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. Plaintext TCP on 5515 (RFC 6587 framing) also ships. Both are unauthenticated: trusted network or VPN only. Syslog over TLS (RFC 5425) is opt-in, needs a client certificate for every sender and has not been run on a live stack yet. RFC 5424 is planned.</p>
           <div class="chips">
             <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a><a class="claim" data-claim="notdone-syslog" href="../claims/#notdone-syslog"><span class="badge s-pass">PASS</span><span class="ct">RFC 5424 syslog is planned: it is not verified on any live ws1 listener; UDP is RFC 3164 only. Plaintext TCP syslog (RFC 6587, port 5515) ships.</span><span class="cid">notdone-syslog</span></a>
           </div></div>

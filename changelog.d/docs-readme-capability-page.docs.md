@@ -6,4 +6,5 @@
   a missing page fail.
 - Corrected an under-claim: TLS syslog (RFC 5425, port 6514, client certificate required) ships opt-in since
   PR #322 and was still listed as planned (new register row `cap-syslog-tls`; `docs/guides/syslog-tcp.md`
-  updated). It is tested without infrastructure only. RFC 5424 stays planned.
+  updated). The Mittelstand page says so
+  too. It is tested without infrastructure only. RFC 5424 stays planned.
