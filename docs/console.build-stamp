@@ -2,8 +2,8 @@
 # Written by `python tools/check_console_build.py --write` after `npm run build:demo`; do not edit by hand.
 input b9470778764f72c5257a3361590d2994547f90e1 services/ws7-dashboard/app/.gitignore
 input 167962bd994ed59c573b08ea22d016d183551163 services/ws7-dashboard/app/index.html
-input 92252312157497406eb396f8bc7b0bd9d2a55598 services/ws7-dashboard/app/package-lock.json
-input f9059df3e64cce099f0847979a23fcd4ce6d1e35 services/ws7-dashboard/app/package.json
+input b2c15ee1bf4d05a6cd29a660405d66bb8a715ba7 services/ws7-dashboard/app/package-lock.json
+input 7009d933e83db35b905cc866ca7c26bd4e31ce86 services/ws7-dashboard/app/package.json
 input 656790ec24c213e5415d2cd8b0f2adf1e860791f services/ws7-dashboard/app/src/App.tsx
 input 496f6402f12733c4a1c5d61943431e9bea034994 services/ws7-dashboard/app/src/data/api.ts
 input 12aec56c48cef93dc7ae894a2d68522fba409d54 services/ws7-dashboard/app/src/demo/DemoBar.tsx
@@ -48,17 +48,17 @@ input 4b8bec74d3a9e537df22eefbfd10d7158b607409 services/ws7-dashboard/app/src/vi
 input d88ebc7be91a0f9a1454cbc1b5ef0a996ffd4b5d services/ws7-dashboard/app/src/views/sources.i18n.ts
 input 216df985b96eeaf38e1e7843885ff7f97b90c72b services/ws7-dashboard/app/tsconfig.json
 input 47af0ab50b02361fccd9f4a3818f088df0745335 services/ws7-dashboard/app/vite.config.ts
-output e40a83532e61d50d0a2403febf2d0d5ec32a341c docs/console/assets/DemoBar-BFZrz81I.js
+output 80e260840be4c42465dd707188db9157f49d819e docs/console/assets/DemoBar-DkUfoXuK.js
 output e71b2b13e5b94a3556b1817825cadde38764f0ce docs/console/assets/adapter-DFZBuGXX.js
 output c0dbc07286a52f02ca15fedf2119f424bb3493c9 docs/console/assets/archivo-latin-ext-wdth-normal-7khWdh9v.woff2
 output e2448d0561ffdb0b0974d063a7cdbb712f41ad49 docs/console/assets/archivo-latin-wdth-normal-DY7AcnAa.woff2
 output da87030d348e99bd43069a7a910791d4991f5dd4 docs/console/assets/archivo-vietnamese-wdth-normal-rJmnGBSt.woff2
+output 384ef035057460019d5ea266427231233ac21319 docs/console/assets/index-BcoPmCOU.js
 output 249869702d97bc50243468b520b41132fd1196df docs/console/assets/index-BlTJ_KN5.css
-output 02969bfde061db9ad3c6b6aa81f912a83cedaae1 docs/console/assets/index-ZrVuFrzv.js
 output 8d83f995713e47a217658dae3d3bebc46938fc38 docs/console/assets/jetbrains-mono-cyrillic-ext-wght-normal-EocZY2iu.woff2
 output 8ee2d708552044aa780be4ebb12ecee30f98b709 docs/console/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2
 output 6084d39345d0e1afab32ce2d6214bd9ae1c56db5 docs/console/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2
 output 01769d9e63d89d35d21547fdcfe84382a68cfe7c docs/console/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2
 output cd5102a44c763f1cfe9f2b199fd5d7257491c0dd docs/console/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2
 output b6a3fa10343ee406e1cf44474d4c7ce018e9f80b docs/console/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2
-output 43af156aa5ecdc02e0b3d69a761c9e71a32a6e8d docs/console/index.html
+output 19d1f3637868c60d2d72cb4a90c96b50caad2580 docs/console/index.html

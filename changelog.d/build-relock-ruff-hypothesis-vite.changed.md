@@ -1,0 +1,1 @@
+- Dependency bumps (replace Dependabot PRs #346 and #347, whose lock files lost environment markers): `ruff` 0.17.6 to 0.17.7 (`quality.txt`) and `hypothesis` 6.170.32 to 6.173.3 (`quality.txt`, `yaml-hypothesis-redis.txt`). Relocked with `uv`; `uv-markers.lst` is unchanged.
