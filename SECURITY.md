@@ -320,8 +320,12 @@ sections:**
 - **Grafana default credential** — the opt-in `observability` Grafana ships
   `admin`/`admin` until you change `GF_SECURITY_ADMIN_PASSWORD`; loopback-bound,
   but change it before exposing beyond localhost. See §1.
-- **TLS / reverse-proxy** — FENGARDE services provide **no TLS of their own**.
-  Production deployments are expected to terminate TLS at a reverse proxy (see
+- **TLS / reverse-proxy** — no FENGARDE service serves TLS **by default**. ws1 has
+  two opt-in listeners that require a client certificate (HTTPS ingest on 8555 and
+  syslog over TLS on 6514, `infra/docker-compose.mtls.yml`); no other FENGARDE
+  service has TLS of its own. The opt-in `infra/docker-compose.tls.yml` puts Caddy
+  in front of the console and the HTTP ingest (`docs/guides/tls-profile.md`).
+  Other production deployments are expected to terminate TLS at a reverse proxy (see
   `docs/guides/deployment.md` for a working nginx example) and to keep the backend
   ports on the Compose/management network. Any `http://` (including webhook
   URLs and the `OLLAMA_URL` for the AI triage backend) sends its content in
@@ -742,7 +746,8 @@ Read the limits before exposing port 8080:
   is down or rate-limiting, those panels fail (nginx returns 500; fail-closed).
 - **Cookie flags.** The session cookie is `HttpOnly; SameSite=Strict`, no expiry
   attribute. nginx in this repo serves plain HTTP, so the cookie travels in clear
-  text unless you terminate TLS in front. This repo ships no TLS profile. Set
+  text unless you terminate TLS in front, for example with the opt-in TLS profile
+  (`infra/docker-compose.tls.yml`, `docs/guides/tls-profile.md`). Set
   `FENGARDE_COOKIE_SECURE=1` on ws3 when TLS terminates in front to add `Secure`.
   Do not expose port 8080 beyond a trusted network without TLS.
 

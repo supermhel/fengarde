@@ -1008,7 +1008,7 @@ claims:
     watcher sees the change (test_tenants.py: "cached: not visible until the watcher
     invalidates"; test_hot_reload.py: the watcher picks up real changes when enabled).
     The compose stack sets RULES_RELOAD_INTERVAL_S=5; outside compose the watcher is off
-    by default and a switch needs a WS-4 restart. The README says "next rule reload, every
+    by default and a switch needs a WS-4 restart. The capability table says "next rule reload, every
     5 s in the compose stack" (corrected 2026-12-05 from "within a request", review of #288).
   exit: "Admin API test fails."
 
@@ -1422,7 +1422,7 @@ claims:
     source type is an SNMP, NetFlow (or IPFIX/sFlow), custom-JSON or proxy parser; WS-1's
     SNMP and NetFlow collectors open no socket and are built from the bundled mock files
     (mocks/sample_snmp.json, mocks/sample_netflow.json). "Planned" itself is intent, shown
-    by the README's good-first-issue link, not by a test. The check goes by module and
+    by the capability table's good-first-issue link, not by a test. The check goes by module and
     source-type names (snmp, netflow, ipfix, sflow, custom-json, proxy, squid): a parser
     named otherwise, e.g. for one proxy product, would pass it, so a new parser's review
     still has to move this row. Before H1 the row was NOT TESTED with runs_in none.
@@ -1464,7 +1464,7 @@ claims:
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
   note: >-
-    H1, 2026-12-15: the claim text above is the README row's own wording; the register's
+    H1, 2026-12-15: the claim text above is the capability table row's own wording (in the README then); the register's
     paraphrase still gave the old reason ("vocabulary behind a Siemens support login"),
     which the README had already dropped (see the 2026-12-08 sentence below). Gate-checked
     (tier fast): no WS-2 parser module or registered source type is an S7, S7comm or
@@ -1473,12 +1473,12 @@ claims:
     document (51929235, read 2026-12-08), not on a test. The parser check goes by names
     (s7, s7comm, profinet). PASS here means the "Deferred" line holds, not that S7 works.
     Before H1 the row was NOT TESTED with runs_in none. The summary names what the
-    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the README's
-    Parsers row says).
+    parser reads (SCALANCE and RUGGEDCOM RX1400, synthetic lines only, as the
+    capability table's Parsers row says).
     2026-12-15: the README's Deferred line said "SCALANCE, RUGGEDCOM", wider than the parser.
     The owner chose to make it true: the ruggedcom_ros parser now reads RUGGEDCOM ROS switch
     security syslog (written from the public ROS v5.5 Configuration Manual C79000-G8976-1472-01,
-    section 1.3; synthetic lines only). The README line and the claim above name exactly what
+    section 1.3; synthetic lines only). The table row and the claim above name exactly what
     each parser reads, and the guard also checks that ruggedcom_ros is registered.
     2026-12-08: the login premise is out of date (both Siemens documents below download without a login in
     a browser), but the parser is still not buildable as a generic one. S7-1200/1500 CPU messages are
@@ -1516,7 +1516,7 @@ claims:
     infra/prometheus.yml has scraped eight since ws10-sealer (2026-12-08), and prom.mjs
     matched only one-digit service names (ws10-sealer:8010 was never counted) and
     expected exactly seven rows. prom.mjs now reads the expected targets from
-    infra/prometheus.yml and needs each one listed and up. The README's "seven" sits
+    infra/prometheus.yml and needs each one listed and up. The capability table's "seven" sits
     in its dated "Proven live 2026-12-02" sentence, which was true on that date, so it
     is left as written. First run: CI run 49471941192, job container-smoke,
     2026-12-15 on PR #320 head bfb3953b: prometheus targets up 8 of 8 configured,
@@ -1777,7 +1777,7 @@ claims:
     paths on the bus (unsigned, wrong key, moved signature) and the
     observed/asserted grade of the resulting keys.
     The rule itself is ADR-012 amendment S2 (proposed 2026-12-02, owner
-    decides); the README row (roadmap P2, 2026-12-04) says "ADR amendment
+    decides); the capability table row (roadmap P2, 2026-12-04) says "ADR amendment
     proposed". Per-sender tokens in the hardened profile (#279; booted with
     two senders in CI job hardened-boot, row hardened-profile-live) and the
     signed sender id (#283, this note) are merged. Path to the stronger

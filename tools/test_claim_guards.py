@@ -1,7 +1,7 @@
 """Zero-infra checks behind register rows that used to have no automated evidence (roadmap H1).
 
 Each case names the docs/claims.yml row it backs. A case fails when the repository stops matching what the
-row's claim says, so the README and the register have to change in the same PR.
+row's claim says, so the public text and the register have to change in the same PR.
 
     python tools/test_claim_guards.py
 

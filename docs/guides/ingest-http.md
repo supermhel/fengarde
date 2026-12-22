@@ -104,7 +104,7 @@ plc-gw-07  a81e...64 hex chars...
   `make up-hardened` installs it; the file is rendered for ws1 by a one-shot service
   ([hardened-profile.md](hardened-profile.md), "Per-sender ingest tokens").
 
-TLS is **not** terminated here. Put the endpoint behind the reverse proxy
+The token port has **no** TLS. Put it behind the reverse proxy
 described in `docs/guides/deployment.md` (Caddy) for transport encryption; the
 deployment profile is WP-3.1.
 
