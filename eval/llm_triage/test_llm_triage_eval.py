@@ -120,9 +120,10 @@ class FrozenProjection(unittest.TestCase):
 
 
 class FrozenVersionPin(unittest.TestCase):
-    """S6 (#270): live events name OCSF 1.10.0, the frozen set keeps the measured 1.1.0. Fails when either moves."""
+    """S6 (#270): the pin changes metadata.version and nothing else. Also fails when the live version or the
+    pinned value moves. `build_labelled_set.py --check` guards every other field of the stored set."""
 
-    def test_only_the_version_differs_between_live_events_and_the_frozen_payload(self):
+    def test_pin_changes_metadata_version_and_nothing_else(self):
         import build_labelled_set as b
         from shared import ocsf
         self.assertEqual(ocsf.OCSF_VERSION, "1.10.0",
@@ -131,9 +132,9 @@ class FrozenVersionPin(unittest.TestCase):
         seen, real, seq = [], b._pin_version, b._EVENT_SEQ[0]
 
         def spy(event):
-            live = json.loads(json.dumps(event))
+            before = json.loads(json.dumps(event))
             stored = real(event)
-            seen.append((live, json.loads(json.dumps(stored))))
+            seen.append((before, json.loads(json.dumps(stored))))
             return stored
 
         b._pin_version = spy
@@ -142,10 +143,10 @@ class FrozenVersionPin(unittest.TestCase):
         finally:
             b._pin_version, b._EVENT_SEQ[0] = real, seq
         self.assertTrue(seen)
-        for live, stored in seen:
-            self.assertEqual(live["metadata"].pop("version"), ocsf.OCSF_VERSION)
+        for before, stored in seen:
+            self.assertEqual(before["metadata"].pop("version"), ocsf.OCSF_VERSION)
             self.assertEqual(stored["metadata"].pop("version"), b.FROZEN_OCSF_VERSION)
-            self.assertEqual(live, stored, "the pin may change metadata.version only")
+            self.assertEqual(before, stored, "the pin may change metadata.version only")
         for c in DOC["cases"]:
             self.assertEqual(c["request"]["event"]["metadata"]["version"], b.FROZEN_OCSF_VERSION, c["case_id"])
 

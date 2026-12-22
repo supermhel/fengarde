@@ -288,7 +288,7 @@ claims:
     - path: contracts/rules/common_bruteforce.yml
     - path: tools/test_ocsf_profile.py
       cmd: python tools/test_ocsf_profile.py
-  note: "Not upstream-conformant and not strict-1.10.0-valid: the deviating classes and activities, the per-source mismatches, the missing status_id and the attribute-level gaps (undefined siem object and metadata.schema_version, missing required attributes; 0 of 1243 events pass strict validation, measured by S6b on 2026-12-04) are listed in contracts/ocsf-classes.md; test_ocsf_profile.py recomputes the deviations from the hand-written captions and checks the mismatch table."
+  note: "Not upstream-conformant and not strict-1.10.0-valid: the deviating classes and activities, the per-source mismatches, the missing status_id and the attribute-level gaps (undefined siem object, metadata.original_format and metadata.schema_version, missing required attributes; 0 of 1243 events pass strict validation, measured by S6b on 2026-12-04) are listed in contracts/ocsf-classes.md; test_ocsf_profile.py recomputes the deviations from the hand-written captions and checks the mismatch table."
   exit: "A parser emits a non-OCSF shape, an event names another OCSF version, a deviation goes unlisted, or the brute-force rule stops matching one of the three sources."
 
 - id: why-ot-it

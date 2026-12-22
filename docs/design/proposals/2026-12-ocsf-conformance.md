@@ -1,8 +1,8 @@
 # Proposal: S6b, from the FENGARDE mapping to strict OCSF 1.10.0
 
-**Status: Accepted plan; build waits for S6 #270.** The owner decided D1-D6 on 2026-12-04, taking every
+**Status: Accepted plan; the build has not started.** The owner decided D1-D6 on 2026-12-04, taking every
 recommendation (section 8). This is a design record. Nothing in `services/`, `contracts/`,
-`eval/` or the console changes because of it. The build waits for S6 (#270, still a draft until the A1 re-run).
+`eval/` or the console changes because of it. The build starts from S6 (#270).
 Each work package in section 5 becomes its own PR.
 
 **How to read the claims.** Code facts cite `origin/main` `c77b5fb2`. Gap numbers come from
@@ -22,8 +22,8 @@ against them (section 4.1). This plan uses four levels, so each one can be claim
 
 | Level | Meaning | Where FENGARDE is |
 |---|---|---|
-| L0 | `metadata.version` names an old release, deviations not written down | `main` today (`1.1.0`) |
-| L1 | Version bumped; the caption deviations from upstream meaning are listed and machine-checked, and the per-source mismatches (`source_mismatches`) are listed by hand | S6, #270 (draft) |
+| L0 | `metadata.version` names an old release, deviations not written down | `main` before S6 (`1.1.0`) |
+| L1 | Version bumped; the caption deviations from upstream meaning are listed and machine-checked, and the per-source mismatches (`source_mismatches`) are listed by hand | S6, #270 |
 | L2 | **Structurally valid**: every emitted event passes strict validation against the pinned official 1.10.0 schema | not started, this plan |
 | L3 | **Semantically conformant**: L2, plus every class and activity id is used with its upstream meaning (S6's deviation set and its per-source mismatch list, `source_mismatches`, are both empty) | not started, this plan |
 
