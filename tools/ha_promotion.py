@@ -1,7 +1,7 @@
 """Host-side helpers for the HA kill tools: time a Redis Sentinel promotion, and wait for the replicas first.
 
 The two HA host tools (tools/sentinel_failover_live.py, tools/chaos_failover_test.py) each kill the current
-master. README row cap-ha (docs/claims.yml) says the promotion is under 8 s, CI-enforced (this module is the
+master. Claim row cap-ha (docs/claims.yml) says the promotion is under 8 s, CI-enforced (this module is the
 enforcement). The 2026-10-23 recorded runs counted 5-7 s in whole seconds by polling Sentinel for the new master.
 
 Timing: from the killed container's exit (`docker inspect` State.FinishedAt) to the earliest `+switch-master`
@@ -10,7 +10,7 @@ drifts from the daemon's (Docker Desktop and WSL2 run the daemon in a VM) does n
 does the CLI's own delay. `+switch-master` is when clients are pointed at the new master; it comes after
 `+promoted-slave` and after the other replicas are reconfigured, so it is the later, conservative end.
 
-Bound: 8 s or more fails (the README's bound). Outside the 5-7 s seen so far it passes with a warning: under
+Bound: 8 s or more fails (the bound in that row). Outside the 5-7 s seen so far it passes with a warning: under
 5 s, and from 7 s up to 8 s (the upper edge). Both warnings are also printed as GitHub `::warning::`
 annotations, so a green CI run still shows them on its summary page. Under 5 s has been recorded at the same
 settings (Sentinel counts its 5 s down-after from the master's last good
@@ -106,11 +106,11 @@ def report(container: str, host_kill_epoch: float, run: Runner = subprocess.run)
     seconds = measure(start, run=run)
     if seconds is None:
         print("[FAIL] promotion time: no Sentinel logged +switch-master after the kill, so it could not be "
-              "timed (README row cap-ha: under 8 s, CI-enforced).")
+              "timed (claim row cap-ha: under 8 s, CI-enforced).")
         return 1
     what = f"promotion took {seconds:.2f} s ({clock} to +switch-master)"
     if seconds >= FAIL_AT_S:
-        print(f"[FAIL] {what}; README row cap-ha says under {FAIL_AT_S:.0f} s, CI-enforced.")
+        print(f"[FAIL] {what}; claim row cap-ha says under {FAIL_AT_S:.0f} s, CI-enforced.")
         return 1
     if seconds < WARN_UNDER_S:
         print(f"[OK] {what}. WARNING: faster than the 5-7 s seen so far (the bound is {FAIL_AT_S:.0f} s).")

@@ -7,7 +7,8 @@
 # ingest AND the syslog UDP/TCP listeners), so in this profile the console and
 # the HTTP ingest endpoint answer ONLY over TLS (port 443). Syslog is NOT
 # TLS-terminated: its host publishes are dropped, so syslog is unreachable from
-# outside the compose network until RFC 5425 lands (WP-1.2 follow-up).
+# outside the compose network here. Syslog over TLS (RFC 5425) is the opt-in
+# overlay docker-compose.mtls.yml of the hardened profile.
 #
 # Setup / run (full commands incl. exporting the root certificate:
 # docs/guides/tls-profile.md):
@@ -82,7 +83,7 @@ services:
     # HTTP/JSON ingest (8554) and the syslog listeners (5514/udp, 5515/tcp)
     # are no longer published at all. HTTP ingest is reachable via Caddy (TLS);
     # syslog is NOT proxied, so it is simply unreachable from the host here.
-    # (Syslog-over-TLS is a separate roadmap item, WP-1.2 follow-up.)
+    # (Syslog over TLS: opt-in overlay docker-compose.mtls.yml, hardened profile.)
     ports: !override []
     environment:
       - INGEST_HTTP_TRUSTED_PROXIES=172.31.250.2

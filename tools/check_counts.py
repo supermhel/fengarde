@@ -42,16 +42,20 @@ RULES_GLOB = "contracts/rules/*.yml"
 PARSER_REGISTRY = Path("services/ws2-normalization/parsers/__init__.py")
 REGISTER = Path("docs/claims.yml")
 
-# README: (label, regex, [metric per group]). Each must match at least once.
-README_REQUIRED = [
-    ("capability row 'Detection rules (N)'", r"\*\*Detection rules \((\d+)\)\*\*", ["rules"]),
-    ("stable/experimental split", r"\((\d+) stable; (\d+) experimental", ["stable", "experimental"]),
-    ("MITRE share", r"(\d+) of the (\d+) rules carry a MITRE tag", ["mitre", "rules"]),
-    ("fire_check MITRE count", r"all (\d+) MITRE-tagged rules", ["mitre"]),
-    ("capability row 'Parsers (N)'", r"\*\*Parsers \((\d+)\)\*\*", ["parsers"]),
-    ("Try-it page row", r"all (\d+) rules the repo ships today", ["page:rules"]),
-]
-# README: every mention of these must equal the truth (catches new stray numbers).
+# The capability table, moved out of the README on 2026-12-22.
+CAPABILITIES = Path("docs/guides/capabilities.md")
+# Per page: (label, regex, [metric per group]). Each must match at least once on that page.
+REQUIRED_PATTERNS = {
+    CAPABILITIES: [
+        ("capability row 'Detection rules (N)'", r"\*\*Detection rules \((\d+)\)\*\*", ["rules"]),
+        ("stable/experimental split", r"\((\d+) stable; (\d+) experimental", ["stable", "experimental"]),
+        ("MITRE share", r"(\d+) of the (\d+) rules carry a MITRE tag", ["mitre", "rules"]),
+        ("fire_check MITRE count", r"all (\d+) MITRE-tagged rules", ["mitre"]),
+        ("capability row 'Parsers (N)'", r"\*\*Parsers \((\d+)\)\*\*", ["parsers"]),
+    ],
+    README: [("Try-it page row", r"all (\d+) rules the repo ships today", ["page:rules"])],
+}
+# README and capability page: every mention of these must equal the truth (catches new stray numbers).
 README_SWEEP = [
     (r"(?i)\b(\d+) (?:detection )?rules\b", "rules"),
     (r"(?i)\b(\d+) parsers\b", "parsers"),
@@ -133,7 +137,6 @@ def page_values(html: str) -> dict[str, list[int]]:
 def check(root: Path) -> tuple[list[str], list[str]]:
     """Returns (report lines, errors)."""
     t = truth(root)
-    readme = (root / README).read_text(encoding="utf-8")
     files = site_files(root)
     site = "\n".join(site_text(p) for p in files)
     exc = exceptions(root)
@@ -166,30 +169,37 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             want = f"{t[metric]}" + (f" or the registered exception {allowed[0]}" if allowed else "")
             errors.append(f"{SITE}: {metric} mentions {distinct}, expected {want}")
 
-    # --- README -------------------------------------------------------------
-    for label, pat, metrics in README_REQUIRED:
-        hits = re.findall(pat, readme)
-        if not hits:
-            errors.append(f"{README}: {label} not found (reworded? update README_REQUIRED in tools/check_counts.py)")
+    # --- README and the capability page -------------------------------------
+    for rel, patterns in REQUIRED_PATTERNS.items():
+        if not (root / rel).is_file():
+            errors.append(f"{rel.as_posix()}: missing (moved? update REQUIRED_PATTERNS in tools/check_counts.py)")
             continue
-        for hit in hits:
-            groups = hit if isinstance(hit, tuple) else (hit,)
-            for metric, raw in zip(metrics, groups):
-                value = int(raw)
-                expected: int | None
-                if metric.startswith("page:"):
-                    expected = page_effective.get(metric.split(":", 1)[1])
-                    where = "what the site shows"
-                else:
-                    expected = t[metric]
-                    where = "the repo"
-                if expected is not None and value != expected:
-                    errors.append(f"{README}: {label} says {value} for {metric}, {where} has {expected}")
-        report.append(f"readme  {label}: {hits}")
-    for pat, metric in README_SWEEP:
-        for raw in re.findall(pat, readme):
-            if int(raw) != t[metric]:
-                errors.append(f"{README}: '{raw} {metric}' mentioned, the repo has {t[metric]}")
+        text = (root / rel).read_text(encoding="utf-8")
+        short = "readme" if rel == README else rel.stem
+        for label, pat, metrics in patterns:
+            hits = re.findall(pat, text)
+            if not hits:
+                errors.append(f"{rel.as_posix()}: {label} not found (reworded? update REQUIRED_PATTERNS in "
+                              "tools/check_counts.py)")
+                continue
+            for hit in hits:
+                groups = hit if isinstance(hit, tuple) else (hit,)
+                for metric, raw in zip(metrics, groups):
+                    value = int(raw)
+                    expected: int | None
+                    if metric.startswith("page:"):
+                        expected = page_effective.get(metric.split(":", 1)[1])
+                        where = "what the site shows"
+                    else:
+                        expected = t[metric]
+                        where = "the repo"
+                    if expected is not None and value != expected:
+                        errors.append(f"{rel.as_posix()}: {label} says {value} for {metric}, {where} has {expected}")
+            report.append(f"{short}  {label}: {hits}")
+        for pat, metric in README_SWEEP:
+            for raw in re.findall(pat, text):
+                if int(raw) != t[metric]:
+                    errors.append(f"{rel.as_posix()}: '{raw} {metric}' mentioned, the repo has {t[metric]}")
     for doc in SWEPT_DOCS:
         if not (root / doc).is_file():
             errors.append(f"{doc.as_posix()}: missing (moved? update SWEPT_DOCS in tools/check_counts.py)")

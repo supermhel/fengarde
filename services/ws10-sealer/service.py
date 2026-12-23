@@ -55,10 +55,20 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   sealer and writes `HALT`; one where only `nodes.bin` differs is reopened in
   full, which rebuilds it, as at a full start. `verify_all(periodic=True)`
   re-checks every log at low priority and halts on any mismatch.
+- **A checkpoint never signs over a leaf, input or map record changed under the
+  open log** (ADR-013 Amendment 1). The cut checks what it reads back: leaves
+  against the tree in memory, input lines against the leaves and the positions
+  in memory, records of `map.bin` up to the last signed map root
+  (`seal_index.DocIndex.prepare`). A mismatch signs nothing and halts as a
+  failed verify does: `HALT`, `verify_failures`, stopped.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
-  re-reads and re-verifies it. If the reopen finds a log that no longer
-  verifies, `on_fatal` is called: `main.py` stops the service, which then
+  re-reads and re-verifies it. The reopened log must hold exactly the leaves
+  and inputs the open one had fsynced (`log_store.Held`): what was never fsynced
+  is cut (its messages were not acked), and any other difference counts as a
+  failed verify, with `HALT`. If the reopen finds a log that no longer
+  verifies (also a leaf that no longer fits its stored input; no `HALT`
+  then), `on_fatal` is called: `main.py` stops the service, which then
   refuses to start until an operator looks (startup verifies every log). A
   failed fsync whose cut-back fails too is fatal as well, without a reopen;
   the log store then writes the tenant's `HALT` file, so every later start
@@ -300,7 +310,7 @@ class SealerService:
         try:
             self.sealer.reopen(tenant)
         except log_store.LogIntegrityError as integrity:
-            self._fail(f"tenant {tenant!r}: the log does not verify after a failed write ({integrity})")
+            self._refused(tenant, integrity)
             return
         except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError: the tenant's next message retries
             self.counters["reopen_errors"] += 1
@@ -309,6 +319,14 @@ class SealerService:
                        error=repr(io_exc))
             return
         self._reset_tenant(tenant)
+
+    def _refused(self, tenant: str, exc: log_store.LogIntegrityError) -> None:
+        """A log that does not verify when it is opened again: stop. One that
+        lost what the open log had fsynced (`LogChanged`; the log store wrote
+        `HALT`) counts as a failed verify."""
+        if isinstance(exc, log_store.LogChanged):
+            self.counters["verify_failures"] += 1
+        self._fail(f"tenant {tenant!r}: the log does not verify when reopened ({exc})")
 
     def _fail(self, reason: str) -> None:
         if self.fatal is None:
@@ -431,6 +449,9 @@ class SealerService:
             except log_store.LogPoisoned as exc:
                 self._poisoned(tenant, exc)
                 return exc
+            except log_store.LogChanged as exc:      # the retry of a reopen that failed with an I/O error
+                self._refused(tenant, exc)
+                return exc
             except log_store.LogIntegrityError as exc:
                 self._fail(f"tenant {tenant!r}: {exc}")
                 return exc
@@ -545,6 +566,8 @@ class SealerService:
                 self.counters["tenant_errors"] += 1
                 if isinstance(exc, log_store.LogPoisoned):
                     self._poisoned(tenant, exc)
+                elif isinstance(exc, log_store.MapMismatch):
+                    self._halt(self.sealer.tenant(tenant), f"checkpoint refused: {exc}")
                 elif isinstance(exc, log_store.LogIntegrityError):
                     self._fail(f"tenant {tenant!r}: {exc}")
                 else:
@@ -657,7 +680,8 @@ class SealerService:
                            "verify passes", tenant=tenant, error=res.reason)
                 return "error"
             if res.kind == "nodes" and not log.vouched:
-                # only the derived file differs: the full open rebuilds it, as at a full start
+                # The full open rebuilds the derived file, as at a full start. If it is the leaves that changed
+                # since the log was opened, it refuses them (LogChanged).
                 self.counters["nodes_rebuild_reopens"] += 1
                 _log.warn("nodes.bin does not match the leaves; reopening the log in full to rebuild it",
                           tenant=tenant, reason=res.reason)
@@ -686,8 +710,9 @@ class SealerService:
             self._fail(reason)
 
     def _halt(self, log: log_store.TenantLog, reason: str) -> None:
-        """A failed background verify (caller holds the lock): write HALT, so
-        no later start opens this log until an operator looks, then stop."""
+        """A failed background verify, or a checkpoint refused over a changed
+        file (caller holds the lock): write HALT, so no later start opens this
+        log until an operator looks, then stop."""
         self.counters["verify_failures"] += 1
         note = log.halt(reason)
         self._fail(f"{reason}; {note}")

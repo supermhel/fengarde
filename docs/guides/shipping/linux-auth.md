@@ -12,7 +12,7 @@ WS-2 text sniff hand the line to `linux_ssh`.
 
 Ingest path: `POST http://<ws1>:8554/v1/ingest?source_type=<type>&format=ndjson` with
 `Authorization: Bearer $FENGARDE_INGEST_TOKEN`, optional `X-Fengarde-Shipper` (adapter label, one per sender) and
-`X-Fengarde-Source` (device name). See [../ingest-http.md](../ingest-http.md). TLS is not terminated by ws1; put it behind the proxy in
+`X-Fengarde-Source` (device name). See [../ingest-http.md](../ingest-http.md). This port has no TLS; put it behind the proxy in
 [../deployment.md](../deployment.md) before leaving a loopback/LAN segment.
 
 The example host `192.0.2.10` is a placeholder: see [Reaching ws1 from another host](README.md#reaching-ws1-from-another-host) (published address change + firewall) before pointing a remote shipper at it.

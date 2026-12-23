@@ -6,7 +6,7 @@ rate cap, one set of event counters and per-source metrics (the unprefixed ones)
 by the UDP loop); `SYSLOG_TCP_SPOOL_PATH` and `SYSLOG_TCP_MAX_EVENTS_PER_SEC` apply only when TCP runs alone. The `tcp_syslog_*`
 counters are the transport-specific ones.
 
-**Exposure.** The listener is plaintext and unauthenticated (TLS is a follow-up). By default it binds `127.0.0.1` in code, and
+**Exposure.** The listener is plaintext and unauthenticated (for TLS see [TLS](#tls)). By default it binds `127.0.0.1` in code, and
 compose publishes `127.0.0.1:5515` (the container binds `0.0.0.0` via `SYSLOG_TCP_HOST` behind that host-side publish). To
 accept network devices, change the mapping to `5515:5515/tcp` and firewall it: anyone who can reach it can inject syslog lines.
 
@@ -101,9 +101,10 @@ $ docker exec siem-bus redis-cli xrange raw.events - + COUNT 1
 
 ## TLS
 
-Not in this PR. RFC 5425 (TLS transport) is the follow-up PR: cert/key from
-env vars, listener refuses to start on unreadable files, and the Caddy-based
-TLS profile (WP-3.1) covers the HTTP endpoint in the meantime.
+This listener (port 5515) has no TLS. Syslog over TLS (RFC 5425) is a separate, opt-in ws1 listener on port 6514:
+it is on only when `SYSLOG_TLS_*` settings are set, requires a client certificate from every sender and uses
+octet-counting framing. Tested without infrastructure only. Setup:
+[hardened profile](hardened-profile.md#sender-identity-by-client-certificate-adr-012-s2-m).
 
 ## Env
 

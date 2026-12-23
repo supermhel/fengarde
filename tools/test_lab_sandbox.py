@@ -279,10 +279,16 @@ def test_readme():
     r = text(SB / "README.md").lower()
     for need in ("enable-windowsoptionalfeature", "containers-disposablevm", "start-capture.cmd", "double-click",
                  "scrub", "owner", "who runs it", "tools\\sysmon64.exe", "tools\\fluent-bit\\bin\\fluent-bit.exe",
-                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "no committed scrubber"):
+                 "no network", "incomplete.txt", "done.txt", "error.txt", "first run 2026-12-08", "tools/scrub_capture.py"):
         if need == "containers-disposablevm":
             need = "containers-disposableclientvm"
         check(need in r, f"README must mention {need!r}")
+    # a scrubbed capture is not proven clean: the owner's review and what can still get through must stay in
+    flat = " ".join(r.replace("*", "").split())
+    for need in ("the owner reviews the output before any of it goes into a branch", "read all of `review-list.txt`",
+                 "not proof that nothing is left", "a value made only of public words",
+                 "never share it or its folder", "not cleared for publication", "not a normal machine's full system log"):
+        check(need in flat, f"README must say {need!r}")
     # the scrub instruction must not point at the dangling B7 notes or claim the labeller accepts this file
     check("b7 notes" not in r, "README must not point at B7 notes that do not exist")
 
