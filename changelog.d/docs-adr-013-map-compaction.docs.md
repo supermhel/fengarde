@@ -1,4 +1,4 @@
-- ADR-013 Amendment 2 (proposed, not accepted; only step 1 is built): how WS-10 compacts `map.bin`. A new file is computed from
+- ADR-013 Amendment 2 (accepted; only step 1 is built): how WS-10 compacts `map.bin`. A new file is computed from
   the last compacted map and the stored leaf inputs, is used only if its root equals an already signed `map_root`, and
   is switched to by the next checkpoint line. It covers crashes at each step on Linux and Windows, start-up from a
   compacted map, six options, a test plan with pass criteria, eight steps and the owner's answers to six questions.
