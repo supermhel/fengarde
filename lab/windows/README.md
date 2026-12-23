@@ -53,9 +53,9 @@ guard. The redesigned capture:
    | destruction | `certutil` fetches a tool, then four encoded shells in a chain delete shadow copies and clear logs | 2 | 11 | 4 |
    | persistence | one encoded shell per mechanism: `schtasks /create`, `sc create`, and both | 2 | 10 | 4 |
 
-   A link is a parent/child pair where both ends raise a FENGARDE rule. With the 24
-   links of the planned network capture that is 106 links and 5 storylines, the largest
-   28.6 % at most even with any one Windows attack lost. Each tree has at least 4
+   A link is a parent/child pair where both ends raise a FENGARDE rule. With the 36
+   links of the planned network capture that is 118 links and 5 storylines, the largest
+   37.5 % at most even with any one Windows attack lost. Each tree has at least 4
    different parents, because the gate's `key_shuffle` control permutes keys inside one
    marker: where many children share one parent, most permutations change nothing.
    `destruction` differs from `takeover` in purpose and shape, and raises the
@@ -132,7 +132,9 @@ python eval/real/rd1_capture_grade.py --capture <sandbox-run>=machine-1 --captur
 
 That command grades every capture as one storyline. `eval/real/storyline_gate.py`
 splits a capture by its `FBLAB-S<n>` markers and runs the causal gate per attack;
-it can add a network capture as the second basis. No network capture exists yet
+it can add a network capture as the second basis. For that gate only the first
+complete capture of each basis counts, and nothing is pooled with it: hand the tool
+every attempt, the failed ones too. No network capture exists yet
 (`docs/design/proposals/2026-12-real-network-capture.md`).
 
 Optional parameters (default 0 = the plan's value): `-WarmupSeconds`,
@@ -166,7 +168,7 @@ audit-policy backup (`auditpol /backup`). `-Undo` restores the audit policy from
 that backup, restores or removes the registry value, restores the log sizes,
 uninstalls Sysmon only if the script installed it, and deletes what a run may have
 left: `fblabuser`, `fblabs1` to `fblabs20`, the `FBLAB-S<n>-task` and `FBLAB-F04`
-scheduled tasks (also `-task2`, `-task3`), the `FBLAB-S<n>-svc` services (also
+scheduled tasks (also `-task2`, `-task3`, `-task4`), the `FBLAB-S<n>-svc` services (also
 `-svc2`, `-svc3`), the `work\FBLAB-app` folder and a swap-shape holder still running.
 `-Storylines` is limited to 20 so that list covers every run. A log that was larger
 than 256 MB is never shrunk. If `auditpol /backup` fails on the first run, the

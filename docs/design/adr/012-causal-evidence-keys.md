@@ -995,13 +995,24 @@ exists**, so that no result could influence them.
    the verdict `fail`, with the basis named. The precision of one basis must also be >= 0.90 as a plain rate. There is no Wilson bound per basis, because it cannot be met at this size:
    24 of 24 gives 0.862. A wrong link counts against the basis it was drawn on, also outside every storyline. An
    undefined metric never counts.
+   Links in one tree, and repeated runs of one tree, are not independent. The Wilson bound is a fixed pass mark (at
+   most 5 wrong of the planned 118), not 95 % confidence about new attacks. Repeats add links, not evidence. Network
+   direction is right by construction, and an alert that FENGARDE misses shrinks the number of gradable links: the
+   result reports planned links beside gradable ones.
 2. **Variants.** Variants of one attack count as ONE storyline, for the minimum of 4 and for the 40 % share. Their
    results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
 3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
    `causal-real-capture`, always labelled **"real recording, own lab, not independent"**.
 
+**Which capture counts** (owner decision 2026-12-23). The first complete Windows capture and the first complete network
+capture, by the start time in their own metadata, count for the gate. All others, failed or incomplete attempts
+included, are reported next to them and never pooled. Zeek is the sensor that counts; Suricata is reported separately.
+The grader lists every capture it is given with its time and state. A capture that was made and not handed to it cannot
+be noticed by it: the operator lists every attempt. The plan must not change after recording: the grader refuses a
+counted Windows capture whose `kit_plan_sha256` or per-marker attack differs from the repo's plan.
+
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
-direction 1.0) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
 
 **Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
 run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before

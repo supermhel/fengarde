@@ -56,6 +56,8 @@ Usage::
 
     python eval/real/storyline_gate.py --capture <rd1 folder>=machine-1 --network <network folder> --out <file outside the repo>
 
+with one ``--capture`` or ``--network`` for EVERY attempt, the failed ones too.
+
 Deterministic: no wall clock, one fixed shuffle seed.
 """
 from __future__ import annotations

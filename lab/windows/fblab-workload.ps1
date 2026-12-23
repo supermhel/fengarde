@@ -11,7 +11,8 @@
 #      at once: a disabled account without a password (deleted), tasks and services that are created and deleted, log
 #      clears and shadow deletes that name nothing that exists, an "-ma lsass" that is only text in an echo, a copy of
 #      cmd.exe named winword.exe in the work folder (removed), and certutil asked for a URL on a closed loopback port,
-#      so no packet leaves the machine. Nothing is downloaded and nothing is dumped.
+#      so with no network adapter or proxy no packet leaves the machine (a configured proxy could be contacted: not
+#      verified). Nothing is downloaded and nothing is dumped.
 #   X  swap shapes: a holder powershell.exe that outlives the capture, and under it per shape FBLAB-X<n> one unalerted
 #      parent whose only child (a leaf) starts child_delay_ms later: what the real-record swap control picks.
 #   K  deep chains: an encoded powershell.exe, cmd.exe nested below it, a wevtutil.exe cl leaf (default 12 levels in
@@ -68,6 +69,12 @@ function Copy-Program([string]$exeName, [string]$dir, [string]$name) {
       Copy-Item -LiteralPath $mui -Destination (Join-Path $dst ($name + '.mui')) -Force
     }
   }
+}
+
+# A step that ran out of time: stop its whole process tree, by the id of the root this script started, not only the root.
+function Stop-Tree($proc) {
+  try { & "$env:windir\System32\taskkill.exe" /T /F /PID $proc.Id 2>&1 | Out-Null } catch { }
+  try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
 }
 
 function Expand-Text([string]$s, [int]$n) {
@@ -219,7 +226,7 @@ try {
     $psi.FileName = $sp.root_exe; $psi.Arguments = $sp.root_args; $psi.UseShellExecute = $false
     $p = [Diagnostics.Process]::Start($psi)
     $done = $p.WaitForExit(180000)
-    if (-not $done) { try { $p.Kill() } catch { } }
+    if (-not $done) { Stop-Tree $p }
     [void]$stories.Add([ordered]@{ marker = $sp.marker; attack = $sp.attack; root_pid = $p.Id; start_utc = $t0.ToString('o')
         end_utc = (Get-Date).ToUniversalTime().ToString('o'); finished = $done; exit_code = $(if ($done) { $p.ExitCode } else { $null })
         nodes = @($sp.nodes | ForEach-Object { [ordered]@{ id = $_.id; parent = $_.parent; rule = $_.rule; exe = $_.exe } }) })
@@ -256,7 +263,7 @@ try {
     $psi.FileName = $dc.exe; $psi.Arguments = $dc.args; $psi.UseShellExecute = $false
     $p = [Diagnostics.Process]::Start($psi)
     $done = $p.WaitForExit([int]$plan.deep_chains.timeout_ms)
-    if (-not $done) { try { $p.Kill() } catch { } }
+    if (-not $done) { Stop-Tree $p }
     [void]$deep.Add([ordered]@{ marker = $dc.marker; depth = $dc.depth; root_pid = $p.Id; start_utc = $t0.ToString('o')
         end_utc = (Get-Date).ToUniversalTime().ToString('o'); finished = $done; exit_code = $(if ($done) { $p.ExitCode } else { $null }) })
     $p.Dispose()
@@ -291,7 +298,7 @@ try {
     try { $p = [Diagnostics.Process]::Start($psi) } catch { $failed++; continue }
     [void]$seen.Add($p.Id); $units++; $procs += $u.depth
     $byDepth["$($u.depth)"] = 1 + [int]$byDepth["$($u.depth)"]
-    if (-not $p.WaitForExit($timeout)) { try { $p.Kill() } catch { }; $failed++ }
+    if (-not $p.WaitForExit($timeout)) { Stop-Tree $p; $failed++ }
     elseif ($p.ExitCode -ne 0) { $failed++ }
     $p.Dispose()
   }

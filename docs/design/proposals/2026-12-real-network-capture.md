@@ -84,15 +84,15 @@ Suricata run needs Zeek's `conn.log` for the scan. A scan alert covers many conn
 opens the incident.
 
 **The plan.** Three variants of one attack, a DNS tunnel. Each variant is one client: a scan of 16 closed ports, then the
-tunnel over 4 TCP connections that take turns, 3 bursts each. A burst is 41 to 45 new names. Links join the bursts of
-one connection: 4 x (3 - 1) = 8. Suricata runs without signatures, so both sensors should give the same links.
+tunnel over 6 TCP connections that take turns, 3 bursts each. A burst is 41 to 45 new names. Links join the bursts of
+one connection: 6 x (3 - 1) = 12. Suricata runs without signatures, so both sensors should give the same links.
 
 | Marker | What differs | Links, Zeek | Links, Suricata + Zeek `conn.log` |
 |---|---|---|---|
-| FBLAB-N1 | another client sends normal DNS traffic at the same time | 8 | 8 |
-| FBLAB-N2 | two DNS servers, two connections each | 8 | 8 |
-| FBLAB-N3 | two source ports, closed and opened again halfway | 8 | 8 |
-| **Counted as ONE storyline** | | **24** | **24** |
+| FBLAB-N1 | another client sends normal DNS traffic at the same time | 12 | 12 |
+| FBLAB-N2 | two DNS servers, three connections each | 12 | 12 |
+| FBLAB-N3 | three source ports, closed and opened again halfway | 12 | 12 |
+| **Counted as ONE storyline** | | **36** | **36** |
 
 **The Windows half** (`lab/windows/fblab-plan.json`): four attacks, two runs each.
 
@@ -103,11 +103,24 @@ one connection: 4 x (3 - 1) = 8. Suricata runs without signatures, so both senso
 | destruction | 11 | 4 | 22 | 1.16 | 1.18 |
 | persistence | 10 | 4 | 20 | 1.20 | 1.25 |
 
-With the network that is 106 links and 5 storylines; the network has the largest share, 22.6 %. With takeover, document
-or persistence missing it is 27.9 %, with destruction missing 28.6 %, and 4 storylines remain. A lost network storyline
-cannot be survived: it is the only `network_flow` basis. The basis needs 15 links, so up to 9 network links may be lost.
+With the network that is 118 links and 5 storylines:
 
-**Why the shuffle collapses.** `key_shuffle` permutes the key hashes inside one marker. Each alerted process has two key
+| Share of the largest storyline | takeover | document | destruction | persistence | network | links |
+|---|---|---|---|---|---|---|
+| all present | 16.9 % | 16.9 % | 18.6 % | 16.9 % | **30.5 %** | 118 |
+| without takeover, document or persistence (20 links) | | | | | **36.7 %** | 98 |
+| without destruction (22 links) | | | | | **37.5 %** | 96 |
+
+All stay under 40 %, and 4 storylines remain. A lost network storyline cannot be survived: it is the only `network_flow`
+basis. The basis needs 15 gradable links, and its recall must stay >= 0.80, so at most 7 of the 36 may be missed. A link
+whose alert FENGARDE does not raise is not gradable: it shrinks the count and does not lower recall, so the result shows
+planned links beside gradable ones.
+
+**Recording time:** 18 bursts for each client, one every 2 minutes, plus the lead-in: about 37 minutes, with the three
+clients running at the same time. A connection now waits 12 minutes between its own bursts (8 before), so the keep-alive
+rule below matters more.
+
+**Why the shuffle collapses.** `key_shuffle` permutes the key hashes inside one marker. Each alert has two key
 slots (its own and its parent's), N slots in all, and the hash of a parent sits in m slots (its own, plus one per
 alerted child). A link survives only if the permutation puts the same hash into the parent's own slot and the child's
 parent slot again, which has a chance of about m(m-1) / (N(N-1)) summed over the hashes. "Expected" above is that sum
@@ -115,12 +128,11 @@ parent slot again, which has a chance of about m(m-1) / (N(N-1)) summed over the
 Many children under one parent make m large: an earlier draft of these trees, one of them a single parent with five
 children, had expected shares up to 23 % per tree, close to the limit of 25 %. The trees above are at 5 to 8 %.
 
-The counts are simulated. `key_shuffle` collapsed for **200 of 200 seeds** on both bases together, which is what the gate
-reads, for either sensor. With one Windows attack missing: 200 (destruction), 199 (document), 198 (persistence) and 197
-(takeover) of 200. On the network links alone it is 190 of 200, so the network half is the weaker one. The gate uses the
-fixed seed 7, and real key values differ from simulated ones, so these rates say how likely a correct capture is to fail
-on the shuffle by chance. An earlier run showed why each variant needs 4 connections: with 2 the collapse fails most of
-the time. To repeat: `python eval/real/test_storyline_gate.py --seeds 200` (many minutes).
+**The trees were redrawn after the simulated shuffle collapsed at only 154 of 200 seeds. This lowers the chance of a
+false fail; it is not evidence for FENGARDE.** The same holds for the network part, enlarged from 4 to 6 connections per
+client because its 24 links collapsed at only 190 of 200 seeds, which matters since each basis must collapse on its own.
+
+@@SWEEP@@
 
 **Timing rules, each found in the simulation or in the rule:**
 
@@ -141,22 +153,34 @@ the time. To repeat: `python eval/real/test_storyline_gate.py --seeds 200` (many
 | `key_shuffle` | keys permuted inside each storyline, fixed seed 7 | precision and recall at or below 0.25 of the baseline |
 | mirror, swap | `eval/twin/link_order_controls.py`; not wired for real captures yet | direction follows time. On `network_flow` this holds by construction, so it is weak evidence |
 | port reuse | FBLAB-N3 | no link across the closed connection |
-| two sensors | Zeek run and Suricata run on the same packet file, graded separately | the same links; keys never join across sensors |
+| two sensors | Zeek run (counted) and Suricata run (reported) on the same packet file, never pooled | the same links; keys never join across sensors |
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
-not gradable. The two runs are also **one** piece of evidence. The grader refuses to pool them.
+not gradable. The two runs are also **one** piece of evidence. The grader never pools them.
 
 ## 6. What the result would mean
 
 **It fails honestly when** the shuffle does not collapse, when a sensor splits or joins a connection differently from
 the packets (wrong or missing links), when bursts do not reach 40 names, or when packets were lost.
 
-**Quality floors** (owner decision, ADR-012 amendment of 2026-12-23), on all links together: Wilson 95 % lower bound of
-precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95. With 74 links at most 2 may be wrong. Enough data below a
-floor is `fail`. The floors do not look at one basis alone, so a report must also show precision and recall per basis.
+**Floors** (owner decisions of 2026-12-23, ADR-012 amendment). On all links together: Wilson 95 % lower bound of
+precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95. On each basis on its own: precision >= 0.90 as a plain
+rate, recall >= 0.80, direction accuracy >= 0.95, and its own shuffle. Enough data below a floor is `fail`.
 
-**A pass would prove:** on real packets read by a real sensor, FENGARDE joins the alerts of one connection and does not
-join others, on both bases. The label is always **"real recording, own lab, not independent"**.
+Links in one tree, and repeated runs of one tree, are not independent. The Wilson bound is a fixed pass mark (at most 5
+wrong of 118), not 95 % confidence about new attacks. Repeats add links, not evidence.
+
+**Which capture counts** (owner decision of 2026-12-23). The first complete Windows capture and the first complete
+network capture, by the start time in their own metadata. All others, failed or incomplete attempts included, are
+reported next to them and never pooled. Zeek is the sensor that counts; Suricata is reported separately. A capture that
+was made and not handed to the grader cannot be noticed by it: the operator lists every attempt. The plan must not
+change after recording: the grader refuses a counted Windows capture recorded with another `fblab-plan.json`.
+
+**Direction** on `network_flow` is right by construction (truth and ws8 both order by time), so it is no evidence there.
+
+**A pass would show:** on real packets read by a real sensor FENGARDE joins the alerts of one connection, and on real
+Windows records it joins parent and child, each half at the floors above. The label is always **"real recording, own
+lab, not independent"**.
 
 **It would not prove:** anything about other networks, live operation, encrypted traffic, or attacks we did not write. The
 network half has one attack and one link shape (DNS burst to DNS burst). It also would not show that the first alert *caused*
@@ -170,7 +194,8 @@ file). Left: the capture recipe with a plan file, the packet reader, mirror and 
 
 ## 8. Decided, and still open
 
-Decided on 2026-12-23: setup B; the three floors; variants of one attack are one storyline; "own lab" is enough for the
+Decided on 2026-12-23: setup B; the three floors, also on each basis alone; the first complete capture of each basis
+counts, with Zeek as the sensor; variants of one attack are one storyline; "own lab" is enough for the
 four claims with the label above. The five
 identical Windows storylines do not count as five: the kit now runs four different attacks, and runs of one attack are
 one storyline.
@@ -178,6 +203,6 @@ one storyline.
 Only the owner can decide or do:
 
 1. The downloads in section 2.
-2. When: start Docker Desktop and run the capture (about 30 minutes) while the other projects are closed. The PC had
+2. When: start Docker Desktop and run the capture (about 37 minutes of traffic) while the other projects are closed. The PC had
    about 2.5 GB free when this was written, which is too little.
 3. The Windows captures from the kit.
