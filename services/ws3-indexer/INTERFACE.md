@@ -10,6 +10,51 @@
   "Evidence sealing" below.
 - Contracts: A (events), E (index templates / ILM), B (bus).
 
+## Tenant allow-list (`shared/tenant_gate.py`)
+Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separated), else the file
+`FENGARDE_TENANTS_FILE` (default `contracts/tenants/allowed-tenants.txt`).
+- **Enforced only when a list is configured.** With neither variable nor file, every tenant is indexed,
+  as before: one warning at start, metric `tenant_allow_list_enforced` = 0. `TENANT_ID` alone enforces
+  nothing here (ws10-sealer does seal only `default` plus `TENANT_ID` then).
+- Enforced, a message of an unlisted tenant on any consumed topic except `seal.*` is not stored, gets
+  no seal leaf and no webhook. It goes to `<topic>.deadletter` as `{topic, group, reason, payload}`, is
+  acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute). After the tenant
+  is listed, `tools/dlq_peek.py --requeue <topic>.deadletter` replays it: the group that wrote the entry
+  unwraps it, and ws3/ws4 groups that did not write it skip it. Other groups on the topic receive the
+  wrapper as it stands.
+- **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
+  keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
+  to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client
+  that can reach it (with `REDIS_PASSWORD` where one is set) can write these topics, for any well-formed
+  tenant id, and each new id can add `seal-*` indices. This is as it was before the list.
+- While a list is enforced, a message is judged by `tenant or "default"`: one with no tenant passes only if
+  `default` is listed; a malformed or non-string tenant is refused. Without a list they are handled as before.
+  A webhook is judged by the alert's `tenant_id`, the value the webhook filter reads.
+- **`ai.results`** carries no tenant (WS-5's contract): a message without any tenant field goes on as
+  before the list, one with a tenant is judged.
+- **Dead-letter limits:** a refused message is **dropped** (acked, not requeueable, logged under its own
+  limit of 10 lines a minute) when its entry would be larger than 16 KiB serialized
+  (`unknown_tenant_dropped_oversize`) or the stream already holds `FENGARDE_TENANT_DEADLETTER_MAX` entries
+  (default 10,000, other entries in the stream included; `unknown_tenant_dropped`). No stream is trimmed.
+  A refused SSH event is about 850 bytes an entry, so a full stream of them is about 8.5 MB; at the size
+  limit a full stream is about 164 MB, and refused traffic on several topics adds up, which can pass the
+  homelab overlay's 768 MB: lower the entry limit there if that matters. The length is asked from the bus
+  at most every 5 s or 500 own writes, so several writers can overshoot it by what they add in between.
+  0 drops all.
+- The file is looked at no more than every 5 s, on traffic or a `/metrics` scrape. A file that goes away or
+  turns unusable while running keeps the previous list (`tenant_list_stale`, `tenant_list_errors`).
+  Nothing is saved across restarts, unlike ws10: `FENGARDE_TENANTS_FILE` naming a missing or unusable
+  file, or an unusable file at the default path, refuses the start (exit 2); a file at the default path
+  that was removed leaves enforcement **off** after a restart. Set `FENGARDE_TENANTS_FILE` to avoid that.
+- **Upgrade note:** an install that already has a list (made for sealing) now has every tenant it leaves
+  out refused here and at WS-4, not only left unsealed, including messages with no tenant if `default` is
+  not listed. Refused messages above a dead-letter limit are gone. Check the list before updating.
+- Limits: the triage API's own writes are not checked against the list. A refused message leaves one
+  dead-letter entry per consumer group that refuses it (two for a `normalized.events` event: ws3 and ws4;
+  two for an alert with webhooks on). WS-6 inventory does not read the list and still stores assets of
+  unlisted tenants. Requeued incidents, incident graphs and entities are written as current state, so
+  requeuing an old one can overwrite a newer one.
+
 ## Produces
 - Writes to OpenSearch indices: `events-{bank|dc|common}-YYYY.MM.DD`,
   `alerts-YYYY.MM.DD` for the default tenant. A non-default `siem.tenant` (M4.1

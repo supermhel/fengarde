@@ -74,8 +74,11 @@ digits and hyphens, or `default`), `#` starts a comment. It is read by
 `TENANT_ID`, so a single-tenant install needs no file. A file with a bad
 entry, or naming no tenant, is refused, never read as a smaller list.
 
-Today `ws10-sealer` uses it: leaves for a tenant not on the list are
-dead-lettered and get no seal log (`services/ws10-sealer/INTERFACE.md`). A
+`ws10-sealer` uses it: leaves for a tenant not on the list are
+dead-lettered and get no seal log (`services/ws10-sealer/INTERFACE.md`).
+`ws3-indexer` and `ws4-detection` use it too, but only when a list is configured
+(`FENGARDE_TENANTS` or this file): then an unlisted tenant's messages are
+dead-lettered, not scored or indexed (`services/ws3-indexer/INTERFACE.md`). A
 multi-tenant install must list every tenant here before its documents are
 sealed. In Compose this directory is the `tenants-config` volume, which
 ws10-sealer mounts read-only and re-reads when the file's content changes.
