@@ -251,9 +251,30 @@ def run_ruggedcom_ros():
           f"ruggedcom_ros: look-alike claimed: {ev and ev['siem']['source_type']}")
 
 
+# RFC 5424 headers (parsers/rfc5424.py); the detailed cases are in test_rfc5424.py
+_HDR_5424 = "<38>1 2026-12-23T10:00:00.123456Z web01 "
+_RFC5424_SAMPLES = [
+    ("linux_ssh", 3002, _HDR_5424 + "sshd 2154 - - Failed password for root from 203.0.113.5 port 51000 ssh2"),
+    ("generic_syslog", 1002, _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
+    ("cef", 3002, _HDR_5424 + "- - - - CEF:0|Acme|FW|1|100|Login failed|5|src=203.0.113.5 suser=bob outcome=failure"),
+]
+
+
+def run_rfc5424():
+    for source_type, cls, line in _RFC5424_SAMPLES:
+        ev = get_parser(source_type).parse({"source_type": source_type, "raw": line, "meta": {}})
+        check(ev is not None, f"{source_type}: RFC 5424 line not parsed")
+        if ev is None:
+            continue
+        check(validate(ev) == [], f"{source_type}: invalid OCSF from RFC 5424: {validate(ev)}")
+        check(ev["class_uid"] == cls, f"{source_type}: RFC 5424 class_uid {ev['class_uid']} != {cls}")
+        check(ev["type_uid"] == cls * 100 + ev["activity_id"], f"{source_type}: RFC 5424 type_uid not derived")
+
+
 def main():
     run()
     run_ruggedcom_ros()
+    run_rfc5424()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:

@@ -77,5 +77,5 @@ in v0.11.0.
 | Capability | Status | Notes |
 |---|---|---|
 | SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned | SNMP/NetFlow read mock files today; [good first issue](../../CONTRIBUTING.md) |
-| RFC 5424 syslog | 🚧 Planned | RFC 5424 on the live listeners is not verified; UDP is RFC 3164 only. Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/guides/syslog-tcp.md](syslog-tcp.md); TLS syslog ships opt-in (row TLS syslog under Pipeline and detection) |
+| RFC 5424 syslog | 🚧 Not proven live | WS-2 reads the header ([details](syslog-tcp.md#rfc-5424-headers)), tested with lines in this format in process; not run with a real sender or on the live stack. Plaintext TCP syslog (RFC 6587 framing, port 5515, unauthenticated) ships and is gate-tested, see [docs/guides/syslog-tcp.md](syslog-tcp.md); TLS syslog ships opt-in (row TLS syslog under Pipeline and detection) |
 | S7/PROFINET parser | 🚧 Deferred | No fixed vocabulary to parse: S7-1200/1500 messages are defined in each PLC program (LSyslog library, Siemens doc 51929235). Siemens network components are covered instead: SCALANCE and RUGGEDCOM RX1400 by the `siemens_netsyslog` parser, RUGGEDCOM ROS switches by the `ruggedcom_ros` parser (both tested on synthetic lines written from Siemens documents, not on a real device) |

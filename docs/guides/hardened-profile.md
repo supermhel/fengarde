@@ -169,8 +169,8 @@ framing only: a newline-framed sender's first line closes the connection). rsysl
 `StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
 `TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
 driver with `transport("tls")`, which frames by octet count (the `network()` driver does not). That
-driver sends RFC 5424 headers, which `generic_syslog` does not read (RFC 3164 only): lines that no other
-parser recognises are dead-lettered.
+driver sends RFC 5424 headers, which WS-2 reads ([RFC 5424 headers](syslog-tcp.md#rfc-5424-headers); tested with
+lines in this format, not with a running syslog-ng).
 Not tested with either shipper yet. Both require a
 client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
 (`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`

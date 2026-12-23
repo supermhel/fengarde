@@ -165,7 +165,7 @@ register (what else is checked: end of this section). Detection numbers: **[`ben
 
 - [AI triage quality](docs/guides/capabilities.md#analyst-workflow) **fails its bar**: every model measured does worse than always
   answering malicious. Treat it as a seam, not a feature.
-- [Not done](docs/guides/capabilities.md#not-done): SNMP, NetFlow, custom-JSON, proxy and S7/PROFINET parsers, and RFC 5424 syslog.
+- [Not done](docs/guides/capabilities.md#not-done): SNMP, NetFlow, custom-JSON, proxy and S7/PROFINET parsers, and a live run of RFC 5424 syslog.
 - Throughput is measured at laptop scale only, and nothing is hardened for internet exposure
   ([Security](#security)).
 
