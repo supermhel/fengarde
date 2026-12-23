@@ -649,9 +649,10 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
 
 ## Amendment 2 (proposed): compacting the map
 
-**Status:** proposed 2026-12-22, **not accepted**. Nothing here is built and no claim changes. The questions only
-the owner can decide are at the end, open. It follows owner answer 4 of Amendment 1 and the owner decision of
-2026-12-16: compaction is the next work package, and no release is tagged until it lands.
+**Status:** proposed 2026-12-22, **not accepted**. Compaction is not built and no claim changes. Step 1, the check a
+checkpoint makes of what it reads, is in main since 2026-12-23 (#355). The owner answered the six questions on
+2026-12-22 (at the end). It follows owner answer 4 of Amendment 1 and the owner decision of 2026-12-16: compaction is
+the next work package, and no release is tagged until it lands.
 
 ### In short
 
@@ -664,8 +665,8 @@ the owner can decide are at the end, open. It follows owner answer 4 of Amendmen
 - **Compaction does not hold 1 GB per tenant.** The live map alone passes 1 GB at about 5 million documents, about
   6 days at the rate of Amendment 1. It moves the crossing from about 1 day to about 3 (question 1).
 - **Compaction does not make a checkpoint faster.** The time limit needs two changes of its own (Part 6).
-- **Finding on today's code:** WS-10 signs over a map record that was changed on disk after the last verify.
-  Careless compaction would make that permanent, so step 1 closes it before anything is compacted.
+- **Finding, closed:** WS-10 signed over a map record that was changed on disk after the last verify. Careless
+  compaction would have made that permanent, so step 1 came first (#355, 2026-12-23).
 
 ### What was measured
 
@@ -678,7 +679,7 @@ means 600 new documents and 200 new versions, one checkpoint a minute: the rate 
 |---|---|
 | Live map | 2.44 records per document = **198 bytes** (12,800, 120,064 and 1,000,192 documents). Amendment 1 said 2 records, 162 bytes; it left out the inner nodes with one child |
 | Growth, 800 changed | 0.95 GB a day at 120,000 documents, 1.24 GB at 1 million, **2.0 GB at the one-year path length** (Amendment 1: 0.82 GB at up to 120,000) |
-| Whole checkpoint, 800 changed, one-year path length, today's code | CPU median 578 ms, max 641 ms; wall median 941 ms, max 1,335 ms (15 runs) |
+| Whole checkpoint, 800 changed, one-year path length, the code before #355 | CPU median 578 ms, max 641 ms; wall median 941 ms, max 1,335 ms (15 runs) |
 | The same with mapped reads and a hash check on every record read | CPU median 469 ms, max 500 ms; wall median 744 ms, max 1,200 ms (15 runs) |
 | Whole checkpoint of 10,000 leaves (the policy's leaf limit), one-year path length | CPU 3.6 to 3.8 s, wall 4.7 to 5.0 s, with either reader (2 runs each) |
 | Records read by one checkpoint, path-copied file against compacted file | 5,902 in both; from 1,915 against 1,564 distinct 4 KB pages (75,000 documents) |
@@ -698,10 +699,10 @@ Also checked with the scratch code: a base computed from the inputs has the sign
 file a copy of the live nodes gives; a base plus the inputs after it reproduces the signed `map_root` of all 15 later
 checkpoints; 40 of 40 random one-bit changes to a base are refused by its check.
 
-### Finding: a changed map record gets signed today
+### Finding: a changed map record got signed (closed by step 1, #355)
 
-A checkpoint reads the records on the changed paths and hashes on from them. It does not compare a record with the
-hash its parent holds (`seal_index.apply_updates`). Reproduced on ed9dbcbd: document 7 has version 2 as its newest;
+This describes the code before #355. A checkpoint read the records on the changed paths and hashed on from them. It
+did not compare a record with the hash its parent holds (`seal_index.apply_updates`). Reproduced on ed9dbcbd: document 7 has version 2 as its newest;
 its record in `map.bin` is changed back to version 1 (write access to the `seal-log` volume, no key); a new document
 lands on the same path; the next checkpoint signs the change. The map lookup then names version 1 as the newest and
 **verifies against the signed root**. The background verify does notice (`map.bin does not hold the map update of
@@ -814,7 +815,7 @@ is allowed and a reader keeps its data (POSIX; **not run for this proposal**).
 | The read-back or the catch-up does not match | The new file is deleted, counted, and retried with the verify's back-off |
 | I/O error or full disk while writing the new file | The same. It never poisons the log: the log's own files are not touched |
 | The log was reopened, halted or poisoned meanwhile | The result is dropped |
-| A record read by a cut does not match its parent (step 1) | The checkpoint is refused and the service stops (exit 3); the verify of the next start fails and writes `HALT` |
+| A record read by a cut does not match its parent (step 1) | The checkpoint is refused, `HALT` is written at once and the service stops (exit 3), as after a failed verify |
 | The file the last line names is missing, short, or has another root | The log refuses to open (exit 2) |
 
 A changed document cannot be hidden and a document cannot be dropped, because either changes the root, and the root
@@ -852,7 +853,7 @@ The time of a checkpoint depends on the changed documents times the length of th
 the same 5,902 records are read before and after compaction. Compaction helps only by putting neighbours together
 (18% fewer pages). What brings the time down:
 
-- **Mapped reads with a hash check on every record** (step 1): faster than today's unchecked reads, 469 against
+- **Mapped reads with a hash check on every record** (step 1): faster than the unchecked reads before it, 469 against
   578 ms CPU at the one-year path length. On the busy machine the slowest of 15 still took 1,200 ms wall, so **the 1 s
   limit is not shown to be met yet**.
 - **Computing the map update outside the service lock** (step 6): the size is fixed under the lock (fsynced leaves
@@ -916,7 +917,7 @@ can follow later.
 |---|---|
 | Crash at each step | A child process exits hard (`os._exit`) at each named point of Parts 2 and 3, and during line writes cut at each byte. After reopening: every lookup equals the reference map, no leaf is lost, and only the named file is left after the verify |
 | Changes during compaction | One changed record in the old base, a path copy, an input line, a leaf, the new file before and after the read-back, `map_gen`, `map_base`; an old map file put back. Each is refused, with the result named in Part 4, and nothing is signed over it |
-| The finding | The reproduction above, first without compaction (fails on ed9dbcbd), then with a compaction right after it |
+| The finding | The reproduction above without compaction (in `test_seal_index.py` since #355; fails on ed9dbcbd), then with a compaction right after it |
 | Every check is needed | Each check is removed by a source mutation, as in WP-4b, and a test must then fail |
 | Seals while it runs | Appends, checkpoints, catch-up lines and a poisoned reopen during every phase; signed roots equal those of a run without compaction |
 | Several tenants | Two tenants over the trigger: one run at a time, no change in the other's files |
@@ -939,7 +940,7 @@ can follow later.
 
 | Step | Scope | Size |
 |---|---|---|
-| 1 | A cut checks every map record it reads against its parent, up to the signed root; WS-3's reader checks the root record; mapped reads. Closes the finding; needs no owner answer | S |
+| 1 | **Done (#355).** A cut checks every map record it reads against its parent, up to the signed root; WS-3's reader checks the root record; mapped reads. It also checks the leaves and inputs it applies, and what a running WS-10 finds when it reopens a log | S |
 | 2 | Reader side of `map_gen` and `map_base` in `shared/seal_tiles.py`, retry in `evidence_seal.py`. Reads old and new lines; nothing writes new ones yet | S |
 | 3 | Base builder, base check and merge as a pure file library, with property tests, and the rebuild and audit command | M |
 | 4 | Verify and both opens from a base; hash-only check of older inputs; deleting unnamed files after the verify | M |
@@ -947,6 +948,11 @@ can follow later.
 | 6 | The map update computed outside the service lock | M |
 | 7 | Trigger, thread, waiting during cuts, space check, metrics, settings; on by default | M |
 | 8 | Bench against both thresholds, the numbers in this ADR, `INTERFACE.md`, the text of the claim row | S |
+
+**Also before the release, but not part of compaction** (owner decision 2026-12-22): leaves and inputs that wait for a
+checkpoint are not signed yet, so after a restart nothing says what they were (`services/ws10-sealer/INTERFACE.md`,
+"Not seen"). WS-10 is to sign them as well. That changes the store's format and gets its own amendment, PR and security
+review. It comes before step 2, so that steps 4 and 5 (opening a log, the switch) are built once, on the new format.
 
 ### What stays out, each with its path to yes
 
