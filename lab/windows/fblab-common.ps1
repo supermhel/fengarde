@@ -2,7 +2,7 @@
 # lab VM or a second machine), so both produce the same capture. Dot-source it; the caller sets these first:
 #   $lab      C:\fb-lab (log, Fluent Bit output, workload result)      $work  scratch folder for the scripted steps
 #   $rec      the Fluent Bit output folder (fb-lab.conf: C:\fb-lab\out) $outD  the folder the finished capture goes to
-#   $cfgDir   the folder holding sysmon-lab.xml, fb-lab.conf, fblab-plan.json and fblab-workload.ps1
+#   $cfgDir   the folder holding sysmon-lab.xml, fb-lab.conf, fblab-plan.json, fblab-stoptree.ps1 and fblab-workload.ps1
 #   $labUser  the throwaway account of phase E                         $ExitAudit  $true unless -NoExitAudit
 #
 # Order of a capture (every step puts a marker FBLAB-<phase><nn> into a command line, a file name or the manifest):
@@ -14,6 +14,7 @@
 #   S, X, K, G  fblab-workload.ps1 as a FRESH process: storylines, swap shapes, deep chains and churn whose parents'
 #      starts are all in the stream.
 #   then a marker after the workload, a drain wait, and the checks: DONE only if every promised record is there.
+. "$cfgDir\fblab-stoptree.ps1"
 $secCh = 'Security'; $sysCh = 'Microsoft-Windows-Sysmon/Operational'
 $guidLogon   = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # Logon
 $guidProcess = '{0CCE922B-69AE-11D9-BED3-505054503030}'   # Process Creation
@@ -204,9 +205,9 @@ function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSecon
   $t0 = (Get-Date).ToUniversalTime()
   $p = Start-Process -FilePath "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $wlArgs -PassThru -NoNewWindow
   $null = $p.Handle   # PS 5.1: without an open handle ExitCode stays empty after the wait
-  $nStories = if ($storylines -gt 0) { $storylines } else { [int]$kitPlan.storylines.count }
+  $nStories = if ($storylines -gt 0) { $storylines } else { @($kitPlan.storylines.runs).Count }
   $limit = 120 + $nStories * 90 + 150 + [int]$kitPlan.deep_chains.count * 30 + [Math]::Max($churnMaxSeconds, [int]$kitPlan.churn.max_seconds) + 120
-  if (-not $p.WaitForExit($limit * 1000)) { try { $p.Kill() } catch { }; Problem "workload did not finish within $limit s" }
+  if (-not $p.WaitForExit($limit * 1000)) { Stop-Tree $p; Problem "workload did not finish within $limit s" }
   $wl = $null
   if (Test-Path $res) { $wl = Get-Content $res -Raw | ConvertFrom-Json } else { Problem "workload wrote no result ($res)" }
   [void]$manifest.Add([ordered]@{ id = 'FBLAB-WL'; phase = 'S+X+K+G-workload'; what = 'fblab-workload.ps1 as a fresh powershell.exe (parent of every S, X, K and G process)'
@@ -355,10 +356,12 @@ function Get-CaptureFindings($f, $wl) {
   $children = @{}
   foreach ($g in $f.sys1.Keys) { $p = $f.sys1[$g].parent; if (-not $children.ContainsKey($p)) { $children[$p] = New-Object System.Collections.ArrayList }; [void]$children[$p].Add($g) }
   $stories = New-Object System.Collections.ArrayList
-  $planned = @($kitPlan.storylines.template).Count
-  $okStories = 0
+  $runs = @($kitPlan.storylines.runs)
+  $okAttacks = @{}
   foreach ($s in @($(if ($wl) { $wl.storylines } else { @() }))) {
     $root = @($f.sys1.Keys | Where-Object { $f.sys1[$_].cmd.Contains("echo $($s.marker) storyline root") }) | Select-Object -First 1
+    $attack = [string]$runs[([int]($s.marker -replace '^FBLAB-S', '') - 1) % $runs.Count]
+    $planned = @($kitPlan.storylines.attacks.$attack.template).Count
     $tree = New-Object System.Collections.ArrayList
     if ($root) {
       $queue = New-Object System.Collections.Queue; $queue.Enqueue($root)
@@ -369,10 +372,10 @@ function Get-CaptureFindings($f, $wl) {
     }
     $sec = @($tree | Where-Object { $f.starts.ContainsKey(('{0}|{1}' -f $f.sys1[$_].pid, $f.sys1[$_].image)) }).Count
     $ok = ($tree.Count -ge $planned -and $sec -ge $planned)
-    if ($ok) { $okStories++ } else { Problem "storyline $($s.marker): $($tree.Count) Sysmon and $sec Security starts under its root, plan has $planned" }
-    [void]$stories.Add([ordered]@{ marker = $s.marker; planned = $planned; sysmon_tree = $tree.Count; security_starts = $sec; ok = $ok })
+    if ($ok) { $okAttacks[$attack] = $true } else { Problem "storyline $($s.marker): $($tree.Count) Sysmon and $sec Security starts under its root, plan has $planned" }
+    [void]$stories.Add([ordered]@{ marker = $s.marker; attack = $attack; planned = $planned; sysmon_tree = $tree.Count; security_starts = $sec; ok = $ok })
   }
-  if ($okStories -lt [int]$kitPlan.storylines.count_minimum) { Problem "only $okStories complete storyline(s) (needs $($kitPlan.storylines.count_minimum))" }
+  if ($okAttacks.Count -lt [int]$kitPlan.storylines.attacks_minimum) { Problem "only $($okAttacks.Count) attack(s) with a complete storyline (needs $($kitPlan.storylines.attacks_minimum))" }
 
   # Swap shapes: the parent's only child is a leaf started >= 2 s after it, and the holder above it never exits here.
   $swaps = New-Object System.Collections.ArrayList

@@ -48,7 +48,8 @@ CAUSAL LINKS (ADR-012 W3b) -- ANOTHER SEPARATE section, never pooled into a pass
     WS-8 path, grades the emitted ``incident.graph.links[]`` (``causal_links.py``), re-runs the ADR-012 key
     controls (``key_controls.py``) and pools the per-storyline results through the ADR gate
     (``causal_links.gate``: >= 40 gradable links, >= 4 storylines, >= 2 bases with >= 15 each, <= 40 % per
-    storyline, ``key_shuffle`` must collapse precision AND recall). Verdict: ``insufficient_n`` / ``pass`` /
+    storyline, ``key_shuffle`` must collapse precision AND recall, precision Wilson lower bound >= 0.90, recall
+    >= 0.80, direction accuracy >= 0.95). Verdict: ``insufficient_n`` / ``pass`` /
     ``fail``. A ``fail`` or a failing ``key_drop`` / ``key_collide`` control blocks the lane; ``insufficient_n``
     does not (it is the honest "no claim"), but the ratchet's ``causal/gate_pass`` atom pins it. All of this is
     SYNTHETIC, builder-authored telemetry.
