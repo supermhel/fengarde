@@ -382,7 +382,8 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
         root = byp[None][0]
         start = t
         t = run(root, t, churn_parent if churn_under_capture_script else wl_proc, None, byp)
-        stories.append({"marker": f"FBLAB-S{n}", "attack": RUNS[(n - 1) % len(RUNS)], "finished": True, "start_utc": str(start), "end_utc": str(t),
+        stories.append({"marker": f"FBLAB-S{n}", "attack": RUNS[(n - 1) % len(RUNS)],
+                        "finished": True, "start_utc": str(start), "end_utc": str(t),
                         "exit_code": 0, "nodes": [{"id": x["id"], "parent": x["parent"], "rule": x["rule"],
                                                    "exe": x["exe"]} for x in nn]})
         t += PLAN["storylines"]["between_storylines_ms"]

@@ -507,7 +507,8 @@ def grade(captures: list, networks: list) -> dict:
               + [tuple(sorted(h for f, h in n["files"].items() if f != TRUTH_FILE)) for n in networks if n["records"]])
     if len(set(prints)) != len(prints):
         raise ValueError("the same record or packet file is given twice: one capture is one piece of evidence")
-    listed, counted = [], {"process_tree": [], BASIS: []}
+    listed: list = []
+    counted: dict = {"process_tree": [], BASIS: []}
     for basis, items, state_of in (("process_tree", captures, _process_state), (BASIS, networks, _network_state)):
         rows = [(*state_of(c), c) for c in items]
         rows.sort(key=lambda r: (r[2] is None, r[2] or 0, r[3]["name"]))

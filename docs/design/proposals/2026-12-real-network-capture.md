@@ -132,7 +132,18 @@ children, had expected shares up to 23 % per tree, close to the limit of 25 %. T
 false fail; it is not evidence for FENGARDE.** The same holds for the network part, enlarged from 4 to 6 connections per
 client because its 24 links collapsed at only 190 of 200 seeds, which matters since each basis must collapse on its own.
 
-@@SWEEP@@
+The counts are simulated. Seeds of 200 at which `key_shuffle` collapsed, the same for Zeek and for Suricata with
+`conn.log`:
+
+| Links shuffled | all present | without destruction | without document | without persistence | without takeover |
+|---|---|---|---|---|---|
+| network alone (36) | 200 | | | | |
+| Windows alone (82) | 199 | 197 | 198 | 199 | 199 |
+| both (118) | 200 | 200 | 200 | 200 | 200 |
+
+Each basis must collapse on its own, so a correct capture can fail by chance on the Windows half (about 1 in 200 in this
+simulation). The gate uses the fixed seed 7, and real key values differ from simulated ones. To repeat:
+`python eval/real/test_storyline_gate.py --seeds 200` (about 8 minutes).
 
 **Timing rules, each found in the simulation or in the rule:**
 

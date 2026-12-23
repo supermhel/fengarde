@@ -50,9 +50,9 @@ THE GATE (``gate``; ADR-012 s.3, owner sign-off item 6)
     direction accuracy >= 0.95. A metric below its floor, or undefined, is ``fail``.
     EACH BASIS MUST ALSO HOLD ON ITS OWN. A basis with >= 15 gradable links counts towards the two bases and is
     ``claimable`` only if on its own links precision >= 0.90, recall >= 0.80 and direction accuracy >= 0.95 (plain
-    rates) and its own ``key_shuffle`` collapsed; a basis that misses one is ``fail`` with the basis named. No Wilson bound per basis: it
-    cannot be met at this size (24 of 24 gives 0.862). A wrong link counts against the basis it was drawn on, also
-    when it maps to no step or lies outside every storyline.
+    rates) and its own ``key_shuffle`` collapsed; a basis that misses one is ``fail`` with the basis named. No Wilson
+    bound per basis: it cannot be met at this size (24 of 24 gives 0.862). A wrong link counts against the basis it was
+    drawn on, also when it maps to no step or lies outside every storyline.
     The caller names the storylines: variants of one attack are ONE storyline (same decision), so it merges them first.
 
 STDLIB ONLY and import-pure (imports ``causal_order`` for ``wilson_interval`` only, which is itself

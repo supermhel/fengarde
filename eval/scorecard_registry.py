@@ -1131,8 +1131,10 @@ METRICS: tuple[MetricSpec, ...] = (
         blind_spot=(
             "insufficient_n / pass / fail at the ADR-012 thresholds (>= 40 gradable links, >= 4 storylines, "
             ">= 2 bases with >= 15 each, <= 40 % per storyline, key_shuffle collapsing precision AND recall at "
-            "the pre-registered seed 7, and the quality floors of 2026-12-23: Wilson 95 % lower bound of precision "
-            ">= 0.90, recall >= 0.80, direction accuracy >= 0.95). Graded on SYNTHETIC, builder-authored keyed "
+            "the pre-registered seed 7, and the ADR-012 quality floors: on the pooled links a Wilson 95 % lower bound "
+            "of precision >= 0.90, recall >= 0.80 and direction accuracy >= 0.95, and on each basis on its own "
+            "precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95 and its own collapsing key_shuffle). "
+            "Graded on SYNTHETIC, builder-authored keyed "
             "telemetry (no real Sysmon, "
             "Zeek or Suricata capture) in which the builder mints the keys AND the truth, so a pass is a "
             "statement about the linker on that telemetry, not about real logs. This row is the default "
