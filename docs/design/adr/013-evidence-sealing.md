@@ -1581,8 +1581,8 @@ least as much** as another if none of its five numbers is smaller (`size`, `inpu
 
 | | S | C | What counts |
 |---|---|---|---|
-| 9 | A whole record in either file fails a check of Amendment 3 (signature, key, tenant, store, two with one `seq`), or a `tail.sig` is not a regular file of its size | (either) | Nothing: **refused**. A retired key that is missing from the configuration is one cause, and the message says so |
-| 10 | None | None | Nothing: Amendment 3's rows for a log without a record |
+| 9 | A whole record in either file fails a check of Amendment 3 (signature, key, tenant, store, two with one `seq`), or a `tail.sig` is not a regular file of its size | (either) | Nothing: **refused**. For an unknown key in the copy the message names two causes: the copy of another store is mounted, or a retired key is missing from the configuration |
+| 10 | None | None | Nothing: Amendment 3's rows for a log without a record. Only in the copy: without `tail.sig`, ignored; with one but no whole record, refused |
 | 11 | Whole | None | S. The tenant was new while the copy failed, or the copy is damaged; logged |
 | 12 | Whole | Whole, and S says at least as much | S |
 | 13 | None, or whole and C says more | Whole | C |
@@ -1623,9 +1623,9 @@ crash the same command is run again.
 
 | Command | What it does | It refuses |
 |---|---|---|
-| `main.py --copy set-up` | Compares as a start does, puts each log's record into the copy, then writes `copy.mark` there, then in the store. **It also replaces a copy that is lost for good,** in a new directory. The list then says: this store had a copy, what it held cannot be compared here, go on only if it is lost | If a log fails A3 |
+| `main.py --copy set-up` | Compares as a start does, puts each log's record into the copy, then writes `copy.mark` there, then in the store. **It also replaces a copy that is lost for good,** in a new directory. For a directory without `copy.mark` the list always asks: did this store have a copy before? What it held cannot be compared here, so go on only if there was none or it is lost | If a log fails A3 |
 | `main.py --copy stop` | Removes `copy.mark` from the store and leaves the copy as it is. If the copy cannot be read, it says that nothing was compared | If the copy can be read and a log fails A3 |
-| `main.py --accept-unsigned --tenant ID --yes --copy-size N` | The only way past a **verdict**, for one tenant. What the files hold now gets a new record as in Amendment 3, also if S alone would open; **then** the copy's file is renamed to `tail.sig.refused-<ns>`. In the other order, a crash in between can leave an old S that cuts entries the copy knew. A tenant without files only loses its file in the copy | Without the right N: the `size` in the copy's record, as the list prints it (0 if that record fails a check) |
+| `main.py --accept-unsigned --tenant ID --yes --copy-size N` | The only way past a **verdict**, for one tenant. What the files hold now gets a new record as in Amendment 3, also if S alone would open; **then** the copy's file is renamed to `tail.sig.refused-<ns>`. In the other order, a crash in between can leave an old S that cuts entries the copy knew. A tenant without files only loses its file in the copy | Without the right N: the `size` in the copy's record, as the list prints it (0 if that record fails a check). With an unknown key it refuses any N: correct the mount or the configuration, or run `set-up` in a new directory |
 
 With the setting, `--accept-unsigned` without `--tenant` looks into the copy too, and refuses if a record is there.
 
@@ -1655,6 +1655,7 @@ restored, a volume swapped or not mounted. It does **not** stop:
   answer to "not available" is to mount the copy, and the message does not print a command. Whoever can write only to
   the store cannot cause that message while the setting is there: it depends on the setting, the mount and the copy;
 - a start without the setting on a store whose `copy.mark` was removed. `/health` then says `copy: off`;
+- an **older** copy that is mounted together with an equally old store: what was removed since then does not show;
 - two WS-10 processes on two copies of one store that share a second copy. The next start refuses one of them.
 
 **The same disk.** If both directories are on one file system (the same `st_dev`), WS-10 warns, sets
@@ -1672,15 +1673,18 @@ past its end or with another leaf at that number: leaf number, document type, do
 - **With `--upto`,** the part below SIZE can be proven. The refusal of A3 prints SIZE and ROOT from the copy's signed
   record. A receipt has every field of a leaf input (`shared.sealing.doc_leaf_input`), so the command rebuilds the
   missing leaves, adds them to the tree and compares the root. Equal: **the list is complete and unchanged for the
-  leaves below SIZE,** whoever can write to OpenSearch. Not equal, a number without a receipt, or two of these receipts
-  for one number: it lists what it has as "not proven".
+  leaves below SIZE,** whoever can write to OpenSearch. Not equal, a number without a receipt, or two *different*
+  receipts for one number, ignoring `tree_size` (WS-3 can store the same receipt on two days): it lists what it has as
+  "not proven".
 - **Receipts from SIZE on** belong to entries acknowledged after the copy's last record. No signature covers them, so
   they are listed apart, always as "not proven". Without `--upto` nothing is proven.
 - **Whoever writes to OpenSearch,** or to a bus without a password, can delete, change or invent receipts. That can make
   the proof fail or an unproven list wrong. It cannot make a wrong list pass.
 - **Limits:** receipts are kept 400 days (`ism-seal-400d.json`); one still on the bus is missing, so let WS-3 catch up
   first; it lists leaves, not checkpoints, and repairs nothing.
-- **Exit:** 0 nothing missing, 3 something missing, 2 could not read. What is proven is in the output.
+- **Exit:** 0 nothing missing, 3 something missing, 2 could not read. What is proven is in the output. With `--upto`, 0
+  only if the log itself has ROOT at SIZE and no later receipt is missing. A number without a receipt counts as missing:
+  3.
 
 #### A7. The rules, checked with a model
 
@@ -1833,7 +1837,7 @@ for 365 days, needs the legal review, and adds nothing to the proof of the newes
 
 | Step | Scope | Files | Size | Needs | At the same time as |
 |---|---|---|---|---|---|
-| 1 | The pure parts, not used yet: "earlier state", which record counts (rows 9 to 14), putting a record into a file, with tests. `tail_record.py` moves to `services/shared/`, because the courier reads it too (it imports only `shared.sealing`) | new `services/shared/seal_state.py`, `tail_file.py`, tests | S | #363 | 3 |
+| 1 | The pure parts, not used yet: "earlier state", which record counts (rows 9 to 14), putting a record into a file, with tests. `tail_record.py` moves to `services/shared/`, because the courier reads it too (it imports only `shared.sealing`) | new `services/shared/seal_state.py`, `tail_file.py`, the imports in `log_store.py` and in the tests that use `tail_record`, tests | S | #363 | 3 |
 | 2 | The rest of Part A except the list: writer thread, start, commands, health, metrics, fault layer, overlay, documentation, measured numbers. **Security review** | `sealer.py`, `log_store.py`, `service.py`, `main.py`, `accept_unsigned.py`, `fault_disk.py`, `infra/`, `INTERFACE.md`; new `tail_copy.py` | L | 1 | 3, 4 |
 | 3 | The list of lost entries (A6) | new `services/ws3-indexer/seal_lost.py` and its test | S | #363 | 1, 2, 4 |
 | 4 | The courier and object lock, `fengarde-verify --outside` (first half of WP-6). **Security review** | new `services/ws10-courier/`, new overlay, `tools/verify_evidence.py` | M | 1; the open question for what the verifier prints | 2, 3 |
