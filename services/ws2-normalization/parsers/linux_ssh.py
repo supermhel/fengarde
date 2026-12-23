@@ -19,7 +19,7 @@ Typical lines (``raw`` is the syslog string, ``meta`` may carry ip/received_at):
     Jun 10 14:01:02 db01 sshd[2154]: pam_unix(sshd:session): session closed for user jdoe
 
 RFC 5424 lines (``rfc5424.read_header``) carry the program in APP-NAME instead of a ``sshd[pid]:`` tag. With
-APP ``sshd`` (or ``sshd-<x>``, with or without a path) MSG is the sshd message, after an RFC 3164 header and
+APP ``sshd`` (or ``sshd-<x>``, with or without a path) MSG is the sshd message, after a syslog header and
 tag if a relay left them at its start; with any other APP the tag is searched in MSG only.
 The structured data and the other header fields are never read as a tag or a message.
 
@@ -50,9 +50,13 @@ _SSHD = re.compile(r"sshd(?:-[a-z]{1,16})?(?:\[\d{1,10}\])?:|pam_\w{1,40}\(sshd:
 
 _SSHD_APP = re.compile(r"sshd(?:-[a-z]{1,16})?")
 
-# A whole RFC 3164 header (optional PRI), as a relay leaves it in front of the tag inside an RFC 5424 MSG.
+# A syslog header as a relay leaves it in front of the tag inside an RFC 5424 MSG: optional PRI, an RFC 3164 or
+# ISO timestamp, an optional host (never a tag itself), and then the tag. Without the tag it is not a header.
 _RELAYED_HEADER = re.compile(
-    r"(?:<[0-9]{1,3}>)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]{1,2} +[0-9:]{8} +\S+ +")
+    r"(?:<[0-9]{1,3}>)?"
+    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]{1,2} +[0-9:]{8}"
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2}))"
+    r" +(?:(?!" + _SSHD.pattern + r")\S+ +)?(?=" + _SSHD.pattern + r")")
 
 # Solaris / illumos decorate the message: ``sshd[7]: [ID 800047 auth.info] Failed ...``.
 _SOLARIS_ID = re.compile(r"\[ID\s+\d+\s+\w+\.\w+\]\s*")
@@ -247,7 +251,7 @@ def _body_5424(five: Header) -> Optional[str]:
     msg = five.msg.lstrip()
     # only at the very start and directly before the tag: a header typed into the account name stays in the name
     relayed = _RELAYED_HEADER.match(msg)
-    if relayed and _SSHD.match(msg, relayed.end()):
+    if relayed:
         msg = msg[relayed.end():]
     if is_sshd_app(five.app) and not _SSHD.match(msg):
         return _undecorated(msg)

@@ -82,7 +82,7 @@ A header that is not complete and valid (field lengths of RFC 5424, up to 9 frac
 structured data up to 8192 characters with `"`, `\` and `]` escaped inside values) is not guessed at: the line is
 handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses the header's timestamp when it is at
 most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
-must not be able to pick any date.
+must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
 
 Tested with lines in this format through the TCP listener's framing code and WS-2 in process
 (`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.

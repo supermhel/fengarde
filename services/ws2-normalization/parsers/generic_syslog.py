@@ -204,11 +204,14 @@ class GenericSyslogParser(Parser):
 
     def _parse_5424(self, five: Header, line: str, meta: dict) -> dict:
         # the header clock when it is near receipt time; nil or far off -> receipt time
-        received = to_epoch_ms(meta.get("received_at"))
-        if received is None:
-            received = int(time.time() * 1000)
-        time_ms = five.time_ms
-        if time_ms is None or not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
+        stamped = to_epoch_ms(meta.get("received_at"))
+        received = stamped if stamped is not None else int(time.time() * 1000)
+        time_ms, far_off = five.time_ms, None
+        if time_ms is not None and not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
+            # ws2's skew stamp compares the event time, so the sender's clock is recorded here
+            far_off = time_ms - stamped if stamped is not None else None
+            time_ms = None
+        if time_ms is None:
             time_ms = received
 
         event = self.base_event(
@@ -220,6 +223,8 @@ class GenericSyslogParser(Parser):
             meta=meta,
             sector=self.resolve_sector(meta),
         )
+        if far_off is not None:
+            event["siem"]["clock_skew_ms"] = far_off
         event["message"] = five.msg or line
         if five.host:
             event["src_endpoint"] = {"hostname": five.host}

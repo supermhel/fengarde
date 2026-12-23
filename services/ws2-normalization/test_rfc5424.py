@@ -8,6 +8,7 @@ Run: python services/ws2-normalization/test_rfc5424.py
 from __future__ import annotations
 
 import importlib
+import itertools
 import os
 import sys
 import time
@@ -110,6 +111,10 @@ class TestHeaderReader(unittest.TestCase):
             start = time.perf_counter()
             read_header(text)
             self.assertLess(time.perf_counter() - start, 1.0, text[:60])
+        for msg in ("Dec 23 10:00:00" + " " * n, "Dec 23 10:00:00 " + "h" * n, "2026-12-23T10:00:00Z " + "h " * n):
+            start = time.perf_counter()
+            get_parser("linux_ssh").parse({"source_type": "linux_ssh", "raw": line(msg), "meta": {}})
+            self.assertLess(time.perf_counter() - start, 1.0, msg[:60])
 
 
 class TestParsers(unittest.TestCase):
@@ -179,6 +184,32 @@ class TestParsers(unittest.TestCase):
         self.assertEqual((ev["activity_id"], ev["actor"]["user"]["name"], ev["src_endpoint"]["ip"]),
                          (4, name, "203.0.113.5"))
 
+    def test_every_relayed_header_form_is_read_as_the_bare_tag_is(self):
+        pam = "authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.5  user=admin"
+        tags = {"sshd[2154]:": FAILED, "sshd:": FAILED, "sshd-session[2154]:": FAILED, "pam_unix(sshd:auth):": pam}
+        times = ("Dec 23 10:00:00", "Dec  3 10:00:00", "2026-12-23T10:00:00Z", "2026-12-23T10:00:00+01:00",
+                 "2026-12-23T10:00:00.123456Z", "2026-12-23T10:00:00.123456+01:00")
+
+        def read(raw, source_type):
+            ev = normalize(raw, source_type)
+            if ev is None or ev["siem"]["source_type"] != "linux_ssh":
+                return None
+            return ev["activity_id"], ev["actor"]["user"]["name"], ev["src_endpoint"]["ip"]
+
+        for when, pri, host, (tag, body), app in itertools.product(
+                times, ("<38>", ""), ("web01 ", ""), tags.items(), ("sshd", "cron", "-")):
+            raw = line(f"{pri}{when} {host}{tag} {body}", app=app)
+            want = (4, "admin", "203.0.113.5")
+            self.assertEqual(read(raw, "linux_ssh"), want, raw)
+            # from the plain syslog listeners: as before, only APP sshd or one of the two sniffed tags
+            if app == "sshd" or "sshd[" in raw or "pam_unix(sshd:" in raw:
+                self.assertEqual(read(raw, "generic_syslog"), want, raw)
+
+    def test_a_header_without_a_tag_is_not_skipped(self):
+        for head in ("Dec 23 10:00:00 web01 ", "<38>Dec 23 10:00:00 ", "2026-12-23T10:00:00Z web01 ",
+                     "Dec 23 10:00:00 web01 extra sshd[1]: "):
+            self.assertEqual(normalize(line(head + FAILED))["siem"]["source_type"], "generic_syslog", head)
+
     def test_structured_data_is_never_a_message(self):
         raw = ('<38>1 - h cron 1 - [a k="pam_unix(sshd:auth): authentication failure; rhost=198.18.9.9 user=root"] '
                "job done")
@@ -203,12 +234,15 @@ class TestParsers(unittest.TestCase):
             ev = normalize(line("x", app="sudo", ts=sent))
             self.assertEqual(ev["time"], received + offset if kept else received, offset)
             self.assertEqual(ev["unmapped"]["syslog"]["timestamp"], sent)
+            self.assertEqual(ev["siem"].get("clock_skew_ms"), offset)
         for sent in ("1985-04-12T00:00:00Z", "1969-12-31T23:59:59Z", "9999-12-31T23:59:59Z"):
             ev = normalize(line("x", app="sudo", ts=sent))
             self.assertEqual((ev["time"], ev["unmapped"]["syslog"]["timestamp"]), (received, sent))
+            self.assertEqual(ev["siem"]["clock_skew_ms"], read_header(line(ts=sent)).time_ms - received)
         before = int(time.time() * 1000)
         ev = normalize(line("x", app="sudo", ts="1985-04-12T00:00:00Z"), meta={})
         self.assertGreaterEqual(ev["time"], before)
+        self.assertNotIn("clock_skew_ms", ev["siem"])  # no receipt time: not measurable
 
     def test_pid_length(self):
         self.assertEqual(normalize(line("x", app="sudo", procid="1234567890"))["actor"]["process"]["pid"], 1234567890)
