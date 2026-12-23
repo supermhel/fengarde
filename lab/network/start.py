@@ -97,10 +97,25 @@ def read_sensors(env: dict, run: Path, which: tuple) -> Path:
     for sensor in which:
         (pas / sensor).mkdir(parents=True)
     for sensor in which:   # one at a time: little RAM
+        image = env[check.IMAGE_KEY[sensor]]
+        (pas / f"{sensor}.image").write_text(f"{image}\n", encoding="utf-8")
+        log_attempt(f"{run.name} sensors/{n} {sensor} image {image}", run.parent)
         code = compose(env, "run", "--rm", "--no-deps", sensor, check=False).returncode
         (pas / f"{sensor}.exit").write_text(f"{code}\n", encoding="ascii")
     check.seal_pass(pas)
     return pas
+
+
+def sensors_again(env: dict, run: Path) -> tuple:
+    """``(sensors to read again, "")`` or ``((), why it is refused)``."""
+    if not (run / check.RAW_SUMS).is_file() or check.recording_problems(run)[0]:
+        return (), "no good recording there"
+    recorded = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8")).get("images", {})
+    other = [k for k in check.IMAGE_KEY.values() if recorded.get(k) != env[k]]
+    if other:
+        return (), f"images.env differs from metadata.json of the run: {', '.join(other)}"
+    which = tuple(s for s in check.SENSORS if check.reading(run, s)[0] is None)
+    return which, "" if which else "both sensors already have a sound reading"
 
 
 def main(argv: list) -> int:
@@ -124,12 +139,9 @@ def main(argv: list) -> int:
         return 1
     if again:
         run = HERE / "runs" / Path(argv[1]).name
-        if not (run / check.RAW_SUMS).is_file() or check.recording_problems(run)[0]:
-            print("refused: no good recording there", file=sys.stderr)
-            return 1
-        which = tuple(s for s in check.SENSORS if check.reading(run, s)[0] is None)
-        if not which:
-            print("refused: both sensors already have a sound reading", file=sys.stderr)
+        which, why = sensors_again(env, run)
+        if why:
+            print(f"refused: {why}", file=sys.stderr)
             return 1
         env["RUN_ID"] = run.name
         log_attempt(f"{run.name} sensors again: {' '.join(which)}")

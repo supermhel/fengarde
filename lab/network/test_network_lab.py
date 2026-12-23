@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -13,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 
 from pathlib import Path
 
@@ -102,6 +104,9 @@ def simulate(mode: str) -> tuple:
     return pcap(rows), conn, dns
 
 
+IMAGES = {k: f"a/b:1@sha256:{n * 64}" for n, k in zip("12", check.IMAGE_KEY.values())}
+
+
 def run_folder(root: Path, name: str, mode: str, data: bytes, conn: list, dns: list, *, dropped: int = 0,
                iface: int = 0, clients: str = "", codes: tuple = (0, 0), sensors: bool = True) -> Path:
     """A run as ``start.py`` leaves it, sealed."""
@@ -109,7 +114,7 @@ def run_folder(root: Path, name: str, mode: str, data: bytes, conn: list, dns: l
     (run / "raw").mkdir(parents=True)
     (run / "raw" / "capture.pcap").write_bytes(data)
     (run / "raw" / "metadata.json").write_text(
-        json.dumps({"mode": mode, "t0": T0, "plan_sha256": check.plan_sha256()}), encoding="utf-8")
+        json.dumps({"mode": mode, "t0": T0, "plan_sha256": check.plan_sha256(), "images": IMAGES}), encoding="utf-8")
     (run / "raw" / "clients.log").write_text(
         clients or "".join(f"x | DONE {r}\n" for r in plan.CLIENTS), encoding="utf-8")
     (run / "raw" / "tcpdump.log").write_text(
@@ -117,9 +122,15 @@ def run_folder(root: Path, name: str, mode: str, data: bytes, conn: list, dns: l
         encoding="utf-8")
     check.seal_raw(run)
     if sensors:
-        logs = {"zeek": {"conn.log": conn, "dns.log": dns}, "suricata": {"eve.json": [{"event_type": "stats"}]}}
+        logs = {"zeek": {"conn.log": conn, "dns.log": dns}, "suricata": {"eve.json": [flow_end(data)]}}
         add_pass(run, 1, logs, dict(zip(logs, codes)))
     return run
+
+
+def flow_end(data: bytes, early_s: int = 0) -> dict:
+    end = max(t for t, _f in pt.packets(data)) / 1e6 - early_s
+    return {"event_type": "flow", "flow": {
+        "end": datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+0000")}}
 
 
 def add_pass(run: Path, n: int, logs: dict, codes: dict) -> Path:
@@ -130,6 +141,8 @@ def add_pass(run: Path, n: int, logs: dict, codes: dict) -> Path:
             (pas / sensor / log).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
         if codes[sensor] is not None:
             (pas / f"{sensor}.exit").write_text(f"{codes[sensor]}\n", encoding="ascii")
+        key = check.IMAGE_KEY[sensor]
+        (pas / f"{sensor}.image").write_text(f"{IMAGES[key]}\n", encoding="utf-8")
     check.seal_pass(pas)
     return pas
 
@@ -217,6 +230,10 @@ def test_design_numbers():
     by_port = {port: [p for p in n3 if p["sport"] == port] for port in {p["sport"] for p in n3}}
     ok(len(by_port) == 3 and all(len(v) == 2 and v[0]["events"][-1][0] + 60_000 < v[1]["events"][0][0]
                                  for v in by_port.values()), "N3: three source ports, each closed and opened again")
+    for mode in plan.MODES:
+        asks = [ms for p in plan.conversations(mode) if p["role"] == "background" for ms, _k, _s in p["events"]]
+        ok(asks == list(range(0, plan.end_ms(mode), 20_000)) and len(asks) > 40,
+           "the background client asks every 20 s for the whole run")
     names = {plan.query_name("background", "background", n, "") for n in range(9)}
     ok(0 < len(names) < 40, "the background client stays under the name threshold")
 
@@ -306,6 +323,10 @@ def test_planned_capture(tmp: Path):
     add_pass(stopped, 2, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
     ok(check.check(stopped, simulated=True)[0] == [] and (stopped / "sensors" / "1" / "PROBLEMS-zeek.txt").is_file()
        and (stopped / "stopped-zeek" / "SHA256SUMS.txt").is_file(), "a second pass reads the recording again")
+    folder = run / "sim-zeek" / "dns.log"
+    folder.write_bytes(b"edited\n")
+    ok(check.check(run, simulated=True)[0] != [] and folder.read_bytes() == b"edited\n",
+       "NEGATIVE: a grader folder is never written again")
     convs = pt.conversations(data)
     ok(check.plan_problems(convs[1:], "capture", T0 * 1000) != [], "NEGATIVE: a missing conversation is reported")
     ok(check.plan_problems(convs, "capture", T0 * 1000 - 5000) != [], "NEGATIVE: off the clock")
@@ -362,12 +383,55 @@ def test_trial(tmp: Path):
     ok(bursts[plan.NAMES_PER_BURST] - bursts[0] == 12 * 60_000, "the two trial bursts are 12 minutes apart")
 
 
+def test_second_reading(tmp: Path):
+    data, conn, dns = simulate("trial")
+    last = max(t for t, _f in pt.packets(data)) / 1e6
+    early = [r for r in conn if r["ts"] + r["duration"] < last - 60]
+
+    run = run_folder(tmp, "early", "trial", data, early, dns)
+    ok(any("zeek did not read to the end" in p for p in check.check(run)[0]),
+       "NEGATIVE: a Zeek stopped with exit 0 and whole logs")
+    ok(start.sensors_again(dict(IMAGES), run) == (("zeek",), ""), "it may be read again, the sound sensor may not")
+    moved = dict(IMAGES, ZEEK_IMAGE="a/b:2@sha256:" + "3" * 64)
+    ok(start.sensors_again(moved, run)[0] == (), "NEGATIVE: another image than the recording's")
+    pas = add_pass(run, 2, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
+    ok(check.check(run)[0] == [] and start.sensors_again(dict(IMAGES), run)[0] == (), "a sound reading is not repeated")
+    add_pass(run, 3, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
+    ok(check.reading(run, "zeek")[0] == pas, "the first sound reading stays, not the newest")
+
+    other = run_folder(tmp, "image", "trial", data, conn, dns, sensors=False)
+    swapped = add_pass(other, 1, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
+    (swapped / "zeek.image").write_text("a/b:2\n", encoding="utf-8")
+    ok(any("image" in p for p in check.pass_problems(swapped, "zeek")), "NEGATIVE: a reading by another image")
+
+    short = run_folder(tmp, "suri", "trial", data, conn, dns, sensors=False)
+    pas = add_pass(short, 1, {"suricata": {"eve.json": [flow_end(data, early_s=60)]}}, {"suricata": 0})
+    ok(any("to the end" in p for p in check.pass_problems(pas, "suricata")), "NEGATIVE: a Suricata stopped early")
+
+    sealed = run_folder(tmp, "sealed", "trial", data, conn, dns)
+    sums = [sealed / "RAW-SHA256SUMS.txt", sealed / "sensors" / "1" / "SHA256SUMS.txt"]
+    before = [p.read_bytes() for p in sums]
+    for f in (sealed / "raw" / "clients.log", sealed / "sensors" / "1" / "zeek" / "dns.log"):
+        f.write_bytes(f.read_bytes() + b"\n")
+    check.seal_raw(sealed)
+    check.seal_pass(sealed / "sensors" / "1")
+    ok([p.read_bytes() for p in sums] == before, "NEGATIVE: checksums are never written again")
+
+    plan_run = run_folder(tmp, "plan", "trial", data, conn, dns)
+    meta = plan_run / "raw" / "metadata.json"
+    meta.write_text(meta.read_text(encoding="utf-8").replace(check.plan_sha256(), "0" * 64), encoding="utf-8")
+    ok(any("plan.py" in p for p in check.check(plan_run)[0]), "NEGATIVE: a changed plan")
+
+
 def test_sensor_pass(tmp: Path):
     real, start.compose = start.compose, lambda env, *a, **k: subprocess.CompletedProcess(a, 139)
     try:
-        pas = start.read_sensors({}, tmp / "r", check.SENSORS)
+        pas = start.read_sensors(dict(IMAGES), tmp / "r", check.SENSORS)
     finally:
         start.compose = real
+    ok((pas / "zeek.image").read_text(encoding="utf-8").strip() == IMAGES["ZEEK_IMAGE"]
+       and IMAGES["ZEEK_IMAGE"] in (tmp / "attempts.log").read_text(encoding="utf-8"),
+       "the image of each reading is in its folder and in attempts.log")
     ok((pas / "zeek.exit").read_text(encoding="ascii") == "139\n" and (pas / "SHA256SUMS.txt").is_file(),
        "start.py stores each sensor's exit code and seals the pass")
     start.log_attempt("a", tmp / "runs")
@@ -406,8 +470,12 @@ def main() -> int:
     test_reader_edges()
     test_design_numbers()
     with tempfile.TemporaryDirectory() as d:
+        # several checks of one capture: parse its packets once
+        real, pt.conversations = pt.conversations, functools.lru_cache(maxsize=2)(pt.conversations)
         test_planned_capture(Path(d))
+        pt.conversations = real
         test_trial(Path(d))
+        test_second_reading(Path(d))
         test_sensor_pass(Path(d))
         test_recipe(Path(d))
     for f in FAILS:

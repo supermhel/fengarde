@@ -36,7 +36,13 @@ python lab/network/remove.py
 `start.py` runs `check.py` itself; `python lab/network/check.py lab/network/runs/<run>` repeats it. A check compares
 the checksums written when the files were produced, never rewrites them, and keeps every earlier reason. If only a
 sensor failed, `python lab/network/start.py sensors <run>` reads the same recording again into `sensors/<n>/`; the
-earlier output stays, and a sensor with a sound reading is not run again.
+earlier output stays, a sensor with a sound reading is not run again, and the images must be those of the recording. A
+reading is sound only if it also reaches the last packet (within 5 s).
+
+If `INCOMPLETE.txt` names a reason that was a mistake of the reader, since fixed, keep the capture files as they are,
+rename the file to `INCOMPLETE.reader-mistake.txt` (never delete it) and run `check.py` again: a run that is then
+complete counts by its own start time like any other, and the report names it, the old reason, the fixing commit and,
+if a later capture was graded before, both results.
 
 **The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`).
 Beside it, in short form: the 16 closed ports, the second server, one source port used twice, the background client. A

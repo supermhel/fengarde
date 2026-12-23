@@ -13,11 +13,13 @@ A trial gets no truth file and no ``SHA256SUMS.txt`` either way, so it can never
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +30,8 @@ import pcap_truth as pt  # noqa: E402
 import plan  # noqa: E402
 
 TOLERANCE_MS = 2_000
+END_SLACK_S = 5
+IMAGE_KEY = {"zeek": "ZEEK_IMAGE", "suricata": "SURICATA_IMAGE"}
 SENSORS = ("zeek", "suricata")
 REQUIRED = {"zeek": ("conn.log", "dns.log"), "suricata": ("eve.json",)}
 GRADER_LOGS = {"zeek": ("conn.log", "dns.log", "notice.log"), "suricata": ("eve.json",)}
@@ -164,6 +168,36 @@ def passes(run: Path, sensor: str) -> list:
     return sorted(found, key=lambda p: int(p.name))
 
 
+@functools.lru_cache(maxsize=8)
+def _last_packet(path: Path, _size: int, _mtime_ns: int) -> float:
+    return max(t for t, _frame in pt.packets(path.read_bytes())) / 1e6
+
+
+def end_problems(pas: Path, sensor: str) -> list:
+    """A sensor that was stopped early can still exit 0 with whole logs: what it read must reach the last packet."""
+    where = f"sensors/{pas.name}: {sensor}"
+    try:
+        pcap = pas.parents[1] / "raw" / "capture.pcap"
+        stat = pcap.stat()
+        last = _last_packet(pcap, stat.st_size, stat.st_mtime_ns)
+    except (OSError, ValueError):   # no packets or a refused file: the recording is already incomplete
+        return []
+    log = pas / sensor / ("conn.log" if sensor == "zeek" else "eve.json")
+    ends = []
+    for line in log.read_bytes().splitlines() if log.is_file() else []:
+        try:
+            rec = json.loads(line)
+            if sensor == "zeek":
+                ends.append(float(rec["ts"]) + float(rec.get("duration", 0)))
+            elif rec["event_type"] == "flow":
+                ends.append(datetime.strptime(rec["flow"]["end"], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp())
+        except (ValueError, KeyError, TypeError):
+            continue
+    if not ends or max(ends) < last - END_SLACK_S:
+        return [f"{where} did not read to the end of the recording"]
+    return []
+
+
 def pass_problems(pas: Path, sensor: str) -> list:
     code = pas / f"{sensor}.exit"
     out = [] if code.is_file() and code.read_text(encoding="ascii").strip() == "0" else [
@@ -172,6 +206,11 @@ def pass_problems(pas: Path, sensor: str) -> list:
     logs = [n for n in GRADER_LOGS[sensor] if n in REQUIRED[sensor] or (pas / sensor / n).is_file()]
     for n in logs:
         out += log_problems(pas / sensor / n)
+    out += end_problems(pas, sensor)
+    used = pas / f"{sensor}.image"
+    meta = json.loads((pas.parents[1] / "raw" / "metadata.json").read_text(encoding="utf-8"))
+    if not used.is_file() or used.read_text(encoding="utf-8").strip() != meta.get("images", {}).get(IMAGE_KEY[sensor]):
+        out.append(f"sensors/{pas.name}: {sensor} was not read with the image metadata.json names")
     return _keep(pas / f"PROBLEMS-{sensor}.txt", out + altered(pas, SUMS))
 
 
