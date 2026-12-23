@@ -42,9 +42,10 @@ never decides which run counts.
 
 A run whose recording has a problem gets an `INCOMPLETE.txt` and never becomes complete, even if the reader is fixed
 later; if only the Zeek reading failed, there is no `INCOMPLETE.txt`, and `start.py sensors <run>` may complete the run
-only until the next capture is started;
-after that, `check.py` does not complete it either. Nobody may choose with the results in view. Keep every run, report it with its
-reason (and the fixing commit, if the reader was wrong), and record again.
+only until the next capture is started; after that, `check.py` does not complete it either. Nobody may choose with the
+results in view. Keep every run, report it with its reason (and the fixing commit, if the reader was wrong), and record
+again. Record every capture from one checkout: a run in another one is not seen. These checks catch mistakes, not
+somebody who edits, moves or deletes the files by hand.
 
 **The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`).
 Beside it, in short form: the 16 closed ports, the second server, one source port used twice, the background client. A

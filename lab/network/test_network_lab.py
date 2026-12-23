@@ -365,6 +365,8 @@ def test_later_capture(tmp: Path):
     copy = run_folder(tmp / "c", cut.name, "capture", data, conn, dns)
     (check.RUNS / later).mkdir(parents=True)
     not_complete(copy, "check.py on a copy of the run elsewhere")
+    alias = run_folder(tmp / "g", later, "capture", data, conn, dns)
+    not_complete(alias, "check.py on a copy that has the name of the later capture")
     (check.RUNS / later).rmdir()
     removed = run_folder(tmp / "d", cut.name, "capture", data, conn, dns)
     (removed / "INCOMPLETE.txt").write_text("an old reason\n", encoding="utf-8")

@@ -279,13 +279,14 @@ def later_captures(run: Path) -> list:
     """Every folder beside ``run`` or in ``RUNS`` that is not a known trial and may have started after it."""
     mine = _started(run)[1]
     return sorted({other.name for root in (run.parent, RUNS) if root.is_dir() for other in root.iterdir()
-                   if other.is_dir() and other.name != run.name
+                   if other.is_dir()
                    and not (found := _started(other))[0] and found[1] > mine})
 
 
 def too_late(later: list) -> str:
     return (f"a later capture was started ({', '.join(later)}): this run can no longer become complete, "
-            "or somebody could choose which run counts with the results in view")
+            "or somebody could choose which run counts with the results in view. If a named folder is not a capture, "
+            "move it out of `runs/` and run `check.py` again.")
 
 
 def check(run: Path, simulated: bool = False) -> tuple:
