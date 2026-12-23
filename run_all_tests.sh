@@ -358,6 +358,8 @@ echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: f
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="
 $PY services/ws10-sealer/test_seal_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 tail record (ADR-013 Amendment 3: signed bytes, slot states, newer record, no checkpoint passes as one) =="; LAST_HEADER="== ws10 tail record (ADR-013 Amendment 3) =="
+$PY services/ws10-sealer/test_tail_record.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 sealing (ADR-013 WP-3: seal.leaves after the write and before the ack, triage unsealed, checkpoints/receipts indexed per tenant, end to end with WS-10) =="; LAST_HEADER="== ws3 sealing (ADR-013 WP-3) =="
