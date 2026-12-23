@@ -1413,7 +1413,7 @@ class TenantLog:
         self._check_writable()
         expected = self.size * sealing.HASH_SIZE
         path = self.dir / LEAVES
-        new_file = not path.exists()
+        new_file = not _size(path)               # or empty: a first write that failed left its name, not on disk yet
         undo_inputs = self._append_inputs(inputs if inputs is not None else [None] * len(leaf_hashes))
         with _open_append(path) as f:
             actual = os.fstat(f.fileno()).st_size
@@ -1510,7 +1510,7 @@ class TenantLog:
             return out
         data = b"".join(lines)
         path = idx.catchup_path
-        new_file = not path.exists()
+        new_file = not _size(path)               # or empty: a first write that failed left its name, not on disk yet
         with _open_append(path) as f:
             start = os.fstat(f.fileno()).st_size
             if start != idx.catchup_bytes:
@@ -1542,7 +1542,7 @@ class TenantLog:
             return
         idx = self.index
         path = idx.map_path
-        new_file = not path.exists()
+        new_file = not _size(path)               # or empty: a first write that failed left its name, not on disk yet
         expected = idx.records * seal_index.st.MAP_REC
         with _open_append(path) as f:
             actual = os.fstat(f.fileno()).st_size
@@ -1607,7 +1607,7 @@ class TenantLog:
         if prep is not None:
             self._write_map(prep)
         path = self.dir / CHECKPOINTS
-        new_file = not path.exists()
+        new_file = not _size(path)               # or empty: a first write that failed left its name, not on disk yet
         with _open_append(path) as f:
             start = os.fstat(f.fileno()).st_size
             try:

@@ -1,18 +1,26 @@
-"""Test helper: what a power cut leaves on disk, when an fsync has failed.
+"""Test helper: WS-10's store on a disk that fails, or loses power, at any call.
 
 A killed process keeps the page cache, so a test that only restarts the sealer
-cannot see a write that never reached the disk. Inside ``with FaultDisk()``
-the sealer's own writes run as they are, and for each file they touch a second
-image is kept: what is on disk.
+cannot see a write that never reached the disk. Inside ``with FaultDisk()`` the
+sealer's own code runs on real files (what the process sees), and beside them
+the layer keeps what is on disk:
 
-- A successful fsync puts the bytes written since the last one into the image.
-- A failed fsync (`fail_fsync`) drops them: they stay readable, as in the page
-  cache, and no later fsync writes them unless they are written again.
-- `power_cut` puts every image in place of its file. Bytes that never reached
-  the disk, with durable bytes after them, are left as zeros.
+- a write or a truncation is on disk after a successful fsync of the file; a
+  failed fsync drops it for good: it stays readable, as in the page cache, and
+  a later fsync succeeds without it unless it is written again;
+- a new, renamed or removed name, and a new directory, are on disk after an
+  fsync of the directory they are in, also on Windows, where the product skips
+  that call: the layer takes its place.
 
-It follows `log_store` and `seal_index`, which write everything that is
-fsynced. Directory entries are not modelled: a new file stays.
+Every write, truncation, fsync, creation, rename, removal and directory fsync is
+one call. `stop_at` ends the process (`Stop`) before that call, or after half of
+a write with `half`; `fail_at` makes calls fail with an OSError, a write after
+half of it. Then `kill` keeps what the process saw, `power_cut` keeps the disk.
+
+It takes the place of `open`, `os.fsync`, `os.replace`, `os.mkdir`, `os.unlink`
+and the two names of the directory fsync, for the modules that write the store.
+Not covered: the `published` file (a hint), the store lock, and the directory
+of the store itself, taken as on disk (in Compose it is a volume's mount point).
 """
 from __future__ import annotations
 
@@ -21,8 +29,9 @@ import contextlib
 import gc
 import io
 import os
+import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -31,6 +40,7 @@ import accept_unsigned
 import log_store
 import seal_index
 import tail_file
+import tile_store
 
 
 def close_logs() -> None:
@@ -61,16 +71,55 @@ def temp_store() -> Iterator[str]:
             close_logs()
 
 
+class Stop(BaseException):
+    """The process ended at this call."""
+
+
+class _Inode:
+    def __init__(self, disk: bytes):
+        self.disk = disk
+        self.pending: list[tuple[int, bytes | None]] = []        # (offset, data), or (size, None) for a truncation
+        self.lost = False                        # a failed fsync: the file shows what is not on disk
+
+
+def _apply(data: bytes, ops: Iterable[tuple[int, bytes | None]]) -> bytes:
+    out = bytearray(data)
+    for at, new in ops:
+        out.extend(bytes(max(0, at - len(out))))
+        if new is None:
+            del out[at:]
+        else:
+            out[at:at + len(new)] = new
+    return bytes(out)
+
+
 class _File:
-    def __init__(self, disk: "FaultDisk", f: Any, path: str, append: bool):
-        self._disk, self._f, self._path, self._append = disk, f, path, append
+    def __init__(self, disk: "FaultDisk", f: Any, inode: _Inode, name: str, append: bool):
+        self._disk, self._f, self._inode, self._name, self._append = disk, f, inode, name, append
 
     def write(self, data: Any) -> int:
+        data = bytes(data)
+        what = self._disk._call(f"write {self._name}", half=True)
+        part = data[:len(data) // 2] if what else data
         self._f.flush()
         start = os.fstat(self._f.fileno()).st_size if self._append else self._f.tell()
-        n = self._f.write(data)
-        self._disk.unsynced[self._path].append((start, start + n))
-        return n
+        self._f.write(part)
+        self._f.flush()
+        self._inode.pending.append((start, part))
+        self._disk._end(what)
+        return len(data)
+
+    def truncate(self, size: int | None = None) -> int:
+        self._disk._end(self._disk._call(f"truncate {self._name}"))
+        size = self._f.tell() if size is None else size
+        self._f.truncate(size)
+        self._inode.pending.append((size, None))
+        return size
+
+    def close(self) -> None:
+        if not self._f.closed:
+            self._disk.fds.pop(self._f.fileno(), None)
+            self._f.close()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._f, name)
@@ -79,20 +128,29 @@ class _File:
         return self
 
     def __exit__(self, *exc: Any) -> None:
-        self._disk.fds.pop(self._f.fileno(), None)
-        self._f.close()
+        self.close()
 
 
 class FaultDisk:
     def __init__(self) -> None:
-        self.image: dict[str, bytearray] = {}
-        self.unsynced: dict[str, list[tuple[int, int]]] = {}
-        self.fds: dict[int, str] = {}
+        self.seen: dict[str, _Inode] = {}        # the files the process wrote, by the name it sees
+        self.entries: dict[str, _Inode] = {}     # the names on disk
+        self.new_dirs: set[str] = set()
+        self.fds: dict[int, _File] = {}
+        self.calls: list[str] = []
+        self.stop_at: int | None = None
+        self.half = False
+        self.fail_at: set[int] = set()
+        self.dead = False
         self._fail: list[str] = []
-        self._real_fsync, self._real_replace = os.fsync, os.replace
-        self._patches: list[Any] = [mock.patch.object(os, "fsync", self._fsync), mock.patch.object(os, "replace", self._replace),
-                         mock.patch.object(log_store, "open", self._open, create=True),
-                         mock.patch.object(seal_index, "open", self._open, create=True)]
+        real = (os.replace, os.mkdir, os.unlink)
+        self._real_replace, self._real_mkdir, self._real_unlink = real
+        self._patches: list[Any] = [
+            mock.patch.object(os, "fsync", self._fsync), mock.patch.object(os, "replace", self._replace),
+            mock.patch.object(os, "mkdir", self._mkdir), mock.patch.object(os, "unlink", self._unlink),
+            mock.patch.object(log_store, "_fsync_dir", self._fsync_dir),
+            mock.patch.object(tail_file, "fsync_dir", self._fsync_dir),
+            *(mock.patch.object(m, "open", self._open, create=True) for m in (log_store, seal_index, tail_file, tile_store))]
 
     def __enter__(self) -> "FaultDisk":
         for p in self._patches:
@@ -102,51 +160,144 @@ class FaultDisk:
     def __exit__(self, *exc: Any) -> None:
         for p in reversed(self._patches):
             p.stop()
+        self.kill()
 
+    # --- what a test does --------------------------------------------------------
     def fail_fsync(self, name: str) -> None:
         """The next fsync of a file of this name fails and loses its writes."""
         self._fail.append(name)
 
-    def power_cut(self) -> None:
-        for path, image in self.image.items():
-            if os.path.exists(path):
+    def arm(self, stop_at: int | None = None, half: bool = False, fail_at: Iterable[int] = ()) -> None:
+        """Count the calls from 1 again, and stop or fail at these."""
+        self.calls, self.stop_at, self.half, self.fail_at = [], stop_at, half, set(fail_at)
+
+    def kill(self) -> None:
+        """The process ends; the page cache stays, and with it what is not on disk
+        yet: a later power cut can still lose it."""
+        for f in list(self.fds.values()):
+            f.close()
+        self.dead = False
+        self.arm()
+
+    def power_cut(self, names: str = "lost", data: str = "lost") -> None:
+        """The disk is what is left. The kernel may have written more than it was
+        asked for: with `names="kept"` every directory entry, with `data="half"`
+        the first half of each file's waiting writes, with `data="zeros"` the
+        new file sizes, but not the bytes."""
+        self.kill()
+        kept = self.seen if names == "kept" else self.entries
+        for path in {*self.seen, *self.entries}:
+            inode = kept.get(path)
+            if inode is None:
+                if os.path.lexists(path):
+                    self._real_unlink(path)
+                continue
+            if data == "half":
+                todo = inode.pending[:(len(inode.pending) + 1) // 2]
+                if todo:
+                    at, last = todo.pop()
+                    todo.append((at, last and last[:len(last) // 2]))
+                inode.disk = _apply(inode.disk, todo)
+            elif data == "zeros":
+                size = max([len(inode.disk)] + [at + len(new or b"") for at, new in inode.pending])
+                inode.disk = inode.disk.ljust(size, b"\0")
+            if inode.pending or inode.lost or inode is not self.seen.get(path):
                 with builtins.open(path, "wb") as f:
-                    f.write(image)
-        self.unsynced = {path: [] for path in self.image}
+                    f.write(inode.disk)
+            inode.pending, inode.lost = [], False
+        if names != "kept":
+            for d in self.new_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+                kept = {p: i for p, i in kept.items() if not p.startswith(d + os.sep)}
+        self.seen, self.entries, self.new_dirs = dict(kept), dict(kept), set()
+
+    # --- the calls ---------------------------------------------------------------
+    def _call(self, what: str, half: bool = False) -> str:
+        """Count one call. "" to go on; "stop" or "fail" for a write that does
+        half of its work first (`_end`)."""
+        if self.dead:
+            raise Stop(what)
+        self.calls.append(what)
+        n = len(self.calls)
+        if n == self.stop_at:
+            self.dead = True
+            if half and self.half:
+                return "stop"
+            raise Stop(what)
+        if n in self.fail_at:
+            if half:
+                return "fail"
+            raise OSError(5, f"test: {what} fails")
+        return ""
+
+    def _end(self, what: str) -> None:
+        if what == "stop":
+            raise Stop
+        if what == "fail":
+            raise OSError(28, "test: No space left on device")
+
+    def _track(self, path: str) -> None:
+        """A file from before the layer is on disk as it is."""
+        if path not in self.seen and path not in self.entries and os.path.lexists(path):
+            self.seen[path] = self.entries[path] = _Inode(Path(path).read_bytes())
 
     def _open(self, path: Any, mode: str = "r", *a: Any, **kw: Any) -> Any:
         if "b" not in mode or not any(c in mode for c in "wax+"):
             return builtins.open(path, mode, *a, **kw)
         key = str(path)
-        if key not in self.image:
-            old = Path(path)
-            self.image[key] = bytearray(old.read_bytes() if old.exists() else b"")
-            self.unsynced[key] = []
+        self._track(key)
+        if key not in self.seen and "r" not in mode:
+            self._call(f"create {os.path.basename(key)}")
         f = builtins.open(path, mode, *a, **kw)
-        self.fds[f.fileno()] = key
-        return _File(self, f, key, "a" in mode)
+        if key not in self.seen:
+            self.seen[key] = _Inode(b"")
+        elif "w" in mode:
+            self.seen[key].pending.append((0, None))
+        out = self.fds[f.fileno()] = _File(self, f, self.seen[key], os.path.basename(key), "a" in mode)
+        return out
 
     def _fsync(self, fd: int) -> None:
-        path = self.fds.get(fd)
-        if path is None:
-            return self._real_fsync(fd)
-        name = os.path.basename(path)
-        if name in self._fail:
-            self._fail.remove(name)
-            self.unsynced[path] = []
-            raise OSError(5, "Input/output error")
-        self._real_fsync(fd)
-        data, image = Path(path).read_bytes(), self.image[path]
-        del image[len(data):]                         # a truncation is made durable too
-        for start, end in self.unsynced[path]:
-            end = min(end, len(data))
-            if start < end:
-                image.extend(bytes(max(0, end - len(image))))
-                image[start:end] = data[start:end]
-        self.unsynced[path] = []
+        f = self.fds.get(fd)
+        if f is None:                            # not a file of the store
+            return
+        try:
+            self._call(f"fsync {f._name}")
+            if f._name in self._fail:
+                self._fail.remove(f._name)
+                raise OSError(5, "Input/output error")
+        except OSError:
+            f._inode.pending, f._inode.lost = [], True
+            raise
+        f._inode.disk = _apply(f._inode.disk, f._inode.pending)
+        f._inode.pending = []
+
+    def _fsync_dir(self, path: Any) -> None:
+        d = str(path)
+        self._call("fsync the directory")
+        self.entries = {p: i for p, i in self.entries.items() if os.path.dirname(p) != d}
+        self.entries.update({p: i for p, i in self.seen.items() if os.path.dirname(p) == d})
+        self.new_dirs = {p for p in self.new_dirs if os.path.dirname(p) != d}
 
     def _replace(self, src: Any, dst: Any) -> None:
+        a, b = str(src), str(dst)
+        if a not in self.seen:                   # `published`, written past this layer
+            return self._real_replace(src, dst)
+        self._end(self._call(f"rename to {os.path.basename(b)}"))
+        self._track(b)
         self._real_replace(src, dst)
-        if str(src) in self.image:
-            self.image[str(dst)] = self.image.pop(str(src))
-            self.unsynced[str(dst)] = self.unsynced.pop(str(src))
+        self.seen[b] = self.seen.pop(a)
+
+    def _unlink(self, path: Any, **kw: Any) -> None:
+        self._end(self._call(f"remove {os.path.basename(str(path))}"))
+        self._track(str(path))
+        self._real_unlink(path, **kw)
+        self.seen.pop(str(path), None)
+
+    def _mkdir(self, path: Any, *a: Any, **kw: Any) -> None:
+        if not os.path.isdir(path):
+            self._call("mkdir")
+            self._real_mkdir(path, *a, **kw)
+            if log_store.is_tenant_dir_name(os.path.basename(str(path))):
+                self.new_dirs.add(str(path))
+        else:
+            self._real_mkdir(path, *a, **kw)     # raises FileExistsError, as it does
