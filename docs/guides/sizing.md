@@ -39,9 +39,9 @@ laptop, by pipeline part:
 - **Event path only, WS-2 ×2, WS-4 ×3:** 500 events/s for 12 min without loss
   (§7a). Not a steady state for the whole pipeline: the single WS-8 correlation
   consumer's backlog grew ~1,150 messages/min.
-- **40-second ramp steps, not soaks:** with one WS-2, 300 events/s (§5b) and
-  400 events/s (§6b); with WS-2 ×2, 500 events/s (step-end lag 49 in §6b, 756 in
-  the §7 run).
+- **40-second ramp steps, not soaks, all with WS-4 ×3:** with one WS-2,
+  300 events/s (§5b) and 400 events/s (§6b); with WS-2 ×2, 500 events/s (step-end
+  lag 49 in §6b, 756 in the §7 run).
 
 The component limiting the full pipeline moved between runs (WS-2 count, Redis,
 host contention; §6b), so "number of WS-4 replicas" alone does not predict
@@ -68,8 +68,9 @@ above and nothing more:
 - **Not measured:** a verified-idle host (every run had neighbours at 27-78%
   host CPU), runs longer than 12 minutes, a clean rate above ~500-800
   events/s, multi-node OpenSearch, real WS-1 UDP ingest, a
-  Windows/Sysmon-heavy log mix, more than two replicas of WS-2 (§6b, §7) or
-  more than one of WS-8. loadtest's closing section still lists soaks above
+  Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
+  pipeline (three ran only in §6b's isolated WS-2 drain test) or more than one of
+  WS-8. loadtest's closing section still lists soaks above
   100 events/s and more than one replica per service as not measured; its own
   sections 4-7a report such runs. "This is
   not evidence of SIEM-scale (thousands of events/s) capacity; the live stack
