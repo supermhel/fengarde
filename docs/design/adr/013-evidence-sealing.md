@@ -1116,8 +1116,9 @@ The root fixes every leaf, and a leaf's hash fixes its input line. The numbers s
 added or turned into a gap. `Held` gets the two checkpoint fields: the record is `Held`, signed and on disk.
 
 - **Why not only the number of lines:** a copy of an older line in place of the newest keeps the number, and the fast
-  open takes it (tried). Lines further up need no hash of their own: the start-up verify refused every copied line
-  there (tried with 4 checkpoints), and nothing is signed as a checkpoint before it passes.
+  open takes it (tried). Lines further up have no hash of their own: the start-up verify refused every copied v2 line
+  there (tried with 4 checkpoints). A copied v1 line passes. That hides a signed checkpoint in this file, but changes no
+  entry.
 - **Key:** the deployment key, through the same key map, production allow-list and test-signer guard as checkpoints.
   After a rotation the retired public key must be listed, as for old checkpoints. A signing service over the network
   (not built) would add its delay to every batch; since the record names its key, it could then use a local key of its
@@ -1175,7 +1176,8 @@ falls.
 
 **A reopen** compares with `Held` as today. Then: fsync the directory; write a record of `Held` into the slot that does
 not hold the last good one; cut the files to it; take over one uncounted checkpoint line, as a start does (Part 3, step
-5). It is retried until it succeeds.
+5). It is retried until it succeeds. The last good slot and the next `seq` are remembered with `Held`, never read from
+the file.
 
 | Crash | On disk | The next start |
 |---|---|---|
@@ -1185,6 +1187,10 @@ not hold the last good one; cut the files to it; take over one uncounted checkpo
 | Between a checkpoint line and its record | One uncounted line, whole or torn | Whole: counted now and published. Torn: cut, and the checkpoint is due again |
 | During a start | As before that start, or some of its steps further | The same start again |
 | While a new log is created | No entry in any file | The creation is finished |
+
+An uncounted line is whole if it passes every check of a stored checkpoint; a missing final newline is added. It is torn
+if it does not parse, is not canonical or its signature does not verify: a power cut can leave that, also with a
+newline. A correctly signed line that fails another check is refused.
 
 ### Part 3: what a start does
 
@@ -1198,7 +1204,7 @@ against mistakes, not against an attacker. A log "with entries" has anything bey
 | Marker | Logs | Start |
 |---|---|---|
 | `ready` | Any | Each log by the table below |
-| `accepting` | Any | **Refused:** the command did not finish; run it again |
+| `accepting` | Any | **Refused:** the command did not finish. Run it again only if you started it yourself |
 | Missing | No entries, no `tail.sig` | A new store: writes `ready` |
 | Missing | Entries, no `tail.sig` | **Refused.** The message names both causes, an upgrade or removed records, and the command |
 | Missing | A `tail.sig` in at least one | Opens only if **every** log holds exactly what its record says, and writes `ready` again. Otherwise **refused:** an older WS-10 may have run |
@@ -1214,7 +1220,7 @@ against mistakes, not against an attacker. A log "with entries" has anything bey
 | Valid | Fewer leaves, lines or checkpoints, another last counted line, or a difference inside | **Refused** |
 | Valid, but covers less than the newest checkpoint, counted or not | Any | **Refused** |
 | Valid, and the uncounted line has no `tail: 1` | Any | **Refused:** an older WS-10 wrote it |
-| No `tail.sig` | No entries | The creation is finished |
+| No `tail.sig`, or a valid record of an empty log | No entries | The creation is finished, missing files included |
 | No `tail.sig`, or no whole record in it | Anything else | **Refused** |
 
 "At most one batch" is 500 lines in `inputs.log`, 500 leaves and 1,000 lines in `catchup.log`, each plus a partial one.
@@ -1251,13 +1257,14 @@ the marker `accepting`; and in both cases no checkpoint line with `tail: 1`. Wit
 3. write the marker `ready`.
 
 A crash or an error in between is no dead end: the marker says `accepting`, the service refuses to start, and the same
-command goes on with the logs that are left. The full verify runs after the next start, before anything is signed as a
-checkpoint, as today.
+command goes on with the logs that are left, after an fsync of the directory of every log that already has a `tail.sig`.
+The full verify runs after the next start, before anything is signed as a checkpoint, as today.
 
 **With `--tenant ID`** it accepts one log that a start refuses because of its record, or that has none. This is for an
 incident whose original files are lost, or after an older WS-10 was started by force. The old `tail.sig` is kept as
-`tail.sig.refused-<ns>`, and `seq` starts at 1. It refuses while the marker says `accepting`, and in a store without
-marker and records.
+`tail.sig.refused-<ns>`, and `seq` starts at 1. It makes the checks and writes of step 2 above for this log. It refuses
+while the marker says `accepting`, and in a store without marker, records and `tail: 1` lines: that is the case for the
+command without `--tenant`.
 
 **Checkpoint lines get `tail: 1`** in their unsigned `local` object. It tells the command that this store already had
 records, and an older WS-10 refuses a line with a key it does not know, also without the marker.
@@ -1274,9 +1281,9 @@ back to an older WS-10 on the same store, only a copy from before the upgrade.
 - **The last batch.** `tail.sig` itself holds the record before the last, so the last batch (at most 500 leaves or
   1,000 catch-up lines) or the last checkpoint line can be lost this way without an older copy. A drive that damages
   the newest slot later looks the same. The start logs what it sets aside.
-- **A store made to look as if it had never been upgraded.** Whoever can write to the store can do that, and the
-  command then accepts it. Only the operator knows whether the upgrade already happened. The list that the command
-  prints says so.
+- **A store made to look as if it had never been upgraded, or as if the command had not finished.** Whoever can write to
+  the store can do that, and the command then accepts it. Only the operator knows whether the upgrade already happened.
+  The list that the command prints says so.
 - A tenant directory that is removed completely looks like a new tenant.
 - **A host admin with the key** can sign any record and any checkpoint.
 - Changes made before the first record of an upgraded store, and entries that never reached WS-10.
