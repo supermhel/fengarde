@@ -12,16 +12,17 @@ the vendor meaning of each log line (read from parser code and comments, not fro
 
 ## Decisions for the owner
 
-The five with the widest effect. Every other row with an **Alt.** is also the owner's to decide; if nothing is said
-there, Proposed stands only once the owner has accepted the table.
+Six choices with the widest effect. Every other row with an **Alt.** is also the owner's to decide; Proposed is the
+recommendation and stands only once the owner has accepted the table.
 
-| # | Question | Options | What it means | Recommendation |
+| # | Question | Options | What a user of the product notices | Recommendation |
 |--:|---|---|---|---|
-| 1 | Where does a plain syslog line go (`generic_syslog`, D5)? | A: Base Event 0/99. B: Process Activity 1007/1. | A: the line is called "something happened"; category 0 is new to our schema. B: every line stays a "process start" and needs a process the line may not have. | A |
-| 2 | Where does "directory object changed" go (Windows 5136, D5)? | A: Entity Management 3004/3. B: User Management 3007/2. | A: fits any object. B: reads as a change to a user even when a computer or policy changed. One rule moves either way. | A |
-| 3 | How is a firewall allow or deny written? | A: Traffic 4001/6 plus `action_id` Allowed/Denied. B: Open 4001/1 and Refuse 4001/5. | A: true for every line; four rules select a new field. B: rules only change a number, but "refused" means a closed port upstream and teardown lines are called "open". | A |
-| 4 | Where do database grants and user changes go? | A: stay in Datastore Activity as 6005/99 Other. B: move to user and permission classes. | A: one rule changes a number. B: more accurate for other tools, and the parser must read the whole statement. | A now, B as its own task |
-| 5 | What is an action the parser does not recognise (cloudtrail, m365, n8n, vmware, mcp, db)? | A: 99 Other. B: keep Read / Query. | A: reports stop counting unknown actions as harmless reads; the event must name the action in `activity_name`. B: nothing changes, and the label stays a guess. | A |
+| 1 | Where does a plain syslog line go (`generic_syslog`, D5)? | A: Base Event 0/99. B: Process Activity 1007/1. | With A, an ordinary log line is shown as a general event instead of as a program being started. | A: B needs a process the line may not have. A needs category 0 in our schema. |
+| 2 | Where does "directory object changed" go (Windows 5136, D5)? | A: Entity Management 3004/3. B: User Management 3007/2. | With A, a changed computer or policy is listed as a changed object, not as a changed user account. | A |
+| 3 | How is a firewall allow or deny written? | A: Traffic 4001/6 plus `action_id` Allowed/Denied. B: Open 4001/1 and Refuse 4001/5. | With A, every firewall line says plainly "allowed" or "blocked", and the firewall alerts keep firing. | A: with B, "refused" means a closed port upstream and teardown lines are called "open". |
+| 4 | Where do database grants and user changes go? | A: stay in Datastore Activity as 6005/99 named "Privileged Op". B: move to user and permission classes. | With A, the database alerts work as before; other security tools see these only as "other database action". | A now, B as its own task (reason in the notes). |
+| 5 | What is an action the parser does not recognise (cloudtrail, m365, n8n, vmware, mcp, db)? | A: 99 Other. B: keep Read / Query. | With A, an unknown action is shown as "other" and no longer as a harmless read. | A, with the database rule change in the notes. |
+| 6 | How is "a Windows service was installed" written (4697 / 7045)? | A: Windows extension class 201004/1. B: Process Activity 1007/99. | With A, other tools recognise a new Windows service as exactly that, not as an unnamed program event. | A: B needs a process the record does not describe. A needs the category formula changed in two places. |
 
 ## How to read the table
 
@@ -50,12 +51,12 @@ there, Proposed stands only once the owner has accepted the table.
 | 15 | cloudtrail:36 | Update/Modify/Attach/Set* | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
 | 16 | cloudtrail:37 | Delete/Terminate/Remove/Detach* | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | - |
 | 17 | cloudtrail:45 | any other eventName (default) | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Read | The parser does not know it is a read. | - |
-| 18 | db_audit:64 | select / query | 6005/1 = 600501 | Datastore Activity: Read | 6 · 6005 Datastore Activity · 4 Query · 600504 | 6005 Datastore Activity: Read | Query = filtered retrieval; Read = one record. Audit lines are statements. | D1 |
-| 19 | db_audit:61 | insert / write | 6005/2 = 600502 | Datastore Activity: Update | 6 · 6005 Datastore Activity · 5 Write · 600505 | - | Write. | - |
-| 20 | db_audit:59 | update | 6005/3 = 600503 | Datastore Activity: Connect | 6 · 6005 Datastore Activity · 2 Update · 600502 | - | Update. | - |
-| 21 | db_audit:56 | drop / delete | 6005/4 = 600504 | Datastore Activity: Query | 6 · 6005 Datastore Activity · 7 Delete · 600507 | - | Delete. | - |
-| 22 | db_audit:49 | create user / grant / revoke / alter | 6005/5 = 600505 | Datastore Activity: Write | 6 · 6005 Datastore Activity · 99 Other · 600599 | 3007 User Management: Assign Privileges | No privilege activity in 6005. Alternative is a different class per statement (below). | D5 |
-| 23 | db_audit:85 | no keyword matched (default) | 6005/1 = 600501 | Datastore Activity: Read | 6 · 6005 Datastore Activity · 99 Other · 600599 | 6005 Datastore Activity: Query | Unknown statement. | D1 |
+| 18 | db_audit:60 | select / query | 6005/1 = 600501 | Datastore Activity: Read | 6 · 6005 Datastore Activity · 4 Query · 600504 | 6005 Datastore Activity: Read | Query = filtered retrieval; Read = one record. Audit lines are statements. | D1 |
+| 19 | db_audit:57 | insert / write | 6005/2 = 600502 | Datastore Activity: Update | 6 · 6005 Datastore Activity · 5 Write · 600505 | - | Write. 5 is what bank_db_priv_esc selects today (see D5). | D5 |
+| 20 | db_audit:55 | update | 6005/3 = 600503 | Datastore Activity: Connect | 6 · 6005 Datastore Activity · 2 Update · 600502 | - | Update. | - |
+| 21 | db_audit:52 | drop / delete | 6005/4 = 600504 | Datastore Activity: Query | 6 · 6005 Datastore Activity · 7 Delete · 600507 | - | Delete. | - |
+| 22 | db_audit:47 | create user / grant / revoke / alter | 6005/5 = 600505 | Datastore Activity: Write | 6 · 6005 Datastore Activity · 99 Other · 600599 | 3007 User Management: Assign Privileges | No privilege activity in 6005. `activity_name` "Privileged Op" sets it apart from the unrecognised statements; the rule must select it. | D5 |
+| 23 | db_audit:85 | no keyword matched (default) | 6005/1 = 600501 | Datastore Activity: Read | 6 · 6005 Datastore Activity · 99 Other · 600599 | 6005 Datastore Activity: Query | Unknown statement, `activity_name` "Unrecognised". See D1 and the notes. | D1 |
 | 24 | dns_query:133 | query line | 4002/1 = 400201 | HTTP Activity: Connect | 4 · 4003 DNS Activity · 1 Query · 400301 | - | 4002 is HTTP Activity upstream. | N1 |
 | 25 | generic_syslog:160 | any RFC 3164 line | 1002/1 = 100201 | Kernel Extension Activity: Load | 0 · 0 Base Event · 99 Other · 99 | 1007 Process Activity: Launch | Any line is not a process launch. 1007 needs `actor`, `device`, `process`. | - |
 | 26 | inventory_diff:67 | new device seen | 4001/1 = 400101 | Network Activity: Open | 5 · 5001 Device Inventory Info · 2 Collect · 500102 | 5019 Device Config State Change: Log | No connection was opened; this is a device collected by a sweep (source mismatch). | N0 |
@@ -64,7 +65,7 @@ there, Proposed stands only once the owner has accepted the table.
 | 29 | k8s_audit:39 | update / patch | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
 | 30 | k8s_audit:39 | delete / deletecollection | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | - |
 | 31 | linux_ssh:168 | Accepted password / publickey | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
-| 32 | linux_ssh:11 | session closed | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
+| 32 | linux_ssh:190 | session closed | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
 | 33 | linux_ssh:169 | Failed / Invalid user / PAM failure | 3002/4 = 300204 | Authentication: Service Ticket Request | 3 · 3002 Authentication · 1 Logon · 300201 | - | Upstream a failed logon is Logon with `status_id` 2; 4 is Service Ticket Request. | A4 |
 | 34 | m365_audit:42 | New-/Add-/Enable- | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | - |
 | 35 | m365_audit:43 | Get-/Search- | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 2 Read · 600302 | - | Same meaning. | - |
@@ -82,65 +83,68 @@ there, Proposed stands only once the owner has accepted the table.
 | 47 | modbus_anomaly:191 | every frame | 4001/6 = 400106 | Network Activity: Traffic | 4 · 4001 Network Activity · 6 Traffic · 400106 | - | Traffic. | N9 |
 | 48 | n8n_audit:88 | user.login | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Already right; add `status_id`. | A1 |
 | 49 | n8n_audit:88 | user.logout | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
-| 50 | n8n_audit:42 | *.created / *.activated | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | I1 |
-| 51 | n8n_audit:42 | *.read / *.viewed | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 2 Read · 600302 | - | Same meaning. | - |
-| 52 | n8n_audit:42 | *.updated / *.accessed | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
-| 53 | n8n_audit:42 | *.deleted | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | - |
+| 50 | n8n_audit:41 | *.created / *.activated | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | I1 |
+| 51 | n8n_audit:43 | *.read / *.viewed | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 2 Read · 600302 | - | Same meaning. | - |
+| 52 | n8n_audit:45 | *.updated / *.accessed | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
+| 53 | n8n_audit:47 | *.deleted | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | - |
 | 54 | n8n_audit:113 | any other verb (default) | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Read | As cloudtrail default. | - |
 | 55 | opcua_audit:108 | session create / activate | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Already right; add `status_id`. | A1 |
 | 56 | opcua_audit:106 | session close | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
 | 57 | opcua_audit:108 | certificate audit events (4 types) | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 99 Other · 300299 | 3002 Authentication: Logon | A certificate check is not a logon request. | A1 |
 | 58 | opcua_audit:141 | write / update-state | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | I3 |
 | 59 | opcua_audit:141 | method call | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Update | Create means a resource was created (source mismatch). | - |
-| 60 | ruggedcom_ros:287 | logon (password, public key), session started | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
+| 60 | ruggedcom_ros:287 | logon (password, public key) | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
 | 61 | ruggedcom_ros:281 | failed logon | 3002/4 = 300204 | Authentication: Service Ticket Request | 3 · 3002 Authentication · 1 Logon · 300201 | - | Upstream a failed logon is Logon with `status_id` 2; 4 is Service Ticket Request. | A4 |
-| 62 | ruggedcom_ros:299 | logoff, timeout, session stopped | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
+| 62 | ruggedcom_ros:299 | logoff, timeout | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
 | 63 | ruggedcom_ros:309 | level password modified | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 8 Password Change · 300708 | 3007 User Management: Password Reset | The line names who changed it, not whether it was their own. | - |
-| 64 | ruggedcom_ros:367 | another user's password set | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 9 Password Reset · 300709 | 3007 User Management: Password Change | Password Reset. | - |
-| 65 | ruggedcom_ros:316 | account removed | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | Delete. | C14 |
-| 66 | siemens_netsyslog:114 | logon, incl. default user (network, local) | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
-| 67 | siemens_netsyslog:123 | failed logon | 3002/4 = 300204 | Authentication: Service Ticket Request | 3 · 3002 Authentication · 1 Logon · 300201 | - | Upstream a failed logon is Logon with `status_id` 2; 4 is Service Ticket Request. | A4 |
-| 68 | siemens_netsyslog:126 | logoff | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
-| 69 | siemens_netsyslog:342 | firewall ACCEPT | 4001/7 = 400107 | Network Activity: Listen | 4 · 4001 Network Activity · 6 Traffic · 400106 | 4001 Network Activity: Open | As CEF accept. | N7 |
-| 70 | siemens_netsyslog:342 | firewall drop / reject | 4001/6 = 400106 | Network Activity: Traffic | 4 · 4001 Network Activity · 6 Traffic · 400106 | 4001 Network Activity: Refuse | As CEF deny. | N6 |
-| 71 | siemens_netsyslog:139 | changed own password | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 8 Password Change · 300708 | - | Password Change. | - |
-| 72 | siemens_netsyslog:142 | changed another user's password | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 9 Password Reset · 300709 | 3007 User Management: Password Change | Set by someone else: Password Reset. | - |
-| 73 | siemens_netsyslog:145 | account created | 3003/1 = 300301 | Authorize Session: Assign Privileges | 3 · 3007 User Management · 1 Create · 300701 | - | As 4720. | C14 |
-| 74 | siemens_netsyslog:148 | account deleted | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | As 4726. | C14 |
-| 75 | suricata_eve:167 | dns request | 4002/1 = 400201 | HTTP Activity: Connect | 4 · 4003 DNS Activity · 1 Query · 400301 | - | As above. | N1 |
-| 76 | suricata_eve:167 | dns response | 4002/2 = 400202 | HTTP Activity: Delete | 4 · 4003 DNS Activity · 2 Response · 400302 | - | As above. | - |
-| 77 | suricata_eve:134 | alert | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 2004 Detection Finding: Create | Valid today. A finding is the truer class but D6 kept findings out of S6b. | N9 |
-| 78 | suricata_eve:147 | flow | 4001/2 = 400102 | Network Activity: Close | 4 · 4001 Network Activity · 2 Close · 400102 | - | Same meaning. | N2 |
-| 79 | suricata_eve:190 | modbus | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
-| 80 | suricata_eve:208 | dnp3 | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
-| 81 | sysmon:160 | EID 1 process created | 1002/1 = 100201 | Kernel Extension Activity: Load | 1 · 1007 Process Activity · 1 Launch · 100701 | - | As 4688. | P1 |
-| 82 | sysmon:161 | EID 3 network connection | 4001/7 = 400107 | Network Activity: Listen | 4 · 4001 Network Activity · 1 Open · 400101 | 4001 Network Activity: Traffic | 7 is Listen upstream. Sysmon logs an established connection: Open. | N7 |
-| 83 | sysmon:162 | EID 5 process terminated | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 2 Terminate · 100702 | - | Terminate. | - |
-| 84 | sysmon:163 | EID 10 process access | 1002/5 = 100205 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 3 Open · 100703 | - | Open = obtain a handle to a process. | P5 |
-| 85 | sysmon:164 | EID 11 file created | 1001/1 = 100101 | File System Activity: Create | 1 · 1001 File System Activity · 1 Create · 100101 | - | Same meaning. | - |
-| 86 | vmware_vsphere:51 | delete / destroy / remove / undeploy | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | I4 |
-| 87 | vmware_vsphere:57 | create / deploy | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | - |
-| 88 | vmware_vsphere:60 | update / reconfig | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
-| 89 | vmware_vsphere:63 | read / get | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 2 Read · 600302 | - | Same meaning. | - |
-| 90 | vmware_vsphere:87 | any other operation (default) | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Read | As cloudtrail default. | - |
-| 91 | windows_eventlog:84 | 4624 logon | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
-| 92 | windows_eventlog:85 | 4634 / 4647 logoff | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
-| 93 | windows_eventlog:90 | 4648 explicit-credential logon | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | 3002 Authentication: Account Switch | A logon request; Account Switch fits runas but not scheduled tasks or `net use`. | A1 |
-| 94 | windows_eventlog:91 | 4688 process created | 1002/1 = 100201 | Kernel Extension Activity: Load | 1 · 1007 Process Activity · 1 Launch · 100701 | - | 1002 is Kernel Extension upstream. | P1 |
-| 95 | windows_eventlog:94 | 4689 process exited | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 2 Terminate · 100702 | - | Terminate. Ends the id shared with service install. | - |
-| 96 | windows_eventlog:95 | 4672 special privileges at logon | 1002/2 = 100202 | Kernel Extension Activity: Unload | 3 · 3003 Authorize Session · 1 Assign Privileges · 300301 | - | Authorize Session is exactly this. Needs `privileges`, `groups` or `iam_roles`; the parser stores none. | P2 |
-| 97 | windows_eventlog:98 | 4697 / 7045 service installed | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 201004 Windows Service Activity · 1 Create · 20100401 | 1007 Process Activity: Other | The only class for services; needs the `win` extension. | P3 |
-| 98 | windows_eventlog:100 | 1102 / 104 audit log cleared | 1002/4 = 100204 | Kernel Extension Activity: no such activity | 1 · 1008 Event Log Activity · 1 Clear · 100801 | - | Event Log Activity: Clear. Needs one of `log_name`, `log_provider`, `log_type`, `file`. | P4 |
-| 99 | windows_eventlog:106 | 4104 / 4103 / 800 PowerShell | 1002/6 = 100206 | Kernel Extension Activity: no such activity | 1 · 1009 Script Activity · 1 Execute · 100901 | - | Script Activity; needs `script`, `device`, `actor`. | P6 |
-| 100 | windows_eventlog:105 | 5136 directory object modified | 3003/6 = 300306 | Authorize Session: no such activity | 3 · 3004 Entity Management · 3 Update · 300403 | 3007 User Management: Update | The object need not be a user (GPO, computer, SPN). | C6 |
-| 101 | windows_eventlog:111 | 4720 account created | 3003/1 = 300301 | Authorize Session: Assign Privileges | 3 · 3007 User Management · 1 Create · 300701 | - | 3001 is deprecated; 3007 is its home for users. | C14 |
-| 102 | windows_eventlog:112 | 4722 account enabled | 3003/2 = 300302 | Authorize Session: Assign Groups | 3 · 3007 User Management · 4 Enable · 300704 | - | Enable is 4 in 3007. | - |
-| 103 | windows_eventlog:113 | 4726 account deleted | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | Delete is 3 in 3007. | C14 |
-| 104 | windows_eventlog:114 | 4728 / 4732 member added to group | 3003/5 = 300305 | Authorize Session: no such activity | 3 · 3006 Group Management · 3 Add User · 300603 | 3007 User Management: Assign Privileges | Group Management: Add User states what happened; needs `group`. 3007 Assign Privileges states the effect. | C5 |
-| 105 | zeek_json:146 | conn.log | 4001/2 = 400102 | Network Activity: Close | 4 · 4001 Network Activity · 2 Close · 400102 | - | Same meaning. | N2 |
-| 106 | zeek_json:158 | dns.log | 4002/1 = 400201 | HTTP Activity: Connect | 4 · 4003 DNS Activity · 1 Query · 400301 | 4003 DNS Activity: Traffic | One row holds query and answers; Query keeps the DNS rules simple. | N1 |
-| 107 | zeek_json:173 | notice.log | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 2004 Detection Finding: Create | As Suricata alert. | N9 |
-| 108 | zeek_json:189 | modbus.log | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
+| 64 | ruggedcom_ros:316 | account removed | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | Delete. | C14 |
+| 65 | siemens_netsyslog:114 | logon, incl. default user (network, local) | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
+| 66 | siemens_netsyslog:123 | failed logon | 3002/4 = 300204 | Authentication: Service Ticket Request | 3 · 3002 Authentication · 1 Logon · 300201 | - | Upstream a failed logon is Logon with `status_id` 2; 4 is Service Ticket Request. | A4 |
+| 67 | siemens_netsyslog:126 | logoff | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
+| 68 | siemens_netsyslog:342 | firewall ACCEPT | 4001/7 = 400107 | Network Activity: Listen | 4 · 4001 Network Activity · 6 Traffic · 400106 | 4001 Network Activity: Open | As CEF accept. | N7 |
+| 69 | siemens_netsyslog:342 | firewall drop / reject | 4001/6 = 400106 | Network Activity: Traffic | 4 · 4001 Network Activity · 6 Traffic · 400106 | 4001 Network Activity: Refuse | As CEF deny. | N6 |
+| 70 | siemens_netsyslog:139 | changed own password | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 8 Password Change · 300708 | - | Password Change. | - |
+| 71 | siemens_netsyslog:142 | changed another user's password | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 9 Password Reset · 300709 | 3007 User Management: Password Change | Set by someone else: Password Reset. | - |
+| 72 | siemens_netsyslog:145 | account created | 3003/1 = 300301 | Authorize Session: Assign Privileges | 3 · 3007 User Management · 1 Create · 300701 | - | As 4720. | C14 |
+| 73 | siemens_netsyslog:148 | account deleted | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | As 4726. | C14 |
+| 74 | siemens_netsyslog:352 | RUGGEDCOM OS failed logon | 3002/4 = 300204 | Authentication: Service Ticket Request | 3 · 3002 Authentication · 1 Logon · 300201 | - | Upstream a failed logon is Logon with `status_id` 2; 4 is Service Ticket Request. | A4 |
+| 75 | siemens_netsyslog:360 | RUGGEDCOM OS session started | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
+| 76 | siemens_netsyslog:360 | RUGGEDCOM OS session stopped | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
+| 77 | siemens_netsyslog:367 | RUGGEDCOM OS: another user's password set | 3003/3 = 300303 | Authorize Session: Assign Roles | 3 · 3007 User Management · 9 Password Reset · 300709 | 3007 User Management: Password Change | Password Reset. | - |
+| 78 | suricata_eve:167 | dns request | 4002/1 = 400201 | HTTP Activity: Connect | 4 · 4003 DNS Activity · 1 Query · 400301 | - | As above. | N1 |
+| 79 | suricata_eve:167 | dns response | 4002/2 = 400202 | HTTP Activity: Delete | 4 · 4003 DNS Activity · 2 Response · 400302 | - | As above. | - |
+| 80 | suricata_eve:133 | alert | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 2004 Detection Finding: Create | Valid today. A finding is the truer class but D6 kept findings out of S6b. | N9 |
+| 81 | suricata_eve:146 | flow | 4001/2 = 400102 | Network Activity: Close | 4 · 4001 Network Activity · 2 Close · 400102 | - | Same meaning. | N2 |
+| 82 | suricata_eve:190 | modbus | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
+| 83 | suricata_eve:208 | dnp3 | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
+| 84 | sysmon:160 | EID 1 process created | 1002/1 = 100201 | Kernel Extension Activity: Load | 1 · 1007 Process Activity · 1 Launch · 100701 | - | As 4688. | P1 |
+| 85 | sysmon:161 | EID 3 network connection | 4001/7 = 400107 | Network Activity: Listen | 4 · 4001 Network Activity · 1 Open · 400101 | 4001 Network Activity: Traffic | 7 is Listen upstream. An established connection: Open, and `action_id` 1 (Allowed), which common_beaconing needs. | N7 |
+| 86 | sysmon:162 | EID 5 process terminated | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 2 Terminate · 100702 | - | Terminate. | - |
+| 87 | sysmon:163 | EID 10 process access | 1002/5 = 100205 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 3 Open · 100703 | - | Open = obtain a handle to a process. | P5 |
+| 88 | sysmon:164 | EID 11 file created | 1001/1 = 100101 | File System Activity: Create | 1 · 1001 File System Activity · 1 Create · 100101 | - | Same meaning. | - |
+| 89 | vmware_vsphere:52 | delete / destroy / remove / undeploy | 6003/4 = 600304 | API Activity: Delete | 6 · 6003 API Activity · 4 Delete · 600304 | - | Same meaning. | I4 |
+| 90 | vmware_vsphere:57 | create / deploy | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | - |
+| 91 | vmware_vsphere:60 | update / reconfig | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | - |
+| 92 | vmware_vsphere:63 | read / get | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 2 Read · 600302 | - | Same meaning. | - |
+| 93 | vmware_vsphere:87 | any other operation (default) | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Read | As cloudtrail default. | - |
+| 94 | windows_eventlog:84 | 4624 logon | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Same meaning. | A1 |
+| 95 | windows_eventlog:85 | 4634 / 4647 logoff | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
+| 96 | windows_eventlog:90 | 4648 explicit-credential logon | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | 3002 Authentication: Account Switch | A logon request; Account Switch fits runas but not scheduled tasks or `net use`. | A1 |
+| 97 | windows_eventlog:91 | 4688 process created | 1002/1 = 100201 | Kernel Extension Activity: Load | 1 · 1007 Process Activity · 1 Launch · 100701 | - | 1002 is Kernel Extension upstream. | P1 |
+| 98 | windows_eventlog:94 | 4689 process exited | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 1007 Process Activity · 2 Terminate · 100702 | - | Terminate. Ends the id shared with service install. | - |
+| 99 | windows_eventlog:95 | 4672 special privileges at logon | 1002/2 = 100202 | Kernel Extension Activity: Unload | 3 · 3003 Authorize Session · 1 Assign Privileges · 300301 | - | Authorize Session is exactly this. Needs `privileges`, `groups` or `iam_roles`; the parser stores none. | P2 |
+| 100 | windows_eventlog:98 | 4697 / 7045 service installed | 1002/3 = 100203 | Kernel Extension Activity: no such activity | 1 · 201004 Windows Service Activity · 1 Create · 20100401 | 1007 Process Activity: Other | The only class for services; needs the `win` extension, and its category 1 breaks the `class_uid // 1000` rule (notes). | P3 |
+| 101 | windows_eventlog:100 | 1102 / 104 audit log cleared | 1002/4 = 100204 | Kernel Extension Activity: no such activity | 1 · 1008 Event Log Activity · 1 Clear · 100801 | - | Event Log Activity: Clear. Needs one of `log_name`, `log_provider`, `log_type`, `file`. | P4 |
+| 102 | windows_eventlog:106 | 4104 / 4103 / 800 PowerShell | 1002/6 = 100206 | Kernel Extension Activity: no such activity | 1 · 1009 Script Activity · 1 Execute · 100901 | - | Script Activity; needs `script`, `device`, `actor`. | P6 |
+| 103 | windows_eventlog:105 | 5136 directory object modified | 3003/6 = 300306 | Authorize Session: no such activity | 3 · 3004 Entity Management · 3 Update · 300403 | 3007 User Management: Update | The object need not be a user (GPO, computer, SPN). | C6 |
+| 104 | windows_eventlog:111 | 4720 account created | 3003/1 = 300301 | Authorize Session: Assign Privileges | 3 · 3007 User Management · 1 Create · 300701 | - | 3001 is deprecated; 3007 is its home for users. | C14 |
+| 105 | windows_eventlog:112 | 4722 account enabled | 3003/2 = 300302 | Authorize Session: Assign Groups | 3 · 3007 User Management · 4 Enable · 300704 | - | Enable is 4 in 3007. | - |
+| 106 | windows_eventlog:113 | 4726 account deleted | 3003/4 = 300304 | Authorize Session: no such activity | 3 · 3007 User Management · 3 Delete · 300703 | - | Delete is 3 in 3007. | C14 |
+| 107 | windows_eventlog:114 | 4728 / 4732 member added to group | 3003/5 = 300305 | Authorize Session: no such activity | 3 · 3006 Group Management · 3 Add User · 300603 | 3007 User Management: Assign Privileges | Group Management: Add User states what happened; needs `group`. 3007 Assign Privileges states the effect. | C5 |
+| 108 | zeek_json:146 | conn.log | 4001/2 = 400102 | Network Activity: Close | 4 · 4001 Network Activity · 2 Close · 400102 | - | Same meaning. | N2 |
+| 109 | zeek_json:158 | dns.log | 4002/1 = 400201 | HTTP Activity: Connect | 4 · 4003 DNS Activity · 1 Query · 400301 | 4003 DNS Activity: Traffic | One row holds query and answers; Query keeps the DNS rules simple. | N1 |
+| 110 | zeek_json:173 | notice.log | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 2004 Detection Finding: Create | As Suricata alert. | N9 |
+| 111 | zeek_json:189 | modbus.log | 4001/99 = 400199 | Network Activity: Other | 4 · 4001 Network Activity · 99 Other · 400199 | 4001 Network Activity: Traffic | Valid today. | N9 |
 
 ## What depends on the current values
 
@@ -183,6 +187,9 @@ there, Proposed stands only once the owner has accepted the table.
 | `services/ws7-dashboard/app/src/views/Events.tsx:9-11` | Class labels. Has 1007, 3001 and 4003 but not 1001, 1002, 3003, 4002, 4009 or 6005, which events carry today: those show as numbers. |
 | `eval/twin/oracle_derive.py:105-115` | Category to allowed class ids. |
 | `tools/detection_quality_eval.py:72-150` | Hand-written events with the old ids. |
+| `eval/llm_triage/labelled_cases.json` | Committed events with the old ids. `eval/llm_triage/build_labelled_set.py --check` rebuilds it in the gate (`run_all_tests.sh:922`), so a parser change fails until the file is rebuilt in the same PR. |
+| `eval/llm_triage/context/context_cases.json` | The same, built by `build_context_cases.py`; its tests run at `run_all_tests.sh:658`. |
+| `tools/validate_contract.py:158`, `services/ws2-normalization/parsers/base.py:194` | Both take `category_uid` as `class_uid // 1000`. Extension class 201004 is category 1. |
 | `contracts/opensearch-mappings/events-*.json:13-16` | Integer fields only; no value is mapped. New ids need no mapping change. |
 | `services/ws3-indexer/evidence_package.py:187` | Copies `class_uid` into evidence packages: stored packages keep old ids. |
 | `services/ws4-detection/behavioral_baseline.py:124-127`, `:406` | Would persist learned `type_uid` sets. No rule in `contracts/rules/` uses a baseline (grep). |
@@ -216,17 +223,37 @@ required attributes but **not** these constraints, so its counts do not include 
 ## Notes on the choices
 
 - **Failed logons (3002/4 to 1).** The six `A1` rules select activity 1, so they can then match failures.
-  common_impossible_travel,
-  both lateral-movement rules and ot_new_engineering_connection already require `status: Success`;
-  cloud_root_console_login and ot_netdevice_default_credential_logon do not (the first already sees failed CloudTrail
-  logons today). The same PR must decide for each 3002 rule whether it wants a
-  status selector, or a failed logon can fire a rule written for successful ones.
-- **A gap that exists today.** `cloudtrail`, `n8n_audit` and `opcua_audit` already emit a failed logon as 3002/1 with
-  `status: Failure` (checked by parsing one failed record of each on `891030c6`). The seven `A4` rules select
-  activity 4, so they do not count these failures. Selecting `status: Failure` instead of activity 4 closes this.
-- **`db_audit` privileged statements.** The alternative is one class per statement: `create user` to 3007/1 Create,
-  `grant` / `revoke` to 3007/14 and /15, `alter table` to 6005/2. It is truer and needs the parser to read the
-  statement, not one keyword.
+  common_impossible_travel, both lateral-movement rules and ot_new_engineering_connection already require
+  `status: Success`; cloud_root_console_login and ot_netdevice_default_credential_logon do not. The same PR must
+  decide for each 3002 rule whether it wants a status selector.
+- **A gap that exists today, being fixed separately.** `cloudtrail`, `n8n_audit` and `opcua_audit` already emit a
+  failed logon as 3002/1 with `status: Failure` (checked on `891030c6`), so the seven `A4` rules do not count it.
+  Branch `fix/failed-logon-sources` handles it; these rows are to be re-read after it merges.
+- **`db_audit`: one PR for parser and rules.** Writes move to 6005/5, which `bank_db_priv_esc` selects today, and
+  privileged statements and unrecognised ones both end up at 99. So the parser change and both rule changes land
+  together: `bank_db_priv_esc` selects 99 **and** `activity_name: Privileged Op`. Without the name it would raise a
+  critical alert on every unrecognised statement.
+- **Choice 4, A against B.** B is truer: `create user` to 3007/1, `grant` / `revoke` to 3007/14 and /15, `alter table`
+  to 6005/2. But 3007 requires the affected `user`, the parser reads one `operation` keyword and no target account, a
+  grant to a role is not a user event, and the critical rule would have to span several classes. A keeps the rule's
+  coverage with one new selector, so A now stays the recommendation; B needs its own parser work.
+- **Choice 5 and `bank_mass_card_read`.** Unrecognised statements are 6005/1 today, so they count towards its 20 reads
+  in 5 minutes. As 99 they would stop counting, and bulk reading through an unrecognised verb would go unseen.
+  Keep them: the rule selects 6005/4 (Query), 6005/1 (Read, under alternative D1) or 99 with
+  `activity_name: Unrecognised`, never "Privileged Op".
+- **Stored events and reused numbers (D3).** Dual-read by number alone cannot work where a number changes meaning:
+  6005/4 and /5, and 3003/1. Those rules must tell old from new events by another field.
+- **Order: 4672 and the account classes.** 4672 moves to 3003/1, the number `common_rapid_account_lifecycle` reads as
+  "account created". Move the account events to 3007 (with that rule) first, or in the same PR. A normal 4672 record
+  has no target account, so the rule would not count it (`services/ws4-detection/engine.py:1073-1083`), but that
+  rests on the record's content, not on the rule.
+- **Service install and the category rule.** `parsers/base.py:194` computes `category_uid` as `class_uid // 1000`
+  and `tools/validate_contract.py:158` rejects anything else. For 201004 that gives 201, upstream says 1. Choice 6A
+  changes both, and the two enums in `contracts/ocsf-event.schema.json`.
+- **Sysmon and beaconing (choice 3A).** `common_beaconing` matches Sysmon connections today (4001/7). Sysmon events
+  get `action_id` 1 and list the `security_control` profile, as CEF, Cisco and Siemens accepts do; the rule selects
+  `action_id` 1. Without that, Sysmon connections would drop out of the rule. The three port-scan rules also match
+  Modbus frames today (4001/6); selecting `action_id` 2 (Denied) no longer does, which the PR must state.
 - **Firewall verdicts.** `action_id` belongs to the `security_control` profile, which each event must then list.
   Rules would select `action_id` instead of activity 6 or 7.
 - **Two stale statements found while reading the parsers, not fixed here.** `contracts/ocsf-classes.md` says 3003/3 is
