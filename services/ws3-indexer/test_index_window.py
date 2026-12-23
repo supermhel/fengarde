@@ -38,7 +38,7 @@ import canonical  # noqa: E402
 import main as ws3  # noqa: E402
 import router  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
-from storage.opensearch import OpenSearchStore  # noqa: E402
+from storage.opensearch import OpenSearchStore, PartialAnswer  # noqa: E402
 
 from shared.bus import Bus  # noqa: E402
 
@@ -300,6 +300,49 @@ def test_repeat_at_the_edge_of_the_window():
                           f"{label}, {first} first, {how}, create_only={create_only}: {where(store, 'x')}")
 
 
+def test_margin_covers_hours_of_retries():
+    """A sender that keeps retrying for five hours: the copies are on two sides of the edge, and
+    the one stored first is the one outside the window. The margin (6 h) must cover that."""
+    late = 5 * 3_600_000
+    old, ahead = NOW_MS - 7 * DAY + late - 60_000, NOW_MS + DAY + 60_000
+    for label, first, second in (
+            ("old, first copy failed and is written after the repeat",
+             event("x", old, received=NOW_MS + late), event("x", old)),
+            ("ahead, repeated when its date is inside",
+             event("x", ahead), event("x", ahead, received=NOW_MS + late))):
+        for write in (one_by_one, in_batches):
+            store = LaggyStore()
+            with clock(late / DAY):
+                write(store, [first])
+                store.refresh()
+                canonical._LOCATORS.clear()  # by search alone, as after a restart
+                write(store, [second])
+            check(len(where(store, "x")) == 1, f"{label}, {write.__name__}: {where(store, 'x')}")
+
+
+def test_cache_of_alerts_and_late_events_is_bounded():
+    """Its size: a flood of late events must not grow it for ever. Its age: another process may
+    have stored the id elsewhere, so after the expiry the store is asked again."""
+    store = LaggyStore()
+    dated = canonical._locators(store).dated
+    check((dated._cap, dated._ttl_s) == (canonical.CACHE_CAP, canonical.CACHE_TTL_S) == (50_000, 300.0),
+          f"limits in use: {dated._cap} ids, {dated._ttl_s} s")
+    dated._cap, now = 10, [0.0]
+    dated._now = lambda: now[0]
+    with clock():
+        for write in (one_by_one, in_batches):
+            write(store, [event(f"{write.__name__}{n}", NOW_MS - 50 * DAY) for n in range(40)])
+            check(len(dated._cache) == 10, f"{write.__name__}: at most 10 ids kept, got {len(dated._cache)}")
+        in_batches(store, [alert("a1", NOW_MS, n=1)])
+        today, other = where(store, "a1")[0], f"alerts-{day(NOW_MS + DAY)}"
+        store._indices[other] = {"a1": store._indices[today].pop("a1")}
+        store.refresh()
+        for at, expect in ((299.0, today), (301.0, other)):
+            now[0] = at
+            got = canonical.place_many(store, [(router.route(alert("a1", NOW_MS))[0], "a1")])
+            check(got == [expect], f"after {at} s: {got}, expected {expect}")
+
+
 def test_repeat_over_midnight():
     """12:00 plus half a day is midnight UTC; the search has not seen the first copy yet."""
     mid, old = NOW_MS + DAY // 2, NOW_MS - 90 * DAY
@@ -544,6 +587,53 @@ def test_opensearch_lookup_edge_cases():
 
     store._request = missing  # type: ignore[method-assign,assignment]
     check(store.locate_dated("alerts", ["e1"]) == {}, "no index of the family yet: stored nowhere")
+
+
+def test_partial_answers():
+    """OpenSearch answers a search with HTTP 200 although a shard did not: the id may be on that
+    shard. The lookup fails (the message waits) until a complete answer comes; if none comes for
+    two minutes (a shard lost for good), WS-3 goes on instead of dead-lettering every alert."""
+    ok = {"total": 3, "successful": 3, "skipped": 0, "failed": 0}
+    hits = {"total": {"value": 1, "relation": "eq"}, "hits": [{"_id": "e1", "_index": "alerts-2026.12.01"}]}
+    partial = {"failed shard": {"_shards": {**ok, "failed": 1}},  # each sign on its own
+               "shard without a copy": {"_shards": {**ok, "successful": 2}},
+               "timed out": {"_shards": ok, "timed_out": True}}
+    lookups = {"locate_dated": "alerts", "locate_canonical": "incidents"}
+    for label, answer in partial.items():
+        for method, family in lookups.items():
+            store, now, replies, calls = OpenSearchStore.__new__(OpenSearchStore), [1000.0], [], []
+
+            def request(_method, path, _body=None, calls=calls, replies=replies):
+                calls.append(path)
+                return {"hits": hits, **replies[min(len(calls), len(replies)) - 1]}
+
+            def ask(*answers, calls=calls, replies=replies, store=store, method=method, family=family):
+                calls.clear()
+                replies[:] = answers
+                try:
+                    return getattr(store, method)(family, ["e1", "e2"])
+                except Exception as exc:  # noqa: BLE001
+                    return type(exc)
+
+            store._request = request  # type: ignore[method-assign,assignment]
+            store._clock = lambda now=now: now[0]  # type: ignore[method-assign,assignment]
+            what, found = f"{label}, {method}", {"e1": "alerts-2026.12.01"}
+            check(ask(answer, {"_shards": ok}) == found and len(calls) == 2, f"{what}: asked again at once, {calls}")
+            for wait in (0, 60, 119):
+                now[0] = 1000.0 + wait
+                check(ask(answer) is PartialAnswer and len(calls) == 2, f"{what}: fails after {wait} s, {calls}")
+            now[0] = 1121.0
+            check(ask(answer) == found and len(calls) == 1, f"{what}: goes on after two minutes, {calls}")
+            now[0] = 5000.0
+            check(ask(answer) == found, f"{what}: and keeps going while no complete answer comes")
+            check(ask({"_shards": ok}) == found and ask(answer) is PartialAnswer,
+                  f"{what}: a complete answer starts the two minutes anew")
+    # through the daemon's batch path: nothing is written, the message stays unacked
+    store = OpenSearchStore.__new__(OpenSearchStore)
+    store._request = lambda *_a: {"hits": {"hits": []}, **partial["failed shard"]}  # type: ignore[method-assign,assignment]
+    with clock():
+        got = canonical.place_many(store, [(router.route(alert("a1", NOW_MS))[0], "a1"), ("events-common-2026.12.23", "e")])
+    check(isinstance(got[0], PartialAnswer) and got[1] == "events-common-2026.12.23", f"only the alert waits: {got}")
 
 
 def _load_ws2():

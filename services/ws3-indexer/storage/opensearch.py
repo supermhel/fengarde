@@ -120,6 +120,17 @@ class _HTTPError(urllib.error.HTTPError):
         return self._body
 
 
+class PartialAnswer(RuntimeError):
+    """A placement lookup was answered without some shards (see _locate_search)."""
+
+
+def _is_partial(result: dict) -> bool:
+    """HTTP 200, but a shard failed, had no copy to ask, or ran out of time."""
+    shards = result.get("_shards") or {}
+    return bool(result.get("timed_out") or shards.get("failed")
+                or shards.get("successful", 0) < shards.get("total", 0))
+
+
 class _Node(TypedDict):
     host: str
     port: int
@@ -790,16 +801,42 @@ class OpenSearchStore(StorageAdapter):
     # family fails (review of #293, finding 2). Connection-level failures are already
     # retried by _request (every node, twice); a 4xx other than 429 would fail again.
     LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+    # How long partial answers fail the lookup: time for a short outage of a shard to end, but less
+    # than the runner's five deliveries 60 s apart, after which a message is dead-lettered.
+    LOCATE_PARTIAL_WAIT_S = 120.0
+    _clock = staticmethod(time.monotonic)
 
     def _locate_search(self, family: str, body: dict) -> dict | None:
         """One locate_canonical search, repeated once in place on a transient HTTP
         status. A failure on the second try still raises, and place_many then
         fails every uncached message of the family together (F1); results of
         earlier chunks are dropped with it, because a partial answer would make a
-        missing id look new. None when no index of the family exists yet."""
+        missing id look new. None when no index of the family exists yet.
+
+        An answer without some shards fails the same way, but not for ever: with one
+        old shard lost for good, every alert would end in the dead-letter stream. After
+        LOCATE_PARTIAL_WAIT_S without one complete answer the partial one is used
+        (logged once); a record on a missing shard may then be stored a second time."""
+        # family -> [since when only partial answers came, already logged]
+        partial_since: dict = self.__dict__.setdefault("_partial_since", {})
         for attempt in (0, 1):
             try:
-                return self._request("POST", f"/{family}*/_search", body)
+                result = self._request("POST", f"/{family}*/_search", body)
+                if not _is_partial(result):
+                    partial_since.pop(family, None)
+                    return result
+                state = partial_since.setdefault(family, [self._clock(), False])
+                if self._clock() - state[0] >= self.LOCATE_PARTIAL_WAIT_S:
+                    if not state[1]:
+                        state[1] = True
+                        _log_rw_warn("opensearch locate %s: no complete answer for %s s, going on without the "
+                                     "missing shards; a record may be stored twice (check GET _cat/shards)",
+                                     family, int(self.LOCATE_PARTIAL_WAIT_S))
+                    return result
+                if attempt == 1:
+                    shards = result.get("_shards") or {}
+                    raise PartialAnswer(f"opensearch locate {family}: {shards.get('successful')} of "
+                                        f"{shards.get('total')} shards answered, timed_out={result.get('timed_out')}")
             except urllib.error.HTTPError as exc:
                 if _read_error_is_index_missing(exc):
                     return None

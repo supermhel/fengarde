@@ -54,8 +54,14 @@ OpenSearch refuses new ones for everybody.
   `canonical.place` / `place_many` ask the store whether the id is already in an index of the same tenant and
   family (`StorageAdapter.locate_dated`, one `terms` search per 500 ids) and write there. Copies in one batch
   go to one index, and a memory cache (300 s) covers the time until a search sees a new document. A later
-  version of an alert with another date now updates the stored one instead of being skipped. A failed lookup
-  leaves those messages unacked. An event further inside the window costs no lookup.
+  version of an alert with another date now updates the stored one instead of being skipped. An event further
+  inside the window costs no lookup. The 6 hours are a judgement, not a measurement: they cover a sender that
+  retries through an outage of a few hours, and stay below 10 hours, from where a device with a wrong time zone
+  (up to 14 hours ahead) would cost a lookup for every log.
+- **A failed lookup leaves those messages unacked**, and so does an answer without some shards (`_shards.failed`,
+  a shard without a copy, `timed_out`), because the id may be on a missing one. This holds for every batch lookup,
+  entities, graphs and incidents included. After 2 minutes without a complete answer WS-3 logs a warning and goes
+  on with the partial one: otherwise one old shard lost for good would send every alert to the dead-letter stream.
 - **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
   so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
@@ -75,7 +81,7 @@ OpenSearch refuses new ones for everybody.
 - **Why not limit `time` in WS-2:** that would replace the sender's date in the stored evidence and its sealed
   hash, and shift WS-4's windows and time-of-day rules, incident ordering and every evaluation set with fixed
   dates. The index name is storage only.
-- **Still possible as two documents** (a lookup for every event would be the price of closing the first four):
+- **Still possible as two documents** (the price of closing the first five would be to look up every event, as for alerts):
   - a record with no date of its own (its `time` is then the receipt time) that its sender repeats on another
     day, for example a retry across midnight UTC. Not new: the index always followed `time`;
   - an event dated more than 1 day ahead that is repeated more than 6 hours later, when its date is inside
@@ -83,8 +89,13 @@ OpenSearch refuses new ones for everybody.
   - a late event repeated after `WS3_INDEX_PAST_DAYS` was raised so far that its date is now inside;
   - an event whose first copy failed to be written, while a repeat received more than 6 hours later, and by
     then outside the window, was stored first;
+  - an event received inside the window and again more than 6 hours later outside it, when both copies are
+    handled within OpenSearch's refresh delay (1 s by default) but in different batches, for example while WS-3
+    works through the backlog after an outage;
   - two copies of a late event, or two versions of an alert with different days, handled by two WS-3 processes
-    (or before and after a restart) within OpenSearch's refresh delay (1 s by default).
+    (or before and after a restart) within the refresh delay;
+  - a record on a shard that OpenSearch leaves out of its answers for more than 2 minutes (above). Without batch
+    writes (`WS3_BULK=0`), lookups for incidents, graphs and entities do not notice a missing shard at all.
 
 Tests: `test_index_window.py` (memory store and the OpenSearch request); `storage/test_opensearch_live.py` has a
 check for the lookup on a real cluster.

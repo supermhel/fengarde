@@ -10,6 +10,8 @@
   day, is not new and is now documented in `docs/guides/ingest-http.md`.
 - WS-3: an incident whose `first_seen` moves to an earlier day, and an alert whose later version carries another day, are
   now updated where they are. Before, the incident was stored twice, and the alert was stored twice or not updated.
+- WS-3: when OpenSearch answers a lookup without some of its shards, the message now waits for a complete answer instead of
+  being stored as new, for at most 2 minutes; then WS-3 logs a warning and goes on, so a lost shard does not stop alerts.
 - New setting `WS3_INDEX_PAST_DAYS` (default 7, 1 to 400) on `ws3-indexer`. **Importing old logs:** with the default they all
   go into the index of the day they arrive; raise the setting for the import if you want one index per day. Do not raise it
   for bank events: `events-bank-*` indices become read-only after 30 days and refuse them. Existing indices are not changed.

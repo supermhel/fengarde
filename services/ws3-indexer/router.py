@@ -66,8 +66,9 @@ _PAST_DAYS_ENV = "WS3_INDEX_PAST_DAYS"
 _DEFAULT_PAST_DAYS = 7
 _MAX_PAST_DAYS = 400
 #: An event this close to the window's edge is looked up too: a copy repeated a little earlier or
-#: later may lie on the other side. Below 10 h, or a device with a wrong time zone (up to 14 h
-#: ahead) would cost a lookup for every log.
+#: later may lie on the other side. Six hours is a judgement, not a measurement: it covers a sender
+#: that retries through an outage of a few hours, and it stays below 10 h, from where a device with
+#: a wrong time zone (up to 14 h ahead) would cost a lookup for every log.
 _EDGE_MS = 6 * 3_600_000
 _warned_past_days: set[str] = set()
 
