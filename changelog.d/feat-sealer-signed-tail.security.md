@@ -16,12 +16,15 @@
     another one.
   - At most one batch past the record, as a crash leaves it before the ack: it is moved to a `*.torn-<ns>` file, logged
     and counted in the new metric `tail_cut_leaves`, and its messages are delivered again.
-  - A `checkpoints.jsonl` that somebody else wrote to while the sealer runs is noticed before the next checkpoint is
-    written or published.
+  - A `checkpoints.jsonl` that somebody else added to or cut while the sealer runs is noticed before the next checkpoint
+    is written or published. An older line changed without changing the file's size is not: the next full verify finds it
+    (at a start, and once a day by default).
   - A marker file in the store's root, and `tail: 1` in the unsigned part of each checkpoint line, make an older WS-10
     refuse the store. A backup must include the marker.
   - `--accept-unsigned --tenant ID` accepts one log whose record is lost, after an incident. The list names everything
     that `--yes` would cut or move.
+  - Both forms of the command refuse a log whose files do not fit its last checkpoint, and change nothing. What lies below
+    that checkpoint is checked by the full verify after the next start.
   - Every open log keeps one file open. Compose sets the limit `nofile` to 16,384 for `ws10-sealer`; a start with more
     logs than the limit allows is refused with the reason.
   - Checkpoints, bus messages, evidence packages and `fengarde-verify` do not change.

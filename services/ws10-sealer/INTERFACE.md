@@ -28,6 +28,7 @@ and are sealed afterwards.
    The first line starts with `Logs without a signed tail record`, and the command ends by itself. **If the log line
    `sealer started` appears instead and the command keeps running, the image is an old one:** it ignored the option and
    runs as the old service. Stop it with Ctrl-C and go back to step 1.
+   If it stops at a log whose files do not fit together, see "When the command refuses a log" (The signed tail, below).
 5. The same command with `--yes`. It prints the same list, then what it did (`done: ...`). If it is interrupted, or
    stops at an error, run it again.
 6. Start WS-10.
@@ -59,7 +60,7 @@ were removed: find out why first. A new store needs nothing.
 | `test_tail_record.py` | The record alone: golden bytes, the slot states (cut at every byte), which of two counts, size limits, and that no checkpoint passes as a record or the other way round. |
 | `test_tail_start.py` | What a start does with every combination of record, files and marker, in the fast and the full open; tampering while stopped; the limits of one batch; the known limits, pinned; a first message; a record that cannot be written; `checkpoints.jsonl` changed while WS-10 runs; more logs than files may be open. |
 | `test_tail_crash.py`, `fault_disk.py` | The product's code on a fault layer that keeps what the process sees and what is on disk apart: stopped or failed at every write, fsync, rename and directory fsync, with the page cache kept or lost; and random runs (`--every` and `--runs N` for longer ones). |
-| `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it lists and refuses; going back to the older code. |
+| `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it lists and refuses; that the next start runs what it accepted; going back to the older code. |
 | `bench_tail.py` | Measures the record per batch and a start with waiting leaves (not in the gate). |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
 
@@ -343,6 +344,20 @@ why a start refuses the log. With `--yes` the log is taken as it stands on disk,
 checkpoints fit together, and the old record is kept as `tail.sig.refused-<ns>`. Compare the log with the receipts WS-3
 stored before you use it: they name each leaf's document and hash. Both forms need the signing key and a stopped
 service, and exit with 0, or 2 when they refuse.
+
+Both forms make the checks of a fast open, so the next start opens what `--yes` accepted. They do not read what lies
+below the last checkpoint: the full verify after that start does, before anything is signed (`HALT`, exit 3, if it was
+changed).
+
+**When the command refuses a log** (`The files of this log do not fit together`), this run changed nothing, in no log of
+the store. The reason names the tenant, and the file or the checkpoint: for example `inputs.log stops after 7 leaves, but
+checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`. The tenant's directory is the one whose `tenant`
+file holds the id. Two ways on, with WS-10 stopped:
+
+- Put the original files of this log back, from a copy of the store, and run the command again.
+- If they are lost, move the log's directory out of the store and keep it: it is the evidence. In an upgrade run the
+  command again for the other logs; after `--tenant` just start WS-10. The tenant gets a new, empty log with its next
+  document. Packages exported after that cannot prove what only the old log sealed.
 
 **What it does not stop** (ADR-013 Amendment 3, Part 5):
 

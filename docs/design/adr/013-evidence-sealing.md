@@ -1446,8 +1446,14 @@ Added after the review:
 - **"Never acknowledged"** ("In short") is true after a crash. After an older `tail.sig` was put back (Part 5, the last
   batch), what lies past it may have been acknowledged. The messages therefore say "not covered by the tail record".
 - **The command's list** (Part 4) also names everything that `--yes` would cut, move or write again, in the same words.
+- **What `--yes` accepts, the next start opens** (Part 4, step 2). Without a record nothing says how long the files must
+  be. The command therefore goes on to the full open, which refuses, when `inputs.log` or `catchup.log` is shorter than
+  the last checkpoint says, or when the last checkpoint line does not follow the one before it. What lies below the last
+  checkpoint stays with the full verify after the start. Reading it in the command too would cost that verify again:
+  28 s instead of 0.07 s for 50,000 documents under 100 checkpoints (one laptop, under load).
 - **`checkpoints.jsonl` is checked for its size** before a line is written, like the other files. What somebody else
-  added or cut while WS-10 runs is noticed before the next checkpoint is written or published.
+  added or cut while WS-10 runs is noticed before the next checkpoint is written or published. An older line changed
+  without changing the size is not: the next full verify finds it.
 - **Open files:** each open log keeps `tail.sig` open. Compose sets the limit, and a start with too many logs is refused
   with the reason (`INTERFACE.md`, Capacity).
 
