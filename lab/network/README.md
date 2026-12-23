@@ -34,14 +34,16 @@ python lab/network/remove.py
 ```
 
 `start.py` runs `check.py` itself; `python lab/network/check.py lab/network/runs/<run>` repeats it. A check compares
-the checksums written when the files were produced, never rewrites them, and keeps every earlier reason. If only a
-sensor failed, `python lab/network/start.py sensors <run>` reads the same recording again into `sensors/<n>/`; the
-earlier output stays, a sensor with a sound reading is not run again, and the images must be those of the recording. A
-reading is sound only if it also reaches the last packet (within 5 s).
+the checksums written when the files were produced, never rewrites them, and keeps every earlier reason.
+`python lab/network/start.py sensors <run>` reads the same recording again into `sensors/<n>/`: the earlier output
+stays, a sensor with a sound reading is not run again, and the images must be those of the recording. A reading is sound
+only if it also reaches the last packet (within 5 s). Suricata may be read again after a later capture too, because it
+never decides which run counts.
 
-A run with an `INCOMPLETE.txt` never becomes complete, also when the reason was a mistake of the reader that has been
-fixed since. Otherwise somebody could choose, with the results in view, which run is the first. Keep it, report it with
-its reason and the fixing commit, and record again.
+A run whose recording has a problem gets an `INCOMPLETE.txt` and never becomes complete, even if the reader is fixed
+later; if only the Zeek reading failed, there is no `INCOMPLETE.txt`, and `start.py sensors <run>` may complete the run
+only until the next capture is started. Nobody may choose with the results in view. Keep every run, report it with its
+reason (and the fixing commit, if the reader was wrong), and record again.
 
 **The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`).
 Beside it, in short form: the 16 closed ports, the second server, one source port used twice, the background client. A

@@ -133,7 +133,7 @@ def flow_end(data: bytes, early_s: int = 0) -> dict:
         "end": datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+0000")}}
 
 
-def add_pass(run: Path, n: int, logs: dict, codes: dict) -> Path:
+def add_pass(run: Path, n: int, logs: dict, codes: dict, image: str = "") -> Path:
     pas = run / "sensors" / str(n)
     for sensor, files in logs.items():
         (pas / sensor).mkdir(parents=True)
@@ -142,7 +142,7 @@ def add_pass(run: Path, n: int, logs: dict, codes: dict) -> Path:
         if codes[sensor] is not None:
             (pas / f"{sensor}.exit").write_text(f"{codes[sensor]}\n", encoding="ascii")
         key = check.IMAGE_KEY[sensor]
-        (pas / f"{sensor}.image").write_text(f"{IMAGES[key]}\n", encoding="utf-8")
+        (pas / f"{sensor}.image").write_text(f"{image or IMAGES[key]}\n", encoding="utf-8")
     check.seal_pass(pas)
     return pas
 
@@ -320,6 +320,16 @@ def test_planned_capture(tmp: Path):
     stopped = run_folder(tmp, "stopped", "capture", data, conn[:9], dns[:9], codes=(137, 0))
     ok(check.check(stopped, simulated=True)[0] != [] and not list((stopped / "stopped-zeek").iterdir()),
        "NEGATIVE: a Zeek that was stopped leaves an empty grader folder")
+    order = run_folder(tmp / "order", "20260115T100000Z-capture", "capture", data, conn[:9], dns[:9], codes=(137, 1))
+    both = (("zeek", "suricata"), "")
+    ok(start.sensors_again(dict(IMAGES), order) == both, "no later capture: both sensors may be read again")
+    (order.parent / "20260116T100000Z-trial").mkdir()
+    ok(start.sensors_again(dict(IMAGES), order) == both, "a later trial does not matter")
+    (order.parent / "20260116T110000Z-capture").mkdir()   # stopped before T0: its name holds the start
+    ok(start.sensors_again(dict(IMAGES), order) == (("suricata",), ""), "NEGATIVE: Zeek after a later capture")
+    add_pass(order, 2, {"suricata": {"eve.json": [flow_end(data)]}}, {"suricata": 0})
+    which, why = start.sensors_again(dict(IMAGES), order)
+    ok(which == () and "later capture" in why, f"NEGATIVE: the refusal says why ({why})")
     add_pass(stopped, 2, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
     ok(check.check(stopped, simulated=True)[0] == [] and (stopped / "sensors" / "1" / "PROBLEMS-zeek.txt").is_file()
        and (stopped / "stopped-zeek" / "SHA256SUMS.txt").is_file(), "a second pass reads the recording again")
@@ -400,9 +410,9 @@ def test_second_reading(tmp: Path):
     ok(check.reading(run, "zeek")[0] == pas, "the first sound reading stays, not the newest")
 
     other = run_folder(tmp, "image", "trial", data, conn, dns, sensors=False)
-    swapped = add_pass(other, 1, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
-    (swapped / "zeek.image").write_text("a/b:2\n", encoding="utf-8")
-    ok(any("image" in p for p in check.pass_problems(swapped, "zeek")), "NEGATIVE: a reading by another image")
+    swapped = add_pass(other, 1, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0}, image="a/b:2")
+    found = check.pass_problems(swapped, "zeek")
+    ok(len(found) == 1 and "image" in found[0], f"NEGATIVE: a reading by another image ({found})")
 
     short = run_folder(tmp, "suri", "trial", data, conn, dns, sensors=False)
     pas = add_pass(short, 1, {"suricata": {"eve.json": [flow_end(data, early_s=60)]}}, {"suricata": 0})
