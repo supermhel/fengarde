@@ -332,16 +332,32 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 - **With the `fengarde` extension (D1 = A),** the vendored file is the schema compiled with the extension. The
   extension's source is the reviewed artefact, and the compiled file is generated.
 
+### 4.4 Convert inside or at the edge?
+
+Added 2026-12-23; this plan had not weighed it.
+
+- **Native** (this plan): parsers emit OCSF ids. 33 of the 60 shipped rules change, two more 3002 rules may (WP0
+  notes), and a missed or half-moved rule loses alerts without an error.
+- **At the edge:** keep our ids inside and translate when events are exported. No rule changes. The parser work stays:
+  971 of 1245 corpus events lack required attributes, and 11 (source, id) pairs hold two meanings that a translator
+  could not tell apart from the id alone. The three OCSF rows in `docs/claims.yml` (guard rows, not claimed publicly)
+  would need the word "exported".
+
+**Recommendation: native, on three conditions**, each in a work package below: every event carries a mapping version
+(WP2 drops `metadata.schema_version` while type numbers are reused); a third-party rule pack (`fengarde.rule_packs`)
+that selects old numbers is warned about at load; and the pairs the corpus never exercises get tests, CEF firewall
+lines among them. The numbers come from the WP0 table's proposals, so they move if the owner decides otherwise.
+
 ## 5. Work packages, in order
 
 | WP | Content | Depends on | Size / who reviews |
 |---|---|---|---|
 | WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews: [`wp0-mapping.md`](2026-12-ocsf-conformance/wp0-mapping.md), awaiting that review | #270 merged | small, docs |
-| WP1 | Vendored, pinned schema; `tools/test_ocsf_strict.py` in count mode with negative controls; claim rows reworded | WP0 | medium |
-| WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
+| WP1 | Vendored, pinned schema; `tools/test_ocsf_strict.py` in count mode with negative controls; claim rows reworded. The gate fails an `activity_id` 99 without `activity_name` | WP0 | medium |
+| WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string; add `siem.mapping_version` to every event before any number changes meaning | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
 | WP3 | Required attributes in the classes that stay: 3002 `user` (D2); 6003 `api` / `api.request.uid`; `connection_info.direction_id` (Zeek, Suricata); 4009 `direction_id`; 1001 `file` + `device`; 1007 `device` + `process` | WP2 | medium; one PR per parser family |
 | WP4 | Cross-check job against `ocsf-server` (Docker, nightly) | WP1 | small |
-| WP5 | Class and activity moves (2.5), one PR per FENGARDE class: 4002 → 4003 (402 events, 2 rules), 3003 → 3007 / 3006 (15 events, 3 rules), 1002 → 1007 / 1008 / 1009 / 3003 / `win` 201004 (111 events, 14 rules), then the 3002/4, 4001/6-7 and 6005 remaps and the two per-source mismatches (`opcua_audit` 6003/1, `inventory_diff` 4001/1) | WP3 | **large**; each PR carries rule, consumer and fixture changes together |
+| WP5 | Class and activity moves (2.5), one PR per FENGARDE class: 4002 → 4003 (402 events, 2 rules), 3003 → 3007 / 3006 (15 events, 3 rules), 1002 → 1007 / 1008 / 1009 / 3003 / `win` 201004 (111 events, 14 rules), then the 3002/4, 4001/6-7 and 6005 remaps and the two per-source mismatches (`opcua_audit` 6003/1, `inventory_diff` 4001/1). Before the first move: warn at load for rule packs that select old numbers. With each move: tests for its pairs the corpus never exercises (CEF firewall lines among them). Where the WP0 table differs from section 2.5, the table applies | WP3 | **large**; each PR carries rule, consumer and fixture changes together |
 | WP6 | Recommended-attribute coverage: per-class report, ratcheted upward (`status_id`, `timezone_offset`, `observables` first; DNS `query` / `answers` / `rcode`) | WP2 | ongoing |
 | WP7 | Flip: gate in zero-error mode, S6 deviation set and `source_mismatches` empty, claim rows to PASS, README wording | WP2-WP5 | small |
 
