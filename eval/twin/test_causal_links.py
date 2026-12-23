@@ -334,6 +334,61 @@ def test_gate() -> None:
            cl.shuffle_collapsed(undefined_base, zero)["ok"] is False)
 
 
+def pooled_as(matched: int, predicted: int, gradable: int, forward: int) -> list:
+    """Enough data by every count (4 equal storylines, 2 bases), with the POOLED rates given as counts."""
+    q, rest = divmod(gradable, 4)
+    out = []
+    for i, name in enumerate("ABCD"):
+        n = q + (rest if i == 0 else 0)
+        m, p, f = (matched, predicted, forward) if i == 0 else (0, 0, 0)   # the pool only sees the sums
+        basis = "network_flow" if i < 2 else "process_tree"
+        out.append({"storyline": name, "n_truth": n, "n_gradable": n, "non_gradable": [], "n_predicted": p, "unmapped": 0,
+                    "intra_step": 0, "matched": m, "precision": {"k": m, "n": p}, "recall": {"k": m, "n": n},
+                    "direction_accuracy": {"k": f, "n": m}, "coverage": {"k": n, "n": n},
+                    "per_basis": {basis: {"gradable": n, "matched": 0, "predicted": 0}}})
+    return out
+
+
+#: One set per floor that misses ONLY that floor. (matched, predicted, gradable, forward)
+FLOOR_SPECS = {"MIN_PRECISION_WILSON_LOWER": (77, 80, 80, 77), "MIN_RECALL": (63, 63, 80, 63),
+               "MIN_DIRECTION_ACCURACY": (80, 80, 80, 75)}
+
+
+def test_floors() -> None:
+    none = pooled_as(0, 0, 80, 0)   # a shuffle that left no link: collapsed
+    for label, spec in (("2 wrong of 80", (78, 80, 80, 78)), ("recall exactly 0.80", (64, 64, 80, 64)),
+                        ("direction exactly 0.95", (80, 80, 80, 76)), ("61 of 61, the twin's result", (61, 61, 61, 61))):
+        g = cl.gate(pooled_as(*spec), none)
+        _check(f"(f) at the floor: {label} passes", g["verdict"] == "pass", str(g["reasons"] + g["failures"]))
+    needle = {"MIN_PRECISION_WILSON_LOWER": "precision Wilson", "MIN_RECALL": "recall", "MIN_DIRECTION_ACCURACY": "direction"}
+    for const, spec in FLOOR_SPECS.items():
+        g = cl.gate(pooled_as(*spec), none)
+        _check(f"(f) NEGATIVE: enough data below {const} only is a fail, not insufficient_n",
+               g["verdict"] == "fail" and len(g["failures"]) == 1 and needle[const] in g["failures"][0], str(g["failures"]))
+        old = getattr(cl, const)
+        try:
+            setattr(cl, const, 0.0)
+            mutated = cl.gate(pooled_as(*spec), none)["verdict"]
+        finally:
+            setattr(cl, const, old)
+        _check(f"(f) MUTATION: without {const} that set passes (the check above FAILS)", mutated == "pass", mutated)
+    minute = cl.gate(pooled_as(48, 48, 112, 48), none)   # a DNS burst across a minute: 48 of 112 links found, none wrong
+    _check("(f) NEGATIVE: recall 0.43 with a collapsing shuffle is a fail", minute["verdict"] == "fail"
+           and minute["key_shuffle"]["ok"] and minute["failures"] == ["recall 0.4286 < 0.8"], str(minute["failures"]))
+    old = (cl.MIN_PRECISION_WILSON_LOWER, cl.MIN_RECALL, cl.MIN_DIRECTION_ACCURACY)
+    try:
+        cl.MIN_PRECISION_WILSON_LOWER = cl.MIN_RECALL = cl.MIN_DIRECTION_ACCURACY = 0.0
+        undefined = cl.below_floors(cl.combine(none))
+    finally:
+        cl.MIN_PRECISION_WILSON_LOWER, cl.MIN_RECALL, cl.MIN_DIRECTION_ACCURACY = old
+    _check("(f) NEGATIVE: an undefined precision or direction misses its floor, whatever the floor is",
+           len(undefined) == 2 and all("undefined" in x for x in undefined), str(undefined))
+    _check("(f) the floors in force are the owner's numbers (0.90 / 0.80 / 0.95)", old == (0.90, 0.80, 0.95))
+    thin = cl.gate(pooled_as(0, 9, 39, 0), none)
+    _check("(f) below the minimum n the verdict stays insufficient_n, whatever the quality",
+           thin["verdict"] == "insufficient_n" and thin["failures"] == [], str(thin["reasons"]))
+
+
 # ---------------------------------------------------------------------------
 # (d) mutation soundness: a broken grader must fail the checks above
 # ---------------------------------------------------------------------------
@@ -455,6 +510,7 @@ def main() -> int:
     test_metrics()
     test_gradable()
     test_gate()
+    test_floors()
     test_mutations()
     test_declared()
     print()

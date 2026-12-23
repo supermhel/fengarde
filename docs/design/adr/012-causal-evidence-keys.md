@@ -438,13 +438,18 @@ ASA, DNS, CloudTrail, k8s, OPC UA at present) are listed as `no_keys`, excluded
 from the link denominators, and counted in `causal_coverage`, so a high link score
 cannot hide a low coverage.
 
+Quality floors on the pooled links (**owner decision 2026-12-23**, see the amendment of that date): Wilson 95 % lower
+bound of precision >= **0.90**, recall >= **0.80**, direction accuracy >= **0.95**. These are the numbers behind
+"precision gate" and "threshold" in the table below. Enough data but one floor missed, or a metric undefined, is `fail`.
+Variants of one attack count as **one** storyline.
+
 Claim wording by outcome (to be used verbatim in README/SSOT/dashboard):
 
 | Outcome | Allowed wording |
 |---|---|
 | WP-7 not built, or n below minimum | "typed entity graph with event-time evidence" (ADR-011 wording). No "causal". |
 | Precision gate passes on a basis, controls collapse, coverage reported | "key-linked causal links for <basis> on sources that emit <key> (coverage X %)". Per basis, per source. |
-| Precision passes but `causal_direction_accuracy` below threshold or `conflict` common | "key-linked", not "ordered causal"; investigate clocks |
+| Precision passes but `causal_direction_accuracy` below threshold (0.95) or `conflict` common | "key-linked", not "ordered causal"; investigate clocks. Below 0.95 the gate verdict is `fail` |
 | `key_shuffle` does not collapse | no causal claim; defect in the linker |
 | Gate passes on process_tree only, scope `observed` (authenticated sender) | "causal on Sysmon process trees" and nothing about logons, network or cloud |
 | Gate passes but scope is only `asserted` (shared token, proxy/relay, no `siem.sender`) | "key-linked (scope asserted by the log record)"; the word "causal" is not allowed |
@@ -971,6 +976,28 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    2016 builds) skips the reuse name check, so that hop is graded `lifetime_untracked`. ws8 links to the nearest
    alerted ancestor that is still a live member of the incident: an ancestor that was alerted but has aged out of
    the window or the member cap is skipped, so the hop count can pass over an alerted process.
+
+## Amendment 2026-12-23: quality floors, variants, own-lab captures
+
+Owner decisions of 2026-12-23 (dialog, relayed by the coordinating session), taken **before any real network capture
+exists**, so that no result could influence them.
+
+1. **Floors.** Until now the gate checked how many links there are and that `key_shuffle` collapses, not how many are
+   right. A `pass` now also needs, on the pooled links: Wilson 95 % lower bound of precision >= 0.90, recall >= 0.80,
+   direction accuracy >= 0.95. Recall and direction are the plain rates; only precision uses the interval. With 80
+   links drawn, 2 wrong ones pass (0.913) and 3 fail (0.896); with 40, none may be wrong. A run with enough data that
+   misses a floor is `fail`, not `insufficient_n`. An undefined metric never passes.
+2. **Variants.** Variants of one attack count as ONE storyline, for the minimum of 4 and for the 40 % share. Their
+   results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
+3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
+   `causal-real-capture`, always labelled **"real recording, own lab, not independent"**.
+
+**Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
+direction 1.0) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+
+**Open, owner decides before the Windows capture:** the five Windows storylines (`FBLAB-S1` to `S5`) are planned as five
+storylines, but the kit runs the same process tree five times; only the marker and the user name differ. By decision 2
+they could be read as one storyline too. Then the plan would have 2 storylines and could not pass.
 
 ## Open questions
 

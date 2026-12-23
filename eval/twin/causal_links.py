@@ -45,7 +45,10 @@ THE GATE (``gate``; ADR-012 s.3, owner sign-off item 6)
       * >= 2 bases each carrying >= 15 gradable links
       * no storyline above 40 % of the gradable links
     On enough data the verdict is ``pass`` only when the ``key_shuffle`` control collapsed precision AND
-    recall to <= 0.25 x baseline; a missing or non-collapsing control is ``fail``.
+    recall to <= 0.25 x baseline (a missing or non-collapsing control is ``fail``) and the POOLED links meet the
+    quality floors (owner decision 2026-12-23): Wilson 95 % lower bound of precision >= 0.90, recall >= 0.80,
+    direction accuracy >= 0.95. A metric below its floor, or undefined, is ``fail``.
+    The caller names the storylines: variants of one attack are ONE storyline (same decision), so it merges them first.
 
 STDLIB ONLY and import-pure (imports ``causal_order`` for ``wilson_interval`` only, which is itself
 import-pure). The load-bearing predicates (``pair_key``, ``direction_ok``) are module-level so the tests
@@ -65,6 +68,11 @@ MIN_PER_BASIS = 15
 MAX_STORYLINE_SHARE = 0.40
 #: ``key_shuffle`` must take precision and recall to at most this fraction of the baseline.
 SHUFFLE_COLLAPSE_FRACTION = 0.25
+#: Quality floors on the pooled links (ADR-012, owner decision 2026-12-23, taken before any real network capture).
+#: Precision is held at the LOWER END of its Wilson 95 % interval (four decimals): 2 wrong of 80 pass, 3 do not.
+MIN_PRECISION_WILSON_LOWER = 0.90
+MIN_RECALL = 0.80
+MIN_DIRECTION_ACCURACY = 0.95
 
 #: Bases whose link has no direction of its own (ADR-012 s.1). Order from ADR-011 only.
 SYMMETRIC_BASES = frozenset({"network_flow", "agent_session"})
@@ -349,12 +357,25 @@ def shuffle_collapsed(baseline: dict, shuffled: dict) -> dict:
     return out
 
 
+def below_floors(pooled: dict) -> list:
+    """The quality floors the pooled links miss, as text. An undefined metric (no link to rate) misses its floor."""
+    out = []
+    ci = pooled["precision"]["wilson95"]
+    if ci is None or ci[0] < MIN_PRECISION_WILSON_LOWER:
+        out.append(f"precision Wilson lower bound {ci[0] if ci else 'undefined'} < {MIN_PRECISION_WILSON_LOWER}")
+    for m, floor in (("recall", MIN_RECALL), ("direction_accuracy", MIN_DIRECTION_ACCURACY)):
+        r = pooled[m]
+        if not r["n"] or r["k"] / r["n"] < floor:
+            out.append(f"{m} {r['value'] if r['n'] else 'undefined'} < {floor}")
+    return out
+
+
 def gate(results: list, key_shuffle: Optional[list] = None) -> dict:
     """ADR-012 gate over per-storyline ``grade_storyline`` results.
 
     ``key_shuffle`` is the per-storyline results of the SAME storylines re-run with the ``key_shuffle``
     control (see ``key_controls``). Verdicts: ``insufficient_n`` (reasons listed; never a pass),
-    ``pass``, ``fail`` (enough data, but a control is missing or did not collapse)."""
+    ``pass``, ``fail`` (enough data, but a control is missing or did not collapse, or a quality floor is missed)."""
     pooled = combine(results)
     why: list = []
     n = pooled["n_gradable"]
@@ -387,5 +408,6 @@ def gate(results: list, key_shuffle: Optional[list] = None) -> dict:
         if not shuf["ok"]:
             out["failures"].append("key_shuffle did not collapse precision and recall to <= "
                                    f"{SHUFFLE_COLLAPSE_FRACTION} x baseline")
+    out["failures"] += below_floors(pooled)
     out["verdict"] = "fail" if out["failures"] else "pass"
     return out
