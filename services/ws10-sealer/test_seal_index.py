@@ -64,16 +64,19 @@ sys.path.insert(0, str(HERE.parent))
 from shared import seal_tiles as st  # noqa: E402
 from shared import sealing  # noqa: E402
 
+import fault_disk  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import seal_index  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
+import tail_record  # noqa: E402
 import tile_store  # noqa: E402
 
 FAILS: list[str] = []
 T0 = 1_750_000_000_000
 K1 = its.InsecureTestSigner(b"deployment-key")
+KEYS = sl.KeyMap(K1, its.verifier(K1))
 
 
 def check(cond, msg):
@@ -160,6 +163,7 @@ def bench(n_docs: int) -> None:
 if "--bench" in sys.argv:
     n = int(sys.argv[sys.argv.index("--bench") + 1]) if len(sys.argv) > sys.argv.index("--bench") + 1 else 60_000
     bench(n)
+    fault_disk.close_logs()
     shutil.rmtree(tmp, ignore_errors=True)
     sys.exit(0)
 
@@ -249,9 +253,10 @@ try:
         """A log written before the index: its leaves have no stored input."""
         lg = fresh(root)
         lg.append("t1", docs, T0)
-        d = log_store.tenant_dir(root, "t1")
-        (d / st.INPUTS).unlink()
-        return fresh(root)                       # the open starts the index at the current size
+        lg.tenant("t1").sync()
+        (log_store.tenant_dir(root, "t1") / st.INPUTS).unlink()
+        fault_disk.accept(root, KEYS)            # starts the index at the current size
+        return fresh(root)
 
     root = tmp / "legacy"
     docs = [doc("t1", "x", 1), doc("t1", "x", 2), doc("t1", "y", 1), doc("t1", "z", 1), doc("t1", "y", 2),
@@ -437,11 +442,11 @@ try:
     (d / st.INPUTS).write_bytes(b"\n".join(lines[:-3]) + b"\n")     # the last two inputs never reached the disk
     o = fresh(root)
     to = o.tenant("t1")
-    check(to.size == 5 and any("without a stored input" in x for x in to.repairs),
-          f"leaves past the stored inputs are cut at open, and the repair is listed ({to.size}, {to.repairs})")
+    check(to.size == 4 and any("3 leaves past the tail record" in x for x in to.repairs),
+          f"leaves of an unfinished batch are cut at open, and the repair is listed ({to.size}, {to.repairs})")
     o.append("t1", [doc("t1", "o9", 1)], T0 + 1)
     o.checkpoint("t1", T0 + 1)
-    check(fresh(root).tenant("t1").size == 6, "after the cut the log takes leaves and checkpoints again")
+    check(fresh(root).tenant("t1").size == 5, "after the cut the log takes leaves and checkpoints again")
 
     root = tmp / "inputs-past-leaves"
     ip = fresh(root)
@@ -478,7 +483,7 @@ try:
             self.signed = 0
 
         def sign(self, body: bytes) -> bytes:
-            self.signed += 1
+            self.signed += not body.startswith(tail_record.TAG)      # checkpoints, not tail records
             return K1.sign(body)
 
     D7 = sealing.map_key("t1", "event", "d7")
@@ -1132,7 +1137,7 @@ try:
                       f"{name}: a read error during the reopen is no verdict ({broken.called}, {wc.fatal})")
             return operate(wc)
         return step
-    for n, (owner, name) in enumerate([(seal_index, "last_line_index"), (seal_index.DocIndex, "scan_rest")]):
+    for n, (owner, name) in enumerate([(seal_index.DocIndex, "read_header"), (seal_index.DocIndex, "scan_rest")]):
         for what, damage in (changes[0], changes[-1]):
             wc = WaitCase(f"read{n}-{bool(damage)}", "forward", False)
             if damage is not None:
@@ -1160,7 +1165,7 @@ try:
             check(isinstance(acks[0], log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
             if damage is None:
                 tl = wc.service.sealer.tenant("t1")
-                check(tl.size == 7 and any("2 leaves past the last fsync" in r for r in tl.repairs)
+                check(tl.size == 7 and any("2 leaves past the tail record" in r for r in tl.repairs)
                       and len(list(wc.dir.glob(f"{st.LEAVES}.torn-*"))) == 1,
                       f"leaves never fsynced are cut at the reopen, and the repair is listed ({tl.size}, {tl.repairs})")
             return operate(wc)
@@ -1251,6 +1256,8 @@ try:
                 new = new + [GAP] if did == "gap" else new
                 s.append("t1", new, T0)
                 taken += new
+                if did != "torn":
+                    tl.sync()
             if did == "failed write":
                 with mock.patch.object(log_store, "_open_append", side_effect=OSError(28, "No space left on device")):
                     check(raises(OSError, s.append, "t1", new, T0) is not None, "a write that fails")
@@ -1272,7 +1279,7 @@ try:
                 if did == "torn":                  # a crash: the last leaf half written, or its input
                     last = rng.choice([st.LEAVES, st.INPUTS])
                     (d / last).write_bytes((d / last).read_bytes()[:-rng.randrange(1, 31)])
-                    taken.pop()
+                    taken = taken[:tl.durable_size]
                 s = fresh(root, defer_verify=rng.random() < 0.7)
                 tl = s.tenant("t1")
                 check(tl.size == len(taken) and tl.verify_files(tl.verify_job()).ok, f"restart after {did}")
@@ -1289,6 +1296,7 @@ try:
                       f"run {run} turn {turn} ({did}): the signed map is the reference map")
         check(fresh(root).tenant("t1").size == len(taken), f"run {run}: the full open replays every checkpoint")
 finally:
+    fault_disk.close_logs()
     shutil.rmtree(tmp, ignore_errors=True)
 
 if FAILS:

@@ -14,12 +14,13 @@ publishes is WP-2b, after the owner accepts ADR-013's derived points.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from shared import sealing
 
 import insecure_test_signer
 import log_store
+import tail_file
 
 CHECKPOINT_EVERY_MS = 60_000
 CHECKPOINT_EVERY_LEAVES = 10_000
@@ -108,12 +109,21 @@ class Sealer:
         self.warning = log_store.WARNING
         self._logs: dict[str, log_store.TenantLog] = {}
         # tenant -> what its log held when `reopen` dropped it, until it is open again
-        self._held: dict[str, log_store.Held] = {}
+        self._held: dict[str, log_store.Kept] = {}
         # tenant -> time of the first leaf not yet covered by a checkpoint
         self._pending_since: dict[str, int] = {}
         # tenant -> time of the first catch-up line not yet applied (ADR-013 Amendment 1)
         self._catchup_since: dict[str, int] = {}
-        self.open_all()
+        try:
+            self.open_all()
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Close the file each open log keeps open (`tail.sig`)."""
+        for log in self._logs.values():
+            log.close()
 
     def open_all(self) -> list[str]:
         """Open and verify every tenant log under `root`; returns the tenant ids.
@@ -121,12 +131,16 @@ class Sealer:
         must not start consuming. An entry that looks like a tenant directory
         but is not one (upper-case hex, or a file) is refused too: on a
         case-sensitive file system that tenant would otherwise get a fresh,
-        empty log. Every other entry is listed in `skipped_entries`."""
+        empty log. Every other entry is listed in `skipped_entries`.
+
+        The store's marker (ADR-013 Amendment 3, `tail_file.MARKER`) is checked
+        before any log is opened, and written for a new store."""
         self.skipped_entries: list[str] = []
-        if not self.root.exists():
-            return []
-        opened = []
+        self.root.mkdir(parents=True, exist_ok=True)
+        found = []
         for d in sorted(self.root.iterdir()):
+            if d.name == tail_file.MARKER:
+                continue
             if not log_store.is_tenant_dir_name(d.name):
                 if log_store.is_tenant_dir_name(d.name.lower()):
                     raise log_store.LogIntegrityError(
@@ -137,15 +151,56 @@ class Sealer:
                 raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
             tid = log_store.read_tenant_id(d)
             if tid is not None:
-                if tid not in self._logs:
-                    self._open(tid, fast=self.defer_verify)
-                opened.append(tid)
-        return opened
+                found.append(tid)
+        self._check_marker(found)
+        for tid in found:
+            if tid not in self._logs:
+                self._open(tid, fast=self.defer_verify)
+        return found
+
+    def _check_marker(self, tenants: list[str]) -> None:
+        """Whether this store's logs may be opened (ADR-013 Amendment 3, Part 3)."""
+        state = tail_file.read_marker(self.root)
+        where = self.root / tail_file.MARKER
+        if state == tail_file.READY:
+            return
+        if state == tail_file.ACCEPTING:
+            raise log_store.LogIntegrityError(
+                f"{where} says that `main.py --accept-unsigned` did not finish on this store. Run it again only if you "
+                "started it yourself (INTERFACE.md, The signed tail)")
+        if state is not None:
+            raise log_store.LogIntegrityError(f"{where} is not the marker WS-10 writes there")
+        dirs = [log_store.tenant_dir(self.root, t) for t in tenants]
+        if any(tail_file.exists(d) for d in dirs):
+            for t in tenants:
+                try:
+                    self._log(t, fast=self.defer_verify, dry=True, exact=True)
+                except log_store.LogIntegrityError as exc:
+                    raise log_store.LogIntegrityError(
+                        f"{where} is missing although logs have tail records, and not every log holds exactly what its "
+                        f"record says: an older WS-10 may have run on this store ({exc})") from None
+        elif any(log_store.entries(d) for d in dirs):
+            raise log_store.LogIntegrityError(
+                "the store holds logs without a signed tail record. Either WS-10 was upgraded and this store needs "
+                "`main.py --accept-unsigned` once, or the records were removed: only you know which (INTERFACE.md, "
+                "The signed tail)")
+        tail_file.write_marker(self.root, tail_file.READY)
+
+    def _signer(self, tenant_id: str) -> Signer:
+        """The signer for a tenant's checkpoints and tail records, behind the
+        test-signer guard (`keys` can be swapped after __init__)."""
+        signer = self.keys.signer_for(tenant_id)
+        if _is_test_signer(signer) and not self.allow_test_signer:
+            raise TestSignerRefused(f"refusing to sign with a test-only signer ({insecure_test_signer.LABEL})")
+        return signer
+
+    def _log(self, tenant_id: str, **kw: Any) -> log_store.TenantLog:
+        return log_store.TenantLog(self.root, tenant_id, self.keys.verify, lambda: self._signer(tenant_id), **kw)
 
     def _open(self, tenant_id: str, *, fast: bool = False) -> log_store.TenantLog:
         """Open a log from disk. One dropped by `reopen` must still hold what
         it held then, also when the open after it failed and is tried again."""
-        log = log_store.TenantLog(self.root, tenant_id, self.keys.verify, fast=fast, held=self._held.get(tenant_id))
+        log = self._log(tenant_id, fast=fast, kept=self._held.get(tenant_id))
         self._logs[tenant_id] = log
         self._held.pop(tenant_id, None)
         return log
@@ -159,7 +214,7 @@ class Sealer:
         if log is not None:
             return log
         if tenant_id not in self._held:
-            log_store.refuse_existing_log(self.root, tenant_id)
+            log_store.refuse_existing_log(self.root, tenant_id, self.keys.verify)
         return self._open(tenant_id)
 
     def open_log(self, tenant_id: str) -> log_store.TenantLog | None:
@@ -184,8 +239,9 @@ class Sealer:
         use tries again, with the same comparison."""
         old = self._logs.get(tenant_id)
         if old is not None:                      # noted before it is dropped: `awaiting_reopen` never misses it
-            self._held[tenant_id] = old.held
+            self._held[tenant_id] = old.kept()
             del self._logs[tenant_id]
+            old.close()
         self._pending_since.pop(tenant_id, None)
         self._catchup_since.pop(tenant_id, None)
         return self.tenant(tenant_id)
@@ -239,9 +295,7 @@ class Sealer:
         last = log.last_checkpoint
         # A checkpoint never goes back in time, even if the host clock does.
         time_ms = max(now_ms, last["time_ms"]) if last else now_ms
-        signer = self.keys.signer_for(tenant_id)
-        if _is_test_signer(signer) and not self.allow_test_signer:   # `keys` can be swapped after __init__
-            raise TestSignerRefused(f"refusing to sign with a test-only signer ({insecure_test_signer.LABEL})")
+        signer = self._signer(tenant_id)
         prep = log.prepare_checkpoint()
         fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=log.size,
                       root_hash=log.log.root().hex(), time_ms=time_ms, key_id=signer.key_id)

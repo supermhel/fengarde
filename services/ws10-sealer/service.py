@@ -19,7 +19,8 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   dropped too. A duplicate older than the window appends a second, identical
   leaf (it cannot be told apart from a new arrival); its receipt names the new
   index, and both indexes prove the same content.
-- **Ack only after fsync.** Per batch and tenant: append, then `TenantLog.sync()`,
+- **Ack only after fsync and the tail record.** Per batch and tenant: append, then
+  `TenantLog.sync()` (fsync, then the signed tail record, ADR-013 Amendment 3),
   then publish the receipts, and only then does the handler return success, so
   the runner acks. A failure anywhere leaves the tenant's messages unacked.
 - **The dedupe map holds only fsynced leaves.** A failed fsync cuts
@@ -211,7 +212,7 @@ def checkpoint_message(log: log_store.TenantLog, cp: dict, prev: Any = _LOOKUP) 
 class CatchupHandler:
     """The `seal.catchup` handler for the shared runner (single and batch)."""
 
-    batch_max = 1000
+    batch_max = log_store.MAX_BATCH_CATCHUP
 
     def __init__(self, service: "SealerService"):
         self.service = service
@@ -228,7 +229,7 @@ class CatchupHandler:
 class SealerService:
     """The `seal.leaves` handler (single and batch) plus the checkpoint tick."""
 
-    batch_max = 500
+    batch_max = log_store.MAX_BATCH_LEAVES      # a start sets at most this many leaves past the tail record aside
 
     def __init__(self, sealer: Sealer, bus, *, dedupe_window: int = DEFAULT_DEDUPE_WINDOW,
                  clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None,
@@ -252,7 +253,9 @@ class SealerService:
                          "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0,
                          "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
                          "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0,
-                         "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0}
+                         "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0,
+                         # leaves past the signed tail record, never acknowledged, set aside when a log was opened
+                         "tail_cut_leaves": 0}
         self.tenants_allowed = tenants
         self._catchup_warned: dict[str, int] = {}       # tenant -> frontier last warned about (L2)
         if tenants is not None and tenants.stale is not None:
@@ -287,6 +290,7 @@ class SealerService:
             _log.warn("no publish watermark; republishing every stored checkpoint", tenant=tenant,
                       checkpoints=len(log.checkpoints))
         self._published[tenant] = min(stored or 0, len(log.checkpoints))
+        self.counters["tail_cut_leaves"] += log.tail_cut_leaves
         for r in log.repairs:
             _log.warn("crash repair at open", tenant=tenant, repair=r)
 
@@ -707,6 +711,9 @@ class SealerService:
                           tenant=tenant, reason=res.reason)
                 try:
                     self.sealer.reopen(tenant)
+                except log_store.TailNotSigned as exc:         # the files are good: no HALT
+                    self._fail(str(exc))
+                    return "halted"
                 except log_store.LogIntegrityError as exc:
                     self._halt(log, f"tenant {tenant!r}: the full reopen refused the log ({exc})")
                     return "halted"

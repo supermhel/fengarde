@@ -104,6 +104,7 @@ def _ws10():
     d = str(SERVICES / "ws10-sealer")
     sys.path.insert(0, d)
     try:
+        import accept_unsigned
         import log_store  # noqa: F401
         import service as svc
         import tile_store
@@ -111,7 +112,7 @@ def _ws10():
         from sealer import KeyMap, Sealer
     finally:
         sys.path.remove(d)
-    return SimpleNamespace(svc=svc, tile_store=tile_store, Ed25519Signer=Ed25519Signer, TrustedKeys=TrustedKeys,
+    return SimpleNamespace(accept_unsigned=accept_unsigned, svc=svc, tile_store=tile_store, Ed25519Signer=Ed25519Signer, TrustedKeys=TrustedKeys,
                            KeyMap=KeyMap, Sealer=Sealer)
 
 
@@ -152,6 +153,20 @@ class World:
                          "entity_value": "203.0.113.7"}
         if tenant:
             self.incident["tenant_id"] = tenant
+
+    def restart_as_old_log(self) -> None:
+        """WS-10 starts again on a log from before the index and before the tail
+        records, accepted with `main.py --accept-unsigned`: the index starts at the
+        current size."""
+        self.sealer.close()
+        d = seal_tiles.IndexReader(self.tmp, self.tenant).dir
+        for f in (d / "inputs.log", d / "tail.sig", self.tmp / ("0" * 32)):
+            f.unlink()
+        keys = self.w.KeyMap(self.signer, self.trusted.verify)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert self.w.accept_unsigned.run(self.tmp, keys, yes=True, tenant=None) == 0
+        self.sealer = self.w.Sealer(self.tmp, keys)
+        self.sealer_svc = self.w.svc.SealerService(self.sealer, self.bus, clock=lambda: self.clock[0])
 
     def send(self, topic: str, doc: dict) -> None:
         self.bus.produce(topic, key="k", payload=doc)
@@ -742,10 +757,7 @@ def _below_map_from_package() -> tuple[dict, object, str]:
     w.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10))
     w.send("alerts", alert("a-2", "acme", ["ev-2", "ev-3"], NOW + 11))
     w.seal_round(checkpoint=False)
-    d = seal_tiles.IndexReader(w.tmp, "acme").dir
-    (d / "inputs.log").unlink()
-    w.sealer = w.w.Sealer(w.tmp, w.w.KeyMap(w.signer, w.trusted.verify))      # reopen: the index starts at 6
-    w.sealer_svc = w.w.svc.SealerService(w.sealer, w.bus, clock=lambda: w.clock[0])
+    w.restart_as_old_log()                                             # the index starts at 6
     w.send("scored.events", event("ev-9", "acme", NOW + 9))
     w.seal_round()
     pkg, failures = w.build()
@@ -798,10 +810,7 @@ def test_catchup_end_to_end(tmp: Path):
     v1 = dict(got(w.store, a_index, a_id))
     w.send("alerts", alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10))  # leaf 4: a-1 v2
     w.seal_round(checkpoint=False)
-    d = seal_tiles.IndexReader(w.tmp, "acme").dir
-    (d / "inputs.log").unlink()                                        # a log from before the index
-    w.sealer = w.w.Sealer(w.tmp, w.w.KeyMap(w.signer, w.trusted.verify))
-    w.sealer_svc = w.w.svc.SealerService(w.sealer, w.bus, clock=lambda: w.clock[0])
+    w.restart_as_old_log()                                             # a log from before the index
     w.seal_round()                                                     # first v2 checkpoint, map_from 5
     _i, version = w.store.get_versioned(a_index, a_id)
     w.store.index_cas(a_index, a_id, v1, version)                     # roll a-1 back to v1 (leaf 2 or 3)

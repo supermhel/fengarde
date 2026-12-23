@@ -17,13 +17,48 @@ fsynced. Directory entries are not modelled: a new file stays.
 from __future__ import annotations
 
 import builtins
+import contextlib
+import gc
+import io
 import os
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import accept_unsigned
 import log_store
 import seal_index
+import tail_file
+
+
+def close_logs() -> None:
+    """Close the `tail.sig` of every log still alive: Windows does not remove an
+    open file."""
+    for obj in gc.get_objects():
+        if isinstance(obj, tail_file.TailFile):
+            obj.close()
+
+
+def accept(root: Path, keys: Any) -> None:
+    """Take the store's tail records away, so that it is one from before them, and
+    accept it as `main.py --accept-unsigned --yes` does."""
+    close_logs()
+    for f in [*root.glob(f"*/{tail_file.TAIL}"), root / tail_file.MARKER]:
+        f.unlink(missing_ok=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert accept_unsigned.run(root, keys, yes=True, tenant=None) == 0
+
+
+@contextlib.contextmanager
+def temp_store() -> Iterator[str]:
+    """`tempfile.TemporaryDirectory`, with `close_logs` before the removal."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            yield tmp
+        finally:
+            close_logs()
 
 
 class _File:

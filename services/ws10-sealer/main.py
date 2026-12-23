@@ -25,6 +25,11 @@ Startup, in this order; any failure refuses to start:
      missing or unusable, starts on that copy (stale); an unusable list with no
      saved copy refuses to start.
 
+A start compares every log with its signed tail record and refuses one that
+does not hold what the record says, or has none (ADR-013 Amendment 3).
+`--accept-unsigned [--yes] [--tenant ID]` runs no service: it gives an existing
+store its first records, once (`accept_unsigned.py`).
+
 Then the shared runner consumes `seal.leaves` at once (leaves are fsynced and
 acked), a timer thread runs `SealerService.tick()` every `SEAL_TICK_S`
 seconds, and a verify thread checks every log in full (`verify_all`). No
@@ -47,6 +52,7 @@ Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure.
 """
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import stat
@@ -62,6 +68,7 @@ sys.path.insert(0, str(SERVICES))
 
 from shared.log import get_logger  # noqa: E402
 
+import accept_unsigned  # noqa: E402
 import log_store  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap, Sealer  # noqa: E402
@@ -260,11 +267,20 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
                 break
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     from shared.bus import Bus
     from shared.prodcheck import prod_or_die
     from shared.runner import serve
 
+    ap = argparse.ArgumentParser(description="WS-10 sealer. Without options: run the service.")
+    ap.add_argument("--accept-unsigned", action="store_true",
+                    help="list the logs that have no signed tail record, then exit (INTERFACE.md, The signed tail)")
+    ap.add_argument("--yes", action="store_true", help="with --accept-unsigned: accept them as they stand, once")
+    ap.add_argument("--tenant", metavar="ID", help="with --accept-unsigned: only this tenant's log, also if a start "
+                                                   "refuses its record")
+    args = ap.parse_args(argv)
+    if not args.accept_unsigned and (args.yes or args.tenant is not None):
+        ap.error("--yes and --tenant need --accept-unsigned")
     store = Path(os.getenv("SEAL_STORE_DIR", DEFAULT_STORE_DIR))
     key_file = Path(os.getenv("SEAL_KEY_FILE", DEFAULT_KEY_FILE))
     trusted_file = os.getenv("SEAL_TRUSTED_KEYS_FILE") or None
@@ -285,10 +301,13 @@ def main() -> int:
         trusted = load_trusted(signer, Path(trusted_file) if trusted_file else None)
         keys = KeyMap(signer, trusted.verify)
         check_production_keys(keys, trusted)
+        if args.accept_unsigned:
+            return accept_unsigned.run(store, keys, yes=args.yes, tenant=args.tenant)
         lock, sealer = open_sealer(store, keys)
         try:
             tenants = load_tenants(store=store)      # after the lock: it writes the last good list into the store
         except StartupRefused:
+            sealer.close()
             lock.release()
             raise
     except StartupRefused as exc:
@@ -324,6 +343,7 @@ def main() -> int:
         shutdown.set()
         ticker.join(timeout=tick_s + 5)
         verifier.join(timeout=10)
+        sealer.close()
         lock.release()
     return EXIT_FATAL if service.fatal is not None else 0
 
