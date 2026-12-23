@@ -192,6 +192,9 @@ The full counts, including every nested path, are in `gap-measurement.json`.
 S6's mapping lists each FENGARDE activity and who emits it. The 1.10.0 export gives an upstream home for most of
 them. 1002 is not one class upstream: it splits across five classes.
 
+**Decided on 2026-12-23:** every home marked open or undecided here is settled in the
+[WP0 table](2026-12-ocsf-conformance/wp0-mapping.md), which applies.
+
 | FENGARDE pair | Meaning | Emitted by | Upstream home in 1.10.0 |
 |---|---|---|---|
 | 1002/1 | Launch | sysmon 1, windows 4688, generic_syslog (every line) | 1007/1 Launch; `generic_syslog` needs its own class decision (D5: settled in WP0 with a mapping table the owner reviews) |
