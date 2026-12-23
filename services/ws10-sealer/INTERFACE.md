@@ -28,7 +28,7 @@ and are sealed afterwards.
    The first line starts with `Logs without a signed tail record`, and the command ends by itself. **If the log line
    `sealer started` appears instead and the command keeps running, the image is an old one:** it ignored the option and
    runs as the old service. Stop it with Ctrl-C and go back to step 1.
-   If it stops at a log whose files do not fit together, see "When the command refuses a log" (The signed tail, below).
+   If it stops at one of the logs, see "When the command refuses a log" (The signed tail, below).
 5. The same command with `--yes`. It prints the same list, then what it did (`done: ...`). If it is interrupted, or
    stops at an error, run it again.
 6. Start WS-10.
@@ -346,18 +346,25 @@ stored before you use it: they name each leaf's document and hash. Both forms ne
 service, and exit with 0, or 2 when they refuse.
 
 Both forms make the checks of a fast open, so the next start opens what `--yes` accepted. They do not read what lies
-below the last checkpoint: the full verify after that start does, before anything is signed (`HALT`, exit 3, if it was
-changed).
+below the last checkpoint: the full verify after that start does, before anything is signed as a checkpoint (`HALT`,
+exit 3, if it was changed).
 
-**When the command refuses a log** (`The files of this log do not fit together`), this run changed nothing, in no log of
-the store. The reason names the tenant, and the file or the checkpoint: for example `inputs.log stops after 7 leaves, but
-checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`. The tenant's directory is the one whose `tenant`
-file holds the id. Two ways on, with WS-10 stopped:
+**When the command refuses a log,** this run changed nothing, in no log of the store. The reason names the tenant, and the
+file or the checkpoint. The tenant's directory is the one whose `tenant` file holds the id. Keep WS-10 stopped.
+
+**If the reason is `signature does not verify (key id ...)`, check the trusted keys first,** and leave the log where it is.
+Without a retired key in `SEAL_TRUSTED_KEYS_FILE` an intact log is refused too. The key id is the one that `keygen.py`
+and the log line `sealer started` printed while that key was in use. Add its public key to the file and run the command
+again. If that key is configured and the reason stays, the checkpoint line was changed: go on as below.
+
+For any other reason (`The files of this log do not fit together`; for example `inputs.log stops after 7 leaves, but
+checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are two ways on:
 
 - Put the original files of this log back, from a copy of the store, and run the command again.
 - If they are lost, move the log's directory out of the store and keep it: it is the evidence. In an upgrade run the
   command again for the other logs; after `--tenant` just start WS-10. The tenant gets a new, empty log with its next
-  document. Packages exported after that cannot prove what only the old log sealed.
+  document. Packages exported after that cannot prove what only the old log sealed: WS-3 reports those documents as
+  `unsealed`, also one that was altered after it was sealed, which read `mismatch` before.
 
 **What it does not stop** (ADR-013 Amendment 3, Part 5):
 

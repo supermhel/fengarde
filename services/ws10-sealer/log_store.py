@@ -167,6 +167,11 @@ class VerifyResult(NamedTuple):
     reason: str
 
 
+class SignatureUnverified(LogIntegrityError):
+    """A checkpoint's signature does not verify: the line was changed, or its key
+    is not among the trusted ones, and then the log may be intact."""
+
+
 class LogPoisoned(LogIntegrityError):
     """A write failed and the file could not be restored to its last good size,
     or the file changed underneath the log. The log refuses further writes
@@ -1290,7 +1295,7 @@ class TenantLog:
         if rebuilt != cp["_body"] or cp.get("scheme") not in sealing.CHECKPOINT_SCHEMES:
             raise LogIntegrityError(f"{who} is not in canonical form")
         if not self._verify(cp["key_id"], cp["_body"], cp["_sig"]):
-            raise LogIntegrityError(f"{who} signature does not verify")
+            raise SignatureUnverified(f"{who} signature does not verify (key id {cp['key_id']})")
 
     def _check_signed(self, cp: dict) -> None:
         """Canonical form, signature, tenant and store of one checkpoint."""

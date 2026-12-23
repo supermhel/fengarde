@@ -29,8 +29,11 @@ NOTE = """What waits for a checkpoint is accepted as it stands, once. What lies 
 but by the full verify after the next start, as after every start. Go on only if you know that this store comes from
 before the upgrade (or, with --tenant, why this log is refused): a store whose records were removed looks the same."""
 
-NOT_ACCEPTED = ("The files of this log do not fit together, so WS-10 could not run on it: it is not accepted, and nothing "
-                "was changed. What to do: INTERFACE.md, The signed tail, \"When the command refuses a log\"")
+MISFIT = "The files of this log do not fit together, so WS-10 could not run on it."
+CHECK_KEYS = ("Check the trusted keys first: if this key was retired and is missing from SEAL_TRUSTED_KEYS_FILE, an intact "
+              "log is refused too. Leave the log where it is.")
+NOT_ACCEPTED = ("It is not accepted, and nothing was changed. What to do: INTERFACE.md, The signed tail, \"When the command "
+                "refuses a log\"")
 
 
 class Refused(RuntimeError):
@@ -95,7 +98,8 @@ class _Command:
         try:
             log = self.open(tenant, accept=True, dry=True)
         except log_store.LogIntegrityError as exc:
-            raise Refused(f"{exc}. {NOT_ACCEPTED}") from None
+            why = CHECK_KEYS if isinstance(exc, log_store.SignatureUnverified) else MISFIT
+            raise Refused(f"{exc}. {why} {NOT_ACCEPTED}") from None
         print(_describe(tenant, log))
 
     def store(self, yes: bool) -> None:

@@ -13,6 +13,7 @@
      move, in the same words with and without `--yes`. What `--yes` accepts, the
      next start runs: every damaged store of `test_tail_start.py`, in both forms.
      The exceptions are `BELOW`, found by the full verify after that start.
+     An intact log whose retired key is missing is refused as that, not as damage.
   4. `--tenant ID`: one log that a start refuses, for each reason; a crash at
      every call; what it refuses.
   5. The options and exit codes of `main.py`, with an Ed25519 key.
@@ -130,10 +131,10 @@ def tdir(root: Path, tenant: str) -> Path:
     return log_store.tenant_dir(root, tenant)
 
 
-def command(root: Path, *, yes: bool = True, tenant: str | None = None) -> tuple[int, str]:
+def command(root: Path, *, yes: bool = True, tenant: str | None = None, keys: sl.KeyMap = KEYS) -> tuple[int, str]:
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        code = accept_unsigned.run(root, KEYS, yes=yes, tenant=tenant)
+        code = accept_unsigned.run(root, keys, yes=yes, tenant=tenant)
     return code, out.getvalue()
 
 
@@ -534,6 +535,35 @@ def test_accepted_runs(tmp: Path) -> tuple[int, int]:
     return got[0], got[2]
 
 
+def test_missing_key(tmp: Path) -> None:
+    """The deployment has a new key, and the old one is not in SEAL_TRUSTED_KEYS_FILE yet."""
+    old, both = sl.KeyMap(K2, its.verifier(K2)), sl.KeyMap(K1, its.verifier(K1, K2))
+    for tenant in (None, "t1"):
+        root = tmp / f"rotated-{tenant}"
+        s = sl.Sealer(root, old, allow_test_signer=True)
+        for i in range(3):
+            s.append("t1", [doc("t1", f"r{i}")], T0)
+            if i < 2:
+                s.checkpoint("t1", T0 + i)
+        s.close()
+        d = tdir(root, "t1")
+        (d / TAIL).unlink()
+        if tenant is None:
+            (root / tail_file.MARKER).unlink()
+            (d / st.CHECKPOINTS).write_bytes((d / st.CHECKPOINTS).read_bytes().replace(b',"tail":1', b""))
+        before = snapshot(root)
+        for yes in (False, True):
+            code, said = command(root, tenant=tenant, yes=yes)
+            check(code == 2 and "SEAL_TRUSTED_KEYS_FILE" in said and K2.key_id in said and "do not fit" not in said,
+                  f"--tenant {tenant}, yes {yes}: a missing key is named as that ({said})")
+            check(snapshot(root) == before, f"--tenant {tenant}, yes {yes}: refused, and nothing changed")
+        code, said = command(root, tenant=tenant, keys=both)
+        check(code == 0, f"--tenant {tenant}: with the key back the same command accepts the log ({said})")
+        s = sl.Sealer(root, both, allow_test_signer=True)
+        check(s.tenant("t1").size == 3 and s.tenant("t1").repairs == [], f"--tenant {tenant}: and the log opens with every entry")
+        s.close()
+
+
 # --- 4. one log -----------------------------------------------------------------------------------------
 
 def test_one_log(tmp: Path, origin: Path) -> int:
@@ -658,6 +688,7 @@ def main() -> int:
         lap("refusals and the list")
         (tmp / "damaged").mkdir()
         lap("%d damaged stores accepted, %d refused" % test_accepted_runs(tmp / "damaged"))
+        test_missing_key(tmp)
         n += test_one_log(tmp, origin)
         lap("one log")
         test_main(tmp)

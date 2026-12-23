@@ -24,7 +24,8 @@
   - `--accept-unsigned --tenant ID` accepts one log whose record is lost, after an incident. The list names everything
     that `--yes` would cut or move.
   - Both forms of the command refuse a log whose files do not fit its last checkpoint, and change nothing. What lies below
-    that checkpoint is checked by the full verify after the next start.
+    that checkpoint is checked by the full verify after the next start. If a checkpoint's signature does not verify, the
+    refusal names the key id: an intact log is refused too while a retired key is missing from `SEAL_TRUSTED_KEYS_FILE`.
   - Every open log keeps one file open. Compose sets the limit `nofile` to 16,384 for `ws10-sealer`; a start with more
     logs than the limit allows is refused with the reason.
   - Checkpoints, bus messages, evidence packages and `fengarde-verify` do not change.
