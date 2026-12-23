@@ -649,7 +649,7 @@ def test_captures(tmp: Path, ps):
         check(c["failures"] == ["a gating control did not behave as stated"],
               f"{cell}: only the controls the grader does not run yet stand between it and a pass ({c['failures']})")
     check(any("storylines contributing 1" in x for x in res["causal"]["gate"]["reasons"]),
-          "the grader as it is grades all captures as ONE storyline (the per-storyline split is a grader follow-up)")
+          "rd1_capture_grade grades all captures as ONE storyline (eval/real/storyline_gate.py makes the split)")
 
     # One causal run on capture 0: the rules each planned process raises, and the gate per storyline.
     cap = caps[:1]

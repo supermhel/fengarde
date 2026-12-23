@@ -861,6 +861,9 @@ echo
 echo "== RD1 real-capture grader: Sysmon-paired truth, record-order audit truth, both gates say insufficient_n on thin or one-host data, scrub refuses a leak (fabricated capture; the real one stays local) =="; LAST_HEADER="== RD1 real-capture grader =="
 $PY eval/real/test_rd1_capture_grade.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== Storyline split and network_flow truth for real captures: forged flow keys grade wrong, shuffled keys collapse, missing/ambiguous/unlisted truth never counts as correct (SIMULATED captures) =="; LAST_HEADER="== storyline split and network_flow truth (simulated captures) =="
+$PY eval/real/test_storyline_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== twin: ADR-012 order controls on causal links (mirror/swap/shift_1h through the real ws8; a ws8 ignoring time and a frozen clock each turn a control red) =="; LAST_HEADER="== twin: ADR-012 order controls on causal links =="
 $PY eval/twin/test_link_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

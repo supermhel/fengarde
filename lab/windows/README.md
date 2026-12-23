@@ -116,6 +116,11 @@ folders to the dev machine (outside the repo) and grade them together:
 python eval/real/rd1_capture_grade.py --capture <sandbox-run>=machine-1 --capture <sandbox-noexit-run>=machine-1 --capture <vm-run>=machine-2 --capture <vm-noexit-run>=machine-2 --out <outside-the-repo>\rd1-grade.json
 ```
 
+That command grades every capture as one storyline. `eval/real/storyline_gate.py`
+splits a capture by its `FBLAB-S<n>` markers and runs the causal gate per storyline;
+it can add a network capture as the second basis. No network capture exists yet
+(`docs/design/proposals/2026-12-real-network-capture.md`).
+
 Optional parameters (default 0 = the plan's value): `-WarmupSeconds`,
 `-Storylines`, `-ChurnUnits`, `-ChurnMaxSeconds`. A warm-up below 65 s is refused.
 If Defender or another endpoint tool blocks the renamed `cmd.exe` copies or kills
