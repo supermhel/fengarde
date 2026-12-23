@@ -47,12 +47,13 @@ def main() -> int:
 
     # The check can fail: no rule, a group shared by all runs, a rule that would cancel a run on main.
     group = "ci-${{ github.event.pull_request.number || github.run_id }}"
-    good = {"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": CANCEL}}
+    rule: dict[str, object] = {"group": group, "cancel-in-progress": CANCEL}
+    good = {"on": {"pull_request": None}, "concurrency": rule}
     assert problems("ci", good) == []
     assert problems("ci", {"on": {"pull_request": None}})
     for key, value in (("group", "ci"), ("group", "ci-${{ github.ref }}"), ("cancel-in-progress", True), ("queue", "max")):
-        assert problems("ci", {**good, "concurrency": {**good["concurrency"], key: value}}), (key, value)
-    assert problems("nightly", {"on": {"schedule": []}, "concurrency": good["concurrency"]})
+        assert problems("ci", {**good, "concurrency": {**rule, key: value}}), (key, value)
+    assert problems("nightly", {"on": {"schedule": []}, "concurrency": rule})
     assert problems("ci", {**good, "jobs": {"full-gate": {"concurrency": "main"}}})
     assert problems("ci", {"on": {"pull_request_target": None}})
 
