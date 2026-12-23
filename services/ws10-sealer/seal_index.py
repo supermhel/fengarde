@@ -56,8 +56,8 @@ fails, and the next background verify halts the log.
 
 Leaves and inputs that no checkpoint covers yet: a log reopened by the running
 sealer must hold those the open one had fsynced (`log_store.Held`). At a start
-nothing says what they were, so a change made while the sealer was stopped is
-not seen.
+nothing says what they were, so a change made while the sealer was stopped, or
+not noticed before it stopped, is not seen.
 """
 from __future__ import annotations
 

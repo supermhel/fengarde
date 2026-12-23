@@ -67,7 +67,8 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   and inputs the open one had fsynced (`log_store.Held`): what was never fsynced
   is cut (its messages were not acked), and any other difference counts as a
   failed verify, with `HALT`. If the reopen finds a log that no longer
-  verifies, `on_fatal` is called: `main.py` stops the service, which then
+  verifies (also a leaf that no longer fits its stored input; no `HALT`
+  then), `on_fatal` is called: `main.py` stops the service, which then
   refuses to start until an operator looks (startup verifies every log). A
   failed fsync whose cut-back fails too is fatal as well, without a reopen;
   the log store then writes the tenant's `HALT` file, so every later start

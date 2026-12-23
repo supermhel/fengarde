@@ -13,8 +13,9 @@
     is in `services/ws10-sealer/INTERFACE.md`. A halt stops sealing for every tenant, not only the damaged one.
   - A log that the running sealer reopens (after a failed write or fsync, a file of an unexpected size, or to rebuild
     `nodes.bin`) must now hold exactly the leaves and inputs the open log had fsynced, which the sealer keeps in
-    memory. Before, it took those waiting for a checkpoint as they stood on disk. A difference halts the log in the
-    same way. Leaves and inputs that were never fsynced are now cut at every reopen; their messages were not
+    memory. Before, it took those waiting for a checkpoint as they stood on disk. A difference stops the service and
+    nothing is signed; `HALT` is written too, unless a leaf no longer fits its stored input, which every start
+    refuses anyway. Leaves and inputs that were never fsynced are now cut at every reopen; their messages were not
     acked and are delivered again. Before, only a failed fsync cut them. The comparison also holds while the
     verify after a start is still running, so a start now reads the waiting leaves from `leaves.bin`, not
     `nodes.bin`. Opening a log also fsyncs its inputs, not only its leaves.
@@ -33,8 +34,8 @@
     signed; a lookup through such a record is refused, and the next background verify halts the log. A changed pointer
     that later checkpoints have copied is not repaired by putting the original records back, and there is no tool yet
     that rebuilds the map.
-  - Still not seen: a change to leaves and inputs that no checkpoint covers yet, made while the sealer is stopped,
-    before it starts again. Nothing signed says what they were.
+  - Still not seen: a change to leaves and inputs that no checkpoint covers yet, if it is made while the sealer is
+    stopped, or if the sealer stops before a checkpoint or a reopen has noticed it. Nothing signed says what they were.
   - Tests: `services/ws10-sealer/test_seal_index.py` sections 8 to 12, `test_checked_leaves` in
     `services/ws10-sealer/test_tile_store.py`, and `test_changed_map_record` in
     `services/ws3-indexer/test_evidence_v2.py`.

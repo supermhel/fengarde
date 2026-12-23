@@ -190,8 +190,8 @@ ws10-sealer`) and do the same check before starting it again.
 - **The dedupe map** is filled from `leaves.bin` after the log has verified, without verifying again; a leaf
   changed in between can only make a delivery look new (a second leaf) or a duplicate of a leaf the host
   writer changed. A leaf after the last checkpoint that changes while the sealer runs is refused by the next
-  checkpoint or reopen; one that changed while it was stopped is signed as it stands (the local-store limit,
-  Storage guarantee).
+  checkpoint or reopen; one that changed while it was stopped, or that neither had noticed before it stopped, is
+  signed as it stands (the local-store limit, Storage guarantee).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
   what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
@@ -304,13 +304,17 @@ gives the reason.
 - **When the running sealer reopens a log** (a failed write or fsync, a file of an unexpected size, a `nodes.bin` to
   rebuild), the leaves, inputs and caught-up inputs on disk must be exactly those the open log had fsynced, which
   it keeps in memory (`log_store.Held`: the tree's frontier, where the lines end, the highest gap). This also
-  holds before the verify after a start has passed, and for a reopen that fails with an I/O error and is tried
-  again. What lies beyond them was never fsynced, so never acknowledged: it is moved to a `*.torn-<ns>` file, not
-  signed, and its messages are delivered again. Any other difference halts the log as above. Stored checkpoint
-  lines are verified, not compared: a missing newest one is not noticed (Storage guarantee).
-- **Not seen at a start:** a change to leaves and inputs that no checkpoint covers yet, made while the sealer was
-  stopped. Nothing signed says what they were: a start only checks that each input fits its leaf, and takes
-  them otherwise as they stand on disk (the local-store limit, Storage guarantee).
+  holds before the verify after a start has passed, and when a reopen that failed with an I/O error on `leaves.bin`
+  is tried again; an I/O error on the index files stops the service instead, and the next start has nothing to
+  compare with. What lies beyond them was never fsynced, so never acknowledged: it is moved to a `*.torn-<ns>` file,
+  not signed, and its messages are delivered again. Any other difference stops the service and nothing is signed.
+  `HALT` is written too, unless a leaf no longer fits its stored input: every start refuses such a log as long as
+  the two do not fit. Stored checkpoint lines are verified, not compared: a missing newest one is not noticed
+  (Storage guarantee).
+- **Not seen:** a change to leaves and inputs that no checkpoint covers yet, if it is made while the sealer is
+  stopped, or if the sealer stops before a checkpoint or a reopen has noticed it. Nothing signed says what they
+  were: a start only checks that each input fits its leaf, and takes them otherwise as they stand on disk (the
+  local-store limit, Storage guarantee).
 - **No repair for a copied pointer.** Once later checkpoints have copied a changed pointer into their own records,
   putting the original records back does not repair those, and the log stays halted. There is no tool yet that
   rebuilds the map.

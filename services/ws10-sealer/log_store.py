@@ -50,7 +50,8 @@ covers the leaves and inputs that wait for one, so nothing signed says what they
 were. The open log knows (:class:`Held`, noted after each successful fsync), and
 the log opened in its place must hold exactly that. What lies beyond it on disk
 was never fsynced, so never acknowledged: it is cut, and its messages come again.
-Anything missing or different is refused with `HALT` (:class:`LogChanged`).
+Anything missing or different is refused: with `HALT` (:class:`LogChanged`), or,
+where a leaf no longer fits its stored input, as a log that does not verify.
 
 Memory is bounded (the tile store, ADR-013): the tree lives in `leaves.bin` and
 `nodes.bin` with only its O(log n) right frontier in memory (`tile_store`), and
