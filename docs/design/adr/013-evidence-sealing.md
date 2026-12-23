@@ -842,9 +842,9 @@ look for one in path copies: it does not read them, it computes the new base fro
   that held it was given up. Their signatures and tree roots are still checked every time.
 - **A small loss:** in a log that already has a gap, an input line below that gap could be turned into another gap
   unnoticed. It changes no answer. A rebuild would fail on it. No production path makes gaps.
-- **A reopen while running** is always a full open (since #355): it holds the service lock and compares the log with
-  what the sealer had fsynced. By the figures below that is hours after a year, compaction or not, and every tenant
-  waits. This misses the 1 s of owner answer 2 in that one case. Path to yes: compare the waiting entries under the
+- **A reopen while running** is always a full open under the service lock; since #355 it also compares the log with
+  what the sealer had fsynced. By the figures below that is about 5 h after a year (over 2 days without compaction),
+  and every tenant waits. This misses the 1 s of owner answer 2 in that one case. Path to yes: compare the waiting entries under the
   lock and leave the rest to the background verify, as a start does; its own step after these eight.
 - **Rebuild and audit command** (offline, holds the store lock). *Rebuild* recreates the file the last line names, byte
   for byte: the base at `map_gen` from a merge with no old base (none for `map.bin`), then today's replay up to the
@@ -873,12 +873,13 @@ the same 5,902 records are read before and after compaction. Compaction helps on
   limit is not shown to be met yet**.
 - **Computing the map update outside the service lock** (step 6). Under the lock, the size (fsynced leaves only, at
   most 10,000 more than the last checkpoint), the tree frontier, the input and catch-up positions and the highest gap
-  are fixed together, which is what `log_store.Held` holds, and so is the map file. The update is computed without the
-  lock, which is then taken again to sign and write. The signed root comes from that frontier, never from `nodes.bin`:
+  are fixed together, which is what `log_store.Held` holds, and so is the map file. When more leaves wait, the sealer
+  keeps such a snapshot in memory at least every 10,000 leaves, as they are appended or loaded, and a checkpoint
+  covers up to one of them. The update is computed without the lock, which is then taken again to sign and write. The signed root comes from that frontier, never from `nodes.bin`:
   a root for a size below the current one is read from disk today (`DiskTree.root`), and signing it would reopen what
   step 1 closed. If the log was reopened meanwhile, the result is dropped. Leaves keep flowing, and those that arrive
-  meanwhile keep their own start time; otherwise they would count as due at once, at every tick. This is what a burst needs: a checkpoint of 10,000 leaves takes 3.6 to
-  3.8 s CPU however the records are read, and the sample there held 121,000 records where the formula expects 174,000,
+  meanwhile keep their own start time; otherwise they would count as due at once, at every tick. This is what a burst
+  needs: a checkpoint of 10,000 leaves takes 3.6 to 3.8 s CPU however the records are read, and the sample there held 121,000 records where the formula expects 174,000,
   so a real one is nearer 5 s **[estimate]**. Today every tenant waits for that time.
 
 ### Part 7: effect on evidence already issued
