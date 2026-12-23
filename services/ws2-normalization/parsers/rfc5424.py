@@ -43,6 +43,7 @@ class Header(NamedTuple):
     msgid: Optional[str]
     structured_data: Optional[str]  # as sent, escapes included
     msg: str                        # without the separating space and without a BOM
+    timestamp: Optional[str]        # as sent
 
 
 def _epoch_ms(ts: str) -> int:
@@ -101,4 +102,5 @@ def read_header(line: str) -> Optional[Header]:
     if msg.startswith("\ufeff"):
         msg = msg[1:]
     return Header(pri >> 3, pri & 7, time_ms, _nil(m.group("host")), _nil(m.group("app")),
-                  _nil(m.group("procid")), _nil(m.group("msgid")), structured_data, msg)
+                  _nil(m.group("procid")), _nil(m.group("msgid")), structured_data, msg,
+                  _nil(m.group("ts")))

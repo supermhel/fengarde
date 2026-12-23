@@ -72,13 +72,17 @@ key — WS-2 content-routes `generic_syslog` exactly as described in
 
 WS-2 reads `<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG` (the format of syslog-ng's `syslog()` driver) for
 `generic_syslog`, `linux_ssh` (APP `sshd` / `sshd-<x>`, or an `sshd[pid]:` tag in MSG) and `cef`. `cisco_asa`,
-`dns_query` and `siemens_netsyslog` already read their part of such a line. The other header fields and the
-structured data do not pick a parser through this header; HOST is the sender's claim, not a proven sender.
-`generic_syslog` keeps facility, PROCID, MSGID and the structured data (unparsed text) under `unmapped.syslog`.
+`dns_query` and `siemens_netsyslog` already read their part of such a line. `cisco_asa` and `dns_query` search
+the whole line, so their pattern inside the structured data still picks them, as before. HOST is the sender's
+claim, not a proven sender.
+`generic_syslog` keeps facility, the timestamp as sent, PROCID, MSGID and the structured data (unparsed text) under
+`unmapped.syslog`.
 
 A header that is not complete and valid (field lengths of RFC 5424, up to 9 fraction digits in the timestamp,
 structured data up to 8192 characters with `"`, `\` and `]` escaped inside values) is not guessed at: the line is
-handled as before. `linux_ssh` keeps using receipt time; `generic_syslog` uses the header's timestamp.
+handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses the header's timestamp when it is at
+most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
+must not be able to pick any date.
 
 Tested with lines in this format through the TCP listener's framing code and WS-2 in process
 (`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.

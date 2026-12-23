@@ -12,7 +12,8 @@ severity_id defaults to 1 (Informational).
 
 An RFC 5424 line (``<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG``) is read by ``rfc5424.read_header``:
 APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and the unparsed structured data
-are kept under ``unmapped.syslog``. A nil HOST or APP is left out, a nil timestamp means receipt time.
+are kept under ``unmapped.syslog``, with the timestamp as sent. A nil HOST or APP is left out. The header
+timestamp is the event time only within ``_MAX_PAST_MS`` / ``_MAX_FUTURE_MS`` of receipt, else receipt time is.
 
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
@@ -39,6 +40,13 @@ from typing import Optional
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
 from .rfc5424 import Header, read_header
 from .timeutil import to_epoch_ms
+
+#: How far an RFC 5424 header timestamp may be from receipt time and still be the event time. WS-3 names the
+#: index after ``time``, so without a limit a sender picks any date and one unauthenticated port can create
+#: thousands of indices. 7 days back keeps the real time of a sender's backlog after a long weekend's outage;
+#: 1 day ahead covers a wrong clock or zone (the value WS-3 allows for its other index dates).
+_MAX_PAST_MS = 7 * 86_400_000
+_MAX_FUTURE_MS = 86_400_000
 
 _CLASS = 1002       # Kernel / Process
 _ACTIVITY = 1       # generic open/create (first-in-class)
@@ -195,11 +203,13 @@ class GenericSyslogParser(Parser):
         return event
 
     def _parse_5424(self, five: Header, line: str, meta: dict) -> dict:
-        # the header clock, like the RFC 3164 path; nil (or before 1970) -> receipt time
+        # the header clock when it is near receipt time; nil or far off -> receipt time
+        received = to_epoch_ms(meta.get("received_at"))
+        if received is None:
+            received = int(time.time() * 1000)
         time_ms = five.time_ms
-        if time_ms is None or time_ms < 0:
-            received = to_epoch_ms(meta.get("received_at"))
-            time_ms = received if received is not None else int(time.time() * 1000)
+        if time_ms is None or not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
+            time_ms = received
 
         event = self.base_event(
             class_uid=_CLASS,
@@ -219,7 +229,7 @@ class GenericSyslogParser(Parser):
                 process["pid"] = int(five.procid)
             event["actor"] = {"process": process}
         extra: dict = {"facility": five.facility}
-        for key in ("procid", "msgid", "structured_data"):
+        for key in ("timestamp", "procid", "msgid", "structured_data"):
             value = getattr(five, key)
             if value:
                 extra[key] = value

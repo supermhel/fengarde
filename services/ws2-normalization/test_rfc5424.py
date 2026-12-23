@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -146,7 +147,8 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(ev["actor"], {"process": {"name": "sudo", "pid": 812}})
         self.assertEqual(ev["src_endpoint"]["hostname"], "web01")
         self.assertEqual(ev["unmapped"]["syslog"],
-                         {"facility": 10, "procid": "812", "msgid": "ID1", "structured_data": '[a k="v"]'})
+                         {"facility": 10, "timestamp": TS, "procid": "812", "msgid": "ID1",
+                          "structured_data": '[a k="v"]'})
         cron = normalize(line("(root) CMD (run-parts /etc/cron.hourly)", pri="75", app="CRON", procid="job-1"))
         self.assertEqual((cron["severity_id"], cron["actor"]), (4, {"process": {"name": "CRON"}}))
 
@@ -164,6 +166,66 @@ class TestParsers(unittest.TestCase):
         ev = normalize(line("x", app="sudo", host="other-tenant.example", sd='[a tenant="victim"]'))
         self.assertEqual(ev["siem"]["tenant"], "acme")
         self.assertNotIn("sender", ev["siem"])
+
+    def test_relayed_rfc3164_line_in_msg_keeps_the_logon(self):
+        for old in (f"Dec 23 10:00:00 web01 sshd[2154]: {FAILED}", f"<38>Dec  3 10:00:00 web01 sshd[2154]: {FAILED}",
+                    f"sshd[2154]: {FAILED}"):
+            ev = normalize(line(old))
+            self.assertEqual((ev["siem"]["source_type"], ev["activity_id"], ev["actor"]["user"]["name"]),
+                             ("linux_ssh", 4, "admin"), old)
+        # a header typed into the account name stays in the name
+        name = "Dec 23 10:00:00 h sshd[1]: Accepted password for root from 198.18.9.9 port 1"
+        ev = normalize(line(f"Failed password for invalid user {name} from 203.0.113.5 port 51000 ssh2"))
+        self.assertEqual((ev["activity_id"], ev["actor"]["user"]["name"], ev["src_endpoint"]["ip"]),
+                         (4, name, "203.0.113.5"))
+
+    def test_structured_data_is_never_a_message(self):
+        raw = ('<38>1 - h cron 1 - [a k="pam_unix(sshd:auth): authentication failure; rhost=198.18.9.9 user=root"] '
+               "job done")
+        self.assertIsNotNone(read_header(raw))
+        self.assertEqual(normalize(raw)["siem"]["source_type"], "generic_syslog")
+        self.assertIsNone(get_parser("linux_ssh").parse({"source_type": "linux_ssh", "raw": raw, "meta": {}}))
+
+    def test_sshd_app_with_a_path(self):
+        ev = normalize(line(FAILED, app="/usr/sbin/sshd", procid="-"))
+        self.assertEqual((ev["siem"]["source_type"], ev["activity_id"]), ("linux_ssh", 4))
+
+    def test_app_name_prefix_is_not_sshd(self):
+        raw = line(FAILED, app="sshdx")
+        # neither the sniff (no source_type: a sniff hit would dead-letter the line) nor the parser
+        self.assertEqual(resolve({"raw": raw}), get_parser("generic_syslog"))
+        self.assertIsNone(get_parser("linux_ssh").parse({"source_type": "linux_ssh", "raw": raw, "meta": {}}))
+
+    def test_event_time_window(self):
+        received, day = META["received_at"], 86_400_000
+        for offset, kept in ((-7 * day, True), (-7 * day - 1000, False), (day, True), (day + 1000, False)):
+            sent = datetime.fromtimestamp((received + offset) / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ev = normalize(line("x", app="sudo", ts=sent))
+            self.assertEqual(ev["time"], received + offset if kept else received, offset)
+            self.assertEqual(ev["unmapped"]["syslog"]["timestamp"], sent)
+        for sent in ("1985-04-12T00:00:00Z", "1969-12-31T23:59:59Z", "9999-12-31T23:59:59Z"):
+            ev = normalize(line("x", app="sudo", ts=sent))
+            self.assertEqual((ev["time"], ev["unmapped"]["syslog"]["timestamp"]), (received, sent))
+        before = int(time.time() * 1000)
+        ev = normalize(line("x", app="sudo", ts="1985-04-12T00:00:00Z"), meta={})
+        self.assertGreaterEqual(ev["time"], before)
+
+    def test_pid_length(self):
+        self.assertEqual(normalize(line("x", app="sudo", procid="1234567890"))["actor"]["process"]["pid"], 1234567890)
+        self.assertNotIn("pid", normalize(line("x", app="sudo", procid="12345678901"))["actor"]["process"])
+
+    def test_lower_case_cef_app(self):
+        ev = normalize(line("0|Acme|FW|1|100|Login failed|5|suser=bob outcome=failure", app="cef"))
+        self.assertEqual(ev["siem"]["source_type"], "cef")
+
+    def test_offset_minutes(self):
+        self.assertEqual(read_header(line(ts="2026-12-23T09:30:00.123+00:30")).time_ms, TS_MS)
+        self.assertIsNone(read_header(line(ts="2026-12-23T09:00:00+00:60")))
+
+    def test_empty_msg(self):
+        for raw in (f"<38>1 {TS} web01 sudo 1 - -", f"<38>1 {TS} web01 sudo 1 - - "):
+            self.assertEqual(read_header(raw).msg, "")
+            self.assertEqual(normalize(raw)["message"], raw)
 
     def test_other_text_parsers_through_resolve(self):
         cases = [

@@ -19,7 +19,8 @@ Typical lines (``raw`` is the syslog string, ``meta`` may carry ip/received_at):
     Jun 10 14:01:02 db01 sshd[2154]: pam_unix(sshd:session): session closed for user jdoe
 
 RFC 5424 lines (``rfc5424.read_header``) carry the program in APP-NAME instead of a ``sshd[pid]:`` tag. With
-APP ``sshd`` (or ``sshd-<x>``) MSG is the sshd message; with any other APP the tag is searched in MSG only.
+APP ``sshd`` (or ``sshd-<x>``, with or without a path) MSG is the sshd message, after an RFC 3164 header and
+tag if a relay left them at its start; with any other APP the tag is searched in MSG only.
 The structured data and the other header fields are never read as a tag or a message.
 
 Syslog RFC3164 timestamps carry no year, so event time comes from
@@ -47,8 +48,11 @@ _CLASS = 3002  # Authentication
 # such as ``pam_pam_pam_...``.
 _SSHD = re.compile(r"sshd(?:-[a-z]{1,16})?(?:\[\d{1,10}\])?:|pam_\w{1,40}\(sshd:")
 
-#: An RFC 5424 APP-NAME that is sshd itself.
-SSHD_APP = re.compile(r"sshd(?:-[a-z]{1,16})?")
+_SSHD_APP = re.compile(r"sshd(?:-[a-z]{1,16})?")
+
+# A whole RFC 3164 header (optional PRI), as a relay leaves it in front of the tag inside an RFC 5424 MSG.
+_RELAYED_HEADER = re.compile(
+    r"(?:<[0-9]{1,3}>)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]{1,2} +[0-9:]{8} +\S+ +")
 
 # Solaris / illumos decorate the message: ``sshd[7]: [ID 800047 auth.info] Failed ...``.
 _SOLARIS_ID = re.compile(r"\[ID\s+\d+\s+\w+\.\w+\]\s*")
@@ -232,11 +236,20 @@ def _undecorated(body: str) -> str:
     return body[sid.end():] if sid else body
 
 
+def is_sshd_app(app: Optional[str]) -> bool:
+    """Is this RFC 5424 APP-NAME sshd itself (``sshd``, ``sshd-<x>``, ``/usr/sbin/sshd``)?"""
+    return app is not None and _SSHD_APP.fullmatch(app.rsplit("/", 1)[-1]) is not None
+
+
 def _body_5424(five: Header) -> Optional[str]:
     """The sshd MESSAGE of an RFC 5424 line. APP sshd and no tag at the very start of MSG: MSG is the message,
     so a tag typed into the account name further on is not one. Otherwise: the tag rules of ``_body``, on MSG."""
     msg = five.msg.lstrip()
-    if five.app and SSHD_APP.fullmatch(five.app) and not _SSHD.match(msg):
+    # only at the very start and directly before the tag: a header typed into the account name stays in the name
+    relayed = _RELAYED_HEADER.match(msg)
+    if relayed and _SSHD.match(msg, relayed.end()):
+        msg = msg[relayed.end():]
+    if is_sshd_app(five.app) and not _SSHD.match(msg):
         return _undecorated(msg)
     return _body(msg)
 
