@@ -34,6 +34,9 @@ Covers:
   between what counts as durable and what a reopen keeps;
 - a checkpoint line whose fsync failed is written again at a reopen and at a
   start, so a later power cut leaves no hole (`fault_disk.py`);
+- a log whose reopen failed is reported as not vouched for, and the verify
+  thread opens it again with a back-off; a failing `open()` there is no verdict;
+  a halted directory is not changed;
 - the first message for a tenant without an open log may only create one: files
   placed while the service runs are refused with `HALT`; a creation that failed
   halfway, and a reopen or its retry, go on.
@@ -50,6 +53,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -99,7 +103,7 @@ def unread(bus, topic: str) -> list[dict]:
 class Proc:
     """One sealer process: lock + Sealer + SealerService on its own bus."""
 
-    def __init__(self, store: Path, signer: Ed25519Signer, now: list[int], **kw: Any):
+    def __init__(self, store: Path, signer: Ed25519Signer, now: list[int], verify: bool = True, **kw: Any):
         trusted = ws10.load_trusted(signer)
         self.keys = KeyMap(signer, trusted.verify)
         ws10.check_production_keys(self.keys, trusted)
@@ -109,7 +113,7 @@ class Proc:
         self.service = svc.SealerService(self.sealer, self.bus, clock=lambda: now[0], on_fatal=self.fatal.append,
                                          **kw)
         # main.py opens fast and its verify thread checks every log in full before anything is signed
-        self.verified = self.service.verify_all()
+        self.verified = self.service.verify_all() if verify else {}
 
     def stop(self) -> None:
         self.lock.release()
@@ -358,6 +362,116 @@ def failing_open_of(tenant: str, real: Any) -> Any:
             raise OSError(5, "Input/output error")
         real(log)
     return open_dir
+
+
+def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """A log whose reopen failed is not open: reported, and retried by the
+    verify thread."""
+    eio = OSError(5, "Input/output error")
+
+    def poisoned(p: Proc, doc_id: str, broken: Any) -> Any:
+        p.sealer.tenant("gamma")._poisoned = "test: a failed write"
+        with broken:
+            return send(p, "gamma", doc_id)
+
+    def read_error(**how: Any) -> Any:
+        return mock.patch.object(seal_index, "last_line_index", **(how or {"side_effect": eio}))
+
+    def read_error_once() -> Any:
+        real, calls = seal_index.last_line_index, []
+
+        def once(path: Path) -> Any:
+            calls.append(path)
+            if len(calls) == 1:
+                raise eio
+            return real(path)
+        return read_error(side_effect=once)
+
+    def wait_for(done: Any) -> bool:
+        end = time.monotonic() + 10
+        while not done() and time.monotonic() < end:
+            time.sleep(0.02)
+        return bool(done())
+
+    # --- 20. a read error that stays: /health and /metrics say so, backing off
+    p = Proc(tmp / "permanent", signer, now)
+    send(p, "gamma")
+    poisoned(p, "e1", read_error())
+    with read_error():
+        first = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
+        second = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
+    m = p.service.metrics()
+    check(p.service.health_info() == {"ingesting": True, "vouching": False} and not m["vouching"]
+          and (m["tenants_unvouched"], m.get("tenants_awaiting_reopen")) == (1, 1) and not p.fatal,
+          f"a log that is not open is not vouched for ({p.service.health_info()}, {m['tenants_unvouched']})")
+    check((first, second, m["verify_backoff_s"]) == ({"gamma": "error"}, {"gamma": "backing-off"}, 5.0),
+          f"the verify thread's retry backs off ({first}, {second}, {m['verify_backoff_s']})")
+    p.stop()
+
+    # --- 21. the verify thread reopens by itself, and the leaves get signed ------
+    root = tmp / "thread"
+    p = Proc(root, signer, now)
+    for i in range(4):
+        send(p, "gamma", f"e{i}")
+    p.stop()
+    d = log_store.tenant_dir(root, "gamma")
+    flip_byte(d / log_store.NODES, 0)
+    p = Proc(root, signer, now, verify=False)
+    stop = threading.Event()
+    with mock.patch.object(ws10, "START_RETRY_S", 0.05):
+        th = threading.Thread(target=ws10.verify_loop, args=(p.service, stop, 60.0, 0.0), daemon=True)
+        with read_error_once():                               # one error, in the rebuild of nodes.bin
+            th.start()
+            check(wait_for(lambda: p.service.counters["verify_errors"] and p.sealer.open_log("gamma") and p.service.vouching()),
+                  "a failed nodes.bin rebuild: the thread reopens the log without a message")
+        written = p.service.tick()["written"]
+        check(written == 1 and (p.sealer.tenant("gamma").last_checkpoint or {}).get("tree_size") == 4,
+              f"and the acked leaves are signed ({written})")
+        time.sleep(0.2)                                       # the thread now sleeps until the next re-check
+        send_result = poisoned(p, "e4", read_error())
+        check(isinstance(send_result, log_store.LogPoisoned) and wait_for(lambda: p.sealer.open_log("gamma") and p.service.vouching()),
+              "a message's failed reopen wakes the sleeping thread")
+        stop.set()
+        th.join(timeout=5)
+    check(not p.fatal, f"no verdict ({p.fatal})")
+    p.stop()
+
+    # --- 22. the retry finds a changed file: HALT --------------------------------
+    p = Proc(tmp / "changed", signer, now)
+    send(p, "gamma")
+    poisoned(p, "e1", read_error())
+    d = log_store.tenant_dir(tmp / "changed", "gamma")
+    (d / log_store.LEAVES).write_bytes(b"")
+    inputs = d / seal_index.st.INPUTS
+    inputs.write_bytes(inputs.read_bytes().splitlines(True)[0])
+    res = p.service.verify_all()
+    check(res == {"gamma": "halted"} and (d / log_store.HALT).exists() and len(p.fatal) == 1
+          and p.service.counters["verify_failures"] == 1, f"the retry halts on a changed log ({res}, {p.fatal})")
+    p.stop()
+
+    # --- 23. a failing open() at a reopen is no failed fsync ---------------------
+    p = Proc(tmp / "open", signer, now)
+    send(p, "gamma")
+    real_open = log_store._open_append
+
+    def no_open(path: Path) -> Any:
+        if path.name == log_store.LEAVES:
+            raise eio
+        return real_open(path)
+    poisoned(p, "e1", mock.patch.object(log_store, "_open_append", no_open))
+    check(not p.fatal and p.service.counters["reopen_errors"] == 1 and send(p, "gamma", "e1") is None,
+          f"a failing open() at a reopen is retried ({p.fatal})")
+    p.stop()
+
+    # --- 24. a halted directory without a tenant file is not changed -------------
+    d = log_store.tenant_dir(tmp / "halted-bare", "gamma")
+    d.mkdir(parents=True)
+    (d / log_store.HALT).write_text("why")
+    try:
+        log_store.TenantLog(tmp / "halted-bare", "gamma", ws10.load_trusted(signer).verify)
+    except log_store.LogIntegrityError:
+        pass
+    check(sorted(f.name for f in d.iterdir()) == [log_store.HALT], f"HALT is checked first ({list(d.iterdir())})")
 
 
 def main() -> None:
@@ -779,7 +893,8 @@ def main() -> None:
     check(ws10.MAX_REDELIVERIES == sys.maxsize,
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
-    for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks):
+    for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks,
+                 reopen_retry_checks):
         part(tmp / part.__name__, signer, now)
 
     if FAILS:

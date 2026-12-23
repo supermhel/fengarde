@@ -431,11 +431,20 @@ class TenantLog:
 
     # --- startup ---------------------------------------------------------------
     def _open_dir(self) -> None:
-        """The tenant directory, its tenant file, and the HALT refusal."""
+        """The tenant directory, the HALT refusal, and the tenant file."""
         new_dir = not self.dir.exists()
         self.dir.mkdir(parents=True, exist_ok=True)
         if new_dir:
             _fsync_dir(self.dir.parent)
+        halt = self.dir / HALT
+        if halt.exists():
+            try:
+                reason = halt.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError as exc:
+                reason = f"unreadable ({exc!r})"
+            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
+                                    f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
+                                    f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
         tfile = self.dir / TENANT_FILE
         if tfile.exists() and not _no_tenant_id(self.dir):
             stored = tfile.read_bytes()
@@ -449,15 +458,6 @@ class TenantLog:
                 _fsync(f)
             os.replace(tmp, tfile)
             _fsync_dir(self.dir)
-        halt = self.dir / HALT
-        if halt.exists():
-            try:
-                reason = halt.read_text(encoding="utf-8", errors="replace").strip()
-            except OSError as exc:
-                reason = f"unreadable ({exc!r})"
-            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
-                                    f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
-                                    f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
 
     @property
     def durable_size(self) -> int:
@@ -674,12 +674,12 @@ class TenantLog:
         for path in (self.index.inputs_path, self.index.catchup_path, self.dir / LEAVES):
             if self.size == 0 or not path.exists():
                 continue
-            try:
-                with _open_append(path) as f:
+            with _open_append(path) as f:          # a failed open lost nothing: it stays an OSError
+                try:
                     os.fsync(f.fileno())
-            except OSError as exc:
-                raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {path.name} at open failed ({exc!r}); "
-                                        "what is on disk is unknown") from None
+                except OSError as exc:
+                    raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {path.name} at open failed "
+                                            f"({exc!r}); what is on disk is unknown") from None
         self._rewrite_last_checkpoint()
 
     def _rewrite_last_checkpoint(self) -> None:
@@ -701,8 +701,9 @@ class TenantLog:
             os.fsync(f.fileno())
 
     def _open_fast(self) -> None:
-        """The fast open (class docstring). Changes nothing on disk except the
-        fsync of `leaves.bin`; a case it does not handle goes to `_open`."""
+        """The fast open (class docstring). On disk it only fsyncs the leaves and
+        inputs and writes the last checkpoint line again (`_fsync_at_open`); a
+        case it does not handle goes to `_open`."""
         leaves_path = self.dir / LEAVES
         lsize = leaves_path.stat().st_size if leaves_path.exists() else 0
         if lsize == 0:
