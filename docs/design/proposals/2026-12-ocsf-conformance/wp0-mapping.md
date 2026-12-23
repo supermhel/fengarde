@@ -27,7 +27,7 @@ the Proposed value stands with the frozen table; a change needs a new owner deci
 |--:|---|---|---|---|
 | 1 | Where does a plain syslog line go (`generic_syslog`, D5)? | A: Base Event 0/0. B: Process Activity 1007/1. | With A, an ordinary log line has type 0 and no longer looks like a program start (100201). | A: B needs a process the line may not have. A needs category 0 in our schema. |
 | 2 | Where does "directory object changed" go (Windows 5136, D5)? | A: Entity Management 3004/3. B: User Management 3007/2. | With A, a directory change shows type 300403 instead of 300306, whatever kind of object changed. | A, with `entity.type_id`. |
-| 3 | How is a firewall allow or deny written? | A: deny 5 Refuse, accept 6 Traffic, each with `action_id`. B: keep 6 for deny and write accept as 1 Open. | With A, a blocked connection shows type 400105, and 400106, which means blocked today, shows an allowed one. | A: it follows OCSF's own examples. |
+| 3 | How is a firewall allow or deny written? | A: deny 5 Refuse, accept 6 Traffic, each with `action_id`. B: keep 6 for deny and write accept as 1 Open. | With A, a blocked connection shows type 400105, and 400106, which means blocked today, shows an allowed one. The beaconing alert keeps counting lines without a verdict; the port-scan alerts stop counting Modbus frames. | A: it follows OCSF's own examples. |
 | 4 | Where do database grants and user changes go? | A: stay in Datastore Activity as 6005/99. B: move to user and permission classes. | With A, the database alerts fire as before, and a grant and an unrecognised statement both show type 600599. | A now, B as its own task (notes). |
 | 5 | What is an action the parser does not recognise (cloudtrail, m365, n8n, vmware, mcp, db)? | A: 99 with the source's name, 0 without one. B: keep Read / Query. | With A, an unknown action no longer shows as a read (600302 becomes 600399, or 600300 without a name). | A, with the database rule changes in the notes. |
 | 6 | How is "a Windows service was installed" written (4697 / 7045)? | A: Windows extension class 201004/1. B: Process Activity 1007/99. | With A, a service install shows type 20100401 instead of 100203, the number it shares today with "process ended". | A: B needs a process the record does not describe. |
@@ -92,7 +92,7 @@ the Proposed value stands with the frozen table; a change needs a new owner deci
 | 48 | mcp_agent:452 | update keywords | 6003/3 = 600303 | API Activity: Update | 6 · 6003 API Activity · 3 Update · 600303 | - | Same meaning. | I0 |
 | 49 | mcp_agent:455 | write keywords and tokens | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | I0 |
 | 50 | mcp_agent:459 | any other tool (default) | 6003/2 = 600302 | API Activity: Read | 6 · 6003 API Activity · 99 Other · 600399 | 6003 API Activity: Read | A tool call with an unknown effect is not a proven read. | I0 |
-| 51 | modbus_anomaly:191 | every frame | 4001/6 = 400106 | Network Activity: Traffic | 4 · 4001 Network Activity · 6 Traffic · 400106 | - | Traffic. | N9 |
+| 51 | modbus_anomaly:191 | every frame | 4001/6 = 400106 | Network Activity: Traffic | 4 · 4001 Network Activity · 6 Traffic · 400106 | - | Traffic. | N6, N9 |
 | 52 | n8n_audit:88 | user.login | 3002/1 = 300201 | Authentication: Logon | 3 · 3002 Authentication · 1 Logon · 300201 | - | Already right; add `status_id`. | A1 |
 | 53 | n8n_audit:88 | user.logout | 3002/2 = 300202 | Authentication: Logoff | 3 · 3002 Authentication · 2 Logoff · 300202 | - | Same meaning. | - |
 | 54 | n8n_audit:41 | *.created / *.activated | 6003/1 = 600301 | API Activity: Create | 6 · 6003 API Activity · 1 Create · 600301 | - | Same meaning. | I1 |
@@ -252,6 +252,11 @@ required attributes but **not** these constraints, so its counts do not include 
   must then list. A line that states no verdict gets neither. Today every CEF `act` outside the deny list and every
   Cisco line that is not a deny falls into the accept branch (`cef.py:88`, `cisco_asa.py:81-85`), so
   `act=quarantine` or an admin command must not become "Allowed".
+- **`common_beaconing` must not count less than today.** It selects 4001/7, so it counts every firewall line that is
+  not a deny, also those without a stated verdict (rows 10, 11 and 14). `action_id` 1 alone would lose them without a
+  sign. The rule therefore gets a second selection for the firewall sources: class 4001 with
+  `action_id: {exists: false}`, which the rule language has today (`contracts/sigma-convention.md`). Only row 15 leaves
+  the rule, on purpose: a line such as an admin command is no connection. The PR proves both with a test.
 - **Rules that move with the firewall change, same PR.** The three port-scan rules (threshold 15) select 4001/6, the
   number accepts move to, so 16 allowed connections could raise them. They move to 4001/5; Modbus frames, 4001/6
   today and after, then stop counting. `common_beaconing` selects 4001/7: it moves to `action_id` 1, plus Sysmon's
@@ -267,7 +272,7 @@ required attributes but **not** these constraints, so its counts do not include 
   to 6005/2. But 3007 requires the affected `user`, the parser reads one `operation` keyword and no target account, a
   grant to a role is not a user event, and the critical rule would have to span several classes. A now.
 - **Choice 5 and `bank_mass_card_read`.** Unrecognised statements are 6005/1 today, so they count towards its 20 reads
-  in 5 minutes. Keep them: the rule selects 6005/4 (Query), 6005/1 (Read, under alternative D1) or
+  in 5 minutes. Keep them: the rule selects 6005/4 (Query), 6005/1 (Read) or
   `siem.operation_class: unrecognised`, which covers both 99 and 0.
 - **99 needs a name, and our gate must check it.** Every 99 row sets `activity_name` to the source's label.
 - **Service install.** `actor` is required and needs one of its parts. A 4697 record has the Subject user. A positional

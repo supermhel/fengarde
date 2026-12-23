@@ -352,7 +352,7 @@ lines among them. The numbers come from the accepted WP0 table.
 
 | WP | Content | Depends on | Size / who reviews |
 |---|---|---|---|
-| WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews: [`wp0-mapping.md`](2026-12-ocsf-conformance/wp0-mapping.md), awaiting that review | #270 merged | small, docs |
+| WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews: [`wp0-mapping.md`](2026-12-ocsf-conformance/wp0-mapping.md), accepted by the owner on 2026-12-23 | #270 merged | small, docs |
 | WP1 | Vendored, pinned schema; `tools/test_ocsf_strict.py` in count mode with negative controls; claim rows reworded. The gate fails an `activity_id` 99 without `activity_name` | WP0 | medium |
 | WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string; add `siem.mapping_version` to every event before any number changes meaning | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
 | WP3 | Required attributes in the classes that stay: 3002 `user` (D2); 6003 `api` / `api.request.uid`; `connection_info.direction_id` (Zeek, Suricata); 4009 `direction_id`; 1001 `file` + `device`; 1007 `device` + `process` | WP2 | medium; one PR per parser family |
