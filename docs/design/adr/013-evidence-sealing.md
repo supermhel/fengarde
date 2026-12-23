@@ -3,7 +3,8 @@
 **Status:** Accepted (2026-12-03), with the owner's answers to the six open questions (see "Owner answers").
 **Amendment 1** (accepted 2026-12-16, with the owner's answers): the newest version under the signature and a
 WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
-**Amendment 2** (proposed 2026-12-22, owner questions answered the same day, not yet reviewed, nothing built): compacting WS-10's map; see "Amendment 2" below.
+**Amendment 2** (proposed 2026-12-22, owner questions answered the same day, only step 1 built): compacting WS-10's map;
+see "Amendment 2" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -718,7 +719,7 @@ every check against checkpoint 3's signed root. A base computed from the inputs 
 | Actor | What they could try | What stops it, and how it shows |
 |---|---|---|
 | OpenSearch writer, holder of a package | Nothing new: compaction reads neither | - |
-| Anyone who can publish `seal.leaves` for an allowed tenant | Fill the map to keep compaction busy | One run at a time, and a run starts only after the file has doubled or a week has passed. Shows in `leaves_appended`, `map_bytes`, `map_live_bytes`, `compactions` |
+| Anyone who can publish `seal.leaves` for an allowed tenant | Fill the map to keep compaction busy | One run at a time, and a run starts only after the file has doubled or 10,080 checkpoints have been cut (a week at one a minute, sooner in a burst). Shows in `leaves_appended`, `map_bytes`, `map_live_bytes`, `compactions` |
 | WS-3 (read-only mount) | Hold the old file open | Costs disk only: on Linux the space is freed at close, on Windows the delete is retried (`map_files_waiting`) |
 | Writer on the store, without the key | Change the old map, the inputs or the new base; put an old map file back; point the last line at another file | The computed root must equal a signed one; the new file is read back; every record a cut or a lookup reads is checked up to the signed root; the last line's root record must hash to that line's signed `map_root`. Any mismatch: no switch, or the log refuses to open |
 | The same, restoring the whole directory to an earlier state | Hides everything since | Not stopped, as today (local, not write-once; WP-6, WP-7) |
@@ -737,7 +738,8 @@ The compactor never calls the signer. At worst it makes the map unavailable; it 
   twice its base or 10,080 checkpoints (a week at one a minute) have been cut since the base. The second bounds how
   much a restart replays. Both are settings.
 - **Tenants:** each has its own files and state. One compaction runs at a time across the service, the tenant with
-  the most dead bytes first, and none starts before every log has passed its start-up verify.
+  the most dead bytes first. None starts before every log has passed its start-up verify, except logs whose verify
+  keeps failing with I/O errors and is backing off: they do not hold up the others.
 - **Disk while it runs:** the old file, plus a full live map, plus what is appended meanwhile. The run does not
   start unless the free space covers the new file plus 10% (at least 1 GB). Work files for the merge (72 bytes per
   leaf since the last base) are deleted as they are used.
@@ -764,11 +766,13 @@ In a thread of its own, without the service lock:
 2. **Merge.** Read the old base once, in key order, checking it against its own signed root. Read the inputs (and
    catch-up lines) that arrived between the old base and `B`, each checked against `leaves.bin`. The highest leaf
    index per document wins, as in a checkpoint. Write the result to `map-<B>.bin`, where `<B>` is the line number of
-   the checkpoint. The first compaction has no old base and reads every input.
+   the checkpoint. The file is created exclusively: if the name is still taken (a delete Windows refused), the run
+   waits for a later checkpoint. The first compaction has no old base and reads every input.
 3. **Compare.** The root and the number of documents must equal `map_root` and `map_size` of line `B`, whose
    signature is checked again with the trusted keys.
 4. **Read back.** fsync, close, reopen, and read the file once: exactly one tree in base form, keys ascending, no
-   leaf at or past `B`'s tree size, the signed root, the signed size.
+   leaf at or past `B`'s tree size, the signed root, the signed size. The pages may come from the cache, so this
+   checks what was written, not what the disk holds; the daily verify reads it again.
 5. **Catch up.** Apply each checkpoint cut since `B` to the new file with today's replay; each must give that
    checkpoint's signed `map_root`, `map_size` and `map_from`. Repeat until none is left, then fsync the file and, on
    Linux, its directory.
@@ -787,15 +791,18 @@ it is not caught up, the cut goes to the old file as usual: **no checkpoint wait
 line is the switch. It reuses the crash handling checkpoint lines already have.
 
 The old file is deleted once the log is vouched for, a second checkpoint in the new file is durable, and no verify of
-that tenant is running. After a restart, map files the last line does not name are deleted only after the start-up
-verify has passed. In a tenant directory with `HALT` nothing is deleted.
+that tenant is running. After a restart, map files the last line does not name are deleted only once the log is
+vouched for, by the start-up verify or by a full open. **`checkpoints.jsonl` is fsynced at every open, before any map
+file is deleted:** a line written just before the process died can be readable from the page cache without being on
+disk, and after a power cut the last line would name a file that is gone. Only `map.bin` and `map-<digits>.bin` are
+ever deleted, never a `*.torn-*` file. In a tenant directory with `HALT` nothing is deleted.
 
 | Crash | On disk | The next start |
 |---|---|---|
 | While merging, writing, reading back or catching up | An unnamed `map-<B>.bin`, maybe partial; work files | Opens on the old file. Deletes the rest after the verify; compaction starts again later |
 | After the new file got the cut's records, before the line | The same | The same; the leaves are due at once, as today |
 | While writing the line | A torn last line | Today's rule: complete and correctly signed, it is kept and the new file is used; otherwise it is cut and the old file is used. Both files exist |
-| After the line, before the old file is deleted | Both files | Opens on the new file, deletes the old one after the verify |
+| After the line, before the old file is deleted | Both files; the line may not be fsynced yet | Fsyncs `checkpoints.jsonl`, opens on the new file, deletes the old one after the verify |
 | While deleting | One or both | The same |
 
 **Windows.** Tried on this machine with another process holding `map.bin` open for reading, as WS-3 does:
@@ -814,13 +821,15 @@ is allowed and a reader keeps its data (POSIX; **not run for this proposal**).
 | Old base, an input line, or the computed root does not match | No switch, nothing deleted. A full verify of the old file runs at once and decides: it fails, `HALT`; it passes, the two computations disagree, so compaction stays off for this tenant until a restart, with an error log and `compaction_failures`, and sealing goes on with the old file |
 | The read-back or the catch-up does not match | The new file is deleted, counted, and retried with the verify's back-off |
 | I/O error or full disk while writing the new file | The same. It never poisons the log: the log's own files are not touched |
+| The switching cut cannot read, match, write or fsync the new file | The new file is given up and counted, and the cut goes to the old file: no poisoned log, no `HALT`, because the old file is intact. Today's rules for the map file apply once a durable line names the new file |
 | The log was reopened, halted or poisoned meanwhile | The result is dropped |
 | A record read by a cut does not match its parent (step 1) | The checkpoint is refused, `HALT` is written at once and the service stops (exit 3), as after a failed verify |
 | The file the last line names is missing, short, or has another root | The log refuses to open (exit 2) |
 
 A changed document cannot be hidden and a document cannot be dropped, because either changes the root, and the root
-was signed before the run began. A rollback written into the map before that moment is caught by the verify in
-Part 2, by the merge, and from step 1 on by the cut itself.
+was signed before the run began. A rollback written into the old map before that moment is caught by the verify in
+Part 2 if it is in the base or in a path copy, and by a cut only on the paths it changes (step 1). The merge does not
+look for one in path copies: it does not read them, it computes the new base from the inputs.
 
 ### Part 5: start-up and replay
 
@@ -833,8 +842,14 @@ Part 2, by the merge, and from step 1 on by the cut itself.
   that held it was given up. Their signatures and tree roots are still checked every time.
 - **A small loss:** in a log that already has a gap, an input line below that gap could be turned into another gap
   unnoticed. It changes no answer. A rebuild would fail on it. No production path makes gaps.
-- **Rebuild and audit command** (offline, holds the store lock): the merge with no old base. It writes a new file for
-  the last checkpoint, or only compares roots for any checkpoint asked for. It never signs.
+- **A reopen while running** is always a full open (since #355): it holds the service lock and compares the log with
+  what the sealer had fsynced. By the figures below that is hours after a year, compaction or not, and every tenant
+  waits. This misses the 1 s of owner answer 2 in that one case. Path to yes: compare the waiting entries under the
+  lock and leave the rest to the background verify, as a start does; its own step after these eight.
+- **Rebuild and audit command** (offline, holds the store lock). *Rebuild* recreates the file the last line names, byte
+  for byte: the base at `map_gen` from a merge with no old base (none for `map.bin`), then today's replay up to the
+  last line. `map_base`, `map_ptr` and `map_records` must match that line. The damaged file is moved aside first; on
+  Windows, WS-3 must be stopped for that. *Audit* only compares roots, for any checkpoint asked for. It never signs.
 
 CPU time before a restarted WS-10 signs again (projection; tree cost from INTERFACE.md, longest tail assumed):
 
@@ -856,9 +871,13 @@ the same 5,902 records are read before and after compaction. Compaction helps on
 - **Mapped reads with a hash check on every record** (step 1): faster than the unchecked reads before it, 469 against
   578 ms CPU at the one-year path length. On the busy machine the slowest of 15 still took 1,200 ms wall, so **the 1 s
   limit is not shown to be met yet**.
-- **Computing the map update outside the service lock** (step 6): the size is fixed under the lock (fsynced leaves
-  only, at most 10,000 more than the last checkpoint), the update is computed without it, and the lock is taken again
-  to sign and write. Leaves keep flowing. This is what a burst needs: a checkpoint of 10,000 leaves takes 3.6 to
+- **Computing the map update outside the service lock** (step 6). Under the lock, the size (fsynced leaves only, at
+  most 10,000 more than the last checkpoint), the tree frontier, the input and catch-up positions and the highest gap
+  are fixed together, which is what `log_store.Held` holds, and so is the map file. The update is computed without the
+  lock, which is then taken again to sign and write. The signed root comes from that frontier, never from `nodes.bin`:
+  a root for a size below the current one is read from disk today (`DiskTree.root`), and signing it would reopen what
+  step 1 closed. If the log was reopened meanwhile, the result is dropped. Leaves keep flowing, and those that arrive
+  meanwhile keep their own start time; otherwise they would count as due at once, at every tick. This is what a burst needs: a checkpoint of 10,000 leaves takes 3.6 to
   3.8 s CPU however the records are read, and the sample there held 121,000 records where the formula expects 174,000,
   so a real one is nearer 5 s **[estimate]**. Today every tenant waits for that time.
 
@@ -872,8 +891,7 @@ the same 5,902 records are read before and after compaction. Compaction helps on
   lookup in the map of a checkpoint *before* the base. Nothing does that today; the rebuild command can.
 - **WS-3's reader** opens the file named by the checkpoint it cites and keeps it open for one package. If the file is
   gone it reads the newest checkpoint again and starts over, at most three times, then reports unsealed as today. It
-  also compares the root record with the signed `map_root`. Today it does not, so a wrong pointer is noticed only by
-  the offline verifier.
+  already compares the root record with the signed `map_root` (#355).
 - **Order of upgrade:** WS-3 first or together with WS-10: an older WS-3 would keep reading `map.bin`. After the first
   switch an older WS-10 refuses the store (it does not know the new `local` keys), so there is no way back to an older
   WS-10 without rewriting the map.
@@ -927,7 +945,9 @@ can follow later.
 | Windows | The file tests (switch, refused delete, unmap before truncate) in a small `windows-latest` job beside `env-file-acl-windows`, and by hand on a developer machine. Linux in the gate |
 | Large map | `--bench`: 1 million documents and at least two compactions, and the one-year path length. Once, by hand, a map larger than the memory of the test host |
 
-**Pass criteria** (as proposed; they depend on questions 1 and 2):
+**Pass criteria.** Step 8 names the reference machine (CPU, disk, load) with the numbers. "One run" is the time from
+its trigger to its switch, including the verify before it and the wait for other tenants. The burst is measured with 20
+checkpoints of 10,000 leaves at the one-year path length.
 
 | Threshold | Pass |
 |---|---|
@@ -943,9 +963,9 @@ can follow later.
 | 1 | **Done (#355).** A cut checks every map record it reads against its parent, up to the signed root; WS-3's reader checks the root record; mapped reads. It also checks the leaves and inputs it applies, and what a running WS-10 finds when it reopens a log | S |
 | 2 | Reader side of `map_gen` and `map_base` in `shared/seal_tiles.py`, retry in `evidence_seal.py`. Reads old and new lines; nothing writes new ones yet | S |
 | 3 | Base builder, base check and merge as a pure file library, with property tests, and the rebuild and audit command | M |
-| 4 | Verify and both opens from a base; hash-only check of older inputs; deleting unnamed files after the verify | M |
+| 4 | Verify and both opens from a base; hash-only check of older inputs; fsync of `checkpoints.jsonl` at every open; deleting unnamed files after the verify | M |
 | 5 | Catch-up and switch, called only by tests, with the crash and tamper tests | M |
-| 6 | The map update computed outside the service lock | M |
+| 6 | The map update computed outside the service lock. It rewrites the cut of step 5, so the crash and tamper tests of step 5 run again on it, with a changed `nodes.bin` as a case | M |
 | 7 | Trigger, thread, waiting during cuts, space check, metrics, settings; on by default | M |
 | 8 | Bench against both thresholds, the numbers in this ADR, `INTERFACE.md`, the text of the claim row | S |
 
