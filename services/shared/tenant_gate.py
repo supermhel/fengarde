@@ -19,11 +19,13 @@ While a list is enforced, a message is judged by ``tenant or "default"``, as the
 services resolve it, and anything the list does not name is refused: a missing
 tenant is `default`, a malformed or non-string value is never listed. A refused
 message goes to `<topic>.deadletter` in ws10's shape (`{topic, group, reason,
-payload}`), until that stream holds `FENGARDE_TENANT_DEADLETTER_MAX` entries;
-from then on it is dropped and counted. Nothing is kept per tenant id.
+payload}`). It is dropped and counted instead when that entry would be larger
+than `MAX_ENTRY_BYTES`, or the stream already holds
+`FENGARDE_TENANT_DEADLETTER_MAX` entries. Nothing is kept per tenant id.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -36,9 +38,12 @@ REASON = "tenant_id is not on the deployment's tenant allow-list"   # ws10-seale
 LOG_PER_MIN = 10          # error lines a minute for unlisted tenants
 REFRESH_S = 5.0           # how often the list file is looked at, at most
 ENV_MAX = "FENGARDE_TENANT_DEADLETTER_MAX"
-# Entries per dead-letter stream. A refused SSH event is about 850 bytes an entry, so a full stream is
-# about 8.5 MB, and the seven gated topics together about 60 MB of the homelab overlay's 768 MB of Redis.
+# Entries per dead-letter stream, and the serialized size one refused message may have in it. A refused SSH
+# event is about 850 bytes an entry (a full stream about 8.5 MB); at the size limit a full stream is about
+# 164 MB of the homelab overlay's 768 MB of Redis.
 DEFAULT_MAX = 10_000
+MAX_ENTRY_BYTES = 16 * 1024
+UNTENANTED = object()     # a `tenant_of` answer: this message is not judged
 RECHECK_S = 5.0           # a stream's length is asked from the bus at most this often ...
 RECHECK_WRITES = 500      # ... and again after this many entries of our own
 _WRAPPER_KEYS = frozenset({"topic", "group", "reason", "payload"})
@@ -63,9 +68,11 @@ class TenantGate:
         self.log = log if log is not None else get_logger(service)
         self._lock = threading.Lock()
         self._next_refresh = clock() + refresh_s
-        self._log_window: tuple[float, int] = (clock(), 0)
+        # [window start, lines in it], one for written and one for dropped messages
+        self._log_windows = {True: [clock(), 0], False: [clock(), 0]}
         self.deadlettered = 0
-        self.dropped = 0
+        self.dropped = 0              # the stream was full
+        self.dropped_oversize = 0     # larger than MAX_ENTRY_BYTES
         self.list_errors = 0
         # dead-letter stream -> [length as last known, when asked, own writes since]; one per gated topic
         self._streams: dict[str, list] = {}
@@ -125,7 +132,7 @@ class TenantGate:
                 return None
             payload = payload["payload"]
         tenant = tenant_of(payload)
-        if self.allows(tenant):
+        if tenant is UNTENANTED or self.allows(tenant):
             return payload
         tenant = tenant or "default"
         # the key and the log line must cope with anything JSON can hold
@@ -134,11 +141,15 @@ class TenantGate:
         else:
             name = f"<{type(tenant).__name__}>"
         stream = f"{topic}.deadletter"
-        written = self._room(bus, stream)
-        if written:
-            bus.produce(stream, key=name,
-                        payload={"topic": topic, "group": group, "reason": REASON, "payload": payload})
-        self._count(topic, name, written)
+        entry = {"topic": topic, "group": group, "reason": REASON, "payload": payload}
+        lost = None
+        if len(json.dumps(entry)) > MAX_ENTRY_BYTES:        # the bytes the bus would store
+            lost = f"it is larger than {MAX_ENTRY_BYTES} bytes"
+        elif not self._room(bus, stream):
+            lost = f"the dead-letter stream is full ({ENV_MAX})"
+        else:
+            bus.produce(stream, key=name, payload=entry)
+        self._count(topic, name, lost, oversize=lost is not None and lost.startswith("it is larger"))
         return None
 
     def _room(self, bus: Any, stream: str) -> bool:
@@ -156,26 +167,27 @@ class TenantGate:
             state[2] += 1
             return True
 
-    def _count(self, topic: str, tenant: str, written: bool) -> None:
+    def _count(self, topic: str, tenant: str, lost: str | None, oversize: bool) -> None:
         with self._lock:
-            if written:
+            if lost is None:
                 self.deadlettered += 1
+            elif oversize:
+                self.dropped_oversize += 1
             else:
                 self.dropped += 1
+            window = self._log_windows[lost is None]
             now = self.clock()
-            start, lines = self._log_window
-            if now - start >= 60.0:
-                start, lines = now, 0
-            if lines < LOG_PER_MIN:
-                self.log.error(
-                    "message of a tenant not on the allow-list dead-lettered; add the tenant to the allow-list "
-                    "(FENGARDE_TENANTS or allowed-tenants.txt) and requeue" if written else
-                    "message of a tenant not on the allow-list DROPPED: the dead-letter stream is full "
-                    f"({ENV_MAX}); it cannot be requeued",
-                    topic=topic, tenant=ascii(tenant[:64]), total=self.deadlettered, dropped=self.dropped,
-                    allow_list=self.tenants.source)
-                lines += 1
-            self._log_window = (start, lines)
+            if now - window[0] >= 60.0:
+                window[:] = [now, 0]
+            if window[1] >= LOG_PER_MIN:
+                return
+            window[1] += 1
+            self.log.error(
+                "message of a tenant not on the allow-list dead-lettered; add the tenant to the allow-list "
+                "(FENGARDE_TENANTS or allowed-tenants.txt) and requeue" if lost is None else
+                f"message of a tenant not on the allow-list DROPPED, it cannot be requeued: {lost}",
+                topic=topic, tenant=ascii(tenant[:64]), total=self.deadlettered,
+                dropped=self.dropped + self.dropped_oversize, allow_list=self.tenants.source)
 
     def metrics(self) -> dict:
         with self._lock:
@@ -184,5 +196,6 @@ class TenantGate:
                     "tenants_allowed": len(self.tenants.tenants) if self.enforcing else 0,
                     "unknown_tenant_deadlettered": self.deadlettered,
                     "unknown_tenant_dropped": self.dropped,
+                    "unknown_tenant_dropped_oversize": self.dropped_oversize,
                     "tenant_list_errors": self.list_errors,
                     "tenant_list_stale": int(self.tenants.stale is not None)}

@@ -30,12 +30,17 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
 - While a list is enforced, a message is judged by `tenant or "default"`: one with no tenant passes only if
   `default` is listed; a malformed or non-string tenant is refused. Without a list they are handled as before.
   A webhook is judged by the alert's `tenant_id`, the value the webhook filter reads.
-- **Dead-letter limit:** `FENGARDE_TENANT_DEADLETTER_MAX` (default 10,000 entries per dead-letter stream,
-  other entries in the stream included). A refused message that finds the stream full is **dropped**: acked,
-  not requeueable, counted in `unknown_tenant_dropped`, logged at the same limited rate. No stream is
-  trimmed. A refused SSH event is about 850 bytes an entry, so a full stream is about 8.5 MB; the limit
-  counts entries, not bytes, so large messages take more. The length is asked from the bus at most every
-  5 s or 500 own writes, so several writers can overshoot it by what they add in between. 0 drops all.
+- **`ai.results`** carries no tenant (WS-5's contract): a message without any tenant field goes on as
+  before the list, one with a tenant is judged.
+- **Dead-letter limits:** a refused message is **dropped** (acked, not requeueable, logged under its own
+  limit of 10 lines a minute) when its entry would be larger than 16 KiB serialized
+  (`unknown_tenant_dropped_oversize`) or the stream already holds `FENGARDE_TENANT_DEADLETTER_MAX` entries
+  (default 10,000, other entries in the stream included; `unknown_tenant_dropped`). No stream is trimmed.
+  A refused SSH event is about 850 bytes an entry, so a full stream of them is about 8.5 MB; at the size
+  limit a full stream is about 164 MB, and refused traffic on several topics adds up, which can pass the
+  homelab overlay's 768 MB: lower the entry limit there if that matters. The length is asked from the bus
+  at most every 5 s or 500 own writes, so several writers can overshoot it by what they add in between.
+  0 drops all.
 - The file is looked at no more than every 5 s, on traffic or a `/metrics` scrape. A file that goes away or
   turns unusable while running keeps the previous list (`tenant_list_stale`, `tenant_list_errors`).
   Nothing is saved across restarts, unlike ws10: `FENGARDE_TENANTS_FILE` naming a missing or unusable
@@ -43,7 +48,7 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   that was removed leaves enforcement **off** after a restart. Set `FENGARDE_TENANTS_FILE` to avoid that.
 - **Upgrade note:** an install that already has a list (made for sealing) now has every tenant it leaves
   out refused here and at WS-4, not only left unsealed, including messages with no tenant if `default` is
-  not listed. Refused messages above the dead-letter limit are gone. Check the list before updating.
+  not listed. Refused messages above a dead-letter limit are gone. Check the list before updating.
 - Limits: the triage API's own writes are not checked against the list. A refused message leaves one
   dead-letter entry per consumer group that refuses it (two for a `normalized.events` event: ws3 and ws4;
   two for an alert with webhooks on). WS-6 inventory does not read the list and still stores assets of

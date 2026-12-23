@@ -50,8 +50,9 @@
   the list file). A `normalized.events` message whose `siem.tenant or "default"` is not on it (malformed and
   non-string values included), or whose top-level `tenant_id` names another tenant than `siem.tenant`, is not
   scored, adds no window or lineage state and produces nothing; it goes to `normalized.events.deadletter`,
-  is acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute); above
-  `FENGARDE_TENANT_DEADLETTER_MAX` entries it is dropped instead (`unknown_tenant_dropped`). Without a list
+  is acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute); it is dropped
+  instead when larger than 16 KiB or when the stream holds `FENGARDE_TENANT_DEADLETTER_MAX` entries
+  (`services/ws3-indexer/INTERFACE.md`, "Dead-letter limits"). Without a list
   every tenant is scored
   (`tenant_allow_list_enforced` = 0, one warning at start).
 - Per-tenant rule enablement: `contracts/tenants/<tenant_id>.yml` lists rule ids

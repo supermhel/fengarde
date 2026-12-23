@@ -21,7 +21,7 @@ from storage.memory import MemoryStore  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
-from shared.tenant_gate import TenantGate  # noqa: E402
+from shared.tenant_gate import UNTENANTED, TenantGate  # noqa: E402
 from shared.tenant_allowlist import TenantListError  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
@@ -394,6 +394,19 @@ def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str, tenan
     return cls(handler, gate, bus_factory(), topic, group, tenant_of)
 
 
+def _ai_result_tenant(result):
+    """WS-5's ``ai.results`` carry no tenant (contracts/bus-topics.md): without any
+    tenant field the message goes on as before, with one it is judged."""
+    if isinstance(result, dict) and "tenant_id" not in result:
+        siem = result.get("siem")
+        if not (isinstance(siem, dict) and "tenant" in siem):
+            return UNTENANTED
+    return claimed_tenant(result)
+
+
+_TOPIC_TENANT = {"ai.results": _ai_result_tenant}   # every other topic: claimed_tenant
+
+
 def _webhook_tenant(alert):
     """As webhooks._matches reads it, whatever else the payload looks like."""
     return alert.get("tenant_id") if isinstance(alert, dict) else None
@@ -439,7 +452,7 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     if gate is not None:
         for t in TOPICS:  # not seal.SEAL_TOPICS, see above
             g, h = out[t]
-            out[t] = (g, _gated(h, gate, bus_factory, t, g))
+            out[t] = (g, _gated(h, gate, bus_factory, t, g, _TOPIC_TENANT.get(t, claimed_tenant)))
     return out
 
 
@@ -632,7 +645,8 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
         if gate is not None:
             kept = []
             for msg in msgs:
-                admitted = gate.admit(bus, topic, "cg-index", msg.payload, claimed_tenant)
+                admitted = gate.admit(bus, topic, "cg-index", msg.payload,
+                                      _TOPIC_TENANT.get(topic, claimed_tenant))
                 if admitted is not None:
                     msg.payload = admitted
                     kept.append(msg)

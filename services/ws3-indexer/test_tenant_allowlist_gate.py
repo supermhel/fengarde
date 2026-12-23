@@ -224,6 +224,33 @@ def test_mixed_batch_and_batch_path():
     check(stats["indexed"] == 1, f"run(): only the listed tenant is indexed: {stats}")
 
 
+def test_real_ai_results_pass():
+    """The shape WS-5's own worker produces: no tenant field, no alert_id."""
+    import importlib.util
+
+    ws5_dir = HERE.parent / "ws5-ai"
+    sys.path.append(str(ws5_dir))
+    spec = importlib.util.spec_from_file_location("ws5_main_for_ws3", ws5_dir / "main.py")
+    ws5 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ws5)
+    worker = ws5.AiWorker()
+    results = [worker.handle({"event": event("acme", n), "tier": tier, "event_id": f"e-{n}", "reason": []})
+               for n, tier in enumerate(("llm", "classifier"))]
+    check(all("tenant_id" not in r and "siem" not in r and "alert_id" not in r for r in results),
+          "ai.results carries no tenant field")
+    for store in (Spy(), BulkSpy()):
+        bus, gate, handlers = build({"FENGARDE_TENANTS": "acme"}, store)
+        for result in results:
+            deliver(handlers, "ai.results", result)
+        for result in results:
+            bus.produce("ai.results", key="k", payload=result)
+        ws3.run(bus, store, leaves=False, gate=gate)
+        check(gate.deadlettered == 0 and not drain(bus, "ai.results.deadletter"),
+              f"real ai.results are not refused: {gate.deadlettered}")
+        deliver(handlers, "ai.results", dict(results[0], tenant_id="evil"))
+        check(gate.deadlettered == 1, "an ai.results with a tenant field is judged")
+
+
 def test_seal_topics_are_not_gated():
     """On the wiring itself: a list without `default`, a seal message for a tenant
     that was never listed, stored through the handler build_handlers returns."""

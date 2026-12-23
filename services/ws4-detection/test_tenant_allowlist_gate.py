@@ -162,12 +162,34 @@ def test_dead_letter_limit():
     check(bus.entries[DLQ] == 1000 and gate.deadlettered == 1000, f"the stream stops at the limit: {bus.entries}")
     check(gate.metrics()["unknown_tenant_dropped"] == 2000, "the rest is counted as dropped")
     check(bus.asked <= 4, f"the length is not asked per message: {bus.asked}")
-    check(len(log.lines) <= LOG_PER_MIN, "drops are logged at the limited rate")
+    check(len(log.lines) <= 2 * LOG_PER_MIN, "written and dropped messages are each logged at the limited rate")
     bus.entries[DLQ] = 0                  # requeued and trimmed by the operator
     clock.now = 6
     ws4.detect_one(bus, detector, event("evil", 9999), gate)
     check(bus.entries[DLQ] == 1, "writing resumes once the stream has room")
     check(TenantGate("t", {}, log=Log()).max_entries == 10_000, "the default limit")
+
+
+def test_large_messages_and_drop_log():
+    bus, clock, log = Bus(), Clock(), Log()
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme"}, clock=clock, log=log)
+    detector = ws4.Detector()
+    big = event("evil")
+    big["actor"]["user"]["name"] = "x" * 60_000
+    ws4.detect_one(bus, detector, big, gate)
+    check(not drain(bus, DLQ) and gate.metrics()["unknown_tenant_dropped_oversize"] == 1,
+          "a refused message above the size limit is dropped and counted")
+    ws4.detect_one(bus, detector, event("evil", 2), gate)
+    check(len(drain(bus, DLQ)) == 1, "a small one is still dead-lettered")
+
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme", "FENGARDE_TENANT_DEADLETTER_MAX": "50"},
+                      clock=clock, log=log)
+    log.lines.clear()
+    for i in range(50):
+        ws4.detect_one(bus, detector, event("junk", i), gate)
+    ws4.detect_one(bus, detector, event("globex", 1), gate)
+    check(any("globex" in line[2]["tenant"] for line in log.lines),
+          "the lines of written messages do not use up the limit of dropped ones")
 
 
 def test_unusable_list_refuses_start():
