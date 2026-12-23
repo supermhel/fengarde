@@ -108,7 +108,9 @@ class _Planner:
 
     def _received(self) -> dict[tuple[str, str, str], int]:
         """(doc_type, doc_id, sha) -> the newest leaf WS-10 received after the
-        checkpoint (or since its index began, with no v2 checkpoint)."""
+        checkpoint (or since its index began, with no v2 checkpoint). TileError
+        when a v2 checkpoint's inputs cannot be read: a version waiting for a
+        checkpoint would then read as one WS-10 has no record of."""
         cp = self.cp
         if cp is not None and cp.get("_local"):
             base = cp
@@ -121,7 +123,9 @@ class _Planner:
                     k = (doc_type, doc_id, sh)
                     out[k] = max(index, out.get(k, -1))
         except TileError:
-            pass                                        # no index yet: nothing reads as pending from it
+            if self.v2:
+                raise
+            # no index yet: nothing reads as pending from it
         return out
 
     def on_disk(self, doc_type: str, doc_id: str, li: int, sh: str) -> bool:
@@ -278,21 +282,21 @@ def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
 
     root = tiles_dir if tiles_dir is not None else tiles_root()
     reason = None
-    reader = cp = None
+    reader = cp = planner = None
     if root is None:
         reason = f"WS-10's store is not mounted ({TILES_ENV} unset): WS-3 cannot read what WS-10 sealed"
     else:
         try:
             reader = IndexReader(root, tenant)
             cp = reader.latest_checkpoint()
+            planner = _Planner(store, tenant, reader, cp)
         except TileError as exc:
             reason = f"WS-10's store could not be read: {exc}"
-    if reader is None or reason is not None:
+    if planner is None:
         for key in wanted:
             seals[key] = _unsealed(str(reason))
         return SealPlan(None, seals, reason)
 
-    planner = _Planner(store, tenant, reader, cp)
     for (doc_type, doc_id), h in wanted.items():
         seals[(doc_type, doc_id)] = planner.plan_one(doc_type, doc_id, h)
     checkpoint = None

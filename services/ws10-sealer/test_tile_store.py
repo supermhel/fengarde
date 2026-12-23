@@ -7,6 +7,8 @@ Covers:
   1. Same hashes as the in-memory reference (`shared.sealing.MerkleLog`): the
      `nodes.bin` layout and offsets, the root of every size, and every inclusion
      and consistency proof up to 33 leaves (two power-of-two boundaries) and at 70.
+     Leaves read back for a checkpoint (`checked_leaves`): every range gives its
+     leaves; over any changed leaf or node, those same leaves or an error.
   2. Restart: a log reopened from disk has the same size, roots, proofs and
      checkpoints, and `nodes.bin` is left alone when it is right.
   3. Repair at open: `nodes.bin` missing (a log written before the store), cut,
@@ -125,6 +127,53 @@ def _completion_order(n: int) -> list[tuple[int, int]]:
         for h in range(1, tz + 1):
             order.append((h, (k >> h) - 1))
     return order
+
+
+def test_checked_leaves():
+    """Every pair of ranges gives its own leaves; with one bit of any leaf or
+    node changed on disk, a read is refused or still gives the right leaves."""
+    def read(log: log_store.TenantLog, ranges: list[tuple[int, int]]) -> list[bytes] | None:
+        try:
+            leaf = log.log.checked_leaves(ranges)
+        except tile_store.TreeReadError:
+            return None
+        return [leaf(i) for lo, hi in ranges for i in range(lo, hi)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        hs = hashes(23)
+        for n in (1, 2, 3, 7, 8, 13, 23):
+            log = open_log(Path(tmp), f"t{n}")
+            log.append(hs[:n])
+            cuts = range(n + 1)
+            ranges = [[(a, b)] for a in cuts for b in cuts if a < b]
+            ranges += [[(a, b), (c, d)] for a in cuts for b in cuts for c in cuts for d in (n,) if a < b <= c < d]
+            bad = sum(read(log, r) != [h for lo, hi in r for h in hs[lo:hi]] for r in ranges)
+            check(bad == 0, f"{n} leaves: {bad} of {len(ranges)} reads of unchanged files are wrong or refused")
+        for name in (log_store.LEAVES, log_store.NODES):
+            path = log.dir / name
+            good = path.read_bytes()
+            refused = wrong = missed = 0
+            for at in range(len(good) // 32):
+                path.write_bytes(_flip(good, at * 32 + at % 32))
+                for r in ([(20, 23)], [(5, 12)], [(3, 9), (17, 23)]):
+                    got = read(log, r)
+                    refused += got is None
+                    wrong += got is not None and got != [h for lo, hi in r for h in hs[lo:hi]]
+                    missed += name == log_store.LEAVES and got is not None and any(lo <= at < hi for lo, hi in r)
+            path.write_bytes(good)
+            check(wrong == 0 and missed == 0 and refused > 0,
+                  f"a changed bit in {name}: {wrong} wrong leaves given out, {missed} changed leaves not refused "
+                  f"({refused} refused)")
+            path.unlink()
+            check(read(log, [(5, 12)]) is None, f"{name} gone: refused")
+            path.write_bytes(good)
+        leaf = log.log.checked_leaves([(5, 9)])
+        try:
+            leaf(9)
+            check(False, "a leaf outside the ranges is not given out")
+        except tile_store.TreeReadError:
+            pass
+        check(log.log.checked_leaves([]) is not None, "no range: nothing is read")
 
 
 # --- 2. restart ------------------------------------------------------------------

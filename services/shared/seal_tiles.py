@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -232,6 +233,20 @@ def map_record_hash(decoded: tuple) -> bytes:
     return sealing.map_node_hash(decoded[1], decoded[2])
 
 
+def checked_map_record(rec: bytes, ptr: int, expect: bytes, root: bool = False) -> tuple:
+    """`decode_map_record`, and the record must hash to `expect`: the hash its
+    parent holds for it or, for the root record (`root`), the signed map root.
+    Followed from the root down, every record read is then the one that was
+    signed. WS-10's cut and WS-3's lookup both read through here. An inner
+    node's hash covers its children's hashes, not its two pointers: a changed
+    pointer shows when the record it leads to is read. Raises TileError."""
+    decoded = decode_map_record(rec, ptr)
+    if map_record_hash(decoded) != expect:
+        raise TileError(f"{MAP} root record {ptr} does not match the signed map root" if root else
+                        f"{MAP} record {ptr} does not match the hash its parent holds")
+    return decoded
+
+
 def input_line(index: int, leaf_input: bytes) -> bytes:
     return b"%d %s\n" % (index, leaf_input)
 
@@ -266,8 +281,10 @@ class IndexReader(TileReader):
     """WS-10's per-document index for one tenant, read-only (WS-3's evidence
     route). Every answer is recomputed from what it reads: the newest
     checkpoint's root against the tiles, each input line against
-    `leaves.bin`, each map node against its parent's hash; the caller checks
-    the lookup proof against the checkpoint's signed `map_root`."""
+    `leaves.bin`, each map record on a lookup's path against the hash its
+    parent holds, and the root record against the checkpoint's `map_root`.
+    It holds no key: whether the checkpoint's signature is good is for the
+    package's verifier."""
 
     MAX_TAIL = 64 * 1024
 
@@ -324,45 +341,58 @@ class IndexReader(TileReader):
         """Yield (leaf index, document tuple) for every leaf WS-10 holds an
         input for at or after `cp`'s tree size: received, not yet in a
         checkpoint. Each input is checked against `leaves.bin` at its index;
-        a line that does not match, or a leaf not on disk yet, is skipped."""
+        a line that does not match, or a leaf not on disk yet, is skipped.
+        TileError when the checkpoint's position (it is not signed) is not one
+        in the file, or the file cannot be read."""
         local = cp.get("_local") or {}
         off = local.get("inputs_bytes")
         if not isinstance(off, int) or isinstance(off, bool) or off < 0:
             raise TileError("the checkpoint has no inputs position")
         size = self.size()
+        for line in self._input_lines(off, limit):
+            try:
+                index, leaf_input = parse_input_line(line)
+            except ValueError:
+                continue
+            if index < cp["tree_size"] or index >= size:
+                continue
+            try:
+                if self.leaf_hash_at(index) != sealing.leaf_hash(leaf_input):
+                    continue
+                doc = doc_of_input(leaf_input)
+            except (TileError, ValueError, UnicodeDecodeError):
+                continue
+            if doc is not None:
+                yield index, doc
+
+    def _input_lines(self, off: int, limit: int) -> Iterator[bytes]:
+        """At most `limit` complete lines of `inputs.log` from byte `off` on."""
         try:
-            f = open(self.dir / INPUTS, "rb")
+            with open(self.dir / INPUTS, "rb") as f:
+                if off > f.seek(0, 2):
+                    raise TileError(f"the checkpoint's inputs position is past the end of {INPUTS}")
+                f.seek(off)
+                for _ in range(limit):
+                    line = f.readline(MAX_INPUT_LINE + 1)
+                    if not line.endswith(b"\n"):
+                        return
+                    yield line[:-1]
+        except TileError:
+            raise
         except OSError as exc:
             raise TileError(f"{INPUTS} unreadable: {type(exc).__name__}") from None
-        with f:
-            f.seek(off)
-            n = 0
-            while n < limit:
-                line = f.readline(MAX_INPUT_LINE + 1)
-                if not line.endswith(b"\n"):
-                    return
-                n += 1
-                try:
-                    index, leaf_input = parse_input_line(line[:-1])
-                except ValueError:
-                    continue
-                if index < cp["tree_size"] or index >= size:
-                    continue
-                try:
-                    if self.leaf_hash_at(index) != sealing.leaf_hash(leaf_input):
-                        continue
-                    doc = doc_of_input(leaf_input)
-                except (TileError, ValueError, UnicodeDecodeError):
-                    continue
-                if doc is not None:
-                    yield index, doc
 
     def map_lookup(self, cp: dict, key: bytes) -> dict:
         """The lookup proof of `key` in the map of checkpoint `cp` (a v2
         checkpoint), read from `map.bin`: {"siblings", "found", "other"} as
-        `sealing.map_lookup` gives it. Raises TileError when the file does not
-        hold a consistent path; the caller checks the proof against the
-        signed `map_root`."""
+        `sealing.map_lookup` gives it. Raises TileError unless every record
+        on the path matches, from the checkpoint's signed `map_root` down
+        (the position of the root record is not signed), so a proof it
+        returns always verifies against that root."""
+        try:
+            expect = bytes.fromhex(cp["map_root"])
+        except (KeyError, TypeError, ValueError):
+            raise TileError("the checkpoint signs no map root") from None
         local = cp.get("_local") or {}
         ptr = local.get("map_ptr")
         nrec = local.get("map_records")
@@ -370,6 +400,8 @@ class IndexReader(TileReader):
             raise TileError("the checkpoint has no map position")
         siblings: list[bytes] = []
         if ptr == -1:
+            if expect != sealing.MAP_EMPTY:
+                raise TileError("the checkpoint's map position names an empty map, its signed map root does not")
             return {"siblings": siblings, "found": None, "other": None}
         if not 0 <= ptr < nrec:
             raise TileError("the checkpoint's map position is out of range")
@@ -378,12 +410,9 @@ class IndexReader(TileReader):
         except OSError as exc:
             raise TileError(f"{MAP} unreadable: {type(exc).__name__}") from None
         with f:
-            expect: bytes | None = None
             for depth in range(sealing.MAP_KEY_BITS + 1):
                 f.seek(ptr * MAP_REC)
-                rec = decode_map_record(f.read(MAP_REC), ptr)
-                if expect is not None and map_record_hash(rec) != expect:
-                    raise TileError(f"{MAP} record {ptr} does not match its parent")
+                rec = checked_map_record(f.read(MAP_REC), ptr, expect, root=depth == 0)
                 if rec[0] == "entry":
                     _, k, li, sh = rec
                     if k == key:
