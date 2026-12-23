@@ -46,7 +46,7 @@ import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
 import tail_file  # noqa: E402
 import tail_record  # noqa: E402
-from fault_disk import accept, close_logs, temp_store  # noqa: E402
+from fault_disk import accept, close_logs, snapshot, temp_store  # noqa: E402
 
 FAILS: list[str] = []
 T0 = 1_750_000_000_000
@@ -76,10 +76,6 @@ def leaf_msg(doc_id: str, tenant: str = "t1") -> dict:
 
 def start(root: Path, fast: bool) -> sl.Sealer:
     return sl.Sealer(root, KEYS, allow_test_signer=True, defer_verify=fast)
-
-
-def snapshot(root: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def tdir(root: Path, tenant: str = "t1") -> Path:
@@ -241,7 +237,7 @@ def uncounted_line(root: Path, *, tail: bool = True, newline: bool = True, n: in
 def opens(root: Path, fast: bool, who: str, *, cut_leaves: int = 0, set_aside: tuple[str, ...] = (), size: int,
           checkpoints: int) -> None:
     who = f"{who} ({'fast' if fast else 'full'} open)"
-    before = snapshot(tdir(root))
+    before = {os.path.basename(p): data for p, data in snapshot(tdir(root)).items()}
     try:
         s = start(root, fast)
     except Exception as exc:  # noqa: BLE001 -- a failure of the test
@@ -673,7 +669,7 @@ def test_first_message(stores: Stores) -> None:
         err = r.service.handle_batch([leaf_msg("n", "t2")])[0]
         if halt:
             now = snapshot(d)
-            check(err is not None and len(r.fatal) == 1 and "may only create a log" in now.pop(log_store.HALT, b"").decode()
+            check(err is not None and len(r.fatal) == 1 and "may only create a log" in now.pop(str(d / log_store.HALT), b"").decode()
                   and now == before, f"a first message where there is {what}: HALT, nothing else written ({err!r})")
         else:
             check(err is None and not r.fatal and r.service.sealer.tenant("t2").size == 1,

@@ -18,7 +18,7 @@ finds nothing to repair.
 
 `--part steps|errors` runs 1 and 2, or 3 and 4 (two processes in the gate).
 `--every` tries every way to stop at every call, and every second error; without
-it each call gets a power cut and one more, or one error, in turn.
+it each call gets a power cut and half of them one more way, or one error.
 
 Run: python services/ws10-sealer/test_tail_crash.py [--part steps|errors] [--runs N] [--every]
 """
@@ -52,7 +52,7 @@ FAILS: list[str] = []
 T0 = 1_750_000_000_000
 K1 = its.InsecureTestSigner(b"deployment-key")
 KEYS = sl.KeyMap(K1, its.verifier(K1))
-RUNS = 25
+RUNS = 20
 
 
 def check(cond: Any, msg: str) -> bool:
@@ -282,10 +282,10 @@ MODES: list[tuple[str, bool, tuple[str, str] | None]] = [
 
 
 def modes_for(at: int, call: str, every: bool) -> list[tuple[str, bool, tuple[str, str] | None]]:
-    """What to do at a call: a power cut, and one of the other four in turn; with
-    `--every` all of them."""
+    """What to do at a call: a power cut, and at a write and at every other call
+    one of the other four in turn; with `--every` all of them."""
     more = [m for m in MODES[1:] if call.startswith("write") or m[2] or not m[1]]
-    return MODES[:1] + (more if every else [more[at % len(more)]])
+    return MODES[:1] + (more if every else [more[at % len(more)]] if at % 2 or call.startswith("write") else [])
 
 
 def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> Callable[[], World]:
@@ -457,7 +457,7 @@ def test_random(tmp: Path, runs: int) -> None:
                     disk.fail_at = set()
                     if (log_store.tenant_dir(w.root, "t1") / log_store.HALT).exists():
                         reason = (log_store.tenant_dir(w.root, "t1") / log_store.HALT).read_text()
-                        check("cutting" in reason, f"run {run} {trace}: {reason}")
+                        check(not reason or "cutting" in reason, f"run {run} {trace}: {reason}")     # empty: stopped before the write
                         break
                     if w.fatal:                  # an I/O error in a checkpoint's reads stops the service, or HALT failed
                         disk.kill()

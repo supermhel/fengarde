@@ -61,6 +61,12 @@ def accept(root: Path, keys: Any) -> None:
         assert accept_unsigned.run(root, keys, yes=True, tenant=None) == 0
 
 
+def snapshot(root: Path) -> dict[str, bytes]:
+    """Every file under `root` but the store lock."""
+    return {os.path.join(at, name): Path(at, name).read_bytes()
+            for at, _, names in os.walk(root) for name in names if name != ".lock"}
+
+
 @contextlib.contextmanager
 def temp_store() -> Iterator[str]:
     """`tempfile.TemporaryDirectory`, with `close_logs` before the removal."""

@@ -5,7 +5,7 @@
 WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 **Amendment 2** (accepted 2026-12-23 in PR #359, with the owner's answers; only step 1 built): compacting WS-10's map;
 see "Amendment 2" below.
-**Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; only step 1 built): signing the entries that
+**Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
@@ -1065,8 +1065,8 @@ Recommendation: (a). Consequence: the latest release date, but both limits are a
 
 ## Amendment 3: signing the entries that wait for a checkpoint (accepted 2026-12-23)
 
-**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after an external security review). Only
-step 1 is built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
+**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after an external security review). Steps
+1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
 of their own, and that this blocks the next release. It lands before step 2 of Amendment 2 (compacting the map).
 
 ### In short
