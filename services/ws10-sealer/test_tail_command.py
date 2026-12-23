@@ -6,9 +6,11 @@
      refuses the store: by the marker, and without the marker by the line with
      `tail: 1`.
   2. The command stopped or failed at every call, with the power lost or not,
-     also where the last entries of the old code were not on disk yet. The same
-     command again ends in a store that opens with every entry.
-  3. What it refuses, without a change on disk.
+     also where the last entries of the old code were not on disk: not written
+     yet, or lost by a failed fsync, so that only the page cache has them. The
+     same command again ends in a store that opens with every entry.
+  3. What it refuses, without a change on disk. The list names every cut and
+     move, in the same words with and without `--yes`.
   4. `--tenant ID`: one log that a start refuses, for each reason; a crash at
      every call; what it refuses.
   5. The options and exit codes of `main.py`, with an Ed25519 key.
@@ -28,6 +30,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -250,28 +253,31 @@ def test_old_store(tmp: Path) -> Path:
 # --- 2. and 4. a crash at every call --------------------------------------------------------------------
 
 def crash_everywhere(tmp: Path, origin: Path, name: str, damage: Callable[[Path], None], tenant: str | None,
-                     unsynced: Callable[[Path], None] | None = None, *, sizes: dict[str, int]) -> int:
+                     unsynced: Callable[[Path, FaultDisk], None] | None = None, *, sizes: dict[str, int]) -> int:
     """The command stopped, or an error, at each call. `unsynced`: entries that
     are in the page cache only when the command starts."""
     n = at = 0
-    calls = 1
+    calls, names = 1, [""]
     while at <= calls:
         more = ("error", "killed", "power cut, half on disk")
-        for mode in ("power cut", *(more if "--every" in sys.argv else more[at % 5:][:1])) if at else ("power cut",):
+        named = names[at - 2:at] == [f"rename to {TAIL}", "fsync the directory"]    # a record whose name is not on disk yet
+        some = more if "--every" in sys.argv else ("killed",) if named else more[at % 5:][:1]
+        for mode in ("power cut", *some) if at else ("power cut",):
             n += 1
             root = Path(shutil.copytree(origin, tmp / f"{name}-{n}"))
             damage(root)
             with FaultDisk() as disk:
                 if unsynced:
-                    unsynced(root)
+                    unsynced(root, disk)
                 like = Path(shutil.copytree(root, tmp / f"{name}-{n}-like"))
+                on_disk = {os.path.relpath(p, root): inode.disk for p, inode in disk.entries.items()}
                 who = f"{name}: {mode} at call {at}"
                 disk.arm(stop_at=at if at and mode != "error" else None, half="half" in mode,
                          fail_at={at} if mode == "error" else ())
                 try:
                     code, said = command(root, tenant=tenant)
                     if at == 0:
-                        calls = len(disk.calls)
+                        calls, names = len(disk.calls), disk.calls
                     check(code == (2 if mode == "error" else 0) or (at == calls and mode == "error"),
                           f"{who} of {calls}: exit {code} ({said})")
                 except Stop:
@@ -286,6 +292,8 @@ def crash_everywhere(tmp: Path, origin: Path, name: str, damage: Callable[[Path]
                 if unsynced and at and mode.startswith("power"):
                     shutil.rmtree(like)                  # what only the page cache had is lost with it, before it was accepted
                     like = Path(shutil.copytree(origin, like))
+                    for path, data in on_disk.items():
+                        (like / path).write_bytes(data)
                 marker = tail_file.read_marker(root)
                 if tenant is None and marker != tail_file.READY:
                     start_refused(root, who)
@@ -308,14 +316,27 @@ def crash_everywhere(tmp: Path, origin: Path, name: str, damage: Callable[[Path]
     return n
 
 
-def waiting_in_the_page_cache(root: Path) -> None:
-    """Two more entries of t2, one of them waiting for its fsync since the old
-    WS-10 was killed."""
+def waiting_in_the_page_cache(root: Path, disk: FaultDisk) -> None:
+    """One more entry of t2, waiting for its fsync since the old WS-10 was killed.
+    And in t1 the newest checkpoint line and what waits for one: the old WS-10's
+    fsync of it failed, so a new fsync succeeds without writing it."""
     x = doc("t2", "late")
     d = tdir(root, "t2")
     for name, data in ((st.INPUTS, st.input_line(2, x)), (st.LEAVES, sealing.leaf_hash(x))):
         with log_store.open(d / name, "ab", buffering=0) as f:       # type: ignore[attr-defined]
             f.write(data)
+    d = tdir(root, "t1")
+    lines = (d / st.INPUTS).read_bytes().splitlines(True)
+    for name, keep in ((st.INPUTS, len(b"".join(lines[:-3]))), (st.LEAVES, 5 * 32), (st.CATCHUP, 0), (st.CHECKPOINTS, 0)):
+        data = (d / name).read_bytes()
+        with log_store.open(d / name, "r+b", buffering=0) as f:      # type: ignore[attr-defined]
+            f.truncate(keep)
+            os.fsync(f.fileno())
+            f.seek(keep)
+            f.write(data[keep:])
+            disk.fail_fsync(name)
+            with contextlib.suppress(OSError):
+                os.fsync(f.fileno())
 
 
 # --- 3. refusals ----------------------------------------------------------------------------------------
@@ -385,6 +406,44 @@ def test_refusals(tmp: Path, origin: Path) -> None:
     tail_file.write_marker(root, tail_file.ACCEPTING)
     (tdir(root, "t1") / TAIL).unlink()
     refuses(root, "marker `accepting`, --tenant", "did not finish on this store", "t1")
+
+
+def test_list(tmp: Path, origin: Path) -> None:
+    def listed(root: Path, tenant: str | None, who: str, words: tuple[str, ...]) -> None:
+        d, before = tdir(root, "t1"), snapshot(root)
+        code, said = command(root, yes=False, tenant=tenant)
+        check(code == 0 and snapshot(root) == before, f"{who}: the list changes nothing ({code}, {said})")
+        plan = re.findall(r"with --yes: (.*)", said)
+        check(len(plan) == len(words) and all(w in p for w, p in zip(words, plan)), f"{who}: the list names all of it ({said})")
+        code, done = command(root, tenant=tenant)
+        check(code == 0 and done.startswith(said.split(accept_unsigned.NOTE)[0]), f"{who}: --yes prints the same list ({done})")
+        check(re.sub(r"(torn|refused)-\d+", r"\1-<ns>", "\n".join(re.findall("done: (.*)", done))).split("\n") == plan,
+              f"{who}: and does what it says ({done})")
+        lost = {p.name: before[str(p)][len(p.read_bytes()):] for p in map(Path, before) if p.parent == d
+                and p.name not in (TAIL, log_store.NODES) and len(p.read_bytes()) < len(before[str(p)])}
+        check(lost == {p.name.split(".torn-")[0]: p.read_bytes() for p in d.glob("*.torn-*")}
+              and all(f"({len(data)} bytes) moved to {name}.torn-<ns>" in said for name, data in lost.items()),
+              f"{who}: what is cut is in the copies, and the sizes in the list are right ({sorted(lost)})")
+        start(root).close()
+
+    def cut(root: Path) -> None:
+        d = tdir(root, "t1")
+        (d / st.INPUTS).write_bytes(b"".join((d / st.INPUTS).read_bytes().splitlines(True)[:-2]) + b"7 [to")
+        with open(d / st.CATCHUP, "ab") as f:
+            f.write(b"1 [torn")
+    every = ("nodes.bin: written again", "leaves.bin: 2 leaves without an input line in inputs.log (64 bytes)",
+             "inputs.log: ", "catchup.log: ")
+    root = Path(shutil.copytree(origin, tmp / "list"))
+    cut(root)
+    with open(tdir(root, "t1") / st.CHECKPOINTS, "ab") as f:
+        f.write(b'{"body":')
+    listed(root, None, "a store of the old code with torn files", (*every, "checkpoints.jsonl: a partial checkpoint line"))
+    root = Path(shutil.copytree(origin, tmp / "list-one"))
+    assert command(root)[0] == 0
+    cut(root)
+    line = tdir(root, "t1") / st.CHECKPOINTS
+    line.write_bytes(line.read_bytes()[:-1])
+    listed(root, "t1", "--tenant, input lines removed", (*every, "checkpoints.jsonl: kept a complete", f"{TAIL}: kept as"))
 
 
 # --- 4. one log -----------------------------------------------------------------------------------------
@@ -468,9 +527,10 @@ def test_main(tmp: Path) -> None:
         f.unlink()
     env = {"SEAL_STORE_DIR": str(root), "SEAL_KEY_FILE": str(key), "SEAL_TRUSTED_KEYS_FILE": ""}
 
+    said = io.StringIO()
+
     def run(*argv: str) -> int:
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
             try:
                 return ws10.main(list(argv))
             except SystemExit as exc:
@@ -482,6 +542,9 @@ def test_main(tmp: Path) -> None:
     check(run("--accept-unsigned", "--tenant", "t1", "--yes") == 2 and snapshot(root) == before, "--tenant on such a store: exit 2")
     check(run("--accept-unsigned", "--yes") == 0, "--yes: exit 0")
     check(run("--accept-unsigned", "--yes") == 2, "a second time: exit 2")
+    with mock.patch.object(tail_file, "open_file_limit", lambda: tail_file.SPARE_FILES):
+        check(run() == 2 and "too many open files; not starting (1 logs need up to 65 open files" in said.getvalue(),
+              f"more logs than files may be open: exit 2 and the reason ({said.getvalue()[-300:]})")
     lock, sealer = ws10.open_sealer(root, sl.KeyMap(signer, ws10.load_trusted(signer, None).verify))
     check(sealer.tenant("t1").size == 1, "the service opens the store")
     sealer.close()
@@ -503,7 +566,8 @@ def main() -> int:
                              sizes={"t1": SIZES["t1"], "t2": 3})
         lap(f"{n} runs of the command, stopped or failed")
         test_refusals(tmp, origin)
-        lap("refusals")
+        test_list(tmp, origin)
+        lap("refusals and the list")
         n += test_one_log(tmp, origin)
         lap("one log")
         test_main(tmp)

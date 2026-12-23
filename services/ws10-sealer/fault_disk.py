@@ -21,6 +21,8 @@ It takes the place of `open`, `os.fsync`, `os.replace`, `os.mkdir`, `os.unlink`
 and the two names of the directory fsync, for the modules that write the store.
 Not covered: the `published` file (a hint), the store lock, and the directory
 of the store itself, taken as on disk (in Compose it is a volume's mount point).
+A write of these modules that goes past the layer (`os.open`, `Path.write_bytes`,
+`os.rename`, ...) would be counted nowhere: the end of the layer fails on it.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import gc
 import io
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -75,6 +78,31 @@ def temp_store() -> Iterator[str]:
             yield tmp
         finally:
             close_logs()
+
+
+STORE_MODULES = ("accept_unsigned", "log_store", "seal_index", "sealer", "tail_file", "tile_store")
+WRITE_EVENTS = ("os.link", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.symlink", "os.truncate")
+EXEMPT = ("write_published", "_no_follow")       # the hint; the opener of a file that `_open` opens
+_watched: list[list[str]] = []                   # the layers in use: what went past them
+
+
+def _watch(event: str, args: tuple) -> None:
+    """An audit hook (it cannot be removed): whether a store module opens a file
+    for writing, or changes a name, other than through the layer."""
+    if not _watched or not (event in WRITE_EVENTS or event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR)):
+        return
+    frame: Any = sys._getframe(1)
+    while frame is not None:
+        module, function = frame.f_globals.get("__name__"), frame.f_code.co_name
+        if module in (__name__, "store_lock") or function in EXEMPT:
+            return
+        if module in STORE_MODULES:
+            _watched[-1].append(f"{module}.{function}: {event} {args[0]}")
+            return
+        frame = frame.f_back
+
+
+sys.addaudithook(_watch)
 
 
 class Stop(BaseException):
@@ -167,12 +195,16 @@ class FaultDisk:
     def __enter__(self) -> "FaultDisk":
         for p in self._patches:
             p.start()
+        self._past: list[str] = []
+        _watched.append(self._past)
         return self
 
     def __exit__(self, *exc: Any) -> None:
+        _watched.remove(self._past)
         for p in reversed(self._patches):
             p.stop()
         self.kill()
+        assert not self._past, f"written past the fault layer: {self._past}"
 
     # --- what a test does --------------------------------------------------------
     def fail_fsync(self, name: str) -> None:
