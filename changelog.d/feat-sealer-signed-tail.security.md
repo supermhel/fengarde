@@ -17,7 +17,8 @@
   - Checkpoints, bus messages, evidence packages and `fengarde-verify` do not change.
   - Not stopped by it: an earlier state of the directory put back together with its record, the loss of the last batch,
     a store made to look as if it had never been upgraded, and a host admin with the key. The storage warning stays.
-  - Cost on one Windows laptop (NVMe, NTFS): BENCH. Not measured on Linux.
+  - Cost on one Windows laptop (NVMe, NTFS): 3.2 ms more per batch in the median, 12 ms at worst (1,000 batches of
+    100); the start of a log of a million leaves with 10,000 waiting took 0.44 s. Not measured on Linux.
   - Tests: `test_tail_start.py`, `test_tail_command.py`, `test_tail_crash.py` (the product's code stopped or failed at
     every write, fsync and rename, with unsynced writes lost) and `test_tail_record.py` in `services/ws10-sealer/`.
 - **Evidence sealing: a retry after a failed first write of a log file fsyncs the directory again.** Before, the file's

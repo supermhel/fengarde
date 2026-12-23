@@ -8,7 +8,7 @@ the product code and an Ed25519 key made for the run. Not in the gate.
      with half a batch behind the record, as a kill leaves it: at most 2 s.
 
 Name the machine, the drive and the file system with the numbers, and run it on
-an idle machine. About a minute, most of it to build the log.
+an idle machine. About two minutes, half of them to build the log.
 
 Run: python services/ws10-sealer/bench_tail.py [--leaves 1000000] [--dir DIR]
 """

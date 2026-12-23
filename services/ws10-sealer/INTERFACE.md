@@ -340,7 +340,11 @@ service, and exit with 0, or 2 when they refuse.
   that is gone completely, which looks like a new tenant.
 - A host admin with the key, and changes from before the first record of an upgraded store.
 
-**Cost:** BENCH
+**Cost** (`bench_tail.py`, 2026-12-23, one Windows laptop: i5-8365U, NVMe SSD, NTFS, Python 3.13, `cryptography` 49;
+other work ran at the same time, and Linux is not measured): the record took 3.2 ms in the median and 12.0 ms at worst
+over 1,000 batches of 100 leaves, whose append and fsyncs took 10.7 ms without it; 3.1 to 3.5 ms in the median for
+batches of 1, 13 and 500. The start of a log of a million leaves with 10,000 waiting took 0.43 s, and 0.44 s with half
+a batch behind the record.
 
 ## Configuration
 
