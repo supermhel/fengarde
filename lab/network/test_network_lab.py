@@ -415,7 +415,7 @@ def test_later_capture(tmp: Path):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             ok(start.main(["capture"]) == 1, "NEGATIVE: start.py completes a run after a later capture")
-        run = next(p for p in check.RUNS.iterdir() if p.name != later)
+        run = next(p for p in check.RUNS.iterdir() if p.is_dir() and p.name != later)   # not attempts.log
         ok("later capture" in said.getvalue() and not list(run.glob("*-zeek/SHA256SUMS.txt")),
            "NEGATIVE: start.py sealed it, or did not say why not")
         codes["suricata"], said = 0, io.StringIO()
