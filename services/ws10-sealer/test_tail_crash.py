@@ -18,7 +18,7 @@ finds nothing to repair.
 
 `--part steps|errors` runs 1 and 2, or 3 and 4 (two processes in the gate).
 `--every` tries every way to stop at every call, and every second error; without
-it each call gets a power cut and half of them one more way, or one error.
+it each call gets the ones that matter there, and one error.
 
 Run: python services/ws10-sealer/test_tail_crash.py [--part steps|errors] [--runs N] [--every]
 """
@@ -282,10 +282,17 @@ MODES: list[tuple[str, bool, tuple[str, str] | None]] = [
 
 
 def modes_for(at: int, call: str, every: bool) -> list[tuple[str, bool, tuple[str, str] | None]]:
-    """What to do at a call: a power cut, and at a write and at every other call
-    one of the other four in turn; with `--every` all of them."""
-    more = [m for m in MODES[1:] if call.startswith("write") or m[2] or not m[1]]
-    return MODES[:1] + (more if every else [more[at % len(more)]] if at % 2 or call.startswith("write") else [])
+    """What to do at a call. With `--every` all of it, without it what can matter
+    there: a write is torn; before an fsync the data is in the page cache only,
+    which a kill keeps for the next start and a power cut loses."""
+    power, killed, killed_half, power_half, zeros = MODES
+    if every:
+        return [m for m in MODES if m is not killed_half or call.startswith("write")]
+    if call.startswith("write"):
+        return [power_half, killed_half]
+    if call.startswith("fsync ") and call != "fsync the directory":
+        return [power, killed] + [zeros] * (at % 2)
+    return [power] + [zeros] * (at % 2)
 
 
 def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> Callable[[], World]:
@@ -349,6 +356,8 @@ def test_steps(tmp: Path, every: bool) -> None:
         started = step not in (restart, restart_full)
         do = step if started else (lambda w, fast=step is restart: w.start(fast))
         _, calls = run_case(case, started, do, name, 0, False, None)
+        run_case(case, started, do, f"{name}, a power cut after it", 0, False, ("lost", "lost"))
+        n[name] += 1
         for at, call in enumerate(calls, 1):
             for mode, half, cut in modes_for(at, call, every):
                 reached, _ = run_case(case, started, do, f"{name}, {mode} at call {at} ({call})", at, half, cut)
@@ -376,6 +385,15 @@ def test_steps(tmp: Path, every: bool) -> None:
     print(f"  crashes: {sum(n.values())} ({', '.join(f'{k} {v}' for k, v in n.items())})")
 
 
+def one_error(at: int, call: str) -> tuple[int | None, ...]:
+    """What follows an error at a call: nothing (None), the end of the process (0),
+    or a second error this many calls later. After a failed fsync of a record
+    the next start finds in the page cache what is not on disk."""
+    if call == "fsync tail.sig":
+        return (0,)
+    return (None,) if call.startswith("write") else ((2, None, 1, 4)[at % 4],)
+
+
 def test_errors(tmp: Path, every: bool) -> None:
     """An error at each call; then the service goes on as in operation (the
     message comes again, the reopen is retried), or is killed. Then a power cut."""
@@ -387,7 +405,7 @@ def test_errors(tmp: Path, every: bool) -> None:
         do = step if started else World.start
         _, calls = run_case(case, started, do, name, 0, False, None)
         for at in range(1, len(calls) + 1):
-            for more in (None, 0, 1, 2, 4, 7) if every else (None, 0, 2, 1, 4)[at % 5:][:1]:
+            for more in (None, 0, 1, 2, 4, 7) if every else one_error(at, calls[at - 1]):
                 who = f"{name}, an error at call {at} ({calls[at - 1]})" + (
                     "" if more is None else f" and {more} later" if more else ", killed after it")
                 w = case()
@@ -417,6 +435,29 @@ def test_errors(tmp: Path, every: bool) -> None:
                     disk.kill()
                     shutil.rmtree(w.root)
                 n += 1
+    # The fsync of a record fails although the record gets to disk: it says more than the last ack. Then a stop at each
+    # call of the reopen, which must not cut the files before a newer record says less.
+    for name, base, step in (("batch", in_use, leaf_batch), ("catch-up", caught_up, catch_up), ("checkpoint", in_use, tick)):
+        case = prepare(tmp, f"kept {name}", base, "")
+        _, calls = run_case(case, True, step, name, 0, False, None)
+        at = max(i for i, call in enumerate(calls, 1) if call == "fsync tail.sig")
+        for later in range(1, 40):
+            who = f"{name}, the record on disk although its fsync failed, stopped {later} call(s) later, a power cut"
+            w = case()
+            with FaultDisk() as disk:
+                w.start()
+                disk.arm(fail_at={at}, stop_at=at + later, keep_failed=True)
+                how = crashed(w, step)
+                if how != "stopped":
+                    how = crashed(w, step)       # the reopen may come with the next message
+                disk.power_cut(names="lost", data="kept")
+                if check(crashed(w, World.start) == "done", f"{who}: the next start opens"):
+                    w.promises_kept(who, disk)
+                disk.kill()
+            shutil.rmtree(w.root)
+            n += 1
+            if how != "stopped":
+                break
     print(f"  errors: {n} (and {sum(halted.values())} halts after a cut-back that failed too)")
 
 
@@ -433,7 +474,8 @@ def test_random(tmp: Path, runs: int) -> None:
                 for _ in range(12):
                     what = rng.choice(["batch", "batch", "batch", "catch-up", "tick", "tick", "poison", "restart"])
                     disk.arm(stop_at=rng.randrange(1, 22) if rng.random() < 0.3 else None, half=rng.random() < 0.5,
-                             fail_at={rng.randrange(1, 16) for _ in range(rng.choice([0, 0, 1, 2]))})
+                             fail_at={rng.randrange(1, 16) for _ in range(rng.choice([0, 0, 1, 2]))},
+                             keep_failed=rng.random() < 0.4)
                     trace.append(f"{what} stop={disk.stop_at} fail={sorted(disk.fail_at)}")
                     steps += 1
                     new = [msg(f"r{run}-{doc + i}") if rng.random() < 0.7 else msg(f"d{rng.randrange(6)}", 100 * run + doc + i)

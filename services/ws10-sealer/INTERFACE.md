@@ -310,7 +310,7 @@ that WS-10 writes after every batch and every checkpoint, before the receipts an
 | It finds | It does |
 |---|---|
 | Exactly what the record says | Opens |
-| The same, and at most one batch (500 leaves, 1,000 catch-up lines) and one checkpoint line more | No crash leaves more. Those leaves and lines were never acknowledged: they are moved to `*.torn-<ns>`, logged, and counted in the metric `tail_cut_leaves` (leaves set aside by the open logs' last open); their messages come again. A whole checkpoint line is kept and counted, a torn one set aside |
+| The same, and at most one batch (500 leaves, 1,000 catch-up lines) and one checkpoint line more | No crash leaves more. Those leaves and lines were never acknowledged: they are moved to `*.torn-<ns>`, logged, and counted in the metric `tail_cut_leaves` (leaves set aside since WS-10 started, at that start or a reopen); their messages come again. A whole checkpoint line is kept and counted, a torn one set aside |
 | More than that; fewer entries; an entry, a gap or the last counted checkpoint line changed; a record older than the newest checkpoint | Refuses |
 | No whole record, two with the same counter, a record of another tenant or store, or of a key that is not configured | Refuses. After a key rotation the retired key must be in `SEAL_TRUSTED_KEYS_FILE` |
 | A checkpoint line without `tail: 1` after the last counted one | Refuses: an older WS-10 wrote it |

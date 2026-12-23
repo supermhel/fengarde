@@ -99,6 +99,11 @@ def _apply(data: bytes, ops: Iterable[tuple[int, bytes | None]]) -> bytes:
     return bytes(out)
 
 
+def _half(data: bytes) -> bytes:
+    """Half of a write, not counting the zeros that fill up a slot of `tail.sig`."""
+    return data[:len(data.rstrip(b"\0")) // 2]
+
+
 class _File:
     def __init__(self, disk: "FaultDisk", f: Any, inode: _Inode, name: str, append: bool):
         self._disk, self._f, self._inode, self._name, self._append = disk, f, inode, name, append
@@ -106,7 +111,7 @@ class _File:
     def write(self, data: Any) -> int:
         data = bytes(data)
         what = self._disk._call(f"write {self._name}", half=True)
-        part = data[:len(data) // 2] if what else data
+        part = _half(data) if what else data
         self._f.flush()
         start = os.fstat(self._f.fileno()).st_size if self._append else self._f.tell()
         self._f.write(part)
@@ -147,6 +152,7 @@ class FaultDisk:
         self.stop_at: int | None = None
         self.half = False
         self.fail_at: set[int] = set()
+        self.keep_failed = False
         self.dead = False
         self._fail: list[str] = []
         real = (os.replace, os.mkdir, os.unlink)
@@ -173,9 +179,13 @@ class FaultDisk:
         """The next fsync of a file of this name fails and loses its writes."""
         self._fail.append(name)
 
-    def arm(self, stop_at: int | None = None, half: bool = False, fail_at: Iterable[int] = ()) -> None:
-        """Count the calls from 1 again, and stop or fail at these."""
+    def arm(self, stop_at: int | None = None, half: bool = False, fail_at: Iterable[int] = (),
+            keep_failed: bool = False) -> None:
+        """Count the calls from 1 again, and stop or fail at these. A failed fsync
+        loses its writes; with `keep_failed` they reach the disk later, as after
+        an error that did not concern all of them."""
         self.calls, self.stop_at, self.half, self.fail_at = [], stop_at, half, set(fail_at)
+        self.keep_failed = keep_failed
 
     def kill(self) -> None:
         """The process ends; the page cache stays, and with it what is not on disk
@@ -187,9 +197,9 @@ class FaultDisk:
 
     def power_cut(self, names: str = "lost", data: str = "lost") -> None:
         """The disk is what is left. The kernel may have written more than it was
-        asked for: with `names="kept"` every directory entry, with `data="half"`
-        the first half of each file's waiting writes, with `data="zeros"` the
-        new file sizes, but not the bytes."""
+        asked for: with `names="kept"` every directory entry, with `data="kept"`
+        every waiting write, with `data="half"` the first half of each file's,
+        with `data="zeros"` the new file sizes, but not the bytes."""
         self.kill()
         kept = self.seen if names == "kept" else self.entries
         for path in {*self.seen, *self.entries}:
@@ -202,8 +212,10 @@ class FaultDisk:
                 todo = inode.pending[:(len(inode.pending) + 1) // 2]
                 if todo:
                     at, last = todo.pop()
-                    todo.append((at, last and last[:len(last) // 2]))
+                    todo.append((at, last and _half(last)))
                 inode.disk = _apply(inode.disk, todo)
+            elif data == "kept":
+                inode.disk = _apply(inode.disk, inode.pending)
             elif data == "zeros":
                 size = max([len(inode.disk)] + [at + len(new or b"") for at, new in inode.pending])
                 inode.disk = inode.disk.ljust(size, b"\0")
@@ -272,7 +284,8 @@ class FaultDisk:
                 self._fail.remove(f._name)
                 raise OSError(5, "Input/output error")
         except OSError:
-            f._inode.pending, f._inode.lost = [], True
+            if not self.keep_failed:
+                f._inode.pending, f._inode.lost = [], True
             raise
         f._inode.disk = _apply(f._inode.disk, f._inode.pending)
         f._inode.pending = []

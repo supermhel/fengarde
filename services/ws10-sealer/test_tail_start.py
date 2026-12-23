@@ -128,6 +128,25 @@ def with_catch_up(root: Path) -> None:
     s.close()
 
 
+def with_v1_lines(root: Path) -> None:
+    """Two checkpoints from before the index, without `local`."""
+    s = start(root, False)
+    lines = b""
+    for i, leaf in enumerate(OLDER[:3]):
+        s.append("t1", [leaf], T0)
+        s.tenant("t1").sync()
+        if i < 2:
+            body = sealing.checkpoint_body(tenant_id="t1", kind="regular", store="local", tree_size=i + 1,
+                                           root_hash=s.tenant("t1").log.root().hex(), time_ms=T0 + i, key_id=K1.key_id)
+            lines += json.dumps({"body": body.decode(), "sig": K1.sign(body).hex()}, separators=(",", ":"),
+                                sort_keys=True).encode() + b"\n"
+    s.close()
+    (tdir(root) / st.INPUTS).unlink()
+    (tdir(root) / st.CHECKPOINTS).write_bytes(lines)
+    accept(root, KEYS)
+
+
+V1 = "v1 checkpoints"
 STORES = {"checkpoints and a gap": with_checkpoints, "no checkpoint": without_checkpoint, "catch-up": with_catch_up}
 
 
@@ -136,7 +155,7 @@ class Stores:
 
     def __init__(self, tmp: Path):
         self.tmp = tmp
-        for name, build in STORES.items():
+        for name, build in (*STORES.items(), (V1, with_v1_lines)):
             build(tmp / name)
 
     def copy(self, name: str) -> Path:
@@ -473,6 +492,7 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         ("the newest checkpoint line replaced by the older one", (CP,), line(st.CHECKPOINTS, lambda ls: [ls[0], ls[0]])),
         ("the older checkpoint line removed", (CP,), line(st.CHECKPOINTS, lambda ls: ls[1:])),
         ("the older checkpoint line replaced by the newest one", (CP,), line(st.CHECKPOINTS, lambda ls: [ls[1], ls[1]])),
+        ("the older of two v1 checkpoint lines removed", (V1,), line(st.CHECKPOINTS, lambda ls: ls[1:])),
         ("a copy of the older checkpoint line added", (CP,), line(st.CHECKPOINTS, lambda ls: ls + [ls[0]])),
         ("checkpoints.jsonl gone", (CP, UP), lambda d: (d / st.CHECKPOINTS).unlink()),
         ("tail.sig gone", every, lambda d: (d / TAIL).unlink()),
@@ -492,6 +512,8 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         *((f"a signed record with another {k}", (CP,), lambda d, k=k, v=v: put_record(d, held={k: v}))
           for k, v in (("size", 8), ("root_hash", "00" * 32), ("inputs_bytes", 700), ("last_gap", 6), ("checkpoints", 1),
                        ("last_checkpoint", "00" * 32))),
+        ("a signed record whose inputs end one line early", (CP,),
+         lambda d: put_record(d, held={"inputs_bytes": record_before_last(d)["inputs_bytes"]})),
         ("a signed record with another catchup_bytes", (UP,), lambda d: put_record(d, held={"catchup_bytes": 10})),
     ]
 

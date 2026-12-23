@@ -1,0 +1,24 @@
+- **Upgrade note (evidence sealer, ADR-013 Amendment 3): an existing `ws10-sealer` store needs one command.** After the
+  upgrade the sealer refuses a store that has entries but no signed tail records, and nothing is sealed until you have
+  run it; new documents wait on the bus. Stop WS-10 first, run `python main.py --accept-unsigned` in its container, read
+  the list, run it again with `--yes`, and start WS-10. There is no way back to an older WS-10 on the same store, only a
+  copy from before. The steps are at the top of `services/ws10-sealer/INTERFACE.md`. A new store needs nothing.
+- **Evidence sealing: what waits for the next checkpoint is signed too.** After every batch and every checkpoint, before
+  the receipts and the ack, `ws10-sealer` writes a small signed record of what the log holds (`tail.sig`: the leaves and
+  their root, where the input files end, the number of checkpoint lines and the last one). A start compares the files
+  with it.
+  - Entries or checkpoint lines that were changed or removed while the sealer was stopped: the start is refused (exit
+    2) and the log is not changed. The same for a log whose record is missing, damaged, or signed for another tenant.
+  - At most one batch past the record, as a crash leaves it: it was never acknowledged. It is moved to a `*.torn-<ns>`
+    file, logged and counted in the new metric `tail_cut_leaves`, and its messages are delivered again.
+  - A marker file in the store's root, and `tail: 1` in the unsigned part of each checkpoint line, make an older WS-10
+    refuse the store. A backup must include the marker.
+  - `--accept-unsigned --tenant ID` accepts one log whose record is lost, after an incident.
+  - Checkpoints, bus messages, evidence packages and `fengarde-verify` do not change.
+  - Not stopped by it: an earlier state of the directory put back together with its record, the loss of the last batch,
+    a store made to look as if it had never been upgraded, and a host admin with the key. The storage warning stays.
+  - Cost on one Windows laptop (NVMe, NTFS): BENCH. Not measured on Linux.
+  - Tests: `test_tail_start.py`, `test_tail_command.py`, `test_tail_crash.py` (the product's code stopped or failed at
+    every write, fsync and rename, with unsynced writes lost) and `test_tail_record.py` in `services/ws10-sealer/`.
+- **Evidence sealing: a retry after a failed first write of a log file fsyncs the directory again.** Before, the file's
+  name could be missing after a power cut although its entries had been acknowledged.
