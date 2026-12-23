@@ -3,6 +3,8 @@
 **Status:** Accepted (2026-12-03), with the owner's answers to the six open questions (see "Owner answers").
 **Amendment 1** (accepted 2026-12-16, with the owner's answers): the newest version under the signature and a
 WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
+**Amendment 3** (proposed 2026-12-23, one owner question open, not reviewed, nothing built): signing the entries that
+wait for a checkpoint; see "Amendment 3" below. (Amendment 2, compacting WS-10's map, is proposed in PR #358.)
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -645,6 +647,261 @@ another tenant enters the package. This closes a cross-tenant read, not only a v
    package, and no release is tagged until compaction lands.** Until then `map_bytes` (the largest tenant's
    `map.bin`, in bytes) is reported on WS-10's `/metrics` so an operator sees the growth (about 816 MB a day
    at the measured rate).
+
+## Amendment 3 (proposed): signing the entries that wait for a checkpoint
+
+**Status:** proposed 2026-12-23, **not accepted**. Nothing is built and no claim changes. The owner decided that WS-10
+signs its waiting entries too, in a PR and a security review of their own, and that this blocks the next release. It
+lands before step 2 of Amendment 2 (compacting the map; PR #358, also proposed).
+
+### In short
+
+- After each batch WS-10 signs one small **tail record**: how many leaves the log holds, their root, and where the
+  input files end. It goes to disk after the batch and before the receipts and the ack.
+- A start compares the files with the record. Entries that changed or are gone: the start is refused. Entries past the
+  record were never acknowledged: they are set aside, and their messages come again.
+- A log without a record is refused too, so a deleted record does not pass as an old store. An existing store needs one
+  command after the upgrade (the owner question at the end).
+- Cost on the test machine: about 3 ms more per batch. Checkpoints, packages and `fengarde-verify` do not change.
+- **Not stopped:** an earlier state of the directory put back with its record, and a host admin with the key.
+
+### What is wrong today
+
+A checkpoint signs the log about every 60 s or 10,000 leaves. Until then nothing signed says what the waiting entries
+were. A running WS-10 remembers what it fsynced (`log_store.Held`, #355); a new process has nothing to compare with and
+takes the waiting entries as they stand on disk (INTERFACE.md, "Not seen"). The same holds for files that somebody put
+into the directory of a tenant that has no open log yet: the tenant's first message opens them, and the next checkpoint
+signs them. This needs write access to the store, which the storage warning excludes, so no claim is broken.
+
+### Threat model (changes only)
+
+| Actor | Today | After this amendment |
+|---|---|---|
+| Writer on the store, without the key | A change to waiting entries made while WS-10 is stopped, or not noticed before it stops, is signed later | The start is refused. The same for removed entries, a removed or edited record, and a record of another tenant |
+| The same, files placed for a tenant without an open log | Opened by the first message and signed | At a start: refused, no valid record. While WS-10 runs: the first message may only create a log; one that is already there is refused, with `HALT`, because it could hold an old record that is valid |
+| The same, putting back an earlier state **with its record** | Opens, hides everything since | **Not stopped.** Changed content does not get signed this way, but acknowledged entries can disappear (Part 4) |
+| Compromised WS-10, or host admin with the key | Sign anything | Unchanged |
+| OpenSearch writer, holder of a package | - | Unchanged: neither sees the record |
+
+### Part 1: what is signed
+
+The signed bytes are the tag `fengarde.seal.tail.v1`, a zero byte, and this canonical JSON:
+
+| Field | Meaning |
+|---|---|
+| `tenant_id`, `store`, `key_id` | As in a checkpoint |
+| `seq` | Counts the records of this log; tells the newer of two |
+| `size`, `root_hash` | The leaves of the whole log, and their RFC 9162 root |
+| `inputs_bytes`, `catchup_bytes`, `last_gap` | Where `inputs.log` and `catchup.log` end, and the highest leaf stored without its input |
+
+The root fixes every leaf, and a leaf's hash fixes its input line. The numbers say what no hash shows: a line dropped,
+added or turned into a gap. These are exactly the values of `Held`: the record is `Held`, signed and on disk.
+
+- **Key:** the deployment key, through the same key map, production allow-list and test-signer guard as checkpoints.
+  After a rotation the retired public key must be listed, as for old checkpoints. A signing service over the network
+  (not built) would add its delay to every batch; since the record names its key, it could then use a local key of its
+  own without a new format.
+- **It cannot pass as a checkpoint:** a checkpoint body is JSON and starts with `{`, a record starts with the tag.
+  Every check, `fengarde-verify` included, rebuilds the checkpoint body from its fields under a checkpoint scheme, so
+  no field value gives the bytes of a record. The other way round, a checkpoint signature fails on a record.
+- **It cannot be reused:** the tenant and the store kind are signed, and the root covers the log from leaf 0. A record
+  fits only a log of the same tenant with exactly the same leaves and lines: a state of that log.
+- **It is not evidence.** It says what WS-10 had stored, not that the log was verified. It is never published.
+
+### Part 2: when it is written
+
+`tail.sig` has a fixed size of 8 KB: two slots of 4,096 bytes, each with one record (about 500 bytes) and its
+signature. A new record goes into the slot that does **not** hold the last good one. The file is created with its first
+record before the log's first leaf, stays open with the log, and never grows. Per batch:
+
+1. append the inputs, the leaves and the nodes (as today);
+2. fsync `inputs.log`, then `leaves.bin` (as today);
+3. **sign the record, write it, fsync it;** only then set `held`, and `durable_size` after it;
+4. publish the receipts, then ack (as today).
+
+Catch-up lines get a record after their own fsync, before they are acked. A record never says more than what is
+fsynced, and a checkpoint, which syncs first, never covers more than the record.
+
+| Crash | On disk | The next start |
+|---|---|---|
+| In step 1 or 2, or before step 3 | The record says the state before the batch; the files may be longer, torn, or filled with anything past it | Sets aside what lies past the record. The batch was not acked, so it comes again |
+| While the record is written | That slot is torn, the other one is whole | The same |
+| After step 3, before the ack | The record equals the files | Opens. The messages come again, are found as duplicates, and their receipts go out |
+| During a start | As before that start | The same start again |
+| While a new log is created | No leaf and no checkpoint | The creation is finished |
+
+Two rules that are easy to miss:
+
+- **A start writes the record it accepted again, byte for byte, into its own slot and fsyncs it.** After a failed fsync
+  the page cache can show a record that never reached the disk. Writing the same bytes cannot damage a good one.
+- **After a failed write or fsync of the record, the reopen first writes a record of what `Held` says, then cuts the
+  files.** The other way round, a crash in between leaves a record that says more than the files: refused.
+
+**Checked with a model, not with the product:** a scratch script ran 40,000 random sequences of batches, kills, power
+cuts (any prefix of a file's unsynced writes survives) and failed fsyncs whose data is lost although later ones
+succeed. No start was refused and no acked entry was lost. Without any one of these rules it fails: record after the
+leaves' fsync, ack after the record, two slots, and the two rules above. The first draft wrote a new record into the
+other slot at a start; the model showed that this can lose both. The model has no checkpoints and no catch-up lines.
+
+**Windows and Linux.** The slot is overwritten in place, so no directory entry and no file size changes, and a power
+cut cannot bring back an older file. A drive that damages neighbouring sectors when it loses power could hit both slots
+**[UNVERIFIED]**; the start then refuses. Creating the file has today's Windows limit (a directory cannot be fsynced).
+
+### Part 3: what a start does
+
+It takes the valid record with the higher `seq`. Valid means: canonical, this tenant, this store kind, signed by a
+trusted key.
+
+| Record | Files | Start |
+|---|---|---|
+| Valid | Exactly what it says | Opens |
+| Valid | What it says, and more (record older than the files) | Moves the rest to `*.torn-<ns>`, logs and counts it (`tail_cut_leaves`), opens |
+| Valid | Fewer leaves or lines (record newer than the files), or a difference inside | **Refused** |
+| Valid, but covers less than the newest checkpoint | Any | **Refused:** no crash leaves this |
+| One slot empty or not valid | Any | The other one counts, as above |
+| Missing, or no valid slot | No leaf and no checkpoint | A new log: created |
+| Missing, or no valid slot | Leaves or checkpoints | **Refused.** The message names both causes, an upgrade or a removed record |
+
+Refused means: nothing on disk is changed and WS-10 does not start (exit 2), for any tenant, as with every log that
+does not verify today. It needs no `HALT`: the record stays, so every later start refuses too.
+
+**Migration.** `main.py --accept-unsigned` lists every log without a record: its leaves, how many wait for a
+checkpoint, and the time of the last one. With `--yes` it makes the checks a start makes today and writes the first
+record. What waited is then accepted as it stands, once. With `--tenant ID` it does the same for one log whose record
+does not fit, after an incident when the original files are lost; the old record is kept beside it. It needs the key
+and the store lock, and refuses while `HALT` exists.
+
+**Going back to an older WS-10.** An older version would append without a record, and a later start of the new one
+would cut those acked entries. So checkpoint lines get `tail: 1` in their unsigned `local` object, and the first one is
+due as soon as the log has passed its verify. An older WS-10 refuses a line with a key it does not know. This guards
+against mistakes, not against an attacker, who could remove it: the table above does not rely on it.
+
+### Part 4: what it cannot stop
+
+- **An earlier state, put back with its record,** opens cleanly: the whole directory, or the files cut to a record that
+  was true once. Entries since then are gone, and nothing on this disk says so. If the newest version of a document was
+  among them, the next checkpoint names its **older** version as the newest. Only the receipts in OpenSearch tell.
+- `tail.sig` itself holds the record before the last, so the last batch (at most 500 leaves or 1,000 catch-up lines)
+  can be lost this way without an older copy. The start logs what it cuts.
+- A tenant directory that is removed completely looks like a new tenant.
+- **A host admin with the key** can sign any record and any checkpoint.
+- Changes made before the first record of an upgraded store, and entries that never reached WS-10.
+
+The storage warning stays word for word.
+
+### Cost, measured
+
+Scratch scripts (not committed) on one Windows laptop (i5-8365U, NVMe SSD, NTFS, Python 3.13, `cryptography` 49, not
+the pinned 51), 2026-12-23, on cfb4eb34, with the real `Sealer` and `Ed25519Signer`, without the bus. Other work ran at
+the same time. Two runs of 200 batches per size; a range gives both runs. Redis hands over at most 100 messages per
+read, redeliveries up to 500.
+
+| Leaves in the batch | Batch today, median | Record (sign, write, fsync), median | Record, worst | Leaves a second, today | With the record |
+|---|---|---|---|---|---|
+| 1 | 9.9 to 11.6 ms | 2.7 to 2.8 ms | 19.2 ms | 79 to 95 | 61 to 74 |
+| 13 | 10.9 ms | 2.7 ms | 10.5 ms | 1,111 to 1,135 | 870 to 903 |
+| 100 | 15.7 to 16.6 ms | 2.9 to 3.0 ms | 13.6 ms | 5,933 to 6,006 | 4,989 to 5,008 |
+| 500 | 26.1 to 27.0 ms | 2.7 to 2.8 ms | 16.6 ms | 18,206 to 18,681 | 16,316 to 16,861 |
+
+- **Signing is 0.2 ms of it** (median; worst 7.2 ms), the fsync is the rest. A check at a start takes 0.2 ms too.
+- While one batch is written, the next one fills up, so a low rate has small batches and a high rate full ones. 5,000
+  leaves a second is far above the 13 of Amendment 1, and above the about 200 that 100 events a second make.
+- **The file must stay open.** Opening it for each record took 5 to 17 ms, depending on the run. Keeping WS-10's other
+  files open too saved about 5 ms per batch of 100 (nothing at 13), more than the record costs: a possible follow-up.
+- **Linux is [UNVERIFIED]**: not run for this proposal. Step 3 measures it.
+- **Recommendation: sign every batch.**
+
+### Effect on the rest
+
+- **Packages, `fengarde-verify`, bus messages, signed checkpoints:** none.
+- **WS-3's reader:** none. It does not open `tail.sig`, ignores the new `local` key, and `pending` means what it did.
+- **`Held`:** stays. A running WS-10 trusts its memory more than the record. After a refused reopen, the record on disk
+  now makes a later start refuse as well, also when `HALT` could not be written.
+- **Fast open:** reads the waiting leaves and lines only up to the record, compares, and cuts what lies past it itself.
+  A torn leaf or input line no longer forces the full open, which can take over an hour after a year **[estimate]**.
+- **Deferred verify:** unchanged; nothing is signed as a checkpoint before it passes. Records are signed before it: the
+  start has compared the tree with a signed root, and each new record adds only what this process appended.
+- **Backups:** a copy made while WS-10 runs can mix moments; a start then refuses it or cuts its last entries. Copy a
+  snapshot, or stop WS-10.
+- **Amendment 2:** both add keys to `local`; its step 2 extends the list that `tail` starts. Its steps 4 and 5 build on
+  the start above. A map update computed outside the lock (step 6) keeps the rule that a checkpoint never covers more
+  than the record. It deletes only map files, so it never touches `tail.sig`.
+
+### Options compared
+
+| | Per batch | Why not |
+|---|---|---|
+| **1. Ed25519 record, two slots, every batch (recommended)** | about 3 ms | - |
+| 2. A keyed MAC instead of the signature | 0.05 instead of 0.2 ms, the same fsync | Saves 5% and needs a second secret; the record can no longer be checked with the public key |
+| 3. Sign at most every n ms and hold the acks back | Fewer fsyncs at a high rate | Batches already fill up by themselves. Every receipt waits up to n ms longer |
+| 4. Write the record as a line of `inputs.log` | No extra fsync | The file is never pruned and would grow with every batch; WS-3 and the compaction read it; after a crash the leaves have to be rebuilt from it |
+| 5. Replace the file each time (new file, then rename) | 7 to 8 ms, on Linux a directory fsync on top | Leaves no older record, but on Windows a power cut can bring one back **after** the ack |
+| 6. A real checkpoint for every batch | About 0.5 ms per document for the map update, so 50 ms at 100 **[estimate from Amendment 1]** | Too slow, and a line, path copies and a bus message per batch |
+| 7. A marker in the signed checkpoint, so that old stores need no command | - | A new checkpoint scheme: every `fengarde-verify` would have to be upgraded. An unsigned marker can be removed |
+
+### Three smaller findings (step 1)
+
+Confirmed on cfb4eb34 with synthetic data, the third by reading the code:
+
+1. `log_store._index_replay` turns every `OSError` into an integrity error, so one read error on `inputs.log` during a
+   reopen stops the service. Fix: an I/O error stays one, the reopen is retried and the comparison kept, as for
+   `leaves.bin`. A missing file stays a verdict.
+2. A failed first write of the `tenant` file leaves an empty file, and every later start is refused. Fix: write it
+   under another name, then rename. An empty one in a directory without leaves and checkpoints is replaced.
+3. `sync` sets `durable_size` before `held`. After an exception in between, a leaf counts as durable that a later
+   reopen would cut. Fix: `held` first.
+
+### Test plan
+
+| Test | How |
+|---|---|
+| Crash at each step | A child process exits hard at each point of Part 2, and the record write is cut at every byte. The next start opens, every acked leaf is there with its input, redelivery gives each leaf once |
+| Failed writes | An error at each write and fsync, and again during the reopen, then a crash. No start is refused |
+| Every row of Part 3 | Both opens (fast and full), with and without a checkpoint, with catch-up lines and with a gap. A refused store is byte for byte as before |
+| Tampering while stopped | A changed, removed, added, reordered leaf with its line; a line turned into a gap and back; a changed `#from`; a record from another tenant or an unknown key; both slots damaged. Refused each time |
+| Not a checkpoint | A record's signature in a checkpoint line, a bus message and a package, and a checkpoint's in a record: refused each time |
+| First message | Files placed before the start and while WS-10 runs, with and without a valid record |
+| Migration | A store written by cfb4eb34: refused, listed, accepted, sealed; then an older WS-10 refuses it |
+| Known limit, pinned | An earlier state with its record opens. The pinned test of today (checkpoint and leaves removed) becomes a refusal |
+| Every check is needed | One source mutation per check: signature, tag, tenant, store, root, size, each of the three numbers, not older than the checkpoint, missing record, first message; and per ordering rule of Part 2. A test must fail for each |
+
+**Pass criteria:** all of the above on Linux in the gate, the file tests also on Windows; packages exported before the
+change verify after it, and `fengarde-verify` is not touched; 1,000 batches of 100 on an idle machine: record at most 5
+ms median and 50 ms worst; the start of a log of a million leaves with 10,000 waiting takes at most 2 s, also after a
+crash in the middle of a batch.
+
+### Steps, each its own PR
+
+| Step | Scope | Size |
+|---|---|---|
+| 1 | The three findings, and: a tenant's first message may only create a log (a retried reopen is not one). No format change | S |
+| 2 | The record: signed bytes, slots, choosing the newer one. A pure module with tests, not used yet | S |
+| 3 | Writing it, both opens, the reopen, `--accept-unsigned`, `tail: 1`, metrics, `INTERFACE.md`, the crash and tamper tests, the measured numbers. **Security review.** In one PR: writing without checking protects nothing | L |
+
+All three come before the release and before step 2 of Amendment 2.
+
+### What stays out, each with its path to yes
+
+| Item | Path to yes |
+|---|---|
+| An earlier state put back with its record | A copy of the newest record on another volume (a setting, small) notices a restored store as long as only one of the two is restored. Against a host admin: WP-6, WP-7 |
+| Entries lost that way, listed | A command that compares WS-3's receipts with the log's size |
+| Host admin, compromised WS-10 | WP-6, WP-7 (unchanged) |
+
+### Owner question
+
+**What should happen at the first start after the upgrade, when an existing store has no record yet?** No tagged
+release runs WS-10 (v0.13.0 holds only its library), so this concerns installations from `main`.
+
+- (a) *Refuse, until the operator runs one command.* It shows how many entries wait and accepts them once. A record
+  missing later always means that something is wrong.
+- (b) *Accept by itself, with an error in the log.* No work at the upgrade. But whoever removes the record then gets
+  the same treatment: the gap stays open for anyone who can write to the store.
+- (c) *Start over:* move old stores aside. Nothing unsigned is accepted, but the documents sealed so far lose their
+  proofs for new packages.
+
+Recommendation: (a). Consequence: after the upgrade sealing stands still until somebody runs the command. New documents
+wait on the bus and are sealed afterwards. The upgrade notes have to say it at the top.
 
 ## Owner sign-off checklist
 
