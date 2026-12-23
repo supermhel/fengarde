@@ -50,11 +50,14 @@ MIN = 60_000
 RESOLVER, RESOLVER_2, TARGET = "198.51.100.53", "198.51.100.54", "198.51.100.80"
 #: The planned network half: 3 variants x 6 connections x (3 bursts - 1) = 36 links.
 PLAN_NET = dict(sg.NETWORK_PLAN)
+if hashlib.sha256(json.dumps(sg.NETWORK_PLAN, sort_keys=True).encode()).hexdigest() != sg.NETWORK_PLAN_SHA256:
+    raise AssertionError("the network plan changed: it must not change after recording")
 NET_LINKS = sg.planned_links()["network_flow"]
 
 
 # One capture goes through ws2 and ws4 once: many checks below change only the truth file or the shuffle.
-_RUN_NETWORK, _PROCESS_CASE, _DONE = sg.run_network, sg.process_case, {}
+_RUN_NETWORK, _PROCESS_CASE = sg.run_network, sg.process_case
+_DONE: dict = {}
 
 
 def _run_network(cap):
@@ -84,6 +87,8 @@ def _correlate(alerts):
 
 
 sg.rl.correlate = _correlate
+# The simulated captures are dated in the past (ws4 drops future events), before the plan was fixed.
+PLAN_SINCE, sg.PLAN_SINCE_MS = sg.PLAN_SINCE_MS, 0
 # Each capture gets a new Detector (new state); only the parsed rule files are shared.
 _WS4 = sg.rl.ws4_module()
 _load_rules = functools.lru_cache(maxsize=None)(_WS4.load_rules)
@@ -102,7 +107,8 @@ def conversations(stories: int, conns: int, rounds: int, *, udp: tuple = (), lat
     """The made-up plan: conversations with the times of their DNS queries. The connections take turns, one burst each per
     round. Variant 1: another client asks for names at the same time. Variant 2: two DNS servers. Variant 3: the second
     half of the connections starts on the source ports of the first half, after those are closed. ``udp``: variants that
-    use UDP. ``late_ms``: how far the bursts start behind the full minute (+4 s)."""
+    use UDP. ``late_ms``: how far the bursts start behind the full minute (+4 s). Between its first and last burst every
+    connection sends one fixed name per 2-minute slot, 75 s after the slot's burst start (the note's idle rule)."""
     end = T0 + (1 + 2 * conns * rounds) * MIN
     background = {"key": "background", "s": None, "proto": "udp", "a": ["192.0.2.99", 50_000], "b": [RESOLVER, 53],
                   "first": T0, "last": end, "queries": [(0, t) for t in range(T0, end + 1, 20_000)]}
@@ -117,7 +123,11 @@ def conversations(stories: int, conns: int, rounds: int, *, udp: tuple = (), lat
         for c in range(conns):
             slots = [(r, (c // turn) * turn * rounds + r * turn + c % turn) for r in range(rounds)]
             qs = [(r, T0 + (1 + 2 * slot) * MIN + 4_000 + late_ms + i * 1_200) for r, slot in slots for i in range(41)]
-            out.append({"key": f"{s}-dns{c}", "s": s, "conn": c, "proto": "udp" if s in udp else "tcp",
+            keep = [(r, T0 + (1 + 2 * k) * MIN + 4_000 + late_ms + 75_000 + c * 200)
+                    for r, slot in slots for k in range(slot, slots[r + 1][1] if r + 1 < rounds else slot + 1)]
+            qs = sorted(qs + keep, key=lambda q: q[1])
+            out.append({"key": f"{s}-dns{c}", "s": s, "conn": c, "keep": [t for _r, t in keep],
+                        "proto": "udp" if s in udp else "tcp",
                         "a": [client, 40_000 + c % turn],
                         "b": [RESOLVER_2 if s == 2 and c % 2 else RESOLVER, 53],
                         "first": qs[0][1], "last": qs[-1][1] + 40, "queries": qs})
@@ -125,6 +135,8 @@ def conversations(stories: int, conns: int, rounds: int, *, udp: tuple = (), lat
 
 
 def _name(conv: dict, t: int) -> str:
+    if t in conv.get("keep", ()):
+        return f"keepalive.fblab-n{conv['s']}.example"
     return f"{_digest(conv['key'] + str(t))[:12]}.fblab-n{conv['s']}.example"
 
 
@@ -549,6 +561,58 @@ def test_which_counts(tmp: Path, folder: Path):
     check("dns.2.log" in why, f"NEGATIVE: a summed file of an unknown name is refused ({why})")
 
 
+def test_refusals(tmp: Path, folder: Path):
+    """Ties, captures from before the plan or without workload.json, and damaged ones."""
+    small = dict(churn_units=0, deep_chains=0, swap_shapes=False)
+    win = windows(folder)
+    later = windows(kit.build_capture(tmp / "later", "KITHOST-B", started_min=60, **small)[0])
+    convs = conversations(**PLAN_NET)
+    zeek, doc = zeek_logs(convs), truth_doc(convs)
+    net = sg.load_network(write(tmp / "a-run", zeek, doc), 0)
+
+    def reread(name, sha=None, later_ms=0):   # another reading: one row fewer, so the sensor files differ
+        got = sg.load_network(write(tmp / name, {**zeek, "dns.log": zeek["dns.log"][:-1]},
+                                    {**doc, "source": {**doc["source"], "sha256": sha or doc["source"]["sha256"]}}), 0)
+        t = got["truth"]
+        moved = tuple(sg.nt.Conversation(c.id, c.storyline, c.proto, c.ends, c.first_ms + later_ms, c.last_ms + later_ms)
+                      for c in t.conversations)
+        return {**got, "truth": sg.nt.FlowTruth(t.source_sha256, t.reader, True, t.storylines, moved)}
+
+    for name, other, needle in (("one packet file", reread("b-run", later_ms=60_000), "same packet file"),
+                                ("one start time", reread("c-run", sha="1" * 64), "same start time")):
+        why = refused(lambda: sg.grade([], [net, other]))
+        check(needle in why, f"NEGATIVE: two Zeek captures with {name} are refused ({why})")
+    twin = {**later, "meta": {**later["meta"], "started_ms": win["meta"]["started_ms"]}}
+    why = refused(lambda: sg.grade([win, twin], []))
+    check("same start time" in why, f"NEGATIVE: two Windows captures with one start time are refused ({why})")
+
+    check(PLAN_SINCE == sg._utc_ms("2026-12-23T00:00:00Z"), "the plans date from 2026-12-23")
+    old = {**win, "meta": {**win["meta"], "started_ms": PLAN_SINCE - 1, "plan_sha256": "0" * 64}}
+    new = {**later, "meta": {**later["meta"], "started_ms": PLAN_SINCE}}
+    bare = {**new, "name": "bare", "files": {}, "meta": {**new["meta"], "workload": False, "started_ms": None}}
+    try:
+        sg.PLAN_SINCE_MS = PLAN_SINCE
+        res = sg.grade([old, new, bare], [net])
+    finally:
+        sg.PLAN_SINCE_MS = 0
+    rows = [(r["state"], r["counted"]) for r in res["captures"]]
+    check(rows == [(sg.BEFORE_PLAN, False), ("complete", True), ("no workload.json, not graded", False),
+                   (sg.BEFORE_PLAN, False)] and res["other_captures"] == [],
+          f"NEGATIVE: captures from before the plan or without workload.json are listed, never counted ({rows})")
+
+    broken = kit.build_capture(tmp / "broken", "KITHOST-C", started_min=120, **small)[0]
+    with (broken / "records.ndjson").open("a", encoding="utf-8") as f:
+        f.write("\n")
+    bad = windows(broken)
+    res = sg.grade([win, bad], [])
+    check([(r["state"], r["counted"]) for r in res["captures"]] == [("complete", True), (sg.DAMAGED, False)]
+          and res["other_captures"] == [], f"a damaged later capture is listed and not graded ({res['captures']})")
+    earlier = {**bad, "meta": {**bad["meta"], "started_ms": 0}}
+    for name, given in (("alone", [bad]), ("the earlier one", [later, earlier])):
+        why = refused(lambda: sg.grade(given, []))
+        check("damaged" in why, f"NEGATIVE: a damaged capture that would count ({name}) stops the run ({why})")
+
+
 def test_cli(tmp: Path, windows: Path, network: Path):
     out = tmp / "out.json"
 
@@ -594,6 +658,8 @@ if __name__ == "__main__":
         test_shuffle_margin(root, win)
         (root / "counts").mkdir()
         test_which_counts(root / "counts", win)
+        (root / "refusals").mkdir()
+        test_refusals(root / "refusals", win)
         for i, test in enumerate((test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed)):
             (root / str(i)).mkdir()
             test(root / str(i))

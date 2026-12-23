@@ -251,7 +251,7 @@ def test_host_script_and_files():
             check(ln.strip().startswith("throw"), "Enable-WindowsOptionalFeature may appear only inside the error message")
     check("WindowsSandbox.exe" in hc and "Containers-DisposableClientVM" in hc, "host script must name the feature and exe")
     for src in ("sandbox-capture.ps1", "sysmon-lab.xml", "fb-lab.conf", "Sysmon64.exe", "fluent-bit", "fblab-common.ps1",
-                "fblab-workload.ps1", "fblab-plan.json"):
+                "fblab-workload.ps1", "fblab-stoptree.ps1", "fblab-plan.json"):
         check(src in hc, f"staging must copy {src}")
     # only switches and integers reach the sandbox command line
     arg_lines = [ln.strip() for ln in hc.splitlines() if "$capArgs +=" in ln]

@@ -1009,7 +1009,9 @@ capture, by the start time in their own metadata, count for the gate. All others
 included, are reported next to them and never pooled. Zeek is the sensor that counts; Suricata is reported separately.
 The grader lists every capture it is given with its time and state. A capture that was made and not handed to it cannot
 be noticed by it: the operator lists every attempt. The plan must not change after recording: the grader refuses a
-counted Windows capture whose `kit_plan_sha256` or per-marker attack differs from the repo's plan.
+counted Windows capture whose `kit_plan_sha256` or per-marker attack differs from the repo's plan. The grader trusts
+these times. Captures made before 2026-12-23 do not count. Two captures it cannot put in order are refused, and a
+damaged capture that would count stops the run; a later damaged one is listed.
 
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
 direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.

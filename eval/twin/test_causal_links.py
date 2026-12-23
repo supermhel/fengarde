@@ -337,7 +337,7 @@ def test_gate() -> None:
 def pooled_as(matched: int, predicted: int, gradable: int, forward: int) -> list:
     """Enough data by every count (4 equal storylines, 2 bases), with the POOLED rates given as counts."""
     q, rest = divmod(gradable, 4)
-    out = []
+    out: list[dict[str, Any]] = []
     for i, name in enumerate("ABCD"):
         n = q + (rest if i == 0 else 0)
         m, p, f = (matched, predicted, forward) if i == 0 else (0, 0, 0)   # the pool only sees the sums

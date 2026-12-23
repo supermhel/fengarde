@@ -153,8 +153,9 @@ simulation). The gate uses the fixed seed 7, and real key values differ from sim
   doubled alerts push the network share above 40 %.
 - No DNS query on another connection until 65 s after a burst starts. In the simulation (first plan,
   48 links), one such query per burst left 0 gradable links and 48 wrong ones.
-- Keep idle connections open with TCP keep-alive or one fixed name in the quiet part. The DNS server must allow 120 s
-  idle time, and the sensors must not end a flow earlier (Zeek: TCP 5 min, UDP 1 min **[UNVERIFIED]**). UDP is
+- TCP keep-alive does not reset a DNS server's idle limit. Send one fixed name on every open connection in each
+  2-minute slot, after second 65. Server idle limit: at least 300 s. Before recording, try one connection with two
+  bursts 12 minutes apart; Zeek must keep one `uid`. List it as a trial. UDP is
   therefore left out.
 
 ## 5. Controls
@@ -183,7 +184,8 @@ wrong of 118), not 95 % confidence about new attacks. Repeats add links, not evi
 
 **Which capture counts** (owner decision of 2026-12-23). The first complete Windows capture and the first complete
 network capture, by the start time in their own metadata. All others, failed or incomplete attempts included, are
-reported next to them and never pooled. Zeek is the sensor that counts; Suricata is reported separately. A capture that
+reported next to them and never pooled. The grader trusts these times. Captures made before 2026-12-23
+do not count. Zeek is the sensor that counts; Suricata is reported separately. A capture that
 was made and not handed to the grader cannot be noticed by it: the operator lists every attempt. The plan must not
 change after recording: the grader refuses a counted Windows capture recorded with another `fblab-plan.json`.
 

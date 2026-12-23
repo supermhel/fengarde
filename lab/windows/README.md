@@ -64,7 +64,7 @@ guard. The redesigned capture:
    Everything is local and harmless. Tasks, user and services are deleted again. The
    event log and shadow copy names do not exist, so `wevtutil` and `vssadmin` fail on
    purpose. `certutil` asks `http://127.0.0.1:1/`, a closed port on the machine itself,
-   so nothing leaves it and nothing is downloaded. No Office is installed: the
+   so with no network adapter or proxy, nothing leaves it. Nothing is downloaded. No Office is installed: the
    "document host" is the copy of `cmd.exe` in `work\FBLAB-app`, removed after the
    storylines and by `-Undo`.
 4. **Swap shapes** (2), for the real-record swap control, shaped the way the twin's
@@ -134,7 +134,8 @@ That command grades every capture as one storyline. `eval/real/storyline_gate.py
 splits a capture by its `FBLAB-S<n>` markers and runs the causal gate per attack;
 it can add a network capture as the second basis. For that gate only the first
 complete capture of each basis counts, and nothing is pooled with it: hand the tool
-every attempt, the failed ones too. No network capture exists yet
+every attempt, the failed ones too. Captures made
+before 2026-12-23 do not count. No network capture exists yet
 (`docs/design/proposals/2026-12-real-network-capture.md`).
 
 Optional parameters (default 0 = the plan's value): `-WarmupSeconds`,

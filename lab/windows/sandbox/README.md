@@ -41,7 +41,7 @@ an administrator and a reboot.)
 **In (nothing from the host except these):**
 
 - the lab files of this repo: `sandbox-capture.ps1`, `../fblab-common.ps1`,
-  `../fblab-workload.ps1`, `../fblab-plan.json`, `../sysmon-lab.xml`, `../fb-lab.conf`;
+  `../fblab-workload.ps1`, `../fblab-stoptree.ps1`, `../fblab-plan.json`, `../sysmon-lab.xml`, `../fb-lab.conf`;
 - two vendor tools you download yourself and place under `tools\` (below).
 
 They are copied into `staging\` and mapped into the sandbox **read-only** as

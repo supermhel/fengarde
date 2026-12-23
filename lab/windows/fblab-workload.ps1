@@ -37,6 +37,7 @@ param(
   [switch]$ConfirmLabRun          # set by fblab-common.ps1 only: a real run changes the machine (accounts, tasks, services)
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'fblab-stoptree.ps1')
 if (-not $PlanOnly -and -not $ConfirmLabRun) {
   throw 'Refusing to run: fblab-workload.ps1 creates accounts, scheduled tasks and services. It is started by sandbox-capture.ps1 or run-lab.ps1 (-ConfirmLabMachine); use -PlanOnly to print the plan.'
 }
@@ -69,12 +70,6 @@ function Copy-Program([string]$exeName, [string]$dir, [string]$name) {
       Copy-Item -LiteralPath $mui -Destination (Join-Path $dst ($name + '.mui')) -Force
     }
   }
-}
-
-# A step that ran out of time: stop its whole process tree, by the id of the root this script started, not only the root.
-function Stop-Tree($proc) {
-  try { & "$env:windir\System32\taskkill.exe" /T /F /PID $proc.Id 2>&1 | Out-Null } catch { }
-  try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
 }
 
 function Expand-Text([string]$s, [int]$n) {

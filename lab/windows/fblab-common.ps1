@@ -2,7 +2,7 @@
 # lab VM or a second machine), so both produce the same capture. Dot-source it; the caller sets these first:
 #   $lab      C:\fb-lab (log, Fluent Bit output, workload result)      $work  scratch folder for the scripted steps
 #   $rec      the Fluent Bit output folder (fb-lab.conf: C:\fb-lab\out) $outD  the folder the finished capture goes to
-#   $cfgDir   the folder holding sysmon-lab.xml, fb-lab.conf, fblab-plan.json and fblab-workload.ps1
+#   $cfgDir   the folder holding sysmon-lab.xml, fb-lab.conf, fblab-plan.json, fblab-stoptree.ps1 and fblab-workload.ps1
 #   $labUser  the throwaway account of phase E                         $ExitAudit  $true unless -NoExitAudit
 #
 # Order of a capture (every step puts a marker FBLAB-<phase><nn> into a command line, a file name or the manifest):
@@ -14,6 +14,7 @@
 #   S, X, K, G  fblab-workload.ps1 as a FRESH process: storylines, swap shapes, deep chains and churn whose parents'
 #      starts are all in the stream.
 #   then a marker after the workload, a drain wait, and the checks: DONE only if every promised record is there.
+. "$cfgDir\fblab-stoptree.ps1"
 $secCh = 'Security'; $sysCh = 'Microsoft-Windows-Sysmon/Operational'
 $guidLogon   = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # Logon
 $guidProcess = '{0CCE922B-69AE-11D9-BED3-505054503030}'   # Process Creation
@@ -206,7 +207,7 @@ function Invoke-Workload([int]$storylines, [int]$churnUnits, [int]$churnMaxSecon
   $null = $p.Handle   # PS 5.1: without an open handle ExitCode stays empty after the wait
   $nStories = if ($storylines -gt 0) { $storylines } else { @($kitPlan.storylines.runs).Count }
   $limit = 120 + $nStories * 90 + 150 + [int]$kitPlan.deep_chains.count * 30 + [Math]::Max($churnMaxSeconds, [int]$kitPlan.churn.max_seconds) + 120
-  if (-not $p.WaitForExit($limit * 1000)) { try { $p.Kill() } catch { }; Problem "workload did not finish within $limit s" }
+  if (-not $p.WaitForExit($limit * 1000)) { Stop-Tree $p; Problem "workload did not finish within $limit s" }
   $wl = $null
   if (Test-Path $res) { $wl = Get-Content $res -Raw | ConvertFrom-Json } else { Problem "workload wrote no result ($res)" }
   [void]$manifest.Add([ordered]@{ id = 'FBLAB-WL'; phase = 'S+X+K+G-workload'; what = 'fblab-workload.ps1 as a fresh powershell.exe (parent of every S, X, K and G process)'
