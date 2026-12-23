@@ -94,9 +94,8 @@ contribution docs before any code.
   storyline's raw records at seed 7, and one `generic_syslog` line. That is **1243 events from 21 parsers in 9
   classes**. S6's test now runs 23 sources and 1245 events.
 - **Not in this measurement:** `siemens_netsyslog` (added 2026-12-08) and `ruggedcom_ros` (added 2026-12-15)
-  came after it, so none of the numbers in this section covers them, nor windows 4689 (added 2026-12-09, see
-  section 2.5). A re-measure of all 23 sources is planned after 2026-12-22; until then these numbers are dated
-  2026-12-04 and cover 21 sources.
+  came after it, so none of the numbers in sections 2.1-2.4 covers them, nor windows 4689 (added 2026-12-09, see
+  section 2.5). These numbers are dated 2026-12-04 and cover 21 sources; section 2.6 has the 2026-12-23 re-measure.
 - **Parsing.** Each event is parsed directly by its registered parser (no bus, no ws2 enrichment).
 - **Target class.** Each event is checked against its target class. That is the upstream class with the same uid,
   except for FENGARDE's three deviating classes, which are checked against the upstream home S6 names: 1002 → 1007
@@ -218,6 +217,58 @@ the export.
 An upstream quirk: the 1008 class's key is spelled `event_log_actvity` in the 1.10.0 export. A mapping table must use
 the uid, not the name.
 
+### 2.6 Re-measure, 2026-12-23
+
+- **Commit:** `891030c6`. **Method:** the unchanged `measure_gaps.py`, same corpus rule as 2.1, against the same two
+  pinned files (both sha256 matched; a local copy, nothing downloaded). Output:
+  `2026-12-ocsf-conformance/gap-measurement-2026-12-23.json`. The 2026-12-04 file is unchanged.
+
+| | 2026-12-04 (`c77b5fb2`) | 2026-12-23 (`891030c6`) |
+|---|---:|---:|
+| Events / sources | 1243 / 21 | 1245 / 23 |
+| Strict-clean | 0 | 0 |
+| `unknown_attribute` | 1243 | 1245 |
+| `recommended_missing` | 1243 | 1245 |
+| `required_missing` | 969 | 971 |
+| `class_mismatch`, `enum_violation`, `type_uid_mismatch` (each) | 528 | 528 |
+| `profile_undeclared` | 113 | 113 |
+
+**What changed:** only the two new sources. `siemens_netsyslog` and `ruggedcom_ros` add one event each (3002); both
+miss the required `user` and carry `siem`, `metadata.original_format` and `metadata.schema_version`. The 21 older
+sources have identical per-source results, so table 2.3 still holds; in table 2.4 only 3002 grows (200 to 202).
+
+Numbers per source (events affected; "move" counts `class_mismatch`, `enum_violation` and `type_uid_mismatch`):
+
+| Source | Events | Strict-clean | `required_missing` | Move | `profile_undeclared` |
+|---|---:|---:|---:|---:|---:|
+| `active_directory` | 100 | 0 | 100 | 0 | 0 |
+| `cef` | 12 | 0 | 12 | 0 | 0 |
+| `cisco_asa` | 71 | 0 | 0 | 0 | 0 |
+| `cloudtrail` | 55 | 0 | 55 | 0 | 0 |
+| `db_audit` | 29 | 0 | 0 | 0 | 0 |
+| `dns_query` | 52 | 0 | 0 | 52 | 0 |
+| `generic_syslog` | 1 | 0 | 1 | 1 | 0 |
+| `inventory_diff` | 1 | 0 | 0 | 0 | 0 |
+| `k8s_audit` | 2 | 0 | 2 | 0 | 0 |
+| `linux_ssh` | 26 | 0 | 26 | 0 | 0 |
+| `m365_audit` | 1 | 0 | 0 | 0 | 0 |
+| `mail_gateway` | 1 | 0 | 1 | 0 | 0 |
+| `mcp_agent` | 65 | 0 | 65 | 0 | 0 |
+| `modbus_anomaly` | 4 | 0 | 0 | 0 | 0 |
+| `n8n_audit` | 1 | 0 | 0 | 0 | 0 |
+| `opcua_audit` | 7 | 0 | 5 | 0 | 0 |
+| `ruggedcom_ros` | 1 | 0 | 1 | 0 | 0 |
+| `siemens_netsyslog` | 1 | 0 | 1 | 0 | 0 |
+| `suricata_eve` | 136 | 0 | 136 | 87 | 0 |
+| `sysmon` | 256 | 0 | 143 | 87 | 113 |
+| `vmware_vsphere` | 18 | 0 | 18 | 0 | 0 |
+| `windows_eventlog` | 83 | 0 | 83 | 38 | 0 |
+| `zeek_json` | 322 | 0 | 322 | 263 | 0 |
+
+**Limits.** The corpus has one event each for seven sources, and it has no event for many (source, class, activity)
+pairs the parsers can emit (listed at the end of the WP0 table), among them windows 4689 and every Account Change
+from `siemens_netsyslog` and `ruggedcom_ros`. The checker does not test the schema's "at least one of" constraints.
+
 ## 3. What S6 (#270) already covers, and what it doesn't
 
 | Item | S6 (#270) | S6b (this plan) |
@@ -285,7 +336,7 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
 
 | WP | Content | Depends on | Size / who reviews |
 |---|---|---|---|
-| WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews | #270 merged | small, docs |
+| WP0 | D1-D6 are decided (section 8). Check how an OCSF extension gets a uid. Freeze the activity map in 2.5, including D5's open homes, as a mapping table the owner reviews: [`wp0-mapping.md`](2026-12-ocsf-conformance/wp0-mapping.md), awaiting that review | #270 merged | small, docs |
 | WP1 | Vendored, pinned schema; `tools/test_ocsf_strict.py` in count mode with negative controls; claim rows reworded | WP0 | medium |
 | WP2 | Base event for every parser: `siem` via the `fengarde` extension (or `unmapped`); `metadata.original_format` → `metadata.log_format`; drop `metadata.schema_version` (`metadata.version` already carries the schema version); declare `metadata.profiles` (`host` on Sysmon); emit `status_id` from the existing `status` string | WP1 | medium; touches `parsers/base.py`, `shared/envelope.py` |
 | WP3 | Required attributes in the classes that stay: 3002 `user` (D2); 6003 `api` / `api.request.uid`; `connection_info.direction_id` (Zeek, Suricata); 4009 `direction_id`; 1001 `file` + `device`; 1007 `device` + `process` | WP2 | medium; one PR per parser family |

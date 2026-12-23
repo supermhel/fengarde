@@ -2250,7 +2250,8 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
     - path: docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
-  note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves)."
+    - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement-2026-12-23.json
+  note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute."
   exit: "tools/test_ocsf_strict.py runs in the gate in zero-error mode over the S6 corpus against the vendored, sha256-pinned 1.10.0 schema, every negative control is caught, and the ocsf-server cross-check job reports zero errors and agrees with it."
 
 - id: ocsf-upstream-semantics
