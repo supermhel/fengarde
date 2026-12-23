@@ -12,8 +12,8 @@
   lists and grades every other one apart. It refuses a counted Windows capture recorded with another plan and a summed
   file of an unknown name, labels the result (own lab or simulated) and reports planned beside gradable links. The
   planned network capture grows from 24 to 36 links.
-- `eval/real/storyline_gate.py`: a capture made before 2026-12-23 does not count (proposed by the
-  review), one from the old kit without `workload.json` is listed
+- `eval/real/storyline_gate.py`: a capture made before 2026-12-23 does not count (owner
+  decision 2026-12-23), one from the old kit without `workload.json` is listed
   and not graded, two captures that cannot be put in order are refused, and a damaged capture stops the run only if it
   is the one that would count.
 - `lab/windows/`: a step or workload that times out is stopped with its whole process tree (`fblab-stoptree.ps1`; a

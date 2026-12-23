@@ -1010,7 +1010,7 @@ included, are reported next to them and never pooled. Zeek is the sensor that co
 The grader lists every capture it is given with its time and state. A capture that was made and not handed to it cannot
 be noticed by it: the operator lists every attempt. The plan must not change after recording: the grader refuses a
 counted Windows capture whose `kit_plan_sha256` or per-marker attack differs from the repo's plan. The grader trusts
-these times. Proposed by the review, not yet an owner decision: captures made before 2026-12-23 do not count. A complete
+these times. Captures made before 2026-12-23 do not count (owner decision 2026-12-23). A complete
 capture from the old kit, without `workload.json`, is listed and never counted. If a tie is refused and the operator
 leaves a capture out, the report names it. Two captures it cannot put in order are refused, and a
 damaged capture that would count stops the run; a later damaged one is listed.

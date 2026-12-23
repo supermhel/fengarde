@@ -184,8 +184,8 @@ wrong of 118), not 95 % confidence about new attacks. Repeats add links, not evi
 
 **Which capture counts** (owner decision of 2026-12-23). The first complete Windows capture and the first complete
 network capture, by the start time in their own metadata. All others, failed or incomplete attempts included, are
-reported next to them and never pooled. The grader trusts these times. Proposed by the review: captures made before
-2026-12-23 do not count. Zeek is the sensor that counts; Suricata is reported separately. A capture that
+reported next to them and never pooled. The grader trusts these times. Captures made before
+2026-12-23 do not count (owner decision of that day). Zeek is the sensor that counts; Suricata is reported separately. A capture that
 was made and not handed to the grader cannot be noticed by it: the operator lists every attempt. The plan must not
 change after recording: the grader refuses a counted Windows capture recorded with another `fblab-plan.json`.
 

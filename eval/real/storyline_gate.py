@@ -22,8 +22,8 @@ WHICH CAPTURE COUNTS (owner decision 2026-12-23). The gate reads ONE Windows and
 complete one by the start time in the capture's own metadata (``workload.json`` ``started_utc``; the earliest packet in
 the truth file). Nothing is pooled with them. Every other capture given, failed and incomplete attempts included, is
 listed in ``captures`` with its time and state and, when it can be graded, graded on its own in ``other_captures``.
-The grader trusts these times. Captures made before 2026-12-23 do not count (the plan did not exist; this
-rule is proposed by the review). Two Windows
+The grader trusts these times. Captures made before 2026-12-23 do not count (the plan did not exist; owner
+decision 2026-12-23). Two Windows
 captures with one start time, or two Zeek captures with one start time or one packet file, are refused: which is first
 would be a matter of folder names. A damaged capture (bad checksum) is listed and not graded; if it is the one that
 would count, the run is refused.
@@ -104,7 +104,7 @@ NETWORK_PLAN = {"stories": 3, "conns": 6, "rounds": 3}
 NETWORK_PLAN_SHA256 = "007f77c7699223cc82c73809f59582e3ee82c3b82870ee99e32a13a31e23686f"
 NETWORK_MARKERS = frozenset(f"FBLAB-N{i}" for i in range(1, NETWORK_PLAN["stories"] + 1))
 REAL_LABEL = "real recording, own lab, not independent"
-#: The day the plans were fixed. A capture that started earlier never counts (proposed by the review).
+#: The day the plans were fixed. A capture that started earlier never counts (owner decision 2026-12-23).
 PLAN_SINCE_MS = int(datetime(2026, 12, 23, tzinfo=timezone.utc).timestamp() * 1000)
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
 SHUFFLE_SEED = 7
