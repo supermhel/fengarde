@@ -22,8 +22,9 @@ holds (`tail_record.Held`) into `tail.sig`, after the fsync of the files and
 before anything is acknowledged (ADR-013 Amendment 3). A start compares the
 files with the record:
 - anything missing or different: refused, and the files are left as they are;
-- at most one batch more (`MAX_BATCH_LEAVES`, `MAX_BATCH_CATCHUP`): never
-  acknowledged, so it is moved to `<file>.torn-<ns>` and cut;
+- at most one batch more (`MAX_BATCH_LEAVES`, `MAX_BATCH_CATCHUP`), as a crash
+  leaves it before the ack: not covered by the record, so it is moved to
+  `<file>.torn-<ns>` and cut;
 - one checkpoint line more, which a crash between the line and its record
   leaves: a whole one is written again, fsynced and counted; a torn one is cut.
   Every open then writes the last line again, the same bytes in place;
@@ -120,6 +121,7 @@ CHECKPOINTS = "checkpoints.jsonl"
 TENANT_FILE = "tenant"
 PUBLISHED = "published"
 HALT = "HALT"
+NODES_WORDS = f"{NODES}: written again from {LEAVES}, without a copy (derived data)"
 TENANT_DIR_HEX = 32                      # sha256(tenant)[:32]: 128 bits, collision-free in practice
 _TENANT_DIR_RE = re.compile("[0-9a-f]{%d}" % TENANT_DIR_HEX)
 
@@ -358,6 +360,18 @@ def _rewrite(path: Path, start: int) -> None:
         os.fsync(f.fileno())
 
 
+def _out_of_order(cp: dict, prev: dict | None) -> str | None:
+    """Why checkpoint `cp` cannot come right after `prev`, or None. WS-10 never
+    signs the same twice (`Sealer.due`: only with new leaves or catch-up lines),
+    so a repeated line is a copy put in place of another one, which neither the
+    number of lines nor, always, the replay of the map shows."""
+    if prev is None:
+        return None
+    if cp["tree_size"] < prev["tree_size"] or cp["time_ms"] < prev["time_ms"]:
+        return "goes backwards"
+    return "repeats the one before it" if cp["_body"] == prev["_body"] else None
+
+
 class CheckpointIndex:
     """A tenant's stored checkpoints, read from `checkpoints.jsonl` on demand.
 
@@ -375,19 +389,20 @@ class CheckpointIndex:
         self._n = 0
         self._last: dict | None = None
         self.last_offset = 0                     # where the last line starts
+        self.end = 0                             # and where it ends: the size the file must have
 
-    def _add(self, offset: int, rec: dict) -> None:
-        """Record line `len(self) + 1`, which starts at byte `offset`."""
-        self._add_offset(offset)
+    def _add(self, offset: int, end: int, rec: dict) -> None:
+        """Record line `len(self) + 1`, bytes `offset` to `end`."""
+        self._add_offset(offset, end)
         self._last = rec
 
-    def _add_offset(self, offset: int) -> None:
-        """Count line `len(self) + 1` (at byte `offset`) without reading it;
-        the fast open sets the last record itself."""
+    def _add_offset(self, offset: int, end: int) -> None:
+        """Count line `len(self) + 1` (bytes `offset` to `end`) without reading
+        it; the fast open sets the last record itself."""
         if self._n % self.MARK_EVERY == 0:
             self._marks.append(offset)
         self._n += 1
-        self.last_offset = offset
+        self.last_offset, self.end = offset, end
 
     def __len__(self) -> int:
         return self._n
@@ -493,6 +508,7 @@ class TenantLog:
         self.checkpoints = CheckpointIndex(self.dir / CHECKPOINTS, self._load_stored)
         self.repaired_bytes = 0
         self.repairs: list[str] = []
+        self.plan: list[str] = []                # with `accept`, also `dry`: what this open cuts, moves or adds
         self.nodes_rebuilt = 0                   # nodes.bin hashes rewritten or cut at open (derived data)
         self._poisoned: str | None = None
         self.cut_back_failed: str | None = None
@@ -534,6 +550,8 @@ class TenantLog:
             self._open_fast(upto)
         else:
             self._open(upto)
+        if accept and tail_file.exists(self.dir):
+            self.plan.append(f"{tail_file.TAIL}: kept as {tail_file.TAIL}.refused-<ns>")
         if accept and not self._dry:
             self._rewrite_waiting()
             self._create_tail(self._holding())
@@ -762,6 +780,16 @@ class TenantLog:
         _fsync_dir(self.dir)
         self._tail.write(self._tail_state.slot, self._tail_raw)
 
+    @staticmethod
+    def _aside_words(path: Path, keep: int, what: str) -> str:
+        """What `_repair` says about a file it cuts; `<ns>` is the time it will be."""
+        return f"{path.name}: {what} ({_size(path) - keep} bytes) moved to {path.name}.torn-<ns>"
+
+    @staticmethod
+    def _line_words(rest: bytes, cp: dict) -> str:
+        lacked = "" if rest.endswith(b"\n") else " that lacked its newline"
+        return f"{CHECKPOINTS}: kept a complete, correctly signed checkpoint (line {cp['_line']}){lacked}"
+
     def _repair(self, aside: list[tuple[Path, int, str]], line: tuple[int, bytes, dict] | None, upto: Held | None) -> None:
         """Copy what lies past `keep` in each file of `aside`, then cut them, then
         take over the uncounted checkpoint `line` (offset, bytes, checkpoint)."""
@@ -770,11 +798,11 @@ class TenantLog:
             with open(path, "rb") as f:
                 f.seek(keep)
                 torn = f.read()
-            q = path.with_name(f"{path.name}.torn-{time.time_ns()}")
-            with open(q, "xb") as f:
+            ns = str(time.time_ns())
+            with open(path.with_name(f"{path.name}.torn-{ns}"), "xb") as f:
                 f.write(torn)
                 _fsync(f)
-            cuts.append((path, keep, f"{path.name}: {what} ({len(torn)} bytes) moved to {q.name}", len(torn)))
+            cuts.append((path, keep, self._aside_words(path, keep, what).replace("<ns>", ns), len(torn)))
         if cuts:
             _fsync_dir(self.dir)
         for path, keep, repair, n in cuts:
@@ -786,13 +814,13 @@ class TenantLog:
         if line is None:
             return
         start, rest, cp = line
+        whole = rest.removesuffix(b"\n") + b"\n"
         with open(self.dir / CHECKPOINTS, "r+b", buffering=0) as f:
             f.seek(start)
-            _write_all(f, rest.removesuffix(b"\n") + b"\n")
+            _write_all(f, whole)
             os.fsync(f.fileno())
-        self.checkpoints._add(start, cp)
-        lacked = "" if rest.endswith(b"\n") else " that lacked its newline"
-        self.repairs.append(f"{CHECKPOINTS}: kept a complete, correctly signed checkpoint (line {cp['_line']}){lacked}")
+        self.checkpoints._add(start, start + len(whole), cp)
+        self.repairs.append(self._line_words(rest, cp))
         if upto is not None:
             self._put_record(self._holding())
 
@@ -818,16 +846,15 @@ class TenantLog:
             self._survey(upto)
         lsize = _size(leaves_path)
         n_leaves = lsize // sealing.HASH_SIZE
-        cut = "leaves past the tail record (never acknowledged)"
+        cut = "leaves not covered by the tail record"
         if upto is not None:
             n_leaves = min(n_leaves, upto.size)
-        # ADR-013 Amendment 1: a leaf past the last stored input was appended but its
-        # input never reached the disk, so neither was fsynced: no receipt and no
-        # checkpoint can cover it. It is cut with the repairs below.
+        # ADR-013 Amendment 1: a leaf past the last stored input is cut with the repairs below. A crash leaves
+        # it before either was fsynced; with `accept` nothing on disk tells that from a line removed later.
         reach = self._index_precheck(n_leaves, lines=upto is None)
         if reach is not None and reach < n_leaves:
             n_leaves = reach
-            cut = "leaves without a stored input (appended, never fsynced with their inputs)"
+            cut = f"leaves without an input line in {seal_index.st.INPUTS}"
         whole = n_leaves * sealing.HASH_SIZE
         counted = upto.checkpoints if upto is not None else None
         stream = self.log.stream(n_leaves, None if self._dry else self.dir / f".{NODES}.rebuild")
@@ -845,7 +872,7 @@ class TenantLog:
                         n += 1
                         cp = self._parse_line(line[:-1], n)
                         self._verify_streamed(cp, prev, stream, n_leaves)
-                        self.checkpoints._add(keep, cp)
+                        self.checkpoints._add(keep, f.tell(), cp)
                         prev = cp
                         keep = f.tell()
                     else:
@@ -866,6 +893,20 @@ class TenantLog:
             surplus = self._index_replay(rest_cp, n_leaves, upto)
             if upto is not None:
                 self._compare(upto, surplus["forward_end"] if surplus is not None else self.size)
+            aside = self._index_surplus(surplus)
+            if whole != lsize:
+                self.tail_cut_leaves = (lsize - whole) // sealing.HASH_SIZE
+                aside.insert(0, (leaves_path, whole, f"{self.tail_cut_leaves} {cut}" if self.tail_cut_leaves
+                                 else "a partial leaf hash"))
+            if rest and rest_cp is None:
+                aside.append((cps_path, keep, "a partial checkpoint line"))
+            if upto is None:
+                if stream.mismatch_at is not None or stream.rebuilt or _size(self.dir / NODES) != (
+                        tile_store.interior_count(n_leaves) * sealing.HASH_SIZE):
+                    self.plan.append(NODES_WORDS)
+                self.plan += [self._aside_words(*x) for x in aside]
+                if rest_cp is not None:
+                    self.plan.append(self._line_words(rest, rest_cp))
             if self._dry:
                 stream.abort()
                 return
@@ -876,13 +917,8 @@ class TenantLog:
 
         # 3. only now repair: nodes.bin (derived), a torn leaf, a torn checkpoint line
         self.nodes_rebuilt = stream.commit()
-        aside = self._index_surplus(surplus)
-        if whole != lsize:
-            self.tail_cut_leaves = (lsize - whole) // sealing.HASH_SIZE
-            aside.insert(0, (leaves_path, whole, f"{self.tail_cut_leaves} {cut}" if self.tail_cut_leaves
-                             else "a partial leaf hash"))
-        if rest and rest_cp is None:
-            aside.append((cps_path, keep, "a partial checkpoint line"))
+        if self.nodes_rebuilt and upto is None:
+            self.repairs.append(NODES_WORDS)
         self._repair(aside, (keep, rest, rest_cp) if rest_cp is not None else None, upto)
         self._index_create()
 
@@ -937,10 +973,10 @@ class TenantLog:
         if rest is None:
             return []
         return [(path, rest[f"{name}_keep"], what) for name, path, what in (
-                ("inputs", self.index.inputs_path, "input lines past the stored leaves, or a torn line"),
-                ("catchup", self.index.catchup_path, "catch-up lines past the last fsync, or a torn line"),
+                ("inputs", self.index.inputs_path, "input lines past the kept leaves, or a torn line"),
+                ("catchup", self.index.catchup_path, "catch-up lines not covered by the tail record, or a torn line"),
                 ("map", self.index.map_path,
-                 "map records past the last checkpoint (written, the checkpoint was not)"))
+                 "map records that no stored checkpoint covers"))
                 if rest[f"{name}_size"] > rest[f"{name}_keep"]]
 
     def _index_create(self) -> None:
@@ -1036,8 +1072,8 @@ class TenantLog:
         aside: list[tuple[Path, int, str]] = []
         if lsize != whole:
             self.tail_cut_leaves = (lsize - whole) // sealing.HASH_SIZE
-            aside.append((self.dir / LEAVES, whole, f"{self.tail_cut_leaves} leaves past the tail record (never "
-                          "acknowledged)" if self.tail_cut_leaves else "a partial leaf hash"))
+            aside.append((self.dir / LEAVES, whole, f"{self.tail_cut_leaves} leaves not covered by the tail record"
+                          if self.tail_cut_leaves else "a partial leaf hash"))
         cps_path = self.dir / CHECKPOINTS
         counted = upto.checkpoints if upto is not None else None
         rest, keep, taken = b"", 0, None
@@ -1048,8 +1084,8 @@ class TenantLog:
                 while (counted is None or len(self.checkpoints) < counted) and (chunk := f.read(tile_store.READ_CHUNK)):
                     i = chunk.find(b"\n")
                     while i != -1:
-                        self.checkpoints._add_offset(line_start)
                         last_start, line_start = line_start, pos + i + 1
+                        self.checkpoints._add_offset(last_start, line_start)
                         if len(self.checkpoints) == counted:
                             break
                         i = chunk.find(b"\n", i + 1)
@@ -1080,8 +1116,7 @@ class TenantLog:
                     self._check_signed(cp)
                 except LogIntegrityError as exc:
                     return f"the uncounted checkpoint does not load ({exc})"
-                if cp["scheme"] != sealing.CHECKPOINT_SCHEME_V2 or (last is not None and (
-                        cp["tree_size"] < last["tree_size"] or cp["time_ms"] < last["time_ms"])):
+                if cp["scheme"] != sealing.CHECKPOINT_SCHEME_V2 or _out_of_order(cp, last):
                     return "the uncounted checkpoint does not follow the last one"
                 top, taken = cp, (keep, rest, cp)
         try:
@@ -1152,9 +1187,8 @@ class TenantLog:
                             return VerifyResult(False, "log", f"{who}: {CHECKPOINTS} line {n} is gone")
                         cp = self._parse_line(line[:-1], n)
                         self._check_signed(cp)
-                        if prev is not None and (cp["tree_size"] < prev["tree_size"]
-                                                 or cp["time_ms"] < prev["time_ms"]):
-                            return VerifyResult(False, "log", f"{who}: checkpoint {n} goes backwards")
+                        if why := _out_of_order(cp, prev):
+                            return VerifyResult(False, "log", f"{who}: checkpoint {n} {why}")
                         if cp["tree_size"] > job.size:
                             return VerifyResult(False, "log", f"{who}: checkpoint {n} covers {cp['tree_size']} "
                                                               f"leaves, the log held {job.size}")
@@ -1268,8 +1302,8 @@ class TenantLog:
         self._check_signed(cp)
         n = cp["_line"]
         who = f"tenant {self.tenant_id!r}: checkpoint {n}"
-        if prev is not None and (cp["tree_size"] < prev["tree_size"] or cp["time_ms"] < prev["time_ms"]):
-            raise LogIntegrityError(f"{who} goes backwards")
+        if why := _out_of_order(cp, prev):
+            raise LogIntegrityError(f"{who} {why}")
         if cp["tree_size"] > self.size:
             raise LogIntegrityError(f"{who} covers {cp['tree_size']} leaves, the log holds {self.size}")
         if self.log.root(cp["tree_size"]).hex() != cp["root_hash"]:
@@ -1592,6 +1626,8 @@ class TenantLog:
         disk never covers leaves that are not. The tail record that counts the
         line comes after the line's fsync.
 
+        A file of another size than the open log's poisons the log, as in
+        `append`: somebody else wrote to it, and only a reopen can say what.
         A write that fails is undone (as in `append`). Any fsync failure, and
         any failure once the line is written, poisons the log (`LogPoisoned`):
         the line may or may not be on disk, and the next start decides by
@@ -1613,6 +1649,10 @@ class TenantLog:
         new_file = not _size(path)               # or empty: a first write that failed left its name, not on disk yet
         with _open_append(path) as f:
             start = os.fstat(f.fileno()).st_size
+            if start != self.checkpoints.end:
+                self._poisoned = (f"tenant {self.tenant_id!r}: {CHECKPOINTS} holds {start} bytes, the log expects "
+                                  f"{self.checkpoints.end}; reopen the log to re-verify it")
+                raise LogPoisoned(self._poisoned)
             try:
                 _write_all(f, line + b"\n")
             except BaseException as exc:
@@ -1624,7 +1664,7 @@ class TenantLog:
             with self._poison_on_error(f"fsync of the directory entry for a new {CHECKPOINTS}"):
                 _fsync_dir(self.dir)
         self._record(self.held._replace(checkpoints=len(self.checkpoints) + 1, last_checkpoint=cp["_sha256"]))
-        self.checkpoints._add(start, cp)
+        self.checkpoints._add(start, start + len(line) + 1, cp)
         if prep is not None:
             self.index.commit(prep)
         return cp

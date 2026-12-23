@@ -389,6 +389,9 @@ services:
     # signed for a log until its background full verify passes, and every log is re-checked every
     # SEAL_REVERIFY_S seconds (default one day).
     environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    # One file stays open per tenant log (tail.sig), and an allow-list may name 10,000 tenants (INTERFACE.md, Capacity).
+    ulimits:
+      nofile: { soft: 16384, hard: 16384 }
     volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro", "tenants-config:/app/contracts/tenants:ro"]
     depends_on:
       redis: { condition: service_healthy }

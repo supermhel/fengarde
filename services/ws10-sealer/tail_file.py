@@ -12,8 +12,10 @@ again. `tail_record.RecordRefused` is a verdict.
 """
 from __future__ import annotations
 
+import errno
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -25,6 +27,30 @@ TAIL = "tail.sig"
 #: Named like a tenant's directory, so that a WS-10 from before this amendment refuses the store.
 MARKER = "0" * 32
 ACCEPTING, READY, UNKNOWN = "accepting", "ready", "unknown"
+
+
+#: Files kept free beside the open logs: sockets, and what a batch, a checkpoint and a verify open for a moment.
+SPARE_FILES = 64
+
+
+def open_file_limit() -> int | None:
+    """How many files this process may have open (`nofile`), None without a
+    limit. Not looked up on Windows, which is for development only."""
+    if sys.platform == "win32":
+        return None
+    import resource
+    soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    return None if soft == resource.RLIM_INFINITY else soft
+
+
+def check_open_files(logs: int) -> None:
+    """Whether so many logs can be open at once: each keeps its `tail.sig` open.
+    An OSError before the limit is reached, because at the limit every write of
+    every log fails."""
+    limit = open_file_limit()
+    if limit is not None and logs + SPARE_FILES > limit:
+        raise OSError(errno.EMFILE, f"{logs} logs need up to {logs + SPARE_FILES} open files, and this process may open "
+                                    f"{limit}: raise the limit `nofile` (INTERFACE.md, Capacity)")
 
 
 def fsync_file(f: Any) -> None:

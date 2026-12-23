@@ -442,7 +442,7 @@ try:
     (d / st.INPUTS).write_bytes(b"\n".join(lines[:-3]) + b"\n")     # the last two inputs never reached the disk
     o = fresh(root)
     to = o.tenant("t1")
-    check(to.size == 4 and any("3 leaves past the tail record" in x for x in to.repairs),
+    check(to.size == 4 and any("3 leaves not covered by the tail record" in x for x in to.repairs),
           f"leaves of an unfinished batch are cut at open, and the repair is listed ({to.size}, {to.repairs})")
     o.append("t1", [doc("t1", "o9", 1)], T0 + 1)
     o.checkpoint("t1", T0 + 1)
@@ -457,7 +457,7 @@ try:
     (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:4 * 32])   # the leaf never reached the disk
     ip = fresh(root)
     check(ip.tenant("t1").size == 4 and ip.tenant("t1").index.fwd_end == 4
-          and any("input lines past the stored leaves" in x for x in ip.tenant("t1").repairs),
+          and any("input lines past the kept leaves" in x for x in ip.tenant("t1").repairs),
           f"input lines past the leaves are cut at open ({ip.tenant('t1').repairs})")
 
     root = tmp / "map-past-checkpoint"
@@ -468,7 +468,7 @@ try:
     with open(d / st.MAP, "ab") as f:
         f.write(st.map_record_entry(bytes(32), 9, sha("x")))
     mp = fresh(root)
-    check(any("map records past the last checkpoint" in x for x in mp.tenant("t1").repairs)
+    check(any("map records that no stored checkpoint covers" in x for x in mp.tenant("t1").repairs)
           and (d / st.MAP).stat().st_size == mp.tenant("t1").index.records * st.MAP_REC,
           "map records no checkpoint points at are cut at open")
     fb = fresh(root, defer_verify=True)
@@ -1165,7 +1165,7 @@ try:
             check(isinstance(acks[0], log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
             if damage is None:
                 tl = wc.service.sealer.tenant("t1")
-                check(tl.size == 7 and any("2 leaves past the tail record" in r for r in tl.repairs)
+                check(tl.size == 7 and any("2 leaves not covered by the tail record" in r for r in tl.repairs)
                       and len(list(wc.dir.glob(f"{st.LEAVES}.torn-*"))) == 1,
                       f"leaves never fsynced are cut at the reopen, and the repair is listed ({tl.size}, {tl.repairs})")
             return operate(wc)
@@ -1230,7 +1230,7 @@ try:
     with mock.patch.object(log_store.os, "fsync", side_effect=OSError(5, "Input/output error")):    # type: ignore[attr-defined]
         check(raises(log_store.LogPoisoned, s.add_catchup, "t1", [(2, old_docs[2])], T0) is not None, "a failed fsync")
     tl = s.reopen("t1")
-    check((tl.size, tl.index.frontier) == (5, 3) and any("catch-up lines past the last fsync" in r for r in tl.repairs),
+    check((tl.size, tl.index.frontier) == (5, 3) and any("catch-up lines not covered by the tail record" in r for r in tl.repairs),
           f"the reopen keeps the fsynced lines and cuts the leaf and the line that were not ({tl.size}, "
           f"{tl.index.frontier}, {tl.repairs})")
     s.add_catchup("t1", [(i, old_docs[i]) for i in (2, 1, 0)], T0)

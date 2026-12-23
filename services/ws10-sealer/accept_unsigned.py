@@ -6,8 +6,10 @@ show whether that is right: a store whose records were removed looks like one
 from before the upgrade. Only the operator knows, and the list says so.
 
 It takes the store lock, so the service must be stopped. Without `--yes` it
-changes nothing. A crash or an error with `--yes` is no dead end: the marker
-says `accepting`, the service refuses to start, and the same command goes on.
+changes nothing, and lists every cut and move that `--yes` would make
+(`TenantLog.plan`); `--yes` prints the same list, then what it did. A crash or
+an error with `--yes` is no dead end: the marker says `accepting`, the service
+refuses to start, and the same command goes on.
 """
 from __future__ import annotations
 
@@ -54,7 +56,8 @@ def _describe(tenant: str, log: log_store.TenantLog) -> str:
     waiting = log.size - (last["tree_size"] if last else 0)
     when = (datetime.fromtimestamp(last["time_ms"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
             if last else "none")
-    return f"  tenant {ascii(tenant)}: {log.size} leaves, {waiting} wait for a checkpoint, last checkpoint {when}"
+    return "\n".join([f"  tenant {ascii(tenant)}: {log.size} leaves, {waiting} wait for a checkpoint, last checkpoint {when}",
+                      *(f"    with --yes: {step}" for step in log.plan)])
 
 
 class _Command:
@@ -113,7 +116,7 @@ class _Command:
         log = self.open(tenant, accept=True)
         log.close()
         for repair in log.repairs:
-            print(f"  tenant {ascii(tenant)}: {repair}")
+            print(f"  tenant {ascii(tenant)}: done: {repair}")
 
     def one(self, tenant: str, yes: bool) -> None:
         """One log that a start refuses because of its record, or that has none."""

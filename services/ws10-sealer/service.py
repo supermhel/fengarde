@@ -254,7 +254,7 @@ class SealerService:
                          "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
                          "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0,
                          "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0,
-                         # leaves past the signed tail record, never acknowledged, set aside when a log was opened
+                         # leaves not covered by the signed tail record, set aside when a log was opened
                          "tail_cut_leaves": 0}
         self.tenants_allowed = tenants
         self._catchup_warned: dict[str, int] = {}       # tenant -> frontier last warned about (L2)

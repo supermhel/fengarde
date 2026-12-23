@@ -15,6 +15,9 @@ were changed while the sealer was stopped.
   6. The failures of a record while WS-10 runs: a signature that does not verify,
      and a `tail.sig` that is no longer the open file. On Windows the open file
      cannot be replaced, so there its identity is faked.
+  7. `checkpoints.jsonl` changed while WS-10 runs: found before a checkpoint is
+     written or published.
+  8. More logs than the process may open files.
 
 Run: python services/ws10-sealer/test_tail_start.py
 """
@@ -23,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable
@@ -38,6 +42,7 @@ from shared import seal_tiles as st  # noqa: E402
 from shared import sealing  # noqa: E402
 from shared.bus import Bus  # noqa: E402
 from shared.log import Logger  # noqa: E402
+from shared.tenant_allowlist import MAX_TENANTS  # noqa: E402
 
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
@@ -146,7 +151,26 @@ def with_v1_lines(root: Path) -> None:
     accept(root, KEYS)
 
 
-V1 = "v1 checkpoints"
+def with_catch_up_only(root: Path) -> None:
+    """The second of three checkpoints applied one caught-up leaf, whose document
+    has a newer version already: it changed no map record."""
+    s = start(root, False)
+    s.append("t1", OLDER, T0)
+    s.tenant("t1").sync()
+    s.close()
+    (tdir(root) / st.INPUTS).unlink()
+    accept(root, KEYS)
+    s = start(root, False)
+    s.append("t1", [doc("o5", 2)], T0)
+    s.checkpoint("t1", T0)
+    s.add_catchup("t1", [(5, OLDER[5])], T0)
+    s.checkpoint("t1", T0 + 1)
+    s.append("t1", [doc("a")], T0)
+    s.checkpoint("t1", T0 + 2)
+    s.close()
+
+
+V1, ONLY = "v1 checkpoints", "a catch-up-only checkpoint"
 STORES = {"checkpoints and a gap": with_checkpoints, "no checkpoint": without_checkpoint, "catch-up": with_catch_up}
 
 
@@ -155,7 +179,7 @@ class Stores:
 
     def __init__(self, tmp: Path):
         self.tmp = tmp
-        for name, build in (*STORES.items(), (V1, with_v1_lines)):
+        for name, build in (*STORES.items(), (V1, with_v1_lines), (ONLY, with_catch_up_only)):
             build(tmp / name)
 
     def copy(self, name: str) -> Path:
@@ -232,8 +256,10 @@ def newest_slot_damaged(d: Path) -> None:
     (d / TAIL).write_bytes(bytes(b))
 
 
-def uncounted_line(root: Path, *, tail: bool = True, newline: bool = True, n: int = 1) -> None:
-    """Checkpoint lines without a record that counts them."""
+def uncounted_line(root: Path, *, tail: bool = True, newline: bool = True, n: int = 1,
+                   fields: dict[str, str] | None = None) -> None:
+    """Checkpoint lines without a record that counts them; `fields`: signed
+    with these instead."""
     s = start(root, False)
     d = tdir(root)
     record = (d / TAIL).read_bytes()
@@ -245,6 +271,11 @@ def uncounted_line(root: Path, *, tail: bool = True, newline: bool = True, n: in
     if not tail:
         rec = json.loads(lines[-1])
         del rec["local"]["tail"]
+        lines[-1] = json.dumps(rec, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    if fields:
+        rec = json.loads(lines[-1])
+        body = sealing.checkpoint_body_of({**json.loads(rec["body"]), **fields})
+        rec.update(body=body.decode(), sig=K1.sign(body).hex())
         lines[-1] = json.dumps(rec, separators=(",", ":"), sort_keys=True).encode() + b"\n"
     if not newline:
         lines[-1] = lines[-1][:-1]
@@ -357,6 +388,20 @@ def test_log_table(stores: Stores) -> None:
             uncounted_line(root)
             put_record(tdir(root), held=record_before_last(tdir(root)))
             refused(root, fast, f"{name}: a record that covers less than the uncounted checkpoint")
+    for field, value, words in (("tenant_id", "t2", "names tenant 't2'"), ("store", "object-lock", "claims store")):
+        root = stores.copy("checkpoints and a gap")
+        uncounted_line(root, fields={field: value})
+        refused(root, True, f"a signed uncounted line with another {field}", words)
+    long = log_store.MAX_CHECKPOINT_LINE
+    for what, more, torn in ((f"{long} bytes", b"x" * long, True), (f"{long} bytes and a newline", b"x" * long + b"\n", True),
+                             (f"{long + 1} bytes", b"x" * (long + 1), False), ("a newline inside", b"x\nx", False)):
+        root = stores.copy("checkpoints and a gap")
+        with open(tdir(root) / st.CHECKPOINTS, "ab") as f:
+            f.write(more)
+        if torn:
+            opens(root, True, f"{what} after the last checkpoint line", size=9, checkpoints=2, set_aside=(st.CHECKPOINTS,))
+        else:
+            refused(root, True, f"{what} after the last checkpoint line", "no crash leaves that")
     root = stores.copy("checkpoints and a gap")
     s = start(root, False)
     s.append("t1", [doc("later")], T0)
@@ -493,7 +538,14 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         ("the older checkpoint line removed", (CP,), line(st.CHECKPOINTS, lambda ls: ls[1:])),
         ("the older checkpoint line replaced by the newest one", (CP,), line(st.CHECKPOINTS, lambda ls: [ls[1], ls[1]])),
         ("the older of two v1 checkpoint lines removed", (V1,), line(st.CHECKPOINTS, lambda ls: ls[1:])),
+        ("the older of two v1 checkpoint lines replaced by the newest one", (V1,),
+         line(st.CHECKPOINTS, lambda ls: [ls[1], ls[1]])),
+        ("a checkpoint line replaced by the one before it", (ONLY,), line(st.CHECKPOINTS, lambda ls: [ls[0], ls[0], ls[2]])),
+        ("a checkpoint line replaced by the one after it", (ONLY,), line(st.CHECKPOINTS, lambda ls: [ls[0], ls[2], ls[2]])),
+        ("a checkpoint line replaced by the one before it, in other bytes", (ONLY,),
+         line(st.CHECKPOINTS, lambda ls: [ls[0], b" " + ls[0], ls[2]])),
         ("a copy of the older checkpoint line added", (CP,), line(st.CHECKPOINTS, lambda ls: ls + [ls[0]])),
+        ("a copy of the newest checkpoint line added", (CP,), line(st.CHECKPOINTS, lambda ls: ls + [ls[1]])),
         ("checkpoints.jsonl gone", (CP, UP), lambda d: (d / st.CHECKPOINTS).unlink()),
         ("tail.sig gone", every, lambda d: (d / TAIL).unlink()),
         ("tail.sig empty", every, lambda d: (d / TAIL).write_bytes(b"")),
@@ -518,7 +570,10 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
     ]
 
 
-UNDER_A_CHECKPOINT = ("the older checkpoint line replaced by the newest one", "a leaf under a checkpoint changed")
+UNDER_A_CHECKPOINT = ("the older checkpoint line replaced by the newest one", "a leaf under a checkpoint changed",
+                      "the older of two v1 checkpoint lines replaced by the newest one",
+                      "a checkpoint line replaced by the one before it", "a checkpoint line replaced by the one after it",
+                      "a checkpoint line replaced by the one before it, in other bytes")
 
 
 def test_tampering(stores: Stores) -> int:
@@ -766,13 +821,16 @@ def test_record_failures(stores: Stores) -> None:
             check(False, f"{what}: the next start refuses")
         except log_store.LogIntegrityError as exc:
             check("is halted" in str(exc), f"{what}: the next start refuses ({exc})")
-    # gone, or of another size, when a reopen looks for it
-    for gone in (True, False):
+    # gone, of another size, or another file with the same bytes, when a reopen looks for it
+    def another(tail: Path) -> None:
+        shutil.copyfile(tail, tail.with_name("copy"))
+        os.replace(tail.with_name("copy"), tail)
+    for change in (Path.unlink, lambda tail: tail.write_bytes(b"x"), another):
         r = Running(stores.copy("no checkpoint"))
         log = r.service.sealer.tenant("t1")
         log._poisoned = "test"
         log.close()
-        (log.dir / TAIL).unlink() if gone else (log.dir / TAIL).write_bytes(b"x")
+        change(log.dir / TAIL)
         err = r.service.handle_batch([leaf_msg("n")])[0]
         check(err is not None and len(r.fatal) == 1 and "no longer the file" in r.halted(),
               f"a reopen without its tail.sig: HALT ({err!r})")
@@ -781,6 +839,60 @@ def test_record_failures(stores: Stores) -> None:
     long_id = '"' * 3000
     err = r.service.handle_batch([leaf_msg("n", long_id)])[0]
     check(not tdir(r.root, long_id).exists(), f"a tenant id that no record can hold gets no log ({err!r}, {r.fatal})")
+
+
+def test_checkpoints_changed(stores: Stores) -> None:
+    def published(r: Running) -> int:
+        return len(list(r.bus.consume(svc.TOPIC_CHECKPOINTS, "g", "c")))
+    for what, change, words in (
+            ("a copy of the last line added", lambda ls: ls + [ls[-1]], "repeats the one before it"),
+            ("two lines added", lambda ls: ls + ls[:2], "no crash leaves that"),
+            ("the last line removed", lambda ls: ls[:-1], "no longer what the open log had fsynced"),
+            ("half a line added", lambda ls: ls + [ls[-1][:200]], "")):
+        r = Running(stores.copy("checkpoints and a gap"))
+        path, now = tdir(r.root) / st.CHECKPOINTS, [T0 + 10**6]
+        r.service.clock = lambda now=now: now[0]                     # type: ignore[misc]
+        r.service.tick()
+        check(published(r) == 3 and r.service.handle_batch([leaf_msg("n")]) == [None], f"{what}: before it, all is well")
+        lines = change(lines_of(path))
+        set_lines(path, lines)
+        now[0] += 10**6
+        out = r.service.tick()
+        check(out["written"] == out["published"] == published(r) == 0 and lines_of(path)[:3] == lines[:3],
+              f"{what} while WS-10 runs: no checkpoint is written or published ({out})")
+        if words:
+            check(len(r.fatal) == 1 and words in r.fatal[0], f"{what}: exit 3 ({r.fatal})")
+            r.service.sealer.close()
+            try:
+                start(r.root, True)
+                check(False, f"{what}: the next start refuses")
+            except log_store.LogIntegrityError:
+                pass
+            continue
+        r.service.tick()
+        check(not r.fatal and published(r) == 1 and len(lines_of(path)) == 4 and len(list(path.parent.glob("*.torn-*"))) > 0,
+              f"{what}: set aside by the reopen, and the checkpoint is due again ({r.fatal})")
+        r.service.sealer.close()
+
+
+def test_open_files(stores: Stores) -> None:
+    def limit(logs: int) -> Any:
+        return mock.patch.object(tail_file, "open_file_limit", lambda: logs + tail_file.SPARE_FILES)
+    found = tail_file.open_file_limit()
+    check(found is None if os.name == "nt" else found is None or found > 0, f"the limit of this process ({found})")
+    r = Running(stores.copy("no checkpoint"))
+    with limit(2):
+        check(r.service.handle_batch([leaf_msg("n", "t2")]) == [None], "two logs with room for two")
+        got = r.service.handle_batch([leaf_msg("n", "t3"), leaf_msg("m", "t2")])
+        check(isinstance(got[0], OSError) and "`nofile`" in str(got[0]) and got[1] is None and not r.fatal
+              and not tdir(r.root, "t3").exists(), f"no room for a third: only its own messages wait ({got})")
+    check(r.service.handle_batch([leaf_msg("n", "t3")]) == [None], "with room again they are sealed")
+    r.service.sealer.close()
+    with limit(2):
+        refused(r.root, True, "three logs with room for two", "3 logs need up to 67 open files", OSError)
+    compose = (HERE.parents[1] / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    nofile = re.search(r"nofile: \{ soft: (\d+), hard: (\d+) \}", compose.split("\n  ws10-sealer:")[1].split("\n\n")[0])
+    check(nofile and int(nofile[1]) >= MAX_TENANTS + tail_file.SPARE_FILES, f"Compose allows a log for every tenant ({nofile})")
 
 
 def main() -> int:
@@ -792,6 +904,8 @@ def main() -> int:
         test_marker(stores)
         test_first_message(stores)
         test_record_failures(stores)
+        test_checkpoints_changed(stores)
+        test_open_files(stores)
     if FAILS:
         print(f"[FAIL] ws10 signed tail, starts: {len(FAILS)} check(s) failed")
         return 1
