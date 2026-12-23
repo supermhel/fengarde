@@ -3,7 +3,9 @@
 
     python lab/network/start.py trial      about 17 minutes, never gradable as the capture
     python lab/network/start.py capture    about 40 minutes
+    python lab/network/start.py sensors <run>    read a good recording again, without recording again
 
+Every attempt goes into ``runs/attempts.log``.
 It pulls nothing and starts no Docker engine. The containers stay until ``remove.py``; the run folder always stays.
 """
 from __future__ import annotations
@@ -68,7 +70,7 @@ def record(env: dict, run: Path, mode: str) -> None:
     env["T0"] = str(t0)
     (raw / "metadata.json").write_text(json.dumps({
         "mode": mode, "t0": t0, "label": "real recording, own lab, not independent",
-        "images": {k: env[k] for k in IMAGE_KEYS}}, indent=1) + "\n", encoding="utf-8")
+        "images": {k: env[k] for k in IMAGE_KEYS}, "plan_sha256": check.plan_sha256()}, indent=1) + "\n", encoding="utf-8")
     roles = sorted({p["role"] for p in plan.conversations(mode)})
     print(f"T0 {datetime.fromtimestamp(t0, timezone.utc):%H:%M} UTC, traffic for {plan.end_ms(mode) // 60_000} minutes. "
           "Keep the PC awake.", flush=True)
@@ -81,9 +83,30 @@ def record(env: dict, run: Path, mode: str) -> None:
         compose(env, "stop", "recorder")
 
 
+def log_attempt(text: str, runs: Path = HERE / "runs") -> None:
+    runs.mkdir(exist_ok=True)
+    with (runs / "attempts.log").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {text}\n")
+
+
+def read_sensors(env: dict, run: Path, which: tuple) -> Path:
+    """One sensor pass in a new folder: every exit code is stored, then the checksums, once."""
+    n = 1 + max((int(p.name) for p in (run / "sensors").glob("*") if p.name.isdigit()), default=0)
+    pas = run / "sensors" / str(n)
+    env["PASS"] = str(n)
+    for sensor in which:
+        (pas / sensor).mkdir(parents=True)
+    for sensor in which:   # one at a time: little RAM
+        code = compose(env, "run", "--rm", "--no-deps", sensor, check=False).returncode
+        (pas / f"{sensor}.exit").write_text(f"{code}\n", encoding="ascii")
+    check.seal_pass(pas)
+    return pas
+
+
 def main(argv: list) -> int:
-    if len(argv) != 1 or argv[0] not in plan.MODES:
-        print("usage: start.py trial|capture", file=sys.stderr)
+    again = len(argv) == 2 and argv[0] == "sensors"
+    if not again and (len(argv) != 1 or argv[0] not in plan.MODES):
+        print("usage: start.py trial|capture|sensors <run>", file=sys.stderr)
         return 2
     try:
         env = images()
@@ -93,35 +116,49 @@ def main(argv: list) -> int:
     if subprocess.run(["docker", "version"], capture_output=True).returncode != 0:
         print("Docker does not answer. Start Docker Desktop, then run this again.", file=sys.stderr)
         return 1
-    env.update(MODE=argv[0], T0="0", RUN_ID="none")
-    if output(env, "ps", "-a", "-q").strip():
-        print("containers of an earlier run exist: python lab/network/remove.py", file=sys.stderr)
-        return 1
+    env.update(MODE="trial" if again else argv[0], T0="0", RUN_ID="none")
     missing = [env[k] for k in IMAGE_KEYS
                if subprocess.run(["docker", "image", "inspect", env[k]], capture_output=True).returncode != 0]
     if missing:
         print("not on this machine (the recipe pulls nothing):\n" + "\n".join(missing), file=sys.stderr)
         return 1
-    stamp = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{argv[0]}"
-    env["RUN_ID"] = stamp
-    run = HERE / "runs" / stamp
-    for sub in ("raw", "zeek-out", "suricata-out"):
-        (run / sub).mkdir(parents=True)
-    if argv[0] == "capture":
-        (run / f"{stamp}-zeek").mkdir()   # even a stopped attempt has a folder the grader can list
-    print(f"attempt {stamp}: list it in your notes, whatever happens", flush=True)
-    try:
-        record(env, run, argv[0])
-        for sensor in ("zeek", "suricata"):   # one at a time: little RAM
-            compose(env, "run", "--rm", "--no-deps", sensor, check=False)
-        problems = check.check(run)
-    except BaseException as exc:
-        (run / "INCOMPLETE.txt").write_text(f"the run stopped: {type(exc).__name__}: {exc}\n", encoding="utf-8")
-        raise
-    for p in problems:
-        print(f"- {p}")
-    print("INCOMPLETE" if problems else "complete", run)
-    return 1 if problems else 0
+    if again:
+        run = HERE / "runs" / Path(argv[1]).name
+        if not (run / check.RAW_SUMS).is_file() or check.recording_problems(run)[0]:
+            print("refused: no good recording there", file=sys.stderr)
+            return 1
+        which = tuple(s for s in check.SENSORS if check.reading(run, s)[0] is None)
+        if not which:
+            print("refused: both sensors already have a sound reading", file=sys.stderr)
+            return 1
+        env["RUN_ID"] = run.name
+        log_attempt(f"{run.name} sensors again: {' '.join(which)}")
+        read_sensors(env, run, which)
+    else:
+        if output(env, "ps", "-a", "-q").strip():
+            print("containers of an earlier run exist: python lab/network/remove.py", file=sys.stderr)
+            return 1
+        stamp = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{argv[0]}"
+        env["RUN_ID"] = stamp
+        run = HERE / "runs" / stamp
+        (run / "raw").mkdir(parents=True)
+        if argv[0] == "capture":
+            (run / f"{stamp}-zeek").mkdir()   # even a stopped attempt has a folder the grader can list
+        log_attempt(f"{stamp} started")
+        print(f"attempt {stamp}", flush=True)
+        try:
+            record(env, run, argv[0])
+            check.seal_raw(run)
+            read_sensors(env, run, check.SENSORS)
+        except BaseException as exc:
+            why = f"the run stopped: {type(exc).__name__}: {exc}"
+            if not (run / check.RAW_SUMS).is_file():
+                (run / "INCOMPLETE.txt").write_text(why + "\n", encoding="utf-8")
+            log_attempt(f"{stamp} {why.splitlines()[0]}")
+            raise
+    code = check.report(run, *check.check(run))
+    log_attempt(f"{run.name} {'INCOMPLETE' if code else 'complete'}")
+    return code
 
 
 if __name__ == "__main__":

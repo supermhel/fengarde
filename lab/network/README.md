@@ -12,9 +12,16 @@ in netshoot, the sensor command lines) is unverified until the first trial.
 
 1. Docker Desktop, started by you, with the other projects closed (about 2.5 GB free RAM was too little).
 2. Python 3 on the host.
-3. The four images on the machine; the recipe pulls nothing. Put version and digest of netshoot and BIND 9 into
-   `images.env` (it refuses while `FILL_IN` is there), then `docker pull` each of the four lines yourself.
-   About 2 GB of images; a run folder stays well under 100 MB (both estimates).
+3. The four images of `images.env` on the machine. The recipe pulls nothing; pull them yourself (about 530 MB to
+   download):
+
+   ```sh
+   docker pull zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
+   docker pull jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
+   docker pull nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+   docker pull internetsystemsconsortium/bind9:9.20@sha256:1b79cac9c1f83c459a0171dd62130f2b195807afa192e9b4287cb67f07b84aed
+   ```
+
 4. No other Docker network on `10.213.53.0/24`. The PC must not sleep during a run.
 
 ## Steps
@@ -26,9 +33,13 @@ python lab/network/start.py capture    # about 40 minutes
 python lab/network/remove.py
 ```
 
-`start.py` runs `check.py` itself; `python lab/network/check.py lab/network/runs/<run>` repeats it.
+`start.py` runs `check.py` itself; `python lab/network/check.py lab/network/runs/<run>` repeats it. A check compares
+the checksums written when the files were produced, never rewrites them, and keeps every earlier reason. If only a
+sensor failed, `python lab/network/start.py sensors <run>` reads the same recording again into `sensors/<n>/`; the
+earlier output stays, and a sensor with a sound reading is not run again.
 
-**The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`). A
+**The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`).
+Beside it, in short form: the 16 closed ports, the second server, one source port used twice, the background client. A
 trial gets no truth file and no `SHA256SUMS.txt` and is never the capture.
 
 ## The plan
@@ -43,13 +54,15 @@ servers use `tcp-keepalive-timeout` (360 s), above the plan's 300 s.
 
 ## What counts
 
-A run is **complete** when every client reports `DONE`, tcpdump dropped 0 packets, the packet file is read whole, its
-conversations and queries are the plan's (within 2 s), and the sensor logs exist. What a sensor found is not looked at.
-Of all complete captures the **first** counts (start time in its own truth file), with Zeek as the sensor; Suricata is
-reported, never pooled. Captures made before 2026-12-23 do not count.
+A run is **complete** when every client reports `DONE`, tcpdump dropped 0 packets (kernel and interface), the packet
+file is read whole, its conversations and queries are the plan's (within 2 s), and Zeek ended with code 0 and left whole
+logs. What a sensor found is not looked at. A failed Suricata reading is reported and does not make the Zeek capture
+incomplete. Of all complete captures the **first** counts (start time in its own truth file), with Zeek as the sensor;
+Suricata is reported, never pooled. Captures made before 2026-12-23 do not count.
 
 **List every attempt**, failed and stopped ones too, and hand every one to the grader. It cannot notice one you leave
-out. Never delete a run folder.
+out. `runs/attempts.log` names each one. Never delete a run folder. The grader folder of an incomplete run is empty;
+its packet file and sensor output stay beside it.
 
 ```sh
 python eval/real/storyline_gate.py --capture <windows folder>=machine-1 \

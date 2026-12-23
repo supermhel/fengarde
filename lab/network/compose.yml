@@ -77,7 +77,7 @@ services:
     profiles: [sensors]
     working_dir: /out
     entrypoint: ["zeek", "-C", "-r", "/raw/capture.pcap", "LogAscii::use_json=T", "local"]
-    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/zeek-out:/out"]
+    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/sensors/${PASS:-1}/zeek:/out"]
 
   suricata:
     <<: *common
@@ -86,7 +86,7 @@ services:
     profiles: [sensors]
     # No signatures (-S /dev/null): the note's plan, both sensors then give the same links.
     entrypoint: ["suricata", "-r", "/raw/capture.pcap", "-S", "/dev/null", "-k", "none", "-l", "/out"]
-    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/suricata-out:/out"]
+    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/sensors/${PASS:-1}/suricata:/out"]
 
 networks:
   lab:

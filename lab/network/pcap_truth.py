@@ -7,8 +7,9 @@ other link type are refused, because the recipe never produces them.
 
 STRICT: the file is read whole or refused whole (``PcapError``). Refused: a cut or snapped record, a bad IPv4 header
 checksum, a fragment, a packet between addresses or ports the plan does not name, a conversation opened by the server, a
-TCP packet without a SYN before it, a sequence gap, a TCP connection never closed by FIN or RST. TCP and UDP checksums
-are not checked: on a virtual interface the sender leaves them to hardware that is not there.
+TCP packet without a SYN and SYN-ACK before it or numbered before the connection's start, a sequence gap, a TCP
+connection never closed by FIN or RST. TCP and UDP checksums are not checked: on a virtual interface the sender leaves
+them to hardware that is not there.
 
     python lab/network/pcap_truth.py capture.pcap network-truth.json
 """
@@ -159,16 +160,25 @@ def conversations(data: bytes) -> list:
             if (proto == "tcp" and not syn) or not from_client:
                 raise PcapError("a conversation without its start (no SYN, or the server speaks first)")
             conv = live[key] = {"key": key, "first_us": t, "last_us": t, "queries": [], "buf": bytearray(),
-                                "isn": seq, "closed": False, "next": {}}
+                                "isn": seq, "closed": False, "next": {}, "first": {}, "data": False}
             done.append(conv)
-        elif conv is not None and syn and seq != conv["isn"]:
-            raise PcapError("a second SYN on an open connection")
+        elif conv is not None and syn and (seq != conv["isn"] or conv["closed"] or conv["data"]):
+            raise PcapError("a second SYN: an old initial number after data, or a connection that lost its start")
         assert conv is not None   # a new one was opened above
         conv["last_us"] = max(conv["last_us"], t)
         if proto == "udp":
             if from_client:
                 _query_data(conv, t, payload)
             continue
+        if flags & 0x02:
+            if conv["first"].setdefault(from_client, seq) != seq:
+                raise PcapError("another initial number: the SYN of a reopened port is missing")
+        elif not flags & 0x04:   # a reset alone answers a closed port
+            if False not in conv["first"]:
+                raise PcapError("a packet on a connection without a SYN-ACK")
+            if (seq - conv["first"][from_client]) & 0xFFFFFFFF >= 0x80000000:
+                raise PcapError("a packet from before the connection's own first number")
+        conv["data"] = conv["data"] or bool(payload)
         length = len(payload) + bool(flags & 0x02) + bool(flags & 0x01)
         expected = conv["next"].get(from_client)
         if expected is not None and not flags & 0x04:

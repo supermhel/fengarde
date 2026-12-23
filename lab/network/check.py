@@ -3,8 +3,12 @@
 
     python lab/network/check.py lab/network/runs/<run>
 
+Checksums are written once, when the files are produced (``seal_raw``, ``seal_pass``, called by ``start.py``); a check
+only compares them and never overwrites one. A recorded reason for an incomplete run or sensor pass stays.
+
 Completeness is judged from the packets, the clients' own report and tcpdump's drop counter, never from what a sensor
-found. An incomplete run gets ``INCOMPLETE.txt`` and no ``SHA256SUMS.txt``: the grader lists it and never counts it.
+found. An incomplete recording or Zeek reading gets no ``SHA256SUMS.txt`` in its grader folder: the grader lists the
+folder and never counts it. A failed Suricata reading is reported and does not make the Zeek capture incomplete.
 A trial gets no truth file and no ``SHA256SUMS.txt`` either way, so it can never be graded as the capture.
 """
 from __future__ import annotations
@@ -24,7 +28,10 @@ import pcap_truth as pt  # noqa: E402
 import plan  # noqa: E402
 
 TOLERANCE_MS = 2_000
-ZEEK_LOGS = ("conn.log", "dns.log", "notice.log")
+SENSORS = ("zeek", "suricata")
+REQUIRED = {"zeek": ("conn.log", "dns.log"), "suricata": ("eve.json",)}
+GRADER_LOGS = {"zeek": ("conn.log", "dns.log", "notice.log"), "suricata": ("eve.json",)}
+RAW_SUMS, SUMS = "RAW-SHA256SUMS.txt", "SHA256SUMS.txt"
 
 
 def plan_problems(convs: list, mode: str, t0_ms: int) -> list:
@@ -81,36 +88,111 @@ def client_problems(raw: Path, mode: str) -> list:
 def drop_problems(raw: Path) -> list:
     p = raw / "tcpdump.log"
     text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
-    found = re.search(r"^(\d+) packets? dropped by kernel", text, re.M)
-    if not found:
+    kernel = re.search(r"^(\d+) packets? dropped by kernel", text, re.M)
+    if not kernel:
         return ["tcpdump.log has no drop counter: the recorder did not stop cleanly"]
-    return [] if found.group(1) == "0" else [f"tcpdump dropped {found.group(1)} packet(s): record again"]
+    iface = re.search(r"^(\d+) packets? dropped by interface", text, re.M)
+    return [f"tcpdump dropped {m.group(1)} packet(s) ({where}): record again"
+            for where, m in (("kernel", kernel), ("interface", iface)) if m and m.group(1) != "0"]
 
 
-def _sums(folder: Path, name: str, files: list) -> None:
-    (folder / name).write_text("".join(
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(folder).as_posix()}\n" for p in files),
-        encoding="ascii", newline="\n")
+def plan_sha256() -> str:
+    return hashlib.sha256((HERE / "traffic" / "plan.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def trial_uids(zeek_out: Path) -> set:
-    """Zeek's uids for the one trial connection (conn.log and dns.log)."""
-    uids = set()
-    for name in ("conn.log", "dns.log"):
-        if (zeek_out / name).is_file():
-            for line in (zeek_out / name).read_text(encoding="utf-8", errors="replace").splitlines():
-                rec = json.loads(line) if line.startswith("{") else {}
-                if rec.get("id.orig_p") == plan.CONN_SOURCE:
-                    uids.add(rec.get("uid"))
-    return uids
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check(run: Path, simulated: bool = False) -> list:
-    """The problems of one run; an empty list means complete."""
+def _seal(folder: Path, name: str, files: list) -> None:
+    """Write a checksum file once; an existing one is never touched."""
+    if not (folder / name).exists():
+        with (folder / name).open("x", encoding="ascii", newline="\n") as f:
+            f.write("".join(f"{_digest(p)}  {p.relative_to(folder).as_posix()}\n" for p in sorted(files)))
+
+
+def seal_raw(run: Path) -> None:
+    _seal(run, RAW_SUMS, [p for p in (run / "raw").iterdir() if p.is_file()])
+
+
+def seal_pass(pas: Path) -> None:
+    _seal(pas, SUMS, [p for p in pas.rglob("*") if p.is_file() and not p.name.startswith("PROBLEMS-")])
+
+
+def altered(folder: Path, name: str) -> list:
+    """Every file the checksum file lists that is gone or changed; a missing checksum file is a problem too."""
+    if not (folder / name).is_file():
+        return [f"no {name} in {folder.name}: it was not finished"]
+    out = []
+    for line in (folder / name).read_text(encoding="ascii", errors="replace").splitlines():
+        digest, _, rel = line.partition("  ")
+        if not (folder / rel).is_file() or _digest(folder / rel) != digest:
+            out.append(f"{folder.name}/{rel} is not the file that was produced")
+    return out
+
+
+def _keep(marker: Path, found: list) -> list:
+    """Add to the recorded reasons and return all of them; a reason is never removed."""
+    old = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
+    new = [p for p in found if p not in old]
+    if new:
+        with marker.open("a", encoding="utf-8", newline="\n") as f:
+            f.write("".join(f"{p}\n" for p in new))
+    return old + new
+
+
+def log_problems(path: Path) -> list:
+    """A sensor log must be there, hold records, and end with a whole line."""
+    where = f"{path.parent.parent.name}/{path.parent.name}/{path.name}"
+    if not path.is_file():
+        return [f"no sensor log {where}"]
+    data = path.read_bytes()
+    if not data.endswith(b"\n"):
+        return [f"{where}: empty, or the last line is cut"]
+    for line in data.splitlines():
+        if line.startswith(b"{"):
+            try:
+                json.loads(line)
+            except ValueError:
+                return [f"{where}: a line that is not whole JSON"]
+    return []
+
+
+def passes(run: Path, sensor: str) -> list:
+    """The sensor passes of one run that started this sensor, oldest first."""
+    found = [p for p in (run / "sensors").glob("*") if p.name.isdigit() and (p / sensor).is_dir()]
+    return sorted(found, key=lambda p: int(p.name))
+
+
+def pass_problems(pas: Path, sensor: str) -> list:
+    code = pas / f"{sensor}.exit"
+    out = [] if code.is_file() and code.read_text(encoding="ascii").strip() == "0" else [
+        f"sensors/{pas.name}: {sensor} " + (f"ended with code {code.read_text(encoding='ascii').strip()}"
+                                            if code.is_file() else "has no exit code")]
+    logs = [n for n in GRADER_LOGS[sensor] if n in REQUIRED[sensor] or (pas / sensor / n).is_file()]
+    for n in logs:
+        out += log_problems(pas / sensor / n)
+    return _keep(pas / f"PROBLEMS-{sensor}.txt", out + altered(pas, SUMS))
+
+
+def reading(run: Path, sensor: str) -> tuple:
+    """``(first sound pass, [])`` or ``(None, problems of the latest pass)``."""
+    last = [f"{sensor} was never run"]
+    for pas in passes(run, sensor):
+        last = pass_problems(pas, sensor)
+        if not last:
+            return pas, []
+    return None, last
+
+
+def recording_problems(run: Path) -> tuple:
+    """``(problems, packet file bytes, conversations)`` of the recording itself."""
     raw = run / "raw"
     meta = json.loads((raw / "metadata.json").read_text(encoding="utf-8"))
     mode, t0_ms = meta["mode"], int(meta["t0"]) * 1000
-    problems = client_problems(raw, mode) + drop_problems(raw)
+    problems = altered(run, RAW_SUMS) + client_problems(raw, mode) + drop_problems(raw)
+    if meta.get("plan_sha256") != plan_sha256():
+        problems.append("plan.py is not the plan this run recorded")
     data, convs = b"", []
     try:
         data = (raw / "capture.pcap").read_bytes()
@@ -118,38 +200,74 @@ def check(run: Path, simulated: bool = False) -> list:
         problems += plan_problems(convs, mode, t0_ms)
     except (OSError, pt.PcapError) as exc:
         problems.append(f"packet file refused: {exc}")
-    zeek_out, suricata_out = run / "zeek-out", run / "suricata-out"
-    problems += [f"no {p.parent.name}/{p.name}" for p in
-                 (zeek_out / "conn.log", zeek_out / "dns.log", suricata_out / "eve.json") if not p.is_file()]
+    return _keep(run / "INCOMPLETE.txt", problems), data, convs
+
+
+def trial_uids(zeek_out: Path) -> set:
+    """Zeek's uids for the one long trial connection (conn.log and dns.log)."""
+    uids = set()
+    for name in ("conn.log", "dns.log"):
+        if (zeek_out / name).is_file():
+            for line in (zeek_out / name).read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    rec = json.loads(line) if line.startswith("{") else {}
+                except ValueError:
+                    continue
+                if rec.get("id.orig_p") == plan.CONN_SOURCE and rec.get("id.resp_h") == plan.SERVER_1:
+                    uids.add(rec.get("uid"))
+    return uids
+
+
+def check(run: Path, simulated: bool = False) -> tuple:
+    """``(problems, suricata_problems)``; no problem in the first list means complete."""
+    mode = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))["mode"]
+    problems, data, convs = recording_problems(run)
+    zeek, zeek_bad = reading(run, "zeek")
+    suricata, suricata_bad = reading(run, "suricata")
 
     if mode == "trial":
-        uids = trial_uids(zeek_out)
-        if len(uids) != 1:
-            problems.append(f"Zeek gave the connection {len(uids)} uids, it must be 1")
+        problems = problems + zeek_bad + suricata_bad
+        if zeek is not None and len(uids := trial_uids(zeek / "zeek")) != 1:
+            problems.append(f"Zeek gave the long connection {len(uids)} uids, it must be 1")
         (run / "TRIAL.txt").write_text(
             "TRIAL, not the capture. Never hand this to the grader as a capture.\n"
             + ("passed\n" if not problems else "failed:\n" + "".join(f"- {p}\n" for p in problems)), encoding="utf-8")
-    else:
-        for sensor, logs in (("zeek", [zeek_out / n for n in ZEEK_LOGS]),
-                             ("suricata", [suricata_out / "eve.json", zeek_out / "conn.log"])):
-            folder = run / f"{run.name}-{sensor}"
-            folder.mkdir(exist_ok=True)
-            for stale in folder.iterdir():
-                stale.unlink()
-            for log in logs:
-                if log.is_file():
-                    shutil.copyfile(log, folder / log.name)
-            if convs:
-                (folder / "network-truth.json").write_text(
-                    json.dumps(pt.truth_document(data, convs, simulated), indent=1) + "\n", encoding="utf-8")
-            if not problems:
-                _sums(folder, "SHA256SUMS.txt", sorted(folder.iterdir()))
-    marker = run / "INCOMPLETE.txt"
-    marker.unlink(missing_ok=True)
-    if problems:
-        marker.write_text("".join(f"{p}\n" for p in problems), encoding="utf-8")
-    _sums(run, "RAW-SHA256SUMS.txt", sorted(p for p in raw.iterdir() if p.is_file()))
-    return problems
+        return problems, []
+
+    recorded = not problems
+    problems = problems + zeek_bad
+    for sensor, pas, bad in (("zeek", zeek, zeek_bad), ("suricata", suricata, suricata_bad)):
+        folder = run / f"{run.name}-{sensor}"
+        folder.mkdir(exist_ok=True)
+        if (folder / SUMS).is_file():   # written once: compared, never rewritten
+            (problems if sensor == "zeek" else suricata_bad).extend(altered(folder, SUMS))
+            continue
+        if not recorded or pas is None or zeek is None:
+            continue   # the folder stays empty: the grader lists it as incomplete
+        logs = [pas / sensor / n for n in GRADER_LOGS[sensor]]
+        if sensor == "suricata":
+            logs.append(zeek / "zeek" / "conn.log")
+        for log in logs:
+            if log.is_file():
+                shutil.copyfile(log, folder / log.name)
+        (folder / "network-truth.json").write_text(
+            json.dumps(pt.truth_document(data, convs, simulated), indent=1) + "\n", encoding="utf-8")
+        _seal(folder, SUMS, list(folder.iterdir()))
+    if recorded and zeek is None:
+        suricata_bad.append("no Suricata folder for the grader: it needs Zeek's conn.log")
+    return problems, suricata_bad
+
+
+def report(run: Path, problems: list, suricata: list) -> int:
+    for sensor in SENSORS:
+        for pas in passes(run, sensor):
+            print(f"sensors/{pas.name} {sensor}: {'failed' if pass_problems(pas, sensor) else 'sound'}")
+    for p in problems:
+        print(f"- {p}")
+    for p in suricata:
+        print(f"- Suricata (reported, never pooled): {p}")
+    print("INCOMPLETE" if problems else "complete", run, "(real recording, own lab, not independent)")
+    return 1 if problems else 0
 
 
 def main(argv: list) -> int:
@@ -157,11 +275,7 @@ def main(argv: list) -> int:
         print("usage: check.py <run folder>", file=sys.stderr)
         return 2
     run = Path(argv[0]).resolve()
-    problems = check(run)
-    for p in problems:
-        print(f"- {p}")
-    print("INCOMPLETE" if problems else "complete", "(real recording, own lab, not independent)")
-    return 1 if problems else 0
+    return report(run, *check(run))
 
 
 if __name__ == "__main__":

@@ -40,24 +40,31 @@ def _tunnel(role: str, c: int, sport: int, server: str, burst_slots: tuple) -> d
     return {"role": role, "proto": "tcp", "sport": sport, "server": server, "dport": 53, "events": sorted(events)}
 
 
+def _scan(role: str) -> list:
+    return [{"role": role, "proto": "tcp", "sport": SCAN_SOURCE + i, "server": SERVER_1, "dport": port,
+             "events": [], "at": 5_000 + i * 500} for i, port in enumerate(SCAN_PORTS)]
+
+
 def conversations(mode: str = "capture") -> list:
     """Every conversation of one run: ``role, proto, sport, server, dport, events`` (``(ms, kind, slot)``), ``at``."""
     if mode not in MODES:
         raise ValueError("mode must be capture or trial")
+    background = {"role": "background", "proto": "udp", "sport": BACKGROUND_SOURCE, "server": SERVER_1, "dport": 53,
+                  "events": [(t, "background", 0) for t in range(0, end_ms(mode), BACKGROUND_GAP_MS)]}
     if mode == "trial":
-        return [_tunnel("n1", 0, CONN_SOURCE, SERVER_1, TRIAL_SLOTS)]
+        # the two bursts 12 minutes apart, and in short form: closed ports, the second server, one source port twice
+        short = [{"role": "n1", "proto": "tcp", "sport": CONN_SOURCE + 1, "server": SERVER_2, "dport": 53,
+                  "events": [(slot_ms(k) + KEEP_AT_MS + 200, "keep", k)]} for k in (1, 4)]
+        return [*_scan("n1"), _tunnel("n1", 0, CONN_SOURCE, SERVER_1, TRIAL_SLOTS), *short, background]
     out = []
     for s, role in enumerate(("n1", "n2", "n3"), 1):
-        out += [{"role": role, "proto": "tcp", "sport": SCAN_SOURCE + i, "server": SERVER_1, "dport": port,
-                 "events": [], "at": 5_000 + i * 500} for i, port in enumerate(SCAN_PORTS)]
+        out += _scan(role)
         turn = CONNS // 2 if s == 3 else CONNS   # N3: three source ports, closed and opened again halfway
         for c in range(CONNS):
             slots = tuple((c // turn) * turn * ROUNDS + r * turn + c % turn for r in range(ROUNDS))
             server = SERVER_2 if s == 2 and c % 2 else SERVER_1   # N2: two DNS servers, three connections each
             out.append(_tunnel(role, c, CONN_SOURCE + c % turn, server, slots))
-    out.append({"role": "background", "proto": "udp", "sport": BACKGROUND_SOURCE, "server": SERVER_1, "dport": 53,
-                "events": [(t, "background", 0) for t in range(0, end_ms(mode), BACKGROUND_GAP_MS)]})
-    return out
+    return [*out, background]
 
 
 def query_name(role: str, kind: str, n: int, token: str) -> str:
