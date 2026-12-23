@@ -288,7 +288,7 @@ def test_daemon_wiring():
     import webhooks
 
     bus, serves, sent = Bus(), [], []
-    with mock.patch.dict(os.environ, {"FENGARDE_TENANTS": "acme"}), \
+    with mock.patch.dict(os.environ, {"FENGARDE_TENANTS": "acme,default"}), \
             mock.patch.object(shared.runner, "serve", lambda h, **kw: serves.append((h, kw))), \
             mock.patch.object(shared.runner, "start_stream_reaper", lambda *a, **kw: None), \
             mock.patch.object(triage_api, "serve", lambda *a, **kw: None), \
