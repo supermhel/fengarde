@@ -135,7 +135,7 @@ splits a capture by its `FBLAB-S<n>` markers and runs the causal gate per attack
 it can add a network capture as the second basis. For that gate only the first
 complete capture of each basis counts, and nothing is pooled with it: hand the tool
 every attempt, the failed ones too. Captures made
-before 2026-12-23 do not count. No network capture exists yet
+before 2026-12-23 do not count (proposed by the review). No network capture exists yet
 (`docs/design/proposals/2026-12-real-network-capture.md`).
 
 Optional parameters (default 0 = the plan's value): `-WarmupSeconds`,

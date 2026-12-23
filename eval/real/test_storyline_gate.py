@@ -589,7 +589,7 @@ def test_refusals(tmp: Path, folder: Path):
     check(PLAN_SINCE == sg._utc_ms("2026-12-23T00:00:00Z"), "the plans date from 2026-12-23")
     old = {**win, "meta": {**win["meta"], "started_ms": PLAN_SINCE - 1, "plan_sha256": "0" * 64}}
     new = {**later, "meta": {**later["meta"], "started_ms": PLAN_SINCE}}
-    bare = {**new, "name": "bare", "files": {}, "meta": {**new["meta"], "workload": False, "started_ms": None}}
+    bare = {**new, "name": "bare", "files": {}, "meta": {**new["meta"], "workload": False, "old_kit": True, "started_ms": None}}
     try:
         sg.PLAN_SINCE_MS = PLAN_SINCE
         res = sg.grade([old, new, bare], [net])
@@ -599,6 +599,19 @@ def test_refusals(tmp: Path, folder: Path):
     check(rows == [(sg.BEFORE_PLAN, False), ("complete", True), ("no workload.json, not graded", False),
                    (sg.BEFORE_PLAN, False)] and res["other_captures"] == [],
           f"NEGATIVE: captures from before the plan or without workload.json are listed, never counted ({rows})")
+
+    for name, edit in (("unreadable", lambda line: hashlib.sha256(b"{").hexdigest() + line[64:]), ("unlisted", None)):
+        cut = kit.build_capture(tmp / name, "KITHOST-D", started_min=-60, **small)[0]
+        if edit:
+            (cut / "workload.json").write_bytes(b"{")
+        lines = (cut / "SHA256SUMS.txt").read_text(encoding="utf-8-sig").splitlines()
+        lines = [edit(x) if edit else "" for x in lines if x.endswith("workload.json")] + [
+            x for x in lines if not x.endswith("workload.json")]
+        (cut / "SHA256SUMS.txt").write_text("\n".join(x for x in lines if x) + "\n", encoding="utf-8")
+        cap = windows(cut)
+        why = refused(lambda: sg.grade([cap, later], []))
+        check(cap["checksums_ok"] and "damaged" in why,
+              f"NEGATIVE: a complete new-kit capture with workload.json {name} stops the run ({why})")
 
     broken = kit.build_capture(tmp / "broken", "KITHOST-C", started_min=120, **small)[0]
     with (broken / "records.ndjson").open("a", encoding="utf-8") as f:

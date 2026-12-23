@@ -22,7 +22,8 @@ WHICH CAPTURE COUNTS (owner decision 2026-12-23). The gate reads ONE Windows and
 complete one by the start time in the capture's own metadata (``workload.json`` ``started_utc``; the earliest packet in
 the truth file). Nothing is pooled with them. Every other capture given, failed and incomplete attempts included, is
 listed in ``captures`` with its time and state and, when it can be graded, graded on its own in ``other_captures``.
-The grader trusts these times. Captures made before 2026-12-23 do not count (the plan did not exist). Two Windows
+The grader trusts these times. Captures made before 2026-12-23 do not count (the plan did not exist; this
+rule is proposed by the review). Two Windows
 captures with one start time, or two Zeek captures with one start time or one packet file, are refused: which is first
 would be a matter of folder names. A damaged capture (bad checksum) is listed and not graded; if it is the one that
 would count, the run is refused.
@@ -103,7 +104,7 @@ NETWORK_PLAN = {"stories": 3, "conns": 6, "rounds": 3}
 NETWORK_PLAN_SHA256 = "007f77c7699223cc82c73809f59582e3ee82c3b82870ee99e32a13a31e23686f"
 NETWORK_MARKERS = frozenset(f"FBLAB-N{i}" for i in range(1, NETWORK_PLAN["stories"] + 1))
 REAL_LABEL = "real recording, own lab, not independent"
-#: The day the plans were fixed (owner). A capture that started earlier never counts.
+#: The day the plans were fixed. A capture that started earlier never counts (proposed by the review).
 PLAN_SINCE_MS = int(datetime(2026, 12, 23, tzinfo=timezone.utc).timestamp() * 1000)
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
 SHUFFLE_SEED = 7
@@ -177,6 +178,8 @@ def load_process(folder: Path, index: int, machine: str) -> dict:
         # a damaged capture's own time is read unconfirmed, only to see whether it is the one that would count
         "started_ms": _utc_ms((wl if cap["checksums_ok"] else doc("workload.json", False)).get("started_utc")),
         "workload": bool(wl) or not cap["checksums_ok"],
+        # the old kit recorded no plan hash; an unreadable environment.json proves nothing of the kind
+        "old_kit": (lambda e: bool(e) and not e.get("kit_plan_sha256"))(doc("environment.json", False)),
         "simulated": bool(env.get("simulated")),
         "complete": (folder / "DONE.txt").is_file() and not (folder / "INCOMPLETE.txt").is_file(),
     }
@@ -501,7 +504,8 @@ def _process_state(cap: dict) -> tuple:
     if not cap["checksums_ok"]:
         return DAMAGED, False, started
     if not meta["workload"]:
-        return "no workload.json, not graded", False, started
+        # from the new kit this is damage: it must not hand the count to a later capture
+        return ("no workload.json, not graded" if meta["old_kit"] else DAMAGED), False, started
     if started is None:
         raise ValueError(f"{cap['name']}: a complete capture without a start time in workload.json")
     return "complete", True, started
@@ -525,6 +529,9 @@ def _network_state(net: dict) -> tuple:
     return "complete", True, started
 
 
+TIE = "which one counts cannot be told; if you leave one out, name it in the report"
+
+
 def _refuse_ties(basis: str, rows: list) -> None:
     """Two captures the start time (for Zeek also the packet file) cannot tell apart: a folder name must not decide."""
     rows = [r for r in rows if not r[0].endswith(DAMAGED) and r[2] is not None]
@@ -532,10 +539,10 @@ def _refuse_ties(basis: str, rows: list) -> None:
         rows = [r for r in rows if "eve.json" not in r[3]["files"]]
         packets = [r[3]["truth"].source_sha256 for r in rows if r[3]["truth"] is not None]
         if len(set(packets)) != len(packets):
-            raise ValueError("two Zeek captures read the same packet file: give one")
+            raise ValueError(f"two Zeek captures read the same packet file: {TIE}")
     times = [r[2] for r in rows]
     if len(set(times)) != len(times):
-        raise ValueError(f"two {basis} captures have the same start time: which one is first cannot be told")
+        raise ValueError(f"two {basis} captures have the same start time: {TIE}")
 
 
 def grade(captures: list, networks: list) -> dict:
@@ -553,8 +560,8 @@ def grade(captures: list, networks: list) -> dict:
         first_at = next((r[2] for r in rows if r[0] == "complete"), None)
         for state, gradable, started, c in rows:
             if state == DAMAGED and (started is None or first_at is None or started <= first_at):
-                raise ValueError(f"{c['name']}: the capture that would count is damaged (a file that SHA256SUMS.txt "
-                                 "does not confirm): refusing to grade")
+                raise ValueError(f"{c['name']}: the capture that would count is damaged (a file that cannot be read "
+                                 "or that SHA256SUMS.txt does not confirm): refusing to grade")
             first = state == "complete" and not counted[basis]
             why = plan_mismatch(c) if basis == "process_tree" and state != BEFORE_PLAN else ""
             if first:
