@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
+import io
 import json
 import re
 import struct
@@ -320,16 +322,6 @@ def test_planned_capture(tmp: Path):
     stopped = run_folder(tmp, "stopped", "capture", data, conn[:9], dns[:9], codes=(137, 0))
     ok(check.check(stopped, simulated=True)[0] != [] and not list((stopped / "stopped-zeek").iterdir()),
        "NEGATIVE: a Zeek that was stopped leaves an empty grader folder")
-    order = run_folder(tmp / "order", "20260115T100000Z-capture", "capture", data, conn[:9], dns[:9], codes=(137, 1))
-    both = (("zeek", "suricata"), "")
-    ok(start.sensors_again(dict(IMAGES), order) == both, "no later capture: both sensors may be read again")
-    (order.parent / "20260116T100000Z-trial").mkdir()
-    ok(start.sensors_again(dict(IMAGES), order) == both, "a later trial does not matter")
-    (order.parent / "20260116T110000Z-capture").mkdir()   # stopped before T0: its name holds the start
-    ok(start.sensors_again(dict(IMAGES), order) == (("suricata",), ""), "NEGATIVE: Zeek after a later capture")
-    add_pass(order, 2, {"suricata": {"eve.json": [flow_end(data)]}}, {"suricata": 0})
-    which, why = start.sensors_again(dict(IMAGES), order)
-    ok(which == () and "later capture" in why, f"NEGATIVE: the refusal says why ({why})")
     add_pass(stopped, 2, {"zeek": {"conn.log": conn, "dns.log": dns}}, {"zeek": 0})
     ok(check.check(stopped, simulated=True)[0] == [] and (stopped / "sensors" / "1" / "PROBLEMS-zeek.txt").is_file()
        and (stopped / "stopped-zeek" / "SHA256SUMS.txt").is_file(), "a second pass reads the recording again")
@@ -345,6 +337,92 @@ def test_planned_capture(tmp: Path):
         renamed = list(convs)
         renamed[long] = dict(convs[long], queries=[(convs[long]["queries"][0][0], name), *convs[long]["queries"][1:]])
         ok(check.plan_problems(renamed, "capture", T0 * 1000) != [], "NEGATIVE: a wrong or repeated name")
+
+
+def test_later_capture(tmp: Path):
+    """No way makes a run complete once a later capture was started."""
+    data, conn, dns = simulate("capture")
+    later = "20260116T110000Z-capture"
+    order = run_folder(tmp / "a", "20260115T100000Z-capture", "capture", data, conn[:9], dns[:9], codes=(137, 1))
+    both = (("zeek", "suricata"), "")
+    ok(start.sensors_again(dict(IMAGES), order) == both, "no later capture: both sensors may be read again")
+    (order.parent / "20260116T100000Z-trial").mkdir()
+    ok(start.sensors_again(dict(IMAGES), order) == both, "a later trial does not matter")
+    (order.parent / later).mkdir()   # stopped before T0: its name holds the start
+    ok(start.sensors_again(dict(IMAGES), order) == (("suricata",), ""), "NEGATIVE: Zeek after a later capture")
+    add_pass(order, 2, {"suricata": {"eve.json": [flow_end(data)]}}, {"suricata": 0})
+    which, why = start.sensors_again(dict(IMAGES), order)
+    ok(which == () and "later capture" in why, f"NEGATIVE: the refusal says why ({why})")
+
+    def not_complete(run: Path, way: str):
+        found = check.check(run, simulated=True)[0]
+        ok(any("later capture" in p for p in found) and not list(run.glob("*-zeek/SHA256SUMS.txt")),
+           f"NEGATIVE: complete after a later capture by {way} ({found[:2]})")
+
+    cut = run_folder(tmp / "b", "20260115T100000Z-capture", "capture", data, conn, dns)
+    (cut.parent / "second").mkdir()   # renamed: no metadata, no t0, no stamp
+    not_complete(cut, "check.py after start.py was cut off before the check")
+    copy = run_folder(tmp / "c", cut.name, "capture", data, conn, dns)
+    (check.RUNS / later).mkdir(parents=True)
+    not_complete(copy, "check.py on a copy of the run elsewhere")
+    (check.RUNS / later).rmdir()
+    removed = run_folder(tmp / "d", cut.name, "capture", data, conn, dns)
+    (removed / "INCOMPLETE.txt").write_text("an old reason\n", encoding="utf-8")
+    (removed / "INCOMPLETE.txt").unlink()
+    (removed.parent / later).mkdir()
+    not_complete(removed, "check.py on a run whose INCOMPLETE.txt is gone")
+
+    early = run_folder(tmp / "f", cut.name, "capture", data, conn, dns)
+    (early / "RAW-SHA256SUMS.txt").unlink()   # cut off while still recording
+    (early.parent / later).mkdir()
+    not_complete(early, "check.py on a recording that was interrupted")
+
+    sealed = run_folder(tmp / "e", cut.name, "capture", data, conn, dns)
+    ok(check.check(sealed, simulated=True) == ([], []), "without a later capture it is complete")
+    (sealed.parent / later).mkdir()
+    before = {p: p.read_bytes() for p in sealed.rglob("*") if p.is_file()}
+    ok(check.check(sealed, simulated=True) == ([], [])
+       and before == {p: p.read_bytes() for p in sealed.rglob("*") if p.is_file()},
+       "a run sealed before the later capture stays complete and unchanged")
+
+    # through start.py itself, with Docker and the sensors replaced
+    real = (start.HERE, start.images, start.record, start.compose, start.output, start.subprocess.run, check.RUNS)
+    home = tmp / "home"
+    home.mkdir()
+    start.HERE, check.RUNS = home, home / "runs"
+    start.images = lambda *a: dict(IMAGES, NETSHOOT_IMAGE="x", BIND9_IMAGE="x")
+    start.output = lambda *a: ""
+    start.subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0)
+    codes = {"zeek": 0, "suricata": 1}
+
+    def record(env, run, mode):
+        source = tmp / "a" / order.name / "raw"
+        for f in source.iterdir():
+            (run / "raw" / f.name).write_bytes(f.read_bytes())
+        (check.RUNS / later).mkdir(exist_ok=True)   # another capture started in the meantime
+
+    def compose(env, *args, **k):
+        out = check.RUNS / env["RUN_ID"] / "sensors" / env["PASS"] / args[-1]
+        rows = {"zeek": {"conn.log": conn, "dns.log": dns}, "suricata": {"eve.json": [flow_end(data)]}}
+        for log, lines in rows[args[-1]].items():
+            (out / log).write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
+        return subprocess.CompletedProcess(args, codes[args[-1]])
+
+    start.record, start.compose = record, compose
+    try:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            ok(start.main(["capture"]) == 1, "NEGATIVE: start.py completes a run after a later capture")
+        run = next(p for p in check.RUNS.iterdir() if p.name != later)
+        ok("later capture" in said.getvalue() and not list(run.glob("*-zeek/SHA256SUMS.txt")),
+           "NEGATIVE: start.py sealed it, or did not say why not")
+        codes["suricata"], said = 0, io.StringIO()
+        with contextlib.redirect_stdout(said):   # Zeek's reading is sound, only Suricata is read again
+            ok(start.main(["sensors", run.name]) == 1, "NEGATIVE: start.py sensors completes it")
+        ok("later capture" in said.getvalue() and not list(run.glob("*-zeek/SHA256SUMS.txt")),
+           "NEGATIVE: start.py sensors sealed it, or did not say why not")
+    finally:
+        start.HERE, start.images, start.record, start.compose, start.output, start.subprocess.run, check.RUNS = real
 
 
 def test_trial(tmp: Path):
@@ -476,6 +554,7 @@ def test_recipe(tmp: Path):
 
 
 def main() -> int:
+    check.RUNS = Path(tempfile.gettempdir()) / "fblab-no-runs"   # never the operator's own captures
     test_reader()
     test_reader_edges()
     test_design_numbers()
@@ -484,6 +563,9 @@ def main() -> int:
         real, pt.conversations = pt.conversations, functools.lru_cache(maxsize=2)(pt.conversations)
         test_planned_capture(Path(d))
         pt.conversations = real
+        with tempfile.TemporaryDirectory() as other:
+            check.RUNS = Path(other) / "runs"
+            test_later_capture(Path(other))
         test_trial(Path(d))
         test_second_reading(Path(d))
         test_sensor_pass(Path(d))

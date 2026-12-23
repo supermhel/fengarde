@@ -19,7 +19,7 @@ import json
 import re
 import shutil
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +31,7 @@ import plan  # noqa: E402
 
 TOLERANCE_MS = 2_000
 END_SLACK_S = 5
+RUNS = HERE / "runs"   # where start.py records; a copy of a run elsewhere is still measured against these
 IMAGE_KEY = {"zeek": "ZEEK_IMAGE", "suricata": "SURICATA_IMAGE"}
 SENSORS = ("zeek", "suricata")
 REQUIRED = {"zeek": ("conn.log", "dns.log"), "suricata": ("eve.json",)}
@@ -257,6 +258,36 @@ def trial_uids(zeek_out: Path) -> set:
     return uids
 
 
+def _started(folder: Path) -> tuple:
+    """``(is a trial, start in epoch seconds)``: what the folder recorded, else its name; unknown is the latest."""
+    stamp, _, kind = folder.name.partition("-")
+    trial, at = kind == "trial", float("inf")
+    try:
+        at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        pass
+    try:
+        meta = json.loads((folder / "raw" / "metadata.json").read_text(encoding="utf-8"))
+        trial = meta["mode"] == "trial"
+        at = float(meta["t0"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return trial, at
+
+
+def later_captures(run: Path) -> list:
+    """Every folder beside ``run`` or in ``RUNS`` that is not a known trial and may have started after it."""
+    mine = _started(run)[1]
+    return sorted({other.name for root in (run.parent, RUNS) if root.is_dir() for other in root.iterdir()
+                   if other.is_dir() and other.name != run.name
+                   and not (found := _started(other))[0] and found[1] > mine})
+
+
+def too_late(later: list) -> str:
+    return (f"a later capture was started ({', '.join(later)}): this run can no longer become complete, "
+            "or somebody could choose which run counts with the results in view")
+
+
 def check(run: Path, simulated: bool = False) -> tuple:
     """``(problems, suricata_problems)``; no problem in the first list means complete."""
     mode = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))["mode"]
@@ -275,6 +306,10 @@ def check(run: Path, simulated: bool = False) -> tuple:
 
     recorded = not problems
     problems = problems + zeek_bad
+    # the one gate every way to a complete capture passes: an unsealed run stays unsealed after a later capture
+    if not (run / f"{run.name}-zeek" / SUMS).is_file() and (later := later_captures(run)):
+        problems.append(too_late(later))
+        recorded = False
     for sensor, pas, bad in (("zeek", zeek, zeek_bad), ("suricata", suricata, suricata_bad)):
         folder = run / f"{run.name}-{sensor}"
         folder.mkdir(exist_ok=True)

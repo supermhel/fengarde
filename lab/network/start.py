@@ -106,27 +106,6 @@ def read_sensors(env: dict, run: Path, which: tuple) -> Path:
     return pas
 
 
-def _started(run: Path) -> tuple:
-    """``(mode, start in epoch seconds)`` as the run itself recorded it: ``t0``, else the UTC stamp of its name."""
-    try:
-        meta = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))
-        return meta["mode"], float(meta["t0"])
-    except (OSError, ValueError, KeyError, TypeError):
-        stamp, _, mode = run.name.partition("-")
-        try:
-            at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
-        except ValueError:
-            at = float("inf")   # unknown counts as later
-        return mode, at
-
-
-def later_captures(run: Path) -> list:
-    """The captures beside ``run`` that started after it; trials do not count."""
-    mine = _started(run)[1]
-    return sorted(other.name for other in run.parent.iterdir()
-                  if other.is_dir() and other != run and _started(other)[0] == "capture" and _started(other)[1] > mine)
-
-
 def sensors_again(env: dict, run: Path) -> tuple:
     """``(sensors to read again, "")`` or ``((), why it is refused)``."""
     if not (run / check.RAW_SUMS).is_file() or check.recording_problems(run)[0]:
@@ -138,9 +117,9 @@ def sensors_again(env: dict, run: Path) -> tuple:
     which = tuple(s for s in check.SENSORS if check.reading(run, s)[0] is None)
     if not which:
         return which, "both sensors already have a sound reading"
-    if "zeek" in which and _started(run)[0] == "capture" and (later := later_captures(run)):
-        why = (f"Zeek is not read again: a later capture was started ({', '.join(later)}), "
-               "and nobody may choose which run counts with the results in view")
+    trial = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))["mode"] == "trial"
+    if "zeek" in which and not trial and (later := check.later_captures(run)):
+        why = f"Zeek is not read again: {check.too_late(later)}"
         which = tuple(s for s in which if s != "zeek")
         if not which:
             return which, why
