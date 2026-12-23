@@ -18,6 +18,10 @@ Typical lines (``raw`` is the syslog string, ``meta`` may carry ip/received_at):
     Jun 10 13:55:40 db01 sshd[2160]: Accepted publickey for deploy from 10.0.0.6 port 50022 ssh2
     Jun 10 14:01:02 db01 sshd[2154]: pam_unix(sshd:session): session closed for user jdoe
 
+RFC 5424 lines (``rfc5424.read_header``) carry the program in APP-NAME instead of a ``sshd[pid]:`` tag. With
+APP ``sshd`` (or ``sshd-<x>``) MSG is the sshd message; with any other APP the tag is searched in MSG only.
+The structured data and the other header fields are never read as a tag or a message.
+
 Syslog RFC3164 timestamps carry no year, so event time comes from
 ``meta.received_at`` when present (consistent with the Cisco ASA parser), falling
 back to now.
@@ -29,6 +33,7 @@ import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO
+from .rfc5424 import Header, read_header
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
@@ -41,6 +46,9 @@ _CLASS = 3002  # Authentication
 # counts. The bounded ``{1,N}`` quantifiers keep the scan linear on adversarial runs
 # such as ``pam_pam_pam_...``.
 _SSHD = re.compile(r"sshd(?:-[a-z]{1,16})?(?:\[\d{1,10}\])?:|pam_\w{1,40}\(sshd:")
+
+#: An RFC 5424 APP-NAME that is sshd itself.
+SSHD_APP = re.compile(r"sshd(?:-[a-z]{1,16})?")
 
 # Solaris / illumos decorate the message: ``sshd[7]: [ID 800047 auth.info] Failed ...``.
 _SOLARIS_ID = re.compile(r"\[ID\s+\d+\s+\w+\.\w+\]\s*")
@@ -113,7 +121,7 @@ class LinuxSshParser(Parser):
 
     def parse(self, raw: dict) -> Optional[dict]:
         line = raw.get("raw")
-        if not isinstance(line, str) or not _SSHD.search(line):
+        if not isinstance(line, str):
             return None
         meta = raw.get("meta") or {}
 
@@ -160,7 +168,8 @@ class LinuxSshParser(Parser):
     @staticmethod
     def _classify(line: str):
         """Return (activity_id, status, severity_id, user, ip, port) or Nones."""
-        body = _body(line)
+        five = read_header(line)
+        body = _body(line) if five is None else _body_5424(five)
         if body is None:
             return (None, None, None, None, None, None)
 
@@ -215,9 +224,21 @@ def _body(line: str) -> Optional[str]:
     if not m:
         return None
     body = line[m.start():] if m.group(0).startswith("pam_") else line[m.end():]
-    body = body.lstrip()
+    return _undecorated(body.lstrip())
+
+
+def _undecorated(body: str) -> str:
     sid = _SOLARIS_ID.match(body)
     return body[sid.end():] if sid else body
+
+
+def _body_5424(five: Header) -> Optional[str]:
+    """The sshd MESSAGE of an RFC 5424 line. APP sshd and no tag at the very start of MSG: MSG is the message,
+    so a tag typed into the account name further on is not one. Otherwise: the tag rules of ``_body``, on MSG."""
+    msg = five.msg.lstrip()
+    if five.app and SSHD_APP.fullmatch(five.app) and not _SSHD.match(msg):
+        return _undecorated(msg)
+    return _body(msg)
 
 
 def _account_and_source(rest: str):

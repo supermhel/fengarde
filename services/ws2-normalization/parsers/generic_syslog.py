@@ -1,4 +1,4 @@
-"""Generic syslog parser: RFC 3164 syslog lines -> OCSF Kernel/Process (1002).
+"""Generic syslog parser: RFC 3164 and RFC 5424 syslog lines -> OCSF Kernel/Process (1002).
 
 Handles syslog lines that don't match any product-specific parser.
 Supports the two common forms:
@@ -9,6 +9,10 @@ Supports the two common forms:
 The PRI field encodes facility (bits 7-3) and severity (bits 2-0).  When
 present, the syslog severity is mapped to OCSF severity_id.  When absent,
 severity_id defaults to 1 (Informational).
+
+An RFC 5424 line (``<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG``) is read by ``rfc5424.read_header``:
+APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and the unparsed structured data
+are kept under ``unmapped.syslog``. A nil HOST or APP is left out, a nil timestamp means receipt time.
 
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
@@ -33,6 +37,8 @@ import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
+from .rfc5424 import Header, read_header
+from .timeutil import to_epoch_ms
 
 _CLASS = 1002       # Kernel / Process
 _ACTIVITY = 1       # generic open/create (first-in-class)
@@ -97,12 +103,18 @@ def _deterministic_ingest_id(line: str) -> str:
 
 
 def _unwrap_syslog_message(line: str) -> str:
-    """The product payload inside an RFC 3164 wrapper, else `line` stripped.
+    """The product payload inside an RFC 3164 or RFC 5424 wrapper, else `line` stripped.
 
     CEF appliances commonly send ``CEF:0|...`` as the program/message part of a
     syslog record (``<134>Oct 11 22:14:15 relay01 CEF:0|Acme|...``), so the
     header parses with prog="CEF" and the payload must be re-joined."""
     text = line.strip()
+    five = read_header(text)
+    if five is not None:
+        # APP "CEF" with the "CEF:" prefix gone: what a relay that read an RFC 3164 CEF line would re-send
+        if (five.app or "").upper() == "CEF" and not five.msg.startswith("CEF:"):
+            return "CEF:" + five.msg
+        return five.msg
     pri_m = _PRI.match(text)
     if pri_m:
         text = text[pri_m.end():]
@@ -129,6 +141,10 @@ class GenericSyslogParser(Parser):
 
         meta = raw.get("meta") or {}
         text = line.strip()
+
+        five = read_header(text)
+        if five is not None:
+            return self._parse_5424(five, line, meta)
 
         # strip PRI if present
         severity_id = SEV_INFO
@@ -176,4 +192,36 @@ class GenericSyslogParser(Parser):
                 pass
         event["actor"] = actor
 
+        return event
+
+    def _parse_5424(self, five: Header, line: str, meta: dict) -> dict:
+        # the header clock, like the RFC 3164 path; nil (or before 1970) -> receipt time
+        time_ms = five.time_ms
+        if time_ms is None or time_ms < 0:
+            received = to_epoch_ms(meta.get("received_at"))
+            time_ms = received if received is not None else int(time.time() * 1000)
+
+        event = self.base_event(
+            class_uid=_CLASS,
+            activity_id=_ACTIVITY,
+            severity_id=_SYSLOG_SEV_MAP[five.severity],
+            time_ms=time_ms,
+            ingest_id=meta.get("ingest_id") or _deterministic_ingest_id(line),
+            meta=meta,
+            sector=self.resolve_sector(meta),
+        )
+        event["message"] = five.msg or line
+        if five.host:
+            event["src_endpoint"] = {"hostname": five.host}
+        if five.app:
+            process: dict = {"name": five.app}
+            if five.procid and five.procid.isdigit() and len(five.procid) <= 10:
+                process["pid"] = int(five.procid)
+            event["actor"] = {"process": process}
+        extra: dict = {"facility": five.facility}
+        for key in ("procid", "msgid", "structured_data"):
+            value = getattr(five, key)
+            if value:
+                extra[key] = value
+        event["unmapped"] = {"syslog": extra}
         return event
