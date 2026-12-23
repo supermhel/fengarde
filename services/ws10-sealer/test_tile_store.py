@@ -430,7 +430,11 @@ def bench(n: int) -> None:
     """`python services/ws10-sealer/test_tile_store.py --bench 1000000`: build an
     n-leaf log, reopen it (every checkpoint re-verified) and print the time and
     the tracemalloc peak; then the service's fast open (`fast=True`) and its
-    background `verify_files`. The source of the start-time figures in the docs."""
+    background `verify_files`.
+
+    Measures BARE HASHES only: no leaf inputs, so no per-document index (map,
+    ADR-013 Amendment 1) is built or verified. Its times do not hold for a log
+    of documents; use `--bench-docs` for those."""
     import time
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -456,7 +460,42 @@ def bench(n: int) -> None:
               f"background verify {took_verify:.1f} s ({'ok' if res.ok else res.kind})")
 
 
+def bench_docs(n: int, per: int, versions: int = 1) -> None:
+    """`... test_tile_store.py --bench-docs 40000 [--per 10000] [--versions 1]`: a log of n
+    document leaves (leaf inputs, so the per-document map is built), `versions`
+    leaves in a row per document id, one checkpoint per `per` leaves; then the fast open, its background `verify_files` without
+    pauses, and a full open, each in CPU and wall time. The source of the
+    start-time figures in the docs."""
+    import time
+
+    def timed(fn):
+        c, w = time.process_time(), time.perf_counter()
+        out = fn()
+        return out, f"cpu {time.process_time() - c:.2f} s, wall {time.perf_counter() - w:.2f} s"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        s = fresh(root)
+        for b in range(0, n, per):
+            docs = [sealing.doc_leaf_input("t1", "event", f"{i // versions:036d}", hashlib.sha256(b"%d" % i).hexdigest())
+                    for i in range(b, min(n, b + per))]
+            s.append("t1", docs, T0 + b)
+            s.checkpoint("t1", T0 + b)
+        sizes = {p.name: p.stat().st_size for p in s.tenant("t1").dir.iterdir()}
+        fast, t_open = timed(lambda: log_store.TenantLog(root, "t1", its.verifier(K1), fast=True))
+        res, t_verify = timed(lambda: fast.verify_files(fast.verify_job()))
+        full, t_full = timed(lambda: open_log(root))
+        print(f"[bench-docs] {n} leaves, {versions} per document, {len(full.checkpoints)} checkpoints: open mode {fast.open_mode} "
+              f"({t_open}); verify {'ok' if res.ok else res.kind} ({t_verify}); full open ({t_full}); "
+              f"{sum(sizes.values()) / n:.0f} bytes/leaf, files {sizes}")
+
+
 def main() -> int:
+    if "--bench-docs" in sys.argv:
+        per = int(sys.argv[sys.argv.index("--per") + 1]) if "--per" in sys.argv else 10_000
+        versions = int(sys.argv[sys.argv.index("--versions") + 1]) if "--versions" in sys.argv else 1
+        bench_docs(int(sys.argv[sys.argv.index("--bench-docs") + 1]), per, versions)
+        return 0
     if "--bench" in sys.argv:
         bench(int(sys.argv[sys.argv.index("--bench") + 1]))
         return 0
