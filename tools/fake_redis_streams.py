@@ -17,21 +17,29 @@ It is not a proof about a real server: a test that passes here says that the
 code sends the right commands, not that Redis answers as described.
 
 Time is the fake's own (``now_ms``); :meth:`FakeRedis.advance` moves it.
+:class:`Sim` runs the runner's real topic worker in virtual time, so an outage
+of hours takes a moment.
 """
 from __future__ import annotations
 
 import fnmatch
+import functools
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-import redis
+try:
+    import redis
+except ImportError:     # Sim still works, for the memory bus
+    redis = None        # type: ignore[assignment]
 
 SERVICES = Path(__file__).resolve().parents[1] / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 
+@functools.lru_cache(maxsize=100_000)
 def _parts(entry_id: Any) -> tuple[int, int]:
     ms, _, seq = str(entry_id).partition("-")
     return int(ms), int(seq or 0)
@@ -40,7 +48,7 @@ def _parts(entry_id: Any) -> tuple[int, int]:
 class _Group:
     def __init__(self, last: str) -> None:
         self.last = last
-        self.pending: dict[str, dict] = {}      # id -> {consumer, since_ms, count}
+        self.pending: dict[str, dict] = {}      # id -> {consumer, since_ms, count, fields}, in id order
 
 
 class _Pipeline:
@@ -165,10 +173,16 @@ class FakeRedis:
         self._called("xreadgroup", name, groupname)
         assert start == ">"
         group = self._group(name, groupname)
-        new = [e for e in self.streams[name] if _parts(e[0]) > _parts(group.last)][:count]
-        for entry_id, _fields in new:
+        entries, start_at = self.streams[name], 0
+        if entries and _parts(entries[-1][0]) <= _parts(group.last):
+            return []
+        while start_at < len(entries) and _parts(entries[start_at][0]) <= _parts(group.last):
+            start_at += 1
+        new = entries[start_at:start_at + (count or len(entries))]
+        for entry_id, fields in new:
             group.last = entry_id
-            group.pending[entry_id] = {"consumer": consumername, "since_ms": self.now_ms, "count": 1}
+            group.pending[entry_id] = {"consumer": consumername, "since_ms": self.now_ms, "count": 1,
+                                       "fields": fields}
         return [[name, [(i, dict(f)) for i, f in new]]] if new else []
 
     def xack(self, name: str, groupname: str, *ids: str) -> int:
@@ -180,19 +194,17 @@ class FakeRedis:
                    start_id: str = "0-0", count: int | None = None, justid: bool = False) -> list:
         self._called("xautoclaim", name, groupname, start_id)
         group = self._group(name, groupname)
-        stored = dict(self.streams[name])
-        ids = sorted((i for i in group.pending if _parts(i) >= _parts(start_id)), key=_parts)
         out: list = []
         cursor = "0-0"
-        for entry_id in ids:
-            entry = group.pending[entry_id]
-            if self.now_ms - entry["since_ms"] < min_idle_time:
+        first = _parts(start_id)
+        for entry_id, entry in group.pending.items():
+            if self.now_ms - entry["since_ms"] < min_idle_time or _parts(entry_id) < first:
                 continue
             if len(out) >= (count or 100):
                 cursor = entry_id
                 break
             entry.update(consumer=consumername, since_ms=self.now_ms, count=entry["count"] + (not justid))
-            out.append((entry_id, dict(stored.get(entry_id, {}))))
+            out.append((entry_id, dict(entry["fields"])))
         return [cursor, out, []]
 
     def xclaim(self, name: str, groupname: str, consumername: str, min_idle_time: int, message_ids: list,
@@ -215,7 +227,7 @@ class FakeRedis:
 
     def xpending(self, name: str, groupname: str) -> dict:
         self._called("xpending", name, groupname)
-        ids = sorted(self._group(name, groupname).pending, key=_parts)
+        ids = list(self._group(name, groupname).pending)
         return {"pending": len(ids), "min": ids[0] if ids else None, "max": ids[-1] if ids else None,
                 "consumers": []}
 
@@ -223,7 +235,8 @@ class FakeRedis:
                        consumername: str | None = None, idle: int | None = None) -> list[dict]:
         self._called("xpending_range", name, groupname, min, max)
         rows = []
-        for entry_id, entry in sorted(self._group(name, groupname).pending.items(), key=lambda kv: _parts(kv[0])):
+        pending = self._group(name, groupname).pending
+        for entry_id, entry in ([(min, pending[min])] if min == max and min in pending else pending.items()):
             if ((min == "-" or _parts(entry_id) >= _parts(min)) and (max == "+" or _parts(entry_id) <= _parts(max))
                     and (consumername is None or entry["consumer"] == consumername)):
                 rows.append({"message_id": entry_id, "consumer": entry["consumer"],
@@ -242,3 +255,58 @@ def redis_bus(server: FakeRedis, read_count: int = 100):
     bus.r = server
     bus._read_count = read_count
     return bus
+
+
+class Sim:
+    """Virtual time for ``shared.runner._topic_worker``, and its shutdown event.
+
+    ``time.monotonic`` and ``time.sleep`` are the simulated ones while
+    :meth:`run` runs; every wait of the worker moves the clock. ``at`` schedules
+    a change (an outage begins, a message arrives)."""
+
+    def __init__(self, server: FakeRedis | None = None) -> None:
+        self.now = 1000.0
+        self.server = server
+        self._epoch = (server.now_ms if server is not None else 0) - 1_000_000
+        self._end = self.now
+        self._events: list[tuple[float, Callable[[], None]]] = []
+
+    def at(self, seconds: float, change: Callable[[], None]) -> None:
+        """Run ``change`` that many seconds from now."""
+        self._events.append((self.now + seconds, change))
+        self._events.sort(key=lambda e: e[0])
+
+    def sleep(self, seconds: float) -> None:
+        target = self.now + max(0.0, seconds)
+        while self._events and self._events[0][0] <= target:
+            when, change = self._events.pop(0)
+            self._set(max(self.now, when))
+            change()
+        self._set(target)
+
+    def _set(self, now: float) -> None:
+        self.now = now
+        if self.server is not None:
+            self.server.now_ms = self._epoch + int(now * 1000)
+
+    # the threading.Event calls the worker makes
+    def is_set(self) -> bool:
+        self.sleep(0.001)           # so that a worker that never waits still ends
+        return self.now >= self._end
+
+    def wait(self, seconds: float) -> bool:
+        self.sleep(seconds)
+        return self.now >= self._end
+
+    def run(self, bus, topic: str, group: str, handler, seconds: float, *,
+            claim_idle_ms: int = 60_000, max_redeliveries: int = 5, **kwargs: Any) -> None:
+        from shared import runner
+        self._end = self.now + seconds
+        real = time.monotonic, time.sleep
+        time.monotonic, time.sleep = (lambda: self.now), self.sleep     # type: ignore[assignment]
+        try:
+            runner._topic_worker(lambda: bus, topic, group, handler, max_redeliveries=max_redeliveries,
+                                 shutdown=self, claim_idle_ms=claim_idle_ms, idle_sleep_s=5,
+                                 consume_block_ms=0, service_name="sim", **kwargs)
+        finally:
+            time.monotonic, time.sleep = real

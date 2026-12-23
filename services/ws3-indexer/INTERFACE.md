@@ -274,6 +274,17 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   via `services/ws3-indexer/storage/test_opensearch_live.py` (`make test-live` /
   CI's `redis-integration`-adjacent live lane).
 - Idempotent on `siem.ingest_id` / `alert_id` (at-least-once delivery).
+- **When OpenSearch takes no writes**, the messages wait on the bus instead of using up their redeliveries
+  (`storage/outage.py`, `shared/dependency.py`):
+  - Nobody listens, the name does not resolve, 401: always. No answer, 403, 429, 502, 503, 504 and the
+    shard limit (400 `validation_exception`): when the store has taken no write for 60 s. If it has, the
+    failure belongs to one index or document and is counted: after 5 redeliveries the message goes to the
+    dead letters, from where it can be requeued. Every other 4xx and 500 is counted, as before.
+  - The worker tries one message after 1, 2, 4 ... 30 s. `/ready` answers 503 with the topics, since when
+    and what for; `<topic>.waiting_s` on `/metrics` rises; an error line is logged once a minute. `/health`
+    stays 200: a restart would not help.
+  - The oldest message is tried first. After five failed tries of a kind that could hang on the message,
+    later ones are tried as well, so up to 50 messages can be stored out of order after such an outage.
 
 ## Environment (read by `main.py` / `triage_api.py` / `audit.py` / `reporting.py`)
 - `STORAGE_BACKEND` (`memory` default | `opensearch`) — which storage adapter `main.py` builds.

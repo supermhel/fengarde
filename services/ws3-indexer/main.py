@@ -18,6 +18,7 @@ sys.path.insert(0, str(SERVICES))
 
 from router import claimed_tenant, route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from storage.outage import ItemRejected, WriteOutage  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
@@ -76,7 +77,9 @@ class BatchIndexHandler:
     that fail with 429/5xx are retried in-process a bounded number of times
     (``WS3_BULK_RETRIES``) before being reported failed, so a transient
     OpenSearch back-pressure blip does not wait out the 60 s claim window. A
-    whole-request failure fails every item that was in that request. Ordering:
+    whole-request failure fails every item that was in that request. A failure
+    that means "OpenSearch takes no writes" is reported as DependencyUnavailable
+    (storage/outage.py): the runner keeps the messages on the bus and waits. Ordering:
     bulk applies items in order, so two writes to one id inside a batch land
     in message order, same as sequential PUTs.
     """
@@ -85,8 +88,10 @@ class BatchIndexHandler:
 
     def __init__(self, store, *, create_only: bool = False,
                  batch_max: int | None = None, retries: int | None = None,
-                 backoff_s: float = 0.2, leaves: "seal.LeafPublisher | None" = None):
+                 backoff_s: float = 0.2, leaves: "seal.LeafPublisher | None" = None,
+                 outage: WriteOutage | None = None):
         self.store = store
+        self.outage = outage if outage is not None else WriteOutage()
         self.create_only = create_only
         # ADR-013 WP-3: when set, every event/alert message gets its seal.leaves
         # message after its write and before its ack (seal.py, "Leaves out").
@@ -102,13 +107,19 @@ class BatchIndexHandler:
 
     def __call__(self, payload: dict) -> None:
         try:
-            written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
+            with self.outage.judging():
+                written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
             return  # unroutable doc -> drop, matches run()
-        if self.leaves is not None and written is not NOT_WRITTEN:
-            self.leaves.publish(payload)  # raises -> unacked -> redelivered
+        if written is not NOT_WRITTEN:
+            self.outage.taken()
+            if self.leaves is not None:
+                self.leaves.publish(payload)  # raises -> unacked -> redelivered
 
     def handle_batch(self, payloads: list) -> list:
+        return [exc if exc is None else self.outage.judge(exc) for exc in self._write_batch(payloads)]
+
+    def _write_batch(self, payloads: list) -> list:
         results: list = [None] * len(payloads)
         # pending item: [positions, op, index, doc_id, doc, version, original payload]
         pending: list = []
@@ -163,6 +174,8 @@ class BatchIndexHandler:
                 if _index_alert_preserving_triage(self.store, index, doc_id, payload,
                                                   strict=True) is NOT_WRITTEN:
                     not_written.add(id(positions))
+                else:
+                    self.outage.taken()
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
@@ -257,6 +270,8 @@ class BatchIndexHandler:
             for item, out in zip(pending, outcomes):
                 positions, op, index, doc_id, doc, version, orig = item
                 status = out["status"]
+                if "exc" not in out:
+                    self.outage.saw(status, out.get("error_type"))
                 if status < 300 or (status == 409 and op == "create"):
                     if status == 409:
                         self.stats["conflicts_409"] += 1
@@ -274,8 +289,7 @@ class BatchIndexHandler:
                     retry.append(item)
                     continue
                 self.stats["failed_items"] += 1
-                err = out.get("exc") or RuntimeError(
-                    f"bulk item rejected: HTTP {status} {out.get('error_type')}")
+                err = out.get("exc") or ItemRejected(status, out.get("error_type"))
                 for pos in positions:
                     results[pos] = err
             pending = retry
@@ -322,10 +336,12 @@ class SealIndexHandler(BatchIndexHandler):
 
     def __call__(self, payload: dict) -> None:
         for index, doc_id, doc in self._expand(payload):
-            self.store.index_if_absent(index, doc_id, doc)
+            with self.outage.judging():
+                self.store.index_if_absent(index, doc_id, doc)
+            self.outage.taken()
             self.stats["seal_docs"] += 1
 
-    def handle_batch(self, payloads: list) -> list:
+    def _write_batch(self, payloads: list) -> list:
         results: list = [None] * len(payloads)
         pending: list = []
         for i, payload in enumerate(payloads):
@@ -438,14 +454,15 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
     out = {}
+    outage = WriteOutage()      # shared: a write of any topic shows that the store takes writes
     for t in TOPICS:
         h = BatchIndexHandler(store, create_only=(t == "normalized.events"),
-                              leaves=leaves if t in SEALED_TOPICS else None)
+                              leaves=leaves if t in SEALED_TOPICS else None, outage=outage)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
     for t in seal.SEAL_TOPICS:  # ADR-013 WP-3: index what WS-10 publishes
-        h = SealIndexHandler(store, t)
+        h = SealIndexHandler(store, t, outage=outage)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)

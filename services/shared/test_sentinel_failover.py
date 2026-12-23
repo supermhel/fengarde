@@ -59,6 +59,9 @@ class _DeadBus:
     def depth(self, topic):
         raise ConnectionError("Error 113 connecting to dead-primary:6379")
 
+    def give_back(self, topic, group, entries, idle_ms=0):
+        raise ConnectionError("Error 113 connecting to dead-primary:6379")
+
     def consume(self, topic, group="cg-default", block_ms=5000):
         raise ConnectionError("Error 113 connecting to dead-primary:6379")
         yield  # pragma: no cover -- makes this a generator function
@@ -85,6 +88,9 @@ class _LiveBus:
 
     def depth(self, topic):
         return 7
+
+    def give_back(self, topic, group, entries, idle_ms=0):
+        self.given_back = (topic, group, entries, idle_ms)
 
     def consume(self, topic, group="cg-default", block_ms=5000):
         yield f"msg-from-new-primary:{topic}"
@@ -165,6 +171,11 @@ def test_plain_methods_still_failover():
     sb2, _ = _make_bus()
     check(sb2.depth("raw.events") == 7, "depth() must failover and return the new value")
 
+    sb3, live3 = _make_bus()
+    sb3.give_back("raw.events", "cg-normalize", [("1-0", 0)], idle_ms=60_000)
+    check(getattr(live3, "given_back", None) == ("raw.events", "cg-normalize", [("1-0", 0)], 60_000),
+          "give_back() must reach the promoted primary with its arguments")
+
 
 def test_generator_methods_are_routed_through_the_iter_wrapper():
     """Structural guard: whichever _RedisBus methods are generator functions
@@ -180,6 +191,7 @@ def test_generator_methods_are_routed_through_the_iter_wrapper():
         "produce": ("t", "k", {}),
         "consume": ("t",),
         "ack": ("m",),
+        "give_back": ("t", "g", []),
         "claim_pending": ("t",),
         "depth": ("t",),
         "lag": ("t",),

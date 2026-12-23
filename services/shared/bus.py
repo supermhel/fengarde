@@ -312,8 +312,24 @@ class _MemoryBus:
                     new_count = count + 1
                     pel[mid] = (msg, now, new_count)
                     claimed.append((msg, new_count))
-        for msg, times in claimed:
-            yield msg.to_message(), times
+        handed_out = 0
+        try:
+            for msg, times in claimed:
+                handed_out += 1
+                yield msg.to_message(), times
+        finally:
+            # The caller stopped early: it never saw the rest, so these were not delivered.
+            self.give_back(topic, group, [(msg.id, times - 1) for msg, times in claimed[handed_out:]],
+                           idle_ms=min_idle_ms)
+
+    def give_back(self, topic, group, entries, idle_ms=0):
+        """See :meth:`_RedisBus.give_back`."""
+        import time as _t
+        with self._pel_lock:
+            pel = self._pel[topic].get(self._group_key(group), {})
+            for mid, count in entries:
+                if mid in pel:
+                    pel[mid] = (pel[mid][0], _t.monotonic() - idle_ms / 1000.0, max(0, count))
 
     def drain(self, topic):
         """Messages not yet delivered to ANY consumer group (the remainder
@@ -602,16 +618,54 @@ class _RedisBus:
             # (next_start, entries, deleted) on 7.x.
             next_start = res[0]
             entries = res[1]
-            for eid, fields in entries:
-                if not fields:  # entry was deleted from the stream; skip
-                    continue
-                msg = self._decode_entry(topic, group, eid, fields)
-                if msg is not None:
-                    times = self._times_delivered(topic, group, msg.id)
-                    yield msg, times
+            handed_out = 0
+            try:
+                for eid, fields in entries:
+                    handed_out += 1
+                    if not fields:  # entry was deleted from the stream; skip
+                        continue
+                    msg = self._decode_entry(topic, group, eid, fields)
+                    if msg is not None:
+                        times = self._times_delivered(topic, group, msg.id)
+                        yield msg, times
+            finally:
+                # The caller stopped early (a dependency is down, or shutdown). It never
+                # saw the rest of this round, but XAUTOCLAIM has already counted a
+                # delivery for each of them.
+                if handed_out < len(entries):
+                    self._undo_claim(topic, group, consumer, [e[0] for e in entries[handed_out:]], min_idle_ms)
             if next_start in ("0-0", 0, "0"):
                 break
             start = next_start
+
+    def _undo_claim(self, topic, group, consumer, ids, idle_ms):
+        try:
+            rows = self.r.xpending_range(topic, group, min=ids[0], max=ids[-1], count=1000, consumername=consumer)
+            wanted = set(ids)
+            self.give_back(topic, group, [(row["message_id"], int(row["times_delivered"]) - 1)
+                                          for row in rows if row["message_id"] in wanted], idle_ms=idle_ms)
+        except Exception as exc:  # they stay pending and are claimed again later, one delivery further on
+            _log.warn("could not give claimed entries back", topic=topic, group=group,
+                      entries=len(ids), error_type=type(exc).__name__)
+
+    def give_back(self, topic, group, entries, idle_ms=0):
+        """Undo the delivery of messages that could not be tried (a dependency of
+        the service is down, shared/dependency.py). ``entries`` is ``[(id,
+        delivery count to leave), ...]``. They stay in the group's pending list,
+        so nothing is lost if this process ends, and ``claim_pending`` finds them
+        again once they have been idle for its ``min_idle_ms``; ``idle_ms`` is how
+        much of that time counts as already passed.
+
+        XCLAIM with JUSTID does not raise the counter, RETRYCOUNT sets it, IDLE
+        sets the idle time; an id that is no longer pending is left alone."""
+        consumer = self._consumer_name(group)
+        by_count: dict[int, list] = defaultdict(list)
+        for mid, count in entries:
+            by_count[max(0, int(count))].append(mid)
+        for count, ids in by_count.items():
+            for i in range(0, len(ids), 500):
+                self.r.xclaim(topic, group, consumer, 0, ids[i:i + 500],
+                              idle=max(0, int(idle_ms)), retrycount=count, justid=True)
 
     def _times_delivered(self, topic, group, eid):
         # XPENDING <stream> <group> <start> <end> <count> returns rows of
@@ -957,6 +1011,9 @@ class _RedisSentinelBus:
         return self._iter_with_failover("claim_pending", topic, group=group,
                                         min_idle_ms=min_idle_ms,
                                         max_redeliveries=max_redeliveries)
+
+    def give_back(self, topic, group, entries, idle_ms=0):
+        return self._with_failover("give_back", topic, group, entries, idle_ms=idle_ms)
 
     def depth(self, topic) -> int:
         return self._with_failover("depth", topic)

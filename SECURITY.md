@@ -344,6 +344,8 @@ accepted surface:
   `rule_never_fired:<id>`, flow/health metrics). No tenant data, no event/PII
   content, no write surface — an unauthenticated reader can learn *that* traffic
   exists and roughly *how much*, nothing about *what* it contains.
+- `/ready`, on the same port and equally open, names the topics whose messages wait for a dependency, for
+  how long, and the kind of failure (`OpenSearch: HTTP 503`). It never contains an address or an error text.
 - The health/metrics server binds **all interfaces (`0.0.0.0`)** so `/metrics`
   and `/metrics/prom` are scrapeable from other containers on the Compose
   network (Prometheus, monitoring dashboards) — the real protection is the
