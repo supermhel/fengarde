@@ -802,6 +802,93 @@ def test_no_random_shape_leaves_a_name_behind_a_user_label():
     check(not left, f"{len(left)} of 3000 keep the name, e.g. {left[:3]}")
 
 
+# Names main keeps clean that another rule had hidden from the label: (text, what must go).
+_REWRITTEN = (
+    # behind a plain slash an escaped one belongs to the folder name
+    ("/home/ZEDCORP%5Cannazed/x", "annazed"),
+    ("C:\\Users\\ZEDCORP%5Cannazed\\x", "annazed"),
+    ("GET /home/ZEDCORP%2Fannazed HTTP/1.1", "annazed"),
+    ("/home/acct = ZEDCORP%5Cannazed is locked", "annazed"),
+    # a label was taken and a piece of the value was rewritten by another rule
+    ("Missing Users/user: annazed(192.168.7.5) logged off", "annazed"),
+    ("Wrong home/username: annazed-10.1.2.3 is locked", "annazed"),
+    ("Wrong home/username: anna-zedmann is locked", "zedmann"),  # "anna" is a known name
+    # an escaped separator ends a word
+    ("Wrong home/username: ZEDCORP%5Cannazed is locked", "annazed"),
+    ("Wrong home/username: ZEDCORP%2Fannazed is locked", "annazed"),
+    # "name:/path" is no URL, and a long number can be a login
+    ("Missing Users/username: annazed:/export/x", "annazed"),
+    ("home/user: zedsrv9:/export/share mounted", "zedsrv9"),
+    ("Wrong home/username: 7712345 is locked", "7712345"),
+    # a quoted name is taken whole, spaces and all
+    ('OU=q,DC=tenant="Anna Zedmann"\\x', "Zedmann"),
+    ('/home//home/display_name=="Anna Zedmann"', "Zedmann"),
+    ("Wrong home/owner: 'Anna Zedmann' is locked", "Zedmann"),
+    # the other user labels, once a rule has taken one
+    ("home/acct: annazed is locked", "annazed"),
+    ("home/acct: 7712345 is locked", "7712345"),
+    ("arn:aws:iam::123456789012:owner: annazed", "annazed"),
+    # a profile can be called like the folder above it
+    ("C:\\Users\\Home2\\Desktop\\x", "Home2"),
+    ("C:\\Users\\Home\\Desktop\\x", "\\Home\\"),
+)
+
+
+def test_a_rewritten_value_behind_a_label_never_stays():
+    for text, name in _REWRITTEN:
+        out = lab.Scrubber(b"k").scrub_doc({"message": text, "user": {"name": "anna"}})
+        check(name not in out["message"], f"{name} survived {text!r}: {out['message']!r}")
+        check(lab.find_private(out) == [], f"{text!r} refused: {lab.find_private(out)}")
+    # of an unquoted name behind a taken label only the first word goes; publish still refuses the rest
+    out = lab.Scrubber(b"k").scrub_doc({"message": r"login: ok\nlogname=Anna Zedmann: denied"})
+    check("Zedmann" not in out["message"] or lab.find_private(out) != [], f"published: {out['message']!r}")
+    # a root written twice is a folder, not a name
+    out = lab.Scrubber(b"k").scrub_doc({"message": "/home//home/annazed/x"})["message"]
+    check(out.startswith("/home//home/user-"), f"folder word replaced: {out!r}")
+    # where no label was taken, the other user labels change nothing more
+    rec = {"message": "login: failed; the check failed for owner: nobody"}
+    out = lab.Scrubber(b"k").scrub_doc(rec)["message"]
+    check("the check failed for owner:" in out, f"words blanked: {out!r}")
+
+
+def test_no_random_value_behind_a_label_stays():
+    # Glued addresses, escaped separators, a partly known name and a number, with a fixed seed.
+    context = ("", "Wrong home/", "Missing Users/", "host/", "DOMAIN\\", "login: ", "OU=x,DC=",
+               "arn:aws:iam::123456789012:", r"\n", "/home/", "C:\\Users\\", "ldap/", "from ", "x=")
+    user_labels = ("user", "username", "User Name")
+    labels = (*user_labels, "acct", "account", "owner", "login", "host", "hostname", "computer")
+    seps = ("=", ": ", " = ", '="', "='", ":", "=>")
+    values = (("annazed", "annazed"), ("anna-zedmann", "zedmann"), ("ZEDCORP\\annazed", "annazed"),
+              ("ZEDCORP%5Cannazed", "annazed"), ("ZEDCORP%2Fannazed", "annazed"), ("7712345", "7712345"),
+              ("@annazed", "annazed"), ("anna.zedmann", "zedmann"))
+    glues = ("", "(192.168.7.5)", "[10.0.0.5]", "#10.0.0.5", "+pc.zedcorp.test", "-10.0.0.5", "_x",
+             "|10.0.0.5", ":/export/x", "://x", "/x", "%5Cx", "%2Fx", "@", "@zedcorp.test", "%40zedcorp.test",
+             ".", "$", "!", ":22")
+    ends = ("", " is locked", " from 10.0.0.1", r"\n", '"', "'", ": denied")
+    profiles = ("/home/{}/x", "C:\\Users\\{}\\Desktop\\x", "/home//home/{}", "\\\\srv\\Users\\{}\\a",
+                "file:///home/{}/x", "/home/{} x", "C:%5CUsers%5C{}%5Cx")
+    rnd, left, cases = random.Random(351), [], 0
+    while cases < 3000:
+        value, name = rnd.choice(values)
+        value += rnd.choice(glues)
+        if rnd.random() < 0.25:
+            template = rnd.choice(profiles)
+            # "DOMAIN\name" in a path, and "DOMAIN%5Cname" in an escaped one, is two folders
+            if "ZEDCORP\\" in value or ("%5C" in template and "ZEDCORP" in value):
+                continue
+            text = template.format(value)
+        else:
+            label = rnd.choice(labels)
+            if name.isdigit() and label not in user_labels:
+                continue  # behind the other labels a number is a number
+            text = rnd.choice(context) + label + rnd.choice(seps) + value + rnd.choice(ends)
+        cases += 1
+        out = lab.Scrubber(b"k").scrub_doc({"message": text, "user": {"name": "anna"}})["message"]
+        if name in out:
+            left.append((text, out))
+    check(not left, f"{len(left)} of {cases} keep the name, e.g. {left[:3]}")
+
+
 def test_mcp_server_name_stays_in_its_field():
     d = scratch()
     rev = d / "rev"
@@ -831,7 +918,10 @@ def test_scrub_and_rescan_stay_linear():
         check(time.monotonic() - start < 10, f"{what}: {time.monotonic() - start:.0f} s")
     # the comparison with the raw text: many names behind labels, long label chains
     for what, token in (("names behind labels", " ".join(f"user=n{i} n{i}" for i in range(2_500))),
-                        ("a chain of user labels", "user=" * 8_000), ("a chain of host labels", "host:" * 8_000)):
+                        ("a chain of user labels", "user=" * 8_000), ("a chain of host labels", "host:" * 8_000),
+                        ("slashes after a profile root", "/home" + "/" * 40_000 + "%5C"),
+                        ("escaped separators", "home" + "%5C" * 13_000),
+                        ("rewritten values", " ".join(f"Users/user: zed{i}-10.1.2.3" for i in range(1_200)))):
         start = time.monotonic()
         lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": token}))
         check(time.monotonic() - start < 10, f"{what}: {time.monotonic() - start:.0f} s")
@@ -962,6 +1052,7 @@ def main() -> int:
              test_scrub_and_rescan_stay_linear, test_labels_are_not_taken,
              test_mcp_server_name_stays_in_its_field, test_a_name_behind_a_label_never_stays,
              test_no_random_shape_leaves_a_name_behind_a_user_label,
+             test_a_rewritten_value_behind_a_label_never_stays, test_no_random_value_behind_a_label_stays,
              test_output_paths_must_be_ignored,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]

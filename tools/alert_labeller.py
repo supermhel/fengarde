@@ -149,14 +149,25 @@ _LABEL_RE = re.compile(
     r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?)"
     r"(?P<value>(?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')[^'\r\n]{1,256}(?=')|(?<=\t)[^\t\r\n]{1,256}"
     r"|(?![\w.$-]*=)(?:[^\s\"',;&|<>()\[\]{}=\\]|\\(?=[\w$]))+)", re.I)  # not "login: acct=x"
-# Labels searched alone in the raw text, each with the value that may follow it.
+# Labels searched alone in the raw text, each with the value that may follow it. The
+# last entry counts only where a rule took one of its labels: "login: failed" stays.
+_WORD_VALUE = (r"(?<=\")[^\"\r\n]{1,256}(?=\")|(?<=')[^'\r\n]{1,256}(?=')|(?<=\t)[^\t\r\n]{1,256}"
+               r"|[^\s\"',;&|<>()\[\]{}=]{1,256}")
+
+
+def _label_alone(words: str) -> re.Pattern:
+    return re.compile(rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))(?:{words})\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?",
+                      re.I)
+
+
 _BEHIND = (
-    ("user", re.compile(_USER_LABEL, re.I), re.compile(_USER_VALUE, re.I)),
-    ("host", re.compile(rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))(?:{_HOST_WORDS})\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*\\*[\"']?",
-                        re.I), re.compile(r"[^\s\"',;&|<>()\[\]{}=]{1,256}")),
+    ("user", re.compile(_USER_LABEL, re.I), re.compile(_USER_VALUE, re.I), False),
+    ("host", _label_alone(_HOST_WORDS), re.compile(_WORD_VALUE), False),
+    ("user", _label_alone(_USER_WORDS), re.compile(_WORD_VALUE), True),
 )
-# a drive path or a URL is not a name; the path and address rules take its parts
-_PATH_OR_URL_RE = re.compile(r"[a-z][\w+.-]*:[\\/]", re.I)
+# a drive path or a URL is not a name ("bob:/export" is); the path and address rules take its parts
+_PATH_OR_URL_RE = re.compile(
+    r"[a-z]:[\\/]|(?:https?|s?ftps?|ssh|telnet|ldaps?|file|smb|cifs|nfs|wss?|tcp|udp|tls|rdp)://", re.I)
 # "name@host", as against "@name" or "name@"
 _ADDRESS_IN_RE = re.compile(r"(?:[\w.%+-]|(?<=\w)[\"'])(?:@|%40)[\w\[]")
 # a quoted key with a string or a list behind it, in JSON held inside a string
@@ -201,16 +212,30 @@ _WELLKNOWN_SID_RE = re.compile(r"^S-1-\d+(?:-\d+)*\Z", re.I)
 #   3. otherwise the first word, so "C:\Users\bob ran x: y" keeps " ran x: y". A
 #      spaced name in that position is cut at the space; publish refuses it.
 _SEP = r"(?:[\\/]|%5C|%2F)+"
-_IN = r"(?!%5C|%2F)[^\\/\":*?<>|\r\n\t]"       # inside a segment
-_EDGE = r"(?!%5C|%2F)[^\\/\":*?<>|\r\n\t ',;]"  # its first and last character
 _ROOTS = (r"(?:Users\$?|home\d?|Documents and Settings|(?<=:\\)Profiles|(?<=:/)Profiles"
           r"|(?<=var/)mail|(?<=var/spool/)mail)")
-_PROFILE_RE = re.compile(
-    rf"((?:(?<![^\W_])|(?<=%5C)|(?<=%2F))(?<!HKEY_){_ROOTS}{_SEP}[\"']*)"
-    rf"(?!(?:Users\$?|home\d?){_SEP})"  # "/home//home/x": the folder is the inner one
-    rf"({_EDGE}(?:(?:{_IN}){{0,126}}{_EDGE})?(?={_SEP})"
-    rf"|{_EDGE}(?:(?:(?!'){_IN}|(?<=\w)'(?=\w)){{0,126}}{_EDGE})?(?=[\"'\r\n]|$)"
-    rf"|(?:{_EDGE}|(?<=\w)'(?=\w))+)", re.I)
+# a separator with an escape in it: the path is URL-escaped from here on
+_ESC_SEP = r"[\\/]*(?:%5C|%2F)(?:[\\/]|%5C|%2F)*"
+_DOUBLED_ROOT = rf"(?!(?:Users\$?|home\d?){_SEP})"  # "/home//home/x": the folder is the inner one
+
+
+def _profile_re(skip: str) -> re.Pattern:
+    """Root (odd groups) and user segment (even groups), for a plain and for an escaped separator."""
+    forms = []
+    # Behind a plain slash an escaped one belongs to the folder name: "/home/CORP%5Cbob/x"
+    for sep, stop, end in ((r"[\\/]+(?!%5C|%2F)", "", r"[\\/]"), (_ESC_SEP, r"(?!%5C|%2F)", _SEP)):
+        inner = stop + r"[^\\/\":*?<>|\r\n\t]"       # inside a segment
+        edge = stop + r"[^\\/\":*?<>|\r\n\t ',;]"    # its first and last character
+        forms.append(rf"({_ROOTS}{sep}[\"']*){skip}"
+                     rf"({edge}(?:(?:{inner}){{0,126}}{edge})?(?={end})"
+                     rf"|{edge}(?:(?:(?!'){inner}|(?<=\w)'(?=\w)){{0,126}}{edge})?(?=[\"'\r\n]|$)"
+                     rf"|(?:{edge}|(?<=\w)'(?=\w))+)")
+    return re.compile(rf"(?:(?<![^\W_])|(?<=%5C)|(?<=%2F))(?<!HKEY_)(?:{'|'.join(forms)})", re.I)
+
+
+_PROFILE_RE = _profile_re(_DOUBLED_ROOT)
+# Then the outer one as well: a profile can itself be called "Home2"
+_PROFILE_OUTER_RE = _profile_re("")
 _PROFILE_PUBLIC = frozenset({"public", "default", "shared", "all users", "default user"})
 # an unexpanded variable or a placeholder where a profile name would be
 _PROFILE_VAR_RE = re.compile(
@@ -530,10 +555,17 @@ class Scrubber:
             return self.ip(".".join(octets)) if all(int(o) < 256 for o in octets) else m.group(0)
 
         def profile(m):
-            who = m.group(2)
+            who = m.group(m.lastindex)
             if not _profile_user_private(who):
                 return m.group(0)
-            return m.group(1) + self.name("user", who)
+            return m.group(m.lastindex - 1) + self.name("user", who)
+
+        def outer_profile(m):
+            root = m.group(m.lastindex - 1).rstrip("\\/\"'").lower()
+            who = m.group(m.lastindex).lower()
+            if root.endswith(who) or (root.endswith("home") and who == "users"):
+                return m.group(0)  # "/home//home/x": the folder written twice is no name
+            return profile(m)
 
         def host(m):
             labels = m.group(0).split(".")
@@ -579,7 +611,7 @@ class Scrubber:
             lambda m: f"sid-{self._h('sid', m.group(0).upper().replace('_', '-'), 8)}", text)
         text = _LOCAL_RE.sub(local_part, text)
         text = _USERINFO_RE.sub(lambda m: self._as("user", m.group(1)) + "@", text)
-        text = _PROFILE_RE.sub(profile, text)
+        text = _PROFILE_OUTER_RE.sub(outer_profile, _PROFILE_RE.sub(profile, text))
         # Rules below can take the label word itself ("host/username:", "x\nuser=",
         # "ssh.account:"), so the user= and label rules run here first as well. A
         # "name@host" waits for the address rules, which tell the name from the host.
@@ -618,27 +650,42 @@ class Scrubber:
         The rules run one after another, and one can take the label word itself
         ("home/username: x"), so that nothing marks x any more. Comparing with the
         raw text does not depend on their order. It applies to this field only."""
-        words = set(re.findall(r"[^\W_]+", out))
+        words = set(re.findall(r"[^\W_]+", re.sub("%5C|%2F|%40", " ", out, flags=re.I)))
         left: dict[str, str] = {}
-        seen: set[str] = set()  # each part is judged once: "user=user=..." repeats them
-        for kind, label, value in _BEHIND:
+        seen: set[tuple[str, bool]] = set()  # each part is judged once: "user=user=..." repeats them
+        for kind, label, value, only_taken in _BEHIND:
+            # fewer labels than in the raw text: a rule took one
+            taken = len(label.findall(out)) < len(label.findall(raw))
+            if only_taken and not taken:
+                continue
             for found in label.finditer(raw):
                 v = value.match(raw, found.end())
                 if not v or _PATH_OR_URL_RE.match(v.group()):
                     continue
-                for part in re.split(r"[\\/@:=]+|%5C|%40", v.group()):
+                # behind "name:/export" stands a path, not more names
+                head = re.split(r":[\\/]", v.group(), maxsplit=1)[0]
+                for part in re.split(r"[\\/@:=]+|(?i:%5C|%2F|%40)", head):
                     part = part.strip(".!?$ ")
-                    if part in seen:
+                    if (part, taken) in seen:
                         continue
-                    seen.add(part)
-                    first = re.search(r"[^\W_]+", part)
-                    if (first and len(part) > 1 and first.group() in words and not _OURS_RE.fullmatch(part)
-                            and not _NOT_A_NAME_RE.match(part) and not _NOT_BEHIND_RE.fullmatch(part)):
-                        left[part] = kind
+                    seen.add((part, taken))
+                    # Where a label was taken, another rule may have rewritten a piece of the
+                    # value ("name-10.1.2.3"), so its words count on their own too.
+                    single = [w for w in re.findall(r"[^\W_]+", part) if len(w) > 1
+                              and not (kind == "host" and w.lower() in _GENERIC_LABELS)] if taken else []
+                    for name in (part, *single):
+                        first = re.search(r"[^\W_]+", name)
+                        if (first and len(name) > 1 and first.group() in words and not _OURS_RE.fullmatch(name)
+                                # a long number can be a staff number used as the login
+                                and (not _NOT_A_NAME_RE.match(name)
+                                     or (re.fullmatch(r"\d{5,}", name) and (taken or kind == "user")))
+                                and not _NOT_BEHIND_RE.fullmatch(name)):
+                            left[name] = kind
         if not left:
             return out
         names = "|".join(re.escape(p) for p in sorted(left, key=len, reverse=True))
-        rx = re.compile(rf"({_OURS_RE.pattern})|(?<![^\W_])(?:{names})(?![^\W_])")  # group 1: leave it
+        # group 1: a pseudonym, left as it is. An escaped separator ends a word too.
+        rx = re.compile(rf"({_OURS_RE.pattern})|(?:(?<![^\W_])|(?<=(?i:%5C))|(?<=(?i:%2F))|(?<=%40))(?:{names})(?![^\W_])")
         return rx.sub(lambda m: m.group(1) or self.name(left[m.group()], m.group()), out)
 
     def _checked(self, value: str) -> str:
@@ -707,7 +754,8 @@ _OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
 # counts only in front of one last word; "host-...: connection reset" is a message.
 _NAMED_RE = re.compile(r"(?:user|host)-[0-9a-f]{8}")
 _EATEN_LABEL_RE = re.compile(
-    "\ue001(?:=[\"']?[^\\W\\d_]|[ \t]*:[ \t]+[\"']?[^\\W\\d_][\\w.$-]*[\"']?[ \t]*(?=$|[\r\n\"',;)\\]}]))")
+    "\ue001(?:=[\"']?(?:[^\\W\\d_]|\ue001 {1,2}[A-Z][a-z]{2,})"
+    "|[ \t]*:[ \t]+[\"']?[^\\W\\d_][\\w.$-]*[\"']?[ \t]*(?=$|[\r\n\"',;)\\]}]))")
 _SCAN = tuple((kind, re.compile(rx, re.I)) for kind, rx in (
     ("sid", r"s[-_.:/ ]?1[-_.:/](?:5[-_.:/]21[-_.:/ ]\d|\d{1,2}(?:[-_.:/]\d{1,10})*[-_.:/]\d{6,10}(?!\d))"),
     ("sid", r"(?<!\d)\d{6,10}([-_])\d{6,10}\1\d{6,10}(?!\d)"),       # a SID without its head

@@ -5,10 +5,13 @@
   patterns, so it reported nothing. These shapes are now replaced or refused; some longer forms of them still pass (a
   second word of an unquoted name, values in brackets).
 - A rule that takes a label word as a name (`Invalid host/username: …`, `home/username: …`, `login: user: @…`) no
-  longer leaves the real name behind it: every name that stands behind a `user` or host label in the raw text is
-  replaced wherever it is still in that field. The label word itself can still be replaced. Labels are found after an
-  escaped line break (`\nuser=…` in JSON held in a string), and the re-scan refuses a user or host pseudonym followed
-  by `=` and a word, or by `:` and one last word.
+  longer leaves the real name behind it. The value behind a `user` or host label in the raw text, and behind `acct`,
+  `owner`, `login` and the other user labels where such a rule took one, is replaced wherever it is still in that field,
+  also when another rule has rewritten a piece of it (its words then count on their own; single letters and numbers of
+  fewer than five digits are left). The label word itself can still be replaced.
+- Behind a plain slash, `%5C` and `%2F` belong to a profile folder name (`/home/CORP%5Cname`), and a profile named like
+  a root (`C:\Users\Home2`) is replaced too. Labels are found after an escaped line break (`\nuser=…` in JSON held in a
+  string), and the re-scan refuses a user or host pseudonym followed by `=` and a word, or by `:` and one last word.
 - `scrub` now checks its own output: if a name it learned is still readable once escapes are undone, the whole field is
   replaced. It also refuses an input file named after one, replaces free text under `missing_event_ids`, survives a cut
   emoji (it left an empty `alerts.jsonl` that `publish` accepted), and the long inputs that took time with the square of

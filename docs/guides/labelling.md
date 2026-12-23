@@ -100,9 +100,13 @@ mapping:
   `Account Name:`, XML `<Data Name=…>`, JSON inside a string. A label may follow an
   escaped line break or tab (`\n`, `\r`, `\t`, as JSON held in a string writes them).
   A rule can take a label word as a name (`login: user: x` becomes two pseudonyms),
-  so at the end every name that stands behind a `user` or host label in the raw text
-  is replaced wherever it is still in that field (not words such as `from` or `not`,
-  which follow an empty field);
+  so at the end the scrub compares with the raw text. The value behind a `user` or
+  host label, and behind the other user labels (`acct`, `owner`, `login`, …) where
+  a rule took one of those, is replaced wherever it is still in that field. Where
+  another rule has already rewritten a piece of the value (`name-10.1.2.3`), its
+  words count on their own. Left out: single letters, numbers of fewer than five
+  digits, a drive path or a URL (the path and address rules take those), and words
+  such as `from` or `not`, which follow an empty field;
 - every value under a key from the name list (`user`, `host`, `domain`,
   `computername`, `owner`, `tenant`, `caller`, `sender`, …, the four
   parser-written fields `unmapped.directory.object_dn` and `.value`,
@@ -128,8 +132,10 @@ mapping:
   `S-1-5-32-544`, …) are public constants and stay readable;
 - the user segment of profile paths (`C:\Users\<name>\…`, `/Users/…`,
   `/home/<name>/…`, `/home2`, `D:\Profiles`, `var/mail`, `Documents and
-  Settings`) → the same `user-<h>` pseudonym the name gets elsewhere. `Public`,
-  `Default`, `Shared` and unexpanded variables are left alone;
+  Settings`) → the same `user-<h>` pseudonym the name gets elsewhere. Behind a
+  plain slash, `%5C` and `%2F` belong to the folder name (`/home/CORP%5Cname`). A
+  profile named like a root (`C:\Users\Home2\…`) is replaced, and so is the folder
+  behind it. `Public`, `Default`, `Shared` and unexpanded variables are left alone;
 - `alert_id` → `alert-<h>` (make_alert ids are `rule:group:bucket`, so they
   embed the source IP/user), and so is any `missing_event_ids` entry that is not
   a UUID or hash. Review and labels must therefore be scrubbed in the **same
@@ -176,9 +182,9 @@ still match. Some of that the scrub does not replace:
 - a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
   second word after `User Name:` or `Account Name:`, or after a comma behind
   `user=`, an unclosed `user="Ann Smith`;
-- a user or host pseudonym followed by `=` and a word, or by `:` and one last
-  word: the scrub may have taken the label of what follows. A line such as
-  `zedbox: started` is refused too;
+- a user or host pseudonym followed by `=` and a word (or a pseudonym and a
+  capitalised word), or by `:` and one last word: the scrub may have taken the
+  label of what follows. A line such as `zedbox: started` is refused too;
 - LDAP names without `DC=`;
 - MAC addresses made of digits only or letters only, spaced, or in a DUID;
 - addresses with a date or a port attached by dashes or underscores, wildcard and
@@ -217,8 +223,11 @@ the published files before you share them.** Known to pass:
   `duser`, `shost`, `dhost` as JSON keys (as `key=value` text they are handled), a
   service principal right after an escaped line break (`\ncifs/srv1`), an address
   in triple quotes with `%40`, the MCP server name in other text;
-- **a name behind a label other than `user` or a host label, when a path, ARN or
-  LDAP rule took the label word:** `home/acct: name is locked`, `arn:…:owner: name`;
+- **a number behind `acct`, `owner`, `login` or a host label that no rule took:**
+  `acct: 7712345`;
+- **a second folder of a profile path:** `C:\Users\ZEDCORP\name` (the first is
+  read as the folder), and the rest of a folder name with a space or `&` when an
+  ARN is glued in front of the path;
 - **a learned name written differently:** words reordered, glued to other
   characters, a number of fewer than five digits, a name learned only from
   `metadata.product.name`;
