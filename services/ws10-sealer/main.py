@@ -52,6 +52,7 @@ import os
 import stat
 import sys
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -250,9 +251,13 @@ def verify_loop(service: SealerService, shutdown: threading.Event, reverify_s: f
         if vouching and not announced:
             _log.info("every log verified in full", tenants=len(res))
             announced = True
-        wait = service.next_wake_s(reverify_s)       # the next re-check due or back-off ending
-        if shutdown.wait(max(wait, min(START_RETRY_S, reverify_s))):
-            return
+        step = min(START_RETRY_S, reverify_s)
+        until = time.monotonic() + max(service.next_wake_s(reverify_s), step)    # re-check due or back-off ending
+        while True:                        # in steps: a message's reopen may fail while this thread sleeps
+            if shutdown.wait(min(step, max(0.0, until - time.monotonic()))):
+                return
+            if time.monotonic() >= until or service.sealer.awaiting_reopen():
+                break
 
 
 def main() -> int:

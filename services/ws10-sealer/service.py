@@ -307,18 +307,38 @@ class SealerService:
             return
         self.counters["poison_reopens"] += 1
         _log.error("tenant log poisoned; reopening to re-verify", tenant=tenant, error=repr(exc))
+        self._reopen(tenant)
+
+    def _reopen(self, tenant: str) -> str:
+        """Open the tenant's log again (caller holds the lock): "reopened",
+        "halted", or "error" (retried by the tenant's next message and by the
+        verify thread)."""
+        self._dedupe.pop(tenant, None)
         try:
             self.sealer.reopen(tenant)
+            self._reset_tenant(tenant)
         except log_store.LogIntegrityError as integrity:
             self._refused(tenant, integrity)
-            return
-        except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError: the tenant's next message retries
+            return "halted"
+        except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError
             self.counters["reopen_errors"] += 1
-            self._dedupe.pop(tenant, None)
-            _log.error("reopening a poisoned log failed; the next message for this tenant retries", tenant=tenant,
-                       error=repr(io_exc))
-            return
-        self._reset_tenant(tenant)
+            _log.error("reopening a log failed; it is retried", tenant=tenant, error=repr(io_exc))
+            return "error"
+        return "reopened"
+
+    def _retry_reopen(self, tenant: str) -> str:
+        """The verify thread's retry of a reopen that failed. The open verifies
+        the log in full. "stale": a message has opened it meanwhile."""
+        with self.lock:
+            if self.fatal is not None:
+                return "halted"
+            if tenant not in self.sealer.awaiting_reopen():
+                return "stale"
+            result = self._reopen(tenant)
+            if result == "reopened":
+                self.last_full_verify_ms[tenant] = self.clock()
+                self._verified_at[tenant] = time.monotonic()
+            return result
 
     def _refused(self, tenant: str, exc: log_store.LogIntegrityError) -> None:
         """A log that does not verify when it is opened again: stop. One that
@@ -690,7 +710,7 @@ class SealerService:
                 except log_store.LogIntegrityError as exc:
                     self._halt(log, f"tenant {tenant!r}: the full reopen refused the log ({exc})")
                     return "halted"
-                except Exception as exc:  # noqa: BLE001 -- e.g. OSError: the next run retries
+                except Exception as exc:  # noqa: BLE001 -- e.g. OSError: the next run retries the reopen
                     self.counters["verify_errors"] += 1
                     self._dedupe.pop(tenant, None)
                     _log.error("reopening a log to rebuild nodes.bin failed", tenant=tenant, error=repr(exc))
@@ -721,7 +741,8 @@ class SealerService:
                    stop: threading.Event | None = None, reverify_s: float | None = None,
                    retry_s: float = 5.0, max_backoff_s: float = 3600.0) -> dict[str, str]:
         """`verify_tenant` for every open log, one at a time; stops at the
-        first halt or when `stop` is set.
+        first halt or when `stop` is set. A log that waits for a reopen is
+        opened again here ("reopened"), with the same back-off.
 
         With `reverify_s` (the verify thread) each log is scheduled on its own
         (review of #329): a log not vouched for gets a start-up verify at once,
@@ -732,7 +753,8 @@ class SealerService:
         it neither holds back nor is woken by the re-checks of the others."""
         results: dict[str, str] = {}
         with self.lock:
-            tenants = self.sealer.tenants()
+            waiting = self.sealer.awaiting_reopen()
+            tenants = self.sealer.tenants() + waiting
         for tenant in tenants:
             if stop is not None and stop.is_set():
                 break
@@ -750,7 +772,11 @@ class SealerService:
                     results[tenant] = "backing-off"
                     continue
             try:
-                results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause, stop=stop)
+                if tenant in waiting:
+                    results[tenant] = self._retry_reopen(tenant)
+                else:
+                    results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause,
+                                                         stop=stop)
             except Exception as exc:  # noqa: BLE001 -- fail closed, as for a failed verify
                 with self.lock:
                     log = self.sealer.open_log(tenant)
@@ -765,7 +791,7 @@ class SealerService:
                 prev = self._backoff.get(tenant, (0.0, 0.0))[0]
                 wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
                 self._backoff[tenant] = (wait, time.monotonic() + wait)
-            elif results[tenant] in ("ok", "rebuilt", "stale"):
+            elif results[tenant] in ("ok", "rebuilt", "reopened", "stale"):
                 self._backoff.pop(tenant, None)
             if results[tenant] == "halted":
                 break
@@ -782,26 +808,27 @@ class SealerService:
         """Seconds until the verify thread has work: a vouched log's re-check
         due, or a failing log's back-off ending (`reverify_s` if neither)."""
         try:
-            tenants = self.sealer.tenants()
+            waiting = self.sealer.awaiting_reopen()
+            tenants = self.sealer.tenants() + waiting
         except RuntimeError:
             return 0.0
         now = time.monotonic()
         waits = []
         for t in tenants:
             log = self.sealer.open_log(t)
-            if log is None:
+            if log is None and t not in waiting:
                 continue
-            if log.vouched:
+            if log is not None and log.vouched:
                 waits.append(self.seconds_until_due(t, reverify_s))
             else:
                 waits.append(max(0.0, self._backoff[t][1] - now) if t in self._backoff else 0.0)
         return min(waits, default=reverify_s)
 
     def vouching(self) -> bool:
-        """True when every open log has passed its full verify. Reads the
+        """True when every log is open and has passed its full verify. Reads the
         flags without the service lock, so `/health` answers at once even
         while a full reopen holds it (a race only gives a momentary False)."""
-        if self.fatal is not None:
+        if self.fatal is not None or self.sealer.awaiting_reopen():
             return False
         try:
             logs = [self.sealer.open_log(t) for t in self.sealer.tenants()]
@@ -828,7 +855,8 @@ class SealerService:
             pending = sum(self.sealer.pending(t) for t in tenants)
             # leaves on disk (64 bytes each with nodes.bin); memory does not grow with it
             total = sum(self.sealer.tenant(t).size for t in tenants)
-            unvouched = sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
+            waiting = len(self.sealer.awaiting_reopen())      # not open: their leaves cannot be counted
+            unvouched = waiting + sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
             running = list(self.verify_progress.values())
             last = [self.last_full_verify_ms.get(t) for t in tenants]
             # ADR-013 Amendment 1 owner answer 4: the largest per-tenant map.bin (threshold 1 GB)
@@ -837,7 +865,7 @@ class SealerService:
                 **self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
                 "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,
-                "tenants_unvouched": unvouched,
+                "tenants_unvouched": unvouched, "tenants_awaiting_reopen": waiting,
                 "verify_progress_leaves": sum(done for done, _ in running),
                 "verify_total_leaves": sum(total_ for _, total_ in running),
                 # the oldest full verify of any open log (0: some log has none yet)

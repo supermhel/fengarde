@@ -146,8 +146,8 @@ class Sealer:
         """Open a log from disk. One dropped by `reopen` must still hold what
         it held then, also when the open after it failed and is tried again."""
         log = log_store.TenantLog(self.root, tenant_id, self.keys.verify, fast=fast, held=self._held.get(tenant_id))
-        self._held.pop(tenant_id, None)
         self._logs[tenant_id] = log
+        self._held.pop(tenant_id, None)
         return log
 
     def tenant(self, tenant_id: str) -> log_store.TenantLog:
@@ -170,6 +170,11 @@ class Sealer:
         """The tenant ids of every open log, sorted."""
         return sorted(self._logs)
 
+    def awaiting_reopen(self) -> list[str]:
+        """The tenants `reopen` dropped whose log is not open again, sorted.
+        Safe to read without the service lock."""
+        return sorted(t for t in list(self._held) if t not in self._logs)
+
     def reopen(self, tenant_id: str) -> log_store.TenantLog:
         """Drop a tenant's in-memory log and open it again from disk, which
         re-reads and re-verifies it: the only way past `LogPoisoned`. Raises
@@ -177,9 +182,10 @@ class Sealer:
         `log_store.LogChanged` (one of them) if it no longer holds what the
         dropped log had fsynced; the tenant then has no open log, and the next
         use tries again, with the same comparison."""
-        old = self._logs.pop(tenant_id, None)
-        if old is not None:
+        old = self._logs.get(tenant_id)
+        if old is not None:                      # noted before it is dropped: `awaiting_reopen` never misses it
             self._held[tenant_id] = old.held
+            del self._logs[tenant_id]
         self._pending_since.pop(tenant_id, None)
         self._catchup_since.pop(tenant_id, None)
         return self.tenant(tenant_id)
