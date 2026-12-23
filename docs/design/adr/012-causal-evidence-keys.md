@@ -992,7 +992,7 @@ exists**, so that no result could influence them.
    network capture). The pooled rates let a perfect process half carry a network half with every link wrong. A basis
    with >= 15 gradable links counts towards the two bases, and is claimable, only if on its own links recall >= 0.80,
    direction accuracy >= 0.95 and its own `key_shuffle` collapses to <= 0.25 x baseline. A basis that misses one makes
-   the verdict `fail`, with the basis named. There is no Wilson bound per basis, because it cannot be met at this size:
+   the verdict `fail`, with the basis named. The precision of one basis must also be >= 0.90 as a plain rate. There is no Wilson bound per basis, because it cannot be met at this size:
    24 of 24 gives 0.862. A wrong link counts against the basis it was drawn on, also outside every storyline. An
    undefined metric never counts.
 2. **Variants.** Variants of one attack count as ONE storyline, for the minimum of 4 and for the 40 % share. Their

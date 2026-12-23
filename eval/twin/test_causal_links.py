@@ -394,10 +394,11 @@ def test_per_basis() -> None:
     _check("(g) the pool alone would pass with EVERY network link wrong", cl.below_floors(pooled) == []
            and cl.shuffle_collapsed(pooled, cl.combine(big_shuf))["ok"], str(pooled["precision"]))
     fails("every network link wrong", every_link_wrong, "recall")
-    fails("no network link drawn", (0, 0, 24, 0), "direction_accuracy undefined")
+    fails("no network link drawn", (0, 0, 24, 0), "precision undefined")
     same = two_bases((0, 328, 328, 0), GOOD_NET)   # the network links survive the shuffle
     fails("a basis whose own shuffle does not collapse", GOOD_NET, "its own key_shuffle", shuf=same)
-    for const, net, needle, loose in (("MIN_RECALL", (19, 19, 24, 19), "recall", 0.0),
+    for const, net, needle, loose in (("MIN_BASIS_PRECISION", (24, 27, 24, 24), "precision", 0.0),
+                                      ("MIN_RECALL", (19, 19, 24, 19), "recall", 0.0),
                                       ("MIN_DIRECTION_ACCURACY", (24, 24, 24, 22), "direction", 0.0)):
         fails(f"a basis below {const} only", net, needle)
         old = getattr(cl, const)

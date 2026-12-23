@@ -49,8 +49,8 @@ THE GATE (``gate``; ADR-012 s.3, owner sign-off item 6)
     quality floors (owner decision 2026-12-23): Wilson 95 % lower bound of precision >= 0.90, recall >= 0.80,
     direction accuracy >= 0.95. A metric below its floor, or undefined, is ``fail``.
     EACH BASIS MUST ALSO HOLD ON ITS OWN. A basis with >= 15 gradable links counts towards the two bases and is
-    ``claimable`` only if on its own links recall >= 0.80 and direction accuracy >= 0.95 (plain rates) and its own
-    ``key_shuffle`` collapsed; a basis that misses one is ``fail`` with the basis named. No Wilson bound per basis: it
+    ``claimable`` only if on its own links precision >= 0.90, recall >= 0.80 and direction accuracy >= 0.95 (plain
+    rates) and its own ``key_shuffle`` collapsed; a basis that misses one is ``fail`` with the basis named. No Wilson bound per basis: it
     cannot be met at this size (24 of 24 gives 0.862). A wrong link counts against the basis it was drawn on, also
     when it maps to no step or lies outside every storyline.
     The caller names the storylines: variants of one attack are ONE storyline (same decision), so it merges them first.
@@ -78,6 +78,9 @@ SHUFFLE_COLLAPSE_FRACTION = 0.25
 MIN_PRECISION_WILSON_LOWER = 0.90
 MIN_RECALL = 0.80
 MIN_DIRECTION_ACCURACY = 0.95
+#: Precision of ONE basis on its own, as a plain rate (owner decision 2026-12-23). No Wilson bound: 24 of 24 gives a
+#: lower end of 0.862.
+MIN_BASIS_PRECISION = 0.90
 
 #: Bases whose link has no direction of its own (ADR-012 s.1). Order from ADR-011 only.
 SYMMETRIC_BASES = frozenset({"network_flow", "agent_session"})
@@ -394,7 +397,8 @@ def basis_below(basis: dict, shuffled: Optional[dict]) -> list:
     """What one basis misses on its own links, as text. ``basis`` and ``shuffled`` are ``combine``'s ``per_basis``
     entries. An undefined metric misses, and a basis without a shuffle result has not shown a collapse."""
     out = []
-    for m, floor in (("recall", MIN_RECALL), ("direction_accuracy", MIN_DIRECTION_ACCURACY)):
+    for m, floor in (("precision", MIN_BASIS_PRECISION), ("recall", MIN_RECALL),
+                     ("direction_accuracy", MIN_DIRECTION_ACCURACY)):
         r = basis[m]
         if not r["n"] or r["k"] / r["n"] < floor:
             out.append(f"{m} {r['value'] if r['n'] else 'undefined'} < {floor}")
