@@ -19,7 +19,7 @@ FENGARDE_E2E_STRICT=1 (CI job ha-live, which boots the profile itself) a skip
 fails instead: there, it can only mean the job is broken.
 
 After the kill it also times the promotion (kill to Sentinel's +switch-master,
-tools/ha_promotion.py) and fails at 8 s or more (README row cap-ha: under 8 s, CI-enforced).
+tools/ha_promotion.py) and fails at 8 s or more (claim row cap-ha: under 8 s, CI-enforced).
 """
 from __future__ import annotations
 

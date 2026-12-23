@@ -586,13 +586,14 @@ with tempfile.TemporaryDirectory() as td:
           f"a fresh open refuses the halted log, although its fsync at open would now succeed ({halted})")
     (d / log_store.HALT).unlink()                  # the operator's step
     fresh(base)                                    # its repairs (the input line past the cut leaves) done first
-    os.fsync = fsync_failing_on(1)                 # the fsync a log gets at open
-    try:
-        msg = raises(log_store.LogIntegrityError, fresh, base)
-    finally:
-        os.fsync = real_fsync
-    check(msg is not None and "at open failed" in msg,
-          f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
+    for call, name in ((1, "inputs.log"), (2, "leaves.bin")):    # the fsyncs a log gets at open
+        os.fsync = fsync_failing_on(call)
+        try:
+            msg = raises(log_store.LogIntegrityError, fresh, base)
+        finally:
+            os.fsync = real_fsync
+        check(msg is not None and f"fsync of {name} at open failed" in msg,
+              f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
     fg = fresh(base)
     fg.append("t1", leaves(1, 2), T0)
     os.fsync = fsync_failing_on(2, 3, 4)           # the leaves sync, the fsync of the cut, then the fsync of HALT

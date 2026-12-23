@@ -28,7 +28,7 @@ import fingerprint as _fp  # noqa: E402  (stdlib-only module: runs in the bare-p
 #: Read by the gate but not hashed by the fingerprint. Prefix entries end with "/".
 EXTRA_PATHS = (
     "eval/",
-    "README.md", "SSOT.md",                       # eval/scorecard_registry.DOC_LINT_FILES (--lint-docs)
+    "README.md", "SSOT.md", "docs/guides/capabilities.md",  # eval/scorecard_registry.DOC_LINT_FILES (--lint-docs)
     "run_all_tests.sh", "tools/generate_scorecard.py",
     "contracts/detection-coverage.md",            # generated blocks read by technique_matrix G6 / evasion_cost check_doc
     ".github/workflows/ci.yml", ".github/ci-requirements/",

@@ -11,7 +11,7 @@ Scope check so this gets triaged correctly: the pipeline, every parser, every
 detection rule, AI triage, multi-tenancy, RBAC, webhooks, the plugin
 interface, and the report/NIS2 generator are all real, shipped, in-scope
 subsystems today, not future milestones -- see CONTRIBUTING.md and the
-README's "What's real" table (or SSOT.md for the full authoritative status).
+capability table in docs/guides/capabilities.md (or SSOT.md for the full authoritative status).
 For a NEW LOG SOURCE, use the "Parser request" template instead.
 -->
 
@@ -27,7 +27,7 @@ What you'd like FENGARDE to do.
 
 - [ ] Pipeline / parser / rule quality
 - [ ] Dashboard / DX / infra
-- [ ] A currently-deferred parser (SNMP, NetFlow, custom JSON, proxy/web-gateway, S7/PROFINET — see README's Planned table)
+- [ ] A currently-deferred parser (SNMP, NetFlow, custom JSON, proxy/web-gateway, S7/PROFINET — see the Not done table in docs/guides/capabilities.md)
 - [ ] Not sure — happy for maintainers to triage
 
 ## Alternatives considered

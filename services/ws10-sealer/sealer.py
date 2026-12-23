@@ -107,6 +107,8 @@ class Sealer:
         self.store_kind = log_store.STORE_KIND
         self.warning = log_store.WARNING
         self._logs: dict[str, log_store.TenantLog] = {}
+        # tenant -> what its log held when `reopen` dropped it, until it is open again
+        self._held: dict[str, log_store.Held] = {}
         # tenant -> time of the first leaf not yet covered by a checkpoint
         self._pending_since: dict[str, int] = {}
         # tenant -> time of the first catch-up line not yet applied (ADR-013 Amendment 1)
@@ -136,16 +138,20 @@ class Sealer:
             tid = log_store.read_tenant_id(d)
             if tid is not None:
                 if tid not in self._logs:
-                    self._logs[tid] = log_store.TenantLog(self.root, tid, self.keys.verify, fast=self.defer_verify)
+                    self._open(tid, fast=self.defer_verify)
                 opened.append(tid)
         return opened
 
-    def tenant(self, tenant_id: str) -> log_store.TenantLog:
-        log = self._logs.get(tenant_id)
-        if log is None:
-            log = log_store.TenantLog(self.root, tenant_id, self.keys.verify)
-            self._logs[tenant_id] = log
+    def _open(self, tenant_id: str, *, fast: bool = False) -> log_store.TenantLog:
+        """Open a log from disk. One dropped by `reopen` must still hold what
+        it held then, also when the open after it failed and is tried again."""
+        log = log_store.TenantLog(self.root, tenant_id, self.keys.verify, fast=fast, held=self._held.get(tenant_id))
+        self._held.pop(tenant_id, None)
+        self._logs[tenant_id] = log
         return log
+
+    def tenant(self, tenant_id: str) -> log_store.TenantLog:
+        return self._logs.get(tenant_id) or self._open(tenant_id)
 
     def open_log(self, tenant_id: str) -> log_store.TenantLog | None:
         """The tenant's open log, or None; never opens one."""
@@ -158,9 +164,13 @@ class Sealer:
     def reopen(self, tenant_id: str) -> log_store.TenantLog:
         """Drop a tenant's in-memory log and open it again from disk, which
         re-reads and re-verifies it: the only way past `LogPoisoned`. Raises
-        `log_store.LogIntegrityError` if the stored log no longer verifies;
-        the tenant then has no open log, and the next use tries again."""
-        self._logs.pop(tenant_id, None)
+        `log_store.LogIntegrityError` if the stored log no longer verifies, and
+        `log_store.LogChanged` (one of them) if it no longer holds what the
+        dropped log had fsynced; the tenant then has no open log, and the next
+        use tries again, with the same comparison."""
+        old = self._logs.pop(tenant_id, None)
+        if old is not None:
+            self._held[tenant_id] = old.held
         self._pending_since.pop(tenant_id, None)
         self._catchup_since.pop(tenant_id, None)
         return self.tenant(tenant_id)

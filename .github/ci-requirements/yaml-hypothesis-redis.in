@@ -1,5 +1,5 @@
 pyyaml==6.0.2
 hypothesis
-redis
+redis==8.1.0
 # ws10-sealer Ed25519 signing (ADR-013 WP-2a)
 cryptography

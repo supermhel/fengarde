@@ -16,9 +16,9 @@ There is no Helm chart in this repository, so there is no Helm entry.
 | `service.py` | `SealerService`: the `seal.leaves` handler (single and batch) and the checkpoint tick. Validation, dedupe, append, fsync, receipts, checkpoint publishing, poison handling, health and metrics. Details below. |
 | `store_lock.py` | `StoreLock`: an exclusive, non-blocking OS lock on `<store>/.lock` (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows), held for the life of the process. A second sealer on the same store gets `StoreLocked` (design note DN-3). |
 | `keygen.py` | Writes the signing key once: a new Ed25519 key as a PKCS#8 PEM, mode 0400, via an O_EXCL temporary file and a hard link that never overwrites an existing key. Prints only the key id and the public key. Runs as the one-shot compose service `ws10-seal-keygen`. |
-| `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes), `nodes.bin` (the tree's interior hashes, `tile_store.py`) and `checkpoints.jsonl` (signed checkpoints, read back on demand through `CheckpointIndex`). On open it streams the files and re-checks every checkpoint: canonical body, tenant, signature, store kind, order, and root against the stored leaves; a mismatch raises `LogIntegrityError`. `write_checkpoint` runs the same checks before writing. With `fast=True` it opens without streaming: sizes, the frontier read from `nodes.bin` and the last checkpoint are checked, the log is not `vouched`, and `verify_files` (lock-free, over a `verify_job` snapshot) later recomputes everything; anything unusual falls back to the full open. A write that fails part-way is truncated back to the last good size; if that fails, the log is poisoned (`LogPoisoned`) and refuses writes until reopened. Any failed fsync (`sync()`, which `write_checkpoint` runs first and the service runs per batch), and any failure after data has reached a file, poisons the log the same way, because a later fsync can report success over pages the kernel dropped. A failed fsync of `leaves.bin` also cuts it back to `durable_size` (the leaves the last successful fsync covered) and fsyncs the cut, so a reopen cannot read leaves whose write failed back from the page cache; if the cut fails, `cut_back_failed` says why. Opening a log fsyncs `leaves.bin` (leaves a dead process appended), and an fsync that fails at open refuses the log. `published` holds how many checkpoints went out on the bus: a hint, not evidence (a lost value only republishes). Crash repair runs only after verification: a torn tail is moved to a `*.torn-<ns>` file, an unterminated line that is a complete signed checkpoint is kept, and every repair is listed in `repairs`. |
+| `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes), `nodes.bin` (the tree's interior hashes, `tile_store.py`) and `checkpoints.jsonl` (signed checkpoints, read back on demand through `CheckpointIndex`). On open it streams the files and re-checks every checkpoint: canonical body, tenant, signature, store kind, order, and root against the stored leaves; a mismatch raises `LogIntegrityError`. `write_checkpoint` runs the same checks before writing. With `fast=True` it opens without streaming: sizes and the last checkpoint (against the frontier read from `nodes.bin`) are checked, the leaves after it are read from `leaves.bin`, the log is not `vouched`, and `verify_files` (lock-free, over a `verify_job` snapshot) later recomputes everything; anything unusual falls back to the full open. A write that fails part-way is truncated back to the last good size; if that fails, the log is poisoned (`LogPoisoned`) and refuses writes until reopened. Any failed fsync (`sync()`, which `write_checkpoint` runs first and the service runs per batch), and any failure after data has reached a file, poisons the log the same way, because a later fsync can report success over pages the kernel dropped. A failed fsync of `leaves.bin` also cuts it back to `durable_size` (the leaves the last successful fsync covered) and fsyncs the cut, so a reopen cannot read leaves whose write failed back from the page cache; if the cut fails, `cut_back_failed` says why. Opening a log fsyncs `leaves.bin` and the inputs (what a dead process appended), and an fsync that fails at open refuses the log. With `held` (a reopen) the files must hold exactly what the open log had fsynced: anything beyond it is cut, any other difference raises `LogChanged` and writes `HALT`. `published` holds how many checkpoints went out on the bus: a hint, not evidence (a lost value only republishes). Crash repair runs only after verification: a torn tail is moved to a `*.torn-<ns>` file, an unterminated line that is a complete signed checkpoint is kept, and every repair is listed in `repairs`. |
 | `tile_store.py` | The tile store: `DiskTree`, the tenant's Merkle tree on disk. `leaves.bin` plus `nodes.bin`, which holds every complete interior subtree hash in the order appends complete them, at an offset computed from its height and index; roots and proofs read O(log n) hashes. In memory only the right frontier (one hash per set bit of the size). `nodes.bin` is derived: never fsynced, recomputed from `leaves.bin` at every open (`TreeStream`, 1 MiB reads) and rebuilt from the first hash that does not match, into a temporary file that is moved in only after the log has verified. |
-| `sealer.py` | `Sealer`: opens every tenant log under its root at construction (`open_all`) and raises if any one fails. By default each open verifies everything; with `defer_verify=True` (the service) each opens fast, and `tick` skips and `checkpoint` refuses (`NotVouched`) a log until its full verify has passed; leaves recovered without a checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries (such as `.lock`) are listed in `skipped_entries`. `tick` runs each tenant on its own and returns a `TickResult`: the checkpoints written and each failing tenant's error, so one bad tenant does not stop the rest. `reopen` drops a tenant's log and opens it again from disk, the only way past `LogPoisoned`. Also the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
+| `sealer.py` | `Sealer`: opens every tenant log under its root at construction (`open_all`) and raises if any one fails. By default each open verifies everything; with `defer_verify=True` (the service) each opens fast, and `tick` skips and `checkpoint` refuses (`NotVouched`) a log until its full verify has passed; leaves recovered without a checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries (such as `.lock`) are listed in `skipped_entries`. `tick` runs each tenant on its own and returns a `TickResult`: the checkpoints written and each failing tenant's error, so one bad tenant does not stop the rest. `reopen` drops a tenant's log and opens it again from disk, the only way past `LogPoisoned`; it passes on what the dropped log held (`log_store.Held`), and keeps that until an open succeeds. Also the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
 | `insecure_test_signer.py` | `InsecureTestSigner`: **test only, not a signature**. It is an HMAC-SHA256 that stands in so the store can be tested without a crypto dependency. Anyone holding its secret can forge it, and nobody else can check it. |
 | `ed25519_signer.py` | `Ed25519Signer` (from a seed, a PKCS#8 PEM or a generated key); it re-exports `TrustedKeys`, which lives in `services/shared/ed25519_trust.py` since WP-4 so `fengarde-verify` uses the same code (key id to public key; refuses the published small-order key encodings, non-canonical encodings (y >= p) and a second key under an existing id; `verify` returns False, never raises, for an unknown id, a non-bytes body or signature, or a wrong signature). |
 | `Dockerfile` | python:3.12-slim (digest-pinned), hash-pinned requirements, runs as uid 10001. The image has `/var/lib/fengarde/seal` (the logs) and `/run/fengarde/seal-key` (the key), both 0700. |
@@ -26,6 +26,7 @@ There is no Helm chart in this repository, so there is no Helm entry.
 | `test_service_e2e.py` | WP-2b, memory bus: a `seal.leaves` message in through the shared runner, a signed `seal.checkpoints` message out. It checks the signature from the message fields and the public key alone, an inclusion proof built from `leaves.bin` on disk against the signed root, and a consistency proof between two checkpoints. Also receipts, dedupe, dead letters, chunking and metrics. |
 | `test_tile_store.py` | The tile store: the same layout, roots and proofs as the in-memory reference (`shared.sealing.MerkleLog`); a restart restores size, roots, proofs and checkpoints; `nodes.bin` missing, cut, too long or changed is rebuilt at open; a refused log is left as found; checkpoints read back from the file (a line changed after open is refused); memory measured with `tracemalloc` stays flat at 4x the leaves (open, reopen, append); the service rebuilds its dedupe map from disk and republishes a lost backlog at most `PUBLISH_MAX_PER_TICK` per tick. |
 | `test_deferred_verify.py` | Deferred signing and the tenant allow-list: a stored log opens without streaming; leaves sent during the background verify are acked and get receipts while nothing is signed or published; `/health` and `/metrics` split ingesting from vouching and show the progress; a changed leaf halts and writes `HALT`, and a consistent rewrite of `leaves.bin` and `nodes.bin` is refused by the fast open; a changed `nodes.bin` alone is rebuilt; the periodic re-check halts on a changed leaf or node; torn files fall back to the full open; unknown tenants are dead-lettered without a log, and a 20,000-id flood costs no memory or disk. |
+| `test_seal_index.py` | The per-document index: the map on disk against a reference map, `map_from`, catch-up, tampering refused at open, by the verify and by a checkpoint; what a reopened log must hold (section 12). |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
 
 Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/shared/sealing.py` (WP-1).
@@ -100,31 +101,31 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   refused instead of running on `default`. A log already on disk for a tenant later removed from the list is still opened, verified and
   published; only new leaves are refused.
 - **Deferred signing** (owner decision 2026-12-15). Each stored log opens fast: the sizes of `leaves.bin`,
-  `nodes.bin` and `checkpoints.jsonl`, the tree's frontier read from `nodes.bin`, and the last checkpoint
-  (signature, and its root against the tree as loaded) are checked; a torn file, a `nodes.bin` of the wrong
+  `nodes.bin` and `checkpoints.jsonl` and the last checkpoint (signature, and its root against the frontier read
+  from `nodes.bin`) are checked; a torn file, a `nodes.bin` of the wrong
   size or a last checkpoint that does not match falls back to the full open, which repairs or refuses as
-  before. Leaves are then taken, fsynced, acked and receipted at once. A verify thread recomputes each log
-  from `leaves.bin` without holding the lock (every node against `nodes.bin`, every checkpoint's signature,
-  order and root, and the frontier in memory). Until a log passes, no checkpoint is signed for it and none of
-  its stored checkpoints is published. Leaves or checkpoints that do not verify halt the service (exit 3) and
-  write `HALT` into the tenant's directory, so every later start refuses that log until an operator looks;
-  a `nodes.bin` that alone differs is rebuilt by reopening the log in full, as a full start would. After the
-  start pass, the same thread re-checks each log `SEAL_REVERIFY_S` seconds (default one day) after its last
-  full verify, each log on its own schedule (a log failing with I/O errors does not hold back the others), at low
-  priority (`SEAL_REVERIFY_PAUSE_S` of sleep after each 1 MiB read) and halts on any mismatch, `nodes.bin`
-  included, since a vouched log's files may only grow. A checkpoint line the verify cannot read (not JSON,
-  nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way (for example out
-  of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not a verdict:
-  it un-vouches the log, so nothing more is signed for it, and the thread retries it until a full verify
-  passes, after 5 s and then backing off on its own (doubling, at most one hour) while the error persists;
-  the other logs keep their periodic re-checks, and those do not wake the failing log early
-  (`verify_errors`, `tenants_unvouched`, and `verify_backoff_s`, the longest current wait of a failing
-  log, 0 when none is failing). `/health` answers 200 with `ingesting` and
-  `vouching` (all logs verified; read without the service lock, so it answers during a long reopen);
-  `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`, `verify_total_leaves`
-  and `last_full_verify_ms` (the oldest full verify of any open log).
+  before. The leaves after that checkpoint are read from `leaves.bin`. Leaves are then taken, fsynced, acked and
+  receipted at once. A verify thread recomputes each log from `leaves.bin` without holding the lock (every node
+  against `nodes.bin`, every checkpoint's signature, order and root, and the frontier in memory). Until a log
+  passes, no checkpoint is signed for it and none of its stored checkpoints is published. Leaves or checkpoints
+  that do not verify halt the service (exit 3) and write `HALT` into the tenant's directory, so every later start
+  refuses that log until an operator looks; a `nodes.bin` that alone differs is rebuilt by reopening the log in
+  full, as a full start would. After the start pass, the same thread re-checks each log `SEAL_REVERIFY_S` seconds
+  (default one day) after its last full verify, each log on its own schedule (a log failing with I/O errors does
+  not hold back the others), at low priority (`SEAL_REVERIFY_PAUSE_S` of sleep after each 1 MiB read) and halts
+  on any mismatch, `nodes.bin` included, since a vouched log's files may only grow. A checkpoint line the verify
+  cannot read (not JSON, nested too deeply, longer than 64 KiB) is a mismatch. A verify that fails any other way
+  (for example out of memory) halts the same way (owner decision: fail closed). An I/O error while reading is not
+  a verdict: it un-vouches the log, so nothing more is signed for it, and the thread retries it until a full
+  verify passes, after 5 s and then backing off on its own (doubling, at most one hour) while the error persists;
+  the other logs keep their periodic re-checks, and those do not wake the failing log early (`verify_errors`,
+  `tenants_unvouched`, and `verify_backoff_s`, the longest current wait of a failing log, 0 when none is
+  failing). `/health` answers 200 with `ingesting` and `vouching` (all logs verified; read without the service
+  lock, so it answers during a long reopen); `/metrics` adds `tenants_unvouched`, `verify_progress_leaves`,
+  `verify_total_leaves` and `last_full_verify_ms` (the oldest full verify of any open log).
 - **A poisoned log** fails that tenant's messages (unacked, so they are redelivered) and is reopened at once,
-  which re-reads and re-verifies it. If the reopen finds a log that no longer verifies, the service stops (exit
+  which re-reads and re-verifies it, and compares it with what the open log had fsynced (Per-document index,
+  below). If the reopen finds a log that no longer verifies, the service stops (exit
   3) and refuses to start again until an operator looks, because a reopen verifies in full. A failed fsync
   whose cut-back fails too also stops the service, without a reopen, and writes a `HALT` file with the reason
   into the tenant's directory (fsynced): every later start refuses that log (exit 2), because the kernel
@@ -132,8 +133,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   fails with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message.
 - **What the cut-back cannot do.** It only removes leaves past the last successful fsync. Damage to leaves
   that were already fsynced (a torn durable block) is not repaired: if a checkpoint covers them, the reopen
-  fails verification and the service stops (fail closed); leaves after the last checkpoint have no signed
-  root to be checked against until the next checkpoint is cut over them.
+  fails verification and the service stops (fail closed). Leaves after the last checkpoint have no signed root to
+  be checked against; the reopen checks them against the tree the running sealer held, a restart cannot.
 - **Fail closed, never dead-letter a valid leaf.** The shared runner normally dead-letters a message after 5
   failed deliveries, and its generic wrapper does not replay (only the sealer's own entries do, above). So
   `main.py` passes `MAX_REDELIVERIES`
@@ -143,10 +144,18 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 **Operations.** Exit 3 means the service stopped on an integrity failure or a failed cut-back; the log line
 `fatal: stopping the sealer` names the tenant and the reason. Compose restarts it (`restart: unless-stopped`):
 a log that no longer verifies then refuses each start (exit 2) until an operator restores or moves it aside.
-After a failed cut-back, and after a background or periodic verify that failed, the tenant's directory holds
-`HALT` (the reason inside), and each start refuses with `tenant ... is halted`. After a failed verify, find
-out what changed the log (the reason names the checkpoint or node) before removing `HALT`: the next start
-then opens the log fast and the verify thread checks it again before anything is signed. Check the disk, cut `leaves.bin` to a multiple of 32 bytes no longer than the leaves
+After a failed cut-back, after a background or periodic verify that failed, after a checkpoint refused over
+a changed leaf, input line or map record (`checkpoint refused: ...`), and after a reopen that found leaves or
+inputs changed or gone (`... no longer what the open log had fsynced`), the tenant's directory holds `HALT` (the
+reason inside), and each start refuses with `tenant ... is halted`. A halt stops sealing for every tenant, not only
+the damaged one: the service stops, and it does not start while any log under its root is halted. After a failed
+verify, checkpoint or reopen, find out what changed the log (the reason names the checkpoint, node, file or map
+record) and put the original files back before removing `HALT`: the next start then opens the log fast and the
+verify thread checks it again before anything is signed, so a map record, or a leaf or input that a checkpoint
+covers, that is still changed halts it again. A leaf or input after the last checkpoint that is still changed may
+no longer be noticed; compare those with the receipts WS-3 stored (they name each leaf's document and hash). With
+the original files back, the leaves that waited are sealed. After a failed cut-back, check the disk, cut
+`leaves.bin` to a multiple of 32 bytes no longer than the leaves
 the error says were fsynced, then delete `HALT`; the next start re-verifies the log. If the error says
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
@@ -160,7 +169,8 @@ ws10-sealer`) and do the same check before starting it again.
 - **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint. Nothing is
   pruned, as ADR-013 keeps the log.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
-  checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl`, see Deferred signing above): 8 to 28 ms
+  checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
+  for a checkpoint, see Deferred signing above): 8 to 28 ms
   at a million leaves with one checkpoint per 10,000 leaves (100 lines). Below about 167 leaves/s the 60 s
   policy cuts more: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB)
   **[estimate]**, which the fast open scans once and the background verify checks one signature each; that
@@ -179,8 +189,9 @@ ws10-sealer`) and do the same check before starting it again.
   change them after open (Storage guarantee, below).
 - **The dedupe map** is filled from `leaves.bin` after the log has verified, without verifying again; a leaf
   changed in between can only make a delivery look new (a second leaf) or a duplicate of a leaf the host
-  writer changed. The next open refuses that change only where a checkpoint covers the leaf; a leaf after the
-  last checkpoint is signed as it stands by the next one (the local-store limit, Storage guarantee).
+  writer changed. A leaf after the last checkpoint that changes while the sealer runs is refused by the next
+  checkpoint or reopen; one that changed while it was stopped, or that neither had noticed before it stopped, is
+  signed as it stands (the local-store limit, Storage guarantee).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
   what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
@@ -268,6 +279,49 @@ Every checkpoint is then a v2 checkpoint (`fengarde.seal.checkpoint.v2`): it als
 `map_from` (one above the highest leaf WS-10 holds no input for). Its `checkpoints.jsonl` line carries an
 unsigned `local` object (byte positions in the three files), which the full open and the background verify
 replay and compare byte for byte. `seal.checkpoints` messages carry the three map fields.
+
+**What a checkpoint reads back from disk is checked first**, against what the sealer holds in memory
+(`seal_index.DocIndex.prepare`):
+
+- **Leaves.** The hashes of the leaves it applies, new and caught up, are read once and must be leaves of the tree
+  whose root the same checkpoint signs: hashed up with their neighbours in the tree they must give the root in
+  memory (`DiskTree.checked_leaves`).
+- **Inputs.** Each line of `inputs.log` and `catchup.log` must hash to its leaf. A gap line has nothing to hash, so
+  the lines must also end where the sealer's own count says, with the same highest gap.
+- **Map records.** Each stored record on the paths it changes must hash to what its parent holds, up to the root
+  record, which must hash to the `map_root` the last checkpoint signed (`seal_index.apply_updates`); a checkpoint
+  without map updates checks the root record.
+
+If one does not match or cannot be decoded, or a file is missing or too short, nothing is signed: the log halts as
+after a failed verify (`HALT` with the reason, exit 3, `/health` `stopped: ...`, `verify_failures`, `fatal`). An I/O
+error while reading stops the service without `HALT`, as before. WS-3's lookup (`IndexReader.map_lookup`) makes the
+same check of map records from the signed `map_root` down; when it fails, the package marks the block `unsealed` and
+gives the reason.
+
+- **Not checked by a checkpoint:** map records it does not read (off the changed paths), and a pointer it only copies
+  into a new record (a node's hash covers its children's hashes, not where they are stored). Neither can change
+  what is signed. A lookup through such a record is refused, and the next background verify halts the log.
+- **When the running sealer reopens a log** (a failed write or fsync, a file of an unexpected size, a `nodes.bin` to
+  rebuild), the leaves, inputs and caught-up inputs on disk must be exactly those the open log had fsynced, which
+  it keeps in memory (`log_store.Held`: the tree's frontier, where the lines end, the highest gap). This also
+  holds before the verify after a start has passed, and when a reopen that failed with an I/O error on `leaves.bin`
+  is tried again; an I/O error on the index files stops the service instead, and the next start has nothing to
+  compare with. What lies beyond them was never fsynced, so never acknowledged: it is moved to a `*.torn-<ns>` file,
+  not signed, and its messages are delivered again. Any other difference stops the service and nothing is signed.
+  `HALT` is written too, unless a leaf no longer fits its stored input: every start refuses such a log as long as
+  the two do not fit. Stored checkpoint lines are verified, not compared: a missing newest one is not noticed
+  (Storage guarantee).
+- **Not seen:** a change to leaves and inputs that no checkpoint covers yet, if it is made while the sealer is
+  stopped, or if the sealer stops before a checkpoint or a reopen has noticed it. Nothing signed says what they
+  were: a start only checks that each input fits its leaf, and takes them otherwise as they stand on disk (the
+  local-store limit, Storage guarantee).
+- **No repair for a copied pointer.** Once later checkpoints have copied a changed pointer into their own records,
+  putting the original records back does not repair those, and the log stays halted. There is no tool yet that
+  rebuilds the map.
+- **How it is read:** a checkpoint maps `map.bin` into memory read-only and unmaps it before it writes; if the file
+  system cannot map files, it reads as usual. On Linux, a disk read error on a mapped page ends the process
+  (SIGBUS) without the log line and exit code 3 that a failed read gives (documented mmap behaviour, not tested
+  here); nothing is signed in either case.
 
 `seal.catchup` (group `cg-seal-catchup`) takes `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}`
 records, only for the leaf just below the run already held and only if the rebuilt input hashes to the leaf

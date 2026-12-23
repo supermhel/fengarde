@@ -903,7 +903,7 @@ jobs:
           echo "ws3-indexer did not report healthy after the RBAC restart"
           docker compose -f infra/docker-compose.yml ps -a
           exit 1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
       - name: Console e2e deps (playwright-core only; it drives the runner's preinstalled Google Chrome)
@@ -1096,12 +1096,12 @@ jobs:
             docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml \
               --profile ha config >/dev/null
 
-  # README rows cap-ha and intro-built-for (docs/claims.yml): the HA profile, booted and killed. Boots the profile
+  # Claim rows cap-ha and intro-built-for (docs/claims.yml): the HA profile, booted and killed. Boots the profile
   # on fresh volumes (Redis primary + 2 replicas + 3 Sentinels, 3-node OpenSearch, the app services on Sentinel),
   # then `make ha-verify` kills the Redis master twice: tools/sentinel_failover_live.py (WS-4's long-lived window
   # counter client follows the promotion and keeps its state) and tools/chaos_failover_test.py (every acked write
   # survives). Each promotion is timed from the killed container's exit to Sentinel's +switch-master, both on the
-  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails (the README's CI-enforced bound); under 5 s
+  # Docker daemon's clock (tools/ha_promotion.py); 8 s or more fails (the capability table's CI-enforced bound); under 5 s
   # and 7-8 s, outside the 5-7 s seen so far, are ::warning:: annotations on the run. Then one OpenSearch node is killed and WS-3's multi-node store (OpenSearchStore, from the host) must
   # still index through a survivor. FENGARDE_E2E_STRICT=1: the job boots the profile itself, so a skip can only mean the job is broken.
   # Runs on pushes to main, manual runs, and PRs that touch what the profile boots (job changes, output ha); a

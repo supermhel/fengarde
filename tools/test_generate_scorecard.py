@@ -722,8 +722,18 @@ def test_doc_lint() -> None:
         (Path(d) / "README.md").write_text(
             f"# R\n\nmutation_robustness {live} is the Layer A number.\n", encoding="utf-8")
         (Path(d) / "SSOT.md").write_text("## 2. Proven\n\nnope\n", encoding="utf-8")
+        page = Path(d) / "docs" / "guides" / "capabilities.md"
+        page.parent.mkdir(parents=True)
+        page.write_text("# C\n\nnope\n", encoding="utf-8")
         probs = gs.lint_docs(Path(d), quotable=q)
         check(probs == [], f"a correct README number was rejected: {probs}")
+
+        # the capability table left the README on 2026-12-22: its page is linted like the README
+        page.write_text(f"# C\n\nmutation_robustness {stale} here.\n", encoding="utf-8")
+        probs = gs.lint_docs(Path(d), quotable=q)
+        check(len(probs) == 1 and "docs/guides/capabilities.md:3" in probs[0],
+              f"a stale number on the capability page was not named file:line: {probs}")
+        page.write_text("# C\n\nnope\n", encoding="utf-8")
 
         (Path(d) / "README.md").write_text(
             f"# R\n\nmutation_robustness {stale} is the Layer A number.\n", encoding="utf-8")

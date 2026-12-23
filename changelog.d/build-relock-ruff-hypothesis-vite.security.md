@@ -1,0 +1,1 @@
+- Console: `vite` 8.3.4 to 8.3.7 (GHSA-p4f5-76q4-ffq7, critical, development server only). The lock also moves `rolldown` 1.2.14 to 1.2.18 (with its platform bindings), `@oxc-project/types` 0.154.0 to 0.156.0 and `postcss` 8.5.30 to 8.5.32, the lowest versions the new ranges accept.

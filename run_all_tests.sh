@@ -104,6 +104,9 @@ echo
 echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
 $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== RD1 capture scrubber: fabricated records, planted identifiers gone, fail-closed, never writes into a work tree =="; LAST_HEADER="== RD1 capture scrubber =="
+$PY tools/test_scrub_capture.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== RD1 capture kit plan: warm-up past the guard, storylines and churn grade on simulated captures, old design says no =="; LAST_HEADER="== RD1 capture kit plan =="
 $PY lab/windows/test_capture_kit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -650,6 +653,9 @@ $PY services/ws5-ai/test_concurrency.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== ws5 triage verdict-quality harness (labelled set, scoring, stub baseline, silent-fallback measurement) =="; LAST_HEADER="== ws5 triage verdict-quality harness =="
 $PY eval/llm_triage/test_llm_triage_eval.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws5 triage window-context experiment (protocol statistics, prompts, pinned cases, runner) =="; LAST_HEADER="== ws5 triage window-context experiment =="
+$PY eval/llm_triage/context/test_context_eval.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws1 syslog UDP listener (v0.2) =="; LAST_HEADER="== ws1 syslog UDP listener (v0.2) =="
 $PY services/ws1-collectors/test_syslog_udp.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
