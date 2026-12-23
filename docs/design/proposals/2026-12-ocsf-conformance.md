@@ -1,6 +1,6 @@
 # Proposal: S6b, from the FENGARDE mapping to strict OCSF 1.10.0
 
-**Status: Accepted plan; the build has not started.** The owner decided D1-D6 on 2026-12-04, taking every
+**Status: Accepted plan; the build has not started (after the next release, owner 2026-12-23).** The owner decided D1-D6 on 2026-12-04, taking every
 recommendation (section 8). This is a design record. Nothing in `services/`, `contracts/`,
 `eval/` or the console changes because of it. The build starts from S6 (#270).
 Each work package in section 5 becomes its own PR.
@@ -346,7 +346,7 @@ Added 2026-12-23; this plan had not weighed it.
 **Recommendation: native, on three conditions**, each in a work package below: every event carries a mapping version
 (WP2 drops `metadata.schema_version` while type numbers are reused); a third-party rule pack (`fengarde.rule_packs`)
 that selects old numbers is warned about at load; and the pairs the corpus never exercises get tests, CEF firewall
-lines among them. The numbers come from the WP0 table's proposals, so they move if the owner decides otherwise.
+lines among them. The numbers come from the accepted WP0 table.
 
 ## 5. Work packages, in order
 
@@ -408,7 +408,7 @@ The owner took every recommendation on 2026-12-04 (relayed by the planning sessi
 | D2 | Authentication: put the authenticated account in `user` (required) and keep `actor.user` for the initiator, or move the account | copy into `user`, keep `actor.user` while 41 rules read it; drop the copy later only if no rule needs it | **Decided (owner, 2026-12-04):** copy into `user`, keep `actor.user` while rules read it |
 | D3 | Stored events after class moves: reindex or a one-release dual-read window | dual-read for one release, then reindex | **Decided (owner, 2026-12-04):** one release of dual-read, then reindex |
 | D4 | Vendor the full 4.7 MB export or a generated subset | generated subset with the full file's sha | **Decided (owner, 2026-12-04):** generated, pinned subset with the full file's sha256 |
-| D5 | Open activity homes: 3003/6 (5136) and `generic_syslog` | decide in WP0 with the mapping table | **Decided (owner, 2026-12-04):** settled in WP0 with a mapping table the owner reviews |
+| D5 | Open activity homes: 3003/6 (5136) and `generic_syslog` | decide in WP0 with the mapping table | **Decided (owner, 2026-12-23):** 5136 is 3004/3, `generic_syslog` is Base Event 0/0; table accepted and frozen ([`wp0-mapping.md`](2026-12-ocsf-conformance/wp0-mapping.md)), rebuild after the next release |
 | D6 | ws4 alerts as OCSF Detection Finding (2004): in or out of S6b | out; a separate plan if wanted | **Decided (owner, 2026-12-04):** out of S6b |
 
 ## 9. Reproduce

@@ -1,7 +1,7 @@
 # WP0: class and activity per log source and event kind (S6b)
 
-**Status: proposal for the owner's review. Frozen when the choices below are decided.** No parser, rule, mapping or
-claim status changes with this file. Code lines cite `origin/main` `891030c6` (2026-12-23). Upstream facts (class
+**Status: accepted by the owner on 2026-12-23 and frozen.** The rebuild (WP1 onwards) starts after the next release;
+until then no parser, rule, mapping or claim status changes with this file. Code lines cite `origin/main` `891030c6` (2026-12-23). Upstream facts (class
 names, activity captions, required attributes, constraints) come from the OCSF 1.10.0 export pinned in
 [`measure_gaps.py`](measure_gaps.py) (sha256 `66bfcbc7...`). That export is **not in the repository**; a local copy
 with that hash was used, nothing was downloaded.
@@ -16,10 +16,11 @@ this table reports that the official validator accepts 99 without a name; no val
 `action_id` 2 for REJECT, 6 and `action_id` 1 for ACCEPT, and no `disposition_id`. `disposition_id` here is our
 addition.
 
-## Decisions for the owner
+## Owner decisions (2026-12-23)
 
-Six choices with the widest effect. Every other row with an **Alt.** is also the owner's to decide; Proposed is the
-recommendation and stands only once the owner has accepted the table. The console shows a class label or number and
+The owner had the first recommendations challenged by an independent reviewer. Two held (2 and 6), four changed (1, 3,
+4 and 5). The owner then accepted all six as recommended here, option A each time. In every other row with an **Alt.**
+the Proposed value stands with the frozen table; a change needs a new owner decision. The console shows a class label or number and
 `type_uid`, never `action_id` or `activity_name`.
 
 | # | Question | Options | What a user of the product notices | Recommendation |
@@ -35,7 +36,7 @@ recommendation and stands only once the owner has accepted the table. The consol
 
 - **Today** is `class/activity = type_uid`. **1.10.0 reads it as** is what upstream means by that pair.
 - **Proposed** is `category · class · activity · type_uid`.
-- **Alt.** is a second defensible choice. Every row that has one is an owner decision; Proposed is the recommendation.
+- **Alt.** is a second defensible choice that was not taken.
 - **Deps** names rules and tools that select today's value (list after the table). `-` means none found by grep.
 - Line numbers are in `services/ws2-normalization/parsers/<source>.py`.
 
