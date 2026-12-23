@@ -254,9 +254,11 @@ required attributes but **not** these constraints, so its counts do not include 
   `act=quarantine` or an admin command must not become "Allowed".
 - **`common_beaconing` must not count less than today.** It selects 4001/7, so it counts every firewall line that is
   not a deny, also those without a stated verdict (rows 10, 11 and 14). `action_id` 1 alone would lose them without a
-  sign. The rule therefore gets a second selection for the firewall sources: class 4001 with
-  `action_id: {exists: false}`, which the rule language has today (`contracts/sigma-convention.md`). Only row 15 leaves
-  the rule, on purpose: a line such as an admin command is no connection. The PR proves both with a test.
+  sign. The rule therefore gets a second selection, which the rule language can express today
+  (`contracts/sigma-convention.md`). The second selection is class 4001, `action_id: {exists: false}` and
+  `siem.source_type: {in: [cef, cisco_asa, siemens_netsyslog]}`. Without the source, Modbus, Zeek, Suricata and Sysmon
+  events could slip in. Only row 15 leaves the rule, on purpose, including any traffic report among those lines. The PR
+  proves all of this with tests.
 - **Rules that move with the firewall change, same PR.** The three port-scan rules (threshold 15) select 4001/6, the
   number accepts move to, so 16 allowed connections could raise them. They move to 4001/5; Modbus frames, 4001/6
   today and after, then stop counting. `common_beaconing` selects 4001/7: it moves to `action_id` 1, plus Sysmon's
