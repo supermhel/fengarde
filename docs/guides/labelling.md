@@ -81,32 +81,73 @@ precision denominator.
 files in the directory are skipped and counted) and, in ONE run with ONE
 mapping:
 
-- recurses into **every** string leaf and key, including all of
-  `contributing_events`; nothing is assumed public. Only the rule facts
-  (`rule_id`, `rule_title`, `level`, `score`, `time`, counts, `verdict`) stay
-  readable;
+- recurses into **every** string value and key, including all of
+  `contributing_events`; nothing is assumed public. The rule facts (`rule_id`,
+  `rule_title`, `level`, `score`, `time`, counts, `verdict`) are copied as they
+  are when they are text or numbers, and `publish` reads them like any other text;
 - IPv4/IPv6 → collision-free pseudonyms (IPv4 in `198.18.0.0/15`, one map per
-  run, never two real IPs on one pseudonym);
-- hostnames/domains, emails, usernames (regex-visible `user=…` forms AND bare
-  values under `name`/`user`/`hostname`/`domain`/… keys) → `host-<h>` /
-  `user-<h>`; every value found under such a key is also replaced wherever it
-  occurs inside free text (`message`, etc.) of every file in the run. Scrubbing
-  is deliberately aggressive (e.g. `process.name` is also hashed): the scrubbed
-  copy exists for rule-level grading, not forensics;
-- MAC addresses (`aa:bb:cc:dd:ee:ff`, `00-11-22-33-44-55`) → `mac-<h>`;
-- Windows SIDs in the domain/machine range (`S-1-5-21-…`) → `sid-<h>`, and any
-  value under a `sid` / `*_sid` / `*usersid` key → `user-<h>` (like a name
-  key). Well-known SIDs (`S-1-5-18`, `S-1-5-32-544`, …) are public constants
-  and stay readable;
-- the user segment of profile paths (`C:\Users\<name>\…`, `C:/Users/…`,
-  `/Users/…`, `/home/<name>/…`) → the same `user-<h>` pseudonym the name gets
-  elsewhere; the path shape is kept. `Public`, `Default`, `Shared` and unexpanded
-  variables (`%USERNAME%`, `$USER`) are left alone;
+  run, never two real IPs on one pseudonym), also written with dashes,
+  underscores or commas (FTP `PASV`/`PORT`);
+- hosts, domains, e-mail addresses and user names → `host-<h>` / `user-<h>`, found
+  in two ways. **By shape:** e-mail addresses (mail-gateway and Kerberos local
+  parts too), `user@host`, `user@address`, `name/instance@REALM`, `DOMAIN\name`,
+  LDAP names that end in `DC=`, the account in a URL
+  (`https://name:password@…`, the password is dropped), the server of a UNC path,
+  share or URL, service principals (`cifs/SRV1`), `~name`, profile paths, command
+  switches (`/node:`, `-ComputerName`), Windows default computer names
+  (`DESKTOP-…`, `LAPTOP-…`, `WIN-…`, `MININT-…`), AWS ARNs and account numbers
+  behind an account label. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
+  `Account Name:`, XML `<Data Name=…>`, JSON inside a string. A label may follow an
+  escaped line break or tab (`\n`, `\r`, `\t`, as JSON held in a string writes them).
+  A rule can take a label word as a name (`login: user: x` becomes two pseudonyms),
+  so at the end the scrub compares with the raw text. The value behind a `user` or
+  host label, and behind the other user labels (`acct`, `owner`, `login`, …) where
+  a rule took one of those, is replaced wherever it is still in that field. Where
+  another rule has already rewritten a piece of the value (`name-10.1.2.3`), its
+  words count on their own. Left out: single letters, numbers of fewer than five
+  digits, a drive path or a URL (the path and address rules take those), and words
+  such as `from` or `not`, which follow an empty field;
+- every value under a key from the name list (`user`, `host`, `domain`,
+  `computername`, `owner`, `tenant`, `caller`, `sender`, …, the four
+  parser-written fields `unmapped.directory.object_dn` and `.value`,
+  `unmapped.ot.server_id`, `unmapped.mcp.server`, and `{"Name": "TargetUserName",
+  "Value": …}` pairs) is replaced, and then replaced wherever it occurs in any
+  text of every file in the run, in any case and next to an underscore.
+  `DOMAIN\name`, `name@domain`, an LDAP name, a host's first label and a computer
+  account's name without `$` teach those shorter names too (a first label that is a
+  common word such as `mail` or a folder word such as `files` is not taught). Three fields are not
+  taught to other text: `metadata.product.name`, `unmapped.directory.value` and
+  `unmapped.mcp.server` (a server is often called `files` or `git`, which would
+  rewrite every such word). The last two are still replaced where they stand;
+- before a text field is written, `scrub` looks once more for every name it
+  learned, with escapes undone (URL, HTML, JSON, `+` for a space, another
+  Unicode form). If one is still readable, the **whole field** is replaced by one
+  pseudonym and the command says how many were;
+- MAC addresses → `mac-<h>`: with colons, dashes or underscores, in the Cisco
+  form (`aabb.ccdd.eeff`), the H3C and HP forms (`aabb-ccdd-eeff`,
+  `aabbcc-ddeeff`), without separators and with `0x`, also behind a label;
+- Windows SIDs in the domain/machine range (`S-1-5-21-…`) and every SID with a
+  number of six or more digits (Entra ID `S-1-12-1-…`, service and logon-session
+  SIDs) → `sid-<h>`, also when glued to other text. Well-known SIDs (`S-1-5-18`,
+  `S-1-5-32-544`, …) are public constants and stay readable;
+- the user segment of profile paths (`C:\Users\<name>\…`, `/Users/…`,
+  `/home/<name>/…`, `/home2`, `D:\Profiles`, `var/mail`, `Documents and
+  Settings`) → the same `user-<h>` pseudonym the name gets elsewhere. Behind a
+  plain slash, `%5C` and `%2F` belong to the folder name (`/home/CORP%5Cname`). A
+  profile named like a root (`C:\Users\Home2\…`) is replaced, and so is the folder
+  behind it. `Public`, `Default`, `Shared` and unexpanded variables are left alone;
 - `alert_id` → `alert-<h>` (make_alert ids are `rule:group:bucket`, so they
-  embed the source IP/user). Review and labels must therefore be scrubbed in
-  the **same run** (`--labels`) so their ids line up;
+  embed the source IP/user), and so is any `missing_event_ids` entry that is not
+  a UUID or hash. Review and labels must therefore be scrubbed in the **same
+  run** (`--labels`) so their ids line up;
 - the label `note` and the export header's source file names are dropped;
 - every output line carries `"scrubbed": true` + a digest.
+
+`scrub` refuses an input file whose **name** holds a name it learned, and writes
+nothing until every file is done.
+
+Scrubbing is deliberately aggressive (`process.name` is hashed too): the scrubbed
+copy exists for rule-level grading, not forensics.
 
 Pseudonyms are HMAC-SHA256 under a secret that is **never written to the
 output** (unsalted hashes of short names are dictionary-reversible). By
@@ -115,11 +156,88 @@ are not linkable across them. Pass `--secret-file` to get stable pseudonyms
 across runs; whoever holds that file can confirm guesses, so keep it private
 and outside the repo.
 
+### What `publish` checks
+
 `publish` does **not** trust the stamp (it is self-declared and the digest is
 an integrity check, not authenticity). It validates every line of every file
-first (stamp + digest + an independent re-scan for IPs, hostnames, emails,
-`user=` forms and un-pseudonymised name fields), reports where and what kind
-of hit — never the value — and copies nothing unless everything passes.
+first (stamp + digest + its own re-scan), reports where and what kind of hit —
+never the value — and copies nothing unless everything passes. A file name in which
+the re-scan finds anything (a host name too), a file with no records and a number under a name key
+refuse too.
+
+The re-scan has its own patterns, so that a shape the scrub misses has a second
+chance of being seen. The two are not independent all the way: they share the
+lists of name keys, of public server names and Windows authorities and of file
+endings, and one person wrote both. The tests show that the re-scan sees their
+raw shapes with every scrub pattern switched off. They cannot show that no shape
+is missed by both.
+
+It undoes URL, HTML and JSON escapes, look-alike and zero-width characters and
+`[.]`, removes the pseudonyms the scrub writes, and refuses what its patterns
+still match. Some of that the scrub does not replace:
+
+- a profile name with spaces, two spaces or a parenthesis, where the end of the
+  name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
+  harmless text there (`C:\Users\bob ran x: …`);
+- a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
+  second word after `User Name:` or `Account Name:`, or after a comma behind
+  `user=`, an unclosed `user="Ann Smith`;
+- a user or host pseudonym followed by `=` and a word (or a pseudonym and a
+  capitalised word), or by `:` and one last word: the scrub may have taken the
+  label of what follows. A line such as `zedbox: started` is refused too;
+- LDAP names without `DC=`;
+- MAC addresses made of digits only or letters only, spaced, or in a DUID;
+- addresses with a date or a port attached by dashes or underscores, wildcard and
+  short CIDR forms, auditd `saddr=`;
+- escaped or disguised values (`192.168.1[.]5`, full-width digits), binary SIDs.
+
+A 12-digit number that is not a MAC (a serial number, a cloud account) is
+refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
+domain). To publish after a refusal, correct that text in the **review**
+file and run `scrub` again (editing the scrubbed copy breaks its digest).
+
+### What can still get through
+
+**Neither `scrub` nor `publish` is proof that a file holds nothing private. Read
+the published files before you share them.** Known to pass:
+
+- **not looked for at all:** passwords, tokens, API and access keys and other
+  secrets, GUIDs (a MachineGuid too), phone numbers, base64 or otherwise encoded
+  text, addresses written as one number, cloud resource names (Azure resource
+  groups, GCP projects, instance ids);
+- **a name in running text with no label and no name key anywhere:** `for user
+  bob from`, `net user bob`, `-Identity bob`, a mail subject, the full name in a
+  `passwd` line, `ssh srv1`, `connect srv1:445`;
+- **a name under a key that is not on the list** (`vm`, `server`, `device`,
+  `node`, `cn`, `subject`, …), a name used as a dictionary key, a value split
+  into a list (`argv`, address parts);
+- **the second word of an unquoted name:** `user=Anna Zedmann logged on`,
+  `User: Anna Zedmann`, `Display Name: …`, `Full Name: …`, `owner: …`,
+  `User Name: anna zedmann` (lower case), `ZEDCORP\Anna Zedmann`. After a tab or in
+  quotes, as Windows messages write it, the whole name goes;
+- **a value in brackets behind a label:** `user=<name>` (mail server logs),
+  `owner=(name)`, `acct={name}`;
+- **parts the scrub does not take:** `SN=` and `GN=` in an LDAP name, a domain that
+  starts with a digit, the domain of a host name given alone
+  (`zedbox.zedcorp.test` does not teach `zedcorp`), the CEF names `suser`,
+  `duser`, `shost`, `dhost` as JSON keys (as `key=value` text they are handled), a
+  service principal right after an escaped line break (`\ncifs/srv1`), an address
+  in triple quotes with `%40`, the MCP server name in other text;
+- **a number behind `acct`, `owner`, `login` or a host label that no rule took:**
+  `acct: 7712345`;
+- **a second folder of a profile path:** `C:\Users\ZEDCORP\name` (the first is
+  read as the folder);
+- **a learned name written differently:** words reordered, glued to other
+  characters, a number of fewer than five digits, a name learned only from
+  `metadata.product.name`;
+- **other spellings:** `ZEDCORP/name`, a second backslash after the name, a domain
+  with a space in it (its first word stays), a domain that is also a public
+  Windows word (`DATA\name`), spaced dots, octal or caret escapes, a shell-escaped space, a path encoded
+  as one word (`C--Users-bob-…`), a fifth number glued to an address;
+- a real host name that looks like a pseudonym (`host-20261222`).
+
+**A set that an earlier version of this tool accepted is not proven clean.**
+Run `publish` on it again, and read it.
 
 ## Grading
 
@@ -144,10 +262,5 @@ and grading on code-generated fixtures.
 Steps 1–3 run against a LIVE stack the owner operates (the same dumps the
 WP-2.3 report takes). Step 4+ can run anywhere — the scrub makes the
 artifacts shareable, which is the only way a labelled file ever leaves the
-box. Known limit: the scrub is pattern- and key-based, so free text carrying a
-private value that is neither under a name key nor regex-shaped (a bare
-nickname in prose) is not caught; skim the published files before sharing. Only the patterns
-listed above are scrubbed (and re-checked by `publish`): other private shapes
-are NOT caught, e.g. MACs written `0011.2233.4455` or `001122334455`, UNC
-paths (`\\server\share\bob`), profile roots other than `Users`/`home`,
-non-`S-1-5-21` SIDs that embed an identifier, GUIDs, phone numbers.
+box. The scrub works by shape and by key, so read "What can still get through"
+above before sharing.

@@ -20,7 +20,24 @@ Covers:
   that names the older version; restart in the middle; a checkpoint is due
   for catch-up lines alone; the service handler counts each outcome;
 - `IndexReader.inputs_after`: a version WS-10 received but did not
-  checkpoint yet is found; a line that does not match its leaf is not.
+  checkpoint yet is found; a line that does not match its leaf is not;
+- a checkpoint never signs over a changed map record (section 8): an entry,
+  an inner node's hash or pointer, a sibling's hash, the root record, a
+  record replaced by another valid one, changed single bits; also after a
+  restart, and through the service (`HALT`, health and metrics as after a
+  failed verify, the next starts). What a cut does not read is pinned too;
+- the reader refuses a changed record on its path, the root record included
+  (section 9), and unchanged logs give the roots and `map.bin` bytes of the
+  code before the check (section 10);
+- a checkpoint never signs over a leaf or an input that changed on disk while
+  it waited (section 11), new leaves and caught-up ones, through the service
+  and after a restart; an I/O error is no verdict; random runs with gaps,
+  catch-up, restarts, reopens and unfinished writes are never refused;
+- a reopened log holds exactly what the open one had fsynced (section 12): a
+  waiting entry changed or lost halts it, also before the start-up verify has
+  run and after a reopen that failed; leaves never fsynced are cut; a stray
+  byte, a torn or failed write, a failed fsync and a damaged `nodes.bin` do
+  not halt it.
 
 `python test_seal_index.py --bench [docs]` measures map growth and checkpoint
 time (ADR-013 Amendment 1, owner answer 4 thresholds) instead.
@@ -29,12 +46,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mmap
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Callable
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -45,8 +66,10 @@ from shared import sealing  # noqa: E402
 
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
+import seal_index  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
+import tile_store  # noqa: E402
 
 FAILS: list[str] = []
 T0 = 1_750_000_000_000
@@ -445,6 +468,801 @@ try:
           "map records no checkpoint points at are cut at open")
     fb = fresh(root, defer_verify=True)
     check(fb.tenant("t1").open_mode == "fast", "after the repair the next start opens fast again")
+
+    # --- 8. a checkpoint never signs over a map record that was changed on disk ----------------
+    class CountingSigner:
+        test_only = True
+        key_id = K1.key_id
+
+        def __init__(self) -> None:
+            self.signed = 0
+
+        def sign(self, body: bytes) -> bytes:
+            self.signed += 1
+            return K1.sign(body)
+
+    D7 = sealing.map_key("t1", "event", "d7")
+
+    class MapCase:
+        """A log whose document d7 has version 2 (leaf 71) as its newest: the sealer, and
+        what `map.bin` holds (`path`: the record numbers from the root to d7's entry;
+        `old`: the entry of d7's version 1; `root1`: the root record of checkpoint 1)."""
+
+        def __init__(self, name: str) -> None:
+            self.root = tmp / f"mapcheck-{name}"
+            self.signer = CountingSigner()
+            self.keys = sl.KeyMap(self.signer, its.verifier(K1))
+            self.s = self.open()
+            self.s.append("t1", [doc("t1", f"d{i}", 1) for i in range(64)], T0)
+            self.s.checkpoint("t1", T0)
+            self.root1 = latest(self.root, "t1")["_local"]["map_ptr"]
+            self.s.append("t1", [doc("t1", f"d{i}", 2) for i in range(10)], T0 + 1)
+            self.s.checkpoint("t1", T0 + 1)
+            self.cp = latest(self.root, "t1")
+            self.dir = log_store.tenant_dir(self.root, "t1")
+            self.map = self.dir / st.MAP
+            self.good = self.map.read_bytes()
+            self.recs = [self.good[i:i + st.MAP_REC] for i in range(0, len(self.good), st.MAP_REC)]
+            self.path = [self.cp["_local"]["map_ptr"]]
+            while (r := st.decode_map_record(self.recs[self.path[-1]], self.path[-1]))[0] == "inner":
+                self.path.append(r[4] if sealing.key_bit(D7, len(self.path) - 1) else r[3])
+            self.old = self.recs.index(st.map_record_entry(D7, 7, sha("d7/v1")))
+
+        def open(self, **kw) -> sl.Sealer:
+            return sl.Sealer(self.root, self.keys, allow_test_signer=True, **kw)
+
+        def new_doc(self, where: str) -> str:
+            """An unused document id whose key ends "on" d7's entry, or "beside" it (the
+            other child of the same parent)."""
+            same = len(self.path) - 1 if where == "on" else len(self.path) - 2
+            for i in range(100_000):
+                k = sealing.map_key("t1", "event", f"n{i}")
+                if (all(sealing.key_bit(k, b) == sealing.key_bit(D7, b) for b in range(same))
+                        and (where == "on" or sealing.key_bit(k, same) != sealing.key_bit(D7, same))):
+                    return f"n{i}"
+            raise AssertionError("no such id")
+
+        def child(self, level: int, *, h: bytes | None = None, ptr: int | None = None, other: bool = False) -> bytes:
+            """The inner record at `path[level]` with the hash or pointer of d7's side (or the other) changed."""
+            _, lh, rh, lp, rp = st.decode_map_record(self.recs[self.path[level]], self.path[level])
+            if bool(sealing.key_bit(D7, level)) != other:
+                rh, rp = h or rh, rp if ptr is None else ptr
+            else:
+                lh, lp = h or lh, lp if ptr is None else ptr
+            return st.map_record_inner(lh, rh, lp, rp)
+
+        def write(self, changes: dict[int, bytes]) -> None:
+            recs = list(self.recs)
+            for n, rec in changes.items():
+                recs[n] = rec
+            tail = self.map.read_bytes()[len(self.good):]
+            self.map.write_bytes(b"".join(recs) + tail)
+
+        def d7(self) -> str:
+            try:
+                ok, pr = lookup_ok(self.root, "t1", latest(self.root, "t1"), D7)
+            except st.TileError as exc:
+                return f"d7's lookup is refused ({exc})"
+            name = {sha("d7/v1"): "version 1", sha("d7/v2"): "version 2"}
+            found = "absent" if pr["found"] is None else name.get(pr["found"][1], "another version")
+            return f"the map says d7 is {found}, lookup verifies: {ok}"
+
+    V1 = sealing.map_entry_hash(D7, 7, sha("d7/v1"))
+    GAP = b"not a leaf input"                    # stored as a gap: a checkpoint with no map update
+    changed: list[tuple[str, str, Callable[[MapCase], dict[int, bytes]]]] = [
+        ("an entry set back to its older version", "on", lambda mc: {mc.path[-1]: mc.recs[mc.old]}),
+        ("an entry replaced by another document's", "on", lambda mc: {
+            mc.path[-1]: next(r for r in mc.recs if r[0] == 1 and r[1:33] != D7)}),
+        ("two records swapped", "on", lambda mc: {mc.path[-1]: mc.recs[mc.old], mc.old: mc.recs[mc.path[-1]]}),
+        ("a child hash of an inner node", "on", lambda mc: {mc.path[2]: mc.child(2, h=bytes(31) + b"\x01")}),
+        ("a child pointer to an older record", "on", lambda mc: {mc.path[-2]: mc.child(-2 + len(mc.path), ptr=mc.old)}),
+        ("a child pointer to no record", "on", lambda mc: {
+            mc.path[-2]: mc.child(-2 + len(mc.path), ptr=st.MAP_NONE)}),
+        ("a child pointer to no record, near the root", "on", lambda mc: {mc.path[1]: mc.child(1, ptr=st.MAP_NONE)}),
+        ("a sibling set back, and its hash in the parent", "beside", lambda mc: {
+            mc.path[-1]: mc.recs[mc.old], mc.path[-2]: mc.child(-2 + len(mc.path), h=V1)}),
+        ("a sibling's hash in the parent", "beside", lambda mc: {mc.path[-2]: mc.child(-2 + len(mc.path), h=V1)}),
+        ("the root record: the hash of one side", "on", lambda mc: {mc.path[0]: mc.child(0, h=V1, other=True)}),
+        ("the root record of an older checkpoint", "on", lambda mc: {mc.path[0]: mc.recs[mc.root1]}),
+        ("the root record, no map update", "gap", lambda mc: {mc.path[0]: mc.recs[mc.root1]}),
+    ]
+    for n, (what, where, change) in enumerate(changed):
+        mc = MapCase(str(n))
+        mc.write(change(mc))
+        mc.s.append("t1", [GAP if where == "gap" else doc("t1", mc.new_doc(where), 1)], T0 + 2)
+        before = (mc.dir / st.CHECKPOINTS).read_bytes(), mc.map.read_bytes(), mc.signer.signed
+        msg_ = raises(log_store.MapMismatch, mc.s.checkpoint, "t1", T0 + 2)
+        same = before == ((mc.dir / st.CHECKPOINTS).read_bytes(), mc.map.read_bytes(), mc.signer.signed)
+        check(msg_ is not None and st.MAP in msg_ and same,
+              f"{what}: the checkpoint is refused, nothing signed or written ({msg_ or 'signed; ' + mc.d7()})")
+        if msg_ is not None:                     # the refusal changed no state: with the record back, it is cut
+            mc.write({})
+            mc.s.checkpoint("t1", T0 + 3)
+            check(fresh(mc.root).tenant("t1").index.records == mc.s.tenant("t1").index.records
+                  and "version 2, lookup verifies: True" in mc.d7(), f"{what}: with the record back, sealing goes on")
+
+    # after a restart the state comes from the last checkpoint line, not from this process
+    mc = MapCase("restart")
+    mc.s = mc.open(defer_verify=True)
+    tl = mc.s.tenant("t1")
+    check(tl.open_mode == "fast" and tl.verify_files(tl.verify_job()).ok, "the restarted log is verified")
+    tl.vouched = True
+    mc.write({mc.path[-1]: mc.recs[mc.old]})
+    mc.s.append("t1", [doc("t1", mc.new_doc("on"), 1)], T0 + 2)
+    msg_ = raises(log_store.MapMismatch, mc.s.checkpoint, "t1", T0 + 2)
+    check(msg_ is not None, f"a record changed after a restart is refused too ({msg_ or 'signed; ' + mc.d7()})")
+
+    # the service: HALT, exit, health and metrics as after a failed verify; the next starts
+    class ListBus:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict]] = []
+
+        def produce(self, topic: str, key: str, payload: dict) -> None:
+            self.sent.append((topic, payload))
+
+    for what, record in (("set back", None), ("unreadable", bytes(st.MAP_REC))):
+        mc = MapCase(f"service-{'back' if record is None else 'unreadable'}")
+        bus, clock = ListBus(), [T0 + 2]
+        fatal: list[str] = []
+        mc.s = mc.open(defer_verify=True)
+        service = svc.SealerService(mc.s, bus, clock=lambda: clock[0], on_fatal=fatal.append)
+        check(service.verify_all() == {"t1": "ok"}, "the start-up verify passes")
+        service.tick()
+        published = len([t for t, _ in bus.sent if t == svc.TOPIC_CHECKPOINTS])
+        mc.write({mc.path[-1]: record or mc.recs[mc.old]})
+        new_id = mc.new_doc("on")
+        check(service.handle_batch([{"v": 1, "tenant_id": "t1", "doc_type": "event", "doc_id": new_id,
+                                     "doc_sha256": sha(f"{new_id}/v1"), "recorded_at_ms": T0}]) == [None],
+              "the leaf is taken and acked")
+        clock[0] += 61_000
+        ticked = service.tick()
+        halt = (mc.dir / log_store.HALT).read_text() if (mc.dir / log_store.HALT).exists() else ""
+        check(ticked["written"] == 0 and list(ticked["errors"]) == ["t1"] and len(mc.s.tenant("t1").checkpoints) == 2
+              and len([t for t, _ in bus.sent if t == svc.TOPIC_CHECKPOINTS]) == published == 2,
+              f"{what}: the tick signs and publishes nothing ({ticked}, {mc.d7()})")
+        check(len(fatal) == 1 and "checkpoint refused" in fatal[0] and st.MAP in fatal[0] and "'t1'" in fatal[0]
+              and "checkpoint refused" in halt, f"{what}: the service stops and HALT holds the reason ({fatal}, {halt!r})")
+        m = service.metrics()
+        check(m["verify_failures"] == 1 and m["fatal"] is True and m["vouching"] is False and m["ingesting"] is False
+              and str(service.health(5.0)).startswith("stopped: ")
+              and service.health_info() == {"ingesting": False, "vouching": False},
+              f"{what}: health and metrics as after a failed verify ({m['verify_failures']}, {service.health(5.0)})")
+        msg_ = raises(log_store.LogIntegrityError, mc.open, defer_verify=True)
+        check(msg_ is not None and "is halted" in msg_, f"{what}: the next start refuses the log ({msg_})")
+        # HALT removed, the record still changed: the start-up verify halts the log again
+        (mc.dir / log_store.HALT).unlink(missing_ok=True)
+        signed = mc.signer.signed
+        service = svc.SealerService(mc.open(defer_verify=True), ListBus(), clock=lambda: clock[0])
+        service.tick()
+        check(service.verify_all() == {"t1": "halted"} and service.tick()["written"] == 0 and mc.signer.signed == signed
+              and (mc.dir / log_store.HALT).exists(), f"{what}: with the record still changed, the next start halts too")
+        # HALT removed and the record put back: the leaf that waited is sealed
+        (mc.dir / log_store.HALT).unlink(missing_ok=True)
+        mc.write({})
+        service = svc.SealerService(mc.open(defer_verify=True), ListBus(), clock=lambda: clock[0])
+        check(service.verify_all() == {"t1": "ok"} and service.tick()["written"] == 1
+              and "version 2, lookup verifies: True" in mc.d7(), f"{what}: with the record back, the leaf is sealed")
+
+    # any changed bit: the update is refused, or its root is the right one
+    mc = MapCase("bits")
+    tl = mc.s.tenant("t1")
+    mc.s.append("t1", [doc("t1", mc.new_doc("on"), 1), doc("t1", mc.new_doc("beside"), 1), doc("t1", "d20", 2)], T0 + 2)
+
+    def prepared() -> seal_index.MapDelta:
+        prep = tl.prepare_checkpoint()
+        assert prep is not None
+        return prep.delta
+
+    want = prepared()
+    rng = random.Random(1222)
+    spots = [(mc.path[0], b) for b in range(65)] + [(rng.randrange(len(mc.recs)), rng.randrange(st.MAP_REC))
+                                                  for _ in range(400)]
+    refused = wrong = missed = 0
+    for rec_no, byte in spots:
+        raw = bytearray(mc.recs[rec_no])
+        raw[byte] ^= 1 << rng.randrange(8)
+        mc.write({rec_no: bytes(raw)})
+        try:
+            got_delta = prepared()
+        except log_store.MapMismatch:
+            refused += 1
+            continue
+        wrong += got_delta.root_hash != want.root_hash
+        missed += rec_no == mc.path[0] and byte < 65
+    mc.write({})
+    check(wrong == 0 and missed == 0 and refused > 65 and prepared() == want,
+          f"{len(spots)} single changed bits: {refused} refused, {wrong} signed with a wrong root, {missed} in the hash "
+          "part of the root record not refused")
+
+    # how the cut reads map.bin: mapped, while another process holds the file open (WS-3 does), and
+    # unmapped before anything is written (Windows refuses to truncate a mapped file)
+    mc = MapCase("held-open")
+    holder = subprocess.Popen([sys.executable, "-c", "import sys; f = open(sys.argv[1], 'rb'); f.read(81); "
+                               "print('open', flush=True); sys.stdin.read()", str(mc.map)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == b"open"
+        tl = mc.s.tenant("t1")
+        with tl.index._mapped() as opened:      # type: ignore[union-attr]
+            check(isinstance(opened, mmap.mmap) and len(opened) == len(mc.good), "the cut maps map.bin")
+        for i in range(3):
+            with open(mc.map, "ab") as f:         # records of a cut whose line was never written: cut off again
+                f.write(mc.recs[0] * (i + 1))
+            mc.s.append("t1", [doc("t1", f"held{i}", 1), doc("t1", "d7", 3 + i)], T0 + 2 + i)
+            mc.s.checkpoint("t1", T0 + 2 + i)
+            ok, pr = lookup_ok(mc.root, "t1", latest(mc.root, "t1"), D7)
+            check(ok and pr["found"] == (75 + 2 * i, sha(f"d7/v{3 + i}"))
+                  and mc.map.stat().st_size == tl.index.records * st.MAP_REC,
+                  f"cut {i} while another process holds map.bin open: appended, leftover records cut off ({pr['found']})")
+    finally:
+        holder.communicate()
+    check(fresh(mc.root).tenant("t1").index.records == tl.index.records, "and the log opens in full")
+    for what, content in (("empty", b""), ("cut short", None), ("missing", None)):
+        mc = MapCase(f"file-{what.replace(' ', '-')}")
+        mc.s.append("t1", [doc("t1", "d7", 3)], T0 + 2)
+        if what == "missing":
+            mc.map.unlink()
+        else:
+            mc.map.write_bytes(mc.good[:-10] if content is None else content)
+        msg_ = raises(log_store.MapMismatch, mc.s.checkpoint, "t1", T0 + 2)
+        check(msg_ is not None and st.MAP in msg_, f"map.bin {what}: the checkpoint is refused ({msg_})")
+    mc = MapCase("no-mmap")                       # a file system that cannot map: read as usual, checked the same
+
+    class NoMmap(mmap.mmap):
+        def __new__(cls, *a, **kw):
+            raise OSError(19, "No such device")
+    with mock.patch.object(seal_index.mmap, "mmap", NoMmap):
+        mc.write({mc.path[-1]: mc.recs[mc.old]})
+        mc.s.append("t1", [doc("t1", mc.new_doc("on"), 1)], T0 + 2)
+        msg_ = raises(log_store.MapMismatch, mc.s.checkpoint, "t1", T0 + 2)
+        mc.write({})
+        mc.s.checkpoint("t1", T0 + 3)
+    check(msg_ is not None and "version 2, lookup verifies: True" in mc.d7(), f"without mmap the check is the same ({msg_})")
+
+    msg_ = raises(seal_index.MapRecordChanged, seal_index.apply_updates, mc.recs.__getitem__, 0, -1, mc.cp["map_root"], 64, {})
+    check(msg_ is not None, "no root record, but a signed root that is not the empty map's: refused")
+
+    # A pointer to no record beside a hash: every document below it would read as absent. The record
+    # does not decode, and an update does not start an empty subtree there even if it did.
+    mc = MapCase("no-child")
+    level = len(mc.path) - 2
+    cut_off = mc.child(level, ptr=st.MAP_NONE)
+    msg_ = raises(st.TileError, st.decode_map_record, cut_off, mc.path[level])
+    check(msg_ is not None and "an empty child with a hash" in msg_, f"a pointer to no record beside a hash: refused ({msg_})")
+    mc.write({mc.path[level]: cut_off})
+    check("refused" in mc.d7(), f"and the reader does not call the document absent ({mc.d7()})")
+    recs = {**dict(enumerate(mc.recs)), mc.path[level]: cut_off}
+    update = {sealing.map_key("t1", "event", mc.new_doc("on")): (74, sha("new"))}
+
+    def lenient(rec: bytes, ptr: int) -> tuple:
+        return ("inner", rec[1:33], rec[33:65], int.from_bytes(rec[65:73], "big"), int.from_bytes(rec[73:81], "big"))
+    with mock.patch.object(st, "decode_map_record", lenient):
+        msg_ = raises(seal_index.MapRecordChanged, seal_index.apply_updates, recs.__getitem__, len(mc.recs), mc.path[0],
+                      bytes.fromhex(mc.cp["map_root"]), 64, update)
+    check(msg_ is not None and "no record" in msg_, f"the update checks it on its own ({msg_})")
+
+    # What the cut does not read it does not check: a record off the changed path, or a pointer it
+    # only copies (a node's hash does not cover its pointers). The signed root is right all the
+    # same, a lookup through the changed record is refused, and the next verify halts.
+    for what, change in (("a sibling's own record", lambda mc: {mc.path[-1]: mc.recs[mc.old]}),
+                         ("the pointer to a sibling", lambda mc: {mc.path[-2]: mc.child(-2 + len(mc.path), ptr=mc.old)})):
+        mc = MapCase("limit-" + what.replace(" ", "-").replace("'", ""))
+        mc.write(change(mc))
+        new_id = mc.new_doc("beside")
+        mc.s.append("t1", [doc("t1", new_id, 1)], T0 + 2)
+        mc.s.checkpoint("t1", T0 + 2)
+        want_map = {sealing.map_key("t1", "event", f"d{i}"): (64 + i, sha(f"d{i}/v2")) if i < 10 else (i, sha(f"d{i}/v1"))
+                    for i in range(64)}
+        want_map[sealing.map_key("t1", "event", new_id)] = (74, sha(f"{new_id}/v1"))
+        check(latest(mc.root, "t1")["map_root"] == sealing.map_root(want_map).hex() and "refused" in mc.d7(),
+              f"{what} changed, not read by the cut: the signed root names version 2, and d7's lookup fails ({mc.d7()})")
+        tl = mc.s.tenant("t1")
+        res = tl.verify_files(tl.verify_job())
+        check(not res.ok and res.kind == "log", f"{what}: the next background verify refuses the log ({res})")
+        mc.write({})                               # the original records back; the new checkpoint's stay
+        res = tl.verify_files(tl.verify_job())
+        check(res.ok == ("own record" in what), f"{what}: put back, a copied pointer stays wrong, a record is right ({res})")
+
+    # --- 9. the reader checks every record on its path, the root record included --------------
+    mc = MapCase("reader")
+    reader = st.IndexReader(mc.root, "t1")
+    genuine = {k: reader.map_lookup(mc.cp, k) for k in (D7, sealing.map_key("t1", "event", "d40"),
+                                                       sealing.map_key("t1", "event", "absent"))}
+    spots = [(mc.path[0], b) for b in range(65)] + [(rng.choice(mc.path), rng.randrange(st.MAP_REC)) for _ in range(100)]
+    bad = missed = 0
+    for rec_no, byte in spots:
+        raw = bytearray(mc.recs[rec_no])
+        raw[byte] ^= 1 << rng.randrange(8)
+        mc.write({rec_no: bytes(raw)})
+        for k, proof in genuine.items():
+            try:
+                bad += reader.map_lookup(mc.cp, k) != proof
+                missed += rec_no == mc.path[0] and byte < 65
+            except st.TileError:
+                pass
+    mc.write({})
+    check(bad == 0 and missed == 0, f"a changed bit on the path: the reader refuses it or gives the genuine proof ({bad} "
+                                    f"false proofs, {missed} changed root records read)")
+    mc.write({mc.path[0]: mc.recs[mc.root1]})
+    msg_ = raises(st.TileError, reader.map_lookup, mc.cp, D7)
+    check(msg_ is not None and "signed map root" in msg_, f"an older root record in place of the newest is refused ({msg_})")
+    mc.write({})
+    for ptr in (-1, mc.root1, mc.path[1], mc.path[-1]):
+        moved = {**mc.cp, "_local": {**mc.cp["_local"], "map_ptr": ptr}}
+        check(raises(st.TileError, reader.map_lookup, moved, D7) is not None,
+              f"a map position (unsigned) that does not lead to the signed root is refused ({ptr})")
+    check(raises(st.TileError, reader.map_lookup, {k: v for k, v in mc.cp.items() if k != "map_root"}, D7) is not None,
+          "a checkpoint that signs no map root gives no lookup")
+
+    # --- 10. unchanged logs: the roots and map.bin of the code before the record check --------
+    def map_state(root: Path) -> tuple:
+        cp, m = latest(root, "t1"), log_store.tenant_dir(root, "t1") / st.MAP
+        raw = m.read_bytes() if m.exists() else b""
+        return (cp["map_root"][:16], cp["map_size"], cp["map_from"], len(raw) // st.MAP_REC,
+                hashlib.sha256(raw).hexdigest()[:32])
+
+    root = tmp / "golden"
+    s = fresh(root)
+    states = []
+    for n, step in enumerate([[GAP], [doc("t1", f"g{i}", 1) for i in range(40)],
+                              [doc("t1", f"g{i}", 2) for i in range(0, 40, 3)] + [doc("t1", f"h{i}", 1) for i in range(5)],
+                              [b"another gap"], [doc("t1", "g0", 1)]]):
+        s.append("t1", step, T0 + n)
+        s.checkpoint("t1", T0 + n)
+        states.append(map_state(root))
+        if n == 0:
+            pr = st.IndexReader(root, "t1").map_lookup(latest(root, "t1"), D7)
+            check(pr == {"siblings": [], "found": None, "other": None}, "a lookup in the empty map reads absent")
+    root = tmp / "golden-catchup"
+    old_docs = [doc("t1", f"c{i % 7}", i) for i in range(20)]
+    s = legacy_log(root, old_docs)
+    s.append("t1", [doc("t1", "c3", 99), doc("t1", "new", 1)], T0 + 1)
+    s.checkpoint("t1", T0 + 1)
+    states.append(map_state(root))
+    for n, part in enumerate((range(19, 9, -1), range(9, -1, -1))):
+        s.add_catchup("t1", [(i, old_docs[i]) for i in part], T0 + 2 + n)
+        s.checkpoint("t1", T0 + 2 + n)
+        states.append(map_state(root))
+    check(states == [                            # computed with main at 6977d7fb
+        ("0000000000000000", 0, 1, 0, "e3b0c44298fc1c149afbf4c8996fb924"),
+        ("907c84c921aa9c6d", 40, 1, 89, "908725ca3af80e2acd51f04a5c3ca423"),
+        ("173377942255bc8a", 45, 1, 164, "84467d17002d624b4a03850878d5e8ab"),
+        ("173377942255bc8a", 45, 61, 164, "84467d17002d624b4a03850878d5e8ab"),
+        ("f85adaa14491addc", 45, 61, 174, "e0e8033495f442f96b1456f821248f6b"),
+        ("de215d1e1a19679d", 2, 20, 3, "fa47aa6e8b7b901cc20ce51efb774645"),
+        ("ad322ae4dd5724e1", 8, 10, 22, "89b805b573fd19ff6b239cac04446a3d"),
+        ("ad322ae4dd5724e1", 8, 0, 22, "89b805b573fd19ff6b239cac04446a3d")],
+        f"same inputs, same signed map and the same map.bin bytes as before ({states})")
+
+    # --- 11. a checkpoint takes leaves and inputs from the disk only as the sealer holds them --------
+    def leaf_msg(x: bytes, **kw) -> dict:
+        _, t, dt, di, h = json.loads(x)
+        return {"v": 1, "tenant_id": t, "doc_type": dt, "doc_id": di, "doc_sha256": h, "recorded_at_ms": T0, **kw}
+
+    X = sealing.map_key("t1", "event", "x")
+
+    class WaitCase:
+        """The running service with leaves received, acked and waiting for their first checkpoint, the
+        newest version of document x (leaf `at`) among them. `forward`: new leaves (in inputs.log).
+        `catch-up`: leaves older than the index, recovered from receipts (in catchup.log)."""
+        dir: Path
+        good: dict[str, bytes]
+
+        def __init__(self, name: str, kind: str, restart: bool, unverified: str = "") -> None:
+            """`unverified`: a restart whose start-up verify has not run, "early" (before the waiting leaves
+            came) or "late" (after)."""
+            self.root = tmp / f"wait-{name}-{kind}-{restart}{unverified}"
+            self.signer = CountingSigner()
+            self.keys = sl.KeyMap(self.signer, its.verifier(K1))
+            self.clock, self.fatal = [T0], []       # type: ignore[var-annotated]
+            older = [doc("t1", "x", 1), doc("t1", "a", 1), doc("t1", "x", 2), doc("t1", "b", 1), doc("t1", "c", 1)]
+            if kind == "forward":
+                self.start()
+                self.take([doc("t1", "x", 1), doc("t1", "a", 1), doc("t1", "b", 1), doc("t1", "c", 1)])
+                check(self.tick()["written"] == 1, f"{name}: the first checkpoint")
+                if unverified == "early":
+                    self.start(verify=False)
+                self.take([doc("t1", "d", 1), doc("t1", "x", 2), doc("t1", "e", 1)])
+                self.at, self.lines, self.entries = 5, st.INPUTS, 6
+            else:
+                legacy_log(self.root, older)
+                self.start()
+                self.take([doc("t1", "d", 1)])
+                check(self.tick()["written"] == 1, f"{name}: the first checkpoint")
+                acks = svc.CatchupHandler(self.service).handle_batch(
+                    [leaf_msg(older[i], leaf_index=i) for i in range(4, -1, -1)])
+                check(acks == [None] * 5 and self.service.counters["catchup_accepted"] == 5, f"{name}: caught up")
+                self.at, self.lines, self.entries = 2, st.CATCHUP, 5
+            self.dir = log_store.tenant_dir(self.root, "t1")
+            self.files = (st.LEAVES, st.NODES, st.INPUTS, st.CATCHUP)
+            if restart or unverified == "late":
+                self.start(verify=restart)
+            self.good = {f: (self.dir / f).read_bytes() for f in self.files if (self.dir / f).exists()}
+
+        def start(self, verify: bool = True) -> None:
+            self.service = svc.SealerService(sl.Sealer(self.root, self.keys, allow_test_signer=True, defer_verify=True),
+                                             ListBus(), clock=lambda: self.clock[0], on_fatal=self.fatal.append)
+            if not verify:
+                return
+            verified = self.service.verify_all()
+            check(set(verified.values()) <= {"ok"}, f"the start-up verify passes ({verified})")
+
+        def take(self, docs: list[bytes]) -> None:
+            check(self.service.handle_batch([leaf_msg(x) for x in docs]) == [None] * len(docs), "leaves taken and acked")
+
+        def tick(self) -> dict:
+            self.clock[0] += 61_000
+            return self.service.tick()
+
+        def set_line(self, content: bytes) -> None:
+            """The stored input of x's newest version replaced in the file that holds it."""
+            old, now = st.input_line(self.at, doc("t1", "x", 2)), (self.dir / self.lines).read_bytes()
+            assert now.count(old) == 1
+            (self.dir / self.lines).write_bytes(now.replace(old, st.input_line(self.at, content)))
+
+        def set_leaf(self, content: bytes, nodes: bool = False) -> None:
+            """x's newest leaf replaced in leaves.bin (`nodes`: nodes.bin recomputed to match)."""
+            b = (self.dir / st.LEAVES).read_bytes()
+            (self.dir / st.LEAVES).write_bytes(b[:self.at * 32] + sealing.leaf_hash(content) + b[(self.at + 1) * 32:])
+            if nodes:
+                (self.dir / st.NODES).unlink()
+                stream = tile_store.DiskTree(self.dir / st.LEAVES, self.dir / st.NODES).stream(len(b) // 32,
+                                                                                              self.dir / "tmp")
+                stream.finish()
+                stream.commit()
+
+        def restore(self) -> None:
+            for name, content in self.good.items():
+                (self.dir / name).write_bytes(content)
+
+        def newest(self) -> str:
+            cp = latest(self.root, "t1")
+            ok, pr = lookup_ok(self.root, "t1", cp, X)
+            name = {sha("x/v1"): "version 1", sha("x/v2"): "version 2"}
+            return (f"{cp['tree_size']} leaves, map_from {cp['map_from']}, {cp['map_size']} documents, x is at "
+                    f"{name.get(pr['found'][1]) if pr['found'] else 'no version'}, lookup verifies: {ok}")
+
+    OTHER = doc("t1", "q", 2)                      # another document, an input of the same length
+    assert len(OTHER) == len(doc("t1", "x", 2))
+
+    def swap(wc: WaitCase, nodes: bool = False) -> None:
+        wc.set_line(OTHER)
+        wc.set_leaf(OTHER, nodes)
+    disk_changes: list[tuple[str, tuple[str, ...], Callable[[WaitCase], None]]] = [
+        ("the leaf and its input", (st.LEAVES,), swap),
+        ("the leaf, its input and the nodes above it", (st.LEAVES,), lambda wc: swap(wc, nodes=True)),
+        ("the leaf alone", (st.LEAVES,), lambda wc: wc.set_leaf(OTHER)),
+        ("the input alone", ("stored input",), lambda wc: wc.set_line(OTHER)),
+        ("the input dropped", (st.INPUTS, st.CATCHUP), lambda wc: wc.set_line(b"-")),
+        ("the lines cut short", (st.INPUTS, st.CATCHUP),
+         lambda wc: (wc.dir / wc.lines).write_bytes(wc.good[wc.lines][:-20])),   # type: ignore[arg-type,return-value]
+        ("the file of inputs gone", (st.INPUTS, st.CATCHUP), lambda wc: (wc.dir / wc.lines).unlink()),
+        ("leaves.bin gone", (st.LEAVES,), lambda wc: (wc.dir / st.LEAVES).unlink()),
+    ]
+    for kind in ("forward", "catch-up"):
+        for n, (what, names, disk_change) in enumerate(disk_changes):
+            for restart in ((False, True) if n in (0, 4) else (False,)):
+                who = f"{kind}{', restarted' if restart else ''}: {what}"
+                wc = WaitCase(str(n), kind, restart)
+                signed, wc.service.bus.sent = wc.signer.signed, []    # type: ignore[union-attr]
+                files = [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)]
+                disk_change(wc)
+                ticked = wc.tick()
+                wc.restore()                       # what a later reader of the files finds
+                halt = (wc.dir / log_store.HALT).read_text() if (wc.dir / log_store.HALT).exists() else ""
+                refused = (ticked["written"] == 0 and wc.signer.signed == signed and wc.service.bus.sent == []
+                           and files == [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)])
+                check(refused, f"{who}: nothing is signed, written or published ({ticked['written']} written: "
+                               f"{wc.newest()})")
+                check("checkpoint refused" in halt and any(x in halt for x in names) and len(wc.fatal) == 1
+                      and wc.fatal[0].startswith("checkpoint refused") and wc.service.metrics()["verify_failures"] == 1,
+                      f"{who}: the service stops, HALT holds the reason ({wc.fatal}, {halt!r})")
+                if not refused:
+                    continue                       # there is nothing left to put right
+                msg_ = raises(log_store.LogIntegrityError, wc.start)
+                check(msg_ is not None and "is halted" in msg_, f"{who}: the next start refuses the log ({msg_})")
+                (wc.dir / log_store.HALT).unlink(missing_ok=True)
+                wc.start()                         # the files are as they were: the waiting leaves are sealed
+                ticked = wc.tick()
+                size = len(wc.good[st.LEAVES]) // 32
+                check(ticked["written"] == 1 and wc.newest() == f"{size} leaves, map_from 0, {wc.entries} "
+                      "documents, x is at version 2, lookup verifies: True",
+                      f"{who}: with the files back, the waiting leaves are sealed ({ticked}, {wc.newest()})")
+    wc = WaitCase("no-change", "forward", False)
+    check(wc.tick()["written"] == 1 and "version 2" in wc.newest(), "the same steps without a change: signed")
+
+    # a real gap above the changed line does not hide it, and a file that cannot be read is not a verdict
+    root = tmp / "wait-two-gaps"
+    s = fresh(root)
+    s.append("t1", [doc("t1", "x", 1), doc("t1", "x", 2), GAP], T0)
+    d = log_store.tenant_dir(root, "t1")
+    raw = (d / st.INPUTS).read_bytes()
+    (d / st.INPUTS).write_bytes(raw.replace(doc("t1", "x", 2), b"-"))
+    msg_ = raises(log_store.MapMismatch, s.checkpoint, "t1", T0)
+    check(msg_ is not None and st.INPUTS in msg_, f"an input dropped below a real gap: refused ({msg_})")
+    (d / st.INPUTS).write_bytes(raw)
+    s.checkpoint("t1", T0)
+    s.append("t1", [doc("t1", "y", 1)], T0)
+    with mock.patch.object(tile_store._Reader, "node", side_effect=OSError(5, "Input/output error")):
+        try:
+            s.checkpoint("t1", T0)
+            check(False, "an I/O error while reading the tree: no checkpoint")
+        except log_store.LogIntegrityError as exc:
+            check(not isinstance(exc, log_store.MapMismatch), f"an I/O error is no verdict, no HALT ({exc!r})")
+    s.checkpoint("t1", T0)
+    check(latest(root, "t1")["map_from"] == 3, "and the next try signs")
+
+    # the highest gap counts on its own: a gap and an input that trade places leave the lines as long as they
+    # were, but would raise map_from to the new gap
+    def traded(name: str) -> tuple[sl.Sealer, Path]:
+        root = tmp / f"traded-{name}"
+        s, one, two = fresh(root), doc("t1", "x", 1), doc("t1", "x", 2)
+        s.append("t1", [doc("t1", "a", 1)], T0)
+        s.checkpoint("t1", T0)
+        tl = s.tenant("t1")
+        tl.append([sealing.leaf_hash(one), sealing.leaf_hash(two)], inputs=[None, two])
+        tl.sync()
+        lines = tl.dir / st.INPUTS
+        raw, new = lines.read_bytes(), st.input_line(1, one) + st.input_line(2, b"-")
+        lines.write_bytes(raw.replace(st.input_line(1, b"-") + st.input_line(2, two), new))
+        assert new in lines.read_bytes() and lines.stat().st_size == len(raw)
+        return s, tl.dir
+    msg_ = raises(log_store.MapMismatch, traded("cut")[0].checkpoint, "t1", T0 + 1)
+    check(msg_ is not None and st.INPUTS in msg_, f"a gap that moved: the checkpoint is refused ({msg_})")
+
+    # --- 12. a reopened log holds exactly what the open one had fsynced -------------------------------
+    def operate(wc: WaitCase) -> dict:
+        """What comes next in operation: a new leaf, its redelivery, the verify of a log not verified yet, a
+        tick that is due."""
+        for _ in range(2):
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        wc.service.verify_all()
+        return wc.tick()
+
+    def stray(wc: WaitCase, name: str) -> None:
+        """One byte too many in a file: the next write to it makes the sealer reopen the log."""
+        with open(wc.dir / name, "ab") as f:
+            f.write(b"\0")
+
+    def reopens(wc: WaitCase) -> int:
+        return wc.service.counters["poison_reopens"] + wc.service.counters["nodes_rebuild_reopens"]
+
+    def expect_halt(wc: WaitCase, who: str, step: Callable[[WaitCase], dict] = operate) -> None:
+        signed, wc.service.bus.sent = wc.signer.signed, []    # type: ignore[union-attr]
+        files = [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)]
+        ticked = step(wc)
+        halt = (wc.dir / log_store.HALT).read_text() if (wc.dir / log_store.HALT).exists() else ""
+        check(ticked["written"] == 0 and wc.signer.signed == signed
+              and [t for t, _ in wc.service.bus.sent if t == svc.TOPIC_CHECKPOINTS] == []    # type: ignore[union-attr]
+              and files == [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)],
+              f"{who}: nothing is signed, written or published ({wc.newest()})")
+        check(len(wc.fatal) == 1 and "'t1'" in halt and wc.service.metrics()["verify_failures"] == 1,
+              f"{who}: the service stops and HALT holds the reason ({wc.fatal}, {halt!r})")
+        msg_ = raises(log_store.LogIntegrityError, wc.start)
+        check(msg_ is not None and "is halted" in msg_, f"{who}: the next start refuses the log ({msg_})")
+
+    def expect_sealed(wc: WaitCase, who: str, step: Callable[[WaitCase], dict] = operate) -> None:
+        size = len(wc.good[st.LEAVES]) // 32 + 1               # and the new leaf, once
+        ticked = step(wc)
+        check(not wc.fatal and not (wc.dir / log_store.HALT).exists() and ticked["written"] == 1
+              and wc.newest() == f"{size} leaves, map_from 0, {wc.entries + 1} documents, x is at version 2, "
+              "lookup verifies: True", f"{who}: no halt, and the right version is signed ({wc.fatal}, {wc.newest()})")
+        check(raises(Exception, fresh, wc.root) is None, f"{who}: and the log opens in full")
+
+    def dropped(wc: WaitCase) -> None:
+        wc.set_line(b"-")
+
+    changes: list[tuple[str, Callable[[WaitCase], None] | None]] = [
+        ("an entry replaced", swap), ("an input dropped", dropped), ("no change", None)]
+    n_case = 0
+    for unverified in ("", "early", "late"):
+        state = {"": "running", "early": "restarted, not verified yet", "late": "waiting since before a restart, not "
+                 "verified yet"}[unverified]
+        for trigger in ("", st.NODES, st.LEAVES, st.INPUTS):
+            for what, damage in changes:
+                n_case += 1
+                wc = WaitCase(f"reopen{n_case}", "forward", False, unverified)
+                if damage is not None:
+                    damage(wc)
+                if trigger:
+                    stray(wc, trigger)
+                who = f"{state}; {what}; {f'a stray byte on {trigger}' if trigger else 'ordinary traffic'}"
+                (expect_sealed if damage is None else expect_halt)(wc, who)
+                # a file of another size is found by the next write, a replaced entry by the verify after a start;
+                # else by the checkpoint itself, without a reopen (section 11)
+                check(bool(reopens(wc)) == bool(trigger or damage is dropped or damage is swap and unverified),
+                      f"{who}: reopened ({reopens(wc)})")
+
+    def last_line_gone(name: str) -> Callable[[WaitCase], None]:
+        def change(wc: WaitCase) -> None:
+            (wc.dir / name).write_bytes(b"".join((wc.dir / name).read_bytes().splitlines(True)[:-1]))
+        return change
+
+    def last_entry_gone(wc: WaitCase) -> None:
+        last_line_gone(st.INPUTS)(wc)
+        (wc.dir / st.LEAVES).write_bytes((wc.dir / st.LEAVES).read_bytes()[:-32])
+    for n, (what, kind, lost) in enumerate([("the last entry gone", "forward", last_entry_gone),
+                                            ("the last input line gone", "forward", last_line_gone(st.INPUTS)),
+                                            ("a catch-up line gone", "catch-up", last_line_gone(st.CATCHUP))]):
+        wc = WaitCase(f"lost{n}", kind, False)
+        lost(wc)
+        stray(wc, st.LEAVES)
+        expect_halt(wc, what)
+        check(reopens(wc) == 1, f"{what}: found at the reopen")
+
+    def tick_twice(wc: WaitCase) -> dict:            # the first tick finds the byte in map.bin, and reopens the log
+        check(operate(wc)["written"] == 0 and wc.service.counters["poison_reopens"] == 1, "reopened by the tick")
+        return wc.tick()
+    for name, steps in ((st.CATCHUP, operate), (st.MAP, tick_twice)):
+        wc = WaitCase(f"stray-{name}", "catch-up", False)
+        stray(wc, name)
+        expect_sealed(wc, f"caught-up leaves waiting, a stray byte on {name}", steps)
+
+    # nodes.bin is derived and never fsynced: damage to it is repaired, no halt
+    wc = WaitCase("nodes", "forward", False)
+    nodes = (wc.dir / st.NODES).read_bytes()
+    (wc.dir / st.NODES).write_bytes(nodes[:-32] + bytes(32))
+    wc.start(verify=False)
+    check(wc.service.sealer.tenant("t1").open_mode == "fast" and wc.service.verify_all() == {"t1": "rebuilt"},
+          "a node above the waiting leaves damaged before a start: rebuilt")
+    expect_sealed(wc, "nodes.bin damaged before a start")
+
+    # the reopen itself fails with an I/O error, twice: the open that works compares all the same
+    def io_errors_first(wc: WaitCase) -> dict:
+        with mock.patch.object(log_store.TenantLog, "_open_dir", side_effect=OSError(5, "Input/output error")):
+            for _ in range(2):
+                check(wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])[0] is not None, "not acked")
+            check(wc.tick()["written"] == 0 and not wc.fatal and wc.service.counters["reopen_errors"] == 1,
+                  "a reopen that fails with an I/O error is no verdict")
+        return operate(wc)
+    for n, (what, damage) in enumerate(changes):
+        wc = WaitCase(f"io{n}", "forward", False)
+        if damage is not None:
+            damage(wc)
+        stray(wc, st.NODES)
+        (expect_sealed if damage is None else expect_halt)(wc, f"{what}, I/O errors first", io_errors_first)
+
+    # a write that fails after its leaves are in the file: the files hold more than was fsynced. The rest was
+    # never acked, so it is cut and comes again; a change below it is refused as in a log of the right size
+    for n, (what, damage) in enumerate(changes):
+        def unfinished(wc: WaitCase, damage=damage) -> dict:
+            def fails(tree: tile_store.DiskTree, hashes: list[bytes]) -> list[int]:
+                if damage is not None:
+                    damage(wc)
+                raise OSError(28, "No space left on device")
+            with mock.patch.object(tile_store.DiskTree, "append_hashes", fails):
+                acks = wc.service.handle_batch([leaf_msg(doc("t1", "n", i)) for i in (0, 1)])
+            check(isinstance(acks[0], log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
+            if damage is None:
+                tl = wc.service.sealer.tenant("t1")
+                check(tl.size == 7 and any("2 leaves past the last fsync" in r for r in tl.repairs)
+                      and len(list(wc.dir.glob(f"{st.LEAVES}.torn-*"))) == 1,
+                      f"leaves never fsynced are cut at the reopen, and the repair is listed ({tl.size}, {tl.repairs})")
+            return operate(wc)
+        wc = WaitCase(f"unfinished{n}", "forward", False)
+        (expect_sealed if damage is None else expect_halt)(wc, f"an unfinished write; {what}", unfinished)
+
+    def torn_write(wc: WaitCase) -> dict:            # half a leaf in the file, and the undo fails too
+        real = log_store._write_all
+
+        def half(f, data: bytes) -> None:
+            real(f, data[:len(data) // 2])
+            raise OSError(5, "Input/output error")
+
+        def no_undo(tl: log_store.TenantLog, f, size: int, name: str, exc: BaseException) -> None:
+            tl._poisoned = "test: a failed write that could not be undone"
+        with mock.patch.object(log_store.TenantLog, "_undo", no_undo), mock.patch.object(log_store, "_write_all", half):
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        return operate(wc)
+    expect_sealed(WaitCase("torn-write", "forward", False), "a torn write", torn_write)
+
+    def failed_fsync(wc: WaitCase) -> dict:
+        real, calls = log_store.os.fsync, []         # type: ignore[attr-defined,var-annotated]
+
+        def second_fails(fd: int) -> None:           # inputs.log, then leaves.bin
+            calls.append(fd)
+            if len(calls) == 2:
+                raise OSError(5, "Input/output error")
+            real(fd)
+        with mock.patch.object(log_store.os, "fsync", second_fails):    # type: ignore[attr-defined]
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        check(wc.service.counters["poison_reopens"] == 1, "a failed fsync: cut back and reopened")
+        return operate(wc)
+    expect_sealed(WaitCase("failed-fsync", "forward", False), "a failed fsync", failed_fsync)
+
+    wc = WaitCase("added", "forward", False)         # a leaf and its input that the sealer did not write
+    with open(wc.dir / st.LEAVES, "ab") as f:
+        f.write(sealing.leaf_hash(OTHER))
+    with open(wc.dir / st.INPUTS, "ab") as f:
+        f.write(st.input_line(7, OTHER))
+    expect_sealed(wc, "an entry added on disk is cut, not signed")
+
+    # library level: a gap that moved; a log no checkpoint covers yet; catch-up lines, fsynced or not
+    s, d = traded("reopen")
+    msg_ = raises(log_store.LogChanged, s.reopen, "t1")
+    check(msg_ is not None and st.INPUTS in msg_ and (d / log_store.HALT).exists(), f"a gap that moved: refused ({msg_})")
+    for gone in ((st.INPUTS,), (st.LEAVES, st.INPUTS)):
+        s = fresh(tmp / f"gone-{len(gone)}", defer_verify=True)
+        s.append("t1", [doc("t1", "x", 1)], T0)
+        d = s.tenant("t1").dir
+        s.tenant("t1").sync()
+        for name in gone:
+            (d / name).unlink()
+        msg_ = raises(log_store.LogChanged, s.reopen, "t1")
+        (d / log_store.HALT).unlink(missing_ok=True)
+        check(msg_ is not None and raises(log_store.LogChanged, s.open_all) is not None,
+              f"{' and '.join(gone)} gone before the first checkpoint: refused, no new log starts ({msg_})")
+    old_docs = [doc("t1", f"c{i}", 1) for i in range(5)]
+    s = legacy_log(tmp / "held-catchup", old_docs)
+    s.tenant("t1")
+    s.append("t1", [doc("t1", "new", 1)], T0)        # not fsynced yet
+    check(s.add_catchup("t1", [(4, old_docs[4]), (3, old_docs[3])], T0) == ["accepted"] * 2, "two lines caught up")
+    with mock.patch.object(log_store.os, "fsync", side_effect=OSError(5, "Input/output error")):    # type: ignore[attr-defined]
+        check(raises(log_store.LogPoisoned, s.add_catchup, "t1", [(2, old_docs[2])], T0) is not None, "a failed fsync")
+    tl = s.reopen("t1")
+    check((tl.size, tl.index.frontier) == (5, 3) and any("catch-up lines past the last fsync" in r for r in tl.repairs),
+          f"the reopen keeps the fsynced lines and cuts the leaf and the line that were not ({tl.size}, "
+          f"{tl.index.frontier}, {tl.repairs})")
+    s.add_catchup("t1", [(i, old_docs[i]) for i in (2, 1, 0)], T0)
+    s.checkpoint("t1", T0)
+    cp = latest(s.root, "t1")
+    check((cp["map_from"], cp["map_size"]) == (0, 5), f"and the catch-up goes on from there ({cp})")
+
+    # no false alarm: random runs of leaves, gaps, catch-up, restarts, reopens and unfinished writes; every
+    # checkpoint is cut, and its map is the reference map of the leaves it covers
+    rng = random.Random(355)
+    for run in range(12):
+        root = tmp / f"runs-{run}"
+        old_docs = [doc("t1", f"r{rng.randrange(8)}", 100 + i) for i in range(rng.choice([0, 0, 1, 7, 13]))]
+        s = legacy_log(root, old_docs) if old_docs else fresh(root)
+        d = log_store.tenant_dir(root, "t1")
+        s.tenant("t1")
+        taken: list[bytes] = list(old_docs)
+        for turn in range(14):
+            did = rng.choice(["one", "some", "gap", "catch-up", "idle", "restart", "torn", "failed write", "reopen"])
+            tl = s.tenant("t1")
+            new = [doc("t1", f"r{rng.randrange(30)}", 1000 * turn + i) for i in range(1 if did == "one" else 9)]
+            if did in ("one", "some", "gap", "torn"):
+                new = new + [GAP] if did == "gap" else new
+                s.append("t1", new, T0)
+                taken += new
+            if did == "failed write":
+                with mock.patch.object(log_store, "_open_append", side_effect=OSError(28, "No space left on device")):
+                    check(raises(OSError, s.append, "t1", new, T0) is not None, "a write that fails")
+            elif did == "catch-up" and tl.index.frontier:
+                upto = tl.index.frontier
+                part = range(upto - 1, max(-1, upto - 1 - rng.randrange(1, 6)), -1)
+                check(s.add_catchup("t1", [(i, taken[i]) for i in part], T0) == ["accepted"] * len(part), "caught up")
+            elif did == "reopen":                  # after a stray byte, or leaves that were never fsynced
+                if rng.random() < 0.5:
+                    with open(d / rng.choice([p.name for p in d.iterdir() if p.name.endswith((".bin", ".log"))]), "ab") as f:
+                        f.write(b"\0")
+                else:
+                    with mock.patch.object(tile_store.DiskTree, "append_hashes", side_effect=OSError(28, "No space")):
+                        check(raises(log_store.LogPoisoned, s.append, "t1", new, T0) is not None, "an unfinished write")
+                taken = taken[:tl.durable_size]
+                check(raises(Exception, s.reopen, "t1") is None and s.tenant("t1").size == len(taken), "reopened")
+                tl = s.tenant("t1")
+            elif did in ("torn", "restart"):
+                if did == "torn":                  # a crash: the last leaf half written, or its input
+                    last = rng.choice([st.LEAVES, st.INPUTS])
+                    (d / last).write_bytes((d / last).read_bytes()[:-rng.randrange(1, 31)])
+                    taken.pop()
+                s = fresh(root, defer_verify=rng.random() < 0.7)
+                tl = s.tenant("t1")
+                check(tl.size == len(taken) and tl.verify_files(tl.verify_job()).ok, f"restart after {did}")
+                tl.vouched = True
+            if taken and rng.random() < 0.7:
+                msg_ = raises(Exception, s.checkpoint, "t1", T0 + turn)
+                check(msg_ is None, f"run {run} turn {turn} ({did}): the checkpoint is cut ({msg_})")
+                lo, gaps = tl.index.frontier, [i for i, x in enumerate(taken) if x == GAP]
+                cp = latest(root, "t1")
+                want_map = {sealing.map_key("t1", "event", json.loads(x)[3]): (i, json.loads(x)[4])
+                            for i, x in enumerate(taken) if i >= lo and x != GAP}
+                check((cp["map_root"], cp["map_from"], cp["tree_size"]) ==
+                      (sealing.map_root(want_map).hex(), max([lo] + [i + 1 for i in gaps]), len(taken)),
+                      f"run {run} turn {turn} ({did}): the signed map is the reference map")
+        check(fresh(root).tenant("t1").size == len(taken), f"run {run}: the full open replays every checkpoint")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -454,5 +1272,11 @@ if FAILS:
 print("[OK] ws10 seal index: map on disk = reference map after every checkpoint, member and absence lookups from "
       "disk verify against the signed root; map_from 0 / above a gap / index start; full and fast reopen; tamper "
       "(map byte, input, catch-up line, local pointer, deleted or dropped input, swapped records) refused at open and "
-      "by the background verify; crash cuts (leaves past inputs, inputs past leaves, map past checkpoint); gap-free "
-      "catch-up incl. a deleted newer receipt (no entry names the older version); catch-up handler; inputs_after")
+      "by the background verify; no checkpoint over a changed map record (entry, inner hash or pointer, sibling, root, "
+      "swapped, any bit), through the service with HALT and across restarts; the reader refuses a changed path; "
+      "unchanged logs give the same roots and map.bin bytes; no checkpoint over a waiting leaf or input changed on "
+      "disk (new and caught-up leaves, across a restart), none refused in random runs with gaps, catch-up, "
+      "restarts, reopens and unfinished writes; a reopened log holds exactly what was fsynced, else it halts; crash "
+      "cuts (leaves past inputs, inputs past leaves, "
+      "map past checkpoint); gap-free catch-up incl. a deleted newer receipt (no entry names the older "
+      "version); catch-up handler; inputs_after")

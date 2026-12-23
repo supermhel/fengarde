@@ -41,7 +41,8 @@ READ_CHUNK = 1 << 20                      # leaves.bin is streamed 1 MiB at a ti
 
 
 class TreeReadError(OSError):
-    """A hash the tree needs is missing from its file (it was cut or replaced
+    """A hash the tree needs is missing from its file, or the hashes read are
+    not those of the tree in memory (a file was cut, replaced or changed
     underneath the open log)."""
 
 
@@ -49,6 +50,13 @@ class TreeReadError(OSError):
 # shared/seal_tiles.py), so the writer and the reader cannot drift apart.
 interior_count = seal_tiles.interior_count
 node_offset = seal_tiles.node_offset
+
+
+def _open_or_none(path: Path) -> BinaryIO | None:
+    try:
+        return open(path, "rb")
+    except FileNotFoundError:
+        return None
 
 
 def _write_all(f: BinaryIO, data: bytes) -> None:
@@ -111,9 +119,9 @@ class DiskTree:
     def load_frontier(self, n: int) -> None:
         """Set this (empty) tree to `n` leaves by reading its right frontier
         from the files: one hash per set bit of `n` (O(log n) reads). Nothing
-        is checked here: the frontier comes from `nodes.bin`, which is not
-        trusted until a full verify has recomputed it (the fast open of
-        log_store, which signs nothing before that verify passes)."""
+        is checked here: the frontier comes from `nodes.bin`. The fast open of
+        log_store loads it at the last checkpoint's size, where its root must
+        be the signed one, and goes on with :meth:`load_leaves`."""
         if self._size:
             raise ValueError("load_frontier() needs an empty tree")
         frontier: list[bytes | None] = [None] * n.bit_length()
@@ -124,6 +132,24 @@ class DiskTree:
                     frontier[h] = r.node(h, start >> h)
                     start += 1 << h
         self._frontier, self._size = frontier, n
+
+    def load_leaves(self, n: int) -> None:
+        """Grow this tree in memory to `n` leaves with the hashes that follow
+        in `leaves.bin`; writes nothing. For the leaves after the last
+        checkpoint (the fast open of log_store): no signed root covers them,
+        and `nodes.bin` may be damaged, so they are taken from the log itself."""
+        if self._size == n:
+            return
+        out: list[bytes] = []
+        with open(self.leaves_path, "rb") as f:
+            f.seek(self._size * H)
+            while self._size < n:
+                data = f.read(min(READ_CHUNK, (n - self._size) * H))
+                if not data or len(data) % H:
+                    raise TreeReadError(f"{self.leaves_path.name} ended early while the log was opened")
+                for i in range(0, len(data), H):
+                    self._push(data[i:i + H], out)
+                out.clear()
 
     # --- building ----------------------------------------------------------------
     def _push(self, h: bytes, out: list[bytes]) -> None:
@@ -173,9 +199,9 @@ class DiskTree:
     # --- reading -----------------------------------------------------------------
     @contextmanager
     def _reader(self) -> Iterator[_Reader]:
-        leaves = open(self.leaves_path, "rb") if self.leaves_path.exists() else None
+        leaves = _open_or_none(self.leaves_path)
         try:
-            nodes = open(self.nodes_path, "rb") if self.nodes_path.exists() else None
+            nodes = _open_or_none(self.nodes_path)
             try:
                 yield _Reader(leaves, nodes)
             finally:
@@ -233,6 +259,44 @@ class DiskTree:
         if len(data) != (hi - lo) * H:
             raise TreeReadError(f"{self.leaves_path.name} is shorter than the open log")
         return [data[i:i + H] for i in range(0, len(data), H)]
+
+    def checked_leaves(self, ranges: list[tuple[int, int]]) -> Callable[[int], bytes]:
+        """The leaf hashes of `ranges` (disjoint `[lo, hi)`), as a function of
+        the leaf index, read once from `leaves.bin` and given out only if they
+        are the leaves of this tree: hashed up with the nodes beside them they
+        must give the root held in memory, the one a checkpoint signs. Neither
+        file is trusted: a change to one can make this raise TreeReadError,
+        never let another leaf through."""
+        held: list[tuple[int, int, bytes]] = []
+
+        def leaf(i: int) -> bytes:
+            for lo, hi, data in held:
+                if lo <= i < hi:
+                    return data[(i - lo) * H:(i - lo + 1) * H]
+            raise TreeReadError(f"leaf {i} is not one of the leaves that were checked")
+
+        def mth(lo: int, hi: int) -> bytes:
+            n = hi - lo
+            if n & (n - 1) == 0 and lo % n == 0 and all(hi <= a or b <= lo for a, b, _ in held):
+                return r.node(n.bit_length() - 1, lo // n)
+            if n == 1:
+                return leaf(lo)
+            k = sealing._split(n)
+            return sealing.node_hash(mth(lo, lo + k), mth(lo + k, hi))
+
+        with self._reader() as r:
+            for lo, hi in ranges:
+                if r.leaves is None:
+                    raise TreeReadError(f"{self.leaves_path.name} is missing")
+                r.leaves.seek(lo * H)
+                data = r.leaves.read((hi - lo) * H)
+                if len(data) != (hi - lo) * H:
+                    raise TreeReadError(f"{self.leaves_path.name} is shorter than the open log")
+                held.append((lo, hi, data))
+            if held and mth(0, self._size) != self._frontier_root():
+                raise TreeReadError(f"{self.leaves_path.name} or {self.nodes_path.name} was changed: the leaves read "
+                                    "do not give the root of the tree held in memory")
+        return leaf
 
     def inclusion_proof(self, index: int, tree_size: int | None = None) -> list[bytes]:
         """RFC 9162 PATH(index, D[tree_size])."""
