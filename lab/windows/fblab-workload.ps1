@@ -5,11 +5,13 @@
 # In the 2026-12-10 capture the churn parent was the capture script itself, started before reading began, so 3495 of
 # 4060 children could not be graded, and 20 of the 22 that could fell inside the guard.
 #
-#   S  storylines: attack-shaped process trees from fblab-plan.json, one per marker FBLAB-S1..S<n>. Most processes in a
-#      tree match a ws4 process rule, so a parent and its child are both alerted (a gradable process_tree link). The
-#      acts are harmless or undone at once: a disabled account without a password (deleted), a task and a service that
-#      are created and deleted, a log clear and a shadow delete that name nothing that exists, and an "-ma lsass" that
-#      is only text in an echo. Nothing is downloaded and nothing is dumped.
+#   S  storylines: attack-shaped process trees from fblab-plan.json, one per marker FBLAB-S1..S<n>. The plan has several
+#      attacks (one template each) and says which one each marker runs. Most processes in a tree match a ws4 process
+#      rule, so a parent and its child are both alerted (a gradable process_tree link). The acts are harmless or undone
+#      at once: a disabled account without a password (deleted), tasks and services that are created and deleted, log
+#      clears and shadow deletes that name nothing that exists, an "-ma lsass" that is only text in an echo, a copy of
+#      cmd.exe named winword.exe in the work folder (removed), and certutil asked for a URL on a closed loopback port,
+#      so no packet leaves the machine. Nothing is downloaded and nothing is dumped.
 #   X  swap shapes: a holder powershell.exe that outlives the capture, and under it per shape FBLAB-X<n> one unalerted
 #      parent whose only child (a leaf) starts child_delay_ms later: what the real-record swap control picks.
 #   K  deep chains: an encoded powershell.exe, cmd.exe nested below it, a wevtutil.exe cl leaf (default 12 levels in
@@ -41,12 +43,32 @@ if ($Storylines -lt 0 -or $Storylines -gt 20) { throw "-Storylines must be 0 to 
 if (-not $WindowsDir) { $WindowsDir = 'C:\Windows' }   # -PlanOnly off Windows (the kit test on a Linux runner)
 
 $plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
-if ($Storylines -le 0) { $Storylines = [int]$plan.storylines.count }
+$runs = @($plan.storylines.runs)
+if ($Storylines -le 0) { $Storylines = $runs.Count }
 if ($ChurnUnits -le 0) { $ChurnUnits = [int]$plan.churn.units }
 if ($ChurnMaxSeconds -le 0) { $ChurnMaxSeconds = [int]$plan.churn.max_seconds }
 $sep = '\'
 
-function Resolve-Exe([string]$rel) { $WindowsDir.TrimEnd('\', '/') + $sep + $rel }
+function Resolve-Exe([string]$rel) {
+  if ($rel.StartsWith('@WORK@')) { return $rel.Replace('@WORK@', $WorkDir) }
+  $WindowsDir.TrimEnd('\', '/') + $sep + $rel
+}
+$appDir = $WorkDir + $sep + 'FBLAB-app'   # the only folder a copy_of node may name
+
+# A copy of a Windows program under another name, with its language resource (a renamed binary looks for <name>.mui
+# next to itself).
+function Copy-Program([string]$exeName, [string]$dir, [string]$name) {
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  Copy-Item -LiteralPath (Resolve-Exe ('System32\' + $exeName)) -Destination (Join-Path $dir $name) -Force
+  Get-ChildItem -LiteralPath (Resolve-Exe 'System32') -Directory -Filter '*-*' -ErrorAction SilentlyContinue | ForEach-Object {
+    $mui = Join-Path $_.FullName ($exeName + '.mui')
+    if (Test-Path -LiteralPath $mui) {
+      $dst = Join-Path $dir $_.Name
+      New-Item -ItemType Directory -Force $dst | Out-Null
+      Copy-Item -LiteralPath $mui -Destination (Join-Path $dst ($name + '.mui')) -Force
+    }
+  }
+}
 
 function Expand-Text([string]$s, [int]$n) {
   $s.Replace('@MARKER@', "FBLAB-S$n").Replace('@USER@', "fblabs$n").Replace('@WORK@', $WorkDir)
@@ -87,21 +109,24 @@ function Get-NodeLine($node, [int]$n, $byParent) {
 }
 
 function Get-StorylinePlan([int]$n) {
+  $attack = [string]$runs[($n - 1) % $runs.Count]
+  $template = @($plan.storylines.attacks.$attack.template)
+  if (-not $template.Count) { throw "plan: run FBLAB-S$n names no attack template: '$attack'" }
   $byParent = @{}
-  foreach ($node in $plan.storylines.template) {
+  foreach ($node in $template) {
     $p = if ($null -eq $node.parent) { '' } else { [string]$node.parent }
     if (-not $byParent.ContainsKey($p)) { $byParent[$p] = New-Object System.Collections.ArrayList }
     [void]$byParent[$p].Add($node)
   }
   $nodes = New-Object System.Collections.ArrayList
-  foreach ($node in $plan.storylines.template) {
+  foreach ($node in $template) {
     $l = Get-NodeLine $node $n $byParent
     [void]$nodes.Add([ordered]@{ id = $node.id; parent = $node.parent; kind = $node.kind; rule = $node.rule
-        exe = $l.exe; args = $l.args; script_path = $l.script_path; script = $l.script })
+        exe = $l.exe; args = $l.args; copy_of = $node.copy_of; script_path = $l.script_path; script = $l.script })
   }
-  $root = $plan.storylines.template | Where-Object { $null -eq $_.parent } | Select-Object -First 1
+  $root = $template | Where-Object { $null -eq $_.parent } | Select-Object -First 1
   $rl = Get-NodeLine $root $n $byParent
-  [ordered]@{ marker = "FBLAB-S$n"; root_exe = $rl.exe; root_args = $rl.args; nodes = $nodes }
+  [ordered]@{ marker = "FBLAB-S$n"; attack = $attack; root_exe = $rl.exe; root_args = $rl.args; nodes = $nodes }
 }
 
 $psExe = Resolve-Exe 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -187,6 +212,7 @@ try {
   # ---- S: storylines ----
   $stories = New-Object System.Collections.ArrayList
   foreach ($sp in $storyPlans) {
+    foreach ($nd in $sp.nodes) { if ($nd.copy_of) { Copy-Program (Split-Path -Leaf $nd.copy_of) $appDir (Split-Path -Leaf $nd.exe) } }
     foreach ($nd in $sp.nodes) { if ($nd.script_path) { Set-Content -LiteralPath $nd.script_path -Value $nd.script -Encoding ASCII -NoNewline } }
     $t0 = (Get-Date).ToUniversalTime()
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -194,7 +220,7 @@ try {
     $p = [Diagnostics.Process]::Start($psi)
     $done = $p.WaitForExit(180000)
     if (-not $done) { try { $p.Kill() } catch { } }
-    [void]$stories.Add([ordered]@{ marker = $sp.marker; root_pid = $p.Id; start_utc = $t0.ToString('o')
+    [void]$stories.Add([ordered]@{ marker = $sp.marker; attack = $sp.attack; root_pid = $p.Id; start_utc = $t0.ToString('o')
         end_utc = (Get-Date).ToUniversalTime().ToString('o'); finished = $done; exit_code = $(if ($done) { $p.ExitCode } else { $null })
         nodes = @($sp.nodes | ForEach-Object { [ordered]@{ id = $_.id; parent = $_.parent; rule = $_.rule; exe = $_.exe } }) })
     $p.Dispose()
@@ -240,21 +266,9 @@ try {
   Save-Result
 
   # ---- G: churn ----
-  # Renamed copies, each with its language resource (a renamed binary looks for <name>.mui next to itself).
+  # Renamed copies, each with its language resource.
   foreach ($pair in @(@('cmd.exe', 'c'), @('whoami.exe', 'w'))) {
-    $src = Resolve-Exe ('System32\' + $pair[0])
-    for ($c = 1; $c -le $copies; $c++) {
-      $name = 'fblab-g-{0}{1:d2}.exe' -f $pair[1], $c
-      Copy-Item -LiteralPath $src -Destination (Join-Path $WorkDir $name) -Force
-      Get-ChildItem -LiteralPath (Resolve-Exe 'System32') -Directory -Filter '*-*' -ErrorAction SilentlyContinue | ForEach-Object {
-        $mui = Join-Path $_.FullName ($pair[0] + '.mui')
-        if (Test-Path -LiteralPath $mui) {
-          $dst = Join-Path $WorkDir $_.Name
-          New-Item -ItemType Directory -Force $dst | Out-Null
-          Copy-Item -LiteralPath $mui -Destination (Join-Path $dst ($name + '.mui')) -Force
-        }
-      }
-    }
+    for ($c = 1; $c -le $copies; $c++) { Copy-Program $pair[0] $WorkDir ('fblab-g-{0}{1:d2}.exe' -f $pair[1], $c) }
   }
   $gap = [int]$plan.churn.min_image_gap_ms
   $timeout = [int]$plan.churn.unit_timeout_ms
@@ -289,6 +303,9 @@ try {
 }
 catch {
   $result.errors += $_.Exception.Message
+}
+finally {
+  Remove-Item -LiteralPath $appDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 $result.ended_utc = (Get-Date).ToUniversalTime().ToString('o')
 Save-Result

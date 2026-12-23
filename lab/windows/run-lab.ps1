@@ -1,8 +1,8 @@
 # FENGARDE Windows lab: the RD1 capture on a lab VM or a second machine (the same capture the Windows Sandbox kit makes:
 # fblab-common.ps1 + fblab-workload.ps1). Real Security and Sysmon records via Fluent Bit; output is a local folder only,
 # nothing leaves the machine. Run from an ELEVATED Windows PowerShell on a DEDICATED LAB MACHINE, never on a working one:
-# it changes the audit policy and the event log sizes, installs Sysmon, and creates and deletes local accounts, a
-# scheduled task and a service. -Undo restores what it changed.
+# it changes the audit policy and the event log sizes, installs Sysmon, and creates and deletes local accounts,
+# scheduled tasks and services. -Undo restores what it changed.
 #   powershell -ExecutionPolicy Bypass -File .\run-lab.ps1 -ConfirmLabMachine -SysmonExe C:\fb-lab\sysmon\Sysmon64.exe -FluentBitExe C:\fb-lab\fluent-bit\bin\fluent-bit.exe
 #   ... add -NoExitAudit for a host without 4689 (the lifetime_untracked grade)
 #   powershell -ExecutionPolicy Bypass -File .\run-lab.ps1 -Undo -SysmonExe C:\fb-lab\sysmon\Sysmon64.exe
@@ -88,14 +88,17 @@ if ($Undo) {
   net user $labUser /delete 2>&1 | Out-Null
   foreach ($n in 1..20) {
     net user "fblabs$n" /delete 2>&1 | Out-Null
-    schtasks /delete /tn "FBLAB-S$n-task" /f 2>&1 | Out-Null
-    sc.exe delete "FBLAB-S$n-svc" 2>&1 | Out-Null
+    foreach ($k in '', '2', '3') {
+      schtasks /delete /tn "FBLAB-S$n-task$k" /f 2>&1 | Out-Null
+      sc.exe delete "FBLAB-S$n-svc$k" 2>&1 | Out-Null
+    }
   }
   schtasks /delete /tn FBLAB-F04 /f 2>&1 | Out-Null
   Set-Content -LiteralPath "$work\FBLAB-X-stop" -Value stop -ErrorAction SilentlyContinue   # a swap-shape holder left running
   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*FBLAB-X-holder.ps1*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  'ok: lab accounts, tasks and services removed where present'
+  Remove-Item -LiteralPath "$work\FBLAB-app" -Recurse -Force -ErrorAction SilentlyContinue   # the document host copy
+  'ok: lab accounts, tasks, services and program copies removed where present'
   if ($restoreOk) {
     Remove-Item $stateFile, $auditBackup -ErrorAction SilentlyContinue
   } else {

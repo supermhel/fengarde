@@ -1,6 +1,6 @@
 # Proposal: a real network capture for the causal-link gate
 
-**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** One new
+**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** No other
 question is open (section 8). No capture exists, nothing was downloaded, and no claim changes with this note.
 
 **What it is for.** Four claims (`why-evidence`, `cap-causal-graph`, `causal-key-linked`, `causal-real-capture`) need
@@ -94,12 +94,13 @@ one connection: 4 x (3 - 1) = 8. Suricata runs without signatures, so both senso
 | FBLAB-N3 | two source ports, closed and opened again halfway | 8 | 8 |
 | **Counted as ONE storyline** | | **24** | **24** |
 
-With one Windows capture (5 x 10 process links) that is 74 links and 6 storylines; the network has the largest share,
-32 %. At the kit's minimum (4 x 10) it is 64 links, 5 storylines and 37.5 %.
-Why 24 and not 30: with 30, losing one Windows storyline would lift the network share to 43 % and end in
-`insufficient_n`. With 24 the plan survives that, and up to 9 lost network links (the basis needs 15).
+With one Windows capture (four attacks with 20, 20, 21 and 20 process links, `lab/windows/fblab-plan.json`) that is 105
+links and 5 storylines; the network has the largest share, 23 %. With any one Windows attack lost it is at most 28.6 %,
+and 4 storylines remain. A lost network storyline cannot be survived: it is the only `network_flow` basis. The basis needs
+15 links, so up to 9 network links may be lost.
 
-These are simulated counts for exactly this plan: all 74 links were found and none was wrong, for either sensor. At this
+The counts are simulated. The shuffle figures below were measured with the earlier Windows half (5 x 10 links, 74 in
+all) and were not repeated for the four attacks; the figure for the network links alone does not depend on it. At that
 size `key_shuffle` collapsed for **199 of 200 seeds** on both bases together, which is what the gate reads (190 of 200 on
 the network links alone). The gate uses the fixed seed 7, so about 1 in 200 captures of this shape would fail on the
 shuffle by chance. An earlier run showed why each variant needs 4 connections: with 2 the collapse fails most of the time.
@@ -154,16 +155,13 @@ file). Left: the capture recipe with a plan file, the packet reader, mirror and 
 ## 8. Decided, and still open
 
 Decided on 2026-12-23: setup B; the three floors; variants of one attack are one storyline; "own lab" is enough for the
-four claims with the label above.
+four claims with the label above. The five
+identical Windows storylines do not count as five: the kit now runs four different attacks, and runs of one attack are
+one storyline.
 
 Only the owner can decide or do:
 
-1. **Do the five Windows storylines count as five?** The plan needs them for the minimum of 4. But the kit runs the same
-   process tree five times (`FBLAB-S1` to `S5`; only marker and user name differ). By the owner's own rule on variants
-   they could count as one. Then there would be 2 storylines, the network share would be 32 %, the Windows share 68 %,
-   and the gate could not pass. The safe way is at least 2 more different process trees in `lab/windows/fblab-plan.json`
-   before the Windows capture (3 trees + the network = 4 storylines); a third one gives a reserve.
-2. The downloads in section 2.
-3. When: start Docker Desktop and run the capture (about 30 minutes) while the other projects are closed. The PC had
+1. The downloads in section 2.
+2. When: start Docker Desktop and run the capture (about 30 minutes) while the other projects are closed. The PC had
    about 2.5 GB free when this was written, which is too little.
-4. The Windows captures from the kit.
+3. The Windows captures from the kit.

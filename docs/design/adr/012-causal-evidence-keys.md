@@ -995,9 +995,11 @@ exists**, so that no result could influence them.
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
 direction 1.0) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
 
-**Open, owner decides before the Windows capture:** the five Windows storylines (`FBLAB-S1` to `S5`) are planned as five
-storylines, but the kit runs the same process tree five times; only the marker and the user name differ. By decision 2
-they could be read as one storyline too. Then the plan would have 2 storylines and could not pass.
+**Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
+run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
+any capture. The kit's plan now holds four (takeover, document host, destruction, persistence), says which one each
+`FBLAB-S<n>` marker runs, and `storyline_gate.py` counts all runs of one attack as one storyline; a marker without an
+attack is not gradable. Planned and simulated only: the Windows capture has not been run.
 
 ## Open questions
 

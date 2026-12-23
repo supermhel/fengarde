@@ -200,7 +200,8 @@ def test_process_exit_auditing_and_workload():
         check(need in w, f"churn: {need!r} missing")
     # the DONE gate covers the workload, and the drain wait comes before Fluent Bit is stopped
     for need in (r"Problem \"churn records are missing", r"Problem \"the workload started \$offset s after the first Security record",
-                 r"Problem \"storyline \$\(\$s\.marker\)", r"Problem \"only \$okStories complete storyline",
+                 r"Problem \"storyline \$\(\$s\.marker\)",
+                 r"Problem \"only \$\(\$okAttacks\.Count\) attack\(s\) with a complete storyline",
                  r"Problem \"Fluent Bit did not reach FBLAB-Z01", r"Problem \"-NoExitAudit, yet"):
         check(re.search(need, s) is not None, f"workload check missing: {need}")
     wait, stop = s.find("(Wait-Marker \"$rec\\records.ndjson\" 'FBLAB-Z01'"), s.find("Stop-Process -Id $fb.Id")

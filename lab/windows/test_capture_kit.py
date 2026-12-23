@@ -6,8 +6,9 @@ same plan the kit runs (fblab-plan.json). What a real run adds (Windows' own pid
 machine) stays unproven until the owner runs the kit. The checks:
 
   * plan: the warm-up is longer than the grader's cold-host guard; a churn copy restarts only after the pairing window;
-    the storyline template has >= 8 parent/child pairs that are both alerted, so the planned storylines reach the
-    causal bar (>= 40 links, >= 4 storylines, none above 40 %); every rule the plan names exists;
+    every attack template is one the workload can build, undoes what it changes and names only rules that exist; the
+    attacks plus the planned network storyline reach the causal bar (>= 40 links, >= 4 storylines, none above 40 %),
+    also with any one attack lost;
   * PowerShell (when powershell.exe or pwsh is on PATH; else SKIP, printed): every kit script parses, and
     ``fblab-workload.ps1 -PlanOnly`` builds exactly the command lines this test grades; no cmd line passes 8191 chars;
   * reconstructed: two machines with 4689 and two without, each one kit capture: both grade cells reach n >= 300 from
@@ -30,6 +31,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,15 +85,38 @@ def expand(s: str, n: int) -> str:
     return s.replace("@MARKER@", f"FBLAB-S{n}").replace("@USER@", f"fblabs{n}").replace("@WORK@", WORK)
 
 
+RUNS = PLAN["storylines"]["runs"]
+ATTACKS = PLAN["storylines"]["attacks"]
+
+
+def template_of(n: int) -> list:
+    return ATTACKS[RUNS[(n - 1) % len(RUNS)]]["template"]
+
+
+def rules_of(node: dict) -> list:
+    r = node["rule"]
+    return r if isinstance(r, list) else [r] if r else []
+
+
+def links_of(tpl: list) -> int:
+    """Parent/child pairs of one template that are both alerted."""
+    by_id = {x["id"]: x for x in tpl}
+    return sum(1 for x in tpl if x["parent"] and x["rule"] and by_id[x["parent"]]["rule"])
+
+
+def links_per_attack() -> dict:
+    return {a: links_of(t["template"]) * RUNS.count(a) for a, t in ATTACKS.items()}
+
+
 def storyline_nodes(n: int) -> list:
     """``[{id, parent, kind, rule, exe, args}]`` for storyline n, exactly as Get-NodeLine in fblab-workload.ps1."""
-    tpl = PLAN["storylines"]["template"]
+    tpl = template_of(n)
     kids = defaultdict(list)
     for node in tpl:
         kids[node["parent"]].append(node)
 
     def line(node):
-        exe = WINDIR + "\\" + node["exe"]
+        exe = node["exe"].replace("@WORK@", WORK) if node["exe"].startswith("@WORK@") else WINDIR + "\\" + node["exe"]
         real = [k for k in kids[node["id"]] if k["kind"] != "implicit"]
         if node["kind"] == "ps":
             path = f"{WORK}\\FBLAB-S{n}-{node['id']}.ps1"
@@ -211,11 +236,6 @@ def control_shapes(records: list, alerted: set = None) -> dict:
             "two_alerted_ancestors": two, "swap": swap}
 
 
-def both_alerted_pairs() -> int:
-    tpl = {x["id"]: x for x in PLAN["storylines"]["template"]}
-    return sum(1 for x in tpl.values() if x["parent"] and x["rule"] and tpl[x["parent"]]["rule"])
-
-
 # ---------------------------------------------------------------------------
 # A simulated kit capture (Fluent Bit out_file lines), timed the way the kit runs
 # ---------------------------------------------------------------------------
@@ -302,7 +322,7 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
     process (storylines, then churn), Z01. ``churn_under_capture_script`` + a short warm-up is the 2026-12-10 design.
     Returns (folder, the workload result the kit's PowerShell checks read)."""
     warmup_s = PLAN["guard"]["warmup_seconds"] if warmup_s is None else warmup_s
-    count = PLAN["storylines"]["count"] if storylines is None else storylines
+    count = len(RUNS) if storylines is None else storylines
     dc = PLAN["deep_chains"]
     n_deep = dc["count"] if deep_chains is None else deep_chains
     depth_deep = dc["depth"] if deep_depth is None else deep_depth
@@ -503,6 +523,36 @@ def ps_checks(ps: str, tmp: Path, folder: Path, wl: dict, audit: bool) -> dict:
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+def check_template(attack: str, tpl: list, rules: dict, run_lab: str, workload: str):
+    """The shape the workload can build, and every change the tree makes is taken back."""
+    ids = [x["id"] for x in tpl]
+    by_id = {x["id"]: x for x in tpl}
+    check(len(ids) == len(by_id) and sum(1 for x in tpl if x["parent"] is None) == 1, f"{attack}: unique ids, one root")
+    check(all(x["parent"] is None or x["parent"] in ids for x in tpl), f"{attack}: every parent exists")
+    check(all(" " not in x["exe"] for x in tpl), f"{attack}: no image path has a space (nothing needs quoting)")
+    kids = Counter(x["parent"] for x in tpl if x["kind"] != "implicit")
+    for x in tpl:
+        name, args = f"{attack}/{x['id']}", x.get("args", "")
+        check(kids[x["id"]] <= (1 if x["kind"] == "cmd" else 99 if x["kind"] == "ps" else 0), f"{name}: child count")
+        # a second chaining cmd level would be run by the outer cmd.exe, not by the inner one
+        check(not (x["kind"] == "cmd" and x["parent"] and by_id[x["parent"]]["kind"] == "cmd"), f"{name}: cmd under cmd")
+        check(all(r in rules for r in rules_of(x)), f"{name}: every rule the plan names exists")
+        check(all(u == "http://127.0.0.1:1/" for u in re.findall(r"\w+://[^/ ]*/?", args)),
+              f"{name}: the only address is a closed loopback port ({args})")
+        if x["exe"].startswith("@WORK@"):
+            check(x["exe"].startswith("@WORK@\\FBLAB-app\\") and x.get("copy_of") == "System32\\cmd.exe"
+                  and "Remove-Item -LiteralPath $appDir" in workload and '"$work\\FBLAB-app"' in run_lab,
+                  f"{name}: a program copy is in the folder the workload and -Undo remove")
+        made = re.search(r"(?:/create /tn |^create )@MARKER@-(task|svc)(\d*)", args)
+        if made:
+            kind, k = made.groups()
+            gone = f"/delete /tn @MARKER@-{kind}{k} /f" if kind == "task" else f"delete @MARKER@-{kind}{k}"
+            check(any(y.get("args") == gone for y in tpl) and f'"FBLAB-S$n-{kind}$k"' in run_lab
+                  and (not k or f"'{k}'" in run_lab), f"{name}: deleted by the tree and by -Undo")
+        if x["exe"].endswith("\\net.exe") and " /add" in args:
+            check(any(y.get("args") == "user @USER@ /delete" for y in tpl), f"{name}: the account is deleted")
+
+
 def test_plan_static():
     gd = PLAN["guard"]
     check(gd["lag_guard_seconds"] * 1000 == rl.LAG_GUARD_MS, "the plan's guard is the tracker's LAG_GUARD_MS")
@@ -513,23 +563,23 @@ def test_plan_static():
     floor = 2 * g.PAIR_WINDOW_MS + 1000
     check(PLAN["churn"]["min_image_gap_ms"] >= floor and PLAN["storylines"]["gap_ms"] >= floor,
           f"churn and storyline gaps >= {floor} ms ({PLAN['churn']['min_image_gap_ms']}, {PLAN['storylines']['gap_ms']})")
-    tpl = PLAN["storylines"]["template"]
-    ids = [x["id"] for x in tpl]
-    check(len(ids) == len(set(ids)) and sum(1 for x in tpl if x["parent"] is None) == 1, "unique ids, one root")
-    check(all(x["parent"] is None or x["parent"] in ids for x in tpl), "every parent exists")
-    check(all(" " not in x["exe"] for x in tpl), "no image path has a space (nothing needs quoting)")
-    kids = Counter(x["parent"] for x in tpl if x["kind"] != "implicit")
-    check(all(kids[x["id"]] <= 1 for x in tpl if x["kind"] == "cmd"), "a cmd node chains at most one child")
-    check(all(kids[x["id"]] == 0 for x in tpl if x["kind"] in ("leaf", "implicit")), "leaves have no started children")
     rules = rule_ids()
-    check(all(x["rule"] is None or x["rule"] in rules for x in tpl), "every rule the plan names exists")
-    pairs = both_alerted_pairs()
-    n = PLAN["storylines"]["count"]
-    check(pairs >= 8, f"the template has {pairs} parent/child pairs that are both alerted (>= 8)")
-    check(n >= PLAN["storylines"]["count_minimum"] >= cl.MIN_STORYLINES, "at least the causal bar's storylines")
-    check(pairs * PLAN["storylines"]["count_minimum"] >= cl.MIN_GRADABLE_LINKS,
-          f"even at the minimum storyline count the plan has >= {cl.MIN_GRADABLE_LINKS} links")
-    check(1 / PLAN["storylines"]["count_minimum"] <= cl.MAX_STORYLINE_SHARE, "equal storylines stay under the share bar")
+    check(PLAN["storylines"]["gap_ms"] >= floor and set(RUNS) == set(ATTACKS), "every run names a template, each is run")
+    run_lab = (HERE / "run-lab.ps1").read_text(encoding="utf-8")
+    workload = (HERE / "fblab-workload.ps1").read_text(encoding="utf-8")
+    for attack, t in ATTACKS.items():
+        check_template(attack, t["template"], rules, run_lab, workload)
+    check(len({tuple(sorted((x["exe"], x["parent"] or "") for x in t["template"])) for t in ATTACKS.values()}) == len(ATTACKS),
+          "no two attacks are the same process tree")
+    # the causal bars with the 24 links of the planned network capture as one more storyline
+    links = {**links_per_attack(), "network": 24}
+    for lost in (None, *ATTACKS):
+        left = {k: v for k, v in links.items() if k != lost}
+        total = sum(left.values())
+        check(len(left) >= cl.MIN_STORYLINES and total >= cl.MIN_GRADABLE_LINKS
+              and max(left.values()) / total <= cl.MAX_STORYLINE_SHARE,
+              f"the causal bars hold with {lost or 'no'} storyline lost ({left})")
+    check(PLAN["storylines"]["attacks_minimum"] + 1 >= cl.MIN_STORYLINES, "the kit asks for enough complete attacks")
     check(PLAN["churn"]["units_minimum"] * 2 >= rl.MIN_N, "two captures at the minimum reach the reconstructed n")
     check(PLAN["deep_chains"]["count"] >= 1 and PLAN["deep_chains"]["depth"] >= 9, "a deep chain of >= 9 levels")
     check(PLAN["swap_shapes"]["count"] >= 1 and PLAN["swap_shapes"]["child_delay_ms"] >= 2500,
@@ -551,7 +601,7 @@ def test_powershell(ps):
         FAILS.append(f"fblab-workload.ps1 -PlanOnly failed: {r.stderr[-600:]}")
         return
     got = json.loads(r.stdout)
-    check(len(got["storylines"]) == PLAN["storylines"]["count"], "-PlanOnly plans the plan's storyline count")
+    check([s["attack"] for s in got["storylines"]] == RUNS, "-PlanOnly plans the plan's runs, each with its attack")
     for s in got["storylines"]:
         n = int(s["marker"].rsplit("S", 1)[1])
         mine = {x["id"]: (x["exe"], x["args"]) for x in storyline_nodes(n)}
@@ -592,8 +642,8 @@ def _rules_by_record(run_result) -> dict:
     return out
 
 
-def _parent_kind(x):
-    tpl = {n["id"]: n for n in PLAN["storylines"]["template"]}
+def _parent_kind(x, n):
+    tpl = {k["id"]: k for k in template_of(n)}
     if x["parent"] is None:
         return None
     return "net" if x["kind"] == "implicit" else tpl[x["parent"]]["kind"]
@@ -662,14 +712,14 @@ def test_captures(tmp: Path, ps):
         if not g._is(r, g.SECURITY, 4688):
             continue
         cmd = str(g._ed(r).get("CommandLine") or "")
-        for n in range(1, PLAN["storylines"]["count"] + 1):
+        for n in range(1, len(RUNS) + 1):
             for x in storyline_nodes(n):
-                if cmd == recorded_cmdline(x, _parent_kind(x)):
-                    want = {ids[x["rule"]]} if x["rule"] else set()
+                if cmd == recorded_cmdline(x, _parent_kind(x, n)):
+                    want = {ids[r] for r in rules_of(x)}
                     got = {rid for rid in by_rec.get(g._key(r), set()) if rid in ids.values()}
                     check(got == want, f"S{n}/{x['id']}: rules {sorted(got)} == planned {sorted(want)}")
                     seen[(n, x["id"])] += 1
-    check(len(seen) == PLAN["storylines"]["count"] * len(PLAN["storylines"]["template"]),
+    check(len(seen) == sum(len(template_of(n)) for n in range(1, len(RUNS) + 1)),
           f"every planned process was found in the simulated capture ({len(seen)})")
     # deep chains: a rule at both ends only; swap shapes and their holder: no rule
     want = {}
@@ -707,7 +757,7 @@ def test_captures(tmp: Path, ps):
 
     step_of_event = {e: it["step"] for it in items for e in it["alert"].get("event_ids") or []}
     results = []
-    for n in range(1, PLAN["storylines"]["count"] + 1):
+    for n in range(1, len(RUNS) + 1):
         name = f"FBLAB-S{n}"
         its = [it for it in items if sl(it["step"]) == name]
         tr = [lk for lk in truth if sl(lk["to"]) == name]
@@ -715,17 +765,21 @@ def test_captures(tmp: Path, ps):
               and sl(step_of_event.get(lk.get("to_event_id"))) == name]
         results.append(cl.grade_storyline(name, em, tr, its))
     for r in results:
-        check(r["n_gradable"] >= both_alerted_pairs() and r["matched"] == r["n_gradable"]
+        want_links = links_of(template_of(int(r["storyline"].rsplit("S", 1)[1])))
+        check(r["n_gradable"] == want_links and r["matched"] == r["n_gradable"]
               and r["precision"]["value"] == 1.0,
               f"{r['storyline']}: {r['n_gradable']} gradable links, {r['matched']} matched, precision {r['precision']}")
-    gate = cl.gate(results)
+    by_attack = defaultdict(list)
+    for r in results:
+        by_attack[RUNS[int(r["storyline"].rsplit("S", 1)[1]) - 1]].append(r)
+    gate = cl.gate([{**cl.combine(rs), "storyline": a} for a, rs in by_attack.items()])
     check(gate["reasons"] == [f"bases with >= {cl.MIN_PER_BASIS} gradable links: 1 < {cl.MIN_BASES}"],
           f"one capture clears the n, storyline and share bars; only the second basis is left ({gate['reasons']})")
 
     # The shapes three real-record controls need (ancestor_chain c and d, swap), after the guard.
     alerted = {k for k, v in by_rec.items() if any(rid in ids.values() for rid in v)}
     sh = control_shapes(records, alerted)
-    n = PLAN["storylines"]["count"]
+    n = len(RUNS)
     check((sh["alerted_ends_chain"] or 0) >= 9, f"a chain of >= 9 levels alerted at both ends only ({sh})")
     check((sh["two_alerted_ancestors"] or 0) >= n, f"children with two alerted ancestors at two depths ({sh})")
     check(sh["swap"] >= PLAN["swap_shapes"]["count"], f"swap pairs as the twin's picker takes them ({sh})")
@@ -817,6 +871,6 @@ if __name__ == "__main__":
             print("FAIL:", f.encode("ascii", "replace").decode())
         sys.exit(1)
     print(f"[OK] RD1 capture kit plan: warm-up past the guard, unambiguous pairing, both reconstructed cells reach n "
-          f"from 2 hosts on simulated kit captures (controls left), {PLAN['storylines']['count']} storylines clear the "
+          f"from 2 hosts on simulated kit captures (controls left), {len(RUNS)} runs of {len(ATTACKS)} attacks clear the "
           f"causal n/storyline/share bars (second basis left), every planned rule fires; old design and kit checks say no"
           f"{'' if ps else ' (PowerShell parts SKIPPED: none on PATH)'}")

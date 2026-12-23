@@ -7,8 +7,9 @@ gate (``causal_links.gate``), its thresholds, the rules, ws2, ws4 and ws8 run as
 
 VARIANTS OF ONE ATTACK ARE ONE STORYLINE (ADR-012, owner decision 2026-12-23). Every network marker (``FBLAB-N<n>``) is a
 variant of one attack, a DNS tunnel, so the gate counts all of them as ONE storyline, for the number of storylines and
-for the 40 % share. ``storylines`` in the result still shows each marker. Each Windows marker (``FBLAB-S<n>``) counts as
-one; the kit's five repeat ONE process tree, and whether they may count as five is open (the design note, section 8).
+for the 40 % share. The Windows markers (``FBLAB-S<n>``) are grouped the same way, by the attack the kit's plan says each
+one runs (``storylines.runs``): all runs of one attack are ONE storyline. A marker the plan gives no attack is unknown:
+not gradable, never a storyline of its own. ``storylines`` in the result still shows each marker.
 
 INPUT
     ``--capture DIR``   an RD1 Windows capture folder (``rd1_capture_grade.load_capture``), basis ``process_tree``.
@@ -81,9 +82,14 @@ _ROOT = re.compile(r"\b(FBLAB-[A-Z][0-9]{1,3}) storyline root\b")
 # ---------------------------------------------------------------------------
 # Process half: the split of an RD1 capture
 # ---------------------------------------------------------------------------
+def plan_attacks() -> dict:
+    """``{marker: attack}`` from the kit's plan; a run that names no attack of the plan has no entry."""
+    s = json.loads(PLAN.read_text(encoding="utf-8"))["storylines"]
+    return {f"FBLAB-S{i}": a for i, a in enumerate(s.get("runs") or [], 1) if a in (s.get("attacks") or {})}
+
+
 def plan_markers() -> frozenset:
-    n = json.loads(PLAN.read_text(encoding="utf-8"))["storylines"]["count"]
-    return frozenset(f"FBLAB-S{i}" for i in range(1, n + 1))
+    return frozenset(plan_attacks())
 
 
 def process_storylines(records: list, audit: dict, known: frozenset) -> dict:
@@ -302,15 +308,17 @@ def _grade(cases: list, emitted_of: list) -> tuple:
     return [cl.grade_storyline(m, p["emitted"], p["truth"], p["items"]) for m, p in sorted(parts.items())], confirmed
 
 
-def _counted_as(name: str) -> str:
-    return NETWORK_ATTACK if nt.MARKER.fullmatch(name) else name
+def _counted_as(name: str, attacks: dict) -> str:
+    if nt.MARKER.fullmatch(name):
+        return NETWORK_ATTACK
+    return f"FBLAB-S: {attacks[name]}" if name in attacks else name   # else: an outside-storylines bucket
 
 
-def _by_attack(results: list) -> list:
+def _by_attack(results: list, attacks: dict) -> list:
     """The per-marker results as the gate counts them: one result per attack, variants merged."""
     groups: dict = defaultdict(list)
     for r in results:
-        groups[_counted_as(r["storyline"])].append(r)
+        groups[_counted_as(r["storyline"], attacks)].append(r)
     return [{**cl.combine(rs), "storyline": name} for name, rs in groups.items()]
 
 
@@ -341,11 +349,12 @@ def grade(captures: list, networks: list) -> dict:
         + [h for n in networks for f, h in n["files"].items() if f != TRUTH_FILE]).items() if k > 1]
     if same:
         raise ValueError("the same record or packet file is given twice: one capture is one piece of evidence")
-    known = plan_markers()
+    attacks = plan_attacks()
+    known = frozenset(attacks)
     cases = [process_case(c, known) for c in captures] + [network_case(n) for n in networks]
     results, confirmed = _grade(cases, [rl.correlate(c["alerts"])[0] for c in cases])
     shuffled, _ = _grade(cases, [rl.correlate(_shuffled(c, SHUFFLE_SEED))[0] for c in cases])
-    gate = cl.gate(_by_attack(results), _by_attack(shuffled))
+    gate = cl.gate(_by_attack(results, attacks), _by_attack(shuffled, attacks))
     pooled = gate.pop("pooled")
     return {
         "schema": SCHEMA,
@@ -358,7 +367,7 @@ def grade(captures: list, networks: list) -> dict:
                 "status": "read", "source_sha256": n["truth"].source_sha256, "reader": n["truth"].reader,
                 "simulated": n["truth"].simulated, "conversations": len(n["truth"].conversations)}),
         } for n, case in zip(networks, cases[len(captures):])],
-        "storylines": {r["storyline"]: {"counted_as": _counted_as(r["storyline"]), **{k: r[k] for k in (
+        "storylines": {r["storyline"]: {"counted_as": _counted_as(r["storyline"], attacks), **{k: r[k] for k in (
             "n_gradable", "n_predicted", "matched", "unmapped", "precision", "recall", "direction_accuracy", "coverage",
             "per_basis")}} for r in results if not r["storyline"].startswith(OUTSIDE)},
         "counted_storylines": {s: n for s, n in pooled["per_storyline_gradable"].items() if not s.startswith(OUTSIDE)},

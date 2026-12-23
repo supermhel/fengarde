@@ -195,13 +195,15 @@ def test_gate(tmp: Path, folder: Path):
     net = load("zeek", conversations(**PLAN_NET))
     check(net["checksums_ok"] and net["truth"] is not None, f"the simulated capture loads ({net['truth_error']})")
     res = sg.grade([windows], [net])
-    pairs = kit.both_alerted_pairs()
-    want = {**{f"FBLAB-S{i}": pairs for i in range(1, 6)}, **{f"FBLAB-N{i}": 8 for i in range(1, 4)}}
+    attacks = kit.links_per_attack()
+    want = {**{f"FBLAB-S{i}": kit.links_of(kit.template_of(i)) for i in range(1, len(kit.RUNS) + 1)},
+            **{f"FBLAB-N{i}": 8 for i in range(1, 4)}}
     per = {m: r["n_gradable"] for m, r in res["storylines"].items()}
     check(per == want, f"links per marker are the planned ones ({per} vs {want})")
-    check(res["counted_storylines"] == {**{f"FBLAB-S{i}": pairs for i in range(1, 6)}, sg.NETWORK_ATTACK: 24}
-          and res["gate"]["max_storyline_share"] == round(24 / 74, 4),
-          f"the network variants count as ONE storyline, for the number and the share ({res['counted_storylines']})")
+    total = sum(attacks.values()) + 24
+    check(res["counted_storylines"] == {**{f"FBLAB-S: {a}": n for a, n in attacks.items()}, sg.NETWORK_ATTACK: 24}
+          and res["gate"]["max_storyline_share"] == round(24 / total, 4),
+          f"the runs of one attack and the network variants each count as ONE storyline ({res['counted_storylines']})")
     p = res["pooled"]
     check(p["precision"]["value"] == 1.0 and p["recall"]["value"] == 1.0, f"every link found, none wrong ({p})")
     check(res["gate"]["verdict"] == "pass" and res["gate"]["claimable_bases"] == ["network_flow", "process_tree"],
@@ -214,14 +216,16 @@ def test_gate(tmp: Path, folder: Path):
     check(only["gate"]["verdict"] == "insufficient_n" and "storylines contributing 1 < 4" in only["gate"]["reasons"],
           f"the network half alone is one basis and ONE storyline ({only['gate']['reasons']})")
 
-    # 36 network links in 4 variants: 9 each looks fine, one attack holds 42 % (the per-marker count would pass the share)
-    wide = sg.grade([windows], [load("wide", conversations(4, 3, 4))])
+    # 63 network links in 7 variants: 9 each looks fine, one attack holds 44 % (the per-marker count would pass the share)
+    wide = sg.grade([windows], [load("wide", conversations(7, 3, 4))])
     check(max(r["n_gradable"] for r in wide["storylines"].values()) / wide["pooled"]["n_gradable"] < cl.MAX_STORYLINE_SHARE
-          and wide["gate"]["verdict"] == "insufficient_n" and wide["gate"]["max_storyline_share"] == round(36 / 86, 4),
+          and wide["gate"]["verdict"] == "insufficient_n" and wide["gate"]["max_storyline_share"] == round(63 / (total + 39), 4),
           f"NEGATIVE: variants cannot get round the 40 % share ({wide['gate']['reasons']})")
 
     # bursts across a clock minute: two alerts per burst, ws8 links only the first ones of neighbouring bursts
-    late = sg.grade([windows], [load("late", conversations(3, 2, 3, late_ms=8_000))])
+    # (against two runs of each attack: against the whole plan the 30 network links would be diluted above the floor)
+    two = kit.build_capture(tmp / "two", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=8)[0]
+    late = sg.grade([g.load_capture(two, 0, "machine-1")], [load("late", conversations(3, 2, 3, late_ms=8_000))])
     check(late["pooled"]["per_basis"]["network_flow"]["recall"]["value"] == 0.4 and late["gate"]["verdict"] == "fail"
           and any("recall" in f for f in late["gate"]["failures"]) and late["pooled"]["precision"]["value"] == 1.0,
           f"NEGATIVE: bursts across a minute miss the recall floor ({late['gate']['failures']}, {late['pooled']['recall']})")
@@ -369,6 +373,34 @@ def test_truth_file():
     check(truth.label(nt.seen("zeek_json", {**row, "id.orig_p": None}))[0] is None, "a record without a port has no label")
 
 
+def test_one_template_is_one_storyline(tmp: Path):
+    """Five runs of one template are one storyline, and a run the plan gives no attack is no storyline at all."""
+    doc = json.loads(sg.PLAN.read_text(encoding="utf-8"))
+    five = kit.RUNS[0]
+    nodes = kit.storyline_nodes   # FBLAB-S1's tree under five markers
+    folder = kit.build_capture(tmp / "five", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=5,
+                               nodes=lambda n: [{**x, "args": x["args"].replace("FBLAB-S1", f"FBLAB-S{n}")
+                                                 .replace("fblabs1", f"fblabs{n}")} for x in nodes(1)])[0]
+    cap = g.load_capture(folder, 0, "machine-1")
+    real, plan = sg.PLAN, tmp / "plan.json"
+
+    def graded(runs):
+        doc["storylines"].update(count=len(runs), runs=runs)
+        plan.write_text(json.dumps(doc), encoding="utf-8")
+        return sg.grade([cap], [])
+
+    try:
+        sg.PLAN = plan
+        res, lost = graded([five] * 5), graded([five] * 4 + ["no-such-attack"])
+    finally:
+        sg.PLAN = real
+    check(len(res["counted_storylines"]) == 1 and "storylines contributing 1 < 4" in res["gate"]["reasons"],
+          f"five runs of one template are ONE storyline ({res['counted_storylines']})")
+    check(len(lost["counted_storylines"]) == 1 and set(lost["storylines"]) == {f"FBLAB-S{i}" for i in range(1, 5)}
+          and lost["not_gradable_steps"].get("unknown_storyline", 0) > 0,
+          f"NEGATIVE: a run without a mapped attack is not a storyline ({lost['counted_storylines']})")
+
+
 def test_process_split(folder: Path):
     records = g.load_capture(folder, 0, "machine-1")["records"]
     known = sg.plan_markers()
@@ -377,7 +409,7 @@ def test_process_split(folder: Path):
         return sg.process_storylines(recs, g.audit_truth(recs), names)
 
     base = split(records)
-    check({m for m, _ in base.values() if m} == set(known) and len(known) == 5, f"the plan's storylines are found ({known})")
+    check({m for m, _ in base.values() if m} == set(known) and len(known) == len(kit.RUNS), f"every run is found ({known})")
     check({k: m for k, (m, _) in base.items() if m} == kit.storyline_of(records, g.audit_truth(records)),
           "the split agrees with the one the capture kit's test makes on its own")
     check(base == split([r for r in records if r["rec"].get("Channel") == g.SECURITY]), "the split reads no Sysmon record")
@@ -433,6 +465,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         win = windows_capture(root)
+        test_one_template_is_one_storyline(root)
         test_process_split(win)
         test_gate(root, win)
         for i, test in enumerate((test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed)):
