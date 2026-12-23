@@ -112,8 +112,8 @@ def _ws10():
         from sealer import KeyMap, Sealer
     finally:
         sys.path.remove(d)
-    return SimpleNamespace(accept_unsigned=accept_unsigned, svc=svc, tile_store=tile_store, Ed25519Signer=Ed25519Signer, TrustedKeys=TrustedKeys,
-                           KeyMap=KeyMap, Sealer=Sealer)
+    return SimpleNamespace(accept_unsigned=accept_unsigned, svc=svc, tile_store=tile_store,
+                           Ed25519Signer=Ed25519Signer, TrustedKeys=TrustedKeys, KeyMap=KeyMap, Sealer=Sealer)
 
 
 def event(ingest_id: str, tenant: str | None, t: int) -> dict:

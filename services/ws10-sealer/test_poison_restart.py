@@ -458,6 +458,42 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
           f"a failing open() at a reopen is retried ({p.fatal})")
     p.stop()
 
+    # --- 23a. a waiting tenant's catch-up records are not acked, so they come again
+    p = Proc(tmp / "catchup", signer, now)
+    send(p, "gamma")
+    poisoned(p, "e1", read_error())
+    catchup = svc.CatchupHandler(p.service)
+    rec = {"v": 1, "tenant_id": "gamma", "doc_type": "event", "doc_id": "e0", "doc_sha256": "0" * 64,
+           "recorded_at_ms": T0, "leaf_index": 0}
+    acks = catchup.handle_batch([rec])
+    check(isinstance(acks[0], RuntimeError) and p.service.counters["catchup_no_log"] == 0,
+          f"catch-up records of a log that waits for its reopen are not acked ({acks})")
+    send(p, "gamma", "e1")
+    check(catchup.handle_batch([rec]) == [None] and p.service.counters["catchup_no_log"] == 0, "they are once it is open")
+
+    # --- 23b. a log healed by a message starts its back-off anew -----------------
+    for doc_id in ("e2", "e3"):
+        poisoned(p, doc_id, read_error())
+        with read_error():
+            res = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
+        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "error"}, 5.0),
+              f"the back-off of an earlier failure is gone ({res}, {p.service.metrics()['verify_backoff_s']})")
+        check(send(p, "gamma", doc_id) is None, "a message opens the log again")
+
+    # --- 23c. an unverified log dropped between the reads of vouching() ----------
+    p.sealer.tenant("gamma").vouched = False
+    real_tenants = p.sealer.tenants
+
+    def dropped_first() -> list[str]:
+        log = p.sealer.open_log("gamma")
+        if log is not None:
+            p.sealer._held["gamma"] = log.kept()
+            del p.sealer._logs["gamma"]
+        return real_tenants()
+    with mock.patch.object(p.sealer, "tenants", dropped_first):
+        check(p.service.vouching() is False, "a log dropped while the flags are read is not vouched for")
+    p.stop()
+
     # --- 24. a halted directory without a tenant file is not changed -------------
     d = log_store.tenant_dir(tmp / "halted-bare", "gamma")
     d.mkdir(parents=True)

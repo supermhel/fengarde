@@ -131,7 +131,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   into the tenant's directory (fsynced): every later start refuses that log (exit 2), because the kernel
   reports a failed write once and the fsync at open would then succeed over the lost pages. A reopen that
   fails with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message and by the verify
-  thread (at first within 5 s, then with the back-off above). Until it succeeds the log is not open: `vouching` is
+  thread (at first within 5 s, then with the back-off above, which starts anew after every reopen that succeeds).
+  Until it succeeds the log is not open: `vouching` is
   false, the tenant counts in `tenants_unvouched` and in `tenants_awaiting_reopen`, and `leaves_total` and
   `leaves_pending_checkpoint` leave its leaves out.
 - **First message.** Every log under the store is opened at a start. While the service runs, a message for a tenant
@@ -336,8 +337,9 @@ gives the reason.
 `seal.catchup` (group `cg-seal-catchup`) takes `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}`
 records, only for the leaf just below the run already held and only if the rebuilt input hashes to the leaf
 on disk; anything else is counted (`catchup_duplicate`, `catchup_gap`, `catchup_refused`, `catchup_invalid`,
-`catchup_no_log`) and acked. Accepted lines are applied by the next checkpoint. A replay that stops at the same
-leaf (a refused or missing record) logs one warning per stop, not one per batch.
+`catchup_no_log`) and acked. Records for a tenant whose log waits to be opened again are not acked and come again.
+Accepted lines are applied by the next checkpoint. A replay that stops at the same leaf (a refused or missing record)
+logs one warning per stop, not one per batch.
 
 **Disk:** the live map is about 2 records (162 bytes) per document, but the path copies dominate: measured
 about 816 MB a day at 13 leaves a second (ADR-013, owner answer 4), above the 1 GB threshold within days.

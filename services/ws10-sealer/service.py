@@ -291,6 +291,7 @@ class SealerService:
                       checkpoints=len(log.checkpoints))
         self._published[tenant] = min(stored or 0, len(log.checkpoints))
         self.counters["tail_cut_leaves"] += log.tail_cut_leaves
+        self._backoff.pop(tenant, None)          # the log is open again: a new failure backs off from the start
         for r in log.repairs:
             _log.warn("crash repair at open", tenant=tenant, repair=r)
 
@@ -500,7 +501,8 @@ class SealerService:
         record that is not taken (invalid, a tenant not allowed or without a
         log, a duplicate, a gap, a record that does not match its leaf) is
         counted and acked: the catch-up is a one-shot command that can be run
-        again. Only an I/O error leaves the batch unacked."""
+        again. Only an I/O error leaves the batch unacked, also one that keeps
+        the tenant's log from being opened again."""
         results: list[Exception | None] = [None] * len(payloads)
         if self.fatal is not None:
             return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(payloads)
@@ -520,6 +522,8 @@ class SealerService:
             with self.lock:
                 if self.fatal is not None:
                     err: Exception | None = RuntimeError(f"sealer stopped: {self.fatal}")
+                elif tenant in self.sealer.awaiting_reopen():
+                    err = RuntimeError(f"tenant {tenant!r}: the log waits to be opened again")
                 elif self.sealer.open_log(tenant) is None:
                     self.counters["catchup_no_log"] += len(items)
                     continue
@@ -775,7 +779,7 @@ class SealerService:
                 if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
                     results[tenant] = "not-due"
                     continue
-                if not this_periodic and tenant in self._backoff and self._backoff[tenant][1] > time.monotonic():
+                if not this_periodic and self._backoff.get(tenant, (0.0, 0.0))[1] > time.monotonic():
                     results[tenant] = "backing-off"
                     continue
             try:
@@ -803,7 +807,7 @@ class SealerService:
             if results[tenant] == "halted":
                 break
         # the longest current back-off of a failing log (0: none failing)
-        self.verify_backoff_s = max((w for t, (w, _) in self._backoff.items() if t in tenants), default=0.0)
+        self.verify_backoff_s = max((w for t, (w, _) in list(self._backoff.items()) if t in tenants), default=0.0)
         return results
 
     def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
@@ -828,20 +832,21 @@ class SealerService:
             if log is not None and log.vouched:
                 waits.append(self.seconds_until_due(t, reverify_s))
             else:
-                waits.append(max(0.0, self._backoff[t][1] - now) if t in self._backoff else 0.0)
+                waits.append(max(0.0, self._backoff.get(t, (0.0, 0.0))[1] - now))
         return min(waits, default=reverify_s)
 
     def vouching(self) -> bool:
         """True when every log is open and has passed its full verify. Reads the
         flags without the service lock, so `/health` answers at once even
-        while a full reopen holds it (a race only gives a momentary False)."""
-        if self.fatal is not None or self.sealer.awaiting_reopen():
+        while a full reopen holds it (a race only gives a momentary False: a
+        log dropped after the flags were read is in `awaiting_reopen`, read last)."""
+        if self.fatal is not None:
             return False
         try:
             logs = [self.sealer.open_log(t) for t in self.sealer.tenants()]
         except RuntimeError:        # the tenant map changed while it was read
             return False
-        return all(log is not None and log.vouched for log in logs)
+        return all(log is not None and log.vouched for log in logs) and not self.sealer.awaiting_reopen()
 
     def health_info(self) -> dict:
         """The /health split: `ingesting` (leaves are taken, fsynced and acked)
