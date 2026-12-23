@@ -4,7 +4,8 @@ Operator guidance for picking a deployment size and for how long events stay.
 Every capacity number here is a **measured** number from
 [`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
 stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
-OpenSearch 512 MB heap). **Nothing here is extrapolated to other hardware or
+OpenSearch 512 MB heap), except the CI runner envelope below, which is labelled
+as such (loadtest section 8). **Nothing here is extrapolated to other hardware or
 to SIEM scale.** If a number for your situation is not in this file, it has
 not been measured; assume nothing between the rows.
 
@@ -13,7 +14,7 @@ not been measured; assume nothing between the rows.
 | Configuration | Rate (measured) | Evidence |
 |---|---|---|
 | 1 WS-4 replica, current engine (bulk ws3 writes, batched alert writes, single-EVALSHA window ops, capped evidence) | **~150 events/s** for 12 min, no loss — but not a flat-lag hold at the edge (event-path lag grew in the second half while the host got busier) | loadtest §5c (108,015 events) |
-| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (the longest 3-replica hold that is a soak) | loadtest §4d (72,010 events) |
+| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (one WS-2; the highest laptop soak with three WS-4 replicas where the whole pipeline kept up) | loadtest §4d (72,010 events) |
 | 3 WS-4 replicas (full pipeline) | **300 events/s held in a 40-second ramp step only — not a soak.** Contended host; step-end lag 279 (lag at step start 353). The 400/500/600 steps of the same ramp fell to 190-255 events/s (host CPU was rising during it) | loadtest §5b, `raw/live-ramp-lua-cap-ws4x3-2026-10-29.json` |
 
 Supporting measured points (same contended laptop, use with the caveats):
@@ -28,13 +29,21 @@ Supporting measured points (same contended laptop, use with the caveats):
   core. This is the highest rate soaks were run at; section 7's whole run is
   explicitly treated as lower bounds on a shared machine.
 
-The numbers above are NOT a sizing table for arbitrary rates. The measured
-points give you: 1 replica ≈ up to ~150 events/s for 12 min (contended);
-3 replicas ≈ 100 events/s as a 12-min soak, and 300 events/s only as a
-40-second ramp step. A later 40-second ramp (§7, WS-2 ×2, WS-4 ×3) held up to
-500 events/s (step-end lag 756), and a 12-min soak at 500 events/s (§7a) lost
-no events but the WS-8 correlation consumer fell behind (above). The
-component limiting the full pipeline moved between runs (WS-2 count, Redis,
+The numbers above are NOT a sizing table for arbitrary rates. On the contended
+laptop, by pipeline part:
+
+- **1 WS-4 replica:** 150 events/s for 12 min without loss, lag flat only for the
+  first 6 min (loadtest §5c).
+- **Whole pipeline, 3 WS-4 replicas, one WS-2:** 100 events/s for 12 min with
+  the alert backlog flat (§4d).
+- **Event path only, WS-2 ×2, WS-4 ×3:** 500 events/s for 12 min without loss
+  (§7a). Not a steady state for the whole pipeline: the single WS-8 correlation
+  consumer's backlog grew ~1,150 messages/min.
+- **40-second ramp steps, not soaks:** with one WS-2, 300 events/s (§5b) and
+  400 events/s (§6b); with WS-2 ×2, 500 events/s (step-end lag 49 in §6b, 756 in
+  the §7 run).
+
+The component limiting the full pipeline moved between runs (WS-2 count, Redis,
 host contention; §6b), so "number of WS-4 replicas" alone does not predict
 capacity. What sits between or beyond (e.g. "what do I
 need for 250 events/s on an idle 8-core server?") is **not measured** — size
@@ -59,7 +68,10 @@ above and nothing more:
 - **Not measured:** a verified-idle host (every run had neighbours at 27-78%
   host CPU), runs longer than 12 minutes, a clean rate above ~500-800
   events/s, multi-node OpenSearch, real WS-1 UDP ingest, a
-  Windows/Sysmon-heavy log mix, more than one replica of ws2/ws8. "This is
+  Windows/Sysmon-heavy log mix, more than two replicas of WS-2 (§6b, §7) or
+  more than one of WS-8. loadtest's closing section still lists soaks above
+  100 events/s and more than one replica per service as not measured; its own
+  sections 4-7a report such runs. "This is
   not evidence of SIEM-scale (thousands of events/s) capacity; the live stack
   as shipped does not reach it on this host."
 - **Scale-out caveat:** with several WS-4 replicas the shared consumer group
@@ -84,7 +96,8 @@ above and nothing more:
 ## Performance summary
 
 This section was the README's Performance section until 2026-12-16, when the README was
-shortened; the wording is unchanged. The figures in it are the ones register rows `perf-zero-infra`,
+shortened; the wording is unchanged except the laptop-scale paragraph, corrected
+2026-12-23. The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
 Measured 2026-10-28 on one laptop (Intel i5-8365U, 4C/8T, 15 GB, Windows 11,
@@ -137,11 +150,15 @@ whole 100-800 events/s ramp, the other held through 1,200 events/s and fell behi
 backlog flat. A shared virtual machine, so these are runner numbers, not a server envelope.
 
 **This is a laptop-scale result, not SIEM-scale.** One laptop shared with other
-Docker projects, one replica per service, 512 MB OpenSearch heap. The live stack
-holds on the order of 100 events/s with three WS-4 replicas (tested for 12
-minutes), not thousands. Nothing above 400 events/s offered, no multi-node
-OpenSearch, ran under other Docker projects' load, and nothing longer than 12
-minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
+Docker projects, 512 MB OpenSearch heap (loadtest sections 2-7a). With three
+WS-4 replicas and one WS-2 the live stack held 100 events/s for 12 minutes with
+a flat alert backlog (section 4d): on the order of 100 events/s, not thousands.
+With two WS-2 replicas the event path held 500 events/s for 12 minutes without
+loss, but WS-8 correlation fell behind (section 7a). The highest rate offered to
+the live stack on this laptop was 800 events/s, in a 40-second ramp step that did
+not keep pace
+(section 7). No multi-node OpenSearch, and nothing longer than 12 minutes was
+tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
 5,000-event drain, pre-bulk) remains a manual one-shot.
 
 **Next:** re-measure the live stack on an idle host with the current rule set,
