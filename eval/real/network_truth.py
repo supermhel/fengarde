@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 SCHEMA = "fengarde.network-flow-truth/1"
-MARKER = re.compile(r"FBLAB-[A-Z][0-9]{1,3}")
+#: Network markers only, so a truth file cannot put network links into a Windows storyline (FBLAB-S1).
+MARKER = re.compile(r"FBLAB-N[0-9]{1,3}")
 #: How far a record's time may lie outside the conversation's first..last packet. A wider slack makes more port reuse
 #: ambiguous (not gradable); it cannot turn a wrong match into a right one.
 TIME_SLACK_MS = 1_000

@@ -5,11 +5,13 @@ rows for a made-up plan (documentation addresses, ``.example`` names), the proce
 ``lab/windows/test_capture_kit.py``. A ``pass`` below shows that the tool can reach one; it proves nothing about real
 traffic. The result says so itself (``network_truth_simulated``).
 
-Simulated plan per network storyline: 16 refused ports (the second tactic ws8 needs before it opens an incident), then a
-DNS tunnel in bursts of 41 new names, one burst every two minutes, on several connections in turn. The checks:
+Simulated plan per network marker: 16 refused ports (the second tactic ws8 needs before it opens an incident), then a DNS
+tunnel in bursts of 41 new names, one burst every two minutes, on several connections in turn. ``PLAN_NET`` is the plan of
+docs/design/proposals/2026-12-real-network-capture.md. The checks:
 
-  * both bases together clear the unchanged gate, every planned link is found, ``key_shuffle`` collapses, and a pooled
-    result keeps one marker as ONE storyline over two captures;
+  * both bases together clear the gate, every planned link is found, ``key_shuffle`` collapses, and the three network
+    variants count as ONE storyline (without that rule a capture above the 40 % share would pass);
+  * bursts that cross a clock minute (network recall 0.4) fail the gate's recall floor;
   * forged flow keys grade wrong: swapped between connections, one key for everything, a new key for every record;
   * a shuffle that cannot collapse (one connection per storyline) fails the gate;
   * the truth is independent of the key: forging it changes no truth link; a truth file that names a sensor id is refused;
@@ -17,10 +19,15 @@ DNS tunnel in bursts of 41 new names, one burst every two minutes, on several co
   * fail closed: no truth file, a refused one, an unlisted marker, an ambiguous conversation, two sensors in one step;
   * process split: unknown, repeated and nested markers are not gradable, and no Sysmon record is read;
   * CLI: a changed byte, one capture given twice and a private string in the output are refused.
+
+``--seeds N`` adds the long run behind the numbers in the note: ``key_shuffle`` on the planned capture at seeds 0..N-1. The
+gate itself uses seed 7 only. ws2 and ws4 are deterministic, so one simulated capture goes through them once per run.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -40,7 +47,34 @@ cl, g = sg.cl, sg.g
 FAILS: list = []
 T0 = 1_768_471_200_000   # 2026-01-15 10:00:00 UTC, a full minute, in the past (ws4 drops future times)
 MIN = 60_000
-RESOLVER, TARGET = "198.51.100.53", "198.51.100.80"
+RESOLVER, RESOLVER_2, TARGET = "198.51.100.53", "198.51.100.54", "198.51.100.80"
+#: The planned network half: 3 variants x 4 connections x (3 bursts - 1) = 24 links.
+PLAN_NET = {"stories": 3, "conns": 4, "rounds": 3}
+
+
+# One capture goes through ws2 and ws4 once: many checks below change only the truth file or the shuffle.
+_RUN_NETWORK, _PROCESS_CASE, _DONE = sg.run_network, sg.process_case, {}
+
+
+def _run_network(cap):
+    key = (cap["index"], tuple(sorted(x for x in cap["files"].items() if x[0] != sg.TRUTH_FILE)))
+    if key not in _DONE:
+        _DONE[key] = _RUN_NETWORK(cap)
+    return _DONE[key]
+
+
+def _process_case(cap, known):
+    key = (cap["index"], cap["files"]["records.ndjson"]["sha256"], known)
+    if key not in _DONE:
+        _DONE[key] = _PROCESS_CASE(cap, known)
+    return _DONE[key]
+
+
+sg.run_network, sg.process_case = _run_network, _process_case
+# Each capture gets a new Detector (new state); only the parsed rule files are shared.
+_WS4 = sg.rl.ws4_module()
+_load_rules = functools.lru_cache(maxsize=None)(_WS4.load_rules)
+_WS4.load_rules = lambda *a, **k: list(_load_rules(*a, **k))
 
 
 def check(cond, msg):
@@ -51,10 +85,14 @@ def check(cond, msg):
 # ---------------------------------------------------------------------------
 # The simulated network capture
 # ---------------------------------------------------------------------------
-def conversations(stories: int, conns: int, rounds: int) -> list:
+def conversations(stories: int, conns: int, rounds: int, *, udp: tuple = (), late_ms: int = 0) -> list:
     """The made-up plan: conversations with the times of their DNS queries. The connections take turns, one burst each per
-    round. Storyline 2 uses UDP; in storyline 3 a second half of the connections starts on the source ports of the first
-    half, after those are closed."""
+    round. Variant 1: another client asks for names at the same time. Variant 2: two DNS servers. Variant 3: the second
+    half of the connections starts on the source ports of the first half, after those are closed. ``udp``: variants that
+    use UDP. ``late_ms``: how far the bursts start behind the full minute (+4 s)."""
+    end = T0 + (1 + 2 * conns * rounds) * MIN
+    background = {"key": "background", "s": None, "proto": "udp", "a": ["192.0.2.99", 50_000], "b": [RESOLVER, 53],
+                  "first": T0, "last": end, "queries": [(0, t) for t in range(T0, end + 1, 20_000)]}
     out = []
     for s in range(1, stories + 1):
         client = f"192.0.2.{10 + s}"
@@ -65,11 +103,12 @@ def conversations(stories: int, conns: int, rounds: int) -> list:
         turn = max(1, conns // 2) if s == 3 else conns
         for c in range(conns):
             slots = [(r, (c // turn) * turn * rounds + r * turn + c % turn) for r in range(rounds)]
-            qs = [(r, T0 + (1 + 2 * slot) * MIN + 4_000 + i * 1_200) for r, slot in slots for i in range(41)]
-            out.append({"key": f"{s}-dns{c}", "s": s, "conn": c, "proto": "udp" if s == 2 else "tcp",
+            qs = [(r, T0 + (1 + 2 * slot) * MIN + 4_000 + late_ms + i * 1_200) for r, slot in slots for i in range(41)]
+            out.append({"key": f"{s}-dns{c}", "s": s, "conn": c, "proto": "udp" if s in udp else "tcp",
                         "a": [client, 40_000 + c % turn],
-                        "b": [RESOLVER, 53], "first": qs[0][1], "last": qs[-1][1] + 40, "queries": qs})
-    return out
+                        "b": [RESOLVER_2 if s == 2 and c % 2 else RESOLVER, 53],
+                        "first": qs[0][1], "last": qs[-1][1] + 40, "queries": qs})
+    return [*out, background]
 
 
 def _name(conv: dict, t: int) -> str:
@@ -87,16 +126,17 @@ def zeek_logs(convs: list, key_of=lambda conv, turn, t: conv["key"]) -> dict:
                 "id.resp_p": c["b"][1], "proto": c["proto"]}
     conn, dns = [], []
     for c in convs:
-        uid = key_of(c, 0, c["first"]) if c["queries"] else c["key"]
+        mint = key_of if "conn" in c else (lambda conv, turn, t: conv["key"])
+        uid = mint(c, 0, c["first"])
         conn.append({"ts": c["first"] / 1000, **ids(c, uid), "duration": (c["last"] - c["first"]) / 1000,
                      "conn_state": "SF" if c["queries"] else "REJ", "history": "ShADadFf" if c["queries"] else "Sr"})
-        dns += [{"ts": t / 1000, **ids(c, key_of(c, m, t)), "trans_id": 7, "query": _name(c, t), "qtype_name": "TXT"}
+        dns += [{"ts": t / 1000, **ids(c, mint(c, m, t)), "trans_id": 7, "query": _name(c, t), "qtype_name": "TXT"}
                 for m, t in c["queries"]]
     return {"conn.log": conn, "dns.log": dns}
 
 
-def eve_log(convs: list) -> list:
-    """Suricata: one severity-1 alert on each connection's first query, then the DNS requests."""
+def eve_log(convs: list, signature: bool = True) -> list:
+    """Suricata: the DNS requests, and with ``signature`` one severity-1 alert on each connection's first query."""
     def iso(t):
         return nt.datetime.fromtimestamp(t / 1000, tz=kit.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+0000")
     out = []
@@ -104,7 +144,7 @@ def eve_log(convs: list) -> list:
         base = {"flow_id": int(_digest(c["key"])[:12], 16), "src_ip": c["a"][0], "src_port": c["a"][1], "dest_ip": c["b"][0],
                 "dest_port": c["b"][1], "proto": c["proto"].upper(), "host": "lab-ids"}
         for n, (_m, t) in enumerate(c["queries"]):
-            if n == 0:
+            if n == 0 and signature and "conn" in c:
                 out.append({"timestamp": iso(t), "event_type": "alert", **base,
                             "alert": {"signature": "SIMULATED tunnel", "signature_id": 1, "severity": 1}})
             out.append({"timestamp": iso(t), "event_type": "dns", **base, "dns": {
@@ -114,9 +154,10 @@ def eve_log(convs: list) -> list:
 
 def truth_doc(convs: list, reader: str = "simulated") -> dict:
     return {"schema": nt.SCHEMA, "simulated": True, "source": {"sha256": _digest(str(convs)), "reader": reader},
-            "storylines": sorted({f"FBLAB-N{c['s']}" for c in convs}),
-            "conversations": [{"id": c["key"], "storyline": f"FBLAB-N{c['s']}", "proto": c["proto"], "a": c["a"],
-                               "b": c["b"], "first_ms": c["first"], "last_ms": c["last"]} for c in convs]}
+            "storylines": sorted({f"FBLAB-N{c['s']}" for c in convs if c["s"]}),
+            "conversations": [{"id": c["key"], "storyline": f"FBLAB-N{c['s']}" if c["s"] else None,
+                               "proto": c["proto"], "a": c["a"], "b": c["b"], "first_ms": c["first"],
+                               "last_ms": c["last"]} for c in convs]}
 
 
 def write(folder: Path, logs: dict, truth) -> Path:
@@ -141,42 +182,80 @@ def alone(net: dict) -> tuple:
     return sg.grade([], [net]), cl.shuffle_collapsed(cl.combine(base), cl.combine(shuf))["ok"], case
 
 
-def test_gate(tmp: Path):
-    folder, _wl = kit.build_capture(tmp / "windows", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False)
-    windows = g.load_capture(folder, 0, "machine-1")
-    convs = conversations(4, 4, 3)
-    net_folder = write(tmp / "zeek", zeek_logs(convs), truth_doc(convs))
-    net = sg.load_network(net_folder, 0)
-    check(net["checksums_ok"] and net["truth"] is not None, f"the simulated capture loads ({net['truth_error']})")
+def windows_capture(tmp: Path) -> Path:
+    return kit.build_capture(tmp / "windows", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False)[0]
 
+
+def test_gate(tmp: Path, folder: Path):
+    windows = g.load_capture(folder, 0, "machine-1")
+
+    def load(name, convs):
+        return sg.load_network(write(tmp / name, zeek_logs(convs), truth_doc(convs)), 0)
+
+    net = load("zeek", conversations(**PLAN_NET))
+    check(net["checksums_ok"] and net["truth"] is not None, f"the simulated capture loads ({net['truth_error']})")
     res = sg.grade([windows], [net])
-    per = {m: r["n_gradable"] for m, r in res["storylines"].items()}
     pairs = kit.both_alerted_pairs()
-    want = {**{f"FBLAB-S{i}": pairs for i in range(1, 6)}, **{f"FBLAB-N{i}": 4 * (3 - 1) for i in range(1, 5)}}
-    check(per == want, f"links per storyline are the planned ones ({per} vs {want})")
+    want = {**{f"FBLAB-S{i}": pairs for i in range(1, 6)}, **{f"FBLAB-N{i}": 8 for i in range(1, 4)}}
+    per = {m: r["n_gradable"] for m, r in res["storylines"].items()}
+    check(per == want, f"links per marker are the planned ones ({per} vs {want})")
+    check(res["counted_storylines"] == {**{f"FBLAB-S{i}": pairs for i in range(1, 6)}, sg.NETWORK_ATTACK: 24}
+          and res["gate"]["max_storyline_share"] == round(24 / 74, 4),
+          f"the network variants count as ONE storyline, for the number and the share ({res['counted_storylines']})")
     p = res["pooled"]
     check(p["precision"]["value"] == 1.0 and p["recall"]["value"] == 1.0, f"every link found, none wrong ({p})")
     check(res["gate"]["verdict"] == "pass" and res["gate"]["claimable_bases"] == ["network_flow", "process_tree"],
-          f"SIMULATED data on both bases clears the unchanged gate ({res['gate']})")
+          f"SIMULATED data on both bases clears the gate ({res['gate']})")
     check(res["network_truth_simulated"] is True, "the result says its network truth is simulated")
     print("simulated, both bases:", json.dumps({k: res["gate"][k] for k in ("verdict", "max_storyline_share", "key_shuffle")}))
 
-    only, collapsed, _case = alone(net)
+    only, collapsed, case = alone(net)
     check(collapsed, "key_shuffle collapses on the network half alone")
-    check(only["gate"]["verdict"] == "insufficient_n", "one basis alone is never enough")
+    check(only["gate"]["verdict"] == "insufficient_n" and "storylines contributing 1 < 4" in only["gate"]["reasons"],
+          f"the network half alone is one basis and ONE storyline ({only['gate']['reasons']})")
 
-    # one connection per storyline: every slot holds the same key, so shuffling changes nothing and the gate says fail
-    single = conversations(4, 1, 12)
-    one = sg.load_network(write(tmp / "single", zeek_logs(single), truth_doc(single)), 0)
-    res1 = sg.grade([windows], [one])
+    # 36 network links in 4 variants: 9 each looks fine, one attack holds 42 % (the per-marker count would pass the share)
+    wide = sg.grade([windows], [load("wide", conversations(4, 3, 4))])
+    check(max(r["n_gradable"] for r in wide["storylines"].values()) / wide["pooled"]["n_gradable"] < cl.MAX_STORYLINE_SHARE
+          and wide["gate"]["verdict"] == "insufficient_n" and wide["gate"]["max_storyline_share"] == round(36 / 86, 4),
+          f"NEGATIVE: variants cannot get round the 40 % share ({wide['gate']['reasons']})")
+
+    # bursts across a clock minute: two alerts per burst, ws8 links only the first ones of neighbouring bursts
+    late = sg.grade([windows], [load("late", conversations(3, 2, 3, late_ms=8_000))])
+    check(late["pooled"]["per_basis"]["network_flow"]["recall"]["value"] == 0.4 and late["gate"]["verdict"] == "fail"
+          and any("recall" in f for f in late["gate"]["failures"]) and late["pooled"]["precision"]["value"] == 1.0,
+          f"NEGATIVE: bursts across a minute miss the recall floor ({late['gate']['failures']}, {late['pooled']['recall']})")
+
+    # one connection per variant: every slot holds the same key, so shuffling changes nothing and the gate says fail
+    res1 = sg.grade([windows], [load("single", conversations(3, 1, 12))])
     check(res1["gate"]["verdict"] == "fail" and not res1["gate"]["key_shuffle"]["ok"],
-          f"NEGATIVE: one connection per storyline cannot show a collapse ({res1['gate']})")
+          f"NEGATIVE: one connection per variant cannot show a collapse ({res1['gate']})")
 
-    test_cli(tmp, folder, net_folder)
+    test_cli(tmp, folder, tmp / "zeek")
+
+
+def seed_sweep(tmp: Path, folder: Path, seeds: int):
+    """The long run (``--seeds``): how often key_shuffle collapses at the planned size, per sensor, alone and pooled."""
+    process = sg.process_case(g.load_capture(folder, 0, "machine-1"), sg.plan_markers())
+    convs = conversations(**PLAN_NET)
+    zeek = zeek_logs(convs)
+    for name, logs in (("zeek", zeek), ("suricata", {"eve.json": eve_log(convs, signature=False), "conn.log": zeek["conn.log"]})):
+        case = sg.network_case(sg.load_network(write(tmp / f"plan-{name}", logs, truth_doc(convs)), 0))
+        for label, cases in (("network alone", [case]), ("both bases", [process, case])):
+            links = [sg.rl.correlate(c["alerts"])[0] for c in cases]
+            base = cl.combine(sg._grade(cases, links)[0])
+            rates = []
+            for s in range(seeds):
+                shuffled = cl.combine(sg._grade(cases, [sg.rl.correlate(sg._shuffled(c, s))[0] for c in cases])[0])
+                metrics = cl.shuffle_collapsed(base, shuffled)["metrics"].values()
+                rates.append((all(m["ok"] for m in metrics), max(m["shuffled"] or 0 for m in metrics)))
+            print(f"SIMULATED {name}, {label}: {base['matched']} of {base['n_gradable']} links, {base['n_predicted']} drawn; "
+                  f"key_shuffle collapses at {sum(ok for ok, _ in rates)} of {seeds} seeds, worst rate "
+                  f"{max(r for _, r in rates)}", flush=True)
 
 
 def test_forged_keys(tmp: Path):
-    convs = conversations(2, 4, 3)
+    convs = conversations(2, 4, 3, udp=(2,))
     good, _ok, case = alone(sg.load_network(write(tmp / "good", zeek_logs(convs), truth_doc(convs)), 0))
     n = good["pooled"]["n_gradable"]
     check((n, good["pooled"]["matched"], good["pooled"]["n_predicted"]) == (16, 16, 16), f"baseline ({good['pooled']})")
@@ -276,7 +355,8 @@ def test_truth_file():
         "bad address": {**good, "conversations": [{**conv, "a": ["host", 1]}]},
         "same endpoint twice": {**good, "conversations": [{**conv, "a": conv["b"]}]},
         "time backwards": {**good, "conversations": [{**conv, "last_ms": conv["first_ms"] - 1}]},
-        "bad marker": {**good, "storylines": ["attack"]}, "no reader": {**good, "source": {"sha256": "0" * 64, "reader": ""}},
+        "bad marker": {**good, "storylines": ["attack"]}, "a Windows marker": {**good, "storylines": ["FBLAB-S1"]},
+        "no reader": {**good, "source": {"sha256": "0" * 64, "reader": ""}},
         "repeated JSON key": json.dumps(good)[:-1] + ', "simulated": false}',
     }.items():
         check(refused(doc), f"NEGATIVE: a truth file with {name} is refused")
@@ -289,8 +369,7 @@ def test_truth_file():
     check(truth.label(nt.seen("zeek_json", {**row, "id.orig_p": None}))[0] is None, "a record without a port has no label")
 
 
-def test_process_split(tmp: Path):
-    folder, _wl = kit.build_capture(tmp / "split", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False)
+def test_process_split(folder: Path):
     records = g.load_capture(folder, 0, "machine-1")["records"]
     known = sg.plan_markers()
 
@@ -347,16 +426,23 @@ def test_cli(tmp: Path, windows: Path, network: Path):
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", type=int, default=0, help="also sweep key_shuffle over this many seeds (minutes)")
+    n_seeds = ap.parse_args().seeds
     test_truth_file()
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        for i, test in enumerate((test_gate, test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed,
-                                  test_process_split)):
+        win = windows_capture(root)
+        test_process_split(win)
+        test_gate(root, win)
+        for i, test in enumerate((test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed)):
             (root / str(i)).mkdir()
             test(root / str(i))
+        if n_seeds:
+            seed_sweep(root, win, n_seeds)
     if FAILS:
         for f in FAILS:
             print("FAIL:", f.encode("ascii", "replace").decode())
         sys.exit(1)
-    print("[OK] storyline gate, SIMULATED captures only: both bases clear the unchanged gate, forged flow keys grade wrong, "
+    print("[OK] storyline gate, SIMULATED captures only: both bases clear the gate, forged flow keys grade wrong, "
           "shuffled keys collapse, and a missing, refused, ambiguous or unlisted truth is never counted as correct")

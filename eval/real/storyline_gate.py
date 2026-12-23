@@ -5,6 +5,11 @@
 can never clear the gate's bars for storylines and bases. This tool adds what is missing and changes nothing else: the
 gate (``causal_links.gate``), its thresholds, the rules, ws2, ws4 and ws8 run as they are.
 
+VARIANTS OF ONE ATTACK ARE ONE STORYLINE (ADR-012, owner decision 2026-12-23). Every network marker (``FBLAB-N<n>``) is a
+variant of one attack, a DNS tunnel, so the gate counts all of them as ONE storyline, for the number of storylines and
+for the 40 % share. ``storylines`` in the result still shows each marker. Each Windows marker (``FBLAB-S<n>``) counts as
+one; the kit's five repeat ONE process tree, and whether they may count as five is open (the design note, section 8).
+
 INPUT
     ``--capture DIR``   an RD1 Windows capture folder (``rd1_capture_grade.load_capture``), basis ``process_tree``.
     ``--network DIR``   a network capture folder, basis ``network_flow``: sensor logs as the sensor wrote them (one JSON
@@ -28,8 +33,8 @@ is reported (``outside.correct_not_counted``) and counts for nothing. Wrong link
 pooled precision and in the precision of their basis. The same bytes cannot be graded twice: two folders with one
 Windows record file or one packet file are refused, because one conversation seen by two sensors is one piece of evidence.
 
-WHAT THE VERDICT DOES NOT SAY. ``causal_links.gate`` asks for enough links and a collapsing ``key_shuffle``. It sets no
-floor for precision or recall, so ``pooled`` must be read with it.
+WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
+independent". The gate's quality floors hold for the POOLED links; ``pooled.per_basis`` shows a weak basis.
 
 Usage::
 
@@ -66,9 +71,11 @@ SENSOR_FILES = {"eve.json": "suricata_eve", "conn.log": "zeek_json", "dns.log": 
                 "modbus.log": "zeek_json", "modbus_detailed.log": "zeek_json"}
 BASIS = "network_flow"
 OUTSIDE = "outside-storylines"
+#: The one storyline all network markers count as.
+NETWORK_ATTACK = "FBLAB-N: DNS tunnel"
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
 SHUFFLE_SEED = 7
-_ROOT = re.compile(rf"\b({nt.MARKER.pattern}) storyline root\b")
+_ROOT = re.compile(r"\b(FBLAB-[A-Z][0-9]{1,3}) storyline root\b")
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +302,18 @@ def _grade(cases: list, emitted_of: list) -> tuple:
     return [cl.grade_storyline(m, p["emitted"], p["truth"], p["items"]) for m, p in sorted(parts.items())], confirmed
 
 
+def _counted_as(name: str) -> str:
+    return NETWORK_ATTACK if nt.MARKER.fullmatch(name) else name
+
+
+def _by_attack(results: list) -> list:
+    """The per-marker results as the gate counts them: one result per attack, variants merged."""
+    groups: dict = defaultdict(list)
+    for r in results:
+        groups[_counted_as(r["storyline"])].append(r)
+    return [{**cl.combine(rs), "storyline": name} for name, rs in groups.items()]
+
+
 def _per_basis(results: list) -> dict:
     """Links per basis, with the wrong links outside every storyline in the precision (``causal_links.combine`` cannot
     name the basis of a link it could not map)."""
@@ -326,7 +345,7 @@ def grade(captures: list, networks: list) -> dict:
     cases = [process_case(c, known) for c in captures] + [network_case(n) for n in networks]
     results, confirmed = _grade(cases, [rl.correlate(c["alerts"])[0] for c in cases])
     shuffled, _ = _grade(cases, [rl.correlate(_shuffled(c, SHUFFLE_SEED))[0] for c in cases])
-    gate = cl.gate(results, shuffled)
+    gate = cl.gate(_by_attack(results), _by_attack(shuffled))
     pooled = gate.pop("pooled")
     return {
         "schema": SCHEMA,
@@ -339,9 +358,10 @@ def grade(captures: list, networks: list) -> dict:
                 "status": "read", "source_sha256": n["truth"].source_sha256, "reader": n["truth"].reader,
                 "simulated": n["truth"].simulated, "conversations": len(n["truth"].conversations)}),
         } for n, case in zip(networks, cases[len(captures):])],
-        "storylines": {r["storyline"]: {k: r[k] for k in (
+        "storylines": {r["storyline"]: {"counted_as": _counted_as(r["storyline"]), **{k: r[k] for k in (
             "n_gradable", "n_predicted", "matched", "unmapped", "precision", "recall", "direction_accuracy", "coverage",
-            "per_basis")} for r in results if not r["storyline"].startswith(OUTSIDE)},
+            "per_basis")}} for r in results if not r["storyline"].startswith(OUTSIDE)},
+        "counted_storylines": {s: n for s, n in pooled["per_storyline_gradable"].items() if not s.startswith(OUTSIDE)},
         "outside": {"wrong_links": sum(r["n_predicted"] for r in results if r["storyline"].startswith(OUTSIDE)),
                     "correct_not_counted": confirmed},
         "not_gradable_steps": dict(sorted(Counter(
