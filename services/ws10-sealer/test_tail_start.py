@@ -23,6 +23,7 @@ Run: python services/ws10-sealer/test_tail_start.py
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -152,8 +153,8 @@ def with_v1_lines(root: Path) -> None:
 
 
 def with_catch_up_only(root: Path) -> None:
-    """The second of three checkpoints applied one caught-up leaf, whose document
-    has a newer version already: it changed no map record."""
+    """The second of three checkpoints applied two caught-up leaves, whose documents
+    have newer versions already: it changed no map record."""
     s = start(root, False)
     s.append("t1", OLDER, T0)
     s.tenant("t1").sync()
@@ -161,9 +162,9 @@ def with_catch_up_only(root: Path) -> None:
     (tdir(root) / st.INPUTS).unlink()
     accept(root, KEYS)
     s = start(root, False)
-    s.append("t1", [doc("o5", 2)], T0)
+    s.append("t1", [doc("o5", 2), doc("o4", 2)], T0)
     s.checkpoint("t1", T0)
-    s.add_catchup("t1", [(5, OLDER[5])], T0)
+    s.add_catchup("t1", [(5, OLDER[5]), (4, OLDER[4])], T0)
     s.checkpoint("t1", T0 + 1)
     s.append("t1", [doc("a")], T0)
     s.checkpoint("t1", T0 + 2)
@@ -368,6 +369,15 @@ def test_log_table(stores: Stores) -> None:
                 uncounted_line(root, newline=newline)
                 opens(root, fast, f"{name}: one checkpoint line more, newline {newline}", size=size, checkpoints=cps + 1)
             root = stores.copy(name)
+            uncounted_line(root, newline=False)
+            s = start(root, fast)
+            log = s.tenant("t1")
+            log.vouched = log.vouched or log.verify_files(log.verify_job()).ok
+            s.append("t1", [doc("next")], T0)
+            s.checkpoint("t1", T0 + 99)
+            check(len(log.checkpoints) == cps + 2, f"{name}: the next line goes after the one that got its newline")
+            s.close()
+            root = stores.copy(name)
             uncounted_line(root)
             add_leaves(tdir(root), 3)
             opens(root, fast, f"{name}: one checkpoint line and a batch more", size=size, checkpoints=cps + 1, cut_leaves=3,
@@ -519,7 +529,8 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         ("the last entry removed", every, cut),
         ("two entries removed", (CP, NO), lambda d: cut(d, 2)),
         ("only the last leaf removed", every, lambda d: (d / st.LEAVES).write_bytes((d / st.LEAVES).read_bytes()[:-32])),
-        ("only the last line removed", every, line(st.INPUTS, lambda ls: ls[:-1])),
+        ("only the last line removed", (*every, ONLY), line(st.INPUTS, lambda ls: ls[:-1])),
+        ("the last line without its newline", (*every, ONLY), line(st.INPUTS, lambda ls: ls[:-1] + [ls[-1][:-1]])),
         ("two waiting entries swapped", (CP,), swap),
         ("an entry put in between", (CP,), insert),
         ("a line turned into a gap", (CP,),
@@ -529,10 +540,10 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         ("a changed #from", every, from_line),
         ("leaves.bin gone", every, lambda d: (d / st.LEAVES).unlink()),
         ("inputs.log gone", every, lambda d: (d / st.INPUTS).unlink()),
-        ("a waiting catch-up line removed", (UP,), line(st.CATCHUP, lambda ls: ls[:-1])),
+        ("the last catch-up line removed", (UP, ONLY), line(st.CATCHUP, lambda ls: ls[:-1])),
         ("two catch-up lines swapped", (UP,), line(st.CATCHUP, lambda ls: [ls[0], ls[2], ls[1]])),
         ("a waiting catch-up line changed", (UP,), line(st.CATCHUP, lambda ls: ls[:2] + [ls[2].replace(b"o3", b"o9")])),
-        ("catchup.log gone", (UP,), lambda d: (d / st.CATCHUP).unlink()),
+        ("catchup.log gone", (UP, ONLY), lambda d: (d / st.CATCHUP).unlink()),
         ("the newest checkpoint line removed", (CP, UP), line(st.CHECKPOINTS, lambda ls: ls[:-1])),
         ("the newest checkpoint line replaced by the older one", (CP,), line(st.CHECKPOINTS, lambda ls: [ls[0], ls[0]])),
         ("the older checkpoint line removed", (CP,), line(st.CHECKPOINTS, lambda ls: ls[1:])),
@@ -545,7 +556,7 @@ def tampering() -> list[tuple[str, tuple[str, ...], Callable[[Path], Any]]]:
         ("a checkpoint line replaced by the one before it, in other bytes", (ONLY,),
          line(st.CHECKPOINTS, lambda ls: [ls[0], b" " + ls[0], ls[2]])),
         ("a copy of the older checkpoint line added", (CP,), line(st.CHECKPOINTS, lambda ls: ls + [ls[0]])),
-        ("a copy of the newest checkpoint line added", (CP,), line(st.CHECKPOINTS, lambda ls: ls + [ls[1]])),
+        ("a copy of the newest checkpoint line added", (CP, V1, ONLY), line(st.CHECKPOINTS, lambda ls: ls + [ls[-1]])),
         ("checkpoints.jsonl gone", (CP, UP), lambda d: (d / st.CHECKPOINTS).unlink()),
         ("tail.sig gone", every, lambda d: (d / TAIL).unlink()),
         ("tail.sig empty", every, lambda d: (d / TAIL).write_bytes(b"")),
@@ -886,6 +897,14 @@ def test_open_files(stores: Stores) -> None:
         got = r.service.handle_batch([leaf_msg("n", "t3"), leaf_msg("m", "t2")])
         check(isinstance(got[0], OSError) and "`nofile`" in str(got[0]) and got[1] is None and not r.fatal
               and not tdir(r.root, "t3").exists(), f"no room for a third: only its own messages wait ({got})")
+        with mock.patch.object(log_store.TenantLog, "_open", side_effect=OSError(5, "I/O error")), contextlib.suppress(OSError):
+            r.service.sealer.reopen("t2")
+        said = ""
+        try:
+            r.service.sealer.tenant("t3")
+        except OSError as exc:
+            said = str(exc)
+        check(r.service.sealer.awaiting_reopen() == ["t2"] and "`nofile`" in said, f"a log that waits for its reopen counts ({said})")
     check(r.service.handle_batch([leaf_msg("n", "t3")]) == [None], "with room again they are sealed")
     r.service.sealer.close()
     with limit(2):

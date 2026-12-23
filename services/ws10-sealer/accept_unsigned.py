@@ -25,8 +25,12 @@ from sealer import KeyMap
 from store_lock import StoreLock, StoreLocked
 
 EXIT_REFUSED = 2
-NOTE = """What waits for a checkpoint is accepted as it stands, once. Go on only if you know that this store comes from
+NOTE = """What waits for a checkpoint is accepted as it stands, once. What lies below the last checkpoint is not checked here,
+but by the full verify after the next start, as after every start. Go on only if you know that this store comes from
 before the upgrade (or, with --tenant, why this log is refused): a store whose records were removed looks the same."""
+
+NOT_ACCEPTED = ("The files of this log do not fit together, so WS-10 could not run on it: it is not accepted, and nothing "
+                "was changed. What to do: INTERFACE.md, The signed tail, \"When the command refuses a log\"")
 
 
 class Refused(RuntimeError):
@@ -84,6 +88,16 @@ class _Command:
         return log_store.TenantLog(self.root, tenant, self.keys.verify, lambda: self.keys.signer_for(tenant), fast=True,
                                    **kw)
 
+    def describe(self, tenant: str) -> None:
+        """Print the log as `--yes` would accept it. These are the checks of a
+        fast open: a start opens what passes them, and its full verify checks
+        what lies below the last checkpoint."""
+        try:
+            log = self.open(tenant, accept=True, dry=True)
+        except log_store.LogIntegrityError as exc:
+            raise Refused(f"{exc}. {NOT_ACCEPTED}") from None
+        print(_describe(tenant, log))
+
     def store(self, yes: bool) -> None:
         """Every log of a store that never had records."""
         if self.marker == tail_file.READY:
@@ -100,7 +114,7 @@ class _Command:
             return
         print(f"Logs without a signed tail record in {self.root}: {len(todo)}")
         for t in todo:
-            print(_describe(t, self.open(t, accept=True, dry=True)))
+            self.describe(t)
         if not yes:
             print(NOTE + "\nNothing was changed. To accept them, run the same command with --yes.")
             return
@@ -132,7 +146,7 @@ class _Command:
             print(f"A start refuses this log: {exc}")
         else:
             raise Refused(f"a start opens the log of tenant {ascii(tenant)}: there is nothing to accept")
-        print(_describe(tenant, self.open(tenant, accept=True, dry=True)))
+        self.describe(tenant)
         if not yes:
             print(NOTE + "\nNothing was changed. To accept it, run the same command with --yes.")
             return

@@ -506,8 +506,10 @@ class DocIndex:
                     coff += len(line)
                     frontier -= 1
         msize = self.map_path.stat().st_size if self.map_path.exists() else 0
-        if msize < self.records * st.MAP_REC:
-            raise IndexCorrupt(f"{st.MAP} is shorter than its last checkpoint says")
+        for name, size, end in ((st.INPUTS, isize, self.fwd_off), (st.CATCHUP, csize, self.back_off),
+                                (st.MAP, msize, self.records * st.MAP_REC)):
+            if size < end:
+                raise IndexCorrupt(f"{name} is shorter than its last checkpoint says")
         self.fwd_end, self.inputs_bytes, self.last_gap = fwd_end, off, last_gap
         self.frontier, self.catchup_bytes = frontier, coff
         return {"inputs_keep": off, "inputs_size": isize, "catchup_keep": coff, "catchup_size": csize,

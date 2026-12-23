@@ -849,12 +849,14 @@ class TenantLog:
         cut = "leaves not covered by the tail record"
         if upto is not None:
             n_leaves = min(n_leaves, upto.size)
+        short = f"{LEAVES} holds {n_leaves} leaves"
         # ADR-013 Amendment 1: a leaf past the last stored input is cut with the repairs below. A crash leaves
         # it before either was fsynced; with `accept` nothing on disk tells that from a line removed later.
         reach = self._index_precheck(n_leaves, lines=upto is None)
         if reach is not None and reach < n_leaves:
             n_leaves = reach
             cut = f"leaves without an input line in {seal_index.st.INPUTS}"
+            short = f"{seal_index.st.INPUTS} stops after {n_leaves} leaves"
         whole = n_leaves * sealing.HASH_SIZE
         counted = upto.checkpoints if upto is not None else None
         stream = self.log.stream(n_leaves, None if self._dry else self.dir / f".{NODES}.rebuild")
@@ -871,7 +873,7 @@ class TenantLog:
                             break
                         n += 1
                         cp = self._parse_line(line[:-1], n)
-                        self._verify_streamed(cp, prev, stream, n_leaves)
+                        self._verify_streamed(cp, prev, stream, n_leaves, short)
                         self.checkpoints._add(keep, f.tell(), cp)
                         prev = cp
                         keep = f.tell()
@@ -882,13 +884,13 @@ class TenantLog:
                 rest_cp = self._try_parse_line(rest, n + 1)
                 if rest_cp is not None:
                     try:
-                        self._verify_streamed(rest_cp, prev, stream, n_leaves)
+                        self._verify_streamed(rest_cp, prev, stream, n_leaves, short)
                     except LogIntegrityError:
                         rest_cp = None
             elif rest and n == counted:
                 rest_cp = self._uncounted(rest, n + 1)
                 if rest_cp is not None:
-                    self._verify_streamed(rest_cp, prev, stream, n_leaves)
+                    self._verify_streamed(rest_cp, prev, stream, n_leaves, short)
             stream.finish()
             surplus = self._index_replay(rest_cp, n_leaves, upto)
             if upto is not None:
@@ -1102,6 +1104,9 @@ class TenantLog:
             if last_start is not None:
                 try:
                     self.checkpoints._last = self._load_stored(line[:-1], len(self.checkpoints))
+                    if upto is None and len(self.checkpoints) > 1 and (       # no record says which line is the last
+                            why := _out_of_order(self.checkpoints._last, self.checkpoints[-2])):
+                        return f"the last checkpoint {why}"
                 except LogIntegrityError as exc:
                     return f"the last checkpoint does not load ({exc})"
         if counted is not None and len(self.checkpoints) < counted:
@@ -1232,14 +1237,13 @@ class TenantLog:
         this log until an operator removes it. Returns a note for the log."""
         return self._write_halt(reason)
 
-    def _verify_streamed(self, cp: dict, prev: dict | None, stream: tile_store.TreeStream, n_leaves: int) -> None:
+    def _verify_streamed(self, cp: dict, prev: dict | None, stream: tile_store.TreeStream, n_leaves: int, short: str) -> None:
         """Advance the leaf stream to `cp`'s tree size, then run every check a
-        stored checkpoint must pass."""
+        stored checkpoint must pass. `short`: which file ends at `n_leaves`."""
         size = cp.get("tree_size")
         if isinstance(size, int) and not isinstance(size, bool):
             if size > n_leaves:
-                raise LogIntegrityError(f"tenant {self.tenant_id!r}: {LEAVES} holds {n_leaves} leaves, "
-                                        f"but checkpoint {cp['_line']} covers {size}")
+                raise LogIntegrityError(f"tenant {self.tenant_id!r}: {short}, but checkpoint {cp['_line']} covers {size}")
             if size >= stream.tree.size:
                 stream.advance_to(size)
         self._validate(cp, prev)
@@ -1627,8 +1631,8 @@ class TenantLog:
         line comes after the line's fsync.
 
         A file of another size than the open log's poisons the log, as in
-        `append`: somebody else wrote to it, and only a reopen can say what.
-        A write that fails is undone (as in `append`). Any fsync failure, and
+        `append`: somebody else added to it or cut it, and only a reopen can say
+        what. A write that fails is undone (as in `append`). Any fsync failure, and
         any failure once the line is written, poisons the log (`LogPoisoned`):
         the line may or may not be on disk, and the next start decides by
         re-verifying it."""

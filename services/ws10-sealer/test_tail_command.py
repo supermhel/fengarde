@@ -10,7 +10,9 @@
      yet, or lost by a failed fsync, so that only the page cache has them. The
      same command again ends in a store that opens with every entry.
   3. What it refuses, without a change on disk. The list names every cut and
-     move, in the same words with and without `--yes`.
+     move, in the same words with and without `--yes`. What `--yes` accepts, the
+     next start runs: every damaged store of `test_tail_start.py`, in both forms.
+     The exceptions are `BELOW`, found by the full verify after that start.
   4. `--tenant ID`: one log that a start refuses, for each reason; a crash at
      every call; what it refuses.
   5. The options and exit codes of `main.py`, with an Ed25519 key.
@@ -57,6 +59,7 @@ import main as ws10  # noqa: E402
 import sealer as sl  # noqa: E402
 import tail_file  # noqa: E402
 import tail_record  # noqa: E402
+import test_tail_start as starts  # noqa: E402
 from fault_disk import FaultDisk, Stop, close_logs, snapshot, temp_store  # noqa: E402
 
 FAILS: list[str] = []
@@ -446,6 +449,91 @@ def test_list(tmp: Path, origin: Path) -> None:
     listed(root, "t1", "--tenant, input lines removed", (*every, "checkpoints.jsonl: kept a complete", f"{TAIL}: kept as"))
 
 
+# Below the last checkpoint: neither the command nor a start reads it before the full verify (Part 4 of the amendment).
+BELOW = {"a leaf under a checkpoint changed", "the older checkpoint line removed",
+         "a checkpoint line replaced by the one before it", "a checkpoint line replaced by the one before it, in other bytes"}
+
+
+def test_accepted_runs(tmp: Path) -> tuple[int, int]:
+    """Every damaged store either ends in a log that the next start opens, the full
+    verify passes and a checkpoint covers, or is refused and left as it is."""
+    stores, got, halted = starts.Stores(tmp), {0: 0, 2: 0}, set()
+
+    def runs(root: Path, who: str) -> bool:
+        """False: the full verify halted it, and nothing was signed."""
+        signed = tdir(root, "t1") / st.CHECKPOINTS
+        before = signed.read_bytes() if signed.exists() else b""
+        r = starts.Running(root)
+        log = r.service.sealer.tenant("t1")
+        check(log.repairs == [], f"{who}: accepted, and the next start has nothing to repair ({log.repairs})")
+        if r.halted():
+            check(r.fatal and not log.vouched and signed.read_bytes() == before, f"{who}: halted, and nothing signed ({r.fatal})")
+            r.service.sealer.close()
+            return False
+        check(log.vouched and not r.fatal, f"{who}: accepted, and the full verify passes ({r.fatal})")
+        acks = r.service.handle_batch([starts.leaf_msg("after")])
+        log = r.service.sealer.tenant("t1")
+        r.service.sealer.checkpoint("t1", T0 + 99)
+        check(acks == [None] and log.last_checkpoint is not None and log.last_checkpoint["tree_size"] == log.size,
+              f"{who}: accepted, and sealed on ({acks})")
+        r.service.sealer.close()
+        return True
+    for what, names, change in starts.tampering():
+        for name in names:
+            for tenant in ("t1", None):
+                root = stores.copy(name)
+                d = tdir(root, "t1")
+                change(d)
+                who = f"{name}: {what}, then {'--tenant' if tenant else 'the upgrade'}"
+                if all((d / p.name).exists() and p.read_bytes() == (d / p.name).read_bytes()
+                       for p in tdir(stores.tmp / name, "t1").iterdir() if p.name != TAIL):
+                    continue                     # only the record is damaged: test_one_log
+                if tenant is None:               # the same files as a WS-10 without tail records leaves them
+                    (root / tail_file.MARKER).unlink()
+                    if tail_file.exists(d):
+                        (d / TAIL).unlink()
+                    if (d / st.CHECKPOINTS).exists():
+                        (d / st.CHECKPOINTS).write_bytes((d / st.CHECKPOINTS).read_bytes().replace(b',"tail":1', b""))
+                before = snapshot(root)
+                code, said = command(root, tenant=tenant)
+                got[code] += 1
+                if code:
+                    check(snapshot(root) == before, f"{who}: refused, and nothing changed")
+                    check("there is nothing to accept" in said or "INTERFACE.md" in said, f"{who}: says what to do ({said})")
+                    continue
+                try:
+                    if not runs(root, who):
+                        halted.add(what)
+                except Exception as exc:  # noqa: BLE001 -- a failure of the test
+                    check(False, f"{who}: accepted, but the next start does not run ({exc!r})")
+    check(halted == BELOW, f"only damage below the last checkpoint waits for the full verify ({halted ^ BELOW})")
+    # nothing waits, and the last input line is gone: which file it names, and the two ways on (INTERFACE.md)
+    def cut(name: str) -> Path:
+        root = stores.copy(starts.ONLY)
+        (root / tail_file.MARKER).unlink()
+        d = tdir(root, "t1")
+        (d / TAIL).unlink()
+        (d / st.CHECKPOINTS).write_bytes((d / st.CHECKPOINTS).read_bytes().replace(b',"tail":1', b""))
+        starts.set_lines(d / name, starts.lines_of(d / name)[:-1])
+        return root
+    root = stores.copy(starts.ONLY)
+    starts.set_lines(tdir(root, "t1") / st.INPUTS, starts.lines_of(tdir(root, "t1") / st.INPUTS)[:-1])
+    check(command(root, tenant="t1")[0] == 2, "--tenant refuses it")
+    tdir(root, "t1").rename(stores.tmp / "aside")
+    check(runs(root, "--tenant refused, and the log moved out"), "then the next start runs without the command")
+    for name in (st.INPUTS, st.CATCHUP):
+        root = cut(name)
+        code, said = command(root)
+        check(code == 2 and f"{name} " in said and st.LEAVES not in said, f"{name} is the file at fault ({said})")
+        shutil.copy(tdir(stores.tmp / starts.ONLY, "t1") / name, tdir(root, "t1") / name)
+        check(command(root)[0] == 0 and runs(root, f"{name} put back"), f"with the original {name} back it is accepted")
+        root = cut(name)
+        tdir(root, "t1").rename(stores.tmp / f"aside-{name}")
+        check(command(root)[0] == 0 and runs(root, f"{name}: a new log for the tenant"),
+              "with the log's directory moved out of the store the command and the next start go on")
+    return got[0], got[2]
+
+
 # --- 4. one log -----------------------------------------------------------------------------------------
 
 def test_one_log(tmp: Path, origin: Path) -> int:
@@ -568,6 +656,8 @@ def main() -> int:
         test_refusals(tmp, origin)
         test_list(tmp, origin)
         lap("refusals and the list")
+        (tmp / "damaged").mkdir()
+        lap("%d damaged stores accepted, %d refused" % test_accepted_runs(tmp / "damaged"))
         n += test_one_log(tmp, origin)
         lap("one log")
         test_main(tmp)
