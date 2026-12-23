@@ -17,11 +17,11 @@ recommendation and stands only once the owner has accepted the table.
 
 | # | Question | Options | What a user of the product notices | Recommendation |
 |--:|---|---|---|---|
-| 1 | Where does a plain syslog line go (`generic_syslog`, D5)? | A: Base Event 0/99. B: Process Activity 1007/1. | With A, an ordinary log line is shown as a general event instead of as a program being started. | A: B needs a process the line may not have. A needs category 0 in our schema. |
-| 2 | Where does "directory object changed" go (Windows 5136, D5)? | A: Entity Management 3004/3. B: User Management 3007/2. | With A, a changed computer or policy is listed as a changed object, not as a changed user account. | A |
-| 3 | How is a firewall allow or deny written? | A: Traffic 4001/6 plus `action_id` Allowed/Denied. B: Open 4001/1 and Refuse 4001/5. | With A, every firewall line says plainly "allowed" or "blocked", and the firewall alerts keep firing. | A: with B, "refused" means a closed port upstream and teardown lines are called "open". |
+| 1 | Where does a plain syslog line go (`generic_syslog`, D5)? | A: Base Event 0/99. B: Process Activity 1007/1. | With A, OCSF tools read an ordinary log line as a general event, not a program start; our console shows 0 until the class has a label. | A: B needs a process the line may not have. A needs category 0 in our schema. |
+| 2 | Where does "directory object changed" go (Windows 5136, D5)? | A: Entity Management 3004/3. B: User Management 3007/2. | With A, OCSF tools read a changed computer or policy as a changed object, not a changed user; our console shows 3004 until the class has a label. | A |
+| 3 | How is a firewall allow or deny written? | A: Traffic 4001/6 plus `action_id` Allowed/Denied. B: Open 4001/1 and Refuse 4001/5. | With A, OCSF tools read each firewall line as allowed or blocked (teardown and other non-deny Cisco lines count as allowed); the port-scan alerts stop counting Modbus frames. | A: with B, "refused" means a closed port upstream and teardown lines are called "open". |
 | 4 | Where do database grants and user changes go? | A: stay in Datastore Activity as 6005/99 named "Privileged Op". B: move to user and permission classes. | With A, the database alerts work as before; other security tools see these only as "other database action". | A now, B as its own task (reason in the notes). |
-| 5 | What is an action the parser does not recognise (cloudtrail, m365, n8n, vmware, mcp, db)? | A: 99 Other. B: keep Read / Query. | With A, an unknown action is shown as "other" and no longer as a harmless read. | A, with the database rule change in the notes. |
+| 5 | What is an action the parser does not recognise (cloudtrail, m365, n8n, vmware, mcp, db)? | A: 99 Other. B: keep Read / Query. | With A, an unknown action is recorded as "other" (600399, database 600599), not as a read. | A, with the database rule change in the notes. |
 | 6 | How is "a Windows service was installed" written (4697 / 7045)? | A: Windows extension class 201004/1. B: Process Activity 1007/99. | With A, other tools recognise a new Windows service as exactly that, not as an unnamed program event. | A: B needs a process the record does not describe. A needs the category formula changed in two places. |
 
 ## How to read the table
@@ -256,6 +256,8 @@ required attributes but **not** these constraints, so its counts do not include 
   Modbus frames today (4001/6); selecting `action_id` 2 (Denied) no longer does, which the PR must state.
 - **Firewall verdicts.** `action_id` belongs to the `security_control` profile, which each event must then list.
   Rules would select `action_id` instead of activity 6 or 7.
+- **Console labels.** The console's event view shows a class by its label, or by its number if it has none, and does not
+  show `action_id`. Every parser PR that brings in a new class adds its label there in the same PR.
 - **Two stale statements found while reading the parsers, not fixed here.** `contracts/ocsf-classes.md` says 3003/3 is
   "reserved: no parser emits it" and `ocsf-profile.json` has no such activity, but `siemens_netsyslog` and
   `ruggedcom_ros` emit it. `ocsf-profile.json` `emitted_by` for 3002 and 3003 also omits these two parsers.
