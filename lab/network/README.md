@@ -39,10 +39,9 @@ sensor failed, `python lab/network/start.py sensors <run>` reads the same record
 earlier output stays, a sensor with a sound reading is not run again, and the images must be those of the recording. A
 reading is sound only if it also reaches the last packet (within 5 s).
 
-If `INCOMPLETE.txt` names a reason that was a mistake of the reader, since fixed, keep the capture files as they are,
-rename the file to `INCOMPLETE.reader-mistake.txt` (never delete it) and run `check.py` again: a run that is then
-complete counts by its own start time like any other, and the report names it, the old reason, the fixing commit and,
-if a later capture was graded before, both results.
+A run with an `INCOMPLETE.txt` never becomes complete, also when the reason was a mistake of the reader that has been
+fixed since. Otherwise somebody could choose, with the results in view, which run is the first. Keep it, report it with
+its reason and the fixing commit, and record again.
 
 **The trial comes first.** One connection, two bursts 12 minutes apart: Zeek must give it one `uid` (`TRIAL.txt`).
 Beside it, in short form: the 16 closed ports, the second server, one source port used twice, the background client. A
