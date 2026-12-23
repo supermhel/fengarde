@@ -1122,6 +1122,31 @@ try:
         stray(wc, st.NODES)
         (expect_sealed if damage is None else expect_halt)(wc, f"{what}, I/O errors first", io_errors_first)
 
+    # one read error on the index files during the reopen is no verdict either: retried, and compared all the same
+    def read_error_at(owner, name: str) -> Callable[[WaitCase], dict]:
+        def step(wc: WaitCase) -> dict:
+            with mock.patch.object(owner, name, side_effect=OSError(5, "Input/output error")) as broken:
+                acks = wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+                check(broken.called and acks[0] is not None and not wc.fatal
+                      and wc.service.counters["reopen_errors"] == 1,
+                      f"{name}: a read error during the reopen is no verdict ({broken.called}, {wc.fatal})")
+            return operate(wc)
+        return step
+    for n, (owner, name) in enumerate([(seal_index, "last_line_index"), (seal_index.DocIndex, "scan_rest")]):
+        for what, damage in (changes[0], changes[-1]):
+            wc = WaitCase(f"read{n}-{bool(damage)}", "forward", False)
+            if damage is not None:
+                damage(wc)
+            stray(wc, st.NODES)
+            (expect_sealed if damage is None else expect_halt)(wc, f"{what}, a read error in {name}",
+                                                                read_error_at(owner, name))
+        # at a start a read error still refuses, and a file that is gone is still a verdict
+        wc = WaitCase(f"start{n}", "forward", False)
+        for failure, expected in ((OSError(5, "Input/output error"), OSError),
+                              (FileNotFoundError(2, "gone"), log_store.LogIntegrityError)):
+            with mock.patch.object(owner, name, side_effect=failure):
+                check(raises(expected, fresh, wc.root) is not None, f"{name} at a start: {expected.__name__}")
+
     # a write that fails after its leaves are in the file: the files hold more than was fsynced. The rest was
     # never acked, so it is cut and comes again; a change below it is refused as in a log of the right size
     for n, (what, damage) in enumerate(changes):

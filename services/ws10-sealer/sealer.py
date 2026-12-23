@@ -151,7 +151,16 @@ class Sealer:
         return log
 
     def tenant(self, tenant_id: str) -> log_store.TenantLog:
-        return self._logs.get(tenant_id) or self._open(tenant_id)
+        """The tenant's open log. Without one, this creates it: every log under
+        `root` was opened at construction, so one that lies there now is
+        refused (`log_store.refuse_existing_log`). A log dropped by `reopen`
+        (`_held`) is opened again."""
+        log = self._logs.get(tenant_id)
+        if log is not None:
+            return log
+        if tenant_id not in self._held:
+            log_store.refuse_existing_log(self.root, tenant_id)
+        return self._open(tenant_id)
 
     def open_log(self, tenant_id: str) -> log_store.TenantLog | None:
         """The tenant's open log, or None; never opens one."""

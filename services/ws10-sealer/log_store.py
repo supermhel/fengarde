@@ -24,6 +24,13 @@ refused is left exactly as it was found):
   it is a complete, valid, correctly signed checkpoint; otherwise it is moved to
   `checkpoints.jsonl.torn-<ns>` and cut.
 Every repair is listed in `TenantLog.repairs`; nothing is cut silently.
+Every open then writes the last checkpoint line again, the same bytes in place,
+and fsyncs it (`_rewrite_last_checkpoint`).
+
+The `tenant` file is written under another name and renamed; an empty one in a
+directory without leaves and checkpoints is replaced. A running sealer opened
+every log at its start, so a tenant's first message may only create one
+(`refuse_existing_log`, `HALT`).
 
 A write that fails part-way (a full disk, an I/O error) is undone: the file is
 truncated back to its last good size. If even that fails, the log is poisoned
@@ -52,6 +59,8 @@ the log opened in its place must hold exactly that. What lies beyond it on disk
 was never fsynced, so never acknowledged: it is cut, and its messages come again.
 Anything missing or different is refused: with `HALT` (:class:`LogChanged`), or,
 where a leaf no longer fits its stored input, as a log that does not verify.
+An I/O error while a reopen reads the files is no verdict: the reopen is retried
+with the same comparison.
 
 Memory is bounded (the tile store, ADR-013): the tree lives in `leaves.bin` and
 `nodes.bin` with only its O(log n) right frontier in memory (`tile_store`), and
@@ -191,15 +200,58 @@ def is_tenant_dir_name(name: str) -> bool:
     return _TENANT_DIR_RE.fullmatch(name) is not None
 
 
+def _no_tenant_id(d: Path) -> bool:
+    """No tenant file, or an empty one (a first write that failed), in a
+    directory without leaves and checkpoints."""
+    tfile = d / TENANT_FILE
+    if (d / LEAVES).exists() or (d / CHECKPOINTS).exists():
+        return False
+    return not tfile.exists() or tfile.stat().st_size == 0
+
+
+def refuse_existing_log(root: Path, tenant_id: str) -> None:
+    """For a running sealer's first use of a tenant, which may only create a
+    log: if the tenant's directory already holds leaves or checkpoints, write
+    `HALT` there and raise. An I/O error stays an `OSError`."""
+    d = tenant_dir(root, tenant_id)
+    found = []
+    for name in (LEAVES, CHECKPOINTS):
+        try:
+            if (d / name).stat().st_size:
+                found.append(name)
+        except FileNotFoundError:
+            pass
+    if not found or (d / HALT).exists():          # a halted log: the open refuses it with its own reason
+        return
+    reason = (f"tenant {tenant_id!r}: {d} already holds {' and '.join(found)}, but the running sealer has no open "
+              "log for this tenant; a first message may only create a log")
+    raise LogIntegrityError(f"{reason}; {_write_halt_file(d, reason)}")
+
+
+def _write_halt_file(d: Path, reason: str) -> str:
+    """`HALT` with the reason, fsynced, then the directory. Returns a note for
+    the error message."""
+    try:
+        with open(d / HALT, "wb") as f:
+            f.write(reason.encode("utf-8") + b"\n")
+            _fsync(f)
+        _fsync_dir(d)
+    except OSError as exc:
+        return (f"writing {HALT} failed too ({exc!r}), so it may not survive a restart: an operator must check "
+                f"the disk and {LEAVES} before the sealer starts again")
+    return f"{HALT} written: the log refuses to open until an operator removes it"
+
+
 def read_tenant_id(d: Path) -> str | None:
     """The tenant id stored in a tenant directory, checked against the
     directory's name. None for a directory a crash left before its tenant file
     was written (it then holds no log)."""
     tfile = d / TENANT_FILE
+    if _no_tenant_id(d):
+        return None
     if not tfile.exists():
         if (d / LEAVES).exists() or (d / CHECKPOINTS).exists():
             raise LogIntegrityError(f"{d} holds a log but no tenant file")
-        return None
     try:
         tid = tfile.read_bytes().decode("utf-8")
         expected = tenant_dir(d.parent, tid).name
@@ -365,7 +417,6 @@ class TenantLog:
         self.repairs: list[str] = []
         self.nodes_rebuilt = 0                   # nodes.bin hashes rewritten or cut at open (derived data)
         self._poisoned: str | None = None
-        self.durable_size = 0                    # leaves the last successful fsync of leaves.bin covered
         self.cut_back_failed: str | None = None
         self.vouched = True                      # False after a fast open, until verify_files passes
         self.open_mode = "full"
@@ -386,15 +437,17 @@ class TenantLog:
         if new_dir:
             _fsync_dir(self.dir.parent)
         tfile = self.dir / TENANT_FILE
-        if tfile.exists():
+        if tfile.exists() and not _no_tenant_id(self.dir):
             stored = tfile.read_bytes()
             if stored != self._tenant_raw:
                 raise LogIntegrityError(f"{self.dir} belongs to tenant {stored.decode('utf-8', 'replace')!r}, "
                                         f"not {self.tenant_id!r}")
-        else:
-            with open(tfile, "xb") as f:
+        else:   # written whole or not at all: under another name, then renamed
+            tmp = self.dir / f".{TENANT_FILE}.new"
+            with open(tmp, "wb") as f:
                 f.write(self._tenant_raw)
                 _fsync(f)
+            os.replace(tmp, tfile)
             _fsync_dir(self.dir)
         halt = self.dir / HALT
         if halt.exists():
@@ -405,6 +458,12 @@ class TenantLog:
             raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
                                     f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
                                     f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
+
+    @property
+    def durable_size(self) -> int:
+        """Leaves the last successful fsync covered: what a reopen keeps. One
+        value with `held`, so the two cannot drift apart."""
+        return self.held.size
 
     def _holding(self) -> Held:
         size, frontier = self.log.frontier()
@@ -516,7 +575,7 @@ class TenantLog:
         try:
             self.index.read_header()
             last = seal_index.last_line_index(self.index.inputs_path)
-        except (seal_index.IndexCorrupt, OSError) as exc:
+        except (seal_index.IndexCorrupt, FileNotFoundError) as exc:   # any other OSError is no verdict
             raise self._index_error(exc) from None
         assert self.index.N is not None
         if n_leaves < self.index.N:
@@ -544,7 +603,7 @@ class TenantLog:
             finally:
                 if leaves is not None:
                     leaves.close()
-        except (seal_index.IndexCorrupt, OSError) as exc:
+        except (seal_index.IndexCorrupt, FileNotFoundError) as exc:   # any other OSError is no verdict
             raise self._index_error(exc) from None
 
     def _index_repair(self, rest: dict | None) -> None:
@@ -611,7 +670,7 @@ class TenantLog:
         # fsynced (it died between append and sync): fsync them now, inputs first
         # as in `sync`, so every leaf an open log holds is durable with its input.
         # A failure here refuses the log: retrying could report success over pages
-        # the kernel dropped.
+        # the kernel dropped. The last checkpoint line is written again too.
         for path in (self.index.inputs_path, self.index.catchup_path, self.dir / LEAVES):
             if self.size == 0 or not path.exists():
                 continue
@@ -621,7 +680,25 @@ class TenantLog:
             except OSError as exc:
                 raise LogIntegrityError(f"tenant {self.tenant_id!r}: fsync of {path.name} at open failed ({exc!r}); "
                                         "what is on disk is unknown") from None
-        self.durable_size = self.size
+        self._rewrite_last_checkpoint()
+
+    def _rewrite_last_checkpoint(self) -> None:
+        """Write the last checkpoint line again, the same bytes in place, and
+        fsync. After a failed fsync of `checkpoints.jsonl` the line can be
+        readable from the page cache and never have reached the disk; a plain
+        fsync would report success without writing it. An error stays an
+        `OSError`: a retry writes the bytes again, so it can be trusted."""
+        path = self.dir / CHECKPOINTS
+        if not path.exists() or not path.stat().st_size:
+            return
+        with open(path, "r+b", buffering=0) as f:
+            start = max(0, os.fstat(f.fileno()).st_size - MAX_CHECKPOINT_LINE - 1)
+            f.seek(start)
+            tail = f.read()
+            last = tail.rfind(b"\n", 0, len(tail) - 1) + 1       # the byte after the newline before the last
+            f.seek(start + last)
+            _write_all(f, tail[last:])
+            os.fsync(f.fileno())
 
     def _open_fast(self) -> None:
         """The fast open (class docstring). Changes nothing on disk except the
@@ -916,7 +993,8 @@ class TenantLog:
             raise
 
     def sync(self) -> None:
-        """fsync `leaves.bin`; on success `durable_size` becomes `size`.
+        """fsync `leaves.bin`; on success `held`, and with it `durable_size`,
+        takes what the log holds.
         `write_checkpoint` calls it before writing, and WP-2b calls it after
         each batch, before acknowledging. A failure poisons the log
         (`LogPoisoned`, the OSError as its cause) and cuts `leaves.bin` back
@@ -936,7 +1014,6 @@ class TenantLog:
         except LogPoisoned as exc:
             self._cut_back_unsynced()
             raise LogPoisoned(self._poisoned) from exc.__cause__
-        self.durable_size = self.size
         self.held = self._holding()
 
     def _cut_back_unsynced(self) -> None:
@@ -971,15 +1048,7 @@ class TenantLog:
         the process, and a restart's fsync at open would succeed (the kernel
         reports a failed write once), so only a file stops the next start.
         Returns a note for the error message."""
-        try:
-            with open(self.dir / HALT, "wb") as f:
-                f.write(reason.encode("utf-8") + b"\n")
-                _fsync(f)
-            _fsync_dir(self.dir)
-        except OSError as exc:
-            return (f"writing {HALT} failed too ({exc!r}), so it may not survive a restart: an operator must check "
-                    f"the disk and {LEAVES} before the sealer starts again")
-        return f"{HALT} written: the log refuses to open until an operator removes it"
+        return _write_halt_file(self.dir, reason)
 
     # --- the publish watermark (a hint, not evidence) ---------------------------
     def read_published(self) -> int | None:

@@ -27,7 +27,16 @@ Covers:
 - keygen writes the key once (mode 0400 on POSIX), never overwrites it, never
   prints it; `main` refuses a key file with group/other bits, OpenSearch
   settings in prod, and a key file that is not an Ed25519 key (exit 2);
-- the tick loop survives a failing tick and stops on shutdown.
+- the tick loop survives a failing tick and stops on shutdown;
+- a failed first write of the `tenant` file does not block later starts, and a
+  wrong tenant file is still refused;
+- an exception inside `sync` followed by a failed fsync leaves no difference
+  between what counts as durable and what a reopen keeps;
+- a checkpoint line whose fsync failed is written again at a reopen and at a
+  start, so a later power cut leaves no hole (`fault_disk.py`);
+- the first message for a tenant without an open log may only create one: files
+  placed while the service runs are refused with `HALT`; a creation that failed
+  halfway, and a reopen or its retry, go on.
 
 Run: python services/ws10-sealer/test_poison_restart.py
 """
@@ -50,12 +59,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+from shared import sealing  # noqa: E402
 from shared.bus import Bus  # noqa: E402
 
+import fault_disk  # noqa: E402
 import insecure_test_signer  # noqa: E402
 import keygen  # noqa: E402
 import log_store  # noqa: E402
 import main as ws10  # noqa: E402
+import seal_index  # noqa: E402
+import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap  # noqa: E402
@@ -142,6 +155,209 @@ def run_main(env: dict[str, str]) -> subprocess.CompletedProcess:
     full.update(env)
     return subprocess.run([sys.executable, str(HERE / "main.py")], cwd=str(HERE), env=full,
                           capture_output=True, text=True, timeout=60)
+
+
+def send(p: Proc, tenant: str, doc_id: str = "e0") -> Any:
+    return p.service.handle_batch([leaf_msg(tenant, doc_id)])[0]
+
+
+def tenant_file_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    # --- 16. a first write of the tenant file that fails does not block later starts
+    real_open = open
+    for name, part in (("no-space", b""), ("torn", b"ga")):
+        def failing(path: Any, mode: str = "r", *a: Any, part: bytes = part, **kw: Any) -> Any:
+            if Path(path).name.lstrip(".").startswith(log_store.TENANT_FILE) and mode in ("wb", "xb"):
+                with real_open(path, mode) as f:
+                    f.write(part)
+                raise OSError(28, "No space left on device")
+            return real_open(path, mode, *a, **kw)
+        p = Proc(tmp / name, signer, now)
+        with mock.patch.object(log_store, "open", failing, create=True):
+            err = send(p, "gamma")
+        check(isinstance(err, OSError), f"{name}: the tenant file is not written, the message not acked ({err!r})")
+        p.stop()
+        p = Proc(tmp / name, signer, now)
+        check(send(p, "gamma") is None and not p.fatal, f"{name}: after a restart the tenant is sealed ({p.fatal})")
+        p.stop()
+    empty = tmp / "empty"                           # what a crash, or the code before this, left behind
+    d = log_store.tenant_dir(empty, "gamma")
+    d.mkdir(parents=True)
+    (d / log_store.TENANT_FILE).write_bytes(b"")
+    p = Proc(empty, signer, now)
+    check(send(p, "gamma") is None and (d / log_store.TENANT_FILE).read_bytes() == b"gamma",
+          f"an empty tenant file without a log: replaced ({p.fatal})")
+    p.stop()
+    for bad, with_log in ((b"", True), (b"other", True), (b"other", False)):
+        root = tmp / f"bad-{bad!r:.3}{with_log}"
+        d = log_store.tenant_dir(root, "gamma")
+        d.mkdir(parents=True)
+        if with_log:
+            (d / log_store.LEAVES).write_bytes(bytes(32))
+        (d / log_store.TENANT_FILE).write_bytes(bad)
+        refused = False
+        try:
+            log_store.TenantLog(root, "gamma", ws10.load_trusted(signer).verify)
+        except log_store.LogIntegrityError:
+            refused = True
+        check(refused and (d / log_store.TENANT_FILE).read_bytes() == bad,
+              f"tenant file {bad!r}, log {with_log}: refused as before, left as it is")
+
+
+
+def held_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    # --- 17. an exception inside sync, then a failed fsync: nothing counts as
+    # durable that the reopen would cut, and no HALT
+    real_set = log_store.TenantLog.__setattr__
+
+    def no_durable(log: Any, name: str, value: Any) -> None:
+        if name == "durable_size":
+            raise MemoryError()
+        real_set(log, name, value)
+    between: tuple[tuple[str, Any], ...] = (("noting held fails", lambda: mock.patch.object(log_store.TenantLog, "_holding",
+                                                              side_effect=MemoryError())),
+               ("a second value fails", lambda: mock.patch.object(log_store.TenantLog, "__setattr__", no_durable)))
+    for n, (what, broken) in enumerate(between):
+        p = Proc(tmp / f"held{n}", signer, now)
+        check(send(p, "gamma") is None, "sealed")
+        tl = p.sealer.tenant("gamma")
+        p.sealer.append("gamma", [sealing.doc_leaf_input("gamma", "event", "i1", "0" * 64)], T0)
+        with broken():
+            try:
+                tl.sync()
+            except MemoryError:
+                pass
+        check(tl.durable_size == tl.held.size, f"{what}: one value ({tl.durable_size}, {tl.held.size})")
+        held = tl.held.size
+        real, fake = failing_fsync(2)               # inputs.log, then leaves.bin
+        with mock.patch.object(log_store.os, "fsync", fake):        # type: ignore[attr-defined]
+            try:
+                tl.sync()
+            except log_store.LogPoisoned:
+                pass
+        check(tl.poisoned is not None, f"{what}: the second fsync fails")
+        try:
+            size = p.sealer.reopen("gamma").size
+        except log_store.LogIntegrityError as exc:
+            size = -1
+            check(False, f"{what}: the reopen does not refuse the log ({exc})")
+        check(size == held and not (log_store.tenant_dir(tmp / f"held{n}", "gamma") / log_store.HALT).exists(),
+              f"{what}: no HALT, and the log holds what counted as durable ({size}, {held})")
+        p.stop()
+
+
+def checkpoint_line_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    # --- 19. a checkpoint line whose fsync failed is written again at the next open
+    def add(s: Any, doc_id: str) -> None:
+        s.append("gamma", [sealing.doc_leaf_input("gamma", "event", doc_id, "0" * 64)], T0)
+
+    def open_store(root: Path, **kw: Any) -> Any:
+        return sl.Sealer(root, KeyMap(signer, ws10.load_trusted(signer).verify), **kw)
+    for how in ("reopen", "restart", "fast restart", "reopen, its own fsync fails once"):
+        root = tmp / how.replace(" ", "-").replace(",", "")
+        with fault_disk.FaultDisk() as disk:
+            s = open_store(root)
+            add(s, "a")
+            s.checkpoint("gamma", T0)
+            add(s, "b")
+            disk.fail_fsync(log_store.CHECKPOINTS)
+            try:
+                s.checkpoint("gamma", T0 + 1)
+                check(False, f"{how}: the fsync fails")
+            except log_store.LogPoisoned:
+                pass
+            if how.startswith("reopen"):
+                if "once" in how:
+                    disk.fail_fsync(log_store.CHECKPOINTS)
+                    try:
+                        s.reopen("gamma")
+                        check(False, f"{how}: the open fails")
+                    except OSError:
+                        pass                        # no verdict: retried
+                    disk._fail.clear()
+                s.reopen("gamma")
+            else:                                   # the process dies, the page cache stays
+                s = open_store(root, defer_verify=how == "fast restart")
+                tl = s.tenant("gamma")
+                check(tl.verify_files(tl.verify_job()).ok, f"{how}: verifies")
+                tl.vouched = True
+            add(s, "c")
+            s.checkpoint("gamma", T0 + 2)
+            disk.power_cut()
+        try:
+            n = len(open_store(root).tenant("gamma").checkpoints)
+        except log_store.LogIntegrityError as exc:
+            n = 0
+            check(False, f"{how}: the start after a power cut is not refused ({exc})")
+        check(n == 3, f"{how}: all three checkpoints are on disk ({n})")
+    # a good file is not changed by either open
+    f = log_store.tenant_dir(root, "gamma") / log_store.CHECKPOINTS
+    good = f.read_bytes()
+    for defer in (False, True):
+        open_store(root, defer_verify=defer)
+        check(f.read_bytes() == good, f"an open changes no byte of a good {log_store.CHECKPOINTS} (defer={defer})")
+
+
+
+def first_message_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    # --- 18. a first message may only create a log -------------------------------
+    donor = tmp / "donor"
+    d_from = log_store.tenant_dir(donor, "delta")
+    p = Proc(donor, signer, now)
+    check(send(p, "delta") is None, "a log to copy")
+    p.service.tick()
+    now[0] += 60_000
+    p.service.tick()
+    p.stop()
+    for names in ((log_store.LEAVES,), (log_store.CHECKPOINTS,), (log_store.LEAVES, log_store.CHECKPOINTS)):
+        root = tmp / f"placed-{'-'.join(names)}"
+        p = Proc(root, signer, now)
+        d = log_store.tenant_dir(root, "delta")
+        d.mkdir(parents=True)
+        for name in (log_store.TENANT_FILE, *names):
+            shutil.copy(d_from / name, d / name)
+        before = {f.name: f.read_bytes() for f in d.iterdir()}
+        err = send(p, "delta", "e1")
+        halt = d / log_store.HALT
+        check(isinstance(err, log_store.LogIntegrityError) and len(p.fatal) == 1 and halt.exists()
+              and "only create" in halt.read_text() and p.service.tick()["written"] == 0
+              and before == {f.name: f.read_bytes() for f in d.iterdir() if f != halt},
+              f"{names} placed while running: refused with HALT, nothing else changed ({err!r}, {p.fatal})")
+        p.stop()
+        try:
+            Proc(root, signer, now)
+            check(False, f"{names}: the next start refuses")
+        except ws10.StartupRefused:
+            pass
+    halted = tmp / "halted"                         # a HALT already there keeps its reason
+    p = Proc(halted, signer, now)
+    shutil.copytree(d_from, log_store.tenant_dir(halted, "delta"))
+    (log_store.tenant_dir(halted, "delta") / log_store.HALT).write_text("the first reason")
+    err = send(p, "delta", "e1")
+    check("is halted" in str(err) and "the first reason" in str(err), f"an existing HALT keeps its reason ({err})")
+    p.stop()
+    # a creation that failed halfway (no leaf, no checkpoint) goes on, also with its empty files
+    half = tmp / "half"
+    p = Proc(half, signer, now)
+    d = log_store.tenant_dir(half, "delta")
+    with mock.patch.object(seal_index, "create", side_effect=OSError(28, "No space left on device")):
+        check(isinstance(send(p, "delta"), OSError), "creating the index fails: not acked")
+    (d / log_store.LEAVES).write_bytes(b"")
+    (d / log_store.CHECKPOINTS).write_bytes(b"")
+    check(send(p, "delta") is None and not p.fatal, f"and the next message creates the log ({p.fatal})")
+    # a reopen, and its retry after one that failed, is no first message
+    p.sealer.tenant("delta")._poisoned = "test"
+    with mock.patch.object(log_store.TenantLog, "_open_dir", side_effect=OSError(5, "Input/output error")):
+        check(isinstance(send(p, "delta", "e1"), log_store.LogPoisoned), "poisoned, and the reopen fails")
+    check(send(p, "delta", "e1") is None and not p.fatal, f"the retry opens the log again ({p.fatal})")
+    p.stop()
+
+
+def failing_open_of(tenant: str, real: Any) -> Any:
+    def open_dir(log: log_store.TenantLog) -> None:
+        if log.tenant_id == tenant:
+            raise OSError(5, "Input/output error")
+        real(log)
+    return open_dir
 
 
 def main() -> None:
@@ -478,10 +694,8 @@ def main() -> None:
 
     # --- 13. N2: a reopen that fails with an I/O error does not escape the batch
     n1.sealer.tenant("acme")._poisoned = "test: acme's disk failed"
-    def failing_reopen(tenant: str) -> Any:
-        n1.sealer._logs.pop(tenant, None)           # what the real reopen does before it opens again
-        raise OSError(5, "Input/output error")
-    with mock.patch.object(n1.sealer, "reopen", side_effect=failing_reopen):
+    with mock.patch.object(log_store.TenantLog, "_open_dir", autospec=True,     # acme's open fails, not other's
+                           side_effect=failing_open_of("acme", log_store.TenantLog._open_dir)):
         res = n1.service.handle_batch([leaf_msg("acme", "a3"), leaf_msg("other", "o1")])
     check(isinstance(res[0], log_store.LogPoisoned) and res[1] is None and not n1.fatal
           and n1.service.counters["reopen_errors"] == 1,
@@ -565,6 +779,9 @@ def main() -> None:
     check(ws10.MAX_REDELIVERIES == sys.maxsize,
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
+    for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks):
+        part(tmp / part.__name__, signer, now)
+
     if FAILS:
         print(f"[FAIL] ws10 poison/restart: {len(FAILS)} check(s) failed")
         for f in FAILS:
@@ -576,7 +793,9 @@ def main() -> None:
           "changed log on reopen -> fatal, nothing acked; checkpoints in order, watermark across restarts; "
           "evicted duplicate in a batch; fsync at open; I/O error at startup refused; fail closed; "
           "one writer per store; DN-7 allow-list; "
-          "keygen once, 0400, never printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives")
+          "keygen once, 0400, never printed; prod refuses OpenSearch settings; bad key exit 2; tick loop survives; "
+          "a failed first tenant file does not block; durable = held; a checkpoint line rewritten at open; "
+          "a first message only creates a log")
 
 
 if __name__ == "__main__":
