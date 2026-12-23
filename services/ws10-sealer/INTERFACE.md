@@ -175,7 +175,8 @@ ws10-sealer`) and do the same check before starting it again.
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
 - **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
-  and 160,000 leaves; reopening peaks at the 1 MiB read buffer either way.
+  and 160,000 leaves; for bare hashes, reopening peaks at the 1 MiB
+  read buffer either way.
 - **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, plus the
   per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
@@ -191,12 +192,13 @@ ws10-sealer`) and do the same check before starting it again.
   at 10,000 leaves and 180 s at 100,000 (10,000 per checkpoint, every leaf a new document), 240 s at 100,000 with
   two leaves per document and 1,200 per checkpoint, 380 s with every leaf new and 1,000 per checkpoint (one run). The
   full open, used after a fallback or a reopen, takes about as long. The cost per leaf grows with the log. At
-  10 events/s and 240 s per million: about 7 minutes for a day of history, 3.5 hours for a month and 1.75 days for a
+  10 events/s and 240 s per million: about 7 minutes for a day of history, 3.5 hours for a month and at least 1.75 days for a
   year **[estimate]**, more likely low than high (nothing above 100,000 leaves measured by this), during which no
   checkpoint is signed (the leaves are fsynced and receipted). A restart starts the verify over. The figures of 3.5
-  to 5.3 s per million given here before were measured on bare hashes (`--bench`), without the map. The verify's
-  memory peak also differs: 1 MiB for bare hashes, 17 MiB at 20,000 and 23 MiB at 40,000 document leaves
-  (`tracemalloc`, 10,000 per checkpoint); beyond that it is not measured.
+  to 5.3 s per million given here before were measured on bare hashes (`--bench`), without the map. The verify also needs
+  working memory for the map: with 10,000 document leaves per checkpoint, `tracemalloc` peaked at 17 to 20 MiB at
+  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). The spread depends on when Python's cyclic garbage
+  collector frees earlier checkpoints' records; not measured beyond 40,000.
 - **The periodic re-check** takes as long again, plus its pauses, while signing goes on. One thread verifies one
   log at a time, and a log is due `SEAL_REVERIFY_S` after its last full verify **finished**, so a run longer than
   that neither overlaps nor queues nor is skipped: the re-checks just come less often, and every other log's waits

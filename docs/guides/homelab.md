@@ -23,7 +23,7 @@ measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-lo
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs nothing until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
-(at 10 events/s about 3.5 hours after a month and 1.75 days after a year **[estimate]**; `docs/guides/sizing.md`,
+(at 10 events/s about 3.5 hours after a month and at least 1.75 days after a year **[estimate]**; `docs/guides/sizing.md`,
 "Sealing"); `/metrics` shows the progress. Only tenants on the
 allow-list get a log (`default` plus `TENANT_ID` unless you list others, INTERFACE.md); about 10 active tenants
 fill its 256 MiB limit (the dedupe window); raise the limit for more. `/metrics` on port 8010 reports `leaves_total`. `WS3_SEAL_LEAVES=0` turns sealing off. Give Docker at least 4 GiB for an idle
