@@ -345,8 +345,81 @@ def pooled_as(matched: int, predicted: int, gradable: int, forward: int) -> list
         out.append({"storyline": name, "n_truth": n, "n_gradable": n, "non_gradable": [], "n_predicted": p, "unmapped": 0,
                     "intra_step": 0, "matched": m, "precision": {"k": m, "n": p}, "recall": {"k": m, "n": n},
                     "direction_accuracy": {"k": f, "n": m}, "coverage": {"k": n, "n": n},
-                    "per_basis": {basis: {"gradable": n, "matched": 0, "predicted": 0}}})
+                    "per_basis": {basis: {"gradable": n, "matched": 0, "predicted": 0, "directed": 0}}})
+    # each basis gets the pooled rates, by its share of the gradable links
+    per = {b: sum(r["n_gradable"] for r in out if b in r["per_basis"]) for b in ("network_flow", "process_tree")}
+    for i, b in ((0, "network_flow"), (2, "process_tree")):
+        counts = out[i]["per_basis"][b]
+        for field, total in (("matched", matched), ("predicted", predicted), ("directed", forward)):
+            part = round(total * per["network_flow"] / gradable)
+            counts[field] = part if b == "network_flow" else total - part
     return out
+
+
+def two_bases(proc: tuple, net: tuple) -> list:
+    """Four process storylines and one network storyline. Each tuple: (matched, predicted, gradable, forward)."""
+    out = []
+    for name, basis, (m, p, n, f) in [*((s, "process_tree", tuple(x // 4 for x in proc)) for s in "ABCD"),
+                                      ("N", "network_flow", net)]:
+        out.append({"storyline": name, "n_truth": n, "n_gradable": n, "non_gradable": [], "n_predicted": p, "unmapped": 0,
+                    "intra_step": 0, "matched": m, "precision": {"k": m, "n": p}, "recall": {"k": m, "n": n},
+                    "direction_accuracy": {"k": f, "n": m}, "coverage": {"k": n, "n": n},
+                    "per_basis": {basis: {"gradable": n, "matched": m, "predicted": p, "directed": f}}})
+    return out
+
+
+#: The shuffle that works: every link drawn is wrong.
+def all_wrong(proc_n: int, net_n: int = 24) -> list:
+    return two_bases((0, proc_n, proc_n, 0), (0, net_n, net_n, 0))
+
+
+GOOD_NET = (24, 24, 24, 24)
+
+
+def test_per_basis() -> None:
+    big, big_shuf = (328, 328, 328, 328), all_wrong(328)
+
+    def fails(name, net, needle, proc=big, shuf=None, claimable=("process_tree",)):
+        g = cl.gate(two_bases(proc, net), shuf or big_shuf)
+        _check(f"(g) NEGATIVE: {name} is a fail that names the basis",
+               g["verdict"] == "fail" and not g["reasons"] and any(needle in x for x in g["failures"])
+               and all(x.startswith("basis network_flow:") for x in g["failures"])
+               and g["claimable_bases"] == list(claimable), str(g["failures"]) + str(g["claimable_bases"]))
+
+    g = cl.gate(two_bases(big, GOOD_NET), big_shuf)
+    _check("(g) POSITIVE: both bases hold on their own", g["verdict"] == "pass"
+           and g["claimable_bases"] == ["network_flow", "process_tree"], str(g["failures"]))
+    every_link_wrong = (0, 24, 24, 0)
+    pooled = cl.combine(two_bases(big, every_link_wrong))
+    _check("(g) the pool alone would pass with EVERY network link wrong", cl.below_floors(pooled) == []
+           and cl.shuffle_collapsed(pooled, cl.combine(big_shuf))["ok"], str(pooled["precision"]))
+    fails("every network link wrong", every_link_wrong, "recall")
+    fails("no network link drawn", (0, 0, 24, 0), "direction_accuracy undefined")
+    same = two_bases((0, 328, 328, 0), GOOD_NET)   # the network links survive the shuffle
+    fails("a basis whose own shuffle does not collapse", GOOD_NET, "its own key_shuffle", shuf=same)
+    for const, net, needle, loose in (("MIN_RECALL", (19, 19, 24, 19), "recall", 0.0),
+                                      ("MIN_DIRECTION_ACCURACY", (24, 24, 24, 22), "direction", 0.0)):
+        fails(f"a basis below {const} only", net, needle)
+        old = getattr(cl, const)
+        try:
+            setattr(cl, const, loose)
+            mutated = cl.gate(two_bases(big, net), big_shuf)["verdict"]
+        finally:
+            setattr(cl, const, old)
+        _check(f"(g) MUTATION: without {const} that basis passes", mutated == "pass", mutated)
+    old = cl.SHUFFLE_COLLAPSE_FRACTION
+    try:
+        cl.SHUFFLE_COLLAPSE_FRACTION = 1.0
+        mutated = cl.gate(two_bases(big, GOOD_NET), same)["verdict"]
+    finally:
+        cl.SHUFFLE_COLLAPSE_FRACTION = old
+    _check("(g) MUTATION: with a shuffle bar of 1.0 the uncollapsed basis passes", mutated == "pass", mutated)
+    stray = [link("A", "s0", "nowhere"), link("A", "s1", "nowhere")]
+    items, truth, emitted = chain("A", 3)
+    r = cl.grade_storyline("A", emitted + stray, truth, items)["per_basis"]["network_flow"]
+    _check("(g) a link that maps to no step counts against its basis", (r["matched"], r["predicted"]) == (3, 5), str(r))
+
+
 
 
 #: One set per floor that misses ONLY that floor. (matched, predicted, gradable, forward)
@@ -364,7 +437,8 @@ def test_floors() -> None:
     for const, spec in FLOOR_SPECS.items():
         g = cl.gate(pooled_as(*spec), none)
         _check(f"(f) NEGATIVE: enough data below {const} only is a fail, not insufficient_n",
-               g["verdict"] == "fail" and len(g["failures"]) == 1 and needle[const] in g["failures"][0], str(g["failures"]))
+               g["verdict"] == "fail" and g["failures"] and needle[const] in g["failures"][0]
+               and all(needle[const].split()[0] in x for x in g["failures"]), str(g["failures"]))
         old = getattr(cl, const)
         try:
             setattr(cl, const, 0.0)
@@ -374,7 +448,8 @@ def test_floors() -> None:
         _check(f"(f) MUTATION: without {const} that set passes (the check above FAILS)", mutated == "pass", mutated)
     minute = cl.gate(pooled_as(48, 48, 112, 48), none)   # a DNS burst across a minute: 48 of 112 links found, none wrong
     _check("(f) NEGATIVE: recall 0.43 with a collapsing shuffle is a fail", minute["verdict"] == "fail"
-           and minute["key_shuffle"]["ok"] and minute["failures"] == ["recall 0.4286 < 0.8"], str(minute["failures"]))
+           and minute["key_shuffle"]["ok"] and minute["failures"][0] == "recall 0.4286 < 0.8"
+           and all("recall" in x for x in minute["failures"]), str(minute["failures"]))
     old = (cl.MIN_PRECISION_WILSON_LOWER, cl.MIN_RECALL, cl.MIN_DIRECTION_ACCURACY)
     try:
         cl.MIN_PRECISION_WILSON_LOWER = cl.MIN_RECALL = cl.MIN_DIRECTION_ACCURACY = 0.0
@@ -470,7 +545,9 @@ def test_declared() -> None:
 
     def probe() -> dict:
         res = [cl.grade_storyline(s, e, t, i) for s, (i, t, e) in ((s, mixed(s)) for s in ("A", "B"))]
-        return cl.gate(res, res)
+        shuffled = [cl.grade_storyline(r["storyline"], [], mixed(r["storyline"])[1], mixed(r["storyline"])[0])
+                    for r in res]   # a shuffle that left no link
+        return cl.gate(res, shuffled)
 
     g = probe()
     pooled = g["pooled"]
@@ -511,6 +588,7 @@ def main() -> int:
     test_gradable()
     test_gate()
     test_floors()
+    test_per_basis()
     test_mutations()
     test_declared()
     print()

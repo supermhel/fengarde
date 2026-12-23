@@ -48,6 +48,11 @@ THE GATE (``gate``; ADR-012 s.3, owner sign-off item 6)
     recall to <= 0.25 x baseline (a missing or non-collapsing control is ``fail``) and the POOLED links meet the
     quality floors (owner decision 2026-12-23): Wilson 95 % lower bound of precision >= 0.90, recall >= 0.80,
     direction accuracy >= 0.95. A metric below its floor, or undefined, is ``fail``.
+    EACH BASIS MUST ALSO HOLD ON ITS OWN. A basis with >= 15 gradable links counts towards the two bases and is
+    ``claimable`` only if on its own links recall >= 0.80 and direction accuracy >= 0.95 (plain rates) and its own
+    ``key_shuffle`` collapsed; a basis that misses one is ``fail`` with the basis named. No Wilson bound per basis: it
+    cannot be met at this size (24 of 24 gives 0.862). A wrong link counts against the basis it was drawn on, also
+    when it maps to no step or lies outside every storyline.
     The caller names the storylines: variants of one attack are ONE storyline (same decision), so it merges them first.
 
 STDLIB ONLY and import-pure (imports ``causal_order`` for ``wilson_interval`` only, which is itself
@@ -194,6 +199,9 @@ def _keyed(alert: dict) -> bool:
     return isinstance(keys, (list, tuple)) and len(keys) > 0
 
 
+_BASIS_COUNTS = ("gradable", "matched", "predicted", "directed")
+
+
 def _rate(k: int, n: int) -> dict:
     return {"value": round(k / n, 4) if n else None, "k": k, "n": n, "wilson95": wilson_interval(k, n)}
 
@@ -223,6 +231,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
 
     predicted: dict = {}     # pair_key -> {"from","to","basis","orders"}
     unmapped = intra = declared = reconstructed = 0
+    unmapped_by_basis: dict = {}
     seen_event_pairs: set = set()
     for lk in emitted or []:
         fe, te, basis = lk.get("from_event_id"), lk.get("to_event_id"), lk.get("basis")
@@ -240,6 +249,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         ts = endpoint_step(handle_step, te, lk.get("to_ts_ms"))
         if fs is None or ts is None:
             unmapped += 1
+            unmapped_by_basis[str(basis)] = unmapped_by_basis.get(str(basis), 0) + 1
             continue
         if fs == ts:
             intra += 1
@@ -250,6 +260,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
 
     matched = [k for k in predicted if k in gradable]
     correct_dir = 0
+    directed: dict = {}      # basis -> matched pairs with the right direction
     order_counts: dict = {}
     for k in matched:
         p, g = predicted[k], gradable[k]
@@ -259,17 +270,25 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
             order_counts[o] = order_counts.get(o, 0) + 1
         if all(direction_ok(p["from"], p["to"], g["from"], g["to"], o) for o in orders):
             correct_dir += 1
+            directed[k[0]] = directed.get(k[0], 0) + 1
 
     n_pred = len(predicted) + unmapped
     alerts = [i.get("alert") or {} for i in items or []]
     per_basis: dict = {}
+
+    def basis_of(name) -> dict:
+        return per_basis.setdefault(name, dict.fromkeys(_BASIS_COUNTS, 0))
+
     for k in gradable:
-        b = per_basis.setdefault(k[0], {"gradable": 0, "matched": 0, "predicted": 0})
-        b["gradable"] += 1
+        basis_of(k[0])["gradable"] += 1
     for k, p in predicted.items():
-        b = per_basis.setdefault(k[0], {"gradable": 0, "matched": 0, "predicted": 0})
+        b = basis_of(k[0])
         b["predicted"] += 1
         b["matched"] += k in gradable
+    for bname, count in unmapped_by_basis.items():
+        basis_of(bname)["predicted"] += count
+    for bname, count in directed.items():
+        basis_of(bname)["directed"] += count
     return {
         "storyline": name,
         "n_truth": len(truth or []),
@@ -311,12 +330,13 @@ def combine(results: list) -> dict:
         non_gradable += list(r["non_gradable"])
         per_story[r["storyline"]] = r["n_gradable"]
         for b, v in r["per_basis"].items():
-            agg = per_basis.setdefault(b, {"gradable": 0, "matched": 0, "predicted": 0})
-            for f in agg:
-                agg[f] += v[f]
+            agg = per_basis.setdefault(b, dict.fromkeys(_BASIS_COUNTS, 0))
+            for f in _BASIS_COUNTS:
+                agg[f] += v.get(f, 0)
     for b, v in per_basis.items():
         v["recall"] = _rate(v["matched"], v["gradable"])
         v["precision"] = _rate(v["matched"], v["predicted"])
+        v["direction_accuracy"] = _rate(v["directed"], v["matched"])
     return {
         "storylines": [r["storyline"] for r in results],
         "n_truth": sum(r["n_truth"] for r in results),
@@ -370,12 +390,26 @@ def below_floors(pooled: dict) -> list:
     return out
 
 
+def basis_below(basis: dict, shuffled: Optional[dict]) -> list:
+    """What one basis misses on its own links, as text. ``basis`` and ``shuffled`` are ``combine``'s ``per_basis``
+    entries. An undefined metric misses, and a basis without a shuffle result has not shown a collapse."""
+    out = []
+    for m, floor in (("recall", MIN_RECALL), ("direction_accuracy", MIN_DIRECTION_ACCURACY)):
+        r = basis[m]
+        if not r["n"] or r["k"] / r["n"] < floor:
+            out.append(f"{m} {r['value'] if r['n'] else 'undefined'} < {floor}")
+    if shuffled is None or not shuffle_collapsed(basis, {**shuffled, "n_predicted": shuffled["predicted"]})["ok"]:
+        out.append(f"its own key_shuffle did not collapse to <= {SHUFFLE_COLLAPSE_FRACTION} x baseline")
+    return out
+
+
 def gate(results: list, key_shuffle: Optional[list] = None) -> dict:
     """ADR-012 gate over per-storyline ``grade_storyline`` results.
 
     ``key_shuffle`` is the per-storyline results of the SAME storylines re-run with the ``key_shuffle``
     control (see ``key_controls``). Verdicts: ``insufficient_n`` (reasons listed; never a pass),
-    ``pass``, ``fail`` (enough data, but a control is missing or did not collapse, or a quality floor is missed)."""
+    ``pass``, ``fail`` (enough data, but a control is missing or did not collapse, or a quality floor is missed,
+    by the pool or by one basis on its own). ``claimable_bases`` are the bases that hold on their own."""
     pooled = combine(results)
     why: list = []
     n = pooled["n_gradable"]
@@ -388,26 +422,30 @@ def gate(results: list, key_shuffle: Optional[list] = None) -> dict:
     if len(qualified) < MIN_BASES:
         why.append(f"bases with >= {MIN_PER_BASIS} gradable links: {len(qualified)} < {MIN_BASES}")
     share = (max(contributing.values()) / n) if n and contributing else None
+    shuffled = combine(key_shuffle) if key_shuffle is not None else None
+    below = {b: basis_below(pooled["per_basis"][b], shuffled["per_basis"].get(b) if shuffled else None)
+             for b in qualified}
     if share is not None and share > MAX_STORYLINE_SHARE:
         why.append(f"largest storyline share {share:.3f} > {MAX_STORYLINE_SHARE}")
 
     out: dict[str, Any] = {"verdict": None, "reasons": why, "failures": [], "pooled": pooled,
            "max_storyline_share": round(share, 4) if share is not None else None,
-           "claimable_bases": qualified,
+           "claimable_bases": [b for b in qualified if not below[b]],
            "bases_below_min": sorted(b for b, v in pooled["per_basis"].items()
                                      if 0 < v["gradable"] < MIN_PER_BASIS),
            "key_shuffle": None}
     if why:
         out["verdict"] = "insufficient_n"
         return out
-    if key_shuffle is None:
+    if shuffled is None:
         out["failures"].append("key_shuffle control not supplied")
     else:
-        shuf = shuffle_collapsed(pooled, combine(key_shuffle))
+        shuf = shuffle_collapsed(pooled, shuffled)
         out["key_shuffle"] = shuf
         if not shuf["ok"]:
             out["failures"].append("key_shuffle did not collapse precision and recall to <= "
                                    f"{SHUFFLE_COLLAPSE_FRACTION} x baseline")
     out["failures"] += below_floors(pooled)
+    out["failures"] += [f"basis {b}: {miss}" for b in qualified for miss in below[b]]
     out["verdict"] = "fail" if out["failures"] else "pass"
     return out

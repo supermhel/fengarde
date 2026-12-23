@@ -35,7 +35,7 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or one packet file are refused, because one conversation seen by two sensors is one piece of evidence.
 
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
-independent". The gate's quality floors hold for the POOLED links; ``pooled.per_basis`` shows a weak basis.
+independent". The gate's floors hold for the pooled links AND for each basis on its own (``causal_links.gate``).
 
 Usage::
 
@@ -322,18 +322,6 @@ def _by_attack(results: list, attacks: dict) -> list:
     return [{**cl.combine(rs), "storyline": name} for name, rs in groups.items()]
 
 
-def _per_basis(results: list) -> dict:
-    """Links per basis, with the wrong links outside every storyline in the precision (``causal_links.combine`` cannot
-    name the basis of a link it could not map)."""
-    out = {}
-    for basis, b in cl.combine([r for r in results if not r["storyline"].startswith(OUTSIDE)])["per_basis"].items():
-        wrong = sum(r["n_predicted"] for r in results if r["storyline"] == _outside(basis))
-        out[basis] = {"gradable": b["gradable"], "matched": b["matched"], "predicted": b["predicted"] + wrong,
-                      "precision": cl._rate(b["matched"], b["predicted"] + wrong),
-                      "recall": cl._rate(b["matched"], b["gradable"])}
-    return out
-
-
 def _shuffled(case: dict, seed: int) -> list:
     """``key_controls.key_shuffle`` inside each (storyline, sensor), the scope the twin shuffles in."""
     scope = {it["alert"]["alert_id"]: (case["marker"][it["step"]][0], case["sensor"].get(it["step"]))
@@ -376,7 +364,7 @@ def grade(captures: list, networks: list) -> dict:
         "not_gradable_steps": dict(sorted(Counter(
             why for c in cases for m, why in c["marker"].values() if m is None).items())),
         "pooled": {**{k: pooled[k] for k in ("n_gradable", "n_predicted", "matched", "precision", "recall",
-                                             "direction_accuracy", "coverage")}, "per_basis": _per_basis(results)},
+                                             "direction_accuracy", "coverage", "per_basis")}},
         "gate": gate,
     }
 

@@ -223,17 +223,25 @@ def test_gate(tmp: Path, folder: Path):
           f"NEGATIVE: variants cannot get round the 40 % share ({wide['gate']['reasons']})")
 
     # bursts across a clock minute: two alerts per burst, ws8 links only the first ones of neighbouring bursts
-    # (against five runs: against the whole plan the 30 network links would be diluted above the floor)
-    five_runs = kit.build_capture(tmp / "five-runs", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=5)[0]
-    late = sg.grade([g.load_capture(five_runs, 0, "machine-1")], [load("late", conversations(3, 2, 3, late_ms=8_000))])
+    # the process links would dilute this above the pooled floor: the basis's own floor catches it
+    late = sg.grade([windows], [load("late", conversations(3, 2, 3, late_ms=8_000))])
     check(late["pooled"]["per_basis"]["network_flow"]["recall"]["value"] == 0.4 and late["gate"]["verdict"] == "fail"
-          and any("recall" in f for f in late["gate"]["failures"]) and late["pooled"]["precision"]["value"] == 1.0,
+          and "basis network_flow: recall 0.4 < 0.8" in late["gate"]["failures"] and late["pooled"]["precision"]["value"] == 1.0,
           f"NEGATIVE: bursts across a minute miss the recall floor ({late['gate']['failures']}, {late['pooled']['recall']})")
 
     # one connection per variant: every slot holds the same key, so shuffling changes nothing and the gate says fail
     res1 = sg.grade([windows], [load("single", conversations(3, 1, 12))])
     check(res1["gate"]["verdict"] == "fail" and not res1["gate"]["key_shuffle"]["ok"],
           f"NEGATIVE: one connection per variant cannot show a collapse ({res1['gate']})")
+
+    # every network link wrong, and none drawn, beside a perfect process half
+    for name, key_of in (("all-wrong", lambda c, r, t: f"{c['s']}-dns{(c['conn'] + r) % PLAN_NET['conns']}"),
+                         ("none-drawn", lambda c, r, t: f"{c['key']}{t}")):
+        convs = conversations(**PLAN_NET)
+        bad = sg.grade([windows], [sg.load_network(write(tmp / name, zeek_logs(convs, key_of), truth_doc(convs)), 0)])
+        check(bad["gate"]["verdict"] == "fail" and bad["gate"]["claimable_bases"] == ["process_tree"]
+              and any(f.startswith("basis network_flow: recall 0.0") for f in bad["gate"]["failures"]),
+              f"NEGATIVE: {name} network links fail the network basis ({bad['gate']['failures']})")
 
     test_cli(tmp, folder, tmp / "zeek")
 

@@ -987,6 +987,14 @@ exists**, so that no result could influence them.
    direction accuracy >= 0.95. Recall and direction are the plain rates; only precision uses the interval. With 80
    links drawn, 2 wrong ones pass (0.913) and 3 fail (0.896); with 40, none may be wrong. A run with enough data that
    misses a floor is `fail`, not `insufficient_n`. An undefined metric never passes.
+
+   **Each basis also has to hold on its own** (owner decision 2026-12-23, after the review of PR #362, before any real
+   network capture). The pooled rates let a perfect process half carry a network half with every link wrong. A basis
+   with >= 15 gradable links counts towards the two bases, and is claimable, only if on its own links recall >= 0.80,
+   direction accuracy >= 0.95 and its own `key_shuffle` collapses to <= 0.25 x baseline. A basis that misses one makes
+   the verdict `fail`, with the basis named. There is no Wilson bound per basis, because it cannot be met at this size:
+   24 of 24 gives 0.862. A wrong link counts against the basis it was drawn on, also outside every storyline. An
+   undefined metric never counts.
 2. **Variants.** Variants of one attack count as ONE storyline, for the minimum of 4 and for the 40 % share. Their
    results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
 3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
