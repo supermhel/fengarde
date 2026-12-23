@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run; runs on main, schedules and manual runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Secret-scanning gate: fail the build if any credential/secret is committed.
   # Uses the official gitleaks action. Public OSS repo => no GITLEAKS_LICENSE needed.
