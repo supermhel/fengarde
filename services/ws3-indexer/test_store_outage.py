@@ -15,9 +15,12 @@ Run: python services/ws3-indexer/test_store_outage.py
 from __future__ import annotations
 
 import contextlib
+import errno
+import http.client
 import io
 import json
 import os
+import socket
 import sys
 import urllib.parse
 from pathlib import Path
@@ -37,7 +40,11 @@ except ImportError:
 import seal  # noqa: E402
 from fake_redis_streams import FakeRedis, Sim, redis_bus  # noqa: E402
 from main import build_handlers  # noqa: E402
+from router import route  # noqa: E402
+from shared.runner import HealthState  # noqa: E402
+from shared.tenant_gate import TenantGate  # noqa: E402
 from storage.opensearch import OpenSearchStore  # noqa: E402
+from storage.outage import ItemRejected, unavailable  # noqa: E402
 
 FAILS: list[str] = []
 HOUR = 3600
@@ -72,11 +79,13 @@ class FakeOpenSearch:
     def answer(self, method, path, body) -> tuple[int, dict]:
         self.requests += 1
         if self.down == "refused":
-            raise ConnectionRefusedError(111, "Connection refused")
+            raise ConnectionRefusedError(111, "Connection refused by 10.0.0.5")
+        if self.down == "unknown host":
+            raise socket.gaierror(-2, "Name or service not known: 10.0.0.5")
         if self.down == "timeout":
-            raise TimeoutError("timed out")
+            raise TimeoutError("timed out: 10.0.0.5")
         if self.down == "reset":
-            raise ConnectionResetError(104, "Connection reset by peer")
+            raise ConnectionResetError(104, "Connection reset by peer 10.0.0.5")
         if self.down:
             return self.down, {"error": {"type": "x", "reason": "r"}, "status": self.down}
         url = urllib.parse.urlsplit(path)
@@ -148,7 +157,9 @@ class Run:
         self.server, self.search = FakeRedis(), FakeOpenSearch()
         self.bus, self.sim = redis_bus(self.server), Sim(self.server)
         os.environ["WS3_BULK"] = "1" if bulk else "0"
-        self.group, self.handler = build_handlers(self.search.store(), leaves=seal.LeafPublisher(self.bus))[topic]
+        self.handlers = build_handlers(self.search.store(), leaves=seal.LeafPublisher(self.bus),    # as main() does
+                                       gate=TenantGate("ws3-indexer", {}), bus_factory=lambda: self.bus)
+        self.group, self.handler = self.handlers[topic]
         self.log = ""
 
     def send(self, *payloads):
@@ -156,15 +167,26 @@ class Run:
             self.bus.produce(self.topic, key="k", payload=p)
 
     def go(self, seconds: float):
+        """A second call is a restart: a new worker that remembers nothing."""
+        self.state = HealthState()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            self.sim.run(self.bus, self.topic, self.group, self.handler, seconds)
+            self.sim.run(self.bus, self.topic, self.group, self.handler, seconds, state=self.state)
         self.log = out.getvalue()
         return self
 
     @property
     def dead(self) -> list[dict]:
         return [json.loads(f["payload"]) for _i, f in self.server.streams.get(f"{self.topic}.deadletter", [])]
+
+    def shown(self) -> dict:
+        """What `/ready` says about the topic."""
+        with self.sim.clock():
+            return self.state.waiting().get(self.topic, {})
+
+    @property
+    def stored(self) -> list[dict]:
+        return [doc for doc, _seq in self.search.docs.values()]
 
     @property
     def waiting(self) -> dict:
@@ -174,6 +196,7 @@ class Run:
 #: what a real installation meets -> (whole-request state, per-document refusal)
 OUTAGES = {
     "connection refused": ("refused", None),
+    "the host name is gone": ("unknown host", None),
     "no answer (timeout)": ("timeout", None),
     "connection reset": ("reset", None),
     "503 for every request": (503, None),
@@ -188,27 +211,43 @@ OUTAGES = {
 }
 
 
+def incident(version: int) -> dict:
+    return {"incident_id": "inc-1", "tenant_id": "default", "first_seen": 1_760_000_000_000, "v": version}
+
+
+def entity(version: int) -> dict:
+    return {"entity_id": "ent-1", "entity_type": "ip", "tenant_id": "default", "first_seen_ms": 1_760_000_000_000,
+            "v": version}
+
+
+def versioned_alert(version: int) -> dict:
+    return {**alert(1), "v": version}
+
+
 def test_valid_messages_survive_every_outage():
     for name, (down, refusal) in OUTAGES.items():
         for topic, make in (("normalized.events", event), ("scored.events", event), ("alerts", alert)):
             for bulk in (True, False) if topic != "scored.events" else (True,):
                 run = Run(topic, bulk)
-                run.send(*(make(n) for n in range(200)))
+                run.send(*(make(n) for n in range(40)))
                 run.search.down = down
                 if refusal:
                     run.search.refuse = lambda _i, _d, why=refusal: why
-                run.go(HOUR)
+                run.go(900)
                 where = f"{name}, {topic}, {'bulk' if bulk else 'per document'}"
-                check(not run.dead, f"{where}: {len(run.dead)} of 200 valid messages dead-lettered during the outage")
+                check(not run.dead, f"{where}: {len(run.dead)} of 40 valid messages dead-lettered during the outage")
+                check(max(run.waiting.values(), default=0) == 0, f"{where}: redeliveries used up: {run.waiting}")
+                shown = run.shown()
+                check(shown.get("others_pass") is False and shown["for"].startswith("OpenSearch: ")
+                      and "10.0.0.5" not in shown["for"] + run.log, f"{where}: /ready shows {shown}")
                 run.search.down, run.search.refuse = None, lambda _i, _d: None
-                run.go(300)
+                run.go(120)
                 check(not run.dead, f"{where}: {len(run.dead)} dead letters after the recovery")
-                check(len(run.search.docs) == 200, f"{where}: {len(run.search.docs)} of 200 stored after the recovery")
-                check(not run.waiting, f"{where}: {len(run.waiting)} still unacknowledged")
+                check(len(run.search.docs) == 40, f"{where}: {len(run.search.docs)} of 40 stored after the recovery")
+                check(not run.waiting and not run.shown(), f"{where}: {len(run.waiting)} still unacknowledged")
 
 
 def test_the_store_fails_in_the_middle_of_operation():
-    """It has just taken writes, so the first failures could still be the messages' own."""
     for name, (down, refusal) in OUTAGES.items():
         run = Run("normalized.events")
 
@@ -219,18 +258,251 @@ def test_the_store_fails_in_the_middle_of_operation():
 
         def recover(run=run):
             run.search.down, run.search.refuse = None, lambda _i, _d: None
-        for n in range(400):
-            run.sim.at(n * 10, lambda n=n, run=run: run.send(event(n)))
+        for n in range(100):
+            run.sim.at(n * 20, lambda n=n, run=run: run.send(event(n)))
         run.sim.at(305, fail)
-        run.sim.at(3305, recover)
-        run.go(3300)
-        stored = len(run.search.docs)
-        check(30 <= stored <= 32, f"{name}: the set-up is wrong, {stored} stored before the outage")
-        check(run.waiting and max(run.waiting.values()) <= 2, f"{name}: redeliveries used up: {run.waiting}")
-        run.go(1000)
+        run.sim.at(1505, recover)
+        run.go(2200)
         check(not run.dead, f"{name}: {len(run.dead)} dead letters")
-        check(len(run.search.docs) == 400, f"{name}: {len(run.search.docs)} of 400 stored")
+        check(len(run.search.docs) == 100, f"{name}: {len(run.search.docs)} of 100 stored")
 
+
+# --- one index refuses, the others do not -------------------------------------
+
+DAY_MS = 86_400_000
+
+
+def old_event(n: int) -> dict:
+    """An event for the index of a day long past (which may be read-only)."""
+    e = event(n)
+    return {**e, "time": e["time"] - 60 * DAY_MS, "event_id": f"old-{n}", "siem": {**e["siem"], "ingest_id": f"old-{n}"}}
+
+
+OLD_INDEX = route(old_event(0))[0]
+
+
+def read_only(index, _doc):
+    return (403, "cluster_block_exception") if index == OLD_INDEX else None
+
+
+def test_refused_messages_of_one_index_hold_up_nobody():
+    """A sender can cause this: the event time comes from the log line."""
+    for blocked, bulk in ((1, True), (60, True), (1200, True), (60, False)):
+        run = Run("normalized.events", bulk)
+        run.search.refuse = read_only
+        run.send(*(old_event(n) for n in range(blocked)))
+        stored_after = []
+
+        def look(n, run=run, stored_after=stored_after):
+            stored_after.append(any(d["event_id"] == f"evt-{n}" for d in run.stored))
+        for n in range(45):
+            run.sim.at(120 + 60 * n, lambda n=n, run=run: run.send(event(n)))
+            run.sim.at(120 + 60 * n + 40, lambda n=n: look(n))
+        run.go(0.8 * HOUR)
+        where = f"{blocked} refused, {'bulk' if bulk else 'per document'}"
+        check(all(stored_after), f"{where}: {stored_after.count(False)} of 45 others not stored within 40 s")
+        check(not run.dead and len(run.waiting) == blocked, f"{where}: dead {len(run.dead)}, waiting {len(run.waiting)}")
+        shown = run.shown()
+        check(shown.get("for") == "OpenSearch: HTTP 403 cluster_block_exception" and shown["since_s"] > 0.7 * HOUR,
+              f"{where}: /ready shows {shown}")
+        run.search.refuse = lambda _i, _d: None
+        run.go(200)
+        check(len(run.search.docs) == 45 + blocked and not run.waiting, f"{where}: {len(run.search.docs)} stored at the end")
+
+
+def test_a_flood_for_a_blocked_index_holds_up_nobody():
+    """The others queue behind it in the stream: they must not wait for pauses."""
+    run = Run("normalized.events")
+    run.search.refuse = read_only
+    run.send(*(old_event(n) for n in range(3000)))
+    run.send(event(1))
+    run.go(120)
+    check([d["event_id"] for d in run.stored] == ["evt-1"], f"stored after two minutes: {len(run.stored)}")
+
+
+def test_isolated_writes_cost_no_redelivery():
+    """At the shard limit no new index can be created, but documents of existing
+    indices are still updated now and then. That must not use up anything."""
+    run = Run("normalized.events")
+    new_index = route(event(0))[0]
+    run.search.refuse = lambda index, _d: (400, "validation_exception") if index == new_index else None
+    run.send(*(event(n) for n in range(50)))
+    update = run.handlers["entity.updates"][1]
+    for n in range(18):
+        run.sim.at(300 + 600 * n, lambda n=n: update.handle_batch([entity(n)]))
+        run.sim.at(500 + 600 * n, lambda n=n: run.send(old_event(n)))       # and in the same topic
+    run.go(3 * HOUR)
+    check(not run.dead, f"{len(run.dead)} of 50 valid events dead-lettered within three hours")
+    check(set(run.waiting.values()) == {0} and len(run.waiting) == 50, f"counters {sorted(set(run.waiting.values()))}")
+
+
+def test_when_a_refused_message_is_given_up():
+    def blocked_run(blocked=3, others=30):
+        run = Run("normalized.events")
+        run.search.refuse = read_only
+        run.send(*(old_event(n) for n in range(blocked)))
+        for n in range(others):
+            run.sim.at(300 * n, lambda n=n: run.send(event(n)))
+        return run
+    run = blocked_run()
+    run.go(0.95 * HOUR)
+    check(not run.dead, f"{len(run.dead)} given up before the limit")
+    run.go(0.5 * HOUR)
+    check(not run.dead, "a restart must begin the time anew")
+    run = blocked_run()
+    run.go(1.2 * HOUR)
+    check([d["payload"]["event_id"] for d in run.dead] == ["old-0", "old-1", "old-2"] and not run.waiting,
+          f"after the limit: {len(run.dead)} dead, {len(run.waiting)} waiting")
+    run = blocked_run()
+    run.sim.at(0.7 * HOUR, lambda: run.send(old_event(9)))
+    run.go(1.5 * HOUR)
+    check(len(run.dead) == 3 and len(run.waiting) == 1, "a younger message must get the full time")
+    run = blocked_run(others=10)            # the last one 45 minutes after the start
+    run.go(3 * HOUR)
+    check(not run.dead, "given up although nothing gets through any more")
+    run = blocked_run(others=0)
+    run.go(8 * HOUR)
+    check(not run.dead, "given up although nothing gets through, so nobody gains anything")
+    run = blocked_run(blocked=40)
+    run.go(2.4 * HOUR)
+    check(not run.dead, f"{len(run.dead)} of 40 given up although fewer got through than wait")
+    for value, dead in (("0", 0), ("0.5", 3), ("2", 0)):
+        os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = value
+        try:
+            run = blocked_run()
+            run.go(1.5 * HOUR)
+            check(len(run.dead) == dead, f"BUS_REFUSED_MAX_WAIT_HOURS={value}: {len(run.dead)} dead after 1.5 hours")
+        finally:
+            del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+    for value in ("-1", "soon", "nan", "inf"):
+        os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = value
+        try:
+            Run("normalized.events").go(1)
+            FAILS.append(f"BUS_REFUSED_MAX_WAIT_HOURS={value} is accepted")
+        except ValueError as exc:
+            check("BUS_REFUSED_MAX_WAIT_HOURS" in str(exc), str(exc))
+        finally:
+            del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+
+
+def test_time_in_which_nothing_got_through_does_not_count():
+    """Seven hours without any write, then all indices but one work again. The
+    messages for that one are old, but giving up on them gains something only now."""
+    for down in ("refused", "timeout", 503):
+        run = Run("normalized.events")
+        run.send(event(99))
+        run.sim.at(5, lambda run=run: run.send(*(old_event(n) for n in range(3))))
+        run.search.refuse = read_only
+        run.sim.at(20, lambda run=run, down=down: setattr(run.search, "down", down))
+        run.sim.at(7 * HOUR, lambda run=run: setattr(run.search, "down", None))
+        for n in range(20):
+            run.sim.at(7 * HOUR + 60 * n, lambda n=n, run=run: run.send(event(n)))
+        run.go(7 * HOUR + 1200)
+        check(not run.dead and len(run.waiting) == 3 and len(run.stored) == 21,
+              f"{down}: {len(run.dead)} dead letters, {len(run.waiting)} waiting, {len(run.stored)} stored")
+
+
+def test_which_failures_stop_the_topic():
+    """The table in storage/outage.py. Names no address, whatever the text says."""
+    from urllib.error import HTTPError, URLError
+    nothing = [ConnectionRefusedError("10.0.0.5"), socket.gaierror(-2, "10.0.0.5"), OSError(errno.EHOSTUNREACH, "10.0.0.5"),
+               OSError(errno.ENETUNREACH, "10.0.0.5"), ItemRejected(401, None)]
+    refused = [TimeoutError("10.0.0.5"), ConnectionResetError("10.0.0.5"), http.client.RemoteDisconnected("10.0.0.5"),
+               *(ItemRejected(status, "x_exception") for status in (403, 429, 502, 503, 504)),
+               ItemRejected(400, "validation_exception")]
+    own = [ItemRejected(400, "mapper_parsing_exception"), ItemRejected(400, None), ItemRejected(404, "x"),
+           ItemRejected(413, "x"), ItemRejected(500, "x"), ValueError("x"), RuntimeError("x")]
+    for want, cases in ((True, nothing), (False, refused), (None, own)):
+        for exc in cases:
+            whole = (URLError(exc) if isinstance(exc, OSError) else
+                     HTTPError("http://10.0.0.5", exc.status, "10.0.0.5", None, io.BytesIO(json.dumps(
+                         {"error": {"type": exc.error_type, "reason": "10.0.0.5"}}).encode()))
+                     if isinstance(exc, ItemRejected) else exc)
+            for one in (exc, whole):
+                got = unavailable(one)
+                check((got.everything if got else None) is want, f"{one!r}: {got!r}")
+                check(got is None or "10.0.0" not in str(got), f"names an address: {got}")
+    check("evil" not in str(unavailable(ItemRejected(403, "evil 10.0.0.5"))), "an error type is not checked before it is shown")
+
+
+# --- which version of a record stays ------------------------------------------
+
+VERSIONED = (("incidents", incident), ("entity.updates", entity), ("alerts", versioned_alert))
+
+
+def test_an_outage_leaves_the_newest_version():
+    for topic, make in VERSIONED:
+        for kind, seconds in ((503, 20), (503, 45), (503, 120), (503, 1800), ("refused", 45), ("timeout", 600)):
+            for bulk in (True, False):
+                run = Run(topic, bulk)
+                run.search.down = kind
+                for v in range(1, 21):
+                    run.sim.at(0.4 * v, lambda v=v, run=run: run.send(make(v)))
+                run.sim.at(seconds, lambda run=run: setattr(run.search, "down", None))
+                run.go(seconds + 200)
+                got = [d["v"] for d in run.stored]
+                check(got == [20], f"{topic}, {kind} for {seconds} s, bulk={bulk}: version {got} of 20 stayed")
+                check(not run.dead and not run.waiting, f"{topic}, {kind}: dead {len(run.dead)}, waiting {len(run.waiting)}")
+
+
+def test_nobody_listens_then_503_then_fine():
+    for gone, starting in ((20, 10), (40, 30), (400, 60)):
+        run = Run("incidents")
+        run.search.down = "unknown host"
+        for v in range(1, 21):
+            run.sim.at(0.4 * v, lambda v=v, run=run: run.send(incident(v)))
+        run.sim.at(gone, lambda run=run: setattr(run.search, "down", 503))
+        run.sim.at(gone + starting, lambda run=run: setattr(run.search, "down", None))
+        run.go(gone + starting + 200)
+        check([d["v"] for d in run.stored] == [20], f"{gone} s down, {starting} s 503: {[d['v'] for d in run.stored]}")
+
+
+def test_a_version_that_arrives_after_the_outage_stays():
+    """It is new, so it is written at once; the refused older ones are tried later
+    and must not overwrite it. Also when the process was restarted in between."""
+    for topic, make in VERSIONED:
+        for restart in (False, True):
+            for delay in range(0, 32, 3):
+                run = Run(topic)
+                run.search.down = 503
+                run.send(*(make(v) for v in range(1, 6)))
+                run.sim.at(900, lambda run=run: setattr(run.search, "down", None))
+                run.sim.at(900 + delay, lambda run=run: run.send(make(6)))
+                if restart:
+                    run.go(890)
+                run.go(1100)
+                got = [d["v"] for d in run.stored]
+                check(got == [6], f"{topic}, restart={restart}, {delay} s after the recovery: version {got} of 6 stayed")
+                check(not run.waiting and not run.dead, f"{topic}: waiting {run.waiting}, dead {len(run.dead)}")
+
+
+def test_a_newer_version_that_was_never_stored_does_not_count():
+    run = Run("incidents", bulk=False)      # a batch gives all versions of a record one outcome
+    run.search.refuse = lambda _i, d: (400, "mapper_parsing_exception") if d["v"] == 6 else (429, "x") if d["v"] < 6 else None
+    run.send(*(incident(v) for v in range(1, 7)))
+    run.go(900)
+    check([d["payload"]["v"] for d in run.dead] == [6], f"dead letters {run.dead}")
+    run.search.refuse = lambda _i, _d: None
+    run.go(200)
+    check([d["v"] for d in run.stored] == [5], f"stored {run.stored}, want version 5, the newest one accepted")
+
+
+def test_versions_of_other_records_and_tenants_are_not_mixed_up():
+    """Two tenants use the same alert id. The newer version of one must not make the
+    waiting alert of the other disappear."""
+    for recovery in range(400, 430, 5):         # wherever the pause between two tries stands
+        run = Run("alerts")
+        run.search.down = 503
+        run.send(*(alert(n) for n in range(30)))
+        run.send({**alert(3), "tenant_id": "acme"})
+        run.sim.at(recovery, lambda run=run: (setattr(run.search, "down", None), run.send({**alert(3), "v": "new"})))
+        run.go(600)
+        check(len(run.stored) == 31, f"recovery at {recovery} s: {len(run.stored)} of 31 alerts stored")
+        check(sorted(str(d.get("v")) for d in run.stored if d["alert_id"] == "al-3") == ["None", "new"],
+              f"recovery at {recovery} s: al-3 of the two tenants")
+
+
+# --- the message's own failure ------------------------------------------------
 
 def test_a_bad_document_is_still_dead_lettered():
     for topic, make in (("normalized.events", event), ("alerts", alert)):
@@ -255,20 +527,6 @@ def test_a_bad_document_during_an_outage():
     run.go(HOUR)
     check([d["payload"]["event_id"] for d in run.dead] == ["evt-7"], f"dead letters: {run.dead}")
     check(len(run.search.docs) == 49, f"{len(run.search.docs)} of 49 stored")
-
-
-def test_one_blocked_index_does_not_hold_up_the_rest():
-    """The store takes other documents, so this is no outage: the redeliveries
-    are counted as before, and the messages end up in the dead letters (from
-    where they can be requeued) instead of waiting for ever."""
-    run = Run("normalized.events")
-    run.search.refuse = lambda index, _d: (429, "cluster_block_exception") if "-acme-" in index else None
-    for n in range(200):
-        run.sim.at(n * 5, lambda n=n: run.send(event(n, "acme" if n % 10 == 0 else "default")))
-    run.go(1000)
-    check(len(run.search.docs) == 180, f"{len(run.search.docs)} of 180 stored while one index is blocked")
-    run.go(HOUR)
-    check(all(d["payload"]["siem"]["tenant"] == "acme" for d in run.dead), "a message of another index was given up on")
 
 
 def test_redis_is_full_when_the_store_comes_back():

@@ -172,8 +172,8 @@ def test_plain_methods_still_failover():
     check(sb2.depth("raw.events") == 7, "depth() must failover and return the new value")
 
     sb3, live3 = _make_bus()
-    sb3.give_back("raw.events", "cg-normalize", [("1-0", 0)], idle_ms=60_000)
-    check(getattr(live3, "given_back", None) == ("raw.events", "cg-normalize", [("1-0", 0)], 60_000),
+    sb3.give_back("raw.events", "cg-normalize", ["msg"], idle_ms=60_000)
+    check(getattr(live3, "given_back", None) == ("raw.events", "cg-normalize", ["msg"], 60_000),
           "give_back() must reach the promoted primary with its arguments")
 
 
@@ -192,6 +192,8 @@ def test_generator_methods_are_routed_through_the_iter_wrapper():
         "consume": ("t",),
         "ack": ("m",),
         "give_back": ("t", "g", []),
+        "history": ("t", "0-0"),
+        "unprocessed": ("t", "g", []),
         "claim_pending": ("t",),
         "depth": ("t",),
         "lag": ("t",),

@@ -28,8 +28,9 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections import defaultdict, deque
 from itertools import islice
 from typing import Iterator, Optional
@@ -45,6 +46,14 @@ class Message:
     key: Optional[str]
     payload: dict
     id: str
+    # Set by the bus on delivery, for give_back() and for the age limit of the runner:
+    delivered_at: Optional[float] = field(default=None, compare=False, repr=False)  # time.monotonic() here
+    added_ms: Optional[int] = field(default=None, compare=False, repr=False)        # when it was produced (epoch)
+
+
+def id_order(entry_id: str) -> tuple:
+    """Sort key of a stream entry's id (``"1700000000000-3"``, or ``"17"`` on the memory bus)."""
+    return tuple(int(part) for part in str(entry_id).split("-"))
 
 
 class _Entry:
@@ -60,20 +69,27 @@ class _Entry:
     ``payload`` is a convenience view (a fresh parse per access) so internal
     readers of the PEL/stream (tests poking ``_pel``) can still read it.
     """
-    __slots__ = ("topic", "key", "wire", "id")
+    __slots__ = ("topic", "key", "wire", "id", "added_ms")
 
-    def __init__(self, topic: str, key: str, wire: str, id: str):
+    def __init__(self, topic: str, key: str, wire: str, id: str, added_ms: Optional[int] = None):
         self.topic = topic
         self.key = key
         self.wire = wire
         self.id = id
+        self.added_ms = added_ms
 
     @property
     def payload(self) -> dict:
         return json.loads(self.wire)
 
-    def to_message(self) -> Message:
-        return Message(self.topic, self.key, json.loads(self.wire), self.id)
+    def to_message(self, delivered_at: Optional[float] = None) -> Message:
+        return Message(self.topic, self.key, json.loads(self.wire), self.id, delivered_at, self.added_ms)
+
+
+def _next_id(entry_id: str) -> str:
+    """The first id behind a Redis stream entry."""
+    ms, seq = id_order(entry_id)
+    return f"{ms}-{seq + 1}"
 
 
 def _tail(q: deque, start: int) -> list:
@@ -214,7 +230,7 @@ class _MemoryBus:
             # (CPython raises "deque mutated during iteration" otherwise), and stream
             # order is id order.
             self._seq += 1
-            self._streams[topic].append(_Entry(topic, wire_key, wire, str(self._seq)))
+            self._streams[topic].append(_Entry(topic, wire_key, wire, str(self._seq), int(time.time() * 1000)))
 
     def consume(self, topic, group=None, block_ms=0) -> Iterator[Message]:
         group_key = self._group_key(group)
@@ -235,7 +251,6 @@ class _MemoryBus:
         # for-loop on shutdown mid-batch) leaves the rest claimable via
         # claim_pending(), mirroring _RedisBus at-least-once semantics --
         # nothing is ever silently lost.
-        import time as _t
         with self._seq_lock:
             q = self._streams[topic]
             cursor = self._cursors[topic].get(group_key, 0)
@@ -245,7 +260,7 @@ class _MemoryBus:
             self._cursors[topic][group_key] = len(q)
         with self._pel_lock:
             pel = self._pel[topic].setdefault(group_key, {})
-            now = _t.monotonic()
+            now = time.monotonic()
             in_flight = {m.id for m in batch}
             for msg in batch:
                 pel[msg.id] = (msg, now, 1)
@@ -271,7 +286,7 @@ class _MemoryBus:
                         topic=topic, group=group_key, cap=self._pel_cap,
                         pel_size=len(pel))
         for msg in batch:
-            yield msg.to_message()
+            yield msg.to_message(now)
 
     def ack(self, msg, group=None):
         group_key = self._group_key(group)
@@ -289,18 +304,18 @@ class _MemoryBus:
         for msg in msgs:
             self.ack(msg, group)
 
-    def claim_pending(self, topic, group=None, min_idle_ms=0, max_redeliveries=5):
+    def claim_pending(self, topic, group=None, min_idle_ms=0, max_redeliveries=5, after=None):
         """Reclaim this GROUP's in-flight (delivered, not yet acked) messages
         idle at least ``min_idle_ms`` -- the mirror of _RedisBus's
         XAUTOCLAIM+XPENDING, per group (gap-hunt #52: one group's ack must
         not cancel another group's redelivery). A handler exception leaves a
         message unacked in ``self._pel[topic][group]``; the next worker-loop
         tick's claim_pending() call (runner.py's _topic_worker) picks it
-        back up instead of it being gone forever.
+        back up instead of it being gone forever. ``after``: only messages
+        behind this id.
         """
         group_key = self._group_key(group)
-        import time as _t
-        now = _t.monotonic()
+        now = time.monotonic()
         horizon_s = min_idle_ms / 1000.0
         claimed: list[tuple] = []
         with self._pel_lock:
@@ -308,7 +323,7 @@ class _MemoryBus:
             if not pel:
                 return
             for mid, (msg, delivered_at, count) in list(pel.items()):
-                if now - delivered_at >= horizon_s:
+                if now - delivered_at >= horizon_s and (after is None or id_order(mid) > id_order(after)):
                     new_count = count + 1
                     pel[mid] = (msg, now, new_count)
                     claimed.append((msg, new_count))
@@ -316,20 +331,38 @@ class _MemoryBus:
         try:
             for msg, times in claimed:
                 handed_out += 1
-                yield msg.to_message(), times
+                yield msg.to_message(now), times
         finally:
             # The caller stopped early: it never saw the rest, so these were not delivered.
-            self.give_back(topic, group, [(msg.id, times - 1) for msg, times in claimed[handed_out:]],
+            self.give_back(topic, group, [msg.to_message(now) for msg, _times in claimed[handed_out:]],
                            idle_ms=min_idle_ms)
 
-    def give_back(self, topic, group, entries, idle_ms=0):
+    def give_back(self, topic, group, msgs, idle_ms=0):
         """See :meth:`_RedisBus.give_back`."""
-        import time as _t
         with self._pel_lock:
             pel = self._pel[topic].get(self._group_key(group), {})
-            for mid, count in entries:
-                if mid in pel:
-                    pel[mid] = (pel[mid][0], _t.monotonic() - idle_ms / 1000.0, max(0, count))
+            for msg in msgs:
+                if msg.id in pel:
+                    entry, delivered_at, count = pel[msg.id]
+                    if delivered_at == msg.delivered_at:        # not claimed by another consumer since
+                        delivered_at = time.monotonic() - idle_ms / 1000.0
+                    pel[msg.id] = (entry, delivered_at, max(0, count - 1))
+
+    def history(self, topic, start) -> Iterator[Message]:
+        """See :meth:`_RedisBus.history`."""
+        with self._seq_lock:
+            entries = [e for e in self._streams[topic] if id_order(e.id) >= id_order(start)]
+        for entry in entries:
+            yield entry.to_message()
+
+    def unprocessed(self, topic, group, ids) -> set:
+        """See :meth:`_RedisBus.unprocessed`."""
+        group_key = self._group_key(group)
+        with self._seq_lock:
+            unread = {e.id for e in islice(self._streams[topic], self._cursors[topic].get(group_key, 0), None)}
+        with self._pel_lock:
+            pel = self._pel[topic].get(group_key, {})
+            return {i for i in ids if i in pel or i in unread}
 
     def drain(self, topic):
         """Messages not yet delivered to ANY consumer group (the remainder
@@ -470,7 +503,7 @@ class _RedisBus:
         # name blur PEL/XCLAIM attribution between threads.
         return f"{group}-{os.getpid()}-{threading.get_ident()}"
 
-    def _decode_entry(self, topic, group, eid, fields):
+    def _decode_entry(self, topic, group, eid, fields, delivered_at=None):
         """Parse one stream entry into a Message, or quarantine it and return None.
 
         A stream entry can be un-parseable — a foreign/corrupt producer, a truncated
@@ -483,8 +516,8 @@ class _RedisBus:
         ``<topic>.deadletter`` and XACK it so it leaves the PEL, then skip it.
         """
         try:
-            return Message(topic, fields.get("key"),
-                           json.loads(fields["payload"]), eid)
+            return Message(topic, fields.get("key"), json.loads(fields["payload"]), eid,
+                           delivered_at, id_order(eid)[0])
         except (KeyError, ValueError, TypeError):
             try:
                 self.r.xadd(f"{topic}.deadletter", {
@@ -550,9 +583,10 @@ class _RedisBus:
             return
         if not resp:
             return
+        now = time.monotonic()
         for _stream, entries in resp:
             for eid, fields in entries:
-                msg = self._decode_entry(topic, group, eid, fields)
+                msg = self._decode_entry(topic, group, eid, fields, now)
                 if msg is not None:
                     yield msg
 
@@ -588,13 +622,15 @@ class _RedisBus:
         pipe.execute()
 
     def claim_pending(self, topic, group="cg-default", min_idle_ms=60000,
-                      max_redeliveries=5):
+                      max_redeliveries=5, after=None):
         """Reclaim messages idle in the PEL (crashed/slow consumer) and yield
         (Message, times_delivered) so the runner can redeliver or DLQ.
 
         times_delivered comes from XPENDING's per-message delivery counter, which
         lives in Redis and therefore survives a consumer restart — the redelivery
         cap is not an in-memory counter.
+
+        ``after``: begin behind this id instead of at the oldest entry.
         """
         self._ensure_group(topic, group)
         consumer = self._consumer_name(group)
@@ -610,10 +646,11 @@ class _RedisBus:
         # already catching up from an outage. count=50 per round already
         # bounds each individual XAUTOCLAIM call; this just stops re-bounding
         # it upward by buffering every round together afterward.
-        start = "0-0"
+        start = "0-0" if after is None else _next_id(after)
         while True:
             res = self.r.xautoclaim(topic, group, consumer, min_idle_ms, start,
                                     count=50)
+            now = time.monotonic()
             # redis-py returns (next_start, entries) on 6.2+, or
             # (next_start, entries, deleted) on 7.x.
             next_start = res[0]
@@ -624,7 +661,7 @@ class _RedisBus:
                     handed_out += 1
                     if not fields:  # entry was deleted from the stream; skip
                         continue
-                    msg = self._decode_entry(topic, group, eid, fields)
+                    msg = self._decode_entry(topic, group, eid, fields, now)
                     if msg is not None:
                         times = self._times_delivered(topic, group, msg.id)
                         yield msg, times
@@ -633,39 +670,77 @@ class _RedisBus:
                 # saw the rest of this round, but XAUTOCLAIM has already counted a
                 # delivery for each of them.
                 if handed_out < len(entries):
-                    self._undo_claim(topic, group, consumer, [e[0] for e in entries[handed_out:]], min_idle_ms)
+                    rest = [Message(topic, None, {}, e[0], now) for e in entries[handed_out:]]
+                    try:
+                        self.give_back(topic, group, rest, idle_ms=min_idle_ms)
+                    except Exception as exc:  # they stay pending, one delivery further on
+                        _log.warn("could not give claimed entries back", topic=topic, group=group,
+                                  entries=len(rest), error_type=type(exc).__name__)
             if next_start in ("0-0", 0, "0"):
                 break
             start = next_start
 
-    def _undo_claim(self, topic, group, consumer, ids, idle_ms):
-        try:
-            rows = self.r.xpending_range(topic, group, min=ids[0], max=ids[-1], count=1000, consumername=consumer)
-            wanted = set(ids)
-            self.give_back(topic, group, [(row["message_id"], int(row["times_delivered"]) - 1)
-                                          for row in rows if row["message_id"] in wanted], idle_ms=idle_ms)
-        except Exception as exc:  # they stay pending and are claimed again later, one delivery further on
-            _log.warn("could not give claimed entries back", topic=topic, group=group,
-                      entries=len(ids), error_type=type(exc).__name__)
+    def give_back(self, topic, group, msgs, idle_ms=0):
+        """Undo the delivery of ``msgs``, as the bus handed them out: they could not
+        be tried, or a dependency of the service did not take them
+        (shared/dependency.py). Each loses the one delivery it had been counted for,
+        stays in the group's pending list, and can be claimed again once it has been
+        idle for ``claim_pending``'s ``min_idle_ms``, of which ``idle_ms`` counts as
+        already passed.
 
-    def give_back(self, topic, group, entries, idle_ms=0):
-        """Undo the delivery of messages that could not be tried (a dependency of
-        the service is down, shared/dependency.py). ``entries`` is ``[(id,
-        delivery count to leave), ...]``. They stay in the group's pending list,
-        so nothing is lost if this process ends, and ``claim_pending`` finds them
-        again once they have been idle for its ``min_idle_ms``; ``idle_ms`` is how
-        much of that time counts as already passed.
+        A handler can take longer than that window, and another consumer has then
+        claimed the message. It keeps it: only the counter is lowered, the owner and
+        the idle time stay. Every XCLAIM carries the idle time just read as its
+        minimum, so Redis refuses it when somebody claims the message in between.
 
-        XCLAIM with JUSTID does not raise the counter, RETRYCOUNT sets it, IDLE
-        sets the idle time; an id that is no longer pending is left alone."""
+        JUSTID leaves the counter to RETRYCOUNT; an id that is no longer pending
+        (acknowledged meanwhile) is left alone."""
         consumer = self._consumer_name(group)
-        by_count: dict[int, list] = defaultdict(list)
-        for mid, count in entries:
-            by_count[max(0, int(count))].append(mid)
-        for count, ids in by_count.items():
-            for i in range(0, len(ids), 500):
-                self.r.xclaim(topic, group, consumer, 0, ids[i:i + 500],
-                              idle=max(0, int(idle_ms)), retrycount=count, justid=True)
+        msgs = list(msgs)
+        for i in range(0, len(msgs), 500):
+            part = msgs[i:i + 500]
+            look = self.r.pipeline(transaction=False)
+            for msg in part:
+                look.xpending_range(topic, group, min=msg.id, max=msg.id, count=1)
+            write = self.r.pipeline(transaction=False)
+            now = time.monotonic()
+            for msg, rows in zip(part, look.execute()):
+                if not rows:
+                    continue
+                row = rows[0]
+                idle = int(row["time_since_delivered"])
+                # 1 s of tolerance between the two clocks; a claim window is far longer
+                held_ms = max(0, int((now - (msg.delivered_at or now)) * 1000) - 1000)
+                mine = row["consumer"] == consumer and idle >= held_ms
+                write.xclaim(topic, group, row["consumer"], idle, [msg.id], idle=idle_ms if mine else idle,
+                             retrycount=max(0, int(row["times_delivered"]) - 1), justid=True)
+            write.execute()
+
+    def history(self, topic, start) -> Iterator[Message]:
+        """The entries of ``topic`` from the id ``start`` on, processed or not, in
+        stream order; those that are not JSON are left out. Nothing is delivered or
+        counted. Everything behind a group's oldest pending entry is still there
+        (:meth:`trim_acked` stops at it)."""
+        while True:
+            entries = self.r.xrange(topic, min=start, max="+", count=500)
+            for eid, fields in entries:
+                try:
+                    yield Message(topic, fields.get("key"), json.loads(fields["payload"]), eid)
+                except (KeyError, ValueError, TypeError):
+                    continue
+            if len(entries) < 500:
+                return
+            start = _next_id(entries[-1][0])
+
+    def unprocessed(self, topic, group, ids) -> set:
+        """Those of ``ids`` that the group has not read or not acknowledged yet."""
+        self._ensure_group(topic, group)
+        # First how far the group has read: what is read after this line counts as unread.
+        read_to = next(id_order(g["last-delivered-id"]) for g in self.r.xinfo_groups(topic) if g["name"] == group)
+        look = self.r.pipeline(transaction=False)
+        for eid in ids:
+            look.xpending_range(topic, group, min=eid, max=eid, count=1)
+        return {eid for eid, rows in zip(ids, look.execute()) if rows or id_order(eid) > read_to}
 
     def _times_delivered(self, topic, group, eid):
         # XPENDING <stream> <group> <start> <end> <count> returns rows of
@@ -1007,13 +1082,21 @@ class _RedisSentinelBus:
         return self._with_failover("ack_batch", msgs, group=group)
 
     def claim_pending(self, topic, group="cg-default", min_idle_ms=60000,
-                      max_redeliveries=5):
+                      max_redeliveries=5, after=None):
+        # like the runner, name `after` only when it is used
+        extra = {} if after is None else {"after": after}
         return self._iter_with_failover("claim_pending", topic, group=group,
                                         min_idle_ms=min_idle_ms,
-                                        max_redeliveries=max_redeliveries)
+                                        max_redeliveries=max_redeliveries, **extra)
 
-    def give_back(self, topic, group, entries, idle_ms=0):
-        return self._with_failover("give_back", topic, group, entries, idle_ms=idle_ms)
+    def give_back(self, topic, group, msgs, idle_ms=0):
+        return self._with_failover("give_back", topic, group, msgs, idle_ms=idle_ms)
+
+    def history(self, topic, start):
+        return self._iter_with_failover("history", topic, start)
+
+    def unprocessed(self, topic, group, ids):
+        return self._with_failover("unprocessed", topic, group, ids)
 
     def depth(self, topic) -> int:
         return self._with_failover("depth", topic)

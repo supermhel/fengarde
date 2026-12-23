@@ -21,6 +21,7 @@ import importlib
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -427,6 +428,29 @@ def test_wrapper_text_from_an_open_intake_stays_text():
     deliver(bus, "raw.events", "cg-normalize", got.append)
     check(len(got) == 1 and got[0]["raw"] == smuggled and got[0]["source_type"] == "windows_eventlog",
           f"a wrapper inside `raw` was opened: {got}")
+
+
+def test_every_documented_command_can_be_run():
+    """A changelog entry once told operators to run the tool with an argument it does not have."""
+    commands = []
+    docs = [*ROOT.glob("*.md"), *ROOT.glob("changelog.d/*.md"), *ROOT.glob("contracts/**/*.md"),
+            *ROOT.glob("services/*/*.md"), *ROOT.glob("docs/**/*.md")]
+    for path in docs:
+        if {"archive", "log"} & set(path.relative_to(ROOT).parts):
+            continue                    # history: says what was true then
+        text = path.read_text(encoding="utf-8")
+        found = re.findall(r"`[^`\n]*dlq_peek\.py([^`\n]*)`", text)                               # `in a line`
+        found += re.findall(r"^\s*(?:\$ )?(?:python3? )?tools/dlq_peek\.py( -.*)?$", text, re.M)   # in a block
+        commands += [(path.relative_to(ROOT).as_posix(), words.split("#")[0].split()) for words in found]
+    check(sum(bool(words) for _path, words in commands) >= 5, f"found only {commands}")
+    for path, words in commands:
+        if words and words[-1] in ("--requeue", "--show"):        # the option is named, not a whole command
+            words = [*words, "1"]
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                dlq_peek._parser().parse_args(words)
+        except SystemExit:
+            FAILS.append(f"{path}: `dlq_peek.py {' '.join(words)}`: {err.getvalue().strip().splitlines()[-1]}")
 
 
 def main():

@@ -16,9 +16,9 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from router import claimed_tenant, route  # noqa: E402
+from router import claimed_tenant, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
-from storage.outage import ItemRejected, WriteOutage  # noqa: E402
+from storage.outage import ItemRejected, judge, judging  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
@@ -43,6 +43,8 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # in place (last write wins), day-bucketed by first-seen when first
           # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
+#: Topics on which a message replaces the document an earlier one wrote.
+REPLACING_TOPICS = ("alerts", "incidents", "entity.updates", "incident.graph")
 
 
 def make_store():
@@ -50,6 +52,10 @@ def make_store():
         from storage.opensearch import OpenSearchStore
         return OpenSearchStore()
     return MemoryStore()
+
+
+def _judged(results: list) -> list:
+    return [exc if exc is None else judge(exc) for exc in results]
 
 
 class BatchIndexHandler:
@@ -78,8 +84,8 @@ class BatchIndexHandler:
     (``WS3_BULK_RETRIES``) before being reported failed, so a transient
     OpenSearch back-pressure blip does not wait out the 60 s claim window. A
     whole-request failure fails every item that was in that request. A failure
-    that means "OpenSearch takes no writes" is reported as DependencyUnavailable
-    (storage/outage.py): the runner keeps the messages on the bus and waits. Ordering:
+    that means "OpenSearch did not take it" is reported as DependencyUnavailable
+    (storage/outage.py): the message waits on the bus and is tried again. Ordering:
     bulk applies items in order, so two writes to one id inside a batch land
     in message order, same as sequential PUTs.
     """
@@ -88,10 +94,8 @@ class BatchIndexHandler:
 
     def __init__(self, store, *, create_only: bool = False,
                  batch_max: int | None = None, retries: int | None = None,
-                 backoff_s: float = 0.2, leaves: "seal.LeafPublisher | None" = None,
-                 outage: WriteOutage | None = None):
+                 backoff_s: float = 0.2, leaves: "seal.LeafPublisher | None" = None):
         self.store = store
-        self.outage = outage if outage is not None else WriteOutage()
         self.create_only = create_only
         # ADR-013 WP-3: when set, every event/alert message gets its seal.leaves
         # message after its write and before its ack (seal.py, "Leaves out").
@@ -107,19 +111,14 @@ class BatchIndexHandler:
 
     def __call__(self, payload: dict) -> None:
         try:
-            with self.outage.judging():
+            with judging():
                 written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
             return  # unroutable doc -> drop, matches run()
-        if written is not NOT_WRITTEN:
-            self.outage.taken()
-            if self.leaves is not None:
-                self.leaves.publish(payload)  # raises -> unacked -> redelivered
+        if self.leaves is not None and written is not NOT_WRITTEN:
+            self.leaves.publish(payload)  # raises -> unacked -> redelivered
 
     def handle_batch(self, payloads: list) -> list:
-        return [exc if exc is None else self.outage.judge(exc) for exc in self._write_batch(payloads)]
-
-    def _write_batch(self, payloads: list) -> list:
         results: list = [None] * len(payloads)
         # pending item: [positions, op, index, doc_id, doc, version, original payload]
         pending: list = []
@@ -174,11 +173,10 @@ class BatchIndexHandler:
                 if _index_alert_preserving_triage(self.store, index, doc_id, payload,
                                                   strict=True) is NOT_WRITTEN:
                     not_written.add(id(positions))
-                else:
-                    self.outage.taken()
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
+        results = _judged(results)      # before the leaves: a publish that fails is not OpenSearch's
         if self.leaves is not None:
             self._publish_leaves(self.leaves, list(groups.values()), not_written, results)
         return results
@@ -270,8 +268,6 @@ class BatchIndexHandler:
             for item, out in zip(pending, outcomes):
                 positions, op, index, doc_id, doc, version, orig = item
                 status = out["status"]
-                if "exc" not in out:
-                    self.outage.saw(status, out.get("error_type"))
                 if status < 300 or (status == 409 and op == "create"):
                     if status == 409:
                         self.stats["conflicts_409"] += 1
@@ -336,12 +332,11 @@ class SealIndexHandler(BatchIndexHandler):
 
     def __call__(self, payload: dict) -> None:
         for index, doc_id, doc in self._expand(payload):
-            with self.outage.judging():
+            with judging():
                 self.store.index_if_absent(index, doc_id, doc)
-            self.outage.taken()
             self.stats["seal_docs"] += 1
 
-    def _write_batch(self, payloads: list) -> list:
+    def handle_batch(self, payloads: list) -> list:
         results: list = [None] * len(payloads)
         pending: list = []
         for i, payload in enumerate(payloads):
@@ -352,7 +347,7 @@ class SealIndexHandler(BatchIndexHandler):
         step = self.docs_per_request
         for k in range(0, len(pending), step):  # create-only: no CAS fallback
             self._flush(pending[k:k + step], results, [])
-        return results
+        return _judged(results)
 
 
 # Topics whose documents are sealed (ADR-013 WP-3: events and alerts).
@@ -453,16 +448,15 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     """
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
-    out = {}
-    outage = WriteOutage()      # shared: a write of any topic shows that the store takes writes
+    out: dict = {}
     for t in TOPICS:
         h = BatchIndexHandler(store, create_only=(t == "normalized.events"),
-                              leaves=leaves if t in SEALED_TOPICS else None, outage=outage)
+                              leaves=leaves if t in SEALED_TOPICS else None)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
     for t in seal.SEAL_TOPICS:  # ADR-013 WP-3: index what WS-10 publishes
-        h = SealIndexHandler(store, t, outage=outage)
+        h = SealIndexHandler(store, t)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
@@ -470,6 +464,8 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
         for t in TOPICS:  # not seal.SEAL_TOPICS, see above
             g, h = out[t]
             out[t] = (g, _gated(h, gate, bus_factory, t, g, _TOPIC_TENANT.get(t, claimed_tenant)))
+    for t in REPLACING_TOPICS:
+        out[t][1].record_of = record_of     # read by the runner, whatever wraps the handler
     return out
 
 
@@ -479,6 +475,18 @@ def _single_only(h: "BatchIndexHandler"):
     def handler(payload: dict) -> None:
         h(payload)
     return handler
+
+
+def record_of(payload) -> "tuple[str, str] | None":
+    """The document a message of :data:`REPLACING_TOPICS` replaces, for the runner
+    (shared/record_versions.py): an older version that had to wait must not
+    overwrite a newer one. Without the index name: its day can differ between two
+    versions of one document."""
+    try:
+        _index, doc_id, tenant = route_with_tenant(payload)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return tenant, doc_id
 
 
 _ALERT_CAS_MAX_RETRIES = 5

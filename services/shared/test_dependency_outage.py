@@ -1,8 +1,10 @@
-"""The runner while a dependency of the handler is down (shared/dependency.py).
+"""The runner while a dependency does not take a handler's messages
+(shared/dependency.py), the bus's give_back(), and shared/record_versions.py.
 
-Valid messages wait on the bus: their delivery counter does not rise, nothing is
-dead-lettered, and they are processed in order once the dependency is back. A
-message that fails for its own sake is still dead-lettered after the cap.
+Valid messages wait on the bus: their delivery counter does not rise and nothing
+is dead-lettered. When nothing can get through, the topic stops and keeps its
+order; when single messages are refused, the others go on. A message that fails
+for its own sake is still dead-lettered after the cap.
 
 Virtual time (tools/fake_redis_streams.py): the real topic worker on the memory
 bus and, when redis-py is installed, on the real Redis bus code over an
@@ -30,8 +32,10 @@ os.environ["BUS_BACKEND"] = "memory"
 
 from fake_redis_streams import FakeRedis, Sim, redis, redis_bus  # noqa: E402
 from shared import runner  # noqa: E402
-from shared.bus import _MemoryBus, _RedisSentinelBus  # noqa: E402
+from shared.bus import _MemoryBus  # noqa: E402
+from shared.deadletter import failed_entry  # noqa: E402
 from shared.dependency import DependencyUnavailable, as_unavailable  # noqa: E402
+from shared.record_versions import RecordVersions  # noqa: E402
 
 FAILS: list[str] = []
 TOPIC, GROUP = "normalized.events", "cg-index"
@@ -48,10 +52,12 @@ class Handler:
 
     def __init__(self, fault=lambda n: None):
         self.fault, self.done, self.calls = fault, [], 0
+        self.tried: dict[int, int] = {}
         self.sizes: list[int] = []      # of the batches
 
     def __call__(self, payload):
         self.calls += 1
+        self.tried[payload["n"]] = self.tried.get(payload["n"], 0) + 1
         exc = self.fault(payload["n"])
         if exc is not None:
             raise exc
@@ -66,6 +72,7 @@ class BatchHandler(Handler):
         self.sizes.append(len(payloads))
         out = []
         for p in payloads:
+            self.tried[p["n"]] = self.tried.get(p["n"], 0) + 1
             exc = self.fault(p["n"])
             out.append(exc)
             if exc is None:
@@ -110,7 +117,7 @@ def down(everything):
     return lambda _n: DependencyUnavailable("Store: down", everything=everything)
 
 
-def test_nothing_is_lost_and_the_order_stays():
+def test_nothing_is_lost():
     for kind in KINDS:
         for cls in (Handler, BatchHandler):
             for everything in (True, False):
@@ -123,23 +130,63 @@ def test_nothing_is_lost_and_the_order_stays():
                 check(not rig.dead, f"{where}: {len(rig.dead)} dead letters during the outage")
                 check(not handler.done, f"{where}: processed {handler.done}")
                 check(rig.counts and max(rig.counts) == 0, f"{where}: delivery counters rose: {sorted(rig.counts)[-3:]}")
-                check(handler.calls < 140, f"{where}: {handler.calls} tries in an hour")
-                check(set(handler.sizes[1:]) <= {1}, f"{where}: tried {max(handler.sizes[1:], default=0)} at a time")
+                if everything:
+                    check(handler.calls < 140, f"{where}: {handler.calls} tries in an hour")
+                    check(set(handler.sizes[1:]) <= {1}, f"{where}: tried {max(handler.sizes[1:], default=0)} at a time")
+                else:                                   # every message once at first, then at most twice a minute
+                    per_message = max(handler.tried.values())
+                    check(per_message < 140, f"{where}: a message was tried {per_message} times in an hour")
                 handler.fault = lambda _n: None
                 rig.go(handler, 120)
-                check(handler.done == list(range(190)) if everything else sorted(handler.done) == list(range(190)),
-                      f"{where}: after the recovery {len(handler.done)} of 190, in order: "
-                      f"{handler.done == sorted(handler.done)}")
+                check(sorted(handler.done) == list(range(190)), f"{where}: after the recovery {len(handler.done)} of 190")
+                check(not everything or handler.done == sorted(handler.done), f"{where}: the order changed")
                 check(not rig.dead and not rig.counts, f"{where}: left over: {rig.dead} {rig.counts}")
 
 
-def test_a_short_refusal_keeps_the_order_too():
+def test_a_full_stop_keeps_the_order_of_what_was_refused_before():
+    """First refused one by one, then nothing gets through: the oldest goes first."""
     for kind in KINDS:
-        rig, handler = Rig(kind), BatchHandler(down(False))
+        rig, handler = Rig(kind), Handler(down(False))
+        rig.send(*range(20))
+        rig.sim.at(30, lambda: setattr(handler, "fault", down(True)))
+        rig.sim.at(35, lambda: rig.send(*range(20, 30)))
+        rig.sim.at(200, lambda: setattr(handler, "fault", lambda _n: None))
+        rig.go(handler, 300)
+        check(handler.done == list(range(30)), f"{kind}: {handler.done}")
+
+
+def test_a_pass_goes_on_where_the_last_one_ended():
+    """More messages wait than one pass takes: every one must get its turn."""
+    small, runner._PASS_REFUSALS = runner._PASS_REFUSALS, 7
+    try:
+        for kind in KINDS:
+            for cls in (Handler, BatchHandler):
+                rig, handler = Rig(kind), cls(down(False))
+                rig.send(*range(50))
+                rig.go(handler, 900)
+                tries = [handler.tried.get(n, 0) for n in range(50)]
+                check(min(tries) >= 2, f"{kind} {cls.__name__}: some were never tried again: {tries}")
+                handler.fault = lambda n: None if n == 49 else DependencyUnavailable("Store: read-only")
+                rig.go(handler, 900)
+                check(handler.done == [49], f"{kind} {cls.__name__}: the last one waits behind the refused: {handler.done}")
+    finally:
+        runner._PASS_REFUSALS = small
+
+
+def test_slow_refusals_leave_time_for_new_messages():
+    for kind in KINDS:
+        rig, sent, done = Rig(kind), [], []
+
+        def fault(n):
+            if n < 100:
+                rig.sim.sleep(10)
+                return DependencyUnavailable("Store: no answer")
+            done.append(rig.sim.now)
+            return None
         rig.send(*range(100))
-        rig.sim.at(20, lambda: setattr(handler, "fault", lambda _n: None))
-        rig.go(handler, 90)
-        check(handler.done == list(range(100)), f"{kind}: {len(handler.done)} of 100 in order, 20 s of 503")
+        rig.sim.at(1100, lambda: (rig.send(100), sent.append(rig.sim.now)))     # all have been tried once by then
+        rig.go(Handler(fault), 1300)
+        check(len(done) == 1 and done[0] - sent[0] < 60, f"{kind}: a new message waited behind slow retries: {sent} {done}")
 
 
 def test_waiting_messages_are_not_claimed_over_and_over():
@@ -263,23 +310,186 @@ def test_claimed_but_never_handed_out():
             time.monotonic = real
 
 
+def second_consumer(rig):
+    """Another process of the same group, on the same server."""
+    if rig.server is None:
+        return rig.bus
+    bus = redis_bus(rig.server)
+    bus._consumer_name = lambda group: f"{group}-other"
+    return bus
+
+
+def owner(rig, n=0):
+    """(consumer, idle seconds, count) of the pending message at place ``n``."""
+    if rig.server is None:
+        _entry, at, count = list(rig.bus._pel[TOPIC][GROUP].values())[n]
+        return None, rig.sim.now - at, count
+    entry = list(rig.server.groups[TOPIC][GROUP].pending.values())[n]
+    return entry["consumer"], (rig.server.now_ms - entry["since_ms"]) / 1000, entry["count"]
+
+
 def test_give_back():
     for kind in KINDS:
         rig = Rig(kind)
         rig.send(1, 2, 3)
-        real = time.monotonic
-        time.monotonic = lambda: rig.sim.now
-        try:
+        with rig.sim.clock():
             msgs = list(rig.bus.consume(TOPIC, group=GROUP))
             rig.bus.ack(msgs[2], GROUP)
-            rig.bus.give_back(TOPIC, GROUP, [(m.id, 0) for m in msgs], idle_ms=59_000)
+            rig.bus.give_back(TOPIC, GROUP, msgs, idle_ms=59_000)
             check(rig.counts == [0, 0], f"{kind}: {rig.counts}: an acknowledged message must not come back")
             check(not list(rig.bus.claim_pending(TOPIC, GROUP, 60_000)), f"{kind}: claimable too early")
             rig.sim.sleep(1.1)
             check([t for _m, t in rig.bus.claim_pending(TOPIC, GROUP, 60_000)] == [1, 1], f"{kind}: not claimable")
-        finally:
-            time.monotonic = real
-    check(callable(getattr(_RedisSentinelBus, "give_back", None)), "the Sentinel bus does not pass give_back on")
+
+
+def test_give_back_takes_nothing_from_another_consumer():
+    """A handler hangs for longer than the claim window, so another consumer has
+    claimed the message and is working on it when it is given back."""
+    for kind, hangs, window_ms, working in [(k, *case) for k in KINDS for case in ((61, 60_000, 20), (0.5, 0, 0.2))]:
+        rig = Rig(kind)
+        rig.send(1)
+        other = second_consumer(rig)
+        with rig.sim.clock():
+            mine, = rig.bus.consume(TOPIC, group=GROUP)
+            rig.sim.sleep(hangs)
+            (theirs, count), = other.claim_pending(TOPIC, GROUP, window_ms)
+            check(count == 2, f"{kind}: {count}")
+            rig.sim.sleep(working)
+            before = owner(rig)
+            rig.bus.give_back(TOPIC, GROUP, [mine], idle_ms=60_000)
+            who, idle, count = owner(rig)
+            check(who == before[0] and abs(idle - working) < 0.1, f"{kind}: taken away: {before} -> {who, idle}")
+            check(count == 1, f"{kind}: my delivery is still counted: {count}")
+            check(not list(rig.bus.claim_pending(TOPIC, GROUP, 60_000)), f"{kind}: claimable while they work on it")
+            other.give_back(TOPIC, GROUP, [theirs], idle_ms=60_000)
+            check(owner(rig)[2] == 0, f"{kind}: {owner(rig)}")
+
+
+def test_two_consumers_with_a_hanging_dependency_use_up_nothing():
+    """Each try hangs for 81 s, the claim window is 60 s: the two take turns, and
+    neither ever gives back what it alone has claimed last."""
+    for kind in KINDS:
+        rig = Rig(kind)
+        rig.send(1)
+        buses = [rig.bus, second_consumer(rig)]
+        with rig.sim.clock():
+            held = [[], []]
+            held[0] = [(m, rig.sim.now + 81) for m in buses[0].consume(TOPIC, group=GROUP)]
+            highest = 0
+            for _second in range(3600):
+                rig.sim.sleep(1)
+                for i, bus in enumerate(buses):
+                    if held[i] and held[i][0][1] <= rig.sim.now:
+                        bus.give_back(TOPIC, GROUP, [m for m, _until in held[i]], idle_ms=60_000)
+                        held[i] = []
+                    if not held[i]:
+                        held[i] = [(m, rig.sim.now + 81) for m, _t in bus.claim_pending(TOPIC, GROUP, 60_000)]
+                highest = max([highest, *rig.counts])
+            check(highest <= 2, f"{kind}: the delivery counter rose to {highest} within an hour")
+
+
+def test_two_workers_with_a_hanging_dependency():
+    """The same with two real workers in real time, the claim window scaled to 0.1 s."""
+    first, longest = runner._WAIT_FIRST_S, runner._WAIT_MAX_S
+    runner._WAIT_FIRST_S, runner._WAIT_MAX_S = 0.01, 0.05
+    bus, stop = _MemoryBus(), threading.Event()
+    for n in range(3):
+        bus.produce(TOPIC, key="k", payload={"n": n})
+
+    def hang(_payload):
+        time.sleep(0.135)
+        raise DependencyUnavailable("Store: no answer")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            workers = [threading.Thread(target=runner._topic_worker, args=(lambda: bus, TOPIC, GROUP, hang), daemon=True,
+                                        kwargs=dict(max_redeliveries=5, shutdown=stop, claim_idle_ms=100,
+                                                    idle_sleep_s=0.01, consume_block_ms=0, service_name="x"))
+                       for _ in range(2)]
+            for w in workers:
+                w.start()
+                time.sleep(0.03)
+            time.sleep(4)
+            stop.set()
+            for w in workers:
+                w.join(10)
+    finally:
+        runner._WAIT_FIRST_S, runner._WAIT_MAX_S = first, longest
+    dead = [m.payload["payload"]["n"] for m in bus.drain(f"{TOPIC}.deadletter")]
+    check(not dead, f"two workers dead-lettered {dead} although the dependency only hung")
+
+
+def test_undoing_a_claim_leaves_other_consumers_alone():
+    """The caller stops in the middle of a round after a long time; another consumer
+    has claimed the rest meanwhile."""
+    for kind in KINDS:
+        rig = Rig(kind)
+        rig.send(*range(5))
+        other = second_consumer(rig)
+        with rig.sim.clock():
+            list(rig.bus.consume(TOPIC, group=GROUP))
+            rig.sim.sleep(61)
+            claims = rig.bus.claim_pending(TOPIC, GROUP, 60_000)
+            next(claims)
+            rig.sim.sleep(61)
+            check(len(list(other.claim_pending(TOPIC, GROUP, 60_000))) == 5, f"{kind}: set-up")
+            rig.sim.sleep(5)
+            before = owner(rig, 3)
+            claims.close()
+            after = owner(rig, 3)
+            check(after[:2] == before[:2] and after[2] == before[2] - 1, f"{kind}: {before} -> {after}")
+
+
+def test_versions_of_a_record():
+    """RecordVersions against the topic itself. Requeued dead letters count with
+    the place they had before."""
+    for kind in KINDS:
+        rig = Rig(kind)
+
+        def record_of(payload):
+            return payload.get("r")
+
+        def send(payload):
+            rig.bus.produce(TOPIC, key="k", payload=payload)
+        with rig.sim.clock():
+            for payload in ({"r": "a", "v": 1}, {"r": "b", "v": 1}, {"r": "a", "v": 2}, {"x": 1}, {"r": "a", "v": 3}):
+                send(payload)
+            a1, b1, a2, none, a3 = rig.bus.consume(TOPIC, group=GROUP)
+            versions = RecordVersions(rig.bus, TOPIC, GROUP, record_of)
+
+            def replaced(*msgs):
+                versions.new_pass()
+                return [versions.replaced(m) for m in msgs]
+            check(replaced(a1, b1, a2, none, a3) == [False] * 5, f"{kind}: nothing has been processed yet")
+            rig.bus.ack(a2, GROUP)
+            check(replaced(a1, b1, a3) == [True, False, False], f"{kind}: version 2 has been processed")
+            check(replaced(a1) == [True], f"{kind}: forgotten in the next pass")
+            send({"r": "b", "v": 9})
+            check(replaced(b1) == [False], f"{kind}: a version nobody has read yet counts as processed")
+            b9, = rig.bus.consume(TOPIC, group=GROUP)
+            check(replaced(b1) == [False], f"{kind}: a version that was only read counts as processed")
+            rig.bus.produce(f"{TOPIC}.deadletter", key="k", payload=failed_entry(TOPIC, GROUP, b9.id, 6, b9.payload))
+            rig.bus.ack(b9, GROUP)
+            fresh = RecordVersions(rig.bus, TOPIC, GROUP, record_of)
+            check([fresh.replaced(a3), fresh.replaced(b1), fresh.replaced(a1)] == [False, False, True],
+                  f"{kind}: after a restart, asked for a younger one first")
+
+            # version 3 goes to the dead letters: it was not stored; then it is requeued and stored
+            rig.bus.produce(f"{TOPIC}.deadletter", key="k", payload=failed_entry(TOPIC, GROUP, a3.id, 6, a3.payload))
+            rig.bus.ack(a3, GROUP)
+            send({"r": "b", "v": 2})
+            b2, = rig.bus.consume(TOPIC, group=GROUP)
+            rig.bus.produce(f"{TOPIC}.deadletter", key="k", payload=failed_entry(TOPIC, GROUP, b2.id, 6, b2.payload))
+            rig.bus.ack(b2, GROUP)
+            check(replaced(b1) == [False], f"{kind}: a dead letter counts as stored")
+            send({"r": "b", "v": 3})
+            send(failed_entry(TOPIC, GROUP, b1.id, 6, {"r": "b", "v": 1}))
+            send(failed_entry(TOPIC, "cg-other", b1.id, 6, {"r": "b", "v": 1}))
+            b3, old, foreign = rig.bus.consume(TOPIC, group=GROUP)
+            check(replaced(old, foreign) == [False, False], f"{kind}: nothing newer is stored")
+            rig.bus.ack(old, GROUP)
+            check(replaced(b3) == [False], f"{kind}: a requeued old version counts as newer than version 3")
+            rig.bus.ack(b3, GROUP)
+            check(replaced(old, b1) == [True, True], f"{kind}: version 3 is stored")
 
 
 def test_a_bus_without_give_back_works_as_before():
@@ -319,46 +529,72 @@ def _get(port, path):
         return exc.code, exc.read().decode()
 
 
+def test_a_setting_that_cannot_be_read_stops_the_start():
+    os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = "one"
+    shutdown = threading.Event()
+    shutdown.set()
+    try:
+        runner.serve({TOPIC: (GROUP, Handler(down(True)))}, shutdown=shutdown, bus_factory=_MemoryBus,
+                     install_signal_handlers=False)
+        check(False, "started with BUS_REFUSED_MAX_WAIT_HOURS=one")
+    except ValueError:
+        pass
+    finally:
+        del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+
+
 def test_ready_health_and_metrics():
     """Real time and real HTTP: serve() on one shared memory bus."""
     bus, shutdown, ports = _MemoryBus(), threading.Event(), []
-    handler = Handler(down(False))
+    handler = Handler(down(True))
     bus.produce(TOPIC, key="k", payload={"n": 1})
-    first, runner._WAIT_FIRST_S = runner._WAIT_FIRST_S, 0.05
-    quiet = contextlib.redirect_stdout(io.StringIO())
-    with quiet:
+    saved = runner._WAIT_FIRST_S, runner._WAIT_MAX_S, runner._STUCK_S
+    runner._WAIT_FIRST_S, runner._WAIT_MAX_S, runner._STUCK_S = 0.05, 0.05, 0.5
+    with contextlib.redirect_stdout(io.StringIO()):
         thread = threading.Thread(target=runner.serve, args=({TOPIC: (GROUP, handler)},), daemon=True, kwargs=dict(
             health_port=0, on_health_bound=ports.append, shutdown=shutdown, bus_factory=lambda: bus,
             service_name="svc", install_signal_handlers=False, claim_idle_ms=100, idle_sleep_s=0.02,
             metrics_provider=lambda: {"own": 1}))
         thread.start()
 
-        def until(path, code):
-            end = time.monotonic() + 10
+        def until(wanted):
+            """The first answer of /ready for which wanted(status, body) holds, else the last one."""
+            end, got = time.monotonic() + 15, (0, {})
             while time.monotonic() < end:
                 if ports:
-                    got = _get(ports[0], path)
-                    if got[0] == code:
-                        return got[1]
+                    status, body = _get(ports[0], "/ready")
+                    got = status, json.loads(body)
+                    if wanted(*got):
+                        break
                 time.sleep(0.02)
-            return ""
+            return got
         try:
-            body = json.loads(until("/ready", 503) or "{}")
-            check(body.get("status") == "waiting" and body.get("waiting", {}).get(TOPIC, {}).get("for") == "Store: down",
-                  f"/ready while waiting: {body}")
+            status, body = until(lambda st, b: st == 503)
+            shown = body.get("waiting", {}).get(TOPIC, {})
+            check(status == 503 and body["status"] == "waiting" and shown["for"] == "Store: down"
+                  and shown["others_pass"] is False, f"/ready when nothing gets through: {status} {body}")
             check(_get(ports[0], "/health")[0] == 200, "/health must stay 200: a restart does not bring the store back")
             metrics = json.loads(_get(ports[0], "/metrics")[1])
             check(metrics["topics"].get(TOPIC, {}).get("unavailable", 0) >= 1 and metrics["extra"].get("own") == 1
                   and f"{TOPIC}.waiting_s" in metrics["extra"], f"/metrics: {metrics}")
             check(f'field="{TOPIC}.waiting_s"' in _get(ports[0], "/metrics/prom")[1], "/metrics/prom lacks waiting_s")
+
+            handler.fault = lambda n: DependencyUnavailable("Store: read-only") if n == 1 else None
+            bus.produce(TOPIC, key="k", payload={"n": 2})
+            status, body = until(lambda st, b: st == 200 and "waiting" in b)
+            check(status == 200 and body["status"] == "ready" and body["waiting"][TOPIC]["for"] == "Store: read-only"
+                  and body["waiting"][TOPIC]["others_pass"] is True, f"/ready when one is refused: {status} {body}")
+            status, body = until(lambda st, b: st == 503)
+            check(status == 503, f"/ready when nothing has got through for a while: {status} {body}")
+
             handler.fault = lambda _n: None
-            body = json.loads(until("/ready", 200) or "{}")
-            check(body == {"status": "ready", "service": "svc"}, f"/ready afterwards: {body}")
-            check(handler.done == [1], f"{handler.done}")
+            status, body = until(lambda st, b: b == {"status": "ready", "service": "svc"})
+            check((status, body) == (200, {"status": "ready", "service": "svc"}), f"/ready afterwards: {status} {body}")
+            check(sorted(handler.done) == [1, 2], f"{handler.done}")
         finally:
             shutdown.set()
             thread.join(10)
-            runner._WAIT_FIRST_S = first
+            runner._WAIT_FIRST_S, runner._WAIT_MAX_S, runner._STUCK_S = saved
 
 
 def main():

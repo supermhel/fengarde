@@ -22,10 +22,10 @@ Design (the parts the T3 Opus review flagged as unwritten):
    ``<topic>.deadletter`` and acked. (MemoryBus has no PEL; its redelivery path is
    exercised deterministically by ``test_runner.py`` via ``_process_message``.)
 
-4. **A dependency that is down is not the message's fault** -- a handler that
-   raises ``DependencyUnavailable`` (shared/dependency.py) makes the worker give
-   the messages back uncounted, stop reading the topic and try again with a
-   growing pause, until one gets through. Nothing is dead-lettered meanwhile.
+4. **A dependency that is down is not the message's fault** -- when a handler
+   raises ``DependencyUnavailable`` (shared/dependency.py), the delivery is not
+   counted and the message waits. If nothing can get through, the worker stops
+   the topic; if only this message was refused, it goes on with the others.
 
 5. **Re-entry / daemon loop** — ``consume`` returns on the first empty read; the
    worker wraps it in ``while not shutdown.is_set()`` so the service stays up, and
@@ -33,8 +33,8 @@ Design (the parts the T3 Opus review flagged as unwritten):
 
 Health: a stdlib ``ThreadingHTTPServer`` thread (mirrors ws6/app.py) answers
 ``GET /health`` with ``{"status":"ok","service":<name>}``. ``GET /ready`` answers
-503 as well while a topic waits for a dependency; ``/health`` stays 200 then, so
-that a container healthcheck does not restart a service that is waiting.
+503 as well while a dependency takes nothing of a topic; ``/health`` stays 200
+then, so that a container healthcheck does not restart a service that is waiting.
 
 Usage::
 
@@ -44,6 +44,7 @@ Usage::
 from __future__ import annotations
 
 import json
+import os
 import signal
 import sys
 import threading
@@ -56,6 +57,7 @@ from typing import Callable
 from shared.deadletter import NOT_FOR_THIS_GROUP, failed_entry, open_requeued
 from shared.dependency import DependencyUnavailable, as_unavailable
 from shared.log import get_logger
+from shared.record_versions import RecordVersions
 
 # topic -> (consumer_group, handler).  handler(payload: dict) -> None; raise to fail.
 Handlers = dict[str, "tuple[str, Callable[[dict], None]]"]
@@ -152,23 +154,28 @@ class HealthState:
         self.bus_ok = True
         self.last_error = ""
         self.last_error_class = ""
-        self._waits: "dict[int, tuple[str, float, str]]" = {}   # worker -> (topic, since, what for)
+        # worker -> (topic, since, what for, since when nothing of the topic got through or None)
+        self._waits: "dict[int, tuple[str, float, str, float | None]]" = {}
         self._waits_lock = threading.Lock()
 
-    def wait_begins(self, worker: int, topic: str, since: float, what: str) -> None:
+    def wait_goes_on(self, worker: int, topic: str, since: float, what: str, stuck_since: "float | None") -> None:
         with self._waits_lock:
-            self._waits[worker] = (topic, since, what)
+            self._waits[worker] = (topic, since, what, stuck_since)
 
     def wait_ends(self, worker: int) -> None:
         with self._waits_lock:
             self._waits.pop(worker, None)
 
     def waiting(self) -> "dict[str, dict]":
-        """Topics whose messages wait for a dependency: ``{topic: {since_s, for}}``."""
+        """Topics with messages that wait for a dependency: ``{topic: {since_s, for,
+        others_pass}}``. ``others_pass`` is false once nothing of the topic has got
+        through for ``_STUCK_S``, at once when nothing can."""
         now = time.monotonic()
         with self._waits_lock:
             waits = sorted(self._waits.values(), key=lambda w: w[1], reverse=True)
-        return {topic: {"since_s": int(now - since), "for": what} for topic, since, what in waits}
+        return {topic: {"since_s": int(now - since), "for": what,
+                        "others_pass": stuck is None or now - stuck < _STUCK_S}
+                for topic, since, what, stuck in waits}
 
     def mark_ok(self) -> None:
         self.bus_ok = True
@@ -299,9 +306,10 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                 if degraded is not None:
                     return self._send(503, degraded)
                 waits = state.waiting() if state is not None else {}
-                return self._send(503 if waits else 200,
-                                  {"status": "waiting", "service": service_name, "waiting": waits} if waits
-                                  else {"status": "ready", "service": service_name})
+                stuck = any(not w["others_pass"] for w in waits.values())
+                return self._send(503 if stuck else 200,
+                                  {"status": "waiting" if stuck else "ready", "service": service_name,
+                                   **({"waiting": waits} if waits else {})})
             if path in ("/health", ""):
                 degraded = self._degraded()
                 if degraded is not None:
@@ -358,8 +366,8 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
     (1 on first delivery). Returns one of: "acked" (handler ok, acked),
     "deadlettered" (cap reached -> routed to <topic>.deadletter + acked),
     "failed" (handler raised, left unacked for redelivery), or, only with
-    ``waiting``, "unavailable" (a dependency is down: recorded there, to be given
-    back uncounted).
+    ``waiting``, "unavailable" (a dependency did not take it: recorded there, to be
+    given back uncounted; "deadlettered" once it has waited for too long).
 
     A dead letter that `tools/dlq_peek.py --requeue` put back on the topic is
     opened here (shared/deadletter.py): the group that had failed on it gets the
@@ -398,15 +406,23 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
         set_trace_id(getattr(msg, "id", None))  # follow this event across services
         handler(payload)
     except Exception as exc:  # handler signalled failure -> do NOT ack; leave for redelivery
-        if waiting is not None and waiting.refuse(msg, delivery_count, exc):
+        verdict = waiting.judge(msg, exc) if waiting is not None else None
+        if verdict == _WAITS:
             return "unavailable"
+        if verdict == _GIVEN_UP:
+            bus.produce(f"{topic}.deadletter", key=msg.key,
+                        payload=failed_entry(topic, group, msg.id, delivery_count, payload))
+            do_ack(msg, group)
+            if metrics is not None:
+                metrics.incr(topic, "deadlettered")
+            return "deadlettered"
         _throttled_print_exc(topic, exc)
         if metrics is not None:
             metrics.incr(topic, "failed")
         return "failed"
     do_ack(msg, group)
     if waiting is not None:
-        waiting.passed += 1
+        waiting.got_through()
     if metrics is not None:
         metrics.incr(topic, "acked")
     return "acked"
@@ -428,8 +444,9 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
     * handler result an Exception, or ``handle_batch`` itself raised -> NOT
       acked (left in the PEL for redelivery, which re-enters this function via
       claim_pending with the real delivery count).
-    * with ``waiting``, a result that says a dependency is down -> recorded there,
-      to be given back uncounted (counted here as "unavailable").
+    * with ``waiting``, a result that says a dependency did not take it -> recorded
+      there, to be given back uncounted (counted here as "unavailable"), or
+      dead-lettered once it has waited for too long.
 
     Acks happen strictly AFTER ``handle_batch`` returns, so a message is never
     acked before its write outcome is known. Returns per-outcome counts.
@@ -464,13 +481,22 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
                                f"for {len(live)} messages")
     except Exception as exc:  # whole batch failed -> nothing acked
         results = [exc] * len(live)
-    for (msg, delivered), res in zip(live, results):
-        if res is not None and waiting is not None and waiting.refuse(msg, delivered, res):
+    got_through = sum(res is None for res in results)
+    if waiting is not None and got_through:
+        waiting.got_through(got_through)    # before the refused ones of the same batch are judged
+    for (msg, delivered), payload, res in zip(live, payloads, results):
+        verdict = waiting.judge(msg, res) if waiting is not None and res is not None else None
+        if verdict == _WAITS:
             counts["unavailable"] = counts.get("unavailable", 0) + 1
+        elif verdict == _GIVEN_UP:
+            bus.produce(f"{topic}.deadletter", key=msg.key,
+                        payload=failed_entry(topic, group, msg.id, delivered, payload))
+            do_ack(msg, group)
+            counts["deadlettered"] += 1
+            if metrics is not None:
+                metrics.incr(topic, "deadlettered")
         elif res is None:
             do_ack(msg, group)
-            if waiting is not None:
-                waiting.passed += 1
             counts["acked"] += 1
             if metrics is not None:
                 metrics.incr(topic, "acked")
@@ -485,111 +511,212 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
     return counts
 
 
-# While a dependency is down: the pauses between two tries, how often the log repeats it, and how many tries
-# in a row take the oldest message before others are tried as well.
+# Messages a dependency does not take (shared/dependency.py): the pauses between two tries, how often the
+# log repeats it, and when `/ready` says that nothing gets through.
 _WAIT_FIRST_S = 1.0
 _WAIT_MAX_S = 30.0
 _WAIT_LOG_EVERY_S = 60.0
-_OLDEST_TRIES = 5
-_ROUND = 50         # entries the bus claims at a time
+_STUCK_S = 60.0
+# A pass over the topic ends after so many refusals, or after so long without a success: the others get
+# their turn, and the next pass goes on where this one ended.
+_PASS_REFUSALS = 500
+_PASS_S = 30.0
+# When to give up on a refused message: see shared/dependency.py.
+_REFUSED_MAX_WAIT_HOURS = 1.0
+_OTHERS_PASS_S = 600.0
+
+_WAITS, _GIVEN_UP = "waits", "given up"
+
+
+def _refused_max_wait_s() -> float:
+    raw = os.getenv("BUS_REFUSED_MAX_WAIT_HOURS", "").strip()
+    try:
+        hours = float(raw) if raw else _REFUSED_MAX_WAIT_HOURS
+    except ValueError:
+        hours = -1.0
+    if not 0 <= hours < float("inf"):
+        raise ValueError(f"BUS_REFUSED_MAX_WAIT_HOURS must be a number of hours, 0 or more: {raw!r}")
+    return hours * 3600
 
 
 class _Waiting:
-    """One worker's dealing with a dependency that is down (shared/dependency.py).
+    """What one worker does with messages a dependency did not take
+    (shared/dependency.py describes the two kinds).
 
-    A *round* is one pass of the worker's loop. The first message a round could not
-    process ends it: what the bus has handed over by then goes back, uncounted and
-    in the old order, and the worker pauses. While the wait lasts, a round hands
-    over one message at a time until one gets through.
+    A *round* is one turn of the worker's loop: a pass over the messages that were
+    delivered before, then one over the new ones. At its end the messages that
+    were refused, and those handed over but not tried, go back to the bus
+    uncounted and can be claimed again at once; :meth:`due` and the pauses set
+    the pace."""
 
-    The order matters where a topic carries the latest state of a record, so the
-    oldest message is tried first. Only when that has failed ``_OLDEST_TRIES``
-    times and the refusal could hang on the message itself, each further round
-    begins one message later, so that a single one cannot hold up the topic."""
-
-    def __init__(self, bus, topic, group, claim_idle_ms, service_name, state, metrics) -> None:
+    def __init__(self, bus, topic, group, handler, claim_idle_ms, max_redeliveries, service_name, state,
+                 metrics) -> None:
         self.bus, self.topic, self.group = bus, topic, group
-        self.claim_idle_ms = claim_idle_ms
+        self.claim_idle_ms, self.max_redeliveries = claim_idle_ms, max_redeliveries
         self.state, self.metrics = state, metrics
         self.log = get_logger(service_name)
-        self.since: "float | None" = None
-        self.tries = 0
-        self.skip = 0
+        self.max_wait_s = _refused_max_wait_s()
+        record_of = getattr(handler, "record_of", None)     # see shared/record_versions.py
+        self.versions = RecordVersions(bus, topic, group, record_of) \
+            if record_of is not None and hasattr(bus, "history") else None
+        self.since: "float | None" = None           # messages have been waiting
+        self.stuck_since: "float | None" = None     # ... and nothing has got through
+        self.passing_since: "float | None" = None   # others have got through, without a long gap
+        self.passed_at: "float | None" = None
+        self.passes = 0                             # ... so many since then
+        self.sweep_refused = 0                      # messages refused in this sweep over the older ones
+        self.waiting = 0                            # ... in the last whole one
+        self.stopped = False                        # nothing can get through
+        self.pause = 0.0
+        self.after: "str | None" = None             # where the next pass over the older messages begins
+        self.retry_pause = 0.0
+        self.retry_at = 0.0
         self._logged = 0.0
+        self._what = ""
         self.new_round()
 
     def new_round(self) -> None:
-        self.refused: list = []         # (message, delivery count, why)
-        self.untried: list = []         # (message, delivery count)
-        self.passed = 0
+        self.refused: list = []         # messages
+        self.untried: list = []         # messages
+        self.why: "DependencyUnavailable | None" = None
+        self.stop = False
+        self.passed = False
+        self.complete = False           # a pass over all older messages
+        self.new_pass(retry=False)
 
-    def refuse(self, msg, delivery_count: int, exc: BaseException) -> bool:
-        """Record ``msg`` if ``exc`` says that a dependency is down."""
+    def new_pass(self, *, retry: bool) -> None:
+        self.retry = retry
+        self.pass_began = time.monotonic()
+        self.pass_refused = 0
+        self.pass_passed = False
+        self.pass_whole = self.after is None
+        if self.versions is not None:
+            self.versions.new_pass()
+
+    def due(self) -> bool:
+        """Is it time to try the older messages again?"""
+        return self.stopped or time.monotonic() >= self.retry_at
+
+    def older(self):
+        """The messages of the group that were delivered before and wait."""
+        behind = {} if self.after is None else {"after": self.after}
+        return self.bus.claim_pending(self.topic, self.group, self.claim_idle_ms, self.max_redeliveries, **behind)
+
+    def replaced(self, msg) -> bool:
+        return self.versions is not None and self.versions.replaced(msg)
+
+    def got_through(self, count: int = 1) -> None:
+        self.passed = self.pass_passed = True
+        now = time.monotonic()
+        if self.passed_at is None or now - self.passed_at > _OTHERS_PASS_S:
+            self.passing_since, self.passes = now, 0
+        self.passed_at = now
+        self.passes += count
+
+    def judge(self, msg, exc: BaseException) -> "str | None":
+        """None: the message's own failure."""
         why = as_unavailable(exc)
         if why is None:
-            return False
-        self.refused.append((msg, delivery_count, why))
+            return None
         if self.metrics is not None:
             self.metrics.incr(self.topic, "unavailable")
-        return True
+        self.why = why
+        if why.everything:
+            self.stop = True
+        elif self._waited_too_long(msg):
+            return _GIVEN_UP
+        self.pass_refused += 1
+        self.refused.append(msg)
+        return _WAITS
 
-    def passes_over(self, msg, delivery_count: int) -> bool:
-        if len(self.untried) >= self.skip or self.passed:
+    def _waited_too_long(self, msg) -> bool:
+        if not self.retry or self.max_wait_s <= 0 or msg.added_ms is None:
             return False
-        self.untried.append((msg, delivery_count))
-        return True
+        if self.since is None or self.passing_since is None or self.passed_at is None or self.passes <= self.waiting:
+            return False
+        now = time.monotonic()
+        return (time.time() - msg.added_ms / 1000 >= self.max_wait_s
+                and now - max(self.since, self.passing_since) >= self.max_wait_s
+                and now - self.passed_at <= _OTHERS_PASS_S)
+
+    def enough(self) -> bool:
+        """Should this pass end here?"""
+        return self.stop or self.pass_refused >= _PASS_REFUSALS or (
+            self.pass_refused > 0 and not self.pass_passed and time.monotonic() - self.pass_began >= _PASS_S)
 
     def batch(self, batch_max: int) -> int:
-        return 1 if self.since is not None and not self.passed else batch_max
+        return 1 if self.stopped and not self.passed else batch_max
 
-    def end_round(self, did_work: bool) -> "float | None":
-        """Give back what this round could not process. Returns how long to pause
-        now, or None when the worker just goes on."""
-        pause = None
-        if self.refused:
-            pause = self._refused(self.refused[-1][2])
-        elif self.passed or not did_work:
-            self._over()
-        elif self.untried:              # fewer messages than were to be passed over
-            self.skip = 0
-            pause = _WAIT_FIRST_S
-        held = [(m, n) for m, n, _why in self.refused] + self.untried
+    def end_retries(self, reached_the_end: bool) -> None:
+        self.sweep_refused += self.pass_refused
+        if reached_the_end:
+            self.after = None
+            self.complete = self.pass_whole
+            self.waiting, self.sweep_refused = self.sweep_refused, 0
+        if self.pass_refused:
+            self.retry_pause = 0.0 if self.pass_passed else _longer(self.retry_pause)
+        self.retry_at = time.monotonic() + self.retry_pause if self.pass_refused else 0.0
+
+    def end_round(self, did_work: bool, bus_error: bool) -> "float | None":
+        """Returns how long the worker is to pause, or None when it just goes on."""
+        now = time.monotonic()
+        held = self.refused + self.untried
         give_back = getattr(self.bus, "give_back", None)
         if held and give_back is not None:
             try:                        # claimable at once: another replica may reach the dependency
-                give_back(self.topic, self.group, [(m.id, n - 1) for m, n in held], idle_ms=self.claim_idle_ms)
+                give_back(self.topic, self.group, held, idle_ms=self.claim_idle_ms)
             except Exception as exc:  # noqa: BLE001 - they stay pending, one delivery further on
                 _throttled_print_exc(self.topic, exc)
-        return pause
+        if self.passed:
+            self.stuck_since = None
+        if self.why is not None:
+            self.since = now if self.since is None else self.since
+            if not self.passed and self.stuck_since is None:
+                self.stuck_since = now
+        if self.stop:
+            self.stopped, self.after, self.sweep_refused = True, None, 0
+            self.pause = _longer(0.0 if self.passed else self.pause)
+        else:
+            if self.stopped and (self.why is not None or self.passed or not (did_work or bus_error)):
+                self.stopped, self.pause = False, 0.0
+            if self.complete and self.why is None and not bus_error:
+                self._over(now)
+        self._report(now)
+        return self.pause if self.stop else None
 
-    def _refused(self, why: DependencyUnavailable) -> float:
-        now = time.monotonic()
-        if self.since is None:
-            self.since = now
-            self._logged = 0.0
-        pause = min(_WAIT_MAX_S, _WAIT_FIRST_S * 2 ** min(self.tries, 16))
-        self.tries += 1
-        if why.everything:
-            self.skip = 0
-        elif self.tries > _OLDEST_TRIES:
-            self.skip = (self.skip + 1) % _ROUND
-        if self.state is not None:
-            self.state.wait_begins(id(self), self.topic, self.since, why.what)
-        if not self._logged or now - self._logged >= _WAIT_LOG_EVERY_S:
-            self._logged = now
-            self.log.error("a dependency is unavailable: messages wait on the bus, none is dead-lettered for it",
-                           topic=self.topic, group=self.group, waiting_for=why.what,
-                           waiting_s=int(now - self.since), next_try_s=pause)
-        return pause
-
-    def _over(self) -> None:
+    def _over(self, now: float) -> None:
+        """Everything that waited was tried in this round, and nothing was refused."""
+        self.retry_pause = 0.0
+        if self.versions is not None:
+            self.versions.clear()
         if self.since is None:
             return
-        self.log.info("the dependency is available again", topic=self.topic, group=self.group,
-                      waited_s=int(time.monotonic() - self.since))
-        self.since, self.tries, self.skip = None, 0, 0
+        self.log.info("no message waits for a dependency any more", topic=self.topic, group=self.group,
+                      waited_s=int(now - self.since))
+        self.since, self.stuck_since, self._logged = None, None, 0.0
         if self.state is not None:
             self.state.wait_ends(id(self))
+
+    def _report(self, now: float) -> None:
+        if self.since is None or (self.why is None and not self.passed):
+            return
+        if self.state is not None:
+            what = self.why.what if self.why is not None else self._what
+            self.state.wait_goes_on(id(self), self.topic, self.since, what,
+                                    now - _STUCK_S if self.stop else self.stuck_since)
+        if self.why is None:
+            return
+        self._what = self.why.what
+        if not self._logged or now - self._logged >= _WAIT_LOG_EVERY_S:
+            self._logged = now
+            text = ("a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it" if self.stop
+                    else "a dependency refused messages: they wait on the bus, the others go on")
+            self.log.error(text, topic=self.topic, group=self.group, waiting_for=self.why.what,
+                           waiting_s=int(now - self.since), refused_now=len(self.refused))
+
+
+def _longer(pause: float) -> float:
+    return min(_WAIT_MAX_S, max(_WAIT_FIRST_S, pause * 2))
 
 
 def _close(iterator) -> None:
@@ -626,7 +753,7 @@ def _topic_worker(bus_factory, topic, group, handler, *, max_redeliveries,
     # drains -- so a lone message waits at most one read, never a timer.
     batched = callable(getattr(handler, "handle_batch", None))
     batch_max = max(1, int(getattr(handler, "batch_max", 100) or 100))
-    waiting = _Waiting(bus, topic, group, claim_idle_ms, service_name, state, metrics)
+    waiting = _Waiting(bus, topic, group, handler, claim_idle_ms, max_redeliveries, service_name, state, metrics)
     while not shutdown.is_set():
         did_work = False
         waiting.new_round()
@@ -648,12 +775,17 @@ def _topic_worker(bus_factory, topic, group, handler, *, max_redeliveries,
         batch_entries: list = []
         claimed = None
         try:
-            claimed = bus.claim_pending(topic, group, claim_idle_ms, max_redeliveries)
-            for msg, times_delivered in claimed:
+            waiting.new_pass(retry=True)
+            claimed = waiting.older() if waiting.due() else None
+            to_the_end = claimed is not None
+            for msg, times_delivered in claimed or ():
                 did_work = True
-                if waiting.passes_over(msg, times_delivered):
-                    continue
-                if batched:
+                waiting.after = msg.id
+                if waiting.replaced(msg):       # a newer version of its record is stored already
+                    pending_acks.append(msg)
+                    if metrics is not None:
+                        metrics.incr(topic, "replaced")
+                elif batched:
                     batch_entries.append((msg, times_delivered))
                     if len(batch_entries) >= waiting.batch(batch_max):
                         _process_batch(bus, topic, group, batch_entries, handler,
@@ -664,13 +796,16 @@ def _topic_worker(bus_factory, topic, group, handler, *, max_redeliveries,
                     _process_message(bus, topic, group, msg, handler,
                                      max_redeliveries, times_delivered, metrics,
                                      ack_fn=lambda m, g: pending_acks.append(m), waiting=waiting)
-                if waiting.refused or shutdown.is_set():
+                if waiting.enough() or shutdown.is_set():
+                    to_the_end = False
                     break
             _close(claimed)
             if batch_entries:
                 _process_batch(bus, topic, group, batch_entries, handler,
                                max_redeliveries, metrics,
                                ack_fn=lambda m, g: pending_acks.append(m), waiting=waiting)
+            if claimed is not None:
+                waiting.end_retries(to_the_end)
             if pending_acks:
                 bus.ack_batch(pending_acks, group)
             if state is not None:
@@ -703,16 +838,17 @@ def _topic_worker(bus_factory, topic, group, handler, *, max_redeliveries,
         # loop matches the read side instead of paying a round-trip per
         # message on the write side too.
         #
-        # Not while a dependency is down: the older messages come first. What a read
-        # has already handed over when the dependency goes down is given back untried.
+        # Not while nothing can get through: the older messages come first. What a read
+        # has already handed over when the pass ends is given back untried.
         pending_acks = []
         batch_entries = []
         try:
+            waiting.new_pass(retry=False)
             for msg in (bus.consume(topic, group=group, block_ms=consume_block_ms)
-                        if not waiting.refused else ()):
+                        if not waiting.stop else ()):
                 did_work = True
-                if waiting.refused:
-                    waiting.untried.append((msg, 1))
+                if waiting.enough():
+                    waiting.untried.append(msg)
                     continue
                 # First delivery == count 1 (the PEL/XPENDING counter starts at 1
                 # once a message is read into a group). Redeliveries are handled by
@@ -748,7 +884,7 @@ def _topic_worker(bus_factory, topic, group, handler, *, max_redeliveries,
         if bus_error_this_iter and metrics is not None:
             metrics.incr(topic, "bus_error")
 
-        pause = None if bus_error_this_iter and not waiting.refused else waiting.end_round(did_work)
+        pause = waiting.end_round(did_work, bus_error_this_iter)
         if pause is not None:
             shutdown.wait(pause)
         elif not did_work:
@@ -828,8 +964,10 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     Args:
         handlers: topic -> (consumer_group, handler). handler(payload) -> None;
             raise to signal failure (message is not acked -> redelivered).
-            Raise shared.dependency.DependencyUnavailable when the service
-            cannot work at all: the message then waits, uncounted.
+            Raise shared.dependency.DependencyUnavailable when a dependency
+            did not take it: the message then waits, uncounted. A handler whose
+            messages replace records names them with ``record_of(payload)``
+            (shared/record_versions.py).
         health_port: if set, start a /health and /ready thread on this port.
         max_redeliveries: redeliver up to this many times, then DLQ to
             ``<topic>.deadletter``.
@@ -895,6 +1033,7 @@ def serve(handlers: Handlers, *, health_port: int | None = None,
     """
     if shutdown is None:
         shutdown = threading.Event()
+    _refused_max_wait_s()       # a setting that cannot be read must stop the start, not one worker
     if bus_factory is None:
         from shared.bus import Bus
         bus_factory = Bus

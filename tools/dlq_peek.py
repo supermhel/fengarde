@@ -171,7 +171,7 @@ def _requeue(r, dlq: str) -> int:
     return 1 if stay else 0
 
 
-def main() -> None:
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Inspect/drain the pipeline's dead-letter queues.")
     ap.add_argument("--url", default=os.getenv("REDIS_URL", "redis://localhost:6379/0"))
     ap.add_argument("--show", type=int, default=0, metavar="N",
@@ -180,7 +180,11 @@ def main() -> None:
     ap.add_argument("--requeue", metavar="DLQ_STREAM",
                     help="put the entries of a <topic>.deadletter stream back on <topic>, for the consumer "
                          "group that failed on them (update the services first: older ones drop such entries)")
-    args = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    args = _parser().parse_args()
 
     r = _connect(args.url)
 

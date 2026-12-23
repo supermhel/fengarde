@@ -274,20 +274,29 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   via `services/ws3-indexer/storage/test_opensearch_live.py` (`make test-live` /
   CI's `redis-integration`-adjacent live lane).
 - Idempotent on `siem.ingest_id` / `alert_id` (at-least-once delivery).
-- **When OpenSearch takes no writes**, the messages wait on the bus instead of using up their redeliveries
+- **When OpenSearch does not take a message**, it waits on the bus instead of using up its redeliveries
   (`storage/outage.py`, `shared/dependency.py`):
-  - Nobody listens, the name does not resolve, 401: always. No answer, 403, 429, 502, 503, 504 and the
-    shard limit (400 `validation_exception`): when the store has taken no write for 60 s. If it has, the
-    failure belongs to one index or document and is counted: after 5 redeliveries the message goes to the
-    dead letters, from where it can be requeued. Every other 4xx and 500 is counted, as before.
-  - The worker tries one message after 1, 2, 4 ... 30 s. `/ready` answers 503 with the topics, since when
-    and what for; `<topic>.waiting_s` on `/metrics` rises; an error line is logged once a minute. `/health`
-    stays 200: a restart would not help.
-  - The oldest message is tried first. After five failed tries of a kind that could hang on the message,
-    later ones are tried as well, so up to 50 messages can be stored out of order after such an outage.
+  - Nobody listens, the name does not resolve, no route, 401: nothing can get through. The topic stops, and
+    the oldest message is tried again after 1, 2, 4 ... 30 s. None is dead-lettered for it.
+  - 403, 429, 502, 503, 504, no answer in time, the shard limit (400 `validation_exception`): this message
+    waits and the others go on. The waiting ones are tried again every 30 s at the latest, up to 500 at a
+    time. A message is dead-lettered when it is older
+    than `BUS_REFUSED_MAX_WAIT_HOURS`, others of the topic got through for that long without a gap of more than
+    10 minutes, and more of them than are waiting. A restart begins that time anew.
+  - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.
+  - `/ready` names the topics with waiting messages, since when and what for (`others_pass`: do others get
+    through?). It answers 503 when nothing of a topic has got through for 60 s, at once when nothing can.
+    `<topic>.waiting_s` on `/metrics` rises; an error line is logged once a minute. `/health` stays 200: a
+    restart would not help.
+  - **Order.** On `alerts`, `incidents`, `entity.updates` and `incident.graph` a message replaces the document
+    an earlier one wrote. A message that is tried again is dropped (metric `replaced`) when a newer version of
+    its document has been processed, so the newest version OpenSearch accepted is the one that stays. Not
+    covered: a second indexer of the group that writes a newer version at that very moment.
 
 ## Environment (read by `main.py` / `triage_api.py` / `audit.py` / `reporting.py`)
 - `STORAGE_BACKEND` (`memory` default | `opensearch`) — which storage adapter `main.py` builds.
+- `BUS_REFUSED_MAX_WAIT_HOURS` (default `1`, `0` = never) — when a message OpenSearch keeps refusing goes to the
+  dead letters (above). Read by `shared/runner.py`; a value that is no number of hours stops the start.
 - `WS3_SEAL_LEAVES` (default on; `0`/`false`/`no`/`off` = off) — publish `seal.leaves` (ADR-013 WP-3).
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules

@@ -22,6 +22,8 @@ of hours takes a moment.
 """
 from __future__ import annotations
 
+import bisect
+import contextlib
 import fnmatch
 import functools
 import sys
@@ -113,8 +115,9 @@ class FakeRedis:
     def xrange(self, name: str, min: str = "-", max: str = "+", count: int | None = None) -> list:
         self._called("xrange", name, min, max, count)
         out = []
-        for entry_id, fields in self.streams.get(name, []):
-            low = str(min)
+        entries, low = self.streams.get(name, []), str(min)
+        start = 0 if low == "-" else bisect.bisect_left(entries, _parts(low.lstrip("(")), key=lambda e: _parts(e[0]))
+        for entry_id, fields in entries[start:start + count + 1] if count and max == "+" else entries[start:]:
             if low != "-" and not (_parts(entry_id) > _parts(low[1:]) if low.startswith("(")
                                    else _parts(entry_id) >= _parts(low)):
                 continue
@@ -260,14 +263,14 @@ def redis_bus(server: FakeRedis, read_count: int = 100):
 class Sim:
     """Virtual time for ``shared.runner._topic_worker``, and its shutdown event.
 
-    ``time.monotonic`` and ``time.sleep`` are the simulated ones while
-    :meth:`run` runs; every wait of the worker moves the clock. ``at`` schedules
+    ``time.monotonic``, ``time.time`` and ``time.sleep`` are the simulated ones
+    while :meth:`run` runs; every wait of the worker moves the clock. ``at`` schedules
     a change (an outage begins, a message arrives)."""
 
     def __init__(self, server: FakeRedis | None = None) -> None:
         self.now = 1000.0
         self.server = server
-        self._epoch = (server.now_ms if server is not None else 0) - 1_000_000
+        self._epoch = (server.now_ms if server is not None else 1_700_000_000_000) - 1_000_000
         self._end = self.now
         self._events: list[tuple[float, Callable[[], None]]] = []
 
@@ -302,11 +305,18 @@ class Sim:
             claim_idle_ms: int = 60_000, max_redeliveries: int = 5, **kwargs: Any) -> None:
         from shared import runner
         self._end = self.now + seconds
-        real = time.monotonic, time.sleep
-        time.monotonic, time.sleep = (lambda: self.now), self.sleep     # type: ignore[assignment]
-        try:
+        with self.clock():
             runner._topic_worker(lambda: bus, topic, group, handler, max_redeliveries=max_redeliveries,
                                  shutdown=self, claim_idle_ms=claim_idle_ms, idle_sleep_s=5,
                                  consume_block_ms=0, service_name="sim", **kwargs)
+
+    @contextlib.contextmanager
+    def clock(self):
+        """The simulated clock for code outside :meth:`run`."""
+        real = time.monotonic, time.time, time.sleep
+        time.monotonic, time.time = (lambda: self.now), (lambda: (self._epoch + self.now * 1000) / 1000)
+        time.sleep = self.sleep     # type: ignore[assignment]
+        try:
+            yield self
         finally:
-            time.monotonic, time.sleep = real
+            time.monotonic, time.time, time.sleep = real

@@ -2,27 +2,37 @@
 
 A handler that raises uses up one of the message's redeliveries; after
 ``max_redeliveries`` of them the runner moves it to the dead letters. That is
-right for a message that cannot be processed and wrong when the service cannot
-work at all: the database is down, refuses every write, or the bus itself is
-full. For that a handler raises :class:`DependencyUnavailable` (or returns it for
-an item of a batch). The runner then
+right for a message that cannot be processed and wrong when a dependency of the
+service does not take it. For that a handler raises :class:`DependencyUnavailable`
+(or returns it for an item of a batch). The delivery is then not counted, and the
+message waits on the bus. There are two kinds:
 
-* gives the messages back to the bus as if they had not been delivered: the
-  delivery counter does not rise, nothing is dead-lettered;
-* stops reading the topic and tries again after 1, 2, 4 ... 30 seconds, one
-  message at a time until one gets through;
-* reports it: `/ready` answers 503, the metric ``<topic>.waiting_s`` rises, and
-  an error line is logged at the start and once a minute.
+**Nothing can get through** (``everything=True``: nobody listens, wrong password,
+Redis gone or full). The runner stops the topic and tries the oldest message
+again after 1, 2, 4 ... 30 seconds, until one gets through. However long it
+takes, nothing is dead-lettered for it.
 
-**Raise it only when other messages would fail as well.** A handler that raises
-it for one message that can never succeed keeps that message for ever, and a
-message that waits also keeps every later entry of its stream in Redis (nothing
-behind it can be trimmed). When the dependency has just taken other messages, an
-ordinary exception is the right one.
+**Refused** (the default: an answer that can also hang on one index or one
+document, such as "read-only", "too many requests", or none in time). The runner
+goes on with the other messages and tries the refused ones again, at first soon,
+then every 30 seconds, up to 500 at a time. It gives up on a message, and dead-letters it, only when
+all of this holds:
 
-Failures of Redis inside a handler (the server is gone, or full and refusing
-writes) are recognised here, for every service: the handler could not produce its
-result, whatever the message was.
+* it is older than ``BUS_REFUSED_MAX_WAIT_HOURS`` (default 1, 0 = never);
+* for that long others of the topic have got through, without a gap of more than
+  10 minutes (a restart of the service begins that time anew);
+* more have got through in that time than are waiting.
+
+The reason for a limit: nothing behind a waiting message can be trimmed from its
+stream, so a single one keeps everything that came after it in Redis, until Redis
+is full and nothing works any more. Dead letters are in Redis as well, so giving
+up helps only when few messages wait and many get through.
+
+Both are shown on `/ready` and as the metric ``<topic>.waiting_s``, and logged as
+an error once a minute.
+
+Failures of Redis inside a handler are recognised here, for every service: the
+handler could not write its result, whatever the message was.
 """
 from __future__ import annotations
 
@@ -31,11 +41,7 @@ import sys
 
 class DependencyUnavailable(RuntimeError):
     """``what`` is shown on `/ready` and in the log, so it names the dependency and
-    the kind of failure, never an address or a credential.
-
-    ``everything``: nothing at all can get through (nobody listens, wrong
-    password). Without it the refusal may still hang on the message, for example
-    a request that times out, and the runner tries others now and then."""
+    the kind of failure, never an address, a credential or the text of an error."""
 
     def __init__(self, what: str, *, everything: bool = False) -> None:
         super().__init__(what)
