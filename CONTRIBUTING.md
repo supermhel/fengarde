@@ -162,6 +162,9 @@ script as **tiers** (`GATE_TIER=<name>`; stanzas are wrapped in `tier_on` blocks
 | `full-gate` | the unmodified `bash run_all_tests.sh` | every push to `main`, and manual runs |
 | `contract-tests` | aggregator and the **required** check name: green only if every tier that should have run is green | always |
 
+A new push to a PR cancels the runs for its previous commit. Runs on `main`, scheduled and manual runs are never
+cancelled (`tools/test_ci_concurrency.py`).
+
 Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 (`eval/adversarial/out/`, `eval/twin/out/`, `eval/twin/report.latest.json`); they are stamped with
 `eval/twin/fingerprint.py`, so a stale one fails loudly. The eval jobs run when the diff (both sides of a
