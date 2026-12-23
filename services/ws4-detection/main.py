@@ -765,8 +765,15 @@ def make_alert(event, rule, score, lineage=None):
 
 
 def _event_tenant(event):
+    """What the tenant gate judges: ``siem.tenant``. ``tenants.tenant_of`` (rule
+    selection) prefers a top-level ``tenant_id``, so an event naming two different
+    tenants gets a value no list holds, and is refused while one is enforced."""
     siem = event.get("siem") if isinstance(event, dict) else None
-    return siem.get("tenant") if isinstance(siem, dict) else None
+    tenant = siem.get("tenant") if isinstance(siem, dict) else None
+    if isinstance(event, dict) and "tenant_id" in event:
+        if (event["tenant_id"] or "default") != (tenant or "default"):
+            return ("siem.tenant and tenant_id differ",)
+    return tenant
 
 
 def detect_one(bus, detector: "Detector", event: dict, gate: TenantGate | None = None) -> None:

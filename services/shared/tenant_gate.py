@@ -15,8 +15,12 @@ things differ from ws10-sealer:
   file at the default path; a file at the default path that is simply gone
   leaves enforcement off.
 
-A message of an unlisted tenant goes to `<topic>.deadletter` in ws10's shape
-(`{topic, group, reason, payload}`). Nothing is kept per tenant id.
+While a list is enforced, a message is judged by ``tenant or "default"``, as the
+services resolve it, and anything the list does not name is refused: a missing
+tenant is `default`, a malformed or non-string value is never listed. A refused
+message goes to `<topic>.deadletter` in ws10's shape (`{topic, group, reason,
+payload}`), until that stream holds `FENGARDE_TENANT_DEADLETTER_MAX` entries;
+from then on it is dropped and counted. Nothing is kept per tenant id.
 """
 from __future__ import annotations
 
@@ -25,13 +29,18 @@ import threading
 import time
 from typing import Any, Callable, Mapping
 
-from shared.envelope import valid_tenant_id
 from shared.log import get_logger
 from shared.tenant_allowlist import ENV_FILE, ENV_LIST, TenantAllowList, TenantListError
 
 REASON = "tenant_id is not on the deployment's tenant allow-list"   # ws10-sealer's text
 LOG_PER_MIN = 10          # error lines a minute for unlisted tenants
 REFRESH_S = 5.0           # how often the list file is looked at, at most
+ENV_MAX = "FENGARDE_TENANT_DEADLETTER_MAX"
+# Entries per dead-letter stream. A refused SSH event is about 850 bytes an entry, so a full stream is
+# about 8.5 MB, and the seven gated topics together about 60 MB of the homelab overlay's 768 MB of Redis.
+DEFAULT_MAX = 10_000
+RECHECK_S = 5.0           # a stream's length is asked from the bus at most this often ...
+RECHECK_WRITES = 500      # ... and again after this many entries of our own
 _WRAPPER_KEYS = frozenset({"topic", "group", "reason", "payload"})
 
 
@@ -43,6 +52,9 @@ class TenantGate:
                  log: Any = None):
         """Raises :class:`TenantListError` when a configured list is unusable."""
         source = os.environ if env is None else env
+        # With the variable set, the default list can never be in use (a missing file refuses the
+        # start), so the source name "default" then means a file of that name.
+        self._file_configured = bool(source.get(ENV_FILE))
         # TENANT_ID is left out: it only feeds the built-in default, which is not
         # enforced here, so a malformed value must not stop the service.
         self.tenants = TenantAllowList({k: source[k] for k in (ENV_LIST, ENV_FILE) if k in source})
@@ -53,7 +65,14 @@ class TenantGate:
         self._next_refresh = clock() + refresh_s
         self._log_window: tuple[float, int] = (clock(), 0)
         self.deadlettered = 0
+        self.dropped = 0
         self.list_errors = 0
+        # dead-letter stream -> [length as last known, when asked, own writes since]; one per gated topic
+        self._streams: dict[str, list] = {}
+        raw = str(source.get(ENV_MAX, "")).strip()
+        self.max_entries = int(raw) if raw.isascii() and raw.isdigit() else DEFAULT_MAX
+        if raw and not (raw.isascii() and raw.isdigit()):
+            self.log.warn(f"{ENV_MAX} is not a whole number; using {DEFAULT_MAX}")
         if self.enforcing:
             self.log.info("tenant allow-list enforced", source=self.tenants.source,
                           tenants=len(self.tenants.tenants))
@@ -63,7 +82,7 @@ class TenantGate:
 
     @property
     def enforcing(self) -> bool:
-        return self.tenants.source != "default"
+        return self._file_configured or self.tenants.source != "default"
 
     def _refresh(self) -> None:
         """Caller holds the lock."""
@@ -81,15 +100,14 @@ class TenantGate:
                            error=str(exc), enforced=self.enforcing)
 
     def allows(self, tenant: Any) -> bool:
-        """False only for a well-formed tenant id that an enforced list does not
-        name. A missing or malformed value is the caller's to handle as before."""
+        """True without an enforced list. Enforced: ``tenant or "default"`` must
+        be on it."""
         with self._lock:
             self._refresh()
-            if not self.enforcing or not isinstance(tenant, str):
+            if not self.enforcing:
                 return True
-            if tenant != "default" and not valid_tenant_id(tenant):
-                return True
-            return self.tenants.allows(tenant)
+            tenant = tenant or "default"
+            return isinstance(tenant, str) and self.tenants.allows(tenant)
 
     def admit(self, bus: Any, topic: str, group: str, payload: Any,
               tenant_of: Callable[[Any], Any], key: str | None = None) -> Any:
@@ -109,23 +127,53 @@ class TenantGate:
         tenant = tenant_of(payload)
         if self.allows(tenant):
             return payload
-        bus.produce(f"{topic}.deadletter", key=tenant[:128],
-                    payload={"topic": topic, "group": group, "reason": REASON, "payload": payload})
-        self._count(topic, tenant)
+        tenant = tenant or "default"
+        # the key and the log line must cope with anything JSON can hold
+        if isinstance(tenant, str):
+            name = tenant[:128] if tenant[:128].isascii() else ascii(tenant[:128])[:128]
+        else:
+            name = f"<{type(tenant).__name__}>"
+        stream = f"{topic}.deadletter"
+        written = self._room(bus, stream)
+        if written:
+            bus.produce(stream, key=name,
+                        payload={"topic": topic, "group": group, "reason": REASON, "payload": payload})
+        self._count(topic, name, written)
         return None
 
-    def _count(self, topic: str, tenant: str) -> None:
+    def _room(self, bus: Any, stream: str) -> bool:
+        """Whether `stream` may take one more entry. The length is kept here and
+        asked from the bus only now and then, so other writers can overshoot the
+        limit by what they add in between. Raises when the bus cannot say."""
         with self._lock:
-            self.deadlettered += 1
+            now = self.clock()
+            state = self._streams.get(stream)
+            if state is None or now - state[1] >= RECHECK_S or state[2] >= RECHECK_WRITES:
+                state = self._streams[stream] = [bus.depth(stream), now, 0]
+            if state[0] >= self.max_entries:
+                return False
+            state[0] += 1
+            state[2] += 1
+            return True
+
+    def _count(self, topic: str, tenant: str, written: bool) -> None:
+        with self._lock:
+            if written:
+                self.deadlettered += 1
+            else:
+                self.dropped += 1
             now = self.clock()
             start, lines = self._log_window
             if now - start >= 60.0:
                 start, lines = now, 0
             if lines < LOG_PER_MIN:
-                self.log.error("message of a tenant not on the allow-list dead-lettered; add the tenant to the "
-                               "allow-list (FENGARDE_TENANTS or allowed-tenants.txt) and requeue",
-                               topic=topic, tenant=ascii(tenant[:64]), total=self.deadlettered,
-                               allow_list=self.tenants.source)
+                self.log.error(
+                    "message of a tenant not on the allow-list dead-lettered; add the tenant to the allow-list "
+                    "(FENGARDE_TENANTS or allowed-tenants.txt) and requeue" if written else
+                    "message of a tenant not on the allow-list DROPPED: the dead-letter stream is full "
+                    f"({ENV_MAX}); it cannot be requeued",
+                    topic=topic, tenant=ascii(tenant[:64]), total=self.deadlettered, dropped=self.dropped,
+                    allow_list=self.tenants.source)
                 lines += 1
             self._log_window = (start, lines)
 
@@ -135,5 +183,6 @@ class TenantGate:
             return {"tenant_allow_list_enforced": int(self.enforcing),
                     "tenants_allowed": len(self.tenants.tenants) if self.enforcing else 0,
                     "unknown_tenant_deadlettered": self.deadlettered,
+                    "unknown_tenant_dropped": self.dropped,
                     "tenant_list_errors": self.list_errors,
                     "tenant_list_stale": int(self.tenants.stale is not None)}

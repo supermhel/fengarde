@@ -347,12 +347,12 @@ class TenantGatedHandler:
     """``inner`` behind the tenant allow-list (shared/tenant_gate.py): a message of
     an unlisted tenant is dead-lettered before anything is stored or published."""
 
-    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str):
+    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str, tenant_of=claimed_tenant):
         self.inner, self.gate, self.bus = inner, gate, bus
-        self.topic, self.group = topic, group
+        self.topic, self.group, self.tenant_of = topic, group, tenant_of
 
     def _admit(self, payload):
-        return self.gate.admit(self.bus, self.topic, self.group, payload, claimed_tenant)
+        return self.gate.admit(self.bus, self.topic, self.group, payload, self.tenant_of)
 
     def __call__(self, payload) -> None:
         admitted = self._admit(payload)
@@ -378,14 +378,25 @@ class TenantGatedBatchHandler(TenantGatedHandler):
                 positions.append(i)
                 admitted.append(kept)
         if admitted:
-            for i, result in zip(positions, self.inner.handle_batch(admitted), strict=True):
-                results[i] = result
+            try:
+                outcomes = self.inner.handle_batch(admitted)
+                if len(outcomes) != len(admitted):
+                    raise RuntimeError(f"handle_batch returned {len(outcomes)} results for {len(admitted)}")
+            except Exception as exc:  # noqa: BLE001 - the refused ones are dealt with: fail only the rest
+                outcomes = [exc] * len(admitted)
+            for i, outcome in zip(positions, outcomes):
+                results[i] = outcome
         return results
 
 
-def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str):
+def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str, tenant_of=claimed_tenant):
     cls = TenantGatedBatchHandler if hasattr(handler, "handle_batch") else TenantGatedHandler
-    return cls(handler, gate, bus_factory(), topic, group)
+    return cls(handler, gate, bus_factory(), topic, group, tenant_of)
+
+
+def _webhook_tenant(alert):
+    """As webhooks._matches reads it, whatever else the payload looks like."""
+    return alert.get("tenant_id") if isinstance(alert, dict) else None
 
 
 def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None,
@@ -770,7 +781,7 @@ def main():
         def dispatch(payload: dict) -> None:
             webhooks.dispatch_alert(webhook_configs, payload)
 
-        webhook_handler = _gated(dispatch, gate, Bus, "alerts", "cg-webhook")
+        webhook_handler = _gated(dispatch, gate, Bus, "alerts", "cg-webhook", _webhook_tenant)
 
         webhook_thread = threading.Thread(
             target=serve,

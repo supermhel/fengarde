@@ -5,7 +5,9 @@
   changes, and the metric `tenant_allow_list_enforced` is 0. Proven on the memory bus; not run on Redis
   or a live stack.
 - **Upgrade note:** an install that already has a list (set for sealing) starts refusing every tenant
-  the list leaves out. Check it before updating; refused messages can be requeued with
-  `tools/dlq_peek.py --requeue <topic>.deadletter`.
+  the list leaves out, and messages with no tenant if `default` is not listed. Check it before updating.
+  Refused messages can be requeued with `tools/dlq_peek.py --requeue <topic>.deadletter`, up to
+  `FENGARDE_TENANT_DEADLETTER_MAX` entries per stream (default 10,000); messages above the limit are
+  dropped and gone (`unknown_tenant_dropped`).
 - Limit: a list file at the default path that is deleted before a restart turns enforcement off (every
   tenant is processed again, with a warning). Set `FENGARDE_TENANTS_FILE` to refuse the start instead.

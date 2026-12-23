@@ -173,9 +173,48 @@ def test_removed_tenant_keeps_its_proof():
 def test_mixed_batch_and_batch_path():
     store = BulkSpy()
     bus, _gate, handlers = build({"FENGARDE_TENANTS": "acme"}, store)
-    batch = [event("evil"), event("acme"), event(None, 5), event("evil", 6)]
+    batch = [event("evil"), event("acme"), event(None, 5), event("Acme", 6)]
     check(handlers["scored.events"][1].handle_batch(batch) == [None] * 4, "every message of a mixed batch is acked")
-    check(len(store.written) == 2 and not any("evil" in i for i in store.written), "listed and untagged stored")
+    check(len(store.written) == 1 and len(drain(bus, "scored.events.deadletter")) == 3,
+          f"only the listed one is stored: {store.written}")
+
+    class Failing:
+        """An inner handler that fails the second message it is given, or all."""
+        batch_max, boom, seen = 10, False, []
+
+        def __call__(self, payload):
+            pass
+
+        def handle_batch(self, payloads):
+            self.seen = [p["siem"]["ingest_id"] for p in payloads]
+            if self.boom:
+                raise OSError("store down")
+            return [None, OSError("second")][:len(payloads)]
+
+    inner = Failing()
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme"}, log=Log())
+    wrapped = ws3._gated(inner, gate, lambda: bus, "scored.events", "cg-index")
+    mixed = [event("evil", 1), event("acme", 2), event("evil", 3), event("acme", 4)]
+    got = wrapped.handle_batch(mixed)
+    check(inner.seen == ["e-acme-2", "e-acme-4"] and [type(r).__name__ for r in got]
+          == ["NoneType", "NoneType", "NoneType", "OSError"], f"each result stays at its message's position: {got}")
+    drain(bus, "scored.events.deadletter")
+    inner.boom = True
+    got = wrapped.handle_batch(mixed)
+    check([type(r).__name__ for r in got] == ["NoneType", "OSError", "NoneType", "OSError"],
+          f"a batch that raises leaves only the listed messages unacked: {got}")
+
+    class Down:
+        def produce(self, *a, **kw):
+            raise OSError("bus down")
+
+        def depth(self, topic):
+            return 0
+
+    inner.boom = False
+    got = ws3._gated(inner, gate, Down, "scored.events", "cg-index").handle_batch(mixed[:2])
+    check([type(r).__name__ for r in got] == ["OSError", "NoneType"],
+          f"a failed dead-letter write is not acked: {got}")
 
     store = MemoryStore()
     bus = Bus()
@@ -183,6 +222,31 @@ def test_mixed_batch_and_batch_path():
         bus.produce("scored.events", key=tenant, payload=event(tenant))
     stats = ws3.run(bus, store, leaves=False, gate=TenantGate("t", {"FENGARDE_TENANTS": "acme"}, log=Log()))
     check(stats["indexed"] == 1, f"run(): only the listed tenant is indexed: {stats}")
+
+
+def test_seal_topics_are_not_gated():
+    """On the wiring itself: a list without `default`, a seal message for a tenant
+    that was never listed, stored through the handler build_handlers returns."""
+    for store in (Spy(), BulkSpy()):
+        _bus, _gate, handlers = build({"FENGARDE_TENANTS": "acme"}, store)
+        for topic in seal.SEAL_TOPICS:
+            check(not isinstance(handlers[topic][1], ws3.TenantGatedHandler), f"{topic} is not behind the gate")
+        for topic in ws3.TOPICS:
+            check(isinstance(handlers[topic][1], ws3.TenantGatedHandler), f"{topic} is behind the gate")
+
+
+def test_unusable_list_refuses_start():
+    import shared.runner
+
+    served: list = []
+    with mock.patch.dict(os.environ, {"FENGARDE_TENANTS": "NOT VALID"}), \
+            mock.patch.object(shared.runner, "serve", lambda *a, **kw: served.append(1)):
+        try:
+            ws3.main()
+            code = None
+        except SystemExit as exc:
+            code = exc.code
+    check(code == 2 and not served, f"an unusable list refuses the start: {code}")
 
 
 def test_no_list():
@@ -200,8 +264,11 @@ def test_flood():
         def produce(self, topic, key, payload):
             pass
 
+        def depth(self, topic):
+            return 0
+
     store = Spy()
-    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme"}, log=Log())
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme", "FENGARDE_TENANT_DEADLETTER_MAX": "100000"}, log=Log())
     handler = ws3.build_handlers(store, gate=gate, bus_factory=Sink)["scored.events"][1]
     handler(event("warmup"))
     tracemalloc.start()
@@ -228,18 +295,22 @@ def test_daemon_wiring():
             mock.patch.object(webhooks, "load_webhook_configs", lambda: [object()]), \
             mock.patch.object(webhooks, "dispatch_alert", lambda configs, p: sent.append(p["tenant_id"])), \
             mock.patch("shared.bus.Bus", lambda: bus), \
-            mock.patch.object(ws3.seal, "leaves_enabled", lambda: False):
+            mock.patch.object(ws3.seal, "leaves_enabled", lambda: False), \
+            mock.patch.object(ws3, "make_store", BulkSpy):
         import threading
         with mock.patch.object(threading.Thread, "start", lambda self: self.run()):
             ws3.main()
         webhook = next(h for h, kw in serves if kw.get("service_name") == "ws3-webhooks")["alerts"][1]
         for tenant in ("evil", "acme"):
             webhook({"alert_id": f"a-{tenant}", "tenant_id": tenant})
+        webhook({"tenant_id": "evil"})           # no alert_id: not alert-shaped for the router
     check(sent == ["acme"], f"no webhook for an unlisted tenant: {sent}")
     handlers, kwargs = next((h, kw) for h, kw in serves if kw.get("service_name") == "ws3-indexer")
-    handlers["alerts"][1]({"alert_id": "a-x", "tenant_id": "evil"})
+    handlers["alerts"][1].handle_batch([{"alert_id": "a-x", "tenant_id": "evil"}])
     metrics = kwargs["metrics_provider"]()
-    check(metrics.get("unknown_tenant_deadlettered") == 2 and metrics.get("tenant_allow_list_enforced") == 1,
+    check("alerts" in metrics["bulk"] and "scored.events" in metrics["bulk"],
+          f"the bulk counters of the handlers behind the gate are still reported: {list(metrics['bulk'])}")
+    check(metrics.get("unknown_tenant_deadlettered") == 3 and metrics.get("tenant_allow_list_enforced") == 1,
           f"counted in the metrics: {metrics}")
 
 

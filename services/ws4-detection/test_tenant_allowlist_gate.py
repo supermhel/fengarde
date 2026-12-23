@@ -109,12 +109,92 @@ def test_no_list_and_untagged():
     check(log.count("warn") == 1, "one warning")
 
     gate = TenantGate("t", {"FENGARDE_TENANTS": "acme"}, log=Log())
-    for n, tenant in enumerate((None, "", "Not Valid", 7)):
+    bad = (None, "", "default", "Acme", "acme ", "Not Valid", 7, ["acme"], {"a": "acme"}, "\udcff")
+    for n, tenant in enumerate(bad):
         ws4.detect_one(bus, detector, event(tenant, 10 + n), gate)
     out = outputs(bus)
-    check(len(out["scored.events"]) == 4 and not out[DLQ], "a missing or malformed tenant is handled as before")
-    ws4.detect_one(bus, detector, event("default", 20), gate)
-    check(len(outputs(bus)[DLQ]) == 1, "an explicit 'default' that is not listed is refused, as ws10 does")
+    check(len(out[DLQ]) == len(bad) and not (out["scored.events"] or out["alerts"] or out["ai.requests"]),
+          f"enforced: missing, 'default', malformed and non-string tenants are refused: {len(out[DLQ])}")
+    for n, (siem, top) in enumerate((("acme", "evil"), ("evil", "acme"), ("acme", "globex"))):
+        ws4.detect_one(bus, detector, dict(event(siem, 40 + n), tenant_id=top), gate)
+    out = outputs(bus)
+    check(len(out[DLQ]) == 3 and not out["scored.events"], "siem.tenant and a different tenant_id: refused")
+    ws4.detect_one(bus, detector, dict(event("acme", 50), tenant_id="acme"), gate)
+    check(len(outputs(bus)["scored.events"]) == 1, "agreeing fields pass")
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "default"}, log=Log())
+    ws4.detect_one(bus, detector, event(None, 60), gate)
+    check(len(outputs(bus)["scored.events"]) == 1, "no tenant passes when 'default' is listed")
+
+
+def test_file_named_default():
+    with tempfile.TemporaryDirectory() as tmp:
+        cwd = os.getcwd()
+        os.chdir(tmp)
+        try:
+            Path("default").write_text("acme\n", encoding="utf-8")
+            gate = TenantGate("t", {"FENGARDE_TENANTS_FILE": "default"}, log=Log())
+            check(gate.enforcing and not gate.allows("evil"), "a list file named 'default' is enforced")
+        finally:
+            os.chdir(cwd)
+
+
+def test_dead_letter_limit():
+    class Counting:
+        """A bus that knows its stream lengths, and counts how often it is asked."""
+
+        def __init__(self):
+            self.entries, self.asked = {}, 0
+
+        def produce(self, topic, key, payload):
+            self.entries[topic] = self.entries.get(topic, 0) + 1
+
+        def depth(self, topic):
+            self.asked += 1
+            return self.entries.get(topic, 0)
+
+    bus, clock, log = Counting(), Clock(), Log()
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme", "FENGARDE_TENANT_DEADLETTER_MAX": "1000"},
+                      clock=clock, log=log)
+    log.lines.clear()
+    detector = ws4.Detector()
+    for i in range(3000):
+        ws4.detect_one(bus, detector, event("evil", i), gate)
+    check(bus.entries[DLQ] == 1000 and gate.deadlettered == 1000, f"the stream stops at the limit: {bus.entries}")
+    check(gate.metrics()["unknown_tenant_dropped"] == 2000, "the rest is counted as dropped")
+    check(bus.asked <= 4, f"the length is not asked per message: {bus.asked}")
+    check(len(log.lines) <= LOG_PER_MIN, "drops are logged at the limited rate")
+    bus.entries[DLQ] = 0                  # requeued and trimmed by the operator
+    clock.now = 6
+    ws4.detect_one(bus, detector, event("evil", 9999), gate)
+    check(bus.entries[DLQ] == 1, "writing resumes once the stream has room")
+    check(TenantGate("t", {}, log=Log()).max_entries == 10_000, "the default limit")
+
+
+def test_unusable_list_refuses_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "tenants.txt"
+        path.write_text("NOT VALID\n", encoding="utf-8")
+        for env in ({"FENGARDE_TENANTS_FILE": str(path)}, {"FENGARDE_TENANTS_FILE": str(path) + ".missing"},
+                    {"FENGARDE_TENANTS": "NOT VALID"}):
+            served: list = []
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(shared.runner, "serve", lambda *a, **kw: served.append(1)):
+                try:
+                    ws4.main()
+                    code = None
+                except SystemExit as exc:
+                    code = exc.code
+            check(code == 2 and not served, f"an unusable list refuses the start: {env} -> {code}")
+
+
+def test_compose_passes_the_variables():
+    import yaml
+
+    compose = yaml.safe_load((HERE.parent.parent / "infra" / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service in ("ws3-indexer", "ws4-detection"):
+        environment = compose["services"][service]["environment"]
+        for name in ("FENGARDE_TENANTS", "FENGARDE_TENANTS_FILE", "FENGARDE_TENANT_DEADLETTER_MAX"):
+            check(f"{name}=${{{name}:-}}" in environment, f"compose: {service} gets {name}")
 
 
 def test_reload():
@@ -159,9 +239,13 @@ def test_flood_and_redelivery():
             assert topic == DLQ
             self.produced += 1
 
+        def depth(self, topic):
+            return 0
+
     sink, clock, log = Sink(), Clock(), Log()
     detector = ws4.Detector()
-    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme"}, clock=clock, log=log)
+    gate = TenantGate("t", {"FENGARDE_TENANTS": "acme", "FENGARDE_TENANT_DEADLETTER_MAX": "100000"},
+                      clock=clock, log=log)
     cached = len(tenants._CACHE)
     ws4.detect_one(sink, detector, event("warmup-0"), gate)
     tracemalloc.start()
@@ -190,6 +274,9 @@ def test_flood_and_redelivery():
     class Down:
         def produce(self, *a, **kw):
             raise OSError("bus down")
+
+        def depth(self, topic):
+            return 0
 
     try:
         ws4.detect_one(Down(), detector, event("evil"), gate)
