@@ -603,6 +603,10 @@ class Scrubber:
             return self.name(self._known.get(real, "user"), real)
 
         text = _DN_RE.sub(lambda m: _RDN_RE.sub(rdn, m.group(0)), _utf8(text))
+        # An S3 key can hold a profile folder with a space ("arn:aws:s3:::b/home/Ann Smith/x"),
+        # where the ARN rule would stop: the folder goes first.
+        if "arn:" in text.lower():
+            text = _PROFILE_OUTER_RE.sub(outer_profile, _PROFILE_RE.sub(profile, text))
         text = _ARN_RE.sub(lambda m: self.name("user", m.group(0)), text)
         # IPv6 before MAC: six short groups inside an address are not a MAC.
         text = _V6_RE.sub(v6, text)

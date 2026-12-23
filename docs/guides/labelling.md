@@ -226,8 +226,7 @@ the published files before you share them.** Known to pass:
 - **a number behind `acct`, `owner`, `login` or a host label that no rule took:**
   `acct: 7712345`;
 - **a second folder of a profile path:** `C:\Users\ZEDCORP\name` (the first is
-  read as the folder), and the rest of a folder name with a space or `&` when an
-  ARN is glued in front of the path;
+  read as the folder);
 - **a learned name written differently:** words reordered, glued to other
   characters, a number of fewer than five digits, a name learned only from
   `metadata.product.name`;
