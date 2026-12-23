@@ -10,6 +10,27 @@
   "Evidence sealing" below.
 - Contracts: A (events), E (index templates / ILM), B (bus).
 
+## Tenant allow-list (`shared/tenant_gate.py`)
+Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separated), else the file
+`FENGARDE_TENANTS_FILE` (default `contracts/tenants/allowed-tenants.txt`).
+- **Enforced only when a list is configured.** With neither variable nor file, every tenant is indexed,
+  as before: one warning at start, metric `tenant_allow_list_enforced` = 0. `TENANT_ID` alone enforces
+  nothing here (ws10-sealer does seal only `default` plus `TENANT_ID` then).
+- Enforced, a message of an unlisted tenant on any consumed topic (`seal.*` included) is not stored, gets
+  no seal leaf and no webhook. It goes to `<topic>.deadletter` as `{topic, group, reason, payload}`, is
+  acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute). After the tenant
+  is listed, `tools/dlq_peek.py --requeue <topic>.deadletter` replays it: the group that wrote the entry
+  unwraps it, and ws3/ws4 groups that did not write it skip it. Other groups on the topic receive the
+  wrapper as it stands.
+- A message with no tenant or a malformed one is handled as before, whatever the list says.
+- The file is looked at no more than every 5 s, on traffic or a `/metrics` scrape. A file that goes away or
+  turns unusable while running keeps the previous list (`tenant_list_stale`, `tenant_list_errors`).
+  Nothing is saved across restarts, unlike ws10: `FENGARDE_TENANTS_FILE` naming a missing or unusable
+  file, or an unusable file at the default path, refuses the start (exit 2); a file at the default path
+  that was removed leaves enforcement **off** after a restart. Set `FENGARDE_TENANTS_FILE` to avoid that.
+- Limits: the triage API's own writes are not checked against the list, and the dead-letter stream grows
+  by one entry per refused message.
+
 ## Produces
 - Writes to OpenSearch indices: `events-{bank|dc|common}-YYYY.MM.DD`,
   `alerts-YYYY.MM.DD` for the default tenant. A non-default `siem.tenant` (M4.1

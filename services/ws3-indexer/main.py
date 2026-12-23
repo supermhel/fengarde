@@ -16,11 +16,13 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from router import route  # noqa: E402
+from router import claimed_tenant, route  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
+from shared.tenant_gate import TenantGate  # noqa: E402
+from shared.tenant_allowlist import TenantListError  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
 # MUST stay ahead of `scored.events`. Both carry the same logical event and
@@ -341,7 +343,62 @@ class SealIndexHandler(BatchIndexHandler):
 SEALED_TOPICS = ("normalized.events", "scored.events", "alerts", "ai.results")
 
 
-def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None) -> dict:
+def _payload_tenant(payload):
+    """Seal messages carry ``tenant_id``; every other topic follows the router."""
+    return claimed_tenant(payload)
+
+
+def _seal_tenant(payload):
+    return payload.get("tenant_id") if isinstance(payload, dict) else None
+
+
+class TenantGatedHandler:
+    """``inner`` behind the tenant allow-list (shared/tenant_gate.py): a message of
+    an unlisted tenant is dead-lettered before anything is stored or published."""
+
+    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str, tenant_of=_payload_tenant):
+        self.inner, self.gate, self.bus = inner, gate, bus
+        self.topic, self.group, self.tenant_of = topic, group, tenant_of
+
+    def _admit(self, payload):
+        return self.gate.admit(self.bus, self.topic, self.group, payload, self.tenant_of)
+
+    def __call__(self, payload) -> None:
+        admitted = self._admit(payload)
+        if admitted is not None:
+            self.inner(admitted)
+
+
+class TenantGatedBatchHandler(TenantGatedHandler):
+    @property
+    def batch_max(self):
+        return self.inner.batch_max
+
+    def handle_batch(self, payloads: list) -> list:
+        results: list = [None] * len(payloads)
+        positions, admitted = [], []
+        for i, payload in enumerate(payloads):
+            try:
+                kept = self._admit(payload)
+            except Exception as exc:  # noqa: BLE001 - dead-letter write failed -> unacked
+                results[i] = exc
+                continue
+            if kept is not None:
+                positions.append(i)
+                admitted.append(kept)
+        if admitted:
+            for i, result in zip(positions, self.inner.handle_batch(admitted), strict=True):
+                results[i] = result
+        return results
+
+
+def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str, tenant_of=_payload_tenant):
+    cls = TenantGatedBatchHandler if hasattr(handler, "handle_batch") else TenantGatedHandler
+    return cls(handler, gate, bus_factory(), topic, group, tenant_of)
+
+
+def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None,
+                   gate: TenantGate | None = None, bus_factory=None) -> dict:
     """Per-topic ``{topic: (group, handler)}`` map for the live daemon.
 
     Extracted from ``main()`` so the topic->handler wiring is testable on its
@@ -357,6 +414,9 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     ``bulk_write``. ``WS3_BULK=0`` is the kill switch: it wraps each handler
     in a plain per-document callable, which has no ``handle_batch`` and so
     keeps the pre-bulk behavior. ``WS3_BULK_MAX`` (default 500) bounds a batch.
+
+    ``gate`` (``main()`` always passes one) puts every handler behind the tenant
+    allow-list; ``bus_factory`` then makes each handler's dead-letter bus.
     """
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
@@ -372,6 +432,10 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
+    if gate is not None:
+        for t, (g, h) in list(out.items()):
+            out[t] = (g, _gated(h, gate, bus_factory, t, g,
+                                _seal_tenant if t in seal.SEAL_TOPICS else _payload_tenant))
     return out
 
 
@@ -532,7 +596,8 @@ def index_doc(store, doc: dict, *, create_only: bool = False,
     return store.index(index, doc_id, doc)
 
 
-def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dict:
+def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
+        gate: TenantGate | None = None) -> dict:
     """Drain every topic and index every message.
 
     P1-4 (2026-07-21 audit): when the store supports batch indexing
@@ -560,6 +625,14 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dic
     bulk_index = getattr(store, "bulk_index", None)
     for topic in TOPICS:
         msgs = list(bus.consume(topic, group="cg-index"))
+        if gate is not None:
+            kept = []
+            for msg in msgs:
+                admitted = gate.admit(bus, topic, "cg-index", msg.payload, _payload_tenant)
+                if admitted is not None:
+                    msg.payload = admitted
+                    kept.append(msg)
+            msgs = kept
         if not msgs:
             continue
         sealed = publisher if topic in SEALED_TOPICS else None
@@ -668,6 +741,13 @@ def main():
     import triage_api  # noqa: E402
     import webhooks  # noqa: E402
 
+    # Before anything starts: an unusable configured tenant list refuses the start.
+    try:
+        gate = TenantGate("ws3-indexer")
+    except TenantListError as exc:
+        get_logger("ws3-indexer").error("the tenant allow-list is not usable; not starting", error=str(exc))
+        sys.exit(2)
+
     store = make_store()
 
     # C1 (v0.3): the triage API runs on its OWN port/thread, alongside the bus
@@ -694,8 +774,10 @@ def main():
     # delay or duplicate indexing (webhooks.py's module docstring).
     webhook_configs = webhooks.load_webhook_configs()
     if webhook_configs:
-        def webhook_handler(payload: dict) -> None:
+        def dispatch(payload: dict) -> None:
             webhooks.dispatch_alert(webhook_configs, payload)
+
+        webhook_handler = _gated(dispatch, gate, Bus, "alerts", "cg-webhook")
 
         webhook_thread = threading.Thread(
             target=serve,
@@ -723,11 +805,12 @@ def main():
     # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
     leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None
     log.info("evidence sealing: seal.leaves " + ("on" if leaves else "OFF (WS3_SEAL_LEAVES=0)"))
-    handlers = build_handlers(store, leaves=leaves)
+    handlers = build_handlers(store, leaves=leaves, gate=gate, bus_factory=Bus)
     try:
         def bulk_metrics() -> dict:
-            out = {"bulk": {t: dict(h.stats) for t, (_g, h) in handlers.items()
-                            if isinstance(h, BatchIndexHandler)}}
+            inner = {t: getattr(h, "inner", h) for t, (_g, h) in handlers.items()}
+            out = {"bulk": {t: dict(h.stats) for t, h in inner.items()
+                            if isinstance(h, BatchIndexHandler)}, **gate.metrics()}
             if leaves is not None:
                 out["seal"] = dict(leaves.stats)
             return out

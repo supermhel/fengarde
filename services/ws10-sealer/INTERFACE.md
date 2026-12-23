@@ -348,7 +348,7 @@ release is tagged until it lands (owner decision 2026-12-16).
 
 - **Map compaction.** `map.bin` keeps every checkpoint's path copies (see above); both owner thresholds are
   crossed by measurement, so compaction (a verified compacted map the replay can start from) comes next.
-- **ws3 and ws4 on the allow-list.** Only ws10 reads `shared/tenant_allowlist.py` today; WS-3 still indexes
-  any tenant its router accepts, whose documents ws10 then dead-letters (counted, logged).
+- **ws3 and ws4 on the allow-list** is built: both apply a configured list (`services/ws3-indexer/INTERFACE.md`);
+  with none configured they take every tenant, whose unlisted documents ws10 then dead-letters.
 - **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
 - **Helm.** There is no Helm chart in this repository.
