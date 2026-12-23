@@ -129,6 +129,11 @@ retries before upgrading ws1.
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
 must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twice.
 
+**Importing old logs.** A record keeps the date its sender gave it, and a search finds it by that date. It is
+stored in the daily index of that date only if the date is at most 7 days old when the record arrives; older ones go
+into the index of the day they arrive. Before a large import, consider raising `WS3_INDEX_PAST_DAYS` on `ws3-indexer`
+([sizing.md](sizing.md), "One limit on source dates for every family").
+
 ## Behaviour notes
 
 - Bodies may use `Content-Length` or `Transfer-Encoding: chunked`; the size cap applies to the decoded body.

@@ -22,11 +22,17 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
+from datetime import datetime, timezone  # noqa: E402
+from time import time  # noqa: E402
+
 from router import route, template_for  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from storage.opensearch import OpenSearchStore  # noqa: E402
 
 FAILS: list[str] = []
+DAY_MS = 24 * 3600 * 1000
+FIRST = int(time() * 1000) - 3 * DAY_MS  # inside the router's window (test_index_window.py)
+FIRST_DAY = datetime.fromtimestamp(FIRST / 1000, tz=timezone.utc).strftime("%Y.%m.%d")
 
 
 def check(cond, msg):
@@ -43,23 +49,23 @@ def _incident(incident_id, tenant="default", first_seen=0, last_seen=0, entity_t
 
 
 def test_route_default_tenant():
-    index, doc_id = route(_incident("default:actor:alice:19700", first_seen=1000))
-    check(index == "incidents-1970.01.01", f"default-tenant incident routed to {index!r}")
+    index, doc_id = route(_incident("default:actor:alice:19700", first_seen=FIRST))
+    check(index == f"incidents-{FIRST_DAY}", f"default-tenant incident routed to {index!r}")
     check(doc_id == "default:actor:alice:19700", "doc_id must be the incident_id")
     check(template_for(index) == "incidents", "template_for must recognize incidents-*")
 
 
 def test_route_scoped_tenant():
-    index, _ = route(_incident("acme:actor:alice:19700", tenant="acme", first_seen=1000))
-    check(index == "incidents-acme-1970.01.01",
+    index, _ = route(_incident("acme:actor:alice:19700", tenant="acme", first_seen=FIRST))
+    check(index == f"incidents-acme-{FIRST_DAY}",
           f"tenant-scoped incident routed to {index!r}")
 
 
 def test_route_stable_across_growth_day_boundary():
     """A re-emitted incident's day-index must stay STABLE even if last_seen
     has since crossed a day boundary -- routing must key off first_seen."""
-    day0_ms = 1000
-    day1_ms = day0_ms + 2 * 24 * 3600 * 1000  # two days later
+    day0_ms = FIRST
+    day1_ms = day0_ms + 2 * DAY_MS  # two days later
     first, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day0_ms))
     grown, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day1_ms))
     check(first == grown,

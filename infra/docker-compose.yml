@@ -226,6 +226,10 @@ services:
       # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
       # log (services/ws10-sealer/INTERFACE.md, Capacity).
       - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
+      # How many days before its receipt a log's own date may lie to get a daily index of that date;
+      # older ones go into the index of the day they arrive (limits the number of indices). 1-400;
+      # raise it only for an import of old logs (services/ws3-indexer/INTERFACE.md, "Which day").
+      - WS3_INDEX_PAST_DAYS=${WS3_INDEX_PAST_DAYS:-7}
       # Default-off rules (siem.default_enabled: false) are opted in with this variable on BOTH
       # ws4-detection (which evaluates them) and ws3-indexer (whose /rules view reports them);
       # keep the two values identical. Empty = no opt-in. Per-tenant opt-in uses enabled_rules in

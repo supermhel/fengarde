@@ -205,11 +205,12 @@ unused. Experiment and development indices also keep no policy.
 
 ### Entities and incident graphs (day-bucketed since S7b)
 
-These two are **one document per id, updated in place**, so they need a rule on
-top of the policy:
+These two are **one document per id, updated in place** (incidents follow the same
+rule, by `first_seen`), so they need a rule on top of the policy:
 
 - A new id goes into the day bucket of its first-seen time (`first_seen_ms` of
-  the entity; the oldest edge of the graph; today if neither is usable).
+  the entity; the oldest edge of the graph), or into today's if that time is
+  missing or more than 7 days old (`WS3_INDEX_PAST_DAYS`, below).
 - Later versions are written where the record already is (`canonical.py` looks
   the id up), even if the producer now reports another first-seen time.
 - Because ISM deletes a whole index, a record updated while its bucket is more
@@ -220,27 +221,35 @@ top of the policy:
 
 **Late and backfilled records.** The bucket name comes from the source's
 first-seen time, but ISM counts the 365 days from the day the bucket index was
-*created*. So how long a record that arrives late is kept depends on its age:
+*created*. So how long a record that arrives late is kept depends on its age (the
+last two rows apply inside the `WS3_INDEX_PAST_DAYS` window; with the default of 7
+days everything older goes into today's bucket):
 
 | First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again) |
 |---|---|---|
-| more than 330 days ago (a backfill) | today's | 365 days after it arrived |
+| before the window, or more than 330 days ago (a backfill) | today's | 365 days after it arrived |
 | 330 days ago or less, its day's bucket already exists | that day's | that bucket's delete, 365 days after the bucket was created (its day, or later if it was first created late): as little as 35 days after it arrived |
 | 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 moves it to today's |
 
 An update keeps a record alive in every case: it is moved before its bucket is
 deleted (the rule above).
 
-**Why the bucket keeps the source time (S7b follow-up F6).** Bucketing these two
-families by WS-3's processing day instead would cap their bucket count at one
-per day of operation. It would not cap the cluster's: `events-*`, `alerts-*` and
-`incidents-*` are day-bucketed by source time too, with no floor, so a source
-that sends logs spread over N past days already creates up to N buckets in each
-of those families. Entities and graphs add two more buckets per such day. A
-floor on source time belongs in one rule for every family, not in these two
-alone; it is a follow-up, not built. Until then, watch the shard count after a
-replay or backfill (`GET _cat/shards?v`): each bucket is one primary shard and
-one replica (the index templates below).
+**One limit on source dates for every family (S7b follow-up F6, C17).** Events,
+alerts, incidents, graphs and entities are day-bucketed by the source's own date,
+but only from 7 days before to 1 day after the time the log was received; anything
+else goes into the bucket of the day it arrived, with its own date unchanged and
+still searchable. So whatever dates a source sends, it opens at most 9 buckets per
+family and tenant on its first day and one more per further day: at most 63 on the
+first day over the 7 families, each one primary shard and one replica (the index
+templates below). The rule, its reasons and its limits are in
+`services/ws3-indexer/INTERFACE.md`, "Which day".
+
+To import older logs into a bucket per day, raise `WS3_INDEX_PAST_DAYS` (1 to 400)
+on `ws3-indexer` for the import, plan for one bucket per day, family and tenant,
+and watch the shard count (`GET _cat/shards?v`). With the default, the whole import
+goes into one bucket per family, that of the day it arrives. OpenSearch refuses new
+indices at 1,000 shards per data node by default; FENGARDE does not change that
+setting, and normal daily buckets count towards it over the retention period too.
 
 **Index templates (S7b follow-up F5).** `contracts/opensearch-mappings/entities.json`
 (`entities-*.*.*`) and `incident-graphs.json` (`incident-graphs-*.*.*`) give every new

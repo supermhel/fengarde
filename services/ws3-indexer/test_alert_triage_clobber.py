@@ -113,7 +113,7 @@ def test_retry_exhaustion_under_sustained_contention_preserves_triage():
     store.index_cas = always_conflict  # type: ignore[method-assign]
     try:
         result = _index_alert_preserving_triage(
-            store, "alerts-2023.11.14", "alert-clobber-1", _alert())
+            store, index, "alert-clobber-1", _alert())
     finally:
         store.index_cas = original_cas  # type: ignore[method-assign]
 
@@ -165,7 +165,7 @@ def test_backoff_between_cas_retries():
             return False
         store.index_cas = fail_once  # type: ignore[method-assign]
         result = _index_alert_preserving_triage(
-            store, "alerts-2023.11.14", "alert-clobber-1", _alert())
+            store, index, "alert-clobber-1", _alert())
     finally:
         time_mod.sleep = orig_sleep  # type: ignore[assignment]
         store.index_cas = store.index_cas  # restore (already patched back)

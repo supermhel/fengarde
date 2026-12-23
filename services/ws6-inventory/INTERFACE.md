@@ -32,7 +32,9 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   `contracts/rules/ot_new_device_on_segment.yml`. Was previously entirely
   undocumented in this file. The event's MAC and partition key are the
   canonical `AA:BB:CC:DD:EE:FF` form since 2026-12-16 (the parser takes
-  colons only, so a dash-spelled MAC was dropped there before).
+  colons only, so a dash-spelled MAC was dropped there before). `meta` carries
+  `tenant_id` and `received_at` (epoch seconds, stamped here because the event
+  does not pass WS-1), which WS-3 picks the daily index by.
 
 ## Auth (`keystore.py` + `authz.py`, opt-in via `FENGARDE_API_KEYS`/`FENGARDE_API_KEY`)
 - Per-tenant, independently-revocable API keys (`key_id` PK), HMAC-SHA256

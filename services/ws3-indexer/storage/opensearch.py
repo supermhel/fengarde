@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 from typing import TypedDict
 
-from canonical import preferred_index
+from canonical import CANONICAL_FINDERS, dated_base, preferred_index
 
 from .adapter import StorageAdapter
 
@@ -697,8 +697,8 @@ class OpenSearchStore(StorageAdapter):
 
     def _search_by_id_wildcard(self, index_pattern: str, doc_id: str,
                                 log_label: str) -> tuple[str, dict] | None:
-        """Shared lookup for the one-document-per-id records: entities and
-        incident graphs, in day buckets (S7b) or the older flat indices. An id
+        """Shared lookup for the one-document-per-id records: entities,
+        incident graphs and incidents, in day buckets (S7b) or the older flat indices. An id
         normally exists once; should it exist twice, ``preferred_index`` picks
         the same copy writes go to."""
         body = {"size": 20, "query": {"term": {"_id": doc_id}}}
@@ -731,7 +731,7 @@ class OpenSearchStore(StorageAdapter):
         ``_source`` is off: placement needs only the index names. Should a chunk
         have more copies than the page holds (``hits.total`` above the hits
         returned), that chunk falls back to per-id lookups rather than guess."""
-        if family not in ("entities", "incident-graphs"):
+        if family not in CANONICAL_FINDERS:
             raise ValueError(f"not a canonical family: {family!r}")
         wanted = list(dict.fromkeys(str(d) for d in doc_ids))
         out: dict[str, str] = {}
@@ -752,6 +752,37 @@ class OpenSearchStore(StorageAdapter):
             for h in hits:
                 if isinstance(h.get("_id"), str) and isinstance(h.get("_index"), str):
                     copies.setdefault(h["_id"], []).append(h["_index"])
+            out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
+        return out
+
+    def locate_dated(self, base: str, doc_ids: list[str]) -> dict[str, str]:
+        """One ``terms`` search on ``_id`` over ``{base}-*`` per chunk of ids. That pattern
+        also matches the indices of a tenant (``events-common-*`` finds
+        ``events-common-acme-...``), so only names that are ``base`` plus a day count. A chunk
+        with more copies than the page holds is split; one id alone takes what the page shows."""
+        out: dict[str, str] = {}
+        wanted = list(dict.fromkeys(str(d) for d in doc_ids))
+        chunks = [wanted[n:n + self.LOCATE_CHUNK] for n in range(0, len(wanted), self.LOCATE_CHUNK)]
+        while chunks:
+            chunk = chunks.pop(0)
+            result = self._locate_search(f"{base}-", {
+                "size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
+                "track_total_hits": True, "query": {"terms": {"_id": chunk}}})
+            if result is None:  # no index of this family yet
+                continue
+            hits = result.get("hits", {}).get("hits", [])
+            total = result.get("hits", {}).get("total", {})
+            total_n = total.get("value") if isinstance(total, dict) else total
+            if isinstance(total_n, int) and total_n > len(hits) and len(chunk) > 1:
+                half = len(chunk) // 2
+                chunks += [chunk[:half], chunk[half:]]
+                continue
+            copies: dict[str, list[str]] = {}
+            for h in hits:
+                name = h.get("_index")
+                if isinstance(h.get("_id"), str) and isinstance(name, str) and name != base \
+                        and dated_base(name) == base:
+                    copies.setdefault(h["_id"], []).append(name)
             out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
         return out
 
@@ -792,30 +823,9 @@ class OpenSearchStore(StorageAdapter):
 
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:
         """Locate an incident doc by id across all daily incidents(-tenant)-*
-        indices (Phase 5, 2026-09-04). Mirrors _search_alert's shape exactly,
-        sorted by `first_seen` desc -- router.py routes a growing incident's
-        re-emissions to the SAME day-index keyed off first_seen (stable, not
-        `last_seen`), so this should only ever see one real match, but the
-        sort keeps the same "newest wins" determinism as find_alert for the
-        same reason: never let an ambiguous multi-hit resolve arbitrarily."""
-        body = {"size": 1, "query": {"term": {"_id": incident_id}},
-                "sort": [{"first_seen": {"order": "desc", "unmapped_type": "long"}}]}
-        try:
-            result = self._request("POST", "/incidents-*/_search", body)
-        except urllib.error.HTTPError as exc:
-            if _read_error_is_index_missing(exc):
-                return None
-            _log_rw_warn("opensearch search incident %s failed (HTTP %s): %s",
-                        incident_id, exc.code, exc.reason)
-            raise
-        hits = result.get("hits", {}).get("hits", [])
-        if not hits:
-            return None
-        hit = hits[0]
-        index, source = hit.get("_index"), hit.get("_source")
-        if not isinstance(index, str) or not isinstance(source, dict) or not source:
-            return None
-        return index, source
+        indices (Phase 5, 2026-09-04). Should an id exist twice, this is the
+        copy WS-3 updates (canonical.py), as for entities and graphs."""
+        return self._search_by_id_wildcard("incidents-*", incident_id, "incident")
 
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:

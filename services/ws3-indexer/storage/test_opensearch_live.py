@@ -356,6 +356,42 @@ def _test_one_record_across_buckets(store: OpenSearchStore):
                 pass
 
 
+def _test_late_event_sent_again(store: OpenSearchStore):
+    """C17: a record stored under its own date and sent again when that date has left the
+    router's window is updated where it is (one terms search), not stored a second time."""
+    import main as ws3
+    from router import route
+
+    tenant = f"livetest{uuid.uuid4().hex[:8]}"
+    now = int(time.time() * 1000)
+    day_ms = 86_400_000
+    eid = f"live-{uuid.uuid4()}"
+
+    def event(received: int, marker: str) -> dict:
+        return {"time": now - 12 * day_ms, "class_uid": 3002, "message": marker,
+                "siem": {"sector": "common", "tenant": tenant, "ingest_id": eid, "received_ms": received}}
+
+    first, again = event(now - 10 * day_ms, "first"), event(now, "again")
+    made = {route(first)[0], route(again)[0]}
+    check(len(made) == 2, f"the two receipts must propose two indices, got {made}")
+    try:
+        ws3.index_doc(store, first)
+        store._request("POST", f"/events-common-{tenant}-*/_refresh")
+        results = ws3.BatchIndexHandler(store).handle_batch([again])
+        check(results == [None], f"batch write of the repeated record, got {results}")
+        store._request("POST", f"/events-common-{tenant}-*/_refresh")
+        hits = store._request("POST", f"/events-common-{tenant}-*/_search",
+                              {"query": {"term": {"_id": eid}}})["hits"]["hits"]
+        check([(h["_index"], h["_source"].get("message")) for h in hits] == [(route(first)[0], "again")],
+              f"one document, updated in its first index, got {hits}")
+    finally:
+        for name in made:
+            try:
+                store._request("DELETE", f"/{name}")
+            except urllib.error.HTTPError:
+                pass
+
+
 def _test_migrate_live(store: OpenSearchStore):
     """Run the real tools/migrate_opensearch.py plan/apply cycle against the
     live cluster -- the standing 'wire-format tested only' caveat closer:
@@ -444,6 +480,7 @@ def main() -> None:
     _test_ism_incidents_policy_attach(store)
     _test_ism_record_buckets_attach(store)
     _test_one_record_across_buckets(store)
+    _test_late_event_sent_again(store)
     _test_bulk_index_round_trips(store)
 
     if FAILS:

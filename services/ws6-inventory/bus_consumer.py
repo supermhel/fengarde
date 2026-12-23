@@ -90,7 +90,9 @@ def make_handler(store: InventoryStore, bus: Bus):
                 "raw.events",
                 key=notification["mac"],
                 payload={"source_type": "inventory_diff", "raw": notification,
-                         "meta": {"tenant_id": tenant_id}},
+                         # received_at: this event does not pass WS-1, so WS-6 stamps the receipt
+                         # time WS-2 turns into siem.received_ms (WS-3 picks the index by it).
+                         "meta": {"tenant_id": tenant_id, "received_at": int(time.time())}},
             )
             log.info(
                 "new device detected, published inventory-diff notification",

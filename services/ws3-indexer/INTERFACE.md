@@ -16,11 +16,11 @@
   multi-tenancy) gets its own index per family: `events-{family}-{tenant}-
   YYYY.MM.DD`, `alerts-{tenant}-YYYY.MM.DD` (`router.py`, `tenant_id` validated
   and rejected — never normalized — before it reaches an index name).
-- The other families (`router.py` `route()`): `incidents-YYYY.MM.DD` /
-  `incidents-{tenant}-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
-  and two one-document-per-id stores, `entities[-{tenant}]-YYYY.MM.DD`
-  (WS-9 `entity.updates`) and `incident-graphs[-{tenant}]-YYYY.MM.DD`
-  (WS-8 `incident.graph`), bucketed by first-seen when an id is new; an existing
+- The other families (`router.py` `route()`) are one-document-per-id stores:
+  `incidents[-{tenant}]-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
+  `entities[-{tenant}]-YYYY.MM.DD` (WS-9 `entity.updates`) and
+  `incident-graphs[-{tenant}]-YYYY.MM.DD` (WS-8 `incident.graph`),
+  bucketed by first-seen when an id is new; an existing
   record is updated where it lives, including the flat pre-S7b indices, and is
   moved to today's bucket when its own nears retention; a new id whose
   first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
@@ -32,6 +32,49 @@
   Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
+
+### Which day (`router._day_index`, one rule for every family)
+The day in the name is the document's own date (`time`, `first_seen`, `first_seen_ms`, the oldest edge)
+only if that date lies between `WS3_INDEX_PAST_DAYS` (default 7) days before and 1 day after a
+**reference time**; otherwise it is the day of the reference time. The date comes from whoever sent the
+log, and every new date costs an index, so without a limit one sender could open indices until
+OpenSearch refuses new ones for everybody.
+
+- **Reference for events:** WS-1's receipt time, `siem.received_ms` (WS-2 stamps it from
+  `meta.received_at`; WS-1 and WS-6 both set it). It is part of the message,
+  so a redelivery or a replay from the bus days later picks the same index, and so do the normalized and the
+  scored copy. WS-3's own clock cannot promise that. An event without a usable receipt time (from an older
+  WS-2 or another producer) is measured against WS-3's clock: the limit holds, but if it is late and its
+  message is redelivered on another day, it depends on the lookup below.
+- **Reference for alerts, incidents, graphs, entities:** WS-3's clock; they carry no receipt time. They are
+  written where their id already is, so a later version does not move.
+- **Late documents are looked up first.** When the own date is not used, `canonical.place` /
+  `place_many` ask the store whether the id is already in an index of the same tenant and family
+  (`StorageAdapter.locate_dated`, one `terms` search per 500 ids) and write there. That keeps a record its
+  sender repeats days later under the same idempotency key (new receipt time) one document. A failed lookup
+  leaves those messages unacked. Documents filed under their own date cost no lookup.
+- **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
+  `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
+  so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
+  one daily index by name must know the rule. Sealed hashes cover the document, not the index name.
+  Retention counts from the day an index was created, so it is not affected either.
+- **The bound.** On its first day of receipt a sender can cause at most 9 daily indices per family and tenant
+  (7 days back, that day, 1 ahead), after N days at most N + 8. It can reach 7 families (events common,
+  bank and dc; alerts, incidents, incident graphs, entities): at most 63 indices per tenant on the first day,
+  7 more per further day, each 1 primary and 1 replica. The tenant is set by the collector, not by the
+  sender. With another `WS3_INDEX_PAST_DAYS` P: P + 2 per family on the first day.
+- **Importing old logs:** with the default they are all stored in the index of the day they arrive, one shard
+  per family. For a large import raise `WS3_INDEX_PAST_DAYS` (1 to 400) first, count one index per day,
+  family and tenant, and set it back when the import has drained.
+- **Why not limit `time` in WS-2:** that would replace the sender's date in the stored evidence and its sealed
+  hash, and shift WS-4's windows and time-of-day rules, incident ordering and every evaluation set with fixed
+  dates. The index name is storage only.
+- **Still possible as two documents:** a record dated more than 1 day ahead that its sender repeats once that
+  date is near; two versions of one late alert written within OpenSearch's refresh delay (1 s by default) on
+  the two sides of midnight UTC; a late record repeated after `WS3_INDEX_PAST_DAYS` was raised.
+
+Tests: `test_index_window.py` (memory store and the OpenSearch request); `storage/test_opensearch_live.py` has a
+check for the lookup on a real cluster.
 
 ## Evidence sealing (ADR-013 WP-3, `seal.py`)
 WS-3 never holds the signing key and never checks a signature (ADR-013 decision 1).
@@ -234,6 +277,8 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
 ## Environment (read by `main.py` / `triage_api.py` / `audit.py` / `reporting.py`)
 - `STORAGE_BACKEND` (`memory` default | `opensearch`) — which storage adapter `main.py` builds.
 - `WS3_SEAL_LEAVES` (default on; `0`/`false`/`no`/`off` = off) — publish `seal.leaves` (ADR-013 WP-3).
+- `WS3_INDEX_PAST_DAYS` (default `7`; `1` to `400`, anything else = default with a warning) — how old a
+  document's own date may be to name its daily index; see "Which day" above.
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules
   opted in for every tenant; rules shipped in plugin packs). WS-4 reads the same two

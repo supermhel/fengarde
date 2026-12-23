@@ -123,6 +123,8 @@ def build(payloads: list | None = None, meta: dict | None = None, alert_reports:
         h9(a)
 
     ws3 = _import("ws3-indexer", "router")
+    # The same fixed "now" for WS-3: the router files an alert under its own date only near its clock.
+    setattr(sys.modules["router"], "_now_ms", lambda: int(now_s * 1000))
     store = ws3.make_store()
     # the alerts WS-8/WS-9 read were consumed from the bus by this script; WS-3 reads its own copy of the topic
     c3 = ws3.run(bus, store)

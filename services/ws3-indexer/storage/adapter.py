@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import abc
 
+from canonical import CANONICAL_FINDERS
+
 
 class StorageAdapter(abc.ABC):
     """Abstract document sink keyed by ``(index, doc_id)``."""
@@ -98,20 +100,30 @@ class StorageAdapter(abc.ABC):
         """
 
     def locate_canonical(self, family: str, doc_ids: list[str]) -> dict[str, str]:
-        """Where each of ``doc_ids`` is stored in ``family`` (``"entities"`` or
-        ``"incident-graphs"``): ``{doc_id: index}`` with the copy
+        """Where each of ``doc_ids`` is stored in ``family`` (``"entities"``,
+        ``"incident-graphs"`` or ``"incidents"``): ``{doc_id: index}`` with the copy
         ``canonical.preferred_index`` picks, ids stored nowhere left out. WS-3's
         batch path places a whole batch with one call per family (S7b follow-up F2).
         Raises if any lookup fails, so a batch never acts on a partial answer. This
-        default asks ``find_entity`` / ``find_incident_graph`` per id; the
-        OpenSearch store overrides it with one search."""
-        find = self.find_entity if family == "entities" else self.find_incident_graph
+        default asks ``find_entity`` / ``find_incident_graph`` / ``find_incident``
+        per id; the OpenSearch store overrides it with one search."""
+        find = getattr(self, CANONICAL_FINDERS[family])
         out: dict[str, str] = {}
         for doc_id in dict.fromkeys(doc_ids):
             found = find(doc_id)
             if found is not None:
                 out[doc_id] = found[0]
         return out
+
+    def locate_dated(self, base: str, doc_ids: list[str]) -> dict[str, str]:
+        """Where each of ``doc_ids`` is stored in the daily indices
+        ``{base}-YYYY.MM.DD`` (``base`` names tenant and family, e.g.
+        ``events-common-acme``; another tenant's index never counts), the newest
+        copy, ids stored nowhere left out. Raises if the lookup fails. WS-3 asks
+        only for documents dated outside the router's window (canonical.LateIndex).
+        This default knows of no copy: with such a backend a late document that its
+        sender repeats on another day is stored once per day of receipt."""
+        return {}
 
     @abc.abstractmethod
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:

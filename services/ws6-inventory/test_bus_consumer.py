@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -116,6 +117,9 @@ def run() -> None:
           "published envelope routes to the inventory_diff parser")
     check(msg.payload["meta"].get("tenant_id") == "acme",
           "tenant_id from the observation is propagated into meta")
+    received = msg.payload["meta"].get("received_at")
+    check(isinstance(received, int) and abs(received - time.time()) < 60,
+          f"meta carries the receipt time in epoch seconds, got {received!r}")
 
     # The published envelope round-trips through the REAL parser into a
     # valid OCSF event -- not just shape-checked by hand here.

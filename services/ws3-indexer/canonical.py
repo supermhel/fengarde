@@ -1,11 +1,12 @@
-"""Where a one-document-per-id record (entity, incident graph) is written.
+"""Where a one-document-per-id record (entity, incident graph, incident) is written, and
+where a document goes whose own date the router did not use (:class:`LateIndex`, below).
 
 ``router.route()`` proposes a day bucket from the record's own first-seen time.
 That time is not stable enough to BE the location: WS-9 forgets an entity after
 a silent horizon or a restart and then reports a later ``first_seen_ms``, a late
 older alert can move it earlier, and an incident graph's oldest edge can change
-the same way. Writing every version to the proposed bucket would leave several
-documents under one id.
+the same way (so can an incident's ``first_seen``). Writing every version to the proposed
+bucket would leave several documents under one id.
 
 So a record stays where it already is: look the id up first (including the flat
 ``entities`` / ``incident-graphs`` indices written before S7b), and use the
@@ -22,6 +23,12 @@ Ids are unique across tenants by construction (WS-9 hashes the tenant into
 ``entity_id``, WS-8 prefixes ``incident_id`` with it), so the cross-tenant lookup
 by id finds this tenant's record.
 
+Late documents (C17): an event or alert dated outside the router's window is filed under a
+reference day instead. The same id may already be stored under its own date (it arrived
+before, while that date was still inside the window) or under an earlier reference day (the
+sender repeated it). ``place`` looks for that copy, in the same tenant and family, and
+returns its index. Documents filed under their own date, the normal case, cost no lookup.
+
 No local imports: the storage backends use this module too.
 """
 from __future__ import annotations
@@ -33,17 +40,33 @@ import weakref
 from collections import OrderedDict
 from datetime import date, datetime, timezone
 
-# Must stay below the min_index_age of ism-entities-365d / ism-incident-graphs-365d
+# Must stay below the min_index_age of ism-entities-365d / ism-incident-graphs-365d /
+# ism-incidents-365d
 # (tools/test_ism_coverage.py checks it).
 REHOME_AFTER_DAYS = 330
 CACHE_CAP = 50_000
 CACHE_TTL_S = 300.0
 _DATE_SUFFIX_RE = re.compile(r"-(\d{4}\.\d{2}\.\d{2})$")
-_CANONICAL_FAMILIES = ("incident-graphs", "entities")
+# family -> the store method that finds one record by id
+CANONICAL_FINDERS = {"entities": "find_entity", "incident-graphs": "find_incident_graph",
+                     "incidents": "find_incident"}
+_CANONICAL_FAMILIES = tuple(CANONICAL_FINDERS)
+
+
+class LateIndex(str):
+    """An index name whose day is the router's reference day, because the document's own date
+    is missing or outside the window. A plain index name in every other respect."""
+
+    __slots__ = ()
+
+
+def dated_base(index_name: str) -> str:
+    """An index name without its day suffix: tenant and family, for every family."""
+    return _DATE_SUFFIX_RE.sub("", index_name)
 
 
 def canonical_base(index_name: str) -> str | None:
-    """For an entity or incident-graph index, its name without the day bucket
+    """For an entity, incident-graph or incident index, its name without the day bucket
     (``entities-acme-2026.01.02`` and the pre-S7b flat ``entities-acme`` both give
     ``entities-acme``). None for every other index."""
     if not index_name.startswith(_CANONICAL_FAMILIES):
@@ -52,8 +75,8 @@ def canonical_base(index_name: str) -> str | None:
 
 
 def _family(base: str) -> str:
-    """``entities`` or ``incident-graphs`` for a canonical base (tenant part dropped)."""
-    return "entities" if base.startswith("entities") else "incident-graphs"
+    """``entities``, ``incident-graphs`` or ``incidents`` for a canonical base (tenant part dropped)."""
+    return next(f for f in _CANONICAL_FAMILIES if base.startswith(f))
 
 
 def preferred_index(names: "list[str]") -> str:
@@ -107,7 +130,7 @@ class CanonicalLocator:
             if hit is not None and hit[1] > now:
                 self._cache.move_to_end(key)
                 return hit[0]
-        found = (store.find_entity if _family(base) == "entities" else store.find_incident_graph)(doc_id)
+        found = getattr(store, CANONICAL_FINDERS[_family(base)])(doc_id)
         return self._settle(key, index, found[0] if found is not None else None, now)
 
     def place_many(self, store, items: "list[tuple[str, str]]") -> list:
@@ -178,15 +201,45 @@ def locator_for(store) -> CanonicalLocator:
         return found
 
 
+def _locate_late(store, base: str, doc_ids: "list[str]") -> "dict[str, str]":
+    """Where late documents of one tenant and family are already stored. No cache: the router
+    gives both copies of one event the same index, so an event does not depend on the refresh
+    delay of a search. A late ALERT does: two versions of it written within that delay (1 s by
+    default) on the two sides of midnight UTC are stored twice."""
+    locate = getattr(store, "locate_dated", None)
+    return dict(locate(base, doc_ids)) if callable(locate) else {}
+
+
 def place(store, index: str, doc_id: str) -> str:
-    if canonical_base(index) is None:
-        return index
-    return locator_for(store).place(store, index, doc_id)
+    if canonical_base(index) is not None:
+        return locator_for(store).place(store, index, doc_id)
+    if isinstance(index, LateIndex):
+        return _locate_late(store, dated_base(index), [doc_id]).get(doc_id, index)
+    return index
 
 
 def place_many(store, items: "list[tuple[str, str]]") -> list:
     """``place`` for a batch of (proposed index, doc_id); see CanonicalLocator.place_many.
-    A store without ``locate_canonical`` (not a StorageAdapter) is placed per item."""
+    A store without ``locate_canonical`` (not a StorageAdapter) is placed per item. Late
+    documents take one lookup per tenant and family; a failed one fails only them."""
+    late: dict[str, list[int]] = {}
+    for n, (index, _) in enumerate(items):
+        if isinstance(index, LateIndex) and canonical_base(index) is None:
+            late.setdefault(dated_base(index), []).append(n)
+    placed = _place_canonical(store, items)
+    for base, positions in late.items():
+        try:
+            located = _locate_late(store, base, [items[n][1] for n in positions])
+        except Exception as exc:  # noqa: BLE001 - the caller leaves these unacked
+            for n in positions:
+                placed[n] = exc
+            continue
+        for n in positions:  # an id stored nowhere: its first version in the batch decides
+            placed[n] = located.setdefault(items[n][1], items[n][0])
+    return placed
+
+
+def _place_canonical(store, items: "list[tuple[str, str]]") -> list:
     if not any(canonical_base(index) is not None for index, _ in items):
         return [index for index, _ in items]
     if not callable(getattr(store, "locate_canonical", None)):

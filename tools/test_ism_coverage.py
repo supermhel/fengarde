@@ -207,7 +207,7 @@ def main() -> int:
                 if tr.get("state_name") == "delete"]
         check(ages == [f"{days}d"], f"{name}: delete transition {ages}, expected ['{days}d']")
 
-    for name in ("entities-365d", "incident-graphs-365d"):
+    for name in ("entities-365d", "incident-graphs-365d", "incidents-365d"):
         check(canonical.REHOME_AFTER_DAYS < expect_days[name],
               f"{name}: canonical.REHOME_AFTER_DAYS ({canonical.REHOME_AFTER_DAYS}) must stay below the delete age")
 

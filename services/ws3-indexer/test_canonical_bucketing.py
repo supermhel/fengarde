@@ -5,6 +5,7 @@ Zero-infra (MemoryStore, memory bus).  Run: python test_canonical_bucketing.py
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,9 +44,10 @@ def day(days_ago: int) -> str:
     return (NOW - timedelta(days=days_ago)).strftime("%Y.%m.%d")
 
 
-# recent on purpose: a record in a bucket near retention is moved (test_rehome)
-DAY1, DAY2 = ms(10), ms(7)
-D1, D2 = day(10), day(7)
+# recent on purpose: inside the router's window (test_index_window.py), and a record in a
+# bucket near retention is moved (test_rehome)
+DAY1, DAY2 = ms(6), ms(3)
+D1, D2 = day(6), day(3)
 FAILS: list[str] = []
 
 
@@ -62,6 +64,14 @@ def entity(first, last=None, tenant="default", eid="e1", **extra):
 def graph(*ts, tenant="default", iid="i1", **extra):
     return {"version": 2, "incident_id": iid, "tenant_id": tenant, "nodes": [],
             "edges": [{"ts_ms": t} for t in ts], **extra}
+
+
+def incident(first, tenant="default", iid="n1", **extra):
+    return {"incident_id": iid, "tenant_id": tenant, "entity_type": "ip", "entity_value": "203.0.113.5",
+            "first_seen": first, "last_seen": first, "member_alert_ids": ["a"], **extra}
+
+
+ALL = ((entity, "e1", "entities"), (graph, "i1", "incident-graphs"), (incident, "n1", "incidents"))
 
 
 def where(store, doc_id):
@@ -83,15 +93,16 @@ def test_router_buckets():
     check(route(odd)[0] == f"incident-graphs-{D1}", "malformed edges are skipped")
     check(canonical_base("entities") == "entities" and canonical_base("entities-acme") == "entities-acme"
           and canonical_base(f"entities-acme-{D1}") == "entities-acme"
-          and canonical_base(f"incident-graphs-{D1}") == "incident-graphs", "canonical_base")
-    for other in ("alerts-2025.06.15", "incidents-2025.06.15", "events-dc-2025.06.15", "reports-2025.06.15"):
+          and canonical_base(f"incident-graphs-{D1}") == "incident-graphs"
+          and canonical_base(f"incidents-acme-{D1}") == "incidents-acme", "canonical_base")
+    for other in ("alerts-2025.06.15", "events-dc-2025.06.15", "reports-2025.06.15"):
         check(canonical_base(other) is None, f"{other} is not a canonical record index")
     check(preferred_index(["entities", f"entities-{D1}", f"entities-{D2}"]) == f"entities-{D2}",
           "newest bucket wins over older buckets and the flat index")
 
 
 def test_one_document_per_id():
-    for make, doc_id, family in ((entity, "e1", "entities"), (graph, "i1", "incident-graphs")):
+    for make, doc_id, family in ALL:
         store = MemoryStore()
         ws3.index_doc(store, make(DAY1))
         ws3.index_doc(store, make(DAY2, marker="later"))  # producer restarted: later first-seen
@@ -186,9 +197,11 @@ def test_batch_and_run_paths():
     check(where(store, "e1") == [f"entities-{D1}"], f"run() path: {where(store, 'e1')}")
 
 
+@mock.patch.dict(os.environ, {"WS3_INDEX_PAST_DAYS": "400"})
 def test_rehome():
+    """With the widest window: the move out of an expiring bucket does not depend on it."""
     limit = canonical.REHOME_AFTER_DAYS
-    for make, doc_id, family in ((entity, "e1", "entities"), (graph, "i1", "incident-graphs")):
+    for make, doc_id, family in ALL:
         old, young = f"{family}-{day(limit + 1)}", f"{family}-{day(limit)}"
         store = MemoryStore()
         store.index(young, doc_id, make(ms(limit)))
@@ -201,7 +214,7 @@ def test_rehome():
         now_bucket = f"{family}-{day(0)}"
         check(where(store, doc_id) == sorted([old, now_bucket]),
               f"{family}: a record updated near retention is written into today's bucket, {where(store, doc_id)}")
-        find = store.find_entity if family == "entities" else store.find_incident_graph
+        find = getattr(store, canonical.CANONICAL_FINDERS[family])
         got = find(doc_id)
         check(got[0] == now_bucket and got[1].get("marker") == "moved", f"{family}: reads follow the new copy, {got}")
         ws3.index_doc(store, make(ms(limit + 1), marker="again"))
@@ -254,10 +267,10 @@ def test_cache():
 
 def test_source_time_spread():
     """S7b follow-up F6, as documented in docs/guides/sizing.md: the bucket keeps the source's
-    first-seen day, so a replay spread over N past days makes N buckets; only first-seen
-    times older than REHOME_AFTER_DAYS (a backfill) collapse into today's bucket."""
+    first-seen day inside the router's window, so a replay of the last week makes a bucket per
+    day; first-seen times before it (a backfill) collapse into today's bucket."""
     canonical._LOCATORS.clear()
-    limit = canonical.REHOME_AFTER_DAYS
+    limit = router._DEFAULT_PAST_DAYS
     store = BulkStore()
     recent = [entity(ms(d), eid=f"r{d}") for d in range(1, 6)]
     old = [entity(ms(limit + d), eid=f"o{d}") for d in range(1, 6)]

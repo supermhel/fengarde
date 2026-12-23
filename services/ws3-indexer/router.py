@@ -9,6 +9,16 @@ Index selection (Contract E):
     (S7b: day = first-seen, so an age-based retention policy can apply). These two
     are one-document-per-id records: the day here is only where a NEW id goes;
     canonical.py keeps an existing record where it already lives.
+Which day (C17, one rule for every family: ``_day_index``): the document's own date if it
+lies within WS3_INDEX_PAST_DAYS (default 7) days before and one day after a reference time,
+else the day of that reference. The date comes from whoever sent the log, and each new date
+costs an index, so without a limit one sender could fill the cluster's shard limit and stop
+storage for everybody. Only the index is chosen here; the document keeps its own ``time``.
+  * event: the reference is WS-1's receipt time (``siem.received_ms``), which travels with the
+    message, so a redelivery days later gets the same index. WS-3's own clock would not do: the
+    normalized and the scored copy of one event could land on two sides of midnight.
+  * every other family carries no receipt time: the reference is WS-3's clock. That is safe
+    because these records are written where their id already is (canonical.py).
 Doc id (idempotency, Contract B at-least-once):
   * events -> siem.ingest_id
   * alerts -> alert_id
@@ -33,14 +43,25 @@ OpenSearch query to the caller's own tenant) is M4.2/M4.3, RBAC + API.
 """
 from __future__ import annotations
 
+import math
+import os
 from datetime import datetime, timezone
 
+from canonical import LateIndex
 from shared.envelope import valid_tenant_id
+from shared.log import get_logger
 
 _SECTOR_TO_FAMILY = {"bank": "bank", "datacenter": "dc", "common": "common"}
 DEFAULT_TENANT = "default"
 _EARLIEST_MS = 946_684_800_000  # 2000-01-01
-_FUTURE_SKEW_MS = 86_400_000
+_DAY_MS = 86_400_000
+_FUTURE_SKEW_MS = _DAY_MS
+#: Days before the reference time a document is still filed under its own date (C17). An import
+#: of older logs can raise it up to _MAX_PAST_DAYS (the longest retention, events-bank).
+_PAST_DAYS_ENV = "WS3_INDEX_PAST_DAYS"
+_DEFAULT_PAST_DAYS = 7
+_MAX_PAST_DAYS = 400
+_warned_past_days: set[str] = set()
 
 
 def _date_suffix(epoch_ms) -> str:
@@ -65,8 +86,39 @@ def _plausible_ms(value) -> int | None:
     A bucket name must not come from a placeholder or a far-future value."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    latest = datetime.now(tz=timezone.utc).timestamp() * 1000 + _FUTURE_SKEW_MS
+    latest = _now_ms() + _FUTURE_SKEW_MS
     return int(value) if _EARLIEST_MS <= value <= latest else None  # NaN fails both comparisons
+
+
+def _now_ms() -> int:
+    return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+
+
+def _past_days() -> int:
+    raw = os.environ.get(_PAST_DAYS_ENV, "").strip()
+    if not raw:
+        return _DEFAULT_PAST_DAYS
+    if raw.isascii() and raw.isdigit() and len(raw) <= 4 and 1 <= int(raw) <= _MAX_PAST_DAYS:
+        return int(raw)
+    if raw not in _warned_past_days and len(_warned_past_days) < 10:
+        _warned_past_days.add(raw)
+        get_logger("ws3-indexer").warn(f"{_PAST_DAYS_ENV} is not a whole number from 1 to {_MAX_PAST_DAYS}; "
+                                       f"using {_DEFAULT_PAST_DAYS}", value=raw[:20])
+    return _DEFAULT_PAST_DAYS
+
+
+def _day_index(base: str, own_ms, received_ms=None) -> str:
+    """``{base}-{day}``: THE limit on how many daily indices a sender's dates can open (C17,
+    module docstring). A document filed under the reference day, not its own, gets a
+    :class:`canonical.LateIndex`, so that ``canonical.place`` first looks for a stored copy.
+    Raises ValueError for a date that is not a number at all (a contract breach)."""
+    if own_ms and (not isinstance(own_ms, (int, float))
+                   or isinstance(own_ms, float) and not math.isfinite(own_ms)):
+        raise ValueError(f"invalid doc time of type {type(own_ms).__name__}: {str(own_ms)[:40]!r}")
+    reference = _plausible_ms(received_ms) or _now_ms()
+    if own_ms and reference - _past_days() * _DAY_MS <= own_ms <= reference + _FUTURE_SKEW_MS:
+        return f"{base}-{_date_suffix(own_ms)}"
+    return LateIndex(f"{base}-{_date_suffix(reference)}")
 
 
 def _graph_first_ms(doc: dict) -> int | None:
@@ -136,11 +188,11 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     # summary doc has member_alert_ids, never nodes). Each republish carries
     # the FULL current graph, not a delta: a single canonical doc per
     # incident_id. S7b: day-bucketed by its oldest edge when first stored
-    # (canonical.py keeps it there afterwards).
+    # (canonical.py keeps it there afterwards), inside the window of _day_index.
     if "nodes" in doc and "incident_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "incident-graphs" if tenant == DEFAULT_TENANT else f"incident-graphs-{tenant}"
-        return f"{base}-{_date_suffix(_graph_first_ms(doc))}", str(doc["incident_id"]), tenant
+        return _day_index(base, _graph_first_ms(doc)), str(doc["incident_id"]), tenant
 
     # entity.updates? (WP-2-B, WS-9, Phase 5 2026-09-04) -- entity_id +
     # entity_type together are unique to this shape. Same as incident.graph
@@ -149,7 +201,7 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     if "entity_id" in doc and "entity_type" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "entities" if tenant == DEFAULT_TENANT else f"entities-{tenant}"
-        return f"{base}-{_date_suffix(_plausible_ms(doc.get('first_seen_ms')))}", str(doc["entity_id"]), tenant
+        return _day_index(base, _plausible_ms(doc.get("first_seen_ms"))), str(doc["entity_id"]), tenant
 
     # incident? (WS-8 correlation, 2026-08-18) -- checked before "alert_id"
     # since an incident document has no alert_id of its own, only a list
@@ -163,14 +215,15 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
         # re-emissions -- first_seen never changes once set, unlike
         # last_seen, which would otherwise route a long-lived incident's
         # later updates into a different day's index than its first write
-        # and silently fork it into two documents.
-        return f"{base}-{_date_suffix(doc.get('first_seen'))}", str(doc["incident_id"]), tenant
+        # and silently fork it into two documents. A late alert can still
+        # lower first_seen, so canonical.py keeps a stored incident where it is.
+        return _day_index(base, doc.get("first_seen")), str(doc["incident_id"]), tenant
 
     # alert?
     if "alert_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "alerts" if tenant == DEFAULT_TENANT else f"alerts-{tenant}"
-        return f"{base}-{_date_suffix(doc.get('time'))}", str(doc["alert_id"]), tenant
+        return _day_index(base, doc.get("time")), str(doc["alert_id"]), tenant
 
     # OCSF event
     siem = doc.get("siem") or {}
@@ -183,7 +236,7 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
         raise ValueError("event missing siem.ingest_id (needed for idempotency)")
     tenant = _validated_tenant(siem.get("tenant") or DEFAULT_TENANT)
     base = f"events-{family}" if tenant == DEFAULT_TENANT else f"events-{family}-{tenant}"
-    return f"{base}-{_date_suffix(doc.get('time'))}", str(doc_id), tenant
+    return _day_index(base, doc.get("time"), siem.get("received_ms")), str(doc_id), tenant
 
 
 def template_for(index_name: str) -> str:

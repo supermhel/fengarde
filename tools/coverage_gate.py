@@ -88,6 +88,7 @@ TARGETS: dict[str, tuple[str, list[str], float]] = {
             "test_bulk_index.py",
             "test_rules_view.py",
             "test_adapter_defaults.py",
+            "test_index_window.py",
         ],
         65.0,  # measured 70% (2026-08-06, after session/SSRF/rate-limit hardening); gap open
     ),
