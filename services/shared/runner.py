@@ -46,6 +46,7 @@ from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from shared.deadletter import NOT_FOR_THIS_GROUP, failed_entry, open_requeued
 from shared.log import get_logger
 
 # topic -> (consumer_group, handler).  handler(payload: dict) -> None; raise to fail.
@@ -319,6 +320,10 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
     "deadlettered" (cap reached -> routed to <topic>.deadletter + acked),
     "failed" (handler raised, left unacked for redelivery).
 
+    A dead letter that `tools/dlq_peek.py --requeue` put back on the topic is
+    opened here (shared/deadletter.py): the group that had failed on it gets the
+    message inside, every other group acknowledges the entry unprocessed.
+
     Factored out so the redelivery/DLQ decision is one testable function that
     both the live worker and the MemoryBus simulation in test_runner.py drive.
 
@@ -332,13 +337,17 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
     happens is the caller's choice.
     """
     do_ack = ack_fn if ack_fn is not None else bus.ack
+    payload = open_requeued(topic, group, msg.payload)
+    if payload is NOT_FOR_THIS_GROUP:
+        do_ack(msg, group)
+        if metrics is not None:
+            metrics.incr(topic, "acked")
+        return "acked"
     if delivery_count > max_redeliveries:
         # Exhausted: poison the message to the dead-letter topic and ack it so it
         # stops being redelivered.
         bus.produce(f"{topic}.deadletter", key=msg.key,
-                    payload={"topic": topic, "group": group, "id": msg.id,
-                             "delivery_count": delivery_count,
-                             "payload": msg.payload})
+                    payload=failed_entry(topic, group, msg.id, delivery_count, payload))
         do_ack(msg, group)
         if metrics is not None:
             metrics.incr(topic, "deadlettered")
@@ -346,7 +355,7 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
     try:
         from shared.log import set_trace_id  # noqa: E402
         set_trace_id(getattr(msg, "id", None))  # follow this event across services
-        handler(msg.payload)
+        handler(payload)
     except Exception as exc:  # handler signalled failure -> do NOT ack; leave for redelivery
         _throttled_print_exc(topic, exc)
         if metrics is not None:
@@ -380,22 +389,28 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
     do_ack = ack_fn if ack_fn is not None else bus.ack
     counts = {"acked": 0, "failed": 0, "deadlettered": 0}
     live = []
+    payloads = []       # as the handler sees them: a requeued dead letter is opened
     for msg, delivered in entries:
-        if delivered > max_redeliveries:
+        payload = open_requeued(topic, group, msg.payload)
+        if payload is NOT_FOR_THIS_GROUP:
+            do_ack(msg, group)
+            counts["acked"] += 1
+            if metrics is not None:
+                metrics.incr(topic, "acked")
+        elif delivered > max_redeliveries:
             bus.produce(f"{topic}.deadletter", key=msg.key,
-                        payload={"topic": topic, "group": group, "id": msg.id,
-                                 "delivery_count": delivered,
-                                 "payload": msg.payload})
+                        payload=failed_entry(topic, group, msg.id, delivered, payload))
             do_ack(msg, group)
             counts["deadlettered"] += 1
             if metrics is not None:
                 metrics.incr(topic, "deadlettered")
         else:
             live.append(msg)
+            payloads.append(payload)
     if not live:
         return counts
     try:
-        results = handler.handle_batch([m.payload for m in live])
+        results = handler.handle_batch(payloads)
         if len(results) != len(live):
             raise RuntimeError(f"handle_batch returned {len(results)} results "
                                f"for {len(live)} messages")

@@ -20,8 +20,7 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   no seal leaf and no webhook. It goes to `<topic>.deadletter` as `{topic, group, reason, payload}`, is
   acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute). After the tenant
   is listed, `tools/dlq_peek.py --requeue <topic>.deadletter` replays it: the group that wrote the entry
-  unwraps it, and ws3/ws4 groups that did not write it skip it. Other groups on the topic receive the
-  wrapper as it stands.
+  unwraps it, and every other group on the topic skips it (`shared/deadletter.py`, applied by the runner).
 - **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
   keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
   to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client

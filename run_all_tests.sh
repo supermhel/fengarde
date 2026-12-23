@@ -325,6 +325,8 @@ $PY services/ws3-indexer/test_router.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== shared runner =="; LAST_HEADER="== shared runner =="
 $PY services/shared/test_runner.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== a requeued dead letter reaches the consumer that failed (dlq_peek, runner, ws3) =="; LAST_HEADER="== requeued dead letters =="
+$PY tools/test_dlq_peek.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== gate concurrency: every port-binding suite passes with two copies at once (OS-assigned ports, no fixed-port collision) =="; LAST_HEADER="== gate concurrency =="
 $PY tools/test_gate_concurrency.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
