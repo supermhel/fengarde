@@ -591,8 +591,8 @@ def test_opensearch_lookup_edge_cases():
 
 def test_partial_answers():
     """OpenSearch answers a search with HTTP 200 although a shard did not: the id may be on that
-    shard. The lookup fails (the message waits) until a complete answer comes; if none comes for
-    two minutes (a shard lost for good), WS-3 goes on instead of dead-lettering every alert."""
+    shard. The lookup fails (the message waits) until a complete answer comes; if partial ones keep
+    coming for two minutes (a shard lost for good), WS-3 goes on instead of dead-lettering alerts."""
     ok = {"total": 3, "successful": 3, "skipped": 0, "failed": 0}
     hits = {"total": {"value": 1, "relation": "eq"}, "hits": [{"_id": "e1", "_index": "alerts-2026.12.01"}]}
     partial = {"failed shard": {"_shards": {**ok, "failed": 1}},  # each sign on its own
@@ -623,17 +623,91 @@ def test_partial_answers():
                 now[0] = 1000.0 + wait
                 check(ask(answer) is PartialAnswer and len(calls) == 2, f"{what}: fails after {wait} s, {calls}")
             now[0] = 1121.0
-            check(ask(answer) == found and len(calls) == 1, f"{what}: goes on after two minutes, {calls}")
-            now[0] = 5000.0
-            check(ask(answer) == found, f"{what}: and keeps going while no complete answer comes")
-            check(ask({"_shards": ok}) == found and ask(answer) is PartialAnswer,
-                  f"{what}: a complete answer starts the two minutes anew")
+            check(ask(answer) == found and len(calls) == 2, f"{what}: goes on after two minutes, {calls}")
+            check(ask(answer, {"_shards": ok}) == found and len(calls) == 2, f"{what}: but asks again first, {calls}")
+            now[0] = 1240.0
+            check(ask({"_shards": ok}) == found and ask(answer) == found, f"{what}: a complete answer ends nothing")
+            now[0] = 1360.0
+            check(ask(answer) is PartialAnswer, f"{what}: a new wait after two minutes without a partial answer")
+            now[0] = 1360.0 + 119
+            check(ask({"_shards": ok}) == found and ask(answer) is PartialAnswer, f"{what}: which is as long")
+            now[0] = 1360.0 + 120
+            check(ask({"_shards": ok}) == found and ask(answer) == found,
+                  f"{what}: complete answers in between do not prolong it")
     # through the daemon's batch path: nothing is written, the message stays unacked
     store = OpenSearchStore.__new__(OpenSearchStore)
     store._request = lambda *_a: {"hits": {"hits": []}, **partial["failed shard"]}  # type: ignore[method-assign,assignment]
     with clock():
         got = canonical.place_many(store, [(router.route(alert("a1", NOW_MS))[0], "a1"), ("events-common-2026.12.23", "e")])
     check(isinstance(got[0], PartialAnswer) and got[1] == "events-common-2026.12.23", f"only the alert waits: {got}")
+    check(isinstance(got[0], TimeoutError), "a kind of 'no answer in time', which is what it is to whoever judges it")
+
+
+def test_partial_answers_do_not_use_up_the_deliveries():
+    """One alert through the real batch handler, redelivered every 60 s as the runner does, which
+    dead-letters it at the sixth delivery. ``shards(t)``: what OpenSearch answers t seconds in."""
+    def deliver(shards, first=0, other_alerts=False):
+        """When the alert is stored (None = dead-lettered) and how each delivery ended."""
+        canonical._LOCATORS.clear()
+        now, log = [float(first)], []
+
+        class Store(OpenSearchStore):
+            def __init__(self):
+                self._clock = lambda: now[0]  # type: ignore[method-assign,assignment]
+
+            def _request(self, method, path, body=None):
+                answer = shards(now[0])
+                if answer == "down":
+                    raise ConnectionRefusedError("down")
+                return {"_shards": {"total": 90, "successful": 89 if answer == "partial" else 90, "failed": 0},
+                        "hits": {"total": {"value": 0}, "hits": []}}
+
+            def mget_versioned(self, keys):
+                return {}
+
+            def bulk_write(self, ops):
+                return [{"status": 201} for _ in ops]
+
+        handler = ws3.BatchIndexHandler(Store(), retries=0)
+
+        def send(aid):
+            with clock():
+                return handler.handle_batch([alert(aid, NOW_MS)])[0]
+
+        for n in range(5):
+            now[0] = first + 60.0 * n
+            result = send("a1")
+            log.append(type(result).__name__ if result else "stored")
+            if result is None:
+                return now[0] - first, log
+            if other_alerts:
+                now[0] += 30
+                check(send(f"other{n}") is None, f"the other alert is stored, {log}")
+        return None, log
+
+    # a shard that answers now and then: partial for this alert each time, complete for others in between
+    at, log = deliver(lambda t: "partial" if t % 60 == 0 else "complete", other_alerts=True)
+    check(at == 120, f"complete answers for other alerts do not prolong the wait: {at}, {log}")
+    at, log = deliver(lambda t: "partial")
+    check(at == 120, f"a shard lost for good: {at}, {log}")
+    at, log = deliver(lambda t: "partial" if t < 60 else "complete")
+    check(at == 60, f"a short outage: stored with a complete answer, {at}, {log}")
+
+    # each outage gets its own wait, also when no complete answer was seen in between
+    for between, gap in (("complete", 3600), ("down", 240)):
+        store, now = OpenSearchStore.__new__(OpenSearchStore), [0.0]
+        store._clock = lambda now=now: now[0]  # type: ignore[method-assign,assignment]
+        store._request = lambda *_a, now=now, between=between, gap=gap: {  # type: ignore[method-assign,assignment]
+            "_shards": {"total": 2, "successful": 2 if between == "complete" and 60 < now[0] < gap else 1},
+            "hits": {"hits": []}}
+        waits = []
+        for now[0] in (0, 60, *((100,) if between == "complete" else ()), gap, gap + 60, gap + 120):
+            try:
+                store.locate_dated("alerts", ["a1"])
+                waits.append("ok")
+            except PartialAnswer:
+                waits.append("waits")
+        check(waits[-3:] == ["waits", "waits", "ok"], f"{between} for {gap} s, then partial again: {waits}")
 
 
 def _load_ws2():

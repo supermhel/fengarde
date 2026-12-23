@@ -59,9 +59,14 @@ OpenSearch refuses new ones for everybody.
   retries through an outage of a few hours, and stay below 10 hours, from where a device with a wrong time zone
   (up to 14 hours ahead) would cost a lookup for every log.
 - **A failed lookup leaves those messages unacked**, and so does an answer without some shards (`_shards.failed`,
-  a shard without a copy, `timed_out`), because the id may be on a missing one. This holds for every batch lookup,
-  entities, graphs and incidents included. After 2 minutes without a complete answer WS-3 logs a warning and goes
-  on with the partial one: otherwise one old shard lost for good would send every alert to the dead-letter stream.
+  a shard without a copy, `timed_out`) that is still incomplete when asked again at once, because the id may be on
+  a missing one. This holds for every batch lookup, entities, graphs and incidents included. When such answers
+  have kept coming for 2 minutes, WS-3 logs a warning and goes on with them: otherwise one old shard lost for good
+  would send every alert to the dead-letter stream. Complete answers in between do not prolong the 2 minutes,
+  because all messages of a tenant and family share them. After 2 minutes without a partial answer the next one
+  starts a new wait: each outage gets its own, and with a shard lost for good an alert that follows a quiet spell
+  is stored about 2 minutes late. Each try counts as one of the message's five deliveries, so one that has used
+  up most of them on an outage just before can still end in the dead-letter stream.
 - **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
   so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
@@ -94,8 +99,9 @@ OpenSearch refuses new ones for everybody.
     works through the backlog after an outage;
   - two copies of a late event, or two versions of an alert with different days, handled by two WS-3 processes
     (or before and after a restart) within the refresh delay;
-  - a record on a shard that OpenSearch leaves out of its answers for more than 2 minutes (above). Without batch
-    writes (`WS3_BULK=0`), lookups for incidents, graphs and entities do not notice a missing shard at all.
+  - a record on a shard that OpenSearch leaves out of its answers for more than 2 minutes, all the time or now
+    and then (above). Without batch writes (`WS3_BULK=0`), lookups for incidents, graphs and entities do not
+    notice a missing shard at all.
 
 Tests: `test_index_window.py` (memory store and the OpenSearch request); `storage/test_opensearch_live.py` has a
 check for the lookup on a real cluster.

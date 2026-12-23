@@ -120,8 +120,10 @@ class _HTTPError(urllib.error.HTTPError):
         return self._body
 
 
-class PartialAnswer(RuntimeError):
-    """A placement lookup was answered without some shards (see _locate_search)."""
+class PartialAnswer(TimeoutError):
+    """A placement lookup was answered without some shards (see _locate_search). A TimeoutError,
+    because that is what it is to a caller: some of OpenSearch gave no answer in time, and the
+    message is not at fault."""
 
 
 def _is_partial(result: dict) -> bool:
@@ -802,7 +804,9 @@ class OpenSearchStore(StorageAdapter):
     # retried by _request (every node, twice); a 4xx other than 429 would fail again.
     LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
     # How long partial answers fail the lookup: time for a short outage of a shard to end, but less
-    # than the runner's five deliveries 60 s apart, after which a message is dead-lettered.
+    # than the runner's five deliveries 60 s apart, after which a message is dead-lettered. As long
+    # without a partial answer ends the wait; so it must stay longer than those 60 s, or each
+    # redelivery would begin a new one.
     LOCATE_PARTIAL_WAIT_S = 120.0
     _clock = staticmethod(time.monotonic)
 
@@ -813,25 +817,16 @@ class OpenSearchStore(StorageAdapter):
         earlier chunks are dropped with it, because a partial answer would make a
         missing id look new. None when no index of the family exists yet.
 
-        An answer without some shards fails the same way, but not for ever: with one
-        old shard lost for good, every alert would end in the dead-letter stream. After
-        LOCATE_PARTIAL_WAIT_S without one complete answer the partial one is used
-        (logged once); a record on a missing shard may then be stored a second time."""
-        # family -> [since when only partial answers came, already logged]
-        partial_since: dict = self.__dict__.setdefault("_partial_since", {})
+        An answer without some shards is repeated once and then fails the same way, but
+        not for ever: with one old shard lost for good, every alert would end in the
+        dead-letter stream. When partial answers have kept coming for LOCATE_PARTIAL_WAIT_S
+        they are used (logged once); a record on a missing shard may then be stored a
+        second time. A complete answer does not end that period: all messages of the family
+        share it, and one that meets a shard that answers now and then would wait too long."""
         for attempt in (0, 1):
             try:
                 result = self._request("POST", f"/{family}*/_search", body)
-                if not _is_partial(result):
-                    partial_since.pop(family, None)
-                    return result
-                state = partial_since.setdefault(family, [self._clock(), False])
-                if self._clock() - state[0] >= self.LOCATE_PARTIAL_WAIT_S:
-                    if not state[1]:
-                        state[1] = True
-                        _log_rw_warn("opensearch locate %s: no complete answer for %s s, going on without the "
-                                     "missing shards; a record may be stored twice (check GET _cat/shards)",
-                                     family, int(self.LOCATE_PARTIAL_WAIT_S))
+                if not _is_partial(result) or (attempt == 1 and self._partial_long_enough(family)):
                     return result
                 if attempt == 1:
                     shards = result.get("_shards") or {}
@@ -846,6 +841,24 @@ class OpenSearchStore(StorageAdapter):
                 _log_rw_warn("opensearch locate %s failed (HTTP %s): %s", family, exc.code, exc.reason)
                 raise
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _partial_long_enough(self, family: str) -> bool:
+        """Notes a partial answer; True when they have kept coming for LOCATE_PARTIAL_WAIT_S."""
+        now = self._clock()
+        # family -> [first partial answer of this period, latest one, already logged]
+        periods: dict = self.__dict__.setdefault("_partial_periods", {})
+        period = periods.get(family)
+        if period is None or now - period[1] >= self.LOCATE_PARTIAL_WAIT_S:
+            period = periods[family] = [now, now, False]
+        period[1] = now
+        if now - period[0] < self.LOCATE_PARTIAL_WAIT_S:
+            return False
+        if not period[2]:
+            period[2] = True
+            _log_rw_warn("opensearch locate %s: answers without some shards for %s s, going on without them; "
+                         "a record may be stored twice (check GET _cat/shards)",
+                         family, int(self.LOCATE_PARTIAL_WAIT_S))
+        return True
 
     def find_entity(self, entity_id: str) -> tuple[str, dict] | None:
         """Cross-index lookup across entities*/entities-*-tenant (Phase 5,
