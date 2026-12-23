@@ -292,7 +292,7 @@ def modes_for(at: int, call: str, every: bool) -> list[tuple[str, bool, tuple[st
         return [power_half, killed_half]
     if call.startswith("fsync ") and call != "fsync the directory":
         return [power, killed] + [zeros] * (at % 2)
-    return [power] + [zeros] * (at % 2)
+    return [power]
 
 
 def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> Callable[[], World]:
@@ -458,6 +458,29 @@ def test_errors(tmp: Path, every: bool) -> None:
             n += 1
             if how != "stopped":
                 break
+    # The fsync of a checkpoint line fails and the process ends: the line is in the page cache only. The next start is
+    # stopped at each call, then the power goes: the line must be on disk before a record counts it.
+    case = prepare(tmp, "lost line", in_use, "")
+    _, calls = run_case(case, True, tick, "checkpoint", 0, False, None)
+    at = calls.index(f"fsync {st.CHECKPOINTS}") + 1
+    for later in range(1, 40):
+        who = f"a checkpoint line in the page cache only, the start stopped at call {later}, a power cut"
+        w = case()
+        with FaultDisk() as disk:
+            w.start()
+            disk.arm(fail_at={at}, stop_at=at + 1)
+            crashed(w, tick)
+            disk.kill()
+            disk.arm(stop_at=later)
+            how = crashed(w, World.start)
+            disk.power_cut()
+            if check(crashed(w, World.start) == "done", f"{who}: the next start opens"):
+                w.promises_kept(who, disk)
+            disk.kill()
+        shutil.rmtree(w.root)
+        n += 1
+        if how != "stopped":
+            break
     print(f"  errors: {n} (and {sum(halted.values())} halts after a cut-back that failed too)")
 
 

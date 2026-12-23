@@ -25,7 +25,8 @@ files with the record:
 - at most one batch more (`MAX_BATCH_LEAVES`, `MAX_BATCH_CATCHUP`): never
   acknowledged, so it is moved to `<file>.torn-<ns>` and cut;
 - one checkpoint line more, which a crash between the line and its record
-  leaves: a whole one is written again, fsynced and counted; a torn one is cut;
+  leaves: a whole one is written again, fsynced and counted; a torn one is cut.
+  Every open then writes the last line again, the same bytes in place;
 - a log without a record is refused, unless it has no entry: then its creation
   is finished. `accept_unsigned.py` gives an existing log its first record.
 Every repair is listed in `TenantLog.repairs`; nothing is cut silently.
@@ -536,6 +537,8 @@ class TenantLog:
         if accept and not self._dry:
             self._rewrite_waiting()
             self._create_tail(self._holding())
+        elif self.checkpoints and not self._dry:     # at every open (step 1), also a line the record counts already
+            _rewrite(self.dir / CHECKPOINTS, self.checkpoints.last_offset)
         self.held = self._holding()              # what the record in `tail.sig` says, here and wherever `held` is set
         if self._dry:
             self.close()
