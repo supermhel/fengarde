@@ -119,7 +119,8 @@ def file_strings() -> Iterator[str]:
 def powershell(script: str) -> str:
     prefix = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
     home = SYSTEM32 / "WindowsPowerShell" / "v1.0"
-    # a command that is started by its name, and a module, are looked for in System32 only, whatever the caller's PATH
+    # a command that is started by its name is looked for in System32 only, whatever the caller's PATH;
+    # PowerShell itself adds its module folder in Program Files
     env = {**os.environ, "PATH": f"{SYSTEM32};{home}", "PATHEXT": ".COM;.EXE", "PSModulePath": str(home / "Modules")}
     done = subprocess.run([str(home / "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", prefix + script],
                           capture_output=True, stdin=subprocess.DEVNULL, check=False, cwd=SYSTEM32, env=env)
