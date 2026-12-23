@@ -337,7 +337,8 @@ _WORD = re.compile(rf"[^\W_]+(?:{_SIGNS}+[^\W_]*)*")
 # Four or more single letters or short numbers in a row, whatever stands between them: a spelled name, a phone number.
 _SHORT = rf"(?:[^\W\d_](?!{_SIGNS})|\d{{1,3}})(?![^\W_])"
 _ROW = re.compile(rf"(?<![^\W_]){_SHORT}(?:(?:(?!{MARK})[\W_])+{_SHORT}){{3,}}")
-_QUAD = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
+# Loopback, 0.0.0.0 and netmasks. Any other address that the scrubber keeps (multicast, 37.0.0.0) is a row of four.
+_QUAD = re.compile(r"(?<![\d.])(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0|255(?:\.(?:0|128|192|224|240|248|252|254|255)){3})(?![\d.])")
 _PUBLIC_FORMS = re.compile(r"NT.?AUTORIT.{0,2}T(?![^\W_])"      # NT-AUTORITÄT, its umlaut lost by the shipper
                            r"|(?<![^\W_])S-1(?:-\d+)+"          # the Verifier has stopped any SID that is not a constant
                            # numbers the lab kit appends: FBLAB-S1, fblabs1, fblab-g-c01, "FBLAB-G01 n123" (to 2026-12-15)
@@ -370,6 +371,13 @@ def _load_public_words() -> frozenset[str]:
                      if not w.isdigit()) - _NAMES
 
 
+def _powershell_text(run: str, plain: str) -> bool:
+    """The run is what PowerShell's -EncodedCommand takes for this ASCII text, and nothing else: only then does the clear
+    text stand for it on the list. Every second byte is zero, so a number, a key or a password does not get here by chance.
+    Any other run that happens to decode is listed as it is written, with what it decodes to."""
+    return plain.isascii() and base64.b64encode(plain.encode("utf-16-le")).decode().rstrip("=") == run.rstrip("=")
+
+
 class PublicWords:
     """Names the words of scrubbed records that no public list holds."""
 
@@ -386,16 +394,17 @@ class PublicWords:
             out: list[str] = []
             t = _PUBLIC_FORMS.sub(MARK, self._verifier.blank(unicodedata.normalize("NFC", text)))
             for run, plain in _decoded(t) if depth < 4 else ():
-                if len(run) >= 16 and run in t:   # shown in clear text: nobody can read base64
+                if len(run) >= 16:
                     out += self.unknown(plain, depth + 1)
-                    t = t.replace(run, MARK)
+                    if _powershell_text(run, plain):
+                        t = re.sub(rf"(?<![\w+/-]){re.escape(run)}(?![\w+/=-])", MARK, t)
             for reading in _readings(t) if depth < 4 else ():
                 if reading != t:
                     out += self.unknown(reading, depth + 1)
             for m in _GUID.finditer(t):
                 if not self._verifier.issued_prefix(m[1]):
                     out.append(m[0])
-            t = _QUAD.sub(lambda m: MARK if _public_ip(m[0]) else m[0], _GUID.sub(MARK, t))
+            t = _QUAD.sub(MARK, _GUID.sub(MARK, t))
             out += (re.sub(r"\s", " ", m[0]) for m in _ROW.finditer(t))
             out += (w for w in _WORD.findall(t) if (len(w) > 2 if w.isdigit() else len(w) > 1 and w.casefold() not in self._known))
             self._cache[text] = tuple(dict.fromkeys(out))

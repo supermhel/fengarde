@@ -205,8 +205,8 @@ Even then it is **not** proof that nothing is left. What can still be in the out
   but not every name.
 - A number or an id in a field that holds only numbers or ids.
 - Signs that are neither letters nor digits (emoji), and forms that are the same on every
-  machine: loopback addresses, netmasks, constant SIDs, the names of Windows' own accounts, and
-  the numbered markers of the lab kit.
+  machine: loopback addresses, `0.0.0.0`, netmasks, constant SIDs, the names of Windows' own
+  accounts, and the numbered markers of the lab kit.
 - A word on the review list that the reader takes for harmless.
 - Times, process and logon ids, file hashes, versions, port numbers, the message language and
   the names of installed software: they stay as they are.

@@ -18,8 +18,10 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -392,6 +394,36 @@ def test_short_pieces_are_named() -> None:
     check(not stats["unknown"] and b"annazed" not in payload, f"no row runs across a pseudonym: {stats['unknown']}")
 
 
+def test_long_values_are_listed_as_written() -> None:
+    """A card number, an id or a key that happens to decode as base64 or hex must not vanish behind what it decodes to."""
+    verify = sys.modules["scrub_verify"]
+    public = verify.PublicWords(verify.Verifier())
+    values = ["5304872955253600", "0049240022211493", "8909310025167800", "5304872955253601",
+              "213b243b2f3b283b", "4142434a454647484"]   # hex of signs only; a digit too many behind hex of "ABCJEFGH"
+    rng = random.Random(349)
+    letters = string.digits + string.ascii_letters
+    for alphabet in (string.digits, letters, "0123456789abcdef", "0123456789ABCDEF"):
+        for length in (16, 20, 24, 32):
+            values += ("".join(rng.choices(alphabet, k=length)) for _ in range(1000))
+    lost = [v for v in values if v not in public.unknown(f"echo {v}")]
+    check(not lost, f"{len(lost)} of {len(values)} long values are not listed as written, the first: {lost[:4]}")
+
+    def words(text: str) -> list[str]:
+        return [w for _, w in sc.scrub_capture(shapes.as_capture([shapes.cmd(text)]), sc.Scrubber())[1]["unknown"]]
+
+    check("5304872955253600" in words("echo 5304872955253600"), "the number is listed by the whole run too")
+    command = base64.b64encode("Write-Output quillmann".encode("utf-16-le")).decode()
+    found = words(f"powershell.exe -EncodedCommand {command}")
+    check(found == ["quillmann"], f"an encoded PowerShell command is shown in clear text only: {found}")
+    command = base64.b64encode("Write-Output quillman".encode("utf-16-le")).decode()   # no "=" at the end
+    found = words(f"echo {command} {command}x9")
+    check(f"{command}x9" in found, f"a longer value that starts like one stays whole: {found}")
+    for text in ("239.1.2.3", "224.0.0.251", "37.0.0.0", "255.1.2.3"):
+        check(text in words(f"ping {text}"), f"{text}: an address that the scrubber keeps is listed")
+    for text in ("127.0.0.1", "0.0.0.0", "255.255.252.0"):
+        check(not words(f"ping {text}"), f"{text}: the same on every machine")
+
+
 def test_public_words_come_from_one_file(tmp: Path) -> None:
     """A file in the lab folder must not make its words public: neither a stray one nor a local change to the kit."""
     shutil.copytree(ROOT / "lab" / "windows", tmp / "lab" / "windows", ignore=shutil.ignore_patterns("output", "tools", "staging"))
@@ -727,8 +759,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="scrub-capture-") as d:
             test(Path(d))
     for plain in (test_shapes_that_once_got_through, test_checks_share_nothing_with_the_detection, test_ordinary_commands_pass,
-                  test_words_to_review, test_short_pieces_are_named, test_limits_are_the_same_everywhere,
-                  test_names_that_are_ordinary_words,
+                  test_words_to_review, test_short_pieces_are_named, test_long_values_are_listed_as_written,
+                  test_limits_are_the_same_everywhere, test_names_that_are_ordinary_words,
                   test_one_account_one_pseudonym, test_result_does_not_depend_on_the_key, test_secrets_are_replaced_everywhere):
         plain()
     test_verify_pass_is_independent_of_replacing()

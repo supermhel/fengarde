@@ -8,8 +8,10 @@ names of Windows, the help of its commands, its cmdlets, and Sysmon's messages) 
 committed scripts of the lab kit, named one by one in KIT. No capture is read, and none may
 be: a word that is on the list because a capture holds it would hide exactly what the list is
 for. Files whose version string does not name Microsoft are skipped, so that installed software
-does not show. Only programs in System32 are started. Run it again when the lab kit changes;
-until then its new words are listed for review, which is safe.
+does not show. The help comes from System32: its programs are started by full path, and a command
+that has no file there (one built into cmd) by its name, with a PATH of System32 and the
+PowerShell folder only. ``git``, which reads the kit, is the one program from your own PATH.
+Run it again when the lab kit changes; until then its new words are listed for review, which is safe.
 """
 from __future__ import annotations
 
@@ -117,7 +119,7 @@ def file_strings() -> Iterator[str]:
 def powershell(script: str) -> str:
     prefix = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
     home = SYSTEM32 / "WindowsPowerShell" / "v1.0"
-    # nothing outside System32 can answer for a command or a module, whatever PATH or the current folder hold
+    # a command that is started by its name, and a module, are looked for in System32 only, whatever the caller's PATH
     env = {**os.environ, "PATH": f"{SYSTEM32};{home}", "PATHEXT": ".COM;.EXE", "PSModulePath": str(home / "Modules")}
     done = subprocess.run([str(home / "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", prefix + script],
                           capture_output=True, stdin=subprocess.DEVNULL, check=False, cwd=SYSTEM32, env=env)
