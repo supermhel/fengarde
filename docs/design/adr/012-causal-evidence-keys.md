@@ -999,7 +999,8 @@ direction 1.0) and stays `pass`. The one real capture (2026-12-10) stays `insuff
 run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
 any capture. The kit's plan now holds four (takeover, document host, destruction, persistence), says which one each
 `FBLAB-S<n>` marker runs, and `storyline_gate.py` counts all runs of one attack as one storyline; a marker without an
-attack is not gradable. Planned and simulated only: the Windows capture has not been run.
+attack is not gradable. The plan is 8 runs, 82 process links, each tree with at least 4 parents so that `key_shuffle` still
+collapses (design note, section 4). Planned and simulated only: the Windows capture has not been run.
 
 ## Open questions
 

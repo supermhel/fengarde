@@ -88,7 +88,7 @@ if ($Undo) {
   net user $labUser /delete 2>&1 | Out-Null
   foreach ($n in 1..20) {
     net user "fblabs$n" /delete 2>&1 | Out-Null
-    foreach ($k in '', '2', '3') {
+    foreach ($k in '', '2', '3', '4') {
       schtasks /delete /tn "FBLAB-S$n-task$k" /f 2>&1 | Out-Null
       sc.exe delete "FBLAB-S$n-svc$k" 2>&1 | Out-Null
     }

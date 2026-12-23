@@ -42,21 +42,24 @@ guard. The redesigned capture:
 2. **A fresh workload parent.** All graded processes descend from a new
    `powershell.exe` (`fblab-workload.ps1`) started after the warm-up, so its own
    4688 is in the stream.
-3. **Attack-like storylines** (13 runs of 4 attacks, `FBLAB-S1` to `S13`). The plan
+3. **Attack-like storylines** (8 runs of 4 attacks, `FBLAB-S1` to `S8`). The plan
    names the attack of each marker, and all runs of one attack count as ONE storyline
    for the causal gate (ADR-012):
 
-   | Attack | What the tree does | Runs | Links |
-   |---|---|---|---|
-   | takeover | `cmd.exe` → encoded `powershell.exe` → `schtasks /create`, `net user /add` (→ `net1.exe`), nested shells → `wevtutil cl`, `vssadmin delete shadows`, `sc create`, a `-ma lsass` string, `Clear-EventLog` | 2 | 20 |
-   | document | a copy of `cmd.exe` named `winword.exe` → encoded `powershell.exe` → `certutil -urlcache` of a URL, and a second shell with two more | 4 | 20 |
-   | destruction | three encoded shells in a chain, each deleting shadow copies or clearing logs | 3 | 21 |
-   | persistence | one encoded shell with three `schtasks /create` and two `sc create` side by side | 4 | 20 |
+   | Attack | What the tree does | Runs | Links per run | Parents |
+   |---|---|---|---|---|
+   | takeover | `cmd.exe` → encoded `powershell.exe` → `schtasks /create`, `net user /add` (→ `net1.exe`), nested shells → `wevtutil cl`, `vssadmin delete shadows`, `sc create`, a `-ma lsass` string, `Clear-EventLog` | 2 | 10 | 5 |
+   | document | a copy of `cmd.exe` named `winword.exe` → encoded `powershell.exe`, which fans out into download shells running `certutil -urlcache` | 2 | 10 | 4 |
+   | destruction | `certutil` fetches a tool, then four encoded shells in a chain delete shadow copies and clear logs | 2 | 11 | 4 |
+   | persistence | one encoded shell per mechanism: `schtasks /create`, `sc create`, and both | 2 | 10 | 4 |
 
    A link is a parent/child pair where both ends raise a FENGARDE rule. With the 24
-   links of the planned network capture that is 105 links and 5 storylines, the largest
-   28.6 % at most even with any one Windows attack lost. `destruction` uses rules that
-   `takeover` also uses; it differs in its purpose and its shape.
+   links of the planned network capture that is 106 links and 5 storylines, the largest
+   28.6 % at most even with any one Windows attack lost. Each tree has at least 4
+   different parents, because the gate's `key_shuffle` control permutes keys inside one
+   marker: where many children share one parent, most permutations change nothing.
+   `destruction` differs from `takeover` in purpose and shape, and raises the
+   `certutil` download rule, which `takeover` does not.
 
    Everything is local and harmless. Tasks, user and services are deleted again. The
    event log and shadow copy names do not exist, so `wevtutil` and `vssadmin` fail on
@@ -108,7 +111,7 @@ machine. You need four captures, two per machine:
 | 3 | a lab VM or second machine | `run-lab.ps1 -ConfirmLabMachine ...` | `machine-2` |
 | 4 | the same VM | `run-lab.ps1 -ConfirmLabMachine -NoExitAudit ...` | `machine-2` |
 
-Each run takes about 15 to 20 minutes, estimated (75 s warm-up, the scripted phases, 13
+Each run takes about 15 to 20 minutes, estimated (75 s warm-up, the scripted phases, 8
 storylines, up to 200 s of churn, then the wait for Fluent Bit to catch up).
 
 On the lab VM, from an **elevated** Windows PowerShell in this folder, with Sysmon

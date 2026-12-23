@@ -216,16 +216,16 @@ def test_gate(tmp: Path, folder: Path):
     check(only["gate"]["verdict"] == "insufficient_n" and "storylines contributing 1 < 4" in only["gate"]["reasons"],
           f"the network half alone is one basis and ONE storyline ({only['gate']['reasons']})")
 
-    # 63 network links in 7 variants: 9 each looks fine, one attack holds 44 % (the per-marker count would pass the share)
+    # 63 network links in 7 variants: 9 each looks fine, one attack holds 43 % (the per-marker count would pass the share)
     wide = sg.grade([windows], [load("wide", conversations(7, 3, 4))])
     check(max(r["n_gradable"] for r in wide["storylines"].values()) / wide["pooled"]["n_gradable"] < cl.MAX_STORYLINE_SHARE
           and wide["gate"]["verdict"] == "insufficient_n" and wide["gate"]["max_storyline_share"] == round(63 / (total + 39), 4),
           f"NEGATIVE: variants cannot get round the 40 % share ({wide['gate']['reasons']})")
 
     # bursts across a clock minute: two alerts per burst, ws8 links only the first ones of neighbouring bursts
-    # (against two runs of each attack: against the whole plan the 30 network links would be diluted above the floor)
-    two = kit.build_capture(tmp / "two", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=8)[0]
-    late = sg.grade([g.load_capture(two, 0, "machine-1")], [load("late", conversations(3, 2, 3, late_ms=8_000))])
+    # (against five runs: against the whole plan the 30 network links would be diluted above the floor)
+    five_runs = kit.build_capture(tmp / "five-runs", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=5)[0]
+    late = sg.grade([g.load_capture(five_runs, 0, "machine-1")], [load("late", conversations(3, 2, 3, late_ms=8_000))])
     check(late["pooled"]["per_basis"]["network_flow"]["recall"]["value"] == 0.4 and late["gate"]["verdict"] == "fail"
           and any("recall" in f for f in late["gate"]["failures"]) and late["pooled"]["precision"]["value"] == 1.0,
           f"NEGATIVE: bursts across a minute miss the recall floor ({late['gate']['failures']}, {late['pooled']['recall']})")
@@ -236,6 +236,28 @@ def test_gate(tmp: Path, folder: Path):
           f"NEGATIVE: one connection per variant cannot show a collapse ({res1['gate']})")
 
     test_cli(tmp, folder, tmp / "zeek")
+
+
+def test_shuffle_margin(tmp: Path, folder: Path, seeds: int = 12, floor: int = 11):
+    """The gate judges ``key_shuffle`` at one fixed seed and real key values differ from simulated ones, so the PLANNED
+    trees must collapse at nearly every seed: a tree where many children share one parent keeps its links through a
+    permutation. Each marker is correlated on its own (keys are permuted inside a marker, so no link can cross), which
+    is the whole-capture result at a fraction of the time."""
+    process = sg.process_case(g.load_capture(folder, 0, "machine-1"), sg.plan_markers())
+    convs = conversations(**PLAN_NET)
+    net = sg.network_case(sg.load_network(write(tmp / "margin", zeek_logs(convs), truth_doc(convs)), 0))
+    marker = {it["alert"]["alert_id"]: process["marker"][it["step"]][0] for it in process["items"]}
+
+    def graded(alerts, net_alerts):
+        links = [lk for m in sorted(sg.plan_markers())
+                 for lk in sg.rl.correlate([a for a in alerts if marker.get(a["alert_id"]) == m])[0]]
+        return cl.combine(sg._grade([process, net], [links, sg.rl.correlate(net_alerts)[0]])[0])
+
+    base = graded(process["alerts"], net["alerts"])
+    check(base["matched"] == base["n_gradable"] == base["n_predicted"], "correlated per marker, every link is found")
+    failed = [s for s in range(seeds)
+              if not cl.shuffle_collapsed(base, graded(sg._shuffled(process, s), sg._shuffled(net, s)))["ok"]]
+    check(seeds - len(failed) >= floor, f"key_shuffle collapses at >= {floor} of {seeds} seeds (not at {failed})")
 
 
 def seed_sweep(tmp: Path, folder: Path, seeds: int):
@@ -249,13 +271,21 @@ def seed_sweep(tmp: Path, folder: Path, seeds: int):
             links = [sg.rl.correlate(c["alerts"])[0] for c in cases]
             base = cl.combine(sg._grade(cases, links)[0])
             rates = []
+            attacks = sg.plan_attacks()
+            without: dict = {a: 0 for a in sorted(set(attacks.values()))}   # one Windows attack's capture lost
             for s in range(seeds):
-                shuffled = cl.combine(sg._grade(cases, [sg.rl.correlate(sg._shuffled(c, s))[0] for c in cases])[0])
-                metrics = cl.shuffle_collapsed(base, shuffled)["metrics"].values()
+                results = sg._grade(cases, [sg.rl.correlate(sg._shuffled(c, s))[0] for c in cases])[0]
+                metrics = cl.shuffle_collapsed(base, cl.combine(results))["metrics"].values()
                 rates.append((all(m["ok"] for m in metrics), max(m["shuffled"] or 0 for m in metrics)))
+                if len(cases) > 1:
+                    for a in without:
+                        left = [cl.combine([r for r in rs if attacks.get(r["storyline"]) != a])
+                                for rs in (sg._grade(cases, links)[0], results)]
+                        without[a] += cl.shuffle_collapsed(*left)["ok"]
             print(f"SIMULATED {name}, {label}: {base['matched']} of {base['n_gradable']} links, {base['n_predicted']} drawn; "
                   f"key_shuffle collapses at {sum(ok for ok, _ in rates)} of {seeds} seeds, worst rate "
-                  f"{max(r for _, r in rates)}", flush=True)
+                  f"{max(r for _, r in rates)}"
+                  f"{f'; with one Windows attack missing {without}' if len(cases) > 1 else ''}", flush=True)
 
 
 def test_forged_keys(tmp: Path):
@@ -468,6 +498,7 @@ if __name__ == "__main__":
         test_one_template_is_one_storyline(root)
         test_process_split(win)
         test_gate(root, win)
+        test_shuffle_margin(root, win)
         for i, test in enumerate((test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed)):
             (root / str(i)).mkdir()
             test(root / str(i))

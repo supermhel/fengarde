@@ -30,7 +30,7 @@ an administrator and a reboot.)
 > **Redesigned 2026-12-15, not run yet.** The 2026-12-10 run graded
 > `insufficient_n` for RD1: almost all churn descended from the capture script,
 > which started before Fluent Bit read anything. The capture now waits out the
-> tracker's cold-host guard, then starts a fresh workload process that plays 13
+> tracker's cold-host guard, then starts a fresh workload process that plays 8
 > runs of four attack-like storylines and nested churn (why and how:
 > [`../README.md`](../README.md#why-the-kit-is-shaped-this-way)). It is checked on
 > simulated captures by `../test_capture_kit.py`; the next sandbox run is the first
@@ -101,7 +101,7 @@ hashes), `capture.log`, `fluentbit.stderr.txt`, `auditpol.txt`, `sysmon-install.
 Double-click **`start-capture.cmd`**. It stages the inputs (refusing a Sysmon that
 is not Microsoft-signed), writes `fengarde-capture.generated.wsb` with the absolute
 paths of this folder, prints the hashes of the staged tools and starts Windows Sandbox. Only one sandbox can run at a time. The
-capture runs Fluent Bit, a 75 s warm-up, 21 scripted steps (phases W, A to F and Z), the workload (13
+capture runs Fluent Bit, a 75 s warm-up, 21 scripted steps (phases W, A to F and Z), the workload (8
 storyline runs, two swap shapes, three deep chains, then up to 200 s of churn) and the wait for Fluent Bit to catch up
 (up to 5 minutes), so allow about 20 minutes (estimated). For the host without 4689 that RD1
 also needs, run from PowerShell in this folder:
@@ -131,7 +131,7 @@ command line, file name or manifest entry:
 | E logons | create `fblabuser`, 2 failed then 1 successful network logon (`LogonUser`, no SMB), a burst of 6 failures, then a process started as that user | Security 4720, 4625 and 4624 with logon type 3, then 4648 and 4624 with logon type 2 |
 | F attack simulation | account discovery (T1087), encoded PowerShell (T1059.001), add to the local Administrators group (T1098; the group name is resolved from its SID, so it also works on a German Windows), scheduled task create and delete (T1053.005), remove the user (T1531) | Security 4732 and 4726, Sysmon 1 for `net.exe`, `schtasks.exe` and an `-EncodedCommand` |
 | W warm-up | before phase A: marker `FBLAB-W01`, then 75 s so nothing graded falls in the tracker's 60 s cold-host guard | Security 4688 and Sysmon 1 for the marker |
-| WL workload | a fresh `powershell.exe` runs `FBLAB-S1` to `FBLAB-S13`: four attacks (takeover, document host with download attempts to a closed loopback port, destruction of shadows and logs, persistence by tasks and services; see [`../README.md`](../README.md#why-the-kit-is-shaped-this-way)), all on names that are removed again or do not exist | Security 4688 and Sysmon 1 trees, 5 to 10 parent/child pairs per run where both ends raise a rule |
+| WL workload | a fresh `powershell.exe` runs `FBLAB-S1` to `FBLAB-S8`: four attacks (takeover, document host with download attempts to a closed loopback port, destruction of shadows and logs, persistence by tasks and services; see [`../README.md`](../README.md#why-the-kit-is-shaped-this-way)), all on names that are removed again or do not exist | Security 4688 and Sysmon 1 trees, 10 or 11 parent/child pairs per run where both ends raise a rule |
 | X swap shapes | a holder `powershell.exe` that runs until Fluent Bit stops; under it two unalerted `powershell.exe` (`FBLAB-X1`, `FBLAB-X2`), each with one `whoami.exe` child 2.5 s later | Security 4688 and Sysmon 1; no exit record for the holder |
 | K deep chains | three chains under the workload: encoded `powershell.exe` → 10 nested `cmd.exe` → `wevtutil.exe cl FBLAB-K<n>-nolog` (fails on purpose) | Security 4688 and Sysmon 1 for every level, a rule at both ends only |
 | G PID churn | under the workload: 600 units of a `cmd.exe` chain 1 to 3 deep from 12 renamed copies, for at most 200 s, then one marker process | Security 4688 (and 4689), Sysmon 1 and 5, in bulk, with process ids handed out again |

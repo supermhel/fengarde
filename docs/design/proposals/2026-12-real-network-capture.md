@@ -94,17 +94,33 @@ one connection: 4 x (3 - 1) = 8. Suricata runs without signatures, so both senso
 | FBLAB-N3 | two source ports, closed and opened again halfway | 8 | 8 |
 | **Counted as ONE storyline** | | **24** | **24** |
 
-With one Windows capture (four attacks with 20, 20, 21 and 20 process links, `lab/windows/fblab-plan.json`) that is 105
-links and 5 storylines; the network has the largest share, 23 %. With any one Windows attack lost it is at most 28.6 %,
-and 4 storylines remain. A lost network storyline cannot be survived: it is the only `network_flow` basis. The basis needs
-15 links, so up to 9 network links may be lost.
+**The Windows half** (`lab/windows/fblab-plan.json`): four attacks, two runs each.
 
-The counts are simulated. The shuffle figures below were measured with the earlier Windows half (5 x 10 links, 74 in
-all) and were not repeated for the four attacks; the figure for the network links alone does not depend on it. At that
-size `key_shuffle` collapsed for **199 of 200 seeds** on both bases together, which is what the gate reads (190 of 200 on
-the network links alone). The gate uses the fixed seed 7, so about 1 in 200 captures of this shape would fail on the
-shuffle by chance. An earlier run showed why each variant needs 4 connections: with 2 the collapse fails most of the time.
-To repeat: `python eval/real/test_storyline_gate.py --seeds 200`.
+| Attack | Links per run | Parents | Links, 2 runs | Survivors of a shuffle, 2 runs: expected | simulated |
+|---|---|---|---|---|---|
+| takeover | 10 | 5 | 20 | 1.14 | 1.07 |
+| document | 10 | 4 | 20 | 1.66 | 1.60 |
+| destruction | 11 | 4 | 22 | 1.16 | 1.18 |
+| persistence | 10 | 4 | 20 | 1.20 | 1.25 |
+
+With the network that is 106 links and 5 storylines; the network has the largest share, 22.6 %. With takeover, document
+or persistence missing it is 27.9 %, with destruction missing 28.6 %, and 4 storylines remain. A lost network storyline
+cannot be survived: it is the only `network_flow` basis. The basis needs 15 links, so up to 9 network links may be lost.
+
+**Why the shuffle collapses.** `key_shuffle` permutes the key hashes inside one marker. Each alerted process has two key
+slots (its own and its parent's), N slots in all, and the hash of a parent sits in m slots (its own, plus one per
+alerted child). A link survives only if the permutation puts the same hash into the parent's own slot and the child's
+parent slot again, which has a chance of about m(m-1) / (N(N-1)) summed over the hashes. "Expected" above is that sum
+(corrected for the rule that the earliest holder anchors the link), "simulated" the mean over 200 seeds of the real code.
+Many children under one parent make m large: an earlier draft of these trees, one of them a single parent with five
+children, had expected shares up to 23 % per tree, close to the limit of 25 %. The trees above are at 5 to 8 %.
+
+The counts are simulated. `key_shuffle` collapsed for **200 of 200 seeds** on both bases together, which is what the gate
+reads, for either sensor. With one Windows attack missing: 200 (destruction), 199 (document), 198 (persistence) and 197
+(takeover) of 200. On the network links alone it is 190 of 200, so the network half is the weaker one. The gate uses the
+fixed seed 7, and real key values differ from simulated ones, so these rates say how likely a correct capture is to fail
+on the shuffle by chance. An earlier run showed why each variant needs 4 connections: with 2 the collapse fails most of
+the time. To repeat: `python eval/real/test_storyline_gate.py --seeds 200` (many minutes).
 
 **Timing rules, each found in the simulation or in the rule:**
 
