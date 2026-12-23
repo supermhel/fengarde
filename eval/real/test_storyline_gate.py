@@ -48,8 +48,9 @@ FAILS: list = []
 T0 = 1_768_471_200_000   # 2026-01-15 10:00:00 UTC, a full minute, in the past (ws4 drops future times)
 MIN = 60_000
 RESOLVER, RESOLVER_2, TARGET = "198.51.100.53", "198.51.100.54", "198.51.100.80"
-#: The planned network half: 3 variants x 4 connections x (3 bursts - 1) = 24 links.
-PLAN_NET = {"stories": 3, "conns": 4, "rounds": 3}
+#: The planned network half: 3 variants x 6 connections x (3 bursts - 1) = 36 links.
+PLAN_NET = dict(sg.NETWORK_PLAN)
+NET_LINKS = sg.planned_links()["network_flow"]
 
 
 # One capture goes through ws2 and ws4 once: many checks below change only the truth file or the shuffle.
@@ -71,6 +72,18 @@ def _process_case(cap, known):
 
 
 sg.run_network, sg.process_case = _run_network, _process_case
+# ws8 takes most of the time, and most grades correlate the same alerts again (deterministic, so one run each is enough).
+_CORRELATE = sg.rl.correlate
+
+
+def _correlate(alerts):
+    key = _digest(json.dumps(alerts, sort_keys=True))
+    if key not in _DONE:
+        _DONE[key] = _CORRELATE(alerts)
+    return _DONE[key]
+
+
+sg.rl.correlate = _correlate
 # Each capture gets a new Detector (new state); only the parsed rule files are shared.
 _WS4 = sg.rl.ws4_module()
 _load_rules = functools.lru_cache(maxsize=None)(_WS4.load_rules)
@@ -174,12 +187,24 @@ def write(folder: Path, logs: dict, truth) -> Path:
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
+def windows(folder: Path) -> dict:
+    return sg.load_process(folder, 0, "machine-1")
+
+
+def refused(fn) -> str:
+    try:
+        fn()
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
 def alone(net: dict) -> tuple:
     """One network capture on its own: (result, does its key_shuffle collapse, the case)."""
     case = sg.network_case(net)
     base = sg._grade([case], [sg.rl.correlate(case["alerts"])[0]])[0]
     shuf = sg._grade([case], [sg.rl.correlate(sg._shuffled(case, sg.SHUFFLE_SEED))[0]])[0]
-    return sg.grade([], [net]), cl.shuffle_collapsed(cl.combine(base), cl.combine(shuf))["ok"], case
+    return sg.grade_set([], [net]), cl.shuffle_collapsed(cl.combine(base), cl.combine(shuf))["ok"], case
 
 
 def windows_capture(tmp: Path) -> Path:
@@ -187,28 +212,38 @@ def windows_capture(tmp: Path) -> Path:
 
 
 def test_gate(tmp: Path, folder: Path):
-    windows = g.load_capture(folder, 0, "machine-1")
+    win = windows(folder)
 
     def load(name, convs):
         return sg.load_network(write(tmp / name, zeek_logs(convs), truth_doc(convs)), 0)
 
     net = load("zeek", conversations(**PLAN_NET))
     check(net["checksums_ok"] and net["truth"] is not None, f"the simulated capture loads ({net['truth_error']})")
-    res = sg.grade([windows], [net])
+    res = sg.grade([win], [net])
     attacks = kit.links_per_attack()
     want = {**{f"FBLAB-S{i}": kit.links_of(kit.template_of(i)) for i in range(1, len(kit.RUNS) + 1)},
-            **{f"FBLAB-N{i}": 8 for i in range(1, 4)}}
+            **{f"FBLAB-N{i}": NET_LINKS // 3 for i in range(1, 4)}}
     per = {m: r["n_gradable"] for m, r in res["storylines"].items()}
     check(per == want, f"links per marker are the planned ones ({per} vs {want})")
-    total = sum(attacks.values()) + 24
-    check(res["counted_storylines"] == {**{f"FBLAB-S: {a}": n for a, n in attacks.items()}, sg.NETWORK_ATTACK: 24}
-          and res["gate"]["max_storyline_share"] == round(24 / total, 4),
+    total = sum(attacks.values()) + NET_LINKS
+    check(res["counted_storylines"] == {**{f"FBLAB-S: {a}": n for a, n in attacks.items()}, sg.NETWORK_ATTACK: NET_LINKS}
+          and res["gate"]["max_storyline_share"] == round(NET_LINKS / total, 4),
           f"the runs of one attack and the network variants each count as ONE storyline ({res['counted_storylines']})")
     p = res["pooled"]
     check(p["precision"]["value"] == 1.0 and p["recall"]["value"] == 1.0, f"every link found, none wrong ({p})")
     check(res["gate"]["verdict"] == "pass" and res["gate"]["claimable_bases"] == ["network_flow", "process_tree"],
           f"SIMULATED data on both bases clears the gate ({res['gate']})")
-    check(res["network_truth_simulated"] is True, "the result says its network truth is simulated")
+    check(res["network_truth_simulated"] is True and res["label"] == "simulated"
+          and res["kit_plan_sha256"] == hashlib.sha256(sg.PLAN.read_bytes()).hexdigest(),
+          f"the result says it is simulated and names the plan ({res['label']})")
+    check(res["planned_links"] == {"process_tree": {"planned": total - NET_LINKS, "gradable": total - NET_LINKS},
+                                   "network_flow": {"planned": NET_LINKS, "gradable": NET_LINKS}},
+          f"planned links beside gradable ones ({res['planned_links']})")
+    truth = net["truth"]
+    real = {**net, "truth": sg.nt.FlowTruth(truth.source_sha256, truth.reader, False, truth.storylines, truth.conversations)}
+    unflagged = {**win, "meta": {**win["meta"], "simulated": False}}
+    check(sg.grade([unflagged], [real])["label"] == sg.REAL_LABEL and sg.grade([win], [real])["label"] == "simulated",
+          "real captures are labelled own lab, not independent; one simulated half makes it simulated")
     print("simulated, both bases:", json.dumps({k: res["gate"][k] for k in ("verdict", "max_storyline_share", "key_shuffle")}))
 
     only, collapsed, case = alone(net)
@@ -217,20 +252,21 @@ def test_gate(tmp: Path, folder: Path):
           f"the network half alone is one basis and ONE storyline ({only['gate']['reasons']})")
 
     # 63 network links in 7 variants: 9 each looks fine, one attack holds 43 % (the per-marker count would pass the share)
-    wide = sg.grade([windows], [load("wide", conversations(7, 3, 4))])
+    wide = sg.grade([win], [load("wide", conversations(7, 3, 4))])
     check(max(r["n_gradable"] for r in wide["storylines"].values()) / wide["pooled"]["n_gradable"] < cl.MAX_STORYLINE_SHARE
-          and wide["gate"]["verdict"] == "insufficient_n" and wide["gate"]["max_storyline_share"] == round(63 / (total + 39), 4),
+          and wide["gate"]["verdict"] == "insufficient_n"
+          and wide["gate"]["max_storyline_share"] == round(63 / (total - NET_LINKS + 63), 4),
           f"NEGATIVE: variants cannot get round the 40 % share ({wide['gate']['reasons']})")
 
     # bursts across a clock minute: two alerts per burst, ws8 links only the first ones of neighbouring bursts
     # the process links would dilute this above the pooled floor: the basis's own floor catches it
-    late = sg.grade([windows], [load("late", conversations(3, 2, 3, late_ms=8_000))])
+    late = sg.grade([win], [load("late", conversations(3, 2, 3, late_ms=8_000))])
     check(late["pooled"]["per_basis"]["network_flow"]["recall"]["value"] == 0.4 and late["gate"]["verdict"] == "fail"
           and "basis network_flow: recall 0.4 < 0.8" in late["gate"]["failures"] and late["pooled"]["precision"]["value"] == 1.0,
           f"NEGATIVE: bursts across a minute miss the recall floor ({late['gate']['failures']}, {late['pooled']['recall']})")
 
     # one connection per variant: every slot holds the same key, so shuffling changes nothing and the gate says fail
-    res1 = sg.grade([windows], [load("single", conversations(3, 1, 12))])
+    res1 = sg.grade([win], [load("single", conversations(3, 1, 12))])
     check(res1["gate"]["verdict"] == "fail" and not res1["gate"]["key_shuffle"]["ok"],
           f"NEGATIVE: one connection per variant cannot show a collapse ({res1['gate']})")
 
@@ -238,7 +274,7 @@ def test_gate(tmp: Path, folder: Path):
     for name, key_of in (("all-wrong", lambda c, r, t: f"{c['s']}-dns{(c['conn'] + r) % PLAN_NET['conns']}"),
                          ("none-drawn", lambda c, r, t: f"{c['key']}{t}")):
         convs = conversations(**PLAN_NET)
-        bad = sg.grade([windows], [sg.load_network(write(tmp / name, zeek_logs(convs, key_of), truth_doc(convs)), 0)])
+        bad = sg.grade([win], [sg.load_network(write(tmp / name, zeek_logs(convs, key_of), truth_doc(convs)), 0)])
         check(bad["gate"]["verdict"] == "fail" and bad["gate"]["claimable_bases"] == ["process_tree"]
               and any(f.startswith("basis network_flow: recall 0.0") for f in bad["gate"]["failures"]),
               f"NEGATIVE: {name} network links fail the network basis ({bad['gate']['failures']})")
@@ -251,7 +287,7 @@ def test_shuffle_margin(tmp: Path, folder: Path, seeds: int = 12, floor: int = 1
     trees must collapse at nearly every seed: a tree where many children share one parent keeps its links through a
     permutation. Each marker is correlated on its own (keys are permuted inside a marker, so no link can cross), which
     is the whole-capture result at a fraction of the time."""
-    process = sg.process_case(g.load_capture(folder, 0, "machine-1"), sg.plan_markers())
+    process = sg.process_case(windows(folder), sg.plan_markers())
     convs = conversations(**PLAN_NET)
     net = sg.network_case(sg.load_network(write(tmp / "margin", zeek_logs(convs), truth_doc(convs)), 0))
     marker = {it["alert"]["alert_id"]: process["marker"][it["step"]][0] for it in process["items"]}
@@ -263,19 +299,26 @@ def test_shuffle_margin(tmp: Path, folder: Path, seeds: int = 12, floor: int = 1
 
     base = graded(process["alerts"], net["alerts"])
     check(base["matched"] == base["n_gradable"] == base["n_predicted"], "correlated per marker, every link is found")
-    failed = [s for s in range(seeds)
-              if not cl.shuffle_collapsed(base, graded(sg._shuffled(process, s), sg._shuffled(net, s)))["ok"]]
-    check(seeds - len(failed) >= floor, f"key_shuffle collapses at >= {floor} of {seeds} seeds (not at {failed})")
+    failed: dict = {"pool": [], "process_tree": [], "network_flow": []}
+    for s in range(seeds):
+        shuffled = graded(sg._shuffled(process, s), sg._shuffled(net, s))
+        if not cl.shuffle_collapsed(base, shuffled)["ok"]:
+            failed["pool"].append(s)
+        for b in ("process_tree", "network_flow"):
+            if any("key_shuffle" in m for m in cl.basis_below(base["per_basis"][b], shuffled["per_basis"].get(b))):
+                failed[b].append(s)
+    check(all(seeds - len(x) >= floor for x in failed.values()),
+          f"key_shuffle collapses at >= {floor} of {seeds} seeds, pooled and per basis (not at {failed})")
 
 
 def seed_sweep(tmp: Path, folder: Path, seeds: int):
     """The long run (``--seeds``): how often key_shuffle collapses at the planned size, per sensor, alone and pooled."""
-    process = sg.process_case(g.load_capture(folder, 0, "machine-1"), sg.plan_markers())
+    process = sg.process_case(windows(folder), sg.plan_markers())
     convs = conversations(**PLAN_NET)
     zeek = zeek_logs(convs)
     for name, logs in (("zeek", zeek), ("suricata", {"eve.json": eve_log(convs, signature=False), "conn.log": zeek["conn.log"]})):
         case = sg.network_case(sg.load_network(write(tmp / f"plan-{name}", logs, truth_doc(convs)), 0))
-        for label, cases in (("network alone", [case]), ("both bases", [process, case])):
+        for label, cases in (("network alone", [case]), ("process alone", [process]), ("both bases", [process, case])):
             links = [sg.rl.correlate(c["alerts"])[0] for c in cases]
             base = cl.combine(sg._grade(cases, links)[0])
             rates = []
@@ -285,7 +328,7 @@ def seed_sweep(tmp: Path, folder: Path, seeds: int):
                 results = sg._grade(cases, [sg.rl.correlate(sg._shuffled(c, s))[0] for c in cases])[0]
                 metrics = cl.shuffle_collapsed(base, cl.combine(results))["metrics"].values()
                 rates.append((all(m["ok"] for m in metrics), max(m["shuffled"] or 0 for m in metrics)))
-                if len(cases) > 1:
+                if label != "network alone":
                     for a in without:
                         left = [cl.combine([r for r in rs if attacks.get(r["storyline"]) != a])
                                 for rs in (sg._grade(cases, links)[0], results)]
@@ -293,7 +336,7 @@ def seed_sweep(tmp: Path, folder: Path, seeds: int):
             print(f"SIMULATED {name}, {label}: {base['matched']} of {base['n_gradable']} links, {base['n_predicted']} drawn; "
                   f"key_shuffle collapses at {sum(ok for ok, _ in rates)} of {seeds} seeds, worst rate "
                   f"{max(r for _, r in rates)}"
-                  f"{f'; with one Windows attack missing {without}' if len(cases) > 1 else ''}", flush=True)
+                  f"{f'; with one Windows attack missing {without}' if label != 'network alone' else ''}", flush=True)
 
 
 def test_forged_keys(tmp: Path):
@@ -352,7 +395,7 @@ def test_fail_closed(tmp: Path):
     logs, doc = zeek_logs(convs), truth_doc(convs)
 
     def run(name, truth):
-        return sg.grade([], [sg.load_network(write(tmp / name, logs, truth), 0)])
+        return sg.grade_set([], [sg.load_network(write(tmp / name, logs, truth), 0)])
 
     base = run("base", doc)["pooled"]
     check((base["n_gradable"], base["matched"]) == (8, 8), f"baseline ({base})")
@@ -419,12 +462,14 @@ def test_one_template_is_one_storyline(tmp: Path):
     folder = kit.build_capture(tmp / "five", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False, storylines=5,
                                nodes=lambda n: [{**x, "args": x["args"].replace("FBLAB-S1", f"FBLAB-S{n}")
                                                  .replace("fblabs1", f"fblabs{n}")} for x in nodes(1)])[0]
-    cap = g.load_capture(folder, 0, "machine-1")
+    cap = windows(folder)
     real, plan = sg.PLAN, tmp / "plan.json"
 
     def graded(runs):
         doc["storylines"].update(count=len(runs), runs=runs)
         plan.write_text(json.dumps(doc), encoding="utf-8")
+        cap["meta"].update(plan_sha256=g._sha256(plan),
+                           attacks={f"FBLAB-S{i}": a for i, a in enumerate(runs, 1)})   # recorded with that plan
         return sg.grade([cap], [])
 
     try:
@@ -440,7 +485,7 @@ def test_one_template_is_one_storyline(tmp: Path):
 
 
 def test_process_split(folder: Path):
-    records = g.load_capture(folder, 0, "machine-1")["records"]
+    records = windows(folder)["records"]
     known = sg.plan_markers()
 
     def split(recs, names=known):
@@ -462,6 +507,46 @@ def test_process_split(folder: Path):
     inner = next(r for r in recs if g._is(r, g.SECURITY, 4688) and "schtasks" in g._ed(r)["NewProcessName"])
     g._ed(inner)["CommandLine"] = "cmd.exe /d /c echo FBLAB-S4 storyline root>nul"
     check(split(recs)[g._key(inner)] == (None, "several_storyline_roots"), "NEGATIVE: a root under a root is not gradable")
+
+
+def test_which_counts(tmp: Path, folder: Path):
+    """One capture of each basis counts, the first complete one; the plan is the one it was recorded with."""
+    small = dict(churn_units=0, deep_chains=0, swap_shapes=False)
+    later = windows(kit.build_capture(tmp / "later", "KITHOST-B", started_min=60, **small)[0])
+    broken = kit.build_capture(tmp / "broken", "KITHOST-C", started_min=-60, storylines=2, **small)[0]
+    (broken / "DONE.txt").unlink()
+    (tmp / "empty").mkdir()
+    convs = conversations(**PLAN_NET)
+    zeek = zeek_logs(convs)
+    nets = [sg.load_network(write(tmp / name, logs, truth_doc(convs)), 0) for name, logs in (
+        ("zeek-run", zeek), ("suricata-run", {"eve.json": eve_log(convs, signature=False), "conn.log": zeek["conn.log"]}))]
+    win = windows(folder)
+    res = sg.grade([later, win, windows(broken), windows(tmp / "empty")], nets)
+    rows = {r["capture"]: (r["state"].split(":")[0], r["counted"]) for r in res["captures"]}
+    check(rows == {folder.name: ("complete", True), "later": ("complete", False), "broken": ("incomplete", False),
+                   "empty": ("incomplete", False), "zeek-run": ("complete", True), "suricata-run": ("Suricata run", False)},
+          f"the first complete capture of each basis counts, every attempt is listed ({rows})")
+    others = [o["capture"] for o in res["other_captures"]]
+    check(res["pooled"]["n_gradable"] == sum(sg.planned_links().values()) and len(res["process_captures"]) == 1
+          and others == ["broken", "later", "suricata-run"] and res["captures"][0]["capture"] == "broken"
+          and res["captures"][0]["started_utc"], f"nothing is pooled with them ({res['pooled']['n_gradable']}, {others})")
+
+    for name, meta in (("another plan", {"plan_sha256": "0" * 64}), ("no plan hash", {"plan_sha256": ""}),
+                       ("a renamed run", {"attacks": {**win["meta"]["attacks"], "FBLAB-S1": "persistence"}})):
+        why = refused(lambda: sg.grade([{**win, "meta": {**win["meta"], **meta}}, later], []))
+        check("must not change" in why, f"NEGATIVE: {name} on the first complete capture is refused ({why})")
+    real, plan = sg.PLAN, tmp / "renamed.json"
+    plan.write_text(real.read_text(encoding="utf-8").replace('"takeover"', '"takeover-2"'), encoding="utf-8")
+    try:
+        sg.PLAN = plan
+        why = refused(lambda: sg.grade([win], []))
+    finally:
+        sg.PLAN = real
+    check("must not change" in why, f"NEGATIVE: a plan edited after recording is refused ({why})")
+
+    rotated = write(tmp / "rotated", {**zeek, "dns.2.log": zeek["dns.log"][:1]}, truth_doc(convs))
+    why = refused(lambda: sg.load_network(rotated, 0))
+    check("dns.2.log" in why, f"NEGATIVE: a summed file of an unknown name is refused ({why})")
 
 
 def test_cli(tmp: Path, windows: Path, network: Path):
@@ -507,6 +592,8 @@ if __name__ == "__main__":
         test_process_split(win)
         test_gate(root, win)
         test_shuffle_margin(root, win)
+        (root / "counts").mkdir()
+        test_which_counts(root / "counts", win)
         for i, test in enumerate((test_forged_keys, test_port_reuse, test_two_sensors, test_fail_closed)):
             (root / str(i)).mkdir()
             test(root / str(i))

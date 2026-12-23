@@ -15,7 +15,20 @@ INPUT
     ``--capture DIR``   an RD1 Windows capture folder (``rd1_capture_grade.load_capture``), basis ``process_tree``.
     ``--network DIR``   a network capture folder, basis ``network_flow``: sensor logs as the sensor wrote them (one JSON
                         object per line, the names in ``SENSOR_FILES``), ``network-truth.json`` (``network_truth.py``) and
-                        ``SHA256SUMS.txt`` over all of them. Captures stay local; only the aggregate may be committed.
+                        ``SHA256SUMS.txt`` over all of them. A sum for a file of any other name is refused (a rotated ``dns.2.log``
+        would be skipped in silence). Captures stay local; only the aggregate may be committed.
+
+WHICH CAPTURE COUNTS (owner decision 2026-12-23). The gate reads ONE Windows and ONE network capture: of each, the first
+complete one by the start time in the capture's own metadata (``workload.json`` ``started_utc``; the earliest packet in
+the truth file). Nothing is pooled with them. Every other capture given, failed and incomplete attempts included, is
+listed in ``captures`` with its time and state and, when it can be graded, graded on its own in ``other_captures``.
+Complete means: Windows, ``DONE.txt`` and no ``INCOMPLETE.txt``; network, a truth file that lists every planned marker.
+Zeek is the sensor that counts; a capture with a Suricata ``eve.json`` is reported and never counted. A capture that was
+made and NOT handed to this tool cannot be noticed by it: the operator lists every attempt.
+
+THE PLAN MUST NOT CHANGE AFTER RECORDING. ``environment.json`` carries the sha256 of the plan the kit ran and
+``workload.json`` the attack of every marker. If the first complete Windows capture disagrees with the repo's plan on
+either, the run is refused.
 
 THE SPLIT never reads a key under test (ProcessGuid, Suricata ``flow_id``, Zeek ``uid``).
     process   a storyline root is the Security 4688 whose command line holds ``<marker> storyline root``
@@ -35,7 +48,9 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or one packet file are refused, because one conversation seen by two sensors is one piece of evidence.
 
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
-independent". The gate's floors hold for the pooled links AND for each basis on its own (``causal_links.gate``).
+independent" (``label``; "simulated" for made-up data). The gate's floors hold for the pooled links AND for each basis
+on its own (``causal_links.gate``). Network direction is right by construction (truth and ws8 both order by time), and an
+alert FENGARDE misses takes its links out of the gradable ones, not out of recall: compare ``planned_links``.
 
 Usage::
 
@@ -51,6 +66,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -74,6 +90,10 @@ BASIS = "network_flow"
 OUTSIDE = "outside-storylines"
 #: The one storyline all network markers count as.
 NETWORK_ATTACK = "FBLAB-N: DNS tunnel"
+#: The planned network capture (note, section 4): clients FBLAB-N1..N3, connections each, bursts per connection.
+NETWORK_PLAN = {"stories": 3, "conns": 6, "rounds": 3}
+NETWORK_MARKERS = frozenset(f"FBLAB-N{i}" for i in range(1, NETWORK_PLAN["stories"] + 1))
+REAL_LABEL = "real recording, own lab, not independent"
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
 SHUFFLE_SEED = 7
 _ROOT = re.compile(r"\b(FBLAB-[A-Z][0-9]{1,3}) storyline root\b")
@@ -90,6 +110,78 @@ def plan_attacks() -> dict:
 
 def plan_markers() -> frozenset:
     return frozenset(plan_attacks())
+
+
+def planned_links() -> dict:
+    """Truth links the two plans hold: parent and child both raise a rule; neighbouring bursts of one connection."""
+    attacks = json.loads(PLAN.read_text(encoding="utf-8"))["storylines"]["attacks"]
+    per = {}
+    for name, a in attacks.items():
+        by_id = {x["id"]: x for x in a["template"]}
+        per[name] = sum(1 for x in a["template"] if x["parent"] and x["rule"] and by_id[x["parent"]]["rule"])
+    n = NETWORK_PLAN
+    return {"process_tree": sum(per[a] for a in plan_attacks().values()),
+            BASIS: n["stories"] * n["conns"] * (n["rounds"] - 1)}
+
+
+def _utc_ms(text) -> Optional[int]:
+    """``2026-12-23T10:00:00.1234567Z`` (PowerShell's ``o`` format) -> epoch ms."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)", str(text))
+    if not m:
+        return None
+    try:
+        return int(datetime.fromisoformat(m[1] + m[2].replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def load_process(folder: Path, index: int, machine: str) -> dict:
+    """``rd1_capture_grade.load_capture`` plus what the capture says about itself (``meta``). A metadata file counts
+    only when SHA256SUMS.txt confirms it. A failed attempt may hold no records."""
+    if (folder / "records.ndjson").is_file():
+        cap = g.load_capture(folder, index, machine)
+    elif folder.is_dir():
+        cap = {"index": index, "name": folder.name, "machine": machine, "files": {}, "records": [], "bad_lines": 0,
+               "checksums_ok": False}
+    else:
+        raise ValueError(f"no capture folder {folder.name}")
+
+    def doc(name: str) -> dict:
+        if not cap["files"].get(name, {}).get("ok"):
+            return {}
+        try:
+            got = json.loads((folder / name).read_text(encoding="utf-8-sig"))
+        except (ValueError, RecursionError):
+            return {}
+        return got if isinstance(got, dict) else {}
+
+    env, wl = doc("environment.json"), doc("workload.json")
+    stories = wl.get("storylines")
+    stories = [stories] if isinstance(stories, dict) else stories
+    cap["meta"] = {
+        "plan_sha256": str(env.get("kit_plan_sha256") or "").lower(),
+        "attacks": {str(s.get("marker")): str(s.get("attack")) for s in stories or [] if isinstance(s, dict)},
+        "started_ms": _utc_ms(wl.get("started_utc")),
+        "simulated": bool(env.get("simulated")),
+        "complete": (folder / "DONE.txt").is_file() and not (folder / "INCOMPLETE.txt").is_file(),
+    }
+    return cap
+
+
+def plan_mismatch(cap: dict) -> str:
+    """Why this capture was not recorded with the repo's plan, or ``""``."""
+    meta = cap["meta"]
+    if meta["plan_sha256"] != g._sha256(PLAN):
+        return ("environment.json records another fblab-plan.json" if meta["plan_sha256"]
+                else "no confirmed kit_plan_sha256 in environment.json")
+    if not meta["attacks"]:
+        return "no confirmed workload.json"
+    runs = json.loads(PLAN.read_text(encoding="utf-8"))["storylines"]["runs"]
+    for marker, attack in meta["attacks"].items():
+        m = re.fullmatch(r"FBLAB-S([0-9]{1,3})", marker)
+        if not m or attack != runs[(int(m[1]) - 1) % len(runs)]:
+            return "workload.json gives a marker another attack than the plan"
+    return ""
 
 
 def process_storylines(records: list, audit: dict, known: frozenset) -> dict:
@@ -122,6 +214,7 @@ def process_storylines(records: list, audit: dict, known: frozenset) -> dict:
 
 
 def process_case(cap: dict, known: frozenset) -> dict:
+    known = known & set(cap["meta"]["attacks"])   # a marker the workload did not report is not gradable
     records = cap["records"]
     alerts = _own_ids(g.run([cap], g.every_record, label="storyline")["alerts"], f"rd1-{cap['index']}")
     items = g.causal_items(records, g.pair_sysmon(records), alerts)
@@ -143,7 +236,12 @@ def process_case(cap: dict, known: frozenset) -> dict:
 # Network half: reading, the pipeline, steps and truth
 # ---------------------------------------------------------------------------
 def load_network(folder: Path, index: int) -> dict:
+    if not folder.is_dir():
+        raise ValueError(f"no capture folder {folder.name}")
     sums = g.read_sums(folder)
+    unknown = sorted(set(sums) - set(SENSOR_FILES) - {TRUTH_FILE})
+    if unknown:
+        raise ValueError(f"SHA256SUMS.txt of {folder.name} lists file(s) this tool does not read: {', '.join(unknown)}")
     names = [n for n in (*SENSOR_FILES, TRUTH_FILE) if (folder / n).is_file()]
     files = {n: g._sha256(folder / n) for n in names}
     records: list = []
@@ -165,6 +263,7 @@ def load_network(folder: Path, index: int) -> dict:
                 records.append({"cap": index, "line": len(records), "source_type": SENSOR_FILES[name], "rec": rec})
     truth, why = nt.read_truth(folder / TRUTH_FILE)
     return {"index": index, "name": folder.name, "files": files, "records": records, "bad_lines": bad,
+            "has_sums": bool(sums),
             "checksums_ok": bool(records) and all(
                 sums.get(n) == files.get(n) for n in (*SENSOR_FILES, TRUTH_FILE)),   # listed but gone is not ok either
             "truth": truth, "truth_error": why}
@@ -329,14 +428,8 @@ def _shuffled(case: dict, seed: int) -> list:
     return kc.key_shuffle(case["alerts"], seed, lambda a, _k: scope[a["alert_id"]])[0]
 
 
-def grade(captures: list, networks: list) -> dict:
-    """``captures`` from ``rd1_capture_grade.load_capture``, ``networks`` from ``load_network``."""
-    same = [n for n, k in Counter(
-        [c["files"]["records.ndjson"]["sha256"] for c in captures]
-        + [n["truth"].source_sha256 for n in networks if n["truth"] is not None]
-        + [h for n in networks for f, h in n["files"].items() if f != TRUTH_FILE]).items() if k > 1]
-    if same:
-        raise ValueError("the same record or packet file is given twice: one capture is one piece of evidence")
+def grade_set(captures: list, networks: list) -> dict:
+    """One set of captures through the split and the gate. ``grade`` decides which set counts."""
     attacks = plan_attacks()
     known = frozenset(attacks)
     cases = [process_case(c, known) for c in captures] + [network_case(n) for n in networks]
@@ -344,8 +437,14 @@ def grade(captures: list, networks: list) -> dict:
     shuffled, _ = _grade(cases, [rl.correlate(_shuffled(c, SHUFFLE_SEED))[0] for c in cases])
     gate = cl.gate(_by_attack(results, attacks), _by_attack(shuffled, attacks))
     pooled = gate.pop("pooled")
+    simulated = [c["meta"]["simulated"] for c in captures] + [
+        n["truth"].simulated for n in networks if n["truth"] is not None]
     return {
         "schema": SCHEMA,
+        "label": None if not simulated else "simulated" if any(simulated) else REAL_LABEL,
+        "kit_plan_sha256": g._sha256(PLAN),
+        "planned_links": {b: {"planned": n, "gradable": pooled["per_basis"].get(b, {}).get("gradable", 0)}
+                          for b, n in planned_links().items()},
         "network_truth_simulated": any(n["truth"] is not None and n["truth"].simulated for n in networks),
         "process_captures": g.manifest(captures),
         "network_captures": [{
@@ -367,6 +466,68 @@ def grade(captures: list, networks: list) -> dict:
                                              "direction_accuracy", "coverage", "per_basis")}},
         "gate": gate,
     }
+
+
+# ---------------------------------------------------------------------------
+# Which capture counts
+# ---------------------------------------------------------------------------
+def _process_state(cap: dict) -> tuple:
+    """``(state, can it be graded, start time)`` of one Windows capture."""
+    meta = cap["meta"]
+    if not meta["complete"]:
+        return "incomplete: no DONE.txt, or INCOMPLETE.txt", cap["checksums_ok"], meta["started_ms"]
+    if not cap["checksums_ok"]:
+        raise ValueError(f"{cap['name']}: no records, or a file that SHA256SUMS.txt does not confirm: refusing to grade")
+    if meta["started_ms"] is None:
+        raise ValueError(f"{cap['name']}: a complete capture without a start time in workload.json")
+    return "complete", True, meta["started_ms"]
+
+
+def _network_state(net: dict) -> tuple:
+    truth = net["truth"]
+    started = min((c.first_ms for c in truth.conversations), default=None) if truth is not None else None
+    if not net["has_sums"]:
+        return "incomplete: no SHA256SUMS.txt", False, started
+    if not net["checksums_ok"]:
+        raise ValueError(f"{net['name']}: no records, or a file that SHA256SUMS.txt does not confirm: refusing to grade")
+    if truth is None:
+        return f"incomplete: truth file {net['truth_error']}", True, started
+    if "eve.json" in net["files"]:
+        return "Suricata run: reported, never counted", True, started
+    if started is None or not NETWORK_MARKERS <= {c.storyline for c in truth.conversations}:
+        return "incomplete: a planned marker has no conversation", True, started
+    return "complete", True, started
+
+
+def grade(captures: list, networks: list) -> dict:
+    """``captures`` from ``load_process``, ``networks`` from ``load_network``: every attempt."""
+    prints = ([c["files"]["records.ndjson"]["sha256"] for c in captures if c["files"]]
+              + [tuple(sorted(h for f, h in n["files"].items() if f != TRUTH_FILE)) for n in networks if n["records"]])
+    if len(set(prints)) != len(prints):
+        raise ValueError("the same record or packet file is given twice: one capture is one piece of evidence")
+    listed, counted = [], {"process_tree": [], BASIS: []}
+    for basis, items, state_of in (("process_tree", captures, _process_state), (BASIS, networks, _network_state)):
+        rows = [(*state_of(c), c) for c in items]
+        rows.sort(key=lambda r: (r[2] is None, r[2] or 0, r[3]["name"]))
+        for state, gradable, started, c in rows:
+            first = state == "complete" and not counted[basis]
+            why = plan_mismatch(c) if basis == "process_tree" else ""
+            if first:
+                if why:
+                    raise ValueError(f"{c['name']}: {why}: the plan must not change after recording")
+                counted[basis].append(c)
+            elif why:
+                state, gradable = f"{state}; refused: {why}", False
+            listed.append((c, {"capture": c["name"], "basis": basis, "state": state, "counted": first,
+                               "started_utc": None if started is None else
+                               datetime.fromtimestamp(started / 1000, tz=timezone.utc).isoformat()}, gradable))
+    result = grade_set(counted["process_tree"], counted[BASIS])
+    result["captures"] = [row for _c, row, _g in listed]
+    result["other_captures"] = [
+        {"capture": row["capture"], "basis": row["basis"],
+         "result": grade_set([c], []) if row["basis"] == "process_tree" else grade_set([], [c])}
+        for c, row, gradable in listed if gradable and not row["counted"]]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -393,21 +554,9 @@ def main(argv: Optional[list] = None) -> int:
     if not a.capture and not a.network:
         ap.error("give at least one --capture or --network folder")
     try:
-        parsed = [g._parse_capture_arg(s) for s in a.capture]
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    for path, _machine in parsed:
-        if not (path / "records.ndjson").is_file():
-            print(f"no records.ndjson in {path.name}", file=sys.stderr)
-            return 2
-    caps = [g.load_capture(path, i, machine) for i, (path, machine) in enumerate(parsed)]
-    nets = [load_network(Path(s), i) for i, s in enumerate(a.network)]
-    bad = [c["name"] for c in caps + nets if not c["checksums_ok"]]
-    if bad:
-        print(f"no records, or a file that SHA256SUMS.txt does not confirm, in {bad}: refusing to grade", file=sys.stderr)
-        return 2
-    try:
+        caps = [load_process(path, i, machine)
+                for i, (path, machine) in enumerate(g._parse_capture_arg(s) for s in a.capture)]
+        nets = [load_network(Path(s), i) for i, s in enumerate(a.network)]
         res = grade(caps, nets)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
@@ -421,7 +570,7 @@ def main(argv: Optional[list] = None) -> int:
     gate, p = res["gate"], res["pooled"]
     print(f"{gate['verdict']} ({'; '.join(gate['reasons'] + gate['failures']) or 'ok'}); gradable {p['n_gradable']}, "
           f"precision {p['precision']['value']}, recall {p['recall']['value']}"
-          f"{' [SIMULATED network truth]' if res['network_truth_simulated'] else ''}")
+          f"{' [' + res['label'] + ']' if res['label'] else ''}")
     return 0
 
 

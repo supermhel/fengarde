@@ -317,7 +317,8 @@ class Sim:
 def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s: int = None,
                   churn_under_capture_script: bool = False, storylines: int = None, nodes=None,
                   churn_units: int = None, depth_cycle: list = None, deep_chains: int = None, deep_depth: int = None,
-                  swap_shapes: bool = True, swap_delay_ms: int = None, holder_exits: bool = False) -> tuple:
+                  swap_shapes: bool = True, swap_delay_ms: int = None, holder_exits: bool = False,
+                  started_min: int = 0) -> tuple:
     """One kit capture: W01, the warm-up, scripted phases (children of the capture script), the workload as a fresh
     process (storylines, then churn), Z01. ``churn_under_capture_script`` + a short warm-up is the 2026-12-10 design.
     Returns (folder, the workload result the kit's PowerShell checks read)."""
@@ -381,7 +382,7 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
         root = byp[None][0]
         start = t
         t = run(root, t, churn_parent if churn_under_capture_script else wl_proc, None, byp)
-        stories.append({"marker": f"FBLAB-S{n}", "finished": True, "start_utc": str(start), "end_utc": str(t),
+        stories.append({"marker": f"FBLAB-S{n}", "attack": RUNS[(n - 1) % len(RUNS)], "finished": True, "start_utc": str(start), "end_utc": str(t),
                         "exit_code": 0, "nodes": [{"id": x["id"], "parent": x["parent"], "rule": x["rule"],
                                                    "exe": x["exe"]} for x in nn]})
         t += PLAN["storylines"]["between_storylines_ms"]
@@ -464,7 +465,19 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
     wl = {"storylines": stories, "swap_shapes": swaps, "deep_chains": deep, "errors": [],
           "churn": {"units": units, "processes": procs, "failed": 0, "units_by_depth": dict(by_depth),
                     "min_image_gap_ms": c["min_image_gap_ms"], "min_observed_same_image_gap_ms": min_gap}}
-    return sim.write(folder), wl
+    sim.write(folder)
+    # the metadata the storyline grader reads, as Complete-Capture and the workload write it
+    started = (T0 + timedelta(minutes=started_min)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    plan = hashlib.sha256((HERE / "fblab-plan.json").read_bytes()).hexdigest().upper()
+    meta = {"environment.json": {"kit_plan_sha256": plan, "simulated": True},
+            "workload.json": {**wl, "started_utc": started}}
+    with (folder / "SHA256SUMS.txt").open("a", encoding="ascii") as sums:
+        for name, doc in meta.items():
+            body = json.dumps(doc).encode()
+            (folder / name).write_bytes(body)
+            sums.write(f"{hashlib.sha256(body).hexdigest()}  {name}\n")
+    (folder / "DONE.txt").write_text("simulated\n", encoding="ascii")
+    return folder, wl
 
 
 # ---------------------------------------------------------------------------
