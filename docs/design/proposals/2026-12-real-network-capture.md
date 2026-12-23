@@ -1,11 +1,12 @@
 # Proposal: a real network capture for the causal-link gate
 
-**Status: proposed, 2026-12-23.** No capture exists, nothing was downloaded, and no claim changes with this note.
+**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** One new
+question is open (section 8). No capture exists, nothing was downloaded, and no claim changes with this note.
 
 **What it is for.** Four claims (`why-evidence`, `cap-causal-graph`, `causal-key-linked`, `causal-real-capture`) need
 real captures that pass the ADR-012 gate: at least 40 gradable links, 4 storylines, 2 bases with 15 links each, no
-storyline above 40 %, and `key_shuffle` must collapse. The Windows kit (`lab/windows`) covers the basis `process_tree`.
-This note plans the second basis, `network_flow`.
+storyline above 40 %, `key_shuffle` collapsing, and since 2026-12-23 the quality floors in section 6. The Windows kit
+(`lab/windows`) covers the basis `process_tree`. This note plans the second basis, `network_flow`.
 
 **How to read it.** Code facts were read at `b501cd70`. Link counts come from **simulated** logs run through the real
 ws2, ws4 and ws8. **[UNVERIFIED]** marks what I know but did not check.
@@ -35,7 +36,7 @@ The public data sets stay out: OpTC was dropped (#241) and ATLASv2 has no stated
 | Effort | medium: sensors and recording must run together | smallest: one step at a time | largest: a VM first, then A or B |
 | Main risk | packets lost under load, different ones per sensor | offline reading is not live operation | most to install and to keep patched |
 
-**Recommendation: B.** The sensors, the truth reader and any later reviewer read the same bytes, and only one heavy
+**Chosen: B.** The sensors, the truth reader and any later reviewer read the same bytes, and only one heavy
 program runs at a time. Reading a packet file is a normal mode of both sensors, and the repo's fixtures were made that
 way. The Hyper-V Windows lab VM is planned without a network adapter (the repo does not describe that yet). Setup B
 leaves that VM alone.
@@ -78,33 +79,40 @@ tactics. On this traffic the default rules give two:
 | `common_dns_exfil` (`common_dns_tunnel_by_domain`, `5f3c9d18-…`, covers the same burst) | `a1b2c3d4-5e6f-4708-9a1b-2c3d4e5f6071` | 40 different names in 60 s | TA0011 |
 | `common_ids_high_severity_alert` | `0331c311-7985-47c8-b554-682781ef1069` | a Suricata signature of severity 1 | none |
 
-So **Suricata logs alone give no link at all** (0 of 64 in the simulation): its signature rule has no tactic. A Suricata
-run needs Zeek's `conn.log` for the scan. A scan alert covers many connections, so it is never gradable; it only opens
-the incident.
+So **Suricata logs alone give no link at all** (0 of 64 in the first simulation): its signature rule has no tactic. A
+Suricata run needs Zeek's `conn.log` for the scan. A scan alert covers many connections, so it is never gradable; it only
+opens the incident.
 
-**The plan.** Each storyline is one client: a scan of 16 closed ports, then a DNS tunnel over 4 TCP connections that take
-turns, 4 bursts each. A burst is 41 to 45 new names. Links join the bursts of one connection: 4 x (4 - 1) = 12.
+**The plan.** Three variants of one attack, a DNS tunnel. Each variant is one client: a scan of 16 closed ports, then the
+tunnel over 4 TCP connections that take turns, 3 bursts each. A burst is 41 to 45 new names. Links join the bursts of
+one connection: 4 x (3 - 1) = 8. Suricata runs without signatures, so both sensors should give the same links.
 
-| Storyline | What differs | Links, Zeek | Links, Suricata + Zeek `conn.log` |
+| Marker | What differs | Links, Zeek | Links, Suricata + Zeek `conn.log` |
 |---|---|---|---|
-| FBLAB-N1 | one DNS server | 12 | 16 |
-| FBLAB-N2 | two DNS servers, two connections each | 12 | 16 |
-| FBLAB-N3 | two source ports, closed and opened again halfway | 12 | 16 |
-| FBLAB-N4 | a second client sends normal DNS traffic at the same time | 12 | 16 |
-| Sum (largest share) | | 48 (25 %) | 64 (25 %) |
+| FBLAB-N1 | another client sends normal DNS traffic at the same time | 8 | 8 |
+| FBLAB-N2 | two DNS servers, two connections each | 8 | 8 |
+| FBLAB-N3 | two source ports, closed and opened again halfway | 8 | 8 |
+| **Counted as ONE storyline** | | **24** | **24** |
 
-These are simulated counts: all 48 (Zeek) and all 64 (Suricata) links were found, none wrong. The simulation used UDP for
-N2 and left out N4's second client. `key_shuffle` collapsed for 198 of 200 seeds with 4 connections per storyline on Zeek
-(200 of 200 on Suricata), but only for 169 with 3 connections and 57 with 2. So 4 connections is the minimum. With the 50
-process links the Windows plan expects, no storyline would hold more than 12 % of 98.
+With one Windows capture (5 x 10 process links) that is 74 links and 6 storylines; the network has the largest share,
+32 %. At the kit's minimum (4 x 10) it is 64 links, 5 storylines and 37.5 %.
+Why 24 and not 30: with 30, losing one Windows storyline would lift the network share to 43 % and end in
+`insufficient_n`. With 24 the plan survives that, and up to 9 lost network links (the basis needs 15).
+
+These are simulated counts for exactly this plan: all 74 links were found and none was wrong, for either sensor. At this
+size `key_shuffle` collapsed for **199 of 200 seeds** on both bases together, which is what the gate reads (190 of 200 on
+the network links alone). The gate uses the fixed seed 7, so about 1 in 200 captures of this shape would fail on the
+shuffle by chance. An earlier run showed why each variant needs 4 connections: with 2 the collapse fails most of the time.
+To repeat: `python eval/real/test_storyline_gate.py --seeds 200`.
 
 **Timing rules, each found in the simulation or in the rule:**
 
 - One burst every 2 minutes per client, started on a full minute. The rule counts names per client over 60 s and makes
   one alert per clock minute. A burst that crosses a minute gives two alerts: in the simulation recall fell from 1.0 to
-  0.43, **and the shuffle still collapsed**.
-- No DNS query on another connection until 65 s after a burst starts. In the simulation, one such query per burst left 0
-  gradable links and 48 wrong ones.
+  about 0.4 while the shuffle still collapsed. Such a run can no longer pass: it misses the recall floor, or the
+  doubled alerts push the network share above 40 %.
+- No DNS query on another connection until 65 s after a burst starts. In the simulation (first plan,
+  48 links), one such query per burst left 0 gradable links and 48 wrong ones.
 - Keep idle connections open with TCP keep-alive or one fixed name in the quiet part. The DNS server must allow 120 s
   idle time, and the sensors must not end a flow earlier (Zeek: TCP 5 min, UDP 1 min **[UNVERIFIED]**). UDP is
   therefore left out.
@@ -126,29 +134,36 @@ not gradable. The two runs are also **one** piece of evidence. The grader refuse
 **It fails honestly when** the shuffle does not collapse, when a sensor splits or joins a connection differently from
 the packets (wrong or missing links), when bursts do not reach 40 names, or when packets were lost.
 
-**The gate has no minimum for precision or recall.** It checks counts, shares and the shuffle. The minute mistake in
-section 4 could therefore still end in `pass`, so every report must show precision and recall next to the verdict. The
-owner may want a floor; that is a change to the gate and must be decided **before** the capture.
+**Quality floors** (owner decision, ADR-012 amendment of 2026-12-23), on all links together: Wilson 95 % lower bound of
+precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95. With 74 links at most 2 may be wrong. Enough data below a
+floor is `fail`. The floors do not look at one basis alone, so a report must also show precision and recall per basis.
 
 **A pass would prove:** on real packets read by a real sensor, FENGARDE joins the alerts of one connection and does not
-join others, on both bases, in our own lab.
+join others, on both bases. The label is always **"real recording, own lab, not independent"**.
 
-**It would not prove:** anything about other networks, live operation, encrypted traffic, or attacks we did not write. All
-four storylines use one link shape on Zeek (DNS burst to DNS burst). It also would not show that the first alert *caused*
+**It would not prove:** anything about other networks, live operation, encrypted traffic, or attacks we did not write. The
+network half has one attack and one link shape (DNS burst to DNS burst). It also would not show that the first alert *caused*
 the second; the link says they share a connection.
 
 ## 7. What is built, and what is left
 
 Built on this branch, tested on simulated data only: `eval/real/storyline_gate.py` (split by storyline, `network_flow`
-truth, unchanged gate, `key_shuffle`) and `eval/real/network_truth.py` (the truth file). Left, after the owner's choice:
-the capture recipe with a plan file, the packet reader, mirror and swap for real captures, and the capture itself.
+truth, variants counted as one storyline, the gate with `key_shuffle`) and `eval/real/network_truth.py` (the truth
+file). Left: the capture recipe with a plan file, the packet reader, mirror and swap for real captures, and the capture.
 
-## 8. What only the owner can decide or do
+## 8. Decided, and still open
 
-1. Setup A, B or C, and the downloads in section 2.
-2. Start Docker Desktop and run the capture (about 35 minutes) while the other projects are closed. The PC had about
-   2.5 GB free when this was written, which is too little.
-3. Whether "own lab, not independent" is enough for the four claims, and with which wording.
-4. Whether four variants of one DNS tunnel count as four storylines.
-5. Whether to set a floor for precision and recall before the capture.
-6. The Windows captures from the kit, which are still needed for `process_tree`.
+Decided on 2026-12-23: setup B; the three floors; variants of one attack are one storyline; "own lab" is enough for the
+four claims with the label above.
+
+Only the owner can decide or do:
+
+1. **Do the five Windows storylines count as five?** The plan needs them for the minimum of 4. But the kit runs the same
+   process tree five times (`FBLAB-S1` to `S5`; only marker and user name differ). By the owner's own rule on variants
+   they could count as one. Then there would be 2 storylines, the network share would be 32 %, the Windows share 68 %,
+   and the gate could not pass. The safe way is at least 2 more different process trees in `lab/windows/fblab-plan.json`
+   before the Windows capture (3 trees + the network = 4 storylines); a third one gives a reserve.
+2. The downloads in section 2.
+3. When: start Docker Desktop and run the capture (about 30 minutes) while the other projects are closed. The PC had
+   about 2.5 GB free when this was written, which is too little.
+4. The Windows captures from the kit.
