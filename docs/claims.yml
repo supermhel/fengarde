@@ -337,7 +337,7 @@ claims:
     - path: eval/llm_triage/README.md
     - path: eval/llm_triage/run_eval.py
   note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28); llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). None is above the stub (13/54; the Wilson intervals overlap) and all are far below always-malicious (44/54). The README says so; FAIL is the measured result."
-  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (about a 9 GB download, e.g. qwen2.5:14b, or a ~30B MoE) measured --direct once the owner approves the download and hardware; prompt work on the benign bias is a separate item."
+  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (e.g. qwen2.5:14b, or a ~30B MoE) measured --direct. The 14B model is downloaded; the measurement has not run, because it needs about 10 GB of free memory. Prompt work on the benign bias is a separate item."
 
 - id: why-evidence
   area: evidence
@@ -1638,10 +1638,11 @@ claims:
     - path: .github/workflows/capacity-envelope.yml
   note: >-
     Contended host, one laptop, nothing longer than 12 minutes, measured before the
-    58-rule set. The performance summary (docs/guides/sizing.md; the README's Performance
-    section until 2026-12-16) contradicts itself: its table reports 500 events/s for
-    12 min on the event path (a 300-800 events/s run, host CPU mean 78%) while the
-    prose below it says "Nothing above 400 events/s offered".
+    58-rule set. In the performance summary (docs/guides/sizing.md) the 100 events/s hold
+    is the whole pipeline with one WS-2 (loadtest section 4d); the 500 events/s for 12 min
+    (section 7a, host CPU mean 78%) is the event path only, with WS-2 x2, while WS-8 fell
+    behind. The summary's prose, which said nothing above 400 events/s had been offered,
+    was corrected 2026-12-23.
     CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
     two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
     events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
