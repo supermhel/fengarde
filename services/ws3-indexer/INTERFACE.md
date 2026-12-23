@@ -16,18 +16,25 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
 - **Enforced only when a list is configured.** With neither variable nor file, every tenant is indexed,
   as before: one warning at start, metric `tenant_allow_list_enforced` = 0. `TENANT_ID` alone enforces
   nothing here (ws10-sealer does seal only `default` plus `TENANT_ID` then).
-- Enforced, a message of an unlisted tenant on any consumed topic (`seal.*` included) is not stored, gets
+- Enforced, a message of an unlisted tenant on any consumed topic except `seal.*` is not stored, gets
   no seal leaf and no webhook. It goes to `<topic>.deadletter` as `{topic, group, reason, payload}`, is
   acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute). After the tenant
   is listed, `tools/dlq_peek.py --requeue <topic>.deadletter` replays it: the group that wrote the entry
   unwraps it, and ws3/ws4 groups that did not write it skip it. Other groups on the topic receive the
   wrapper as it stands.
+- **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
+  keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
+  to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client
+  that can reach it (with `REDIS_PASSWORD` where one is set) can write these topics, for any well-formed
+  tenant id, and each new id can add `seal-*` indices. This is as it was before the list.
 - A message with no tenant or a malformed one is handled as before, whatever the list says.
 - The file is looked at no more than every 5 s, on traffic or a `/metrics` scrape. A file that goes away or
   turns unusable while running keeps the previous list (`tenant_list_stale`, `tenant_list_errors`).
   Nothing is saved across restarts, unlike ws10: `FENGARDE_TENANTS_FILE` naming a missing or unusable
   file, or an unusable file at the default path, refuses the start (exit 2); a file at the default path
   that was removed leaves enforcement **off** after a restart. Set `FENGARDE_TENANTS_FILE` to avoid that.
+- **Upgrade note:** an install that already has a list (made for sealing) now has every tenant it leaves
+  out refused here and at WS-4, not only left unsealed. Check the list before updating.
 - Limits: the triage API's own writes are not checked against the list, and the dead-letter stream grows
   by one entry per refused message.
 

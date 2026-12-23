@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import tracemalloc
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ os.environ["BUS_BACKEND"] = "memory"
 
 import main as ws3  # noqa: E402
 import seal  # noqa: E402
+from shared import sealing  # noqa: E402
 from shared.bus import Bus  # noqa: E402
 from shared.tenant_gate import REASON, TenantGate  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
@@ -92,9 +94,16 @@ def drain(bus, topic):
     return out
 
 
-def build(env, store):
+class Clock:
+    now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def build(env, store, **gate_kw):
     bus = Bus()
-    gate = TenantGate("t", env, log=Log())
+    gate = TenantGate("t", env, log=Log(), **gate_kw)
     handlers = ws3.build_handlers(store, leaves=seal.LeafPublisher(bus), gate=gate, bus_factory=lambda: bus)
     return bus, gate, handlers
 
@@ -116,12 +125,9 @@ def test_listed_and_unlisted():
             dead = drain(bus, topic + ".deadletter")
             check([(d["topic"], d["group"], d["reason"]) for d in dead] == [(topic, "cg-index", REASON)],
                   f"{kind} {topic}: dead-lettered")
-        for topic in seal.SEAL_TOPICS:
-            deliver(handlers, topic, {"tenant_id": "evil"})
-            check(len(drain(bus, topic + ".deadletter")) == 1, f"{kind} {topic}: dead-lettered")
         check(not store.written, f"{kind}: nothing stored for an unlisted tenant: {store.written}")
         check(not drain(bus, seal.LEAF_TOPIC), f"{kind}: no seal leaf for an unlisted tenant")
-        check(gate.metrics()["unknown_tenant_deadlettered"] == 10, f"{kind}: counted")
+        check(gate.metrics()["unknown_tenant_deadlettered"] == 8, f"{kind}: counted")
 
         for _ in range(2):                       # redelivery
             for topic, doc in shapes("acme"):
@@ -131,6 +137,37 @@ def test_listed_and_unlisted():
         check(sorted(set(store.written)) == first and len(first) >= 5, f"{kind}: listed tenant stored, idempotent")
         check(drain(bus, seal.LEAF_TOPIC), f"{kind}: listed tenant gets seal leaves")
         check(not any(drain(bus, t + ".deadletter") for t in ws3.TOPICS), f"{kind}: nothing dead-lettered")
+
+
+def test_removed_tenant_keeps_its_proof():
+    """A tenant leaves the list while the service runs: its late receipt and
+    checkpoint are still stored, its new events are refused."""
+    checkpoint = {"v": 1, "tenant_id": "globex", "kind": sorted(sealing.CHECKPOINT_KINDS)[0],
+                  "store": sorted(sealing.CHECKPOINT_STORES)[0], "tree_size": 1, "prev_tree_size": 0,
+                  "root_hash": "a" * 64, "time_ms": 1750000000000, "key_id": "b" * 16, "signature": "c" * 128,
+                  "consistency_proof": []}
+    receipt = {"v": 1, "tenant_id": "globex", "tree_size": 1, "leaves": [
+        {"leaf_kind": "doc", "doc_type": "event", "id": "e-globex-1", "sha256": "d" * 64, "leaf_index": 0}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "tenants.txt"
+        path.write_text("acme\nglobex\n", encoding="utf-8")
+        for store in (Spy(), BulkSpy()):
+            kind = type(store).__name__
+            path.write_text("acme\nglobex\n", encoding="utf-8")
+            clock = Clock()
+            bus, gate, handlers = build({"FENGARDE_TENANTS_FILE": str(path)}, store, clock=clock)
+            path.write_text("acme\n", encoding="utf-8")
+            clock.now = 6
+            deliver(handlers, "scored.events", event("globex"))
+            check(not store.written and len(drain(bus, "scored.events.deadletter")) == 1,
+                  f"{kind}: a removed tenant's new event is refused")
+            deliver(handlers, seal.CHECKPOINT_TOPIC, checkpoint)
+            deliver(handlers, seal.RECEIPT_TOPIC, receipt)
+            check(sorted(i.rsplit("-", 1)[0] for i in store.written)
+                  == ["seal-checkpoints-globex", "seal-receipts-globex"],
+                  f"{kind}: its late checkpoint and receipt are stored: {store.written}")
+            check(not any(drain(bus, t + ".deadletter") for t in seal.SEAL_TOPICS) and gate.deadlettered == 1,
+                  f"{kind}: nothing sealed is dead-lettered")
 
 
 def test_mixed_batch_and_batch_path():

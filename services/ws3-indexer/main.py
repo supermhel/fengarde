@@ -343,25 +343,16 @@ class SealIndexHandler(BatchIndexHandler):
 SEALED_TOPICS = ("normalized.events", "scored.events", "alerts", "ai.results")
 
 
-def _payload_tenant(payload):
-    """Seal messages carry ``tenant_id``; every other topic follows the router."""
-    return claimed_tenant(payload)
-
-
-def _seal_tenant(payload):
-    return payload.get("tenant_id") if isinstance(payload, dict) else None
-
-
 class TenantGatedHandler:
     """``inner`` behind the tenant allow-list (shared/tenant_gate.py): a message of
     an unlisted tenant is dead-lettered before anything is stored or published."""
 
-    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str, tenant_of=_payload_tenant):
+    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str):
         self.inner, self.gate, self.bus = inner, gate, bus
-        self.topic, self.group, self.tenant_of = topic, group, tenant_of
+        self.topic, self.group = topic, group
 
     def _admit(self, payload):
-        return self.gate.admit(self.bus, self.topic, self.group, payload, self.tenant_of)
+        return self.gate.admit(self.bus, self.topic, self.group, payload, claimed_tenant)
 
     def __call__(self, payload) -> None:
         admitted = self._admit(payload)
@@ -392,9 +383,9 @@ class TenantGatedBatchHandler(TenantGatedHandler):
         return results
 
 
-def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str, tenant_of=_payload_tenant):
+def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str):
     cls = TenantGatedBatchHandler if hasattr(handler, "handle_batch") else TenantGatedHandler
-    return cls(handler, gate, bus_factory(), topic, group, tenant_of)
+    return cls(handler, gate, bus_factory(), topic, group)
 
 
 def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None,
@@ -415,8 +406,10 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     in a plain per-document callable, which has no ``handle_batch`` and so
     keeps the pre-bulk behavior. ``WS3_BULK_MAX`` (default 500) bounds a batch.
 
-    ``gate`` (``main()`` always passes one) puts every handler behind the tenant
-    allow-list; ``bus_factory`` then makes each handler's dead-letter bus.
+    ``gate`` (``main()`` always passes one) puts the handlers of ``TOPICS`` behind
+    the tenant allow-list; ``bus_factory`` then makes each handler's dead-letter
+    bus. The ``seal.*`` topics are not gated: a tenant taken off the list keeps
+    the receipts and checkpoints of what was already sealed.
     """
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
@@ -433,9 +426,9 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
             h = _single_only(h)
         out[t] = (group, h)
     if gate is not None:
-        for t, (g, h) in list(out.items()):
-            out[t] = (g, _gated(h, gate, bus_factory, t, g,
-                                _seal_tenant if t in seal.SEAL_TOPICS else _payload_tenant))
+        for t in TOPICS:  # not seal.SEAL_TOPICS, see above
+            g, h = out[t]
+            out[t] = (g, _gated(h, gate, bus_factory, t, g))
     return out
 
 
@@ -628,7 +621,7 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
         if gate is not None:
             kept = []
             for msg in msgs:
-                admitted = gate.admit(bus, topic, "cg-index", msg.payload, _payload_tenant)
+                admitted = gate.admit(bus, topic, "cg-index", msg.payload, claimed_tenant)
                 if admitted is not None:
                     msg.payload = admitted
                     kept.append(msg)
