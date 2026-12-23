@@ -28,10 +28,10 @@ provenance:
   pipeline_run_before_authoring: false
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read: 
-    common_bruteforce_sourceless: "e160cff6cc27e7155c055dfce91158e9e41587c0639f2add7127217f4a0fc9d6"
-    common_bruteforce: "f685feb7ab0efe2e0cd9ed3427a2e0466c3a0de785cc28deef3c53a0b585919b"
-    common_bruteforce_by_account: "71734317dfda0c8ecfbb1c62e786df21a6e9c81c1d3c53901a3822cb1079df20"
-    common_password_spray: "c565b58f392c8e85ac08049c49d1ab119846540d7bcbea86f0ea2f4e30d1a089"
+    common_bruteforce_sourceless: "744c7ef310ef93c30e85590fe743b0b8e7dfc528fe49b4ec308ed529e1f76619"
+    common_bruteforce: "3b3c287cdcf86edb3d3adb4daf66f5e2dcc03bd1b791058130991b39966e2f57"
+    common_bruteforce_by_account: "83ed5b0dd712170ea3d35b92025353b9b5d7be47d0578ea7098a4c0f06a612c4"
+    common_password_spray: "71b56de826ce169ae29e9ed70996579fa063ae4e182897f9d7f0c73f99d33a58"
     common_impossible_travel: "78864cbe016a52317b8a4d00ce78ac1d8d83d90f5fb9d4c975f13f86e6b97bbb"
     common_after_hours_admin: "86e9e88065420ea32c6cd361466709802d0583515ae6c22296a474ffe23df529"
     common_lateral_movement: "2f010d5cf5adb6de7df93f6a30da3ed32029626dccc912f118af9813d0d4c8ae"   # re-read + re-pinned 2026-10-20: description only (AD parser now maps dst_endpoint, R4-136); detection/siem unchanged

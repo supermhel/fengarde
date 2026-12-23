@@ -104,6 +104,12 @@ class N8nAuditParser(Parser):
         )
         if src_ip:
             event["src_endpoint"] = {"ip": src_ip}
+        elif status == "Failure" and event_type in _LOGIN_EVENTS:
+            # No address recorded: name the host that logged the failure, as active_directory does, so
+            # common_bruteforce_sourceless has a key. Only a host the sender reported, never invented.
+            host = safe_str(meta.get("host") or meta.get("hostname"))
+            if host:
+                event["src_endpoint"] = {"hostname": host}
         if user:
             event["actor"] = {"user": {"name": user}}
         return event

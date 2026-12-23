@@ -112,7 +112,7 @@ the WS-8 / WS-9 consumers and the fixtures that select on the current ids in the
 
 ## Worked examples
 
-- Failed login → class 3002, activity 4 → `type_uid = 300204`
+- Failed login → class 3002, activity 4 → `type_uid = 300204` (CloudTrail, n8n and OPC UA write activity 1 with `status: Failure`; rules select both)
 - Firewall deny → class 4001, activity 6 → `type_uid = 400106`
 - DB privileged op → class 6005, activity 5 → `type_uid = 600505`
 - VM delete via API → class 6003, activity 4 → `type_uid = 600304`

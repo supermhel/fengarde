@@ -45,10 +45,10 @@ provenance:
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read:
     common_beaconing: "b83ae4d66ca4e8634540c5efeb8d35f21b595d2e4426793d76eb4115a7dd8b5e"   # re-read + re-pinned 2026-10-14 (Q15: threshold 6 -> 20)
-    common_bruteforce: "f685feb7ab0efe2e0cd9ed3427a2e0466c3a0de785cc28deef3c53a0b585919b"
-    common_bruteforce_by_account: "71734317dfda0c8ecfbb1c62e786df21a6e9c81c1d3c53901a3822cb1079df20"
+    common_bruteforce: "3b3c287cdcf86edb3d3adb4daf66f5e2dcc03bd1b791058130991b39966e2f57"
+    common_bruteforce_by_account: "83ed5b0dd712170ea3d35b92025353b9b5d7be47d0578ea7098a4c0f06a612c4"
     common_impossible_travel: "10385cf60b19c0d186499f25c119f1e60a7247e41f9b6f36ce7821786e0cb27c"   # re-read + re-pinned 2026-10-20: status stable -> experimental only (logic unchanged)
-    common_password_spray: "c565b58f392c8e85ac08049c49d1ab119846540d7bcbea86f0ea2f4e30d1a089"
+    common_password_spray: "71b56de826ce169ae29e9ed70996579fa063ae4e182897f9d7f0c73f99d33a58"
     # 2026-10-20: the two rules below were written AFTER this oracle, by the same author, to close two declared gaps.
     # They are therefore NOT independent evidence of detection quality; the pins stop silent edits only.
     email_macro_attachment_delivered: "2c85396febd40d213f89fda70a879c0478940596ed26b25faf215833f9219e84"

@@ -18,11 +18,18 @@ logsource:
   category: authentication
 detection:
   # A line with no syslog hostname (and no meta.host) has no device and is not counted here.
-  failed_device_logon:
+  # A failed logon is written two ways: activity 4, or activity 1 (Logon) with status Failure
+  # (CloudTrail, n8n, OPC UA; also how OCSF 1.10.0 writes it). Both count.
+  failed_device_logon_code:
     class_uid: 3002
     activity_id: 4
     siem.source_type: {in: [siemens_netsyslog, ruggedcom_ros]}
-  condition: failed_device_logon
+  failed_device_logon_status:
+    class_uid: 3002
+    activity_id: 1
+    status: Failure
+    siem.source_type: {in: [siemens_netsyslog, ruggedcom_ros]}
+  condition: failed_device_logon_code or failed_device_logon_status
 fields:
   - unmapped.siemens.device
   - actor.user.name

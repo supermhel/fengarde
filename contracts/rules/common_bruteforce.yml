@@ -23,10 +23,16 @@ detection:
   # nothing on first install beats silently suppressing a real internal brute
   # force. Populate the org's known-egress allowlist only if and when benign
   # bursts actually show up in your environment.
-  failed_auth:
+  # A failed logon is written two ways: activity 4, or activity 1 (Logon) with status Failure
+  # (CloudTrail, n8n, OPC UA; also how OCSF 1.10.0 writes it). Both count.
+  failed_auth_code:
     class_uid: 3002
     activity_id: 4
-  condition: failed_auth
+  failed_auth_status:
+    class_uid: 3002
+    activity_id: 1
+    status: Failure
+  condition: failed_auth_code or failed_auth_status
 fields:
   - src_endpoint.ip
   - actor.user.name
