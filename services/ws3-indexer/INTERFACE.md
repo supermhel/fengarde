@@ -48,11 +48,14 @@ OpenSearch refuses new ones for everybody.
   message is redelivered on another day, it depends on the lookup below.
 - **Reference for alerts, incidents, graphs, entities:** WS-3's clock; they carry no receipt time. They are
   written where their id already is, so a later version does not move.
-- **Late documents are looked up first.** When the own date is not used, `canonical.place` /
-  `place_many` ask the store whether the id is already in an index of the same tenant and family
-  (`StorageAdapter.locate_dated`, one `terms` search per 500 ids) and write there. That keeps a record its
-  sender repeats days later under the same idempotency key (new receipt time) one document. A failed lookup
-  leaves those messages unacked. Documents filed under their own date cost no lookup.
+- **Alerts and late events are looked up first.** A record its sender repeats under the same idempotency
+  key gets a new receipt time, and versions of one alert can carry different dates, so two copies can be
+  measured differently. For every alert, and for an event outside the window or less than 6 hours inside it,
+  `canonical.place` / `place_many` ask the store whether the id is already in an index of the same tenant and
+  family (`StorageAdapter.locate_dated`, one `terms` search per 500 ids) and write there. Copies in one batch
+  go to one index, and a memory cache (300 s) covers the time until a search sees a new document. A later
+  version of an alert with another date now updates the stored one instead of being skipped. A failed lookup
+  leaves those messages unacked. An event further inside the window costs no lookup.
 - **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
   so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
@@ -65,13 +68,23 @@ OpenSearch refuses new ones for everybody.
   sender. With another `WS3_INDEX_PAST_DAYS` P: P + 2 per family on the first day.
 - **Importing old logs:** with the default they are all stored in the index of the day they arrive, one shard
   per family. For a large import raise `WS3_INDEX_PAST_DAYS` (1 to 400) first, count one index per day,
-  family and tenant, and set it back when the import has drained.
+  family and tenant, and set it back when the import has drained. Not for bank events: `events-bank-*`
+  indices become read-only 30 days after they were created (`ism-events-400d-pci.json`), so with a raised
+  window an event dated to such an existing index is refused and ends in the dead-letter stream. Import old
+  bank logs with the default.
 - **Why not limit `time` in WS-2:** that would replace the sender's date in the stored evidence and its sealed
   hash, and shift WS-4's windows and time-of-day rules, incident ordering and every evaluation set with fixed
   dates. The index name is storage only.
-- **Still possible as two documents:** a record dated more than 1 day ahead that its sender repeats once that
-  date is near; two versions of one late alert written within OpenSearch's refresh delay (1 s by default) on
-  the two sides of midnight UTC; a late record repeated after `WS3_INDEX_PAST_DAYS` was raised.
+- **Still possible as two documents** (a lookup for every event would be the price of closing the first four):
+  - a record with no date of its own (its `time` is then the receipt time) that its sender repeats on another
+    day, for example a retry across midnight UTC. Not new: the index always followed `time`;
+  - an event dated more than 1 day ahead that is repeated more than 6 hours later, when its date is inside
+    the window (without a receipt time, a redelivery from the bus is enough);
+  - a late event repeated after `WS3_INDEX_PAST_DAYS` was raised so far that its date is now inside;
+  - an event whose first copy failed to be written, while a repeat received more than 6 hours later, and by
+    then outside the window, was stored first;
+  - two copies of a late event, or two versions of an alert with different days, handled by two WS-3 processes
+    (or before and after a restart) within OpenSearch's refresh delay (1 s by default).
 
 Tests: `test_index_window.py` (memory store and the OpenSearch request); `storage/test_opensearch_live.py` has a
 check for the lookup on a real cluster.

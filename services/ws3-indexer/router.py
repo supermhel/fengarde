@@ -19,6 +19,10 @@ storage for everybody. Only the index is chosen here; the document keeps its own
     normalized and the scored copy of one event could land on two sides of midnight.
   * every other family carries no receipt time: the reference is WS-3's clock. That is safe
     because these records are written where their id already is (canonical.py).
+Two copies of one record can still be measured differently (its sender repeats it and it gets a
+second receipt time; two versions of an alert). Where the day could differ, the router returns a
+``canonical.LookupIndex`` and the id is looked up before it is written: every alert, and an
+event outside the window or less than _EDGE_MS inside it.
 Doc id (idempotency, Contract B at-least-once):
   * events -> siem.ingest_id
   * alerts -> alert_id
@@ -47,7 +51,7 @@ import math
 import os
 from datetime import datetime, timezone
 
-from canonical import LateIndex
+from canonical import LookupIndex
 from shared.envelope import valid_tenant_id
 from shared.log import get_logger
 
@@ -61,6 +65,10 @@ _FUTURE_SKEW_MS = _DAY_MS
 _PAST_DAYS_ENV = "WS3_INDEX_PAST_DAYS"
 _DEFAULT_PAST_DAYS = 7
 _MAX_PAST_DAYS = 400
+#: An event this close to the window's edge is looked up too: a copy repeated a little earlier or
+#: later may lie on the other side. Below 10 h, or a device with a wrong time zone (up to 14 h
+#: ahead) would cost a lookup for every log.
+_EDGE_MS = 6 * 3_600_000
 _warned_past_days: set[str] = set()
 
 
@@ -109,16 +117,17 @@ def _past_days() -> int:
 
 def _day_index(base: str, own_ms, received_ms=None) -> str:
     """``{base}-{day}``: THE limit on how many daily indices a sender's dates can open (C17,
-    module docstring). A document filed under the reference day, not its own, gets a
-    :class:`canonical.LateIndex`, so that ``canonical.place`` first looks for a stored copy.
-    Raises ValueError for a date that is not a number at all (a contract breach)."""
+    module docstring), as a :class:`canonical.LookupIndex` unless the date is well inside the
+    window. Raises ValueError for a date that is not a number at all (a contract breach)."""
     if own_ms and (not isinstance(own_ms, (int, float))
                    or isinstance(own_ms, float) and not math.isfinite(own_ms)):
         raise ValueError(f"invalid doc time of type {type(own_ms).__name__}: {str(own_ms)[:40]!r}")
     reference = _plausible_ms(received_ms) or _now_ms()
-    if own_ms and reference - _past_days() * _DAY_MS <= own_ms <= reference + _FUTURE_SKEW_MS:
-        return f"{base}-{_date_suffix(own_ms)}"
-    return LateIndex(f"{base}-{_date_suffix(reference)}")
+    first, last = reference - _past_days() * _DAY_MS, reference + _FUTURE_SKEW_MS
+    if not own_ms or not first <= own_ms <= last:
+        return LookupIndex(f"{base}-{_date_suffix(reference)}")
+    index = f"{base}-{_date_suffix(own_ms)}"
+    return index if first + _EDGE_MS <= own_ms <= last - _EDGE_MS else LookupIndex(index)
 
 
 def _graph_first_ms(doc: dict) -> int | None:
@@ -223,7 +232,7 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     if "alert_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "alerts" if tenant == DEFAULT_TENANT else f"alerts-{tenant}"
-        return _day_index(base, doc.get("time")), str(doc["alert_id"]), tenant
+        return LookupIndex(_day_index(base, doc.get("time"))), str(doc["alert_id"]), tenant
 
     # OCSF event
     siem = doc.get("siem") or {}

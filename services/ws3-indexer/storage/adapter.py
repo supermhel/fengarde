@@ -120,9 +120,10 @@ class StorageAdapter(abc.ABC):
         ``{base}-YYYY.MM.DD`` (``base`` names tenant and family, e.g.
         ``events-common-acme``; another tenant's index never counts), the newest
         copy, ids stored nowhere left out. Raises if the lookup fails. WS-3 asks
-        only for documents dated outside the router's window (canonical.LateIndex).
-        This default knows of no copy: with such a backend a late document that its
-        sender repeats on another day is stored once per day of receipt."""
+        only for alerts and for events dated outside the router's window or close to
+        its edge (canonical.LookupIndex), and only for ids it has not placed in the
+        last minutes. This default knows of no copy: with such a backend a late event
+        that its sender repeats on another day can be stored once per day of receipt."""
         return {}
 
     @abc.abstractmethod

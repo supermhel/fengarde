@@ -1,5 +1,5 @@
 """Where a one-document-per-id record (entity, incident graph, incident) is written, and
-where a document goes whose own date the router did not use (:class:`LateIndex`, below).
+where an alert or an event goes whose day may differ between two copies (:class:`LookupIndex`).
 
 ``router.route()`` proposes a day bucket from the record's own first-seen time.
 That time is not stable enough to BE the location: WS-9 forgets an entity after
@@ -23,11 +23,14 @@ Ids are unique across tenants by construction (WS-9 hashes the tenant into
 ``entity_id``, WS-8 prefixes ``incident_id`` with it), so the cross-tenant lookup
 by id finds this tenant's record.
 
-Late documents (C17): an event or alert dated outside the router's window is filed under a
-reference day instead. The same id may already be stored under its own date (it arrived
-before, while that date was still inside the window) or under an earlier reference day (the
-sender repeated it). ``place`` looks for that copy, in the same tenant and family, and
-returns its index. Documents filed under their own date, the normal case, cost no lookup.
+Alerts and late events (C17): an event dated outside the router's window is filed under a
+reference day instead of its own. Another copy of it may already be stored under its own date
+(it arrived while that date was still inside the window) or under an earlier reference day
+(the sender repeated it); versions of one alert can differ in their date. The router marks
+these with :class:`LookupIndex`, also when the date is close to the window's edge, and
+``place`` keeps the id where it already is, in the same tenant and family. The cache covers
+the time until a search sees a new document. An event well inside the window, the normal
+case, costs no lookup.
 
 No local imports: the storage backends use this module too.
 """
@@ -53,9 +56,9 @@ CANONICAL_FINDERS = {"entities": "find_entity", "incident-graphs": "find_inciden
 _CANONICAL_FAMILIES = tuple(CANONICAL_FINDERS)
 
 
-class LateIndex(str):
-    """An index name whose day is the router's reference day, because the document's own date
-    is missing or outside the window. A plain index name in every other respect."""
+class LookupIndex(str):
+    """The router's proposal for an alert or event that may already be stored on another day:
+    ``place`` looks the id up first. A plain index name in every other respect."""
 
     __slots__ = ()
 
@@ -133,6 +136,21 @@ class CanonicalLocator:
         found = getattr(store, CANONICAL_FINDERS[_family(base)])(doc_id)
         return self._settle(key, index, found[0] if found is not None else None, now)
 
+    # What DatedLocator does differently: the key of an index, the lookup, the way out of an old bucket.
+    def _base(self, index: str) -> str | None:
+        return canonical_base(index)
+
+    def _group(self, base: str) -> str:
+        return _family(base)
+
+    def _locate(self, store, group: str, doc_ids: "list[str]") -> "dict[str, str]":
+        return store.locate_canonical(group, doc_ids)
+
+    def _live(self, base: str, index: str) -> str:
+        """Existing record in an expiring bucket, or a NEW id whose first-seen time is
+        already that old (a backfill): either way, today's bucket."""
+        return f"{base}-{self._today():%Y.%m.%d}" if _expiring(index, self._today()) else index
+
     def place_many(self, store, items: "list[tuple[str, str]]") -> list:
         """``place`` for a whole batch: one ``store.locate_canonical`` call per
         family for the ids the cache does not know (S7b follow-up F2), instead of
@@ -143,7 +161,7 @@ class CanonicalLocator:
         now = self._now()
         misses: dict[str, list[int]] = {}
         for n, (index, doc_id) in enumerate(items):
-            base = canonical_base(index)
+            base = self._base(index)
             if base is None:
                 out[n] = index
                 continue
@@ -153,10 +171,10 @@ class CanonicalLocator:
                     self._cache.move_to_end((base, doc_id))
                     out[n] = hit[0]
                     continue
-            misses.setdefault(_family(base), []).append(n)
+            misses.setdefault(self._group(base), []).append(n)
         for family, positions in misses.items():
             try:
-                located = store.locate_canonical(family, [items[n][1] for n in positions])
+                located = self._locate(store, family, [items[n][1] for n in positions])
             except Exception as exc:  # noqa: BLE001 - the caller leaves these unacked
                 for n in positions:
                     out[n] = exc
@@ -165,18 +183,15 @@ class CanonicalLocator:
                 index, doc_id = items[n]
                 # The first version of an id settles it; later versions in the batch
                 # get the same index from the cache inside _settle.
-                out[n] = self._settle((canonical_base(index) or index, doc_id), index,
+                out[n] = self._settle((self._base(index) or index, doc_id), index,
                                       located.get(doc_id), now)
         return out
 
     def _settle(self, key: tuple[str, str], index: str, found_index: str | None, now: float) -> str:
         base = key[0]
         # Never follow an id into another tenant's family of indices.
-        chosen = found_index if found_index is not None and canonical_base(found_index) == base else index
-        # Existing record in an expiring bucket, or a NEW id whose first-seen time is
-        # already that old (a backfill): either way, today's bucket.
-        if _expiring(chosen, self._today()):
-            chosen = f"{base}-{self._today():%Y.%m.%d}"
+        chosen = found_index if found_index is not None and self._base(found_index) == base else index
+        chosen = self._live(base, chosen)
         with self._lock:
             current = self._cache.get(key)
             if current is not None and current[1] > now:
@@ -188,54 +203,71 @@ class CanonicalLocator:
         return chosen
 
 
-_LOCATORS: "weakref.WeakKeyDictionary[object, CanonicalLocator]" = weakref.WeakKeyDictionary()
+class DatedLocator(CanonicalLocator):
+    """The same for alerts and events (:class:`LookupIndex`), in a cache of their own so that
+    a flood of late events cannot push entities out of theirs. Keyed by tenant and family
+    (``events-common-acme``). An old one stays in its index: an alert holds the analyst's triage."""
+
+    def _base(self, index: str) -> str | None:
+        return dated_base(index)
+
+    def _group(self, base: str) -> str:
+        return base
+
+    def _locate(self, store, group: str, doc_ids: "list[str]") -> "dict[str, str]":
+        locate = getattr(store, "locate_dated", None)  # absent: not a StorageAdapter
+        return locate(group, doc_ids) if callable(locate) else {}
+
+    def _live(self, base: str, index: str) -> str:
+        return index
+
+
+class _Locators:
+    def __init__(self) -> None:
+        self.canonical = CanonicalLocator()
+        self.dated = DatedLocator()
+
+
+_LOCATORS: "weakref.WeakKeyDictionary[object, _Locators]" = weakref.WeakKeyDictionary()
 _LOCATORS_LOCK = threading.Lock()
 
 
-def locator_for(store) -> CanonicalLocator:
-    """One locator (one cache) per store instance, shared by all worker threads."""
+def _locators(store) -> _Locators:
+    """One set of locators (one cache each) per store instance, shared by all worker threads."""
     with _LOCATORS_LOCK:
         found = _LOCATORS.get(store)
         if found is None:
-            found = _LOCATORS[store] = CanonicalLocator()
+            found = _LOCATORS[store] = _Locators()
         return found
 
 
-def _locate_late(store, base: str, doc_ids: "list[str]") -> "dict[str, str]":
-    """Where late documents of one tenant and family are already stored. No cache: the router
-    gives both copies of one event the same index, so an event does not depend on the refresh
-    delay of a search. A late ALERT does: two versions of it written within that delay (1 s by
-    default) on the two sides of midnight UTC are stored twice."""
-    locate = getattr(store, "locate_dated", None)
-    return dict(locate(base, doc_ids)) if callable(locate) else {}
+def locator_for(store) -> CanonicalLocator:
+    return _locators(store).canonical
 
 
 def place(store, index: str, doc_id: str) -> str:
     if canonical_base(index) is not None:
         return locator_for(store).place(store, index, doc_id)
-    if isinstance(index, LateIndex):
-        return _locate_late(store, dated_base(index), [doc_id]).get(doc_id, index)
+    if isinstance(index, LookupIndex):
+        placed = _locators(store).dated.place_many(store, [(index, doc_id)])[0]
+        if isinstance(placed, Exception):
+            raise placed
+        return placed
     return index
 
 
 def place_many(store, items: "list[tuple[str, str]]") -> list:
     """``place`` for a batch of (proposed index, doc_id); see CanonicalLocator.place_many.
-    A store without ``locate_canonical`` (not a StorageAdapter) is placed per item. Late
-    documents take one lookup per tenant and family; a failed one fails only them."""
-    late: dict[str, list[int]] = {}
-    for n, (index, _) in enumerate(items):
-        if isinstance(index, LateIndex) and canonical_base(index) is None:
-            late.setdefault(dated_base(index), []).append(n)
+    A store without ``locate_canonical`` (not a StorageAdapter) is placed per item. Alerts and
+    late events take one lookup per tenant and family; a failed one fails only them."""
     placed = _place_canonical(store, items)
-    for base, positions in late.items():
-        try:
-            located = _locate_late(store, base, [items[n][1] for n in positions])
-        except Exception as exc:  # noqa: BLE001 - the caller leaves these unacked
-            for n in positions:
-                placed[n] = exc
-            continue
-        for n in positions:  # an id stored nowhere: its first version in the batch decides
-            placed[n] = located.setdefault(items[n][1], items[n][0])
+    marked = {(dated_base(index), doc_id) for index, doc_id in items
+              if isinstance(index, LookupIndex) and canonical_base(index) is None}
+    if marked:
+        # With every other copy of such an id in this batch: the store cannot know of that one yet.
+        positions = [n for n, (index, doc_id) in enumerate(items) if (dated_base(index), doc_id) in marked]
+        for n, index in zip(positions, _locators(store).dated.place_many(store, [items[n] for n in positions])):
+            placed[n] = index
     return placed
 
 

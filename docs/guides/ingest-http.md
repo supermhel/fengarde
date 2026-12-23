@@ -129,10 +129,15 @@ retries before upgrading ws1.
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
 must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twice.
 
+**A record without its own date** gets the receipt time as its date. Resent on another day (UTC), it is stored a second
+time in that day's index, even with the key: the `ingest_id` is the same, the daily index is not. A few rarer cases are
+listed in `services/ws3-indexer/INTERFACE.md`, "Which day".
+
 **Importing old logs.** A record keeps the date its sender gave it, and a search finds it by that date. It is
 stored in the daily index of that date only if the date is at most 7 days old when the record arrives; older ones go
 into the index of the day they arrive. Before a large import, consider raising `WS3_INDEX_PAST_DAYS` on `ws3-indexer`
-([sizing.md](sizing.md), "One limit on source dates for every family").
+([sizing.md](sizing.md), "One limit on source dates for every family"), but not for bank events: `events-bank-*`
+indices become read-only after 30 days, so events dated to an existing one would be refused.
 
 ## Behaviour notes
 

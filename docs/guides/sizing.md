@@ -247,7 +247,10 @@ templates below). The rule, its reasons and its limits are in
 To import older logs into a bucket per day, raise `WS3_INDEX_PAST_DAYS` (1 to 400)
 on `ws3-indexer` for the import, plan for one bucket per day, family and tenant,
 and watch the shard count (`GET _cat/shards?v`). With the default, the whole import
-goes into one bucket per family, that of the day it arrives. OpenSearch refuses new
+goes into one bucket per family, that of the day it arrives. Keep the default for
+bank events: `events-bank-*` indices become read-only 30 days after they were
+created, so with a raised window events dated to such an existing index are refused
+and end in the dead-letter stream. OpenSearch refuses new
 indices at 1,000 shards per data node by default; FENGARDE does not change that
 setting, and normal daily buckets count towards it over the retention period too.
 

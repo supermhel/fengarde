@@ -18,9 +18,11 @@ from __future__ import annotations
 import contextlib
 import copy
 import importlib.util
+import io
 import json
 import os
 import sys
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -124,6 +126,39 @@ class BulkStore(MemoryStore):
         return out
 
 
+class LaggyStore(BulkStore):
+    """As OpenSearch: a search sees what was refreshed, a read or write by id sees everything."""
+
+    def __init__(self):
+        super().__init__()
+        self.searchable: dict = {}
+
+    def refresh(self):
+        self.searchable = {i: dict(docs) for i, docs in self._indices.items()}
+
+    def _search(self, fn, *args):
+        live, self._indices = self._indices, self.searchable
+        try:
+            return fn(*args)
+        finally:
+            self._indices = live
+
+    def locate_dated(self, base, doc_ids):
+        return self._search(super().locate_dated, base, doc_ids)
+
+    def find_alert_versioned(self, doc_id):
+        return self._search(super().find_alert_versioned, doc_id)
+
+    def find_entity(self, doc_id):
+        return self._search(super().find_entity, doc_id)
+
+    def find_incident_graph(self, doc_id):
+        return self._search(super().find_incident_graph, doc_id)
+
+    def find_incident(self, doc_id):
+        return self._search(super().find_incident, doc_id)
+
+
 def one_by_one(store, docs, create_only=False):
     for d in docs:
         ws3.index_doc(store, copy.deepcopy(d), create_only=create_only)
@@ -213,6 +248,121 @@ def test_redelivery_days_later_same_index():
                       f"{make.__name__} {label} {write.__name__}: one document, {where(store, i)}")
 
 
+def test_receipt_time_is_the_reference():
+    """The router alone, without any lookup: whenever a late event is delivered again, the
+    receipt time in the message picks the same index. WS-3's own clock would not."""
+    for t in (NOW_MS - 90 * DAY, NOW_MS + 40 * DAY, None):
+        for later in (0, 0.6, 3, 10, 60):
+            with clock(later):
+                got = router.route(event("e", t))[0]
+            check(got == f"events-common-{day(NOW_MS)}", f"time={t}, delivered {later} days later: {got}")
+    with clock(60):  # a date inside the window at receipt keeps its own day, too
+        got = router.route(event("e", NOW_MS - 7 * DAY))[0]
+        check(got == f"events-common-{day(NOW_MS - 7 * DAY)}", f"in-window event delivered 60 days later: {got}")
+
+
+def test_repeat_at_the_edge_of_the_window():
+    """Two copies of one record on two sides of the window's edge: one document, in either order,
+    in one batch, in two, or one by one, also before a search can see the first copy."""
+    old, ahead = NOW_MS - 7 * DAY, NOW_MS + DAY
+    pairs = {  # (copy inside the window, copy outside it)
+        "event, old": (event("x", old), event("x", old, received=NOW_MS + 30_000)),
+        "event, ahead": (event("x", ahead), event("x", ahead, received=NOW_MS - 30_000)),
+        "event, old, days apart": (event("x", old - DAY, received=NOW_MS - 6 * DAY), event("x", old - DAY)),
+    }
+    for make in (alert, incident, graph, entity):
+        pairs[f"{make.__name__}, old"] = (make("x", old), make("x", old - 1))
+        if make is not graph and make is not entity:  # those two ignore a date that far ahead
+            pairs[f"{make.__name__}, ahead"] = (make("x", ahead), make("x", ahead + 1))
+    for label, pair in pairs.items():
+        for order in (pair, pair[::-1]):
+            for create_only in ((True, False) if label.startswith("event") else (False,)):
+                for how in ("one batch", "two batches", "one by one"):
+                    if "days apart" in label and how != "one batch" and order != pair:
+                        continue  # a late copy first and one well inside the window later: INTERFACE.md, "Which day"
+                    canonical._LOCATORS.clear()
+                    store = LaggyStore()
+                    with clock():
+                        if how == "one batch":
+                            in_batches(store, order, create_only)
+                        elif how == "two batches":
+                            for d in order:
+                                in_batches(store, [d], create_only)
+                                if "days apart" in label:
+                                    store.refresh()
+                        else:
+                            for d in order:
+                                one_by_one(store, [d], create_only)
+                                if "days apart" in label:
+                                    store.refresh()
+                    first = "inside" if order == pair else "outside"
+                    check(len(where(store, "x")) == 1,
+                          f"{label}, {first} first, {how}, create_only={create_only}: {where(store, 'x')}")
+
+
+def test_repeat_over_midnight():
+    """12:00 plus half a day is midnight UTC; the search has not seen the first copy yet."""
+    mid, old = NOW_MS + DAY // 2, NOW_MS - 90 * DAY
+    cases = {
+        "late event repeated by its sender": (event("x", old, received=mid - 1000), event("x", old, received=mid)),
+        "event without a receipt time, normalized then scored":
+            (event("x", old, received=None), event("x", old, received=None, score=7)),
+        "late alert": (alert("x", old, n=1), alert("x", old, n=2)),
+    }
+    for label, (a, b) in cases.items():
+        for write in (one_by_one, in_batches):
+            canonical._LOCATORS.clear()
+            store = LaggyStore()
+            with clock(0.49999):
+                write(store, [a], create_only="alert_id" not in a)
+            with clock(0.50001):
+                write(store, [b])
+            check(len(where(store, "x")) == 1, f"{label}, {write.__name__}: {where(store, 'x')}")
+    # two repeats from two days of receipt in one batch: the first decides
+    store = LaggyStore()
+    with clock(0.6):
+        in_batches(store, [event("x", old, received=mid - 1000), event("x", old, received=mid)])
+    check(where(store, "x") == [f"events-common-{day(mid - 1000)}"], f"one batch over midnight: {where(store, 'x')}")
+
+
+def test_one_alert_with_many_dates():
+    """The events behind one alert id can carry nine usable dates: still one alert, holding the
+    last version and the analyst's triage, found by search (after a restart) or not."""
+    versions = [alert("a1", NOW_MS - k * DAY, n=k) for k in range(-1, 8)]
+    for write in (one_by_one, in_batches):
+        for how in ("one batch", "separate", "restart"):
+            canonical._LOCATORS.clear()
+            store = LaggyStore()
+            with clock():
+                write(store, versions[:1])
+                index = where(store, "a1")[0]
+                store.index(index, "a1", {**store.get(index, "a1"), "triage": {"status": "closed"}})
+                if how == "one batch":
+                    write(store, versions[1:])
+                for v in versions[1:] if how != "one batch" else ():
+                    if how == "restart":
+                        canonical._LOCATORS.clear()
+                        store.refresh()
+                    write(store, [v])
+            kept = store.get(index, "a1")
+            check(where(store, "a1") == [index] and kept.get("n") == 7 and kept["triage"] == {"status": "closed"},
+                  f"{write.__name__}, {how}: {where(store, 'a1')} {kept}")
+
+
+def test_old_alert_stays_in_its_index():
+    """Unlike an entity, an alert is not moved out of an index close to its retention: the
+    analyst's triage is on the stored copy."""
+    index = f"alerts-{day(NOW_MS - 340 * DAY)}"
+    for write in (one_by_one, in_batches):
+        store = BulkStore()
+        store.index(index, "a1", alert("a1", NOW_MS - 340 * DAY, triage={"status": "closed"}))
+        with clock():
+            write(store, [alert("a1", NOW_MS - 340 * DAY, n=2)])
+        kept = store.get(index, "a1")
+        check(where(store, "a1") == [index] and kept.get("n") == 2 and kept["triage"] == {"status": "closed"},
+              f"{write.__name__}: {where(store, 'a1')} {kept}")
+
+
 def test_record_sent_again_days_later():
     """A sender repeats a batch under its idempotency key: same id, NEW receipt time."""
     for label, t in (("recent", NOW_MS - 2 * DAY), ("old", NOW_MS - 90 * DAY)):
@@ -295,8 +445,15 @@ def test_alert_that_turns_recent():
 def test_lookup_only_for_late_documents_and_never_across_tenants():
     store = BulkStore()
     with clock():
-        in_batches(store, [event(f"e{n}", NOW_MS - n * 1000) for n in range(50)] + [alert("a", NOW_MS)])
-        check(store.lookups == [], f"no lookup for a document filed by its own date: {store.lookups}")
+        normal = [NOW_MS - n * 1000 for n in range(50)] + [NOW_MS + 14 * 3_600_000, NOW_MS - 6 * DAY]
+        in_batches(store, [event(f"e{n}", t) for n, t in enumerate(normal)])
+        one_by_one(store, [event(f"f{n}", t) for n, t in enumerate(normal)])
+        check(store.lookups == [], f"no lookup for an event filed by its own date: {store.lookups}")
+        in_batches(store, [alert(f"a{n % 5}", NOW_MS) for n in range(50)])
+        in_batches(store, [alert(f"a{n % 5}", NOW_MS) for n in range(50)])
+        check(len(store.lookups) == 1 and store.lookups[0][0] == "alerts",
+              f"alerts: one lookup for ids not seen lately, none for repeats: {store.lookups}")
+        store.lookups.clear()
         in_batches(store, [event(f"o{n}", NOW_MS - 50 * DAY) for n in range(50)])
         check(store.lookups == [("events-common", 50)], f"one lookup per batch and family: {store.lookups}")
     store = BulkStore()
@@ -325,6 +482,13 @@ def test_failed_lookup_leaves_the_late_message_unacked():
         results = ws3.BatchIndexHandler(store).handle_batch([event("old", NOW_MS - 50 * DAY), event("new", NOW_MS)])
     check(isinstance(results[0], OSError) and results[1] is None, f"only the late one waits for redelivery: {results}")
     check(where(store, "old") == [] and len(where(store, "new")) == 1, "and it is not written meanwhile")
+    for doc in (event("old", NOW_MS - 50 * DAY), alert("a", NOW_MS)):
+        try:
+            with clock():
+                one_by_one(store, [doc])
+            check(False, "one by one: the failed lookup reaches the caller")
+        except OSError:
+            pass
 
 
 def test_setting():
@@ -354,6 +518,32 @@ def test_opensearch_request():
     check(got == {"e1": "events-common-2026.11.01"}, f"the newest copy of this tenant and family: {got}")
     check([(m, p) for m, p, _ in calls] == [("POST", "/events-common-*/_search")] * 2, f"requests: {calls[0][:2]}")
     check(calls[0][2]["_source"] is False and len(calls[0][2]["query"]["terms"]["_id"]) == 500, "500 ids, no _source")
+
+
+def test_opensearch_lookup_edge_cases():
+    asked: list = []
+
+    def crowded(_method, _path, body=None):
+        ids = body["query"]["terms"]["_id"]
+        asked.append(len(ids))
+        if len(ids) > 2:  # more copies than one page shows, and the page hides one of them
+            return {"hits": {"total": {"value": 9_999, "relation": "eq"},
+                             "hits": [{"_id": "e0", "_index": "alerts-2026.01.01"}]}}
+        hits = [{"_id": i, "_index": f"alerts-2026.12.0{int(i[1:]) + 1}"} for i in ids]
+        return {"hits": {"total": {"value": len(hits), "relation": "eq"}, "hits": hits}}
+
+    store = OpenSearchStore.__new__(OpenSearchStore)
+    store._request = crowded  # type: ignore[method-assign,assignment]
+    got = store.locate_dated("alerts", [f"e{n}" for n in range(8)])
+    check(got == {f"e{n}": f"alerts-2026.12.0{n + 1}" for n in range(8)}, f"a cut page is asked again in halves: {got}")
+    check(sorted(asked) == [2, 2, 2, 2, 4, 4, 8], f"halved until it fits: {asked}")
+
+    def missing(_method, _path, _body=None):
+        raise urllib.error.HTTPError("http://x", 404, "err", None,  # type: ignore[arg-type]
+                                     io.BytesIO(b'{"error":{"type":"index_not_found_exception"}}'))
+
+    store._request = missing  # type: ignore[method-assign,assignment]
+    check(store.locate_dated("alerts", ["e1"]) == {}, "no index of the family yet: stored nowhere")
 
 
 def _load_ws2():

@@ -18,7 +18,7 @@
   template file. Proven in live CI with the security plugin off (`opensearch-integration`): a new day bucket
   takes the template (one shard, `entity_id` keyword, `first_seen_ms` date) and a flat index does not.
 - `docs/guides/sizing.md` explains why entity and graph buckets keep the source's first-seen day (S7b follow-up F6),
-  how long late and backfilled records are kept, and how the new lookup and the templates behave. A floor on
-  source time would have to cover every day-bucketed family (`events-*`, `alerts-*` and `incidents-*` spread the
-  same way), so it is a follow-up and not built. `test_canonical_bucketing.py` pins the behaviour: one bucket
-  per recent source day, and today's bucket for first-seen times older than 330 days.
+  how long late and backfilled records are kept, and how the new lookup and the templates behave. The limit
+  on source dates covers every day-bucketed family (`WS3_INDEX_PAST_DAYS`, see the entry on daily indices).
+  `test_canonical_bucketing.py` pins the behaviour: one bucket per source day of the last 7 days, and today's
+  bucket for older first-seen times.
