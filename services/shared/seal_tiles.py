@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -342,40 +343,44 @@ class IndexReader(TileReader):
         checkpoint. Each input is checked against `leaves.bin` at its index;
         a line that does not match, or a leaf not on disk yet, is skipped.
         TileError when the checkpoint's position (it is not signed) is not one
-        in the file."""
+        in the file, or the file cannot be read."""
         local = cp.get("_local") or {}
         off = local.get("inputs_bytes")
         if not isinstance(off, int) or isinstance(off, bool) or off < 0:
             raise TileError("the checkpoint has no inputs position")
         size = self.size()
+        for line in self._input_lines(off, limit):
+            try:
+                index, leaf_input = parse_input_line(line)
+            except ValueError:
+                continue
+            if index < cp["tree_size"] or index >= size:
+                continue
+            try:
+                if self.leaf_hash_at(index) != sealing.leaf_hash(leaf_input):
+                    continue
+                doc = doc_of_input(leaf_input)
+            except (TileError, ValueError, UnicodeDecodeError):
+                continue
+            if doc is not None:
+                yield index, doc
+
+    def _input_lines(self, off: int, limit: int) -> Iterator[bytes]:
+        """At most `limit` complete lines of `inputs.log` from byte `off` on."""
         try:
-            f = open(self.dir / INPUTS, "rb")
+            with open(self.dir / INPUTS, "rb") as f:
+                if off > f.seek(0, 2):
+                    raise TileError(f"the checkpoint's inputs position is past the end of {INPUTS}")
+                f.seek(off)
+                for _ in range(limit):
+                    line = f.readline(MAX_INPUT_LINE + 1)
+                    if not line.endswith(b"\n"):
+                        return
+                    yield line[:-1]
+        except TileError:
+            raise
         except OSError as exc:
             raise TileError(f"{INPUTS} unreadable: {type(exc).__name__}") from None
-        with f:
-            if off > f.seek(0, 2):
-                raise TileError(f"the checkpoint's inputs position is past the end of {INPUTS}")
-            f.seek(off)
-            n = 0
-            while n < limit:
-                line = f.readline(MAX_INPUT_LINE + 1)
-                if not line.endswith(b"\n"):
-                    return
-                n += 1
-                try:
-                    index, leaf_input = parse_input_line(line[:-1])
-                except ValueError:
-                    continue
-                if index < cp["tree_size"] or index >= size:
-                    continue
-                try:
-                    if self.leaf_hash_at(index) != sealing.leaf_hash(leaf_input):
-                        continue
-                    doc = doc_of_input(leaf_input)
-                except (TileError, ValueError, UnicodeDecodeError):
-                    continue
-                if doc is not None:
-                    yield index, doc
 
     def map_lookup(self, cp: dict, key: bytes) -> dict:
         """The lookup proof of `key` in the map of checkpoint `cp` (a v2

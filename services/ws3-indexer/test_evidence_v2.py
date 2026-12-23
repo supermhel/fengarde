@@ -60,6 +60,7 @@ import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
@@ -1243,7 +1244,35 @@ def test_changed_map_record():
         check(len(out) == 6 and all(st == "unsealed" and "inputs position" in why for st, why in out),
               f"the unsigned inputs position changed to {value!r}: every block unsealed, with the reason: {out}")
     lines.write_bytes(good_lines)
-    check(sorted(st for st, _ in seals()) == ["pending"] + ["sealed"] * 5, "with the line put back, as before")
+
+    # the file itself missing, or failing while it is read: no verdict on any block, so the route serves it (200)
+    inputs = reader.dir / "inputs.log"
+    raw_inputs = inputs.read_bytes()
+
+    class Failing(io.BytesIO):
+        def __init__(self, op: str) -> None:
+            super().__init__(raw_inputs)
+            self.op = op
+
+        def seek(self, *a) -> int:
+            if self.op == "seek":
+                raise OSError(5, "Input/output error")
+            return super().seek(*a)
+
+        def readline(self, *a) -> bytes:
+            raise OSError(5, "Input/output error")
+    for case in ("missing", "seek", "readline"):
+        if case == "missing":
+            inputs.unlink()
+
+        def opened(path, *a, case=case):
+            return Failing(case) if Path(path) == inputs and case != "missing" else open(path, *a)
+        with mock.patch.object(seal_tiles, "open", opened, create=True):
+            out, failures = seals(), w.build()[1]
+        check(len(out) == 6 and all(st == "unsealed" and "inputs.log unreadable" in why for st, why in out) and not failures,
+              f"inputs.log {case}: every block unsealed, with the reason, and the package verifies: {out} {failures}")
+        inputs.write_bytes(raw_inputs)
+    check(sorted(st for st, _ in seals()) == ["pending"] + ["sealed"] * 5, "with the files put back, as before")
 
 
 def test_constants():

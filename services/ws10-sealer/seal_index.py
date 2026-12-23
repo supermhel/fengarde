@@ -52,10 +52,12 @@ halts the log as after a failed verify.
 Not checked by a cut: map records off those paths are not read, and a pointer
 that is only copied is not checked (a node's hash does not cover its
 pointers). The new root is right either way, a lookup through such a record
-fails, and the next background verify halts the log. Leaves and inputs that no
-checkpoint covers yet are read from the files when a log is opened (a start,
-or a reopen after a failed write): nothing signed says what they were before,
-so a change made until then is not seen.
+fails, and the next background verify halts the log.
+
+Leaves and inputs that no checkpoint covers yet: a log reopened by the running
+sealer must hold those the open one had fsynced (`log_store.Held`). At a start
+nothing says what they were, so a change made while the sealer was stopped is
+not seen.
 """
 from __future__ import annotations
 
@@ -440,12 +442,12 @@ class DocIndex:
         self.root_ptr, self.root_hash, self.size = delta.root_ptr, delta.root_hash, delta.size
         self.seen_v2 = True
 
-    def scan_rest(self, n_leaves: int, leaves: BinaryIO) -> dict:
+    def scan_rest(self, n_leaves: int, leaves: BinaryIO, catchup_upto: int | None = None) -> dict:
         """After the replay: check the lines no checkpoint applied yet, and say
         what a repair must cut. Returns {"inputs_keep", "catchup_keep",
-        "map_keep", "forward_end"}: byte sizes to keep (a torn last line, or
-        input lines for leaves not in leaves.bin, are cut) and the leaf the
-        forward lines reach."""
+        "map_keep", "forward_end"}: byte sizes to keep (a torn last line, input
+        lines for leaves past `n_leaves`, and catch-up lines past byte
+        `catchup_upto` are cut) and the leaf the forward lines reach."""
         assert self.N is not None
         leaf = self._leaf_reader(leaves)
         isize = self.inputs_path.stat().st_size
@@ -474,7 +476,7 @@ class DocIndex:
         if csize > coff:
             with open(self.catchup_path, "rb") as f:
                 f.seek(coff)
-                while True:
+                while catchup_upto is None or coff < catchup_upto:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
                     if not line.endswith(b"\n"):
                         break
@@ -533,7 +535,10 @@ class DocIndex:
             raise IndexCorrupt(f"{st.INPUTS} reaches leaf {self.fwd_end}, the log holds {tree_size}")
         ranges = [(lo, hi) for lo, hi in ((self.frontier, self.back_from), (self.fwd_upto, tree_size)) if lo < hi]
         updates, state = self._collect(tree_size, self.catchup_bytes, checked_leaves(ranges))
-        if state != (self.fwd_end, self.inputs_bytes, self.frontier, self.catchup_bytes, self.last_gap):
+        # The rest of `state` cannot differ here: the walk ends at leaf `tree_size` (== fwd_end) and at byte
+        # `catchup_bytes`, or it raises; and as each catch-up line is the one its leaf hash allows, as many bytes
+        # hold as many of them, so it ends at `frontier` too.
+        if (state[1], state[4]) != (self.inputs_bytes, self.last_gap):
             raise IndexCorrupt(f"{st.INPUTS} or {st.CATCHUP} was changed: a leaf since the last checkpoint has lost or "
                                "gained its input")
         map_f = self._mapped()

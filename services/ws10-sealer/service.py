@@ -63,7 +63,10 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   failed verify does: `HALT`, `verify_failures`, stopped.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
-  re-reads and re-verifies it. If the reopen finds a log that no longer
+  re-reads and re-verifies it. The reopened log must hold exactly the leaves
+  and inputs the open one had fsynced (`log_store.Held`): what was never fsynced
+  is cut (its messages were not acked), and any other difference counts as a
+  failed verify, with `HALT`. If the reopen finds a log that no longer
   verifies, `on_fatal` is called: `main.py` stops the service, which then
   refuses to start until an operator looks (startup verifies every log). A
   failed fsync whose cut-back fails too is fatal as well, without a reopen;
@@ -306,7 +309,7 @@ class SealerService:
         try:
             self.sealer.reopen(tenant)
         except log_store.LogIntegrityError as integrity:
-            self._fail(f"tenant {tenant!r}: the log does not verify after a failed write ({integrity})")
+            self._refused(tenant, integrity)
             return
         except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError: the tenant's next message retries
             self.counters["reopen_errors"] += 1
@@ -315,6 +318,14 @@ class SealerService:
                        error=repr(io_exc))
             return
         self._reset_tenant(tenant)
+
+    def _refused(self, tenant: str, exc: log_store.LogIntegrityError) -> None:
+        """A log that does not verify when it is opened again: stop. One that
+        lost what the open log had fsynced (`LogChanged`; the log store wrote
+        `HALT`) counts as a failed verify."""
+        if isinstance(exc, log_store.LogChanged):
+            self.counters["verify_failures"] += 1
+        self._fail(f"tenant {tenant!r}: the log does not verify when reopened ({exc})")
 
     def _fail(self, reason: str) -> None:
         if self.fatal is None:
@@ -436,6 +447,9 @@ class SealerService:
                            for _, leaf in items]
             except log_store.LogPoisoned as exc:
                 self._poisoned(tenant, exc)
+                return exc
+            except log_store.LogChanged as exc:      # the retry of a reopen that failed with an I/O error
+                self._refused(tenant, exc)
                 return exc
             except log_store.LogIntegrityError as exc:
                 self._fail(f"tenant {tenant!r}: {exc}")
@@ -665,7 +679,8 @@ class SealerService:
                            "verify passes", tenant=tenant, error=res.reason)
                 return "error"
             if res.kind == "nodes" and not log.vouched:
-                # only the derived file differs: the full open rebuilds it, as at a full start
+                # The full open rebuilds the derived file, as at a full start. If it is the leaves that changed
+                # since the log was opened, it refuses them (LogChanged).
                 self.counters["nodes_rebuild_reopens"] += 1
                 _log.warn("nodes.bin does not match the leaves; reopening the log in full to rebuild it",
                           tenant=tenant, reason=res.reason)

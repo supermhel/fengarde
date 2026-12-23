@@ -32,7 +32,12 @@ Covers:
 - a checkpoint never signs over a leaf or an input that changed on disk while
   it waited (section 11), new leaves and caught-up ones, through the service
   and after a restart; an I/O error is no verdict; random runs with gaps,
-  catch-up, restarts and unfinished writes are never refused.
+  catch-up, restarts, reopens and unfinished writes are never refused;
+- a reopened log holds exactly what the open one had fsynced (section 12): a
+  waiting entry changed or lost halts it, also before the start-up verify has
+  run and after a reopen that failed; leaves never fsynced are cut; a stray
+  byte, a torn or failed write, a failed fsync and a damaged `nodes.bin` do
+  not halt it.
 
 `python test_seal_index.py --bench [docs]` measures map growth and checkpoint
 time (ADR-013 Amendment 1, owner answer 4 thresholds) instead.
@@ -843,8 +848,10 @@ try:
         dir: Path
         good: dict[str, bytes]
 
-        def __init__(self, name: str, kind: str, restart: bool) -> None:
-            self.root = tmp / f"wait-{name}-{kind}-{restart}"
+        def __init__(self, name: str, kind: str, restart: bool, unverified: str = "") -> None:
+            """`unverified`: a restart whose start-up verify has not run, "early" (before the waiting leaves
+            came) or "late" (after)."""
+            self.root = tmp / f"wait-{name}-{kind}-{restart}{unverified}"
             self.signer = CountingSigner()
             self.keys = sl.KeyMap(self.signer, its.verifier(K1))
             self.clock, self.fatal = [T0], []       # type: ignore[var-annotated]
@@ -853,6 +860,8 @@ try:
                 self.start()
                 self.take([doc("t1", "x", 1), doc("t1", "a", 1), doc("t1", "b", 1), doc("t1", "c", 1)])
                 check(self.tick()["written"] == 1, f"{name}: the first checkpoint")
+                if unverified == "early":
+                    self.start(verify=False)
                 self.take([doc("t1", "d", 1), doc("t1", "x", 2), doc("t1", "e", 1)])
                 self.at, self.lines, self.entries = 5, st.INPUTS, 6
             else:
@@ -866,13 +875,15 @@ try:
                 self.at, self.lines, self.entries = 2, st.CATCHUP, 5
             self.dir = log_store.tenant_dir(self.root, "t1")
             self.files = (st.LEAVES, st.NODES, st.INPUTS, st.CATCHUP)
-            if restart:
-                self.start()
+            if restart or unverified == "late":
+                self.start(verify=restart)
             self.good = {f: (self.dir / f).read_bytes() for f in self.files if (self.dir / f).exists()}
 
-        def start(self) -> None:
+        def start(self, verify: bool = True) -> None:
             self.service = svc.SealerService(sl.Sealer(self.root, self.keys, allow_test_signer=True, defer_verify=True),
                                              ListBus(), clock=lambda: self.clock[0], on_fatal=self.fatal.append)
+            if not verify:
+                return
             verified = self.service.verify_all()
             check(set(verified.values()) <= {"ok"}, f"the start-up verify passes ({verified})")
 
@@ -885,13 +896,13 @@ try:
 
         def set_line(self, content: bytes) -> None:
             """The stored input of x's newest version replaced in the file that holds it."""
-            old = st.input_line(self.at, doc("t1", "x", 2))
-            assert self.good[self.lines].count(old) == 1
-            (self.dir / self.lines).write_bytes(self.good[self.lines].replace(old, st.input_line(self.at, content)))
+            old, now = st.input_line(self.at, doc("t1", "x", 2)), (self.dir / self.lines).read_bytes()
+            assert now.count(old) == 1
+            (self.dir / self.lines).write_bytes(now.replace(old, st.input_line(self.at, content)))
 
         def set_leaf(self, content: bytes, nodes: bool = False) -> None:
             """x's newest leaf replaced in leaves.bin (`nodes`: nodes.bin recomputed to match)."""
-            b = self.good[st.LEAVES]
+            b = (self.dir / st.LEAVES).read_bytes()
             (self.dir / st.LEAVES).write_bytes(b[:self.at * 32] + sealing.leaf_hash(content) + b[(self.at + 1) * 32:])
             if nodes:
                 (self.dir / st.NODES).unlink()
@@ -981,7 +992,223 @@ try:
     s.checkpoint("t1", T0)
     check(latest(root, "t1")["map_from"] == 3, "and the next try signs")
 
-    # no false alarm: random runs of leaves, gaps, catch-up, restarts and unfinished writes; every
+    # the highest gap counts on its own: a gap and an input that trade places leave the lines as long as they
+    # were, but would raise map_from to the new gap
+    def traded(name: str) -> tuple[sl.Sealer, Path]:
+        root = tmp / f"traded-{name}"
+        s, one, two = fresh(root), doc("t1", "x", 1), doc("t1", "x", 2)
+        s.append("t1", [doc("t1", "a", 1)], T0)
+        s.checkpoint("t1", T0)
+        tl = s.tenant("t1")
+        tl.append([sealing.leaf_hash(one), sealing.leaf_hash(two)], inputs=[None, two])
+        tl.sync()
+        lines = tl.dir / st.INPUTS
+        raw, new = lines.read_bytes(), st.input_line(1, one) + st.input_line(2, b"-")
+        lines.write_bytes(raw.replace(st.input_line(1, b"-") + st.input_line(2, two), new))
+        assert new in lines.read_bytes() and lines.stat().st_size == len(raw)
+        return s, tl.dir
+    msg_ = raises(log_store.MapMismatch, traded("cut")[0].checkpoint, "t1", T0 + 1)
+    check(msg_ is not None and st.INPUTS in msg_, f"a gap that moved: the checkpoint is refused ({msg_})")
+
+    # --- 12. a reopened log holds exactly what the open one had fsynced -------------------------------
+    def operate(wc: WaitCase) -> dict:
+        """What comes next in operation: a new leaf, its redelivery, the verify of a log not verified yet, a
+        tick that is due."""
+        for _ in range(2):
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        wc.service.verify_all()
+        return wc.tick()
+
+    def stray(wc: WaitCase, name: str) -> None:
+        """One byte too many in a file: the next write to it makes the sealer reopen the log."""
+        with open(wc.dir / name, "ab") as f:
+            f.write(b"\0")
+
+    def reopens(wc: WaitCase) -> int:
+        return wc.service.counters["poison_reopens"] + wc.service.counters["nodes_rebuild_reopens"]
+
+    def expect_halt(wc: WaitCase, who: str, step: Callable[[WaitCase], dict] = operate) -> None:
+        signed, wc.service.bus.sent = wc.signer.signed, []    # type: ignore[union-attr]
+        files = [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)]
+        ticked = step(wc)
+        halt = (wc.dir / log_store.HALT).read_text() if (wc.dir / log_store.HALT).exists() else ""
+        check(ticked["written"] == 0 and wc.signer.signed == signed
+              and [t for t, _ in wc.service.bus.sent if t == svc.TOPIC_CHECKPOINTS] == []    # type: ignore[union-attr]
+              and files == [(wc.dir / f).read_bytes() for f in (st.CHECKPOINTS, st.MAP)],
+              f"{who}: nothing is signed, written or published ({wc.newest()})")
+        check(len(wc.fatal) == 1 and "'t1'" in halt and wc.service.metrics()["verify_failures"] == 1,
+              f"{who}: the service stops and HALT holds the reason ({wc.fatal}, {halt!r})")
+        msg_ = raises(log_store.LogIntegrityError, wc.start)
+        check(msg_ is not None and "is halted" in msg_, f"{who}: the next start refuses the log ({msg_})")
+
+    def expect_sealed(wc: WaitCase, who: str, step: Callable[[WaitCase], dict] = operate) -> None:
+        size = len(wc.good[st.LEAVES]) // 32 + 1               # and the new leaf, once
+        ticked = step(wc)
+        check(not wc.fatal and not (wc.dir / log_store.HALT).exists() and ticked["written"] == 1
+              and wc.newest() == f"{size} leaves, map_from 0, {wc.entries + 1} documents, x is at version 2, "
+              "lookup verifies: True", f"{who}: no halt, and the right version is signed ({wc.fatal}, {wc.newest()})")
+        check(raises(Exception, fresh, wc.root) is None, f"{who}: and the log opens in full")
+
+    def dropped(wc: WaitCase) -> None:
+        wc.set_line(b"-")
+
+    changes: list[tuple[str, Callable[[WaitCase], None] | None]] = [
+        ("an entry replaced", swap), ("an input dropped", dropped), ("no change", None)]
+    n_case = 0
+    for unverified in ("", "early", "late"):
+        state = {"": "running", "early": "restarted, not verified yet", "late": "waiting since before a restart, not "
+                 "verified yet"}[unverified]
+        for trigger in ("", st.NODES, st.LEAVES, st.INPUTS):
+            for what, damage in changes:
+                n_case += 1
+                wc = WaitCase(f"reopen{n_case}", "forward", False, unverified)
+                if damage is not None:
+                    damage(wc)
+                if trigger:
+                    stray(wc, trigger)
+                who = f"{state}; {what}; {f'a stray byte on {trigger}' if trigger else 'ordinary traffic'}"
+                (expect_sealed if damage is None else expect_halt)(wc, who)
+                # a file of another size is found by the next write, a replaced entry by the verify after a start;
+                # else by the checkpoint itself, without a reopen (section 11)
+                check(bool(reopens(wc)) == bool(trigger or damage is dropped or damage is swap and unverified),
+                      f"{who}: reopened ({reopens(wc)})")
+
+    def last_line_gone(name: str) -> Callable[[WaitCase], None]:
+        def change(wc: WaitCase) -> None:
+            (wc.dir / name).write_bytes(b"".join((wc.dir / name).read_bytes().splitlines(True)[:-1]))
+        return change
+
+    def last_entry_gone(wc: WaitCase) -> None:
+        last_line_gone(st.INPUTS)(wc)
+        (wc.dir / st.LEAVES).write_bytes((wc.dir / st.LEAVES).read_bytes()[:-32])
+    for n, (what, kind, lost) in enumerate([("the last entry gone", "forward", last_entry_gone),
+                                            ("the last input line gone", "forward", last_line_gone(st.INPUTS)),
+                                            ("a catch-up line gone", "catch-up", last_line_gone(st.CATCHUP))]):
+        wc = WaitCase(f"lost{n}", kind, False)
+        lost(wc)
+        stray(wc, st.LEAVES)
+        expect_halt(wc, what)
+        check(reopens(wc) == 1, f"{what}: found at the reopen")
+
+    def tick_twice(wc: WaitCase) -> dict:            # the first tick finds the byte in map.bin, and reopens the log
+        check(operate(wc)["written"] == 0 and wc.service.counters["poison_reopens"] == 1, "reopened by the tick")
+        return wc.tick()
+    for name, steps in ((st.CATCHUP, operate), (st.MAP, tick_twice)):
+        wc = WaitCase(f"stray-{name}", "catch-up", False)
+        stray(wc, name)
+        expect_sealed(wc, f"caught-up leaves waiting, a stray byte on {name}", steps)
+
+    # nodes.bin is derived and never fsynced: damage to it is repaired, no halt
+    wc = WaitCase("nodes", "forward", False)
+    nodes = (wc.dir / st.NODES).read_bytes()
+    (wc.dir / st.NODES).write_bytes(nodes[:-32] + bytes(32))
+    wc.start(verify=False)
+    check(wc.service.sealer.tenant("t1").open_mode == "fast" and wc.service.verify_all() == {"t1": "rebuilt"},
+          "a node above the waiting leaves damaged before a start: rebuilt")
+    expect_sealed(wc, "nodes.bin damaged before a start")
+
+    # the reopen itself fails with an I/O error, twice: the open that works compares all the same
+    def io_errors_first(wc: WaitCase) -> dict:
+        with mock.patch.object(log_store.TenantLog, "_open_dir", side_effect=OSError(5, "Input/output error")):
+            for _ in range(2):
+                check(wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])[0] is not None, "not acked")
+            check(wc.tick()["written"] == 0 and not wc.fatal and wc.service.counters["reopen_errors"] == 1,
+                  "a reopen that fails with an I/O error is no verdict")
+        return operate(wc)
+    for n, (what, damage) in enumerate(changes):
+        wc = WaitCase(f"io{n}", "forward", False)
+        if damage is not None:
+            damage(wc)
+        stray(wc, st.NODES)
+        (expect_sealed if damage is None else expect_halt)(wc, f"{what}, I/O errors first", io_errors_first)
+
+    # a write that fails after its leaves are in the file: the files hold more than was fsynced. The rest was
+    # never acked, so it is cut and comes again; a change below it is refused as in a log of the right size
+    for n, (what, damage) in enumerate(changes):
+        def unfinished(wc: WaitCase, damage=damage) -> dict:
+            def fails(tree: tile_store.DiskTree, hashes: list[bytes]) -> list[int]:
+                if damage is not None:
+                    damage(wc)
+                raise OSError(28, "No space left on device")
+            with mock.patch.object(tile_store.DiskTree, "append_hashes", fails):
+                acks = wc.service.handle_batch([leaf_msg(doc("t1", "n", i)) for i in (0, 1)])
+            check(isinstance(acks[0], log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
+            if damage is None:
+                tl = wc.service.sealer.tenant("t1")
+                check(tl.size == 7 and any("2 leaves past the last fsync" in r for r in tl.repairs)
+                      and len(list(wc.dir.glob(f"{st.LEAVES}.torn-*"))) == 1,
+                      f"leaves never fsynced are cut at the reopen, and the repair is listed ({tl.size}, {tl.repairs})")
+            return operate(wc)
+        wc = WaitCase(f"unfinished{n}", "forward", False)
+        (expect_sealed if damage is None else expect_halt)(wc, f"an unfinished write; {what}", unfinished)
+
+    def torn_write(wc: WaitCase) -> dict:            # half a leaf in the file, and the undo fails too
+        real = log_store._write_all
+
+        def half(f, data: bytes) -> None:
+            real(f, data[:len(data) // 2])
+            raise OSError(5, "Input/output error")
+
+        def no_undo(tl: log_store.TenantLog, f, size: int, name: str, exc: BaseException) -> None:
+            tl._poisoned = "test: a failed write that could not be undone"
+        with mock.patch.object(log_store.TenantLog, "_undo", no_undo), mock.patch.object(log_store, "_write_all", half):
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        return operate(wc)
+    expect_sealed(WaitCase("torn-write", "forward", False), "a torn write", torn_write)
+
+    def failed_fsync(wc: WaitCase) -> dict:
+        real, calls = log_store.os.fsync, []         # type: ignore[attr-defined,var-annotated]
+
+        def second_fails(fd: int) -> None:           # inputs.log, then leaves.bin
+            calls.append(fd)
+            if len(calls) == 2:
+                raise OSError(5, "Input/output error")
+            real(fd)
+        with mock.patch.object(log_store.os, "fsync", second_fails):    # type: ignore[attr-defined]
+            wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])
+        check(wc.service.counters["poison_reopens"] == 1, "a failed fsync: cut back and reopened")
+        return operate(wc)
+    expect_sealed(WaitCase("failed-fsync", "forward", False), "a failed fsync", failed_fsync)
+
+    wc = WaitCase("added", "forward", False)         # a leaf and its input that the sealer did not write
+    with open(wc.dir / st.LEAVES, "ab") as f:
+        f.write(sealing.leaf_hash(OTHER))
+    with open(wc.dir / st.INPUTS, "ab") as f:
+        f.write(st.input_line(7, OTHER))
+    expect_sealed(wc, "an entry added on disk is cut, not signed")
+
+    # library level: a gap that moved; a log no checkpoint covers yet; catch-up lines, fsynced or not
+    s, d = traded("reopen")
+    msg_ = raises(log_store.LogChanged, s.reopen, "t1")
+    check(msg_ is not None and st.INPUTS in msg_ and (d / log_store.HALT).exists(), f"a gap that moved: refused ({msg_})")
+    for gone in ((st.INPUTS,), (st.LEAVES, st.INPUTS)):
+        s = fresh(tmp / f"gone-{len(gone)}", defer_verify=True)
+        s.append("t1", [doc("t1", "x", 1)], T0)
+        d = s.tenant("t1").dir
+        s.tenant("t1").sync()
+        for name in gone:
+            (d / name).unlink()
+        msg_ = raises(log_store.LogChanged, s.reopen, "t1")
+        (d / log_store.HALT).unlink(missing_ok=True)
+        check(msg_ is not None and raises(log_store.LogChanged, s.open_all) is not None,
+              f"{' and '.join(gone)} gone before the first checkpoint: refused, no new log starts ({msg_})")
+    old_docs = [doc("t1", f"c{i}", 1) for i in range(5)]
+    s = legacy_log(tmp / "held-catchup", old_docs)
+    s.tenant("t1")
+    s.append("t1", [doc("t1", "new", 1)], T0)        # not fsynced yet
+    check(s.add_catchup("t1", [(4, old_docs[4]), (3, old_docs[3])], T0) == ["accepted"] * 2, "two lines caught up")
+    with mock.patch.object(log_store.os, "fsync", side_effect=OSError(5, "Input/output error")):    # type: ignore[attr-defined]
+        check(raises(log_store.LogPoisoned, s.add_catchup, "t1", [(2, old_docs[2])], T0) is not None, "a failed fsync")
+    tl = s.reopen("t1")
+    check((tl.size, tl.index.frontier) == (5, 3) and any("catch-up lines past the last fsync" in r for r in tl.repairs),
+          f"the reopen keeps the fsynced lines and cuts the leaf and the line that were not ({tl.size}, "
+          f"{tl.index.frontier}, {tl.repairs})")
+    s.add_catchup("t1", [(i, old_docs[i]) for i in (2, 1, 0)], T0)
+    s.checkpoint("t1", T0)
+    cp = latest(s.root, "t1")
+    check((cp["map_from"], cp["map_size"]) == (0, 5), f"and the catch-up goes on from there ({cp})")
+
+    # no false alarm: random runs of leaves, gaps, catch-up, restarts, reopens and unfinished writes; every
     # checkpoint is cut, and its map is the reference map of the leaves it covers
     rng = random.Random(355)
     for run in range(12):
@@ -992,7 +1219,7 @@ try:
         s.tenant("t1")
         taken: list[bytes] = list(old_docs)
         for turn in range(14):
-            did = rng.choice(["one", "some", "gap", "catch-up", "idle", "restart", "torn", "failed write"])
+            did = rng.choice(["one", "some", "gap", "catch-up", "idle", "restart", "torn", "failed write", "reopen"])
             tl = s.tenant("t1")
             new = [doc("t1", f"r{rng.randrange(30)}", 1000 * turn + i) for i in range(1 if did == "one" else 9)]
             if did in ("one", "some", "gap", "torn"):
@@ -1006,6 +1233,16 @@ try:
                 upto = tl.index.frontier
                 part = range(upto - 1, max(-1, upto - 1 - rng.randrange(1, 6)), -1)
                 check(s.add_catchup("t1", [(i, taken[i]) for i in part], T0) == ["accepted"] * len(part), "caught up")
+            elif did == "reopen":                  # after a stray byte, or leaves that were never fsynced
+                if rng.random() < 0.5:
+                    with open(d / rng.choice([p.name for p in d.iterdir() if p.name.endswith((".bin", ".log"))]), "ab") as f:
+                        f.write(b"\0")
+                else:
+                    with mock.patch.object(tile_store.DiskTree, "append_hashes", side_effect=OSError(28, "No space")):
+                        check(raises(log_store.LogPoisoned, s.append, "t1", new, T0) is not None, "an unfinished write")
+                taken = taken[:tl.durable_size]
+                check(raises(Exception, s.reopen, "t1") is None and s.tenant("t1").size == len(taken), "reopened")
+                tl = s.tenant("t1")
             elif did in ("torn", "restart"):
                 if did == "torn":                  # a crash: the last leaf half written, or its input
                     last = rng.choice([st.LEAVES, st.INPUTS])
@@ -1038,7 +1275,8 @@ print("[OK] ws10 seal index: map on disk = reference map after every checkpoint,
       "by the background verify; no checkpoint over a changed map record (entry, inner hash or pointer, sibling, root, "
       "swapped, any bit), through the service with HALT and across restarts; the reader refuses a changed path; "
       "unchanged logs give the same roots and map.bin bytes; no checkpoint over a waiting leaf or input changed on "
-      "disk (new and caught-up leaves, across a restart), and none refused in random runs with gaps, catch-up, "
-      "restarts and unfinished writes; crash cuts (leaves past inputs, inputs past leaves, "
+      "disk (new and caught-up leaves, across a restart), none refused in random runs with gaps, catch-up, "
+      "restarts, reopens and unfinished writes; a reopened log holds exactly what was fsynced, else it halts; crash "
+      "cuts (leaves past inputs, inputs past leaves, "
       "map past checkpoint); gap-free catch-up incl. a deleted newer receipt (no entry names the older "
       "version); catch-up handler; inputs_after")
