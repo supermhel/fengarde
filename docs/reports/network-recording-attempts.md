@@ -6,7 +6,7 @@ The first complete one counts, whatever it shows
 **real recording, own cloud lab, not independent**. All times are UTC.
 
 Machine A: one cloud session of the owner, KVM virtual machine, 4 CPUs (Intel Xeon, 2.10 GHz), 15.7 GiB RAM, kernel
-6.18.44, Docker Engine 29.10.2. It started again at 18:58 on 2026-12-24. A trial of the recipe on it, with the clock
+6.18.44, Docker Engine 29.10.2. It was freshly booted at 18:57 on 2026-12-24. A trial of the recipe on it, with the clock
 watch, passed afterwards (`20261224T190106Z-trial`).
 
 | Attempt | Line written | Commit of the recipe | Machine | Result |

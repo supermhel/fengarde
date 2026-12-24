@@ -5,11 +5,11 @@ Records the plan of
 reads the one packet file with Zeek and Suricata. Label of every result: **"real recording, own cloud lab, not
 independent"**. Since 2026-12-24 the recording is planned for a cloud machine (section 9 of the design).
 
-**Status, 2026-12-24: the trial passed twice, the recording has not been started.** Both trials ran on one Linux cloud
-machine: Zeek gave the long connection one `uid`, tcpdump dropped nothing, both sensors read the file to its end
-([report](../../docs/reports/network-lab-trial-2026-12-24.md)). The full plan (N2, N3, 37 minutes) and Docker Desktop
-on Windows have not run. No claim rests on a trial. CI still checks only made-up packet files and reads `compose.yml`
-as text.
+**Status, 2026-12-24: recorded.** The first attempt was complete and counts: 36 of 36 planned links, none wrong
+([report](../../docs/reports/network-recording-2026-12.md)). The gate of ADR-012 still says "not enough data", because
+the Windows half has not been recorded. Three trials passed before it
+([report of the first two](../../docs/reports/network-lab-trial-2026-12-24.md)). Docker Desktop on Windows has not run. CI
+still checks only made-up packet files and reads `compose.yml` as text.
 
 ## Prerequisites
 

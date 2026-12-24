@@ -6,6 +6,9 @@ machine of the [trials](../../reports/network-lab-trial-2026-12-24.md); when thi
 downloaded. Still open: the time of the capture, which waits for the control checks (section 9), and where the second
 copy of its files is kept (the report of the trials). No capture exists, and no claim changes with this note.
 
+**Recorded on 2026-12-24, after all of this was fixed:** the first attempt was complete
+([report](../../reports/network-recording-2026-12.md)).
+
 **Changed on 2026-12-24, before any recording: it runs on a cloud machine, not on the owner's PC. See section 9.**
 Where an earlier section says Docker Desktop, the PC or "own lab", section 9 applies. No pass mark changed.
 
