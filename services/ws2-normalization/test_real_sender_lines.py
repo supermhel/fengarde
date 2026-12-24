@@ -97,7 +97,7 @@ class TestRealSshdLines(unittest.TestCase):
 
     def test_other_session_lines_are_no_dead_letters_whatever_the_label(self):
         # a label no parser has (empty, or a plugin type ws2 lacks): the content picks linux_ssh, which models logins only
-        for line in NOT_A_LOGON + [l.replace("sshd-session[", "sshd[") for l in NOT_A_LOGON]:
+        for line in NOT_A_LOGON + [old.replace("sshd-session[", "sshd[") for old in NOT_A_LOGON]:
             for label in ("", "acme_plugin", "linux_ssh", "cisco_asa"):
                 with self.subTest(label=label, line=line):
                     event, errors = ws2.normalize_one({**_payload(line), "source_type": label})

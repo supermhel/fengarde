@@ -1,7 +1,7 @@
 # Real log senders against ws1, 2026-12-24
 
 rsyslog, syslog-ng, Fluent Bit and Vector, each with the configuration files of [docs/guides/shipping/](../guides/shipping/README.md),
-sent real `sshd` logins and other messages to ws1's listeners over UDP, TCP, TLS and HTTP. Before this run no real sender had been
+sent real `sshd` logins and other messages to ws1's listener code, running in a test process, over UDP, TCP, TLS and HTTP. Before this run no real sender had been
 tried on the RFC 5424 path, and the guides said that their TLS settings were untested.
 
 One command repeats it: `python tools/real_sender_check.py` (Docker needed, about 5 minutes).
@@ -12,7 +12,7 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
 |---|---|
 | Do rsyslog and syslog-ng work over UDP, TCP and TLS, in RFC 3164 and RFC 5424? | **Yes**, with the corrected files: every failed login read, both alerts raised, no dead letter. |
 | Did the guides work as written before this run? | **No.** Three of the documented configurations did not start or sent nothing, and the logins of OpenSSH 10.0 (Debian 13) sent by rsyslog or syslog-ng in RFC 3164 raised no alert. |
-| Fluent Bit and Vector from the systemd journal? | **Yes**, also with a client certificate over TLS. Fluent Bit loses bursts unless two limits of ws1 are raised; the guides now say so. |
+| Fluent Bit and Vector from the systemd journal? | **Yes**, also with a client certificate over TLS. Fluent Bit loses bursts unless ws1's request limits are changed; the guides now say so. |
 | Fluent Bit and Vector from Docker's container logs? | The lines arrive, but the logins of an `sshd` in a container are **not** recognised and raise no alert. |
 | A burst of 5,000 lines? | **Shed with ws1's defaults**, 2,000 events per second for all senders together. Complete with the spool (syslog) and the raised limits (HTTP), except where a relay is fed over UDP. |
 
@@ -28,6 +28,8 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
 | `sshd` and `logger`, Debian 12 | OpenSSH 9.2p1, `jenkins/ssh-agent:bookworm-jdk21` | `sha256:0965faef3eb2fae77b97982b1f357e34224dfd7b1b6d0c8a810adea1280f5fa6` |
 
 - Code: this branch with `main` at `a53149d1` merged in (`2aefa0b5`); the table is from two full runs on that state.
+  After an outside review, with `main` at `d391b03b` and the last parser fix (`2250d23f`), a full run with ws1's defaults again gave 29 of
+  29 cases as expected.
 - Linux cloud machine, 4 CPUs, Docker 29.10.2. Debian's package mirrors were not reachable, so all senders are vendor images.
 - ws1's own listener classes ran in one Python process with the defaults of `infra/docker-compose.yml`, on the memory bus. What
   arrived went through WS-2's `normalize_one` and WS-4's `Detector`. **It was not the compose stack.**
@@ -75,7 +77,10 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
   default listener expects lines. Every line arrives and none is read.
 - `*-docker`: each line of a message is a container log record of its own, and `sshd -e` in a container writes no `sshd[pid]:` in front.
   This was a documented limit before.
-- The burst numbers under ws1's defaults vary from run to run; the Docker recipe with Fluent Bit delivered 0 in four other runs.
+- The burst numbers under ws1's defaults vary from run to run. Fluent Bit was repeated most: from the journal 900, 3,000, 3,000,
+  3,000, 3,024, 3,100, 5,000 and 5,000 in eight runs; the same over TLS 2,962 to 3,064 in eight; the Docker recipe 0 in ten of twelve
+  runs, 1,300 and 1,400 in the other two. With the limits of the guide it was 5,000 in every run, also with
+  `INGEST_HTTP_MAX_CONCURRENT=4`, which the runs of the table did not have yet (three runs).
 - The two relays lost part of the burst even with the spool, a different part in every run (4,899 and 4,973 for rsyslog, 4,300 and 2,287
   for syslog-ng). ws1 shed nothing there, so the lines were lost on the UDP way to the relay or inside it. Not looked into further.
 - **Wrong certificate authority:** with a `server-ca.pem` that had not issued ws1's certificate, none of the four TLS senders
@@ -98,8 +103,11 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
 | ingest-http.md, Fluent Bit: `format ndjson` | Fluent Bit warns once and sends msgpack | `json_lines` |
 | syslog-ng over TCP and Vector from the journal: a message of several lines | Three frames; the second and third were dead letters | One line in the config writes each break as `#012`, as rsyslog does |
 | syslog-ng after a silent minute | Reconnects only after 60 s | `time-reopen(5)` |
-| Fluent Bit from the journal, burst | 900 of 5,000; the rest in one request that ws1 refused with `413` on every retry | Smaller requests (about 3,000 arrive), and the guides ask for ws1's two limits to be raised first (5,000 arrive) |
+| Fluent Bit from the journal, burst | 900 of 5,000; the rest in one request that ws1 refused with `413` on every retry | Smaller requests, which help but are no remedy (900 to 5,000 arrive); the guides ask for ws1's request limits to be changed first (5,000 arrive) |
 | No RFC 5424 sender configuration in any guide | | `rsyslog-forward-rfc5424.conf`, `syslog-ng-forward-rfc5424.conf` |
+| The compose command for an extra settings file named only the base file (written on this branch, found in review) | On a homelab installation it would publish UDP 5514 on all interfaces, switch both spools off and the mock events on (`docker compose config`) | The command keeps all `-f` files, and the two guides use two file names |
+| The Docker recipe promised `linux_ssh` for an `sshd` in a container | 0 of 12 logins read | The promise is gone; the guide says how to get them read |
+| The parser fix above: `sshd-session` lines that are no login, under a label that ws2 has no parser for (found in review) | Dead letter instead of a generic event | Generic event again, also for older `sshd` |
 | Guides called the rate limit "per source" | It is one budget for all senders of a tenant | Corrected in syslog-tcp.md and ingest-http.md |
 
 ## Larger faults, described only
@@ -109,15 +117,18 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
    requests reached about 4,000 records and 2.3 MB and it has no setting we found against that. Proposal: decide on a request as a whole
    before anything goes to the bus, let it overdraw the budget once, and raise the default size to 4 MiB. It changes a protective limit,
    so it needs a decision and tests of its own.
-2. **`infra/docker-compose.yml` does not pass on** `INGEST_HTTP_MAX_BODY_BYTES`, `INGEST_HTTP_MAX_EVENTS_PER_SEC` and
-   `SYSLOG_TCP_FRAMING`. The guides now show a second compose file. Passing them through with today's defaults would be simpler.
+2. **`infra/docker-compose.yml` does not pass on** `INGEST_HTTP_MAX_BODY_BYTES`, `INGEST_HTTP_MAX_EVENTS_PER_SEC`,
+   `INGEST_HTTP_MAX_CONCURRENT` and `SYSLOG_TCP_FRAMING`. The guides now show a second compose file. Passing them through with today's defaults would be simpler.
 3. **No spool in the base compose file**, so a burst over TCP or UDP is shed there. `infra/docker-compose.homelab.yml` has it on.
 4. **RFC 3164 time of a host that is not on UTC** is wrong by its offset for generic events. A time zone per sender would solve it; RFC 5424
    does already.
 5. **An `sshd` inside a container** is not recognised from Docker's log. It would need a rule for what a container runs.
 6. **sshd events do not name the host that reported them.** The line's host field is dropped by `linux_ssh`.
 7. **rsyslog cuts at 8 KB** unless the sender's main configuration says otherwise.
-8. **An octet-counting sender on the line-based listener** fills the dead-letter queue without a hint. ws1 could notice the leading count.
+8. **ws1 bounds the number of HTTP requests in memory, not their size together.** 16 requests of 8 MiB took 890 MiB, and with homelab's
+   512 MiB the kernel killed ws1. The guides now allow four at a time (about 250 MiB). A budget in bytes for all requests together would be
+   the better bound.
+9. **An octet-counting sender on the line-based listener** fills the dead-letter queue without a hint. ws1 could notice the leading count.
 
 ## Not proven
 
