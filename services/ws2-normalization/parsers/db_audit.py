@@ -25,6 +25,10 @@ understood, in any of the ways a supported database could read the text (_switch
 SET SESSION AUTHORIZATION DEFAULT are not: they only go
 back to the rights the login already had.
 
+A statement over _MAX_READ characters is not read: it is a privileged op if it holds "set" and "role" or
+"authorization", else the keyword classification applies, and the message says it was too long.
+Known limit: a setting name quoted any other way than "role" is not seen.
+
 Raw bus payload ``raw`` is a DB-audit event dict, e.g.::
 
     {"operation": "GRANT", "object": "customers", "user": "dba_svc",
@@ -134,6 +138,7 @@ class _Reading(NamedTuple):
     dollar: bool = False          # $tag$..$tag$ is a string
     executable: bool = False      # /*! .. */ is executed (MySQL)
     q_quote: bool = False         # q'[..]' (Oracle)
+    ansi_quotes: bool = False     # ".." is a name even where a backslash escapes in '..' (MySQL ANSI_QUOTES)
 
 
 _READINGS = (
@@ -141,16 +146,17 @@ _READINGS = (
     _Reading(nested=True, dollar=True, escapes=True),                            # .. with escape strings on
     _Reading(hash_comment=True, dash_any=False, escapes=True, executable=True),  # MySQL, MariaDB
     _Reading(hash_comment=True, dash_any=False, executable=True),                # .. NO_BACKSLASH_ESCAPES
+    _Reading(hash_comment=True, dash_any=False, escapes=True, executable=True, ansi_quotes=True),  # .. ANSI_QUOTES
     _Reading(nested=True, bracket_name=True),                                    # SQL Server
     _Reading(bracket_name=True),                                                 # SQLite
     _Reading(q_quote=True),                                                      # Oracle, DB2
     # No single database: a collector may join lines from several into one field.
-    _Reading(hash_comment=True, nested=True, bracket_name=True, dollar=True),
-    _Reading(hash_comment=True, escapes=True, bracket_name=True, dollar=True),
-    _Reading(dash_any=False, dollar=True, q_quote=True),
     _Reading(hash_comment=True, dash_any=False, escapes=True, dollar=True, q_quote=True),
 )
 
+# Reading costs about 30 microseconds a character in the worst case (a Python step per token, once per reading), and
+# the HTTP intake takes a statement of 1 MiB. Longer than this is not read: about 0.25 s at the limit.
+_MAX_READ = 8 * 1024
 _HEAD = 6   # no role switch needs more leading tokens than this
 _COMMENT_EDGE = re.compile(r"/\*|\*/")
 
@@ -175,7 +181,7 @@ def _token_pattern(how: _Reading) -> re.Pattern:
                       r"|(?P<delim>.).*?(?:(?P=delim)'|$))")
 
     def quoted(q: str) -> str:
-        if how.escapes:
+        if how.escapes and not (q == '"' and how.ansi_quotes):
             return rf"{q}[^{q}\\]*(?:(?:{q}{q}|\\.)[^{q}\\]*)*(?:{q}|\\?$)"
         return rf"{q}[^{q}]*(?:{q}{q}[^{q}]*)*(?:{q}|$)"
 
@@ -196,7 +202,8 @@ def _readings_for(sql: str) -> set[_Reading]:
     return {_Reading(hash_comment=how.hash_comment and "#" in sql, dash_any=how.dash_any or "--" not in sql,
                      escapes=how.escapes and "\\" in sql, nested=how.nested and "/*" in sql,
                      bracket_name=how.bracket_name and "[" in sql, dollar=how.dollar and "$" in sql,
-                     executable=how.executable and "/*" in sql, q_quote=how.q_quote and "q'" in sql)
+                     executable=how.executable and "/*" in sql, q_quote=how.q_quote and "q'" in sql,
+                     ansi_quotes=how.ansi_quotes and how.escapes and "\\" in sql and '"' in sql)
             for how in _READINGS}
 
 
@@ -233,13 +240,19 @@ def _statement_heads(sql: str, pattern: re.Pattern) -> Iterator[list[str]]:
         elif text == "]" and depth:
             depth -= 1
         if len(head) < _HEAD:
-            head.append("'" if kind == "string" else text)
+            # PostgreSQL lets the setting's name be quoted: SET "role" TO 'admin'.
+            head.append(("role" if text == '"role"' else "'") if kind == "string" else text)
     yield head
+
+
+def _names_a_switch(sql: str) -> bool:
+    """Without these words no reading can find a switch."""
+    return "set" in sql and ("role" in sql or "authorization" in sql)
 
 
 def _switches_role(sql: str) -> bool:
     """Does any statement, in any reading, begin by switching whose permissions apply?"""
-    if "set" not in sql or ("role" not in sql and "authorization" not in sql):
+    if not _names_a_switch(sql):
         return False
     for how in _readings_for(sql):
         for t in _statement_heads(sql, _token_pattern(how)):
@@ -253,6 +266,8 @@ def _switches_role(sql: str) -> bool:
                 if t[i:i + 1] != ["none"]:
                     return True
             elif t[i:i + 2] == ["session", "authorization"] and t[i + 2:i + 3] != ["default"]:
+                return True
+            elif t[i:i + 1] == ["session_authorization"] and t[i + 2:i + 3] != ["default"]:   # .. as a setting
                 return True
     return False
 
@@ -452,6 +467,8 @@ class _Statement:
 
 def _by_statement(operation: str) -> Optional[tuple[int, int]]:
     """(activity_id, severity) read from the statement(s), or None to keep the keyword classification."""
+    if len(operation) > _MAX_READ:   # too long to read: alert if it could be a role switch
+        return (5, SEV_BY_CATEGORY["privilege"]) if _names_a_switch(operation) else None
     if _switches_role(operation):
         return 5, SEV_BY_CATEGORY["privilege"]
     statements = _statements(operation)
@@ -505,6 +522,8 @@ class DbAuditParser(Parser):
                5: "ran a privileged op on"}[activity_id]
         message = f"{rec.get('operation') or 'DB op'}: {user or '?'} {verb} " \
                   f"{db_object or 'database'}"
+        if len(operation) > _MAX_READ:
+            message += " (statement too long to read)"
 
         event = self.base_event(
             class_uid=_CLASS,

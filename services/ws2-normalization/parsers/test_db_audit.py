@@ -6,8 +6,10 @@ Run with:
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent.parent
@@ -15,6 +17,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(SERVICES))
 
 from shared.ocsf import validate  # noqa: E402
+from parsers import db_audit  # noqa: E402
 from parsers.db_audit import DbAuditParser, _switches_role  # noqa: E402
 
 PARSER = DbAuditParser()
@@ -206,6 +209,52 @@ class TestDbAuditParser(unittest.TestCase):
         for construct in ("'{}'", '"{}"', "`{}`", "[{}]", "1 /* {} */", "1 -- {}\n"):
             with self.subTest(construct=construct):
                 self.assertFalse(_switches_role(f"select {construct.format('x; set role admin')}"))
+
+    def test_every_reading_catches_a_statement_that_no_other_does(self):
+        only_one = (
+            """select q'!\\'[#; set role admin\"""",                 # PostgreSQL
+            """select "\\""*/#; set role admin""",                  # PostgreSQL, escape strings
+            """select x"\\"$$"/*!; set role admin\"""",             # MySQL
+            """select /*!'\\'; set role admin`""",                  # MySQL NO_BACKSLASH_ESCAPES
+            """select 'it\\'s' as "c:\\"; set role admin""",         # MySQL ANSI_QUOTES
+            """select ]$a$/*!]/*!*/q'!;*/; set role admin; /* ' \\" ` ] */""",  # SQL Server
+            """select /*/*xx'*/#q'!'; set role admin*/""",          # SQLite
+            """select [#$$; set role admin""",                      # Oracle
+            """select --/*!'*/; set role admin\"""",                  # mixed
+        )
+        readings = db_audit._READINGS
+        self.assertEqual(len(only_one), len(readings))
+        for i, op in enumerate(only_one):
+            with self.subTest(reading=i, op=op):
+                self.assertTrue(_switches_role(op))
+                with mock.patch.object(db_audit, "_READINGS", readings[:i] + readings[i + 1:]):
+                    self.assertFalse(_switches_role(op))
+
+    def test_a_quoted_setting_name_or_session_authorization_setting_alerts(self):
+        for op in ('SET "role" TO \'admin\'', "SET session_authorization = 'bob'",
+                   "SELECT 'it\\'s' AS \"c:\\\"; SET ROLE admin"):
+            with self.subTest(op=op):
+                self.assertIn(PRIV_RULE, _detect(op)[1])
+        self.assertNotIn(PRIV_RULE, _detect("SET session_authorization TO DEFAULT")[1])
+
+    def test_the_longest_statement_that_is_read_stays_fast(self):
+        start = "set role none;/**/ #\n-- \n\\ [] $$$$ q'!!' '' \"\" ``;"   # every reading differs
+        for unit in ("x;", "; ", ";", "#\n", "[;]", "$$;", "]]"):
+            op = (start + unit * db_audit._MAX_READ)[:db_audit._MAX_READ]
+            with self.subTest(unit=unit):
+                began = time.perf_counter()
+                db_audit._by_statement(op)
+                self.assertLess(time.perf_counter() - began, 5.0)     # about 0.25 s on a laptop
+
+    def test_a_statement_too_long_to_read_alerts_and_says_so(self):
+        op = "SELECT '" + "x" * db_audit._MAX_READ + " set role'"   # quiet if it were read
+        with mock.patch.object(db_audit, "_switches_role", side_effect=AssertionError("read")):
+            event, matched, _ = _detect(op)
+        self.assertIn(PRIV_RULE, matched)
+        self.assertIn("too long to read", event["message"])
+        event, matched, _ = _detect("INSERT INTO t VALUES " + "(1)," * db_audit._MAX_READ)
+        self.assertNotIn(PRIV_RULE, matched)
+        self.assertEqual(event["activity_id"], 2)
 
     def test_a_permission_word_in_a_comment_is_not_understood(self):
         ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]
