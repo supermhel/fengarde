@@ -47,21 +47,21 @@ def attach_ai(store, alert: dict) -> dict:
     ws5-ai/main.py::_alert_payload); detection alerts never carry `ai`. Same
     join as the console's attachAi.ts: match on event_ids, then
     trigger_event_id. Works on any StorageAdapter (find_alerts). An
-    event id is not unique across tenants: only a verdict of the alert's own
-    tenant is attached."""
+    event id is not unique across tenants: the lookup asks for the alert's own
+    tenant, and only a verdict of that tenant is attached."""
     if alert.get("ai"):
         return alert
     ids = [*(alert.get("event_ids") or []), alert.get("trigger_event_id")]
     # shortcut: cap at 200 ids (distinct-count alerts list counted values), raise if needed
     keys = [f"ai-{i}" for i in ids if i not in (None, "")][:200]
+    tenant = alert.get("tenant_id") or DEFAULT_TENANT
     try:
-        docs = store.find_alerts(keys) if keys else []
+        docs = store.find_alerts(keys, tenant_id=tenant) if keys else []
     except Exception as exc:  # noqa: BLE001 -- a lookup failure must not 500 report generation
         import logging
         logging.getLogger("ws3-indexer").warning(
             "attach_ai: AI verdict lookup failed, report will say no AI verdict: %s", exc)
         return alert
-    tenant = alert.get("tenant_id") or DEFAULT_TENANT
     for doc in docs:
         if doc.get("ai") and (doc.get("tenant_id") or DEFAULT_TENANT) == tenant:
             return {**alert, "ai": doc["ai"]}

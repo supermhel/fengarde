@@ -291,6 +291,64 @@ def test_foreign_id_is_answered_like_an_absent_one():
         srv.shutdown(); srv.server_close()
 
 
+class _LookupStore(MemoryStore):
+    """Notes every find_* call by name; `broken` names lookups that fail."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls: list[str] = []
+        self.broken: set[str] = set()
+
+    def __getattribute__(self, name):
+        attr = super().__getattribute__(name)
+        if not name.startswith("find_"):
+            return attr
+
+        def lookup(*args, **kwargs):
+            self.calls.append(name)
+            if name in self.broken:
+                raise RuntimeError(f"{name} failed")
+            return attr(*args, **kwargs)
+        return lookup
+
+
+def test_foreign_id_costs_the_same_lookups_as_an_absent_one():
+    """Same lookups on every id route, and so the same answer when one of them fails."""
+    store = _LookupStore()
+    _, users = _make_store_and_users()
+    _seed_one_of_each(store, "acme", "own")
+    _seed_one_of_each(store, "globex", "foreign")
+    srv, port = _serve(store, users)
+
+    def ask(method, path, body):
+        store.calls.clear()
+        return _raw(port, method, path, body, *who), sorted(store.calls)
+
+    try:
+        _, login, set_cookie = _request(port, "POST", "/auth/login",
+                                        {"username": "acme_analyst", "password": "pw-acme-1"})
+        who = _cookie_value(set_cookie), login["csrf_token"]
+        for method, path, body in _ID_ROUTES:
+            names = ["foreign", "foreign-gone"] if path == "/alerts/{}/report" else ["foreign"]
+            store.broken = set()
+            absent = ask(method, path.format("absent"), body)
+            for name in names:
+                got = ask(method, path.format(name), body)
+                check(got == absent, f"{method} {path}: {name} gives {got}, an absent id {absent}")
+            for lookup in sorted({"find_alert", "find_report", *absent[1]}):
+                store.broken = {lookup}
+                absent_err = ask(method, path.format("absent"), body)
+                for name in names:
+                    got = ask(method, path.format(name), body)
+                    check(got == absent_err,
+                          f"{method} {path}, {lookup} fails: {name} gives {got}, an absent id {absent_err}")
+        store.broken = {"find_alert"}
+        status = ask("GET", "/alerts/own/report", None)[0][0]
+        check(status == 500, f"control: a failing alert lookup must reach the route, got {status}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
 def test_id_route_table_covers_the_contract():
     """A new route with an id in the contract must be added to _ID_ROUTES."""
     spec = (HERE.parents[1] / "contracts" / "triage-api.yaml").read_text(encoding="utf-8")
@@ -530,6 +588,7 @@ def main():
     test_analyst_can_write_own_tenant()
     test_tenant_isolation_cross_tenant_404()
     test_foreign_id_is_answered_like_an_absent_one()
+    test_foreign_id_costs_the_same_lookups_as_an_absent_one()
     test_id_route_table_covers_the_contract()
     test_admin_can_access_any_tenant()
     test_rbac_off_by_default_no_auth_routes()

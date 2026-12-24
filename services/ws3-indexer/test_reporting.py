@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import reporting  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from storage.opensearch import OpenSearchStore  # noqa: E402
 from shared.users import UserStore  # noqa: E402
 import triage_api  # noqa: E402
 
@@ -103,6 +104,40 @@ def test_template_backend_renders_and_validates():
         "alert_id": "ai-evt-1", "tenant_id": "acme", "event_ids": ["evt-1"], "ai": {"verdict": "own"}})
     check(reporting.attach_ai(acme_store, dict(_ALERT, tenant_id="acme")).get("ai") == {"verdict": "own"},
           "attach_ai must join a verdict of the alert's own tenant")
+
+
+def test_attach_ai_takes_the_own_verdict_when_two_tenants_have_one():
+    def verdict_of(tenant):
+        doc = {"alert_id": "ai-evt-1", "event_ids": ["evt-1"], "ai": {"verdict": tenant or "default"}}
+        return {**doc, "tenant_id": tenant} if tenant else doc
+
+    index_of = {"acme": "alerts-acme-2026.01.01", "globex": "alerts-globex-2026.01.01", None: "alerts-2026.01.01"}
+    for order in (["acme", "globex", None], [None, "globex", "acme"]):
+        store = MemoryStore()
+        for tenant in order:
+            store.index(index_of[tenant], "ai-evt-1", verdict_of(tenant))
+        for tenant in order:
+            alert = dict(_ALERT, tenant_id=tenant) if tenant else _ALERT
+            got = reporting.attach_ai(store, alert).get("ai")
+            check(got == {"verdict": tenant or "default"},
+                  f"stored in the order {order}: an alert of {tenant} must get its own verdict, got {got}")
+
+
+def test_opensearch_find_alerts_filters_by_tenant_in_the_query():
+    """The filter is part of the query: afterwards the size limit or the dedup by id could have dropped the doc."""
+    bodies = []
+    store = OpenSearchStore(url="http://fake:9200")
+    store._request = lambda method, path, body=None, **kw: (bodies.append(body), {"hits": {"hits": []}})[1]
+    store.find_alerts(["a"])
+    store.find_alerts(["a"], tenant_id="acme")
+    store.find_alerts(["a"], tenant_id="default")
+    ids = {"terms": {"_id": ["a"]}}
+    check(bodies[0]["query"] == ids, f"without a tenant the query stays as it was, got {bodies[0]['query']}")
+    check(bodies[1]["query"] == {"bool": {"filter": [ids, {"term": {"tenant_id": "acme"}}]}},
+          f"the tenant must be a filter of the query, got {bodies[1]['query']}")
+    check(bodies[2]["query"] == {"bool": {"filter": [ids, {"bool": {"should": [
+        {"term": {"tenant_id": "default"}}, {"bool": {"must_not": [{"exists": {"field": "tenant_id"}}]}}]}}]}},
+          f"the default tenant includes docs without the field, got {bodies[2]['query']}")
 
 
 def test_validator_rejects_non_draft_status():
@@ -389,6 +424,8 @@ def test_report_index_precreated_at_startup():
 
 def main():
     test_template_backend_renders_and_validates()
+    test_attach_ai_takes_the_own_verdict_when_two_tenants_have_one()
+    test_opensearch_find_alerts_filters_by_tenant_in_the_query()
     test_validator_rejects_non_draft_status()
     test_validator_rejects_missing_disclaimer()
     test_validator_accepts_missing_citations_as_additive()
