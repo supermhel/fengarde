@@ -1,0 +1,200 @@
+# The sealer upgrade on a live stack, 2026-12-24
+
+The one-time step for a sealing log from before the signed tail (ADR-013 Amendment 3, PR #363), run on a real Compose
+stack for the first time: "Upgrading a store from before the signed tail" in `services/ws10-sealer/INTERFACE.md`. Two
+full runs, the second from an empty engine. All times UTC. Outputs are copied from the transcripts and shortened to the
+decisive lines. Product code was not changed.
+
+## Verdict
+
+**The upgrade works.** In both runs the new version refused the old store without changing it, `--accept-unsigned`
+listed it, `--yes` accepted it, and WS-10 then verified the log in full and went on signing. No leaf was lost, and no
+restart needed the command again.
+
+**The guide did not work as it was written.** Its command was right, but steps around it were missing or wrong; they are
+corrected in the same change (section 6). Run 2 followed the corrected text word for word.
+
+| Check | Run 1 | Run 2 |
+|---|---|---|
+| Old store before the upgrade | 996 leaves, 140 of them waiting for a checkpoint | 563 leaves, 132 waiting |
+| First start of the new version without the command | refused, exit 2, store unchanged | refused, exit 2 |
+| `--accept-unsigned` | listed 1 log, store unchanged | listed 1 log, store unchanged |
+| `--accept-unsigned --yes` | accepted 1 log | accepted 1 log |
+| Start | verified 996 leaves in full | verified 563 leaves in full |
+| Next checkpoint (with what waited on the bus) | 1197 leaves | 753 leaves |
+| Alert blocks sealed before the upgrade | all 26 still `sealed` | all 6 still `sealed` |
+| New alerts | sealed | sealed |
+| Restart with leaves waiting | no command needed (226 waiting) | no command needed (225 waiting) |
+| Old version on the upgraded store | refused, store unchanged | not repeated |
+| Old version on the copy | verified 996 leaves, went on signing | verified 563 leaves, went on signing |
+
+## 1. Machine
+
+Cloud virtual machine, Linux 6.18.44 x86_64, Ubuntu 24.04.5, 4 CPUs, 15.7 GiB RAM, no swap, Docker Engine 29.10.2, Compose
+v5.8.1. `vm.max_map_count` was 65530; `make preflight` refused that, and passed after it was set to 262144.
+
+Two things of this machine needed an overlay file that is **not in the repository**:
+
+- **Image builds:** the network re-signs TLS, so the builds used the same base images (same digests) with the network's
+  certificate authority added. TLS checks stayed on, and no Dockerfile was changed.
+- **OpenSearch without locked memory** (`bootstrap.memory_lock=false`, 8 MiB limit): the machine's root may not raise that
+  limit.
+
+`make up` names its compose file itself, so its recipe, `docker compose up -d`, was run with the overlay. Everything else
+is the shipped `infra/docker-compose.yml` with project name `infra`, sealing on, which is its default.
+
+## 2. Versions
+
+| | Commit | |
+|---|---|---|
+| Last release, `v0.13.0` | `6bfee469` | **Cannot seal:** it has the hash library, but no WS-10 service in its compose file. Not started |
+| "Before", both runs | `1adf5bdf` | The last commit on `main` before #363 |
+| "After", run 1 | `d44b1581` | `main` when the work started |
+| "After", run 2 | `a53149d1` | `main` had moved (#377, #378, #379). In WS-10 only the Dockerfile differs, by the licence file |
+
+So a store that needs this step comes from a checkout of `main`, not from a release.
+
+## 3. Every attempt
+
+| | What | Result |
+|---|---|---|
+| Run 1, attempt 1 | `make up` on the old version | Failed: OpenSearch did not start (`error setting rlimit type 8: operation not permitted`). Overlay added (section 1) |
+| Run 1, attempt 2 | Plain `docker compose up -d`, old version, empty volumes | Stack up, 574 leaves sealed, but all 4 evidence exports refused with 409. Cause: section 7. Volumes removed |
+| Run 1, attempt 3 | Provisioning first, then the stack | Complete, 07:51 to 08:01 |
+| Run 2, attempt 1 | All images, volumes and the build cache removed, new clone; plain `up -d` | The cause of section 7 again. Volumes removed |
+| Run 2, attempt 2 | Provisioning first, then the stack | Complete, 08:03 to 08:10 |
+
+"Provisioning first" is `docker compose up -d provision`, `docker compose wait provision`, `docker compose up -d`.
+
+Events came from `tools/console_tour_traffic.py` (sshd failures, DNS queries, firewall lines over UDP syslog), one source
+address for each incident, partly with longer pauses between the lines.
+
+## 4. The upgrade
+
+**Before (run 1).** 856 leaves, all under 2 checkpoints (newest 07:54:31, tree size 856); 37 alerts, 400 events, 6
+incidents. The evidence package of each incident was exported. Then more events, so that leaves waited: 996 leaves, 140
+waiting. Run 2: 431 leaves, 1 checkpoint (08:05:01), 14 alerts, 3 incidents, then 563 leaves, 132 waiting.
+
+**The copy** (step 3), with `ws10-sealer` stopped:
+
+```sh
+mkdir -p stage/seal-log
+docker run --rm -v infra_seal-log:/src:ro -v "$PWD/stage/seal-log":/dst alpine cp -a /src/. /dst/
+```
+
+**First start without the command.** Not a step of the guide; done on purpose:
+
+```
+ws10-sealer: refusing to start: a stored log does not verify; not starting (the store holds logs without a signed tail
+record. Either WS-10 was upgraded and this store needs `main.py --accept-unsigned` once, or the records were removed:
+only you know which (INTERFACE.md, The signed tail))
+```
+
+Exit code 2. As a service, Compose restarted it 8 times in 15 seconds. The files in the store were identical before and
+after (MD5). 201 new leaves waited on the bus and were sealed later.
+
+**The list** (`docker compose run --rm ws10-sealer python main.py --accept-unsigned`), exit 0, store unchanged:
+
+```
+Logs without a signed tail record in /var/lib/fengarde/seal: 1
+  tenant 'default': 996 leaves, 140 wait for a checkpoint, last checkpoint 2026-12-24 07:54:31 UTC
+What waits for a checkpoint is accepted as it stands, once. [...]
+Nothing was changed. To accept them, run the same command with --yes.
+```
+
+**With `--yes`**, exit 0: the same list, then `Accepted 1 log(s). Start WS-10.` There was nothing to cut, so no `done:`
+line. The store then held the tail record `tail.sig` and the marker file.
+
+**Start** (`docker compose up -d ws10-sealer`): `log verified in full; signing checkpoints`, 996 leaves, 2 checkpoints.
+The next checkpoint covered 1197 leaves. The metric `tail_cut_leaves` stayed 0.
+
+**The other services.** `docker compose up -d` alone left ws2, ws3 and ws4 on the images of the old version.
+`docker compose up -d --build` replaced them.
+
+**The whole stack first** (`docs/guides/upgrade.md`, tried in run 2): `down`, new checkout, `up -d --build`. The sealer
+refused and restarted in a loop, the other services came up. Going on at step 2 of the sealer's guide worked: 740 leaves,
+142 waiting, accepted, verified, next checkpoint at 981.
+
+**The command on an old image** (step 1 left out, run 2): the old version ignores the option, logs `sealer started` and
+keeps running, as the guide says.
+
+## 5. After the upgrade
+
+**Evidence.** Packages were checked with `fengarde-verify --trusted-key`:
+
+| | Packages | Alert blocks | Exit code |
+|---|---|---|---|
+| Run 1, exported before the upgrade, checked before and after it | 6 | 26 of 26 `sealed` | 3 |
+| Run 1, exported after it | 9 | 42 of 42 `sealed` | 3 |
+| Run 2, exported before, checked before and after | 3 | 6 of 6 `sealed` | 3 |
+| Run 2, exported after | 6 | 14 of 14 `sealed` | 3 |
+
+Exit code 3 is `superseded`, "neither a pass nor tamper" (ADR-013): some event blocks of each package have that status.
+**No package of these runs ended with exit code 0, before the upgrade or after it.** The upgrade did not change it: all
+494 alert and event blocks of run 1's first packages, and all 186 of run 2's, had the same status when their incidents
+were exported again after the upgrade.
+
+**Restart.** `docker compose restart ws10-sealer` with 226 (run 2: 225) leaves waiting, and in run 1 also `down` and
+`up -d`: WS-10 verified the log and went on signing, with no command.
+
+**The way back.** The old version refuses the upgraded store and does not change it:
+
+```
+refusing to start: a stored log does not verify; not starting
+(/var/lib/fengarde/seal/00000000000000000000000000000000 has a tenant directory's name but is not a directory)
+```
+
+With the copy put back into the emptied volume it starts, verifies and signs. The price, which the guide did not state:
+
+- Incidents from before the copy verify as before.
+- Documents sealed after the copy are `unsealed`, and their packages fail (exit code 1). Run 1: 71 of 100 blocks in one
+  package. The packages exported before going back still verify.
+- A new incident is sealed again. In run 2 one new incident failed all the same: its alerts also cite 8 events from the
+  lost time.
+- The checkpoints of the upgraded store stay in OpenSearch, beside the new ones.
+
+The restored store can be upgraded again with the same steps (both runs).
+
+## 6. What was corrected
+
+`services/ws10-sealer/INTERFACE.md`:
+
+- **"Start WS-10" had no command.** `docker compose start` is wrong here: it starts the old container with the old image,
+  which refuses in a loop. Now `docker compose up -d ws10-sealer`, with that warning.
+- **The copy had no command**, and nothing said that the signing key is not in it.
+- **Going back had no steps** and did not say what is lost. Both added, with the need to empty the volume first.
+- The other services need `up -d --build`; what to do if the whole stack was upgraded first.
+- What the command really prints: Compose's own lines first, `done:` only if there was something to do.
+
+`docs/guides/upgrade.md`:
+
+- `git pull --ff-only` fails on a checkout that sits on a tag ("You are not currently on a branch"). Now
+  `git fetch --tags origin`.
+- `up -d` without `--build` starts the old images. `--build` added.
+- The sealing log and its key were missing from the backup table and steps, and the sealer's one-time step was not
+  mentioned.
+
+## 7. Found on the way, not changed
+
+**A fresh start can break the evidence export for that day.** In the base compose file `ws3-indexer` does not wait for
+`provision`, which installs the index templates (`infra/docker-compose.homelab.yml` does wait). On this fast machine the
+receipts index was created first in 3 of 3 plain starts on empty volumes, twice on the old version and once on
+`a53149d1`. Its ids were then mapped as `text`, the exact lookups found nothing, and in the attempt where packages were
+exported all 4 were refused with 409 as changed after sealing, although nothing had been changed. An upgrade is not
+affected: the templates are already in the volume.
+
+One finding for the owner, not described here.
+
+## 8. What this does not prove
+
+- **Another machine.** One cloud VM, with the overlay of section 1. Memory locking for OpenSearch was off.
+- **A large store.** At most 1,459 leaves and one tenant. How long the command and the full verify take on millions of
+  leaves was not measured.
+- **The hardened profile and the HA profile.** Only the base compose file was run.
+- **A store that needs repair.** `--yes` had nothing to cut, move or write again and was not interrupted; `--tenant` was
+  not used; no log was refused. Those cases are tested without Docker only.
+- **Images from a registry.** All images were built from the checkout.
+- **Windows and macOS** commands for the copy.
+- **Losing the signing key.** The key stayed in its volume; restoring it was not tried.
+
+At the end the stack was stopped and all its volumes were removed.

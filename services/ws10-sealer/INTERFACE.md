@@ -20,18 +20,54 @@ and are sealed afterwards.
 2. **Stop WS-10** (`docker compose stop ws10-sealer`). Otherwise Compose restarts the refused sealer in a loop, and each
    try takes the store lock.
 3. Copy the store if you may want to go back. **There is no way back to an older WS-10 on the same store,** only to a
-   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it.
+   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it. The store is the volume
+   `<project>_seal-log` (`docker volume ls` shows the name; without `-p` the project is `infra`):
+
+   ```sh
+   mkdir -p stage/seal-log
+   docker run --rm -v <project>_seal-log:/src:ro -v "$PWD/stage/seal-log":/dst alpine cp -a /src/. /dst/
+   ```
+
+   The upgrade does not change the signing key (volume `<project>_seal-key`), and this copy does not hold it.
 4. List what would be accepted; this changes nothing:
    `docker compose run --rm ws10-sealer python main.py --accept-unsigned`. For each log it prints the leaves, how many
    of them wait for a checkpoint, the time of the last one, and everything that `--yes` would cut, move or write again
    (`with --yes: ...`). What waits is accepted as it stands: nothing on disk can show whether it is right.
-   The first line starts with `Logs without a signed tail record`, and the command ends by itself. **If the log line
-   `sealer started` appears instead and the command keeps running, the image is an old one:** it ignored the option and
-   runs as the old service. Stop it with Ctrl-C and go back to step 1.
+   After Compose's own lines about containers, the output starts with `Logs without a signed tail record`, and the
+   command ends by itself. **If the log line `sealer started` appears instead and the command keeps running, the image
+   is an old one:** it ignored the option and runs as the old service. Stop it with Ctrl-C and go back to step 1.
    If it stops at one of the logs, see "When the command refuses a log" (The signed tail, below).
-5. The same command with `--yes`. It prints the same list, then what it did (`done: ...`). If it is interrupted, or
-   stops at an error, run it again.
-6. Start WS-10.
+5. The same command with `--yes`. It prints the same list, a line `done: ...` for everything it cut, moved or wrote
+   again (none if the list showed no `with --yes: ...`), and at the end `Accepted N log(s). Start WS-10.` If it is
+   interrupted, or stops at an error, run it again.
+6. Start WS-10 from the new image: `docker compose up -d ws10-sealer`. **Not `docker compose start`:** that starts the
+   old container, with the old image, and it refuses the store (`... has a tenant directory's name but is not a
+   directory`). Nothing is lost then: run `up -d`. The log shows `log verified in full; signing checkpoints` with the
+   number of leaves, and what waited on the bus is sealed.
+7. The steps above replace only `ws10-sealer`. For the other services: `docker compose up -d --build`. Without `--build`
+   Compose keeps the images it built from the old version.
+
+If you upgraded the whole stack first (step 7 before step 1), the sealer refuses and restarts in a loop, and the store is
+not changed: go on at step 2.
+
+**Going back to the copy.** Everything sealed after the copy is lost to the log: those documents are not sealed again,
+their evidence blocks read `unsealed`, and `fengarde-verify` with a trusted key fails their packages, and also the package
+of a later incident if one of its alerts cites an event from that time. So first export the evidence packages you need (an
+exported package keeps verifying), and keep the upgraded store, which is the only log of that time. Its later checkpoints
+stay in OpenSearch, beside those that the older WS-10 now signs from the copy on. Then, with the older version checked out:
+
+```sh
+docker compose stop ws10-sealer
+mkdir -p stage/seal-log-upgraded
+docker run --rm -v <project>_seal-log:/src:ro -v "$PWD/stage/seal-log-upgraded":/dst alpine cp -a /src/. /dst/
+# empties the volume first: with the new marker left in it, the older WS-10 refuses to start
+docker run --rm -v <project>_seal-log:/dst -v "$PWD/stage/seal-log":/src:ro alpine \
+    sh -c 'find /dst -mindepth 1 -delete && cp -a /src/. /dst/'
+docker compose up -d --build
+```
+
+A later upgrade of that store starts again at step 1. These steps were run on a live stack
+(`docs/reports/sealer-upgrade-live-2026-12-24.md`, with what that run does not prove).
 
 Run it only for an upgrade that you know about. If a start asks for it at any other time, the records of this store
 were removed: find out why first. A new store needs nothing.

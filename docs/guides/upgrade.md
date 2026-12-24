@@ -16,21 +16,26 @@ whatever the hosting style.
 > users and read restored data (evidence: `docs/reports/live-verification-2026-11-19.md`
 > section 4, on branch `live-2026-11-19`; it lands with that integration). That
 > run found the Windows Git Bash defect and the persistence defects documented
-> below. **Still untested: a Linux host (the primary commands below were not the
-> ones executed; the Windows variant was) and the HA profile
-> (`infra/docker-compose.ha.yml`).** Rehearse on a throwaway stack before
-> relying on it.
+> below. On 2026-12-24 a **Linux** host ran the upgrade itself and the copy out and
+> back for one volume, the sealer's `seal-log`
+> (`docs/reports/sealer-upgrade-live-2026-12-24.md`). **Still untested: the other
+> volumes' commands on Linux, `backup.py` / `restore.py` against a live Linux
+> stack, and the HA profile (`infra/docker-compose.ha.yml`).** Rehearse on a
+> throwaway stack before relying on it.
 
 ## What the default compose actually persists (read before backing up)
 
-On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log is a
-persistent store you can back up.** The other examples in this runbook
+On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log and the
+evidence sealer's log and key are persistent stores you can back up**, and
+`backup.py` covers only the first. The other examples in this runbook
 (`rbac.sqlite`, `inventory.db`, a spool file) exist only after you opt in with
 the settings below (an overlay or `infra/.env`):
 
 | store | setting that makes it persistent | default on the shipped compose |
 |---|---|---|
 | WS-3 audit log | `FENGARDE_AUDIT_LOG=/app/ws3-indexer/data/audit.jsonl` | **set** (volume `ws3-indexer-data`) |
+| WS-10 sealing log | always on disk (volume `seal-log`); `backup.py` does not cover it, copy the volume with `ws10-sealer` stopped (step 2 below) | **set** |
+| WS-10 signing key | always on disk (volume `seal-key`); not covered by `backup.py` either. A secret: whoever has it can sign checkpoints. Keep a copy apart from the log's | **set** |
 | RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the line is commented out in the compose; RBAC is disabled and no DB exists |
 | WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **not passed**: WS-6 runs on `:memory:`, nothing on disk |
 | WS-1 spool (e.g. HTTP ingest) | a `*_SPOOL_PATH` file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **not passed through** by the compose (for example `INGEST_HTTP_SPOOL_PATH`; the syslog one is only a commented example), so it needs an overlay |
@@ -63,7 +68,7 @@ under an **Upgrade notes** heading (added by the release-prep commit):
 
 ### Upgrade notes
 - None (no schema/migration/backward-incompatible changes).
-  Steps: stop the stack, `git pull` to the tag, restart, verify.
+  Steps: stop the stack, check out the tag, start it with `up -d --build`, verify.
 - If a release DOES change something:
   - "Breaks: ..." or "Migrates: ..." with the exact command/step an operator
     must run (e.g. a SQLite schema migration the service applies on first
@@ -100,11 +105,15 @@ mkdir -p stage/ws3 stage/inventory stage/spool
 docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$PWD/stage/ws3":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_inventory-data:/src:ro   -v "$PWD/stage/inventory":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_ws1-spool:/src:ro        -v "$PWD/stage/spool":/dst alpine cp -a /src/. /dst/
+#    The evidence sealer's log is not in backup.py's archive: this copy IS the
+#    backup. Leave its owner as it is (no chown), it goes back with `cp -a`.
+mkdir -p stage/seal-log
+docker run --rm -v <project>_seal-log:/src:ro         -v "$PWD/stage/seal-log":/dst alpine cp -a /src/. /dst/
 
 #    `cp -a` keeps the container owner (uid 10001), so the host user cannot
 #    read the copies and backup.py would fail with PermissionError. Hand the
-#    staging copies to yourself first:
-sudo chown -R "$(id -u):$(id -g)" stage
+#    staging copies to yourself first (not stage/seal-log):
+sudo chown -R "$(id -u):$(id -g)" stage/ws3 stage/inventory stage/spool
 
 #    WINDOWS (Git Bash) VARIANT -- the three commands above do NOT work there.
 #    MSYS rewrites the in-container `/src/.` into
@@ -142,8 +151,16 @@ python tools/backup.py --out ./backups \
 #     this archive -- see "Honest scope".)
 
 # 3. pull the new release (image hashes pinned per tag) and start
-git pull --ff-only && git checkout v0.x.y
-docker compose -f infra/docker-compose.yml -f <overlays...> up -d
+#    `--build` is needed: the images are built from the checkout, and without it
+#    Compose starts the ones it built from the old version, with no message.
+git fetch --tags origin && git checkout v0.x.y
+docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
+
+#    One time only: an evidence sealer (ws10-sealer) store from before the signed
+#    tail (ADR-013 Amendment 3) needs a command now. Until then ws10-sealer
+#    restarts in a loop ("refusing to start") and nothing is sealed. Go on at
+#    step 2 of "Upgrading a store from before the signed tail" in
+#    services/ws10-sealer/INTERFACE.md.
 
 # 4. verify: console loads, /api/ops/ws* all healthy, a test ingest round-trips
 ```
@@ -172,6 +189,10 @@ Two independent layers; use the one that matches why you are backing out.
    If the failed release's notes list **any** "Migrates:" entry, the new
    release has already rewritten that store on first start and the previous
    images may not read it: skip this layer and use the data restore (2).
+   This holds for the evidence sealer too: once `--accept-unsigned --yes` has
+   run, an older `ws10-sealer` refuses the store. The way back is the copy of
+   `seal-log` from before, and what was sealed since is lost to the log: see
+   "Going back to the copy" in `services/ws10-sealer/INTERFACE.md`.
 
 2. **Data restore (backup-then-restore).** If state must go back to before the
    upgrade -- the archive from `tools/backup.py`:
@@ -267,8 +288,10 @@ manifest records the release it was taken on (`fengarde_release`, from
 - **OpenSearch** events/alerts/reports: use OpenSearch's own snapshot
   repository (https://opensearch.org/docs/latest/tuning-your-cluster/availability-and-recovery/snapshots/).
 - **Redis** bus streams, detection-window and entity state: use Redis RDB/AOF.
+- **The evidence sealer's log and key** (volumes `seal-log`, `seal-key`): copy the
+  volumes yourself, with `ws10-sealer` stopped.
 - **`FENGARDE_GEOIP_PATH`** operator GeoIP map: copy it yourself.
-- Docker volumes themselves: extraction/re-injection is manual (above; run once on Windows Docker Desktop, single stack; not on Linux or HA).
+- Docker volumes themselves: extraction/re-injection is manual (above; run once on Windows Docker Desktop, single stack; on Linux only for `seal-log`; not on HA).
 - Spool files that do not exist yet (they are created on first shed).
 
 Consistency: SQLite stores are snapshotted with SQLite's backup API; the
