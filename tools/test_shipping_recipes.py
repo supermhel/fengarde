@@ -8,12 +8,14 @@ lists every recipe, every named source_type is registered, adapter-fixture
 samples equal the adapter module's constant, fenced config blocks stay
 byte-identical to docs/guides/shipping/configs/, every config sits in a labelled fence
 of its owning doc, and HTTP configs carry the source_type / X-Fengarde-Shipper
-the samples claim while syslog configs target TCP 5515 (drift fails).
+the samples claim while syslog configs target TCP 5515, and the `*-tls.*` configs ws1's
+client-certificate listeners 6514 / 8555 with both sides checked (drift fails).
 
 NOT proven here: that Vector / Fluent Bit / rsyslog / syslog-ng accept the
 configs or emit the sample shapes (this test runs none of them). They were linted and run live once by hand
 (2026-11-05, container images; pihole-v6.dnsmasq.txt is a capture from the pihole/pihole image);
-see the Verification log in docs/guides/shipping/README.md.
+see the Verification log in docs/guides/shipping/README.md. The Linux configs for sshd, Docker, forwarding, relaying
+and TLS can be run again with tools/real_sender_check.py (needs Docker).
 
 Run: python tools/test_shipping_recipes.py
 """

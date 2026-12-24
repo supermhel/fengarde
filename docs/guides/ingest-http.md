@@ -28,8 +28,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   `413`. A malformed line never aborts the batch: it is counted in `skipped`
   with its error in `errors` (first 20).
 * Rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s for all HTTP senders of the tenant together,
-  same token-bucket machinery as the syslog listener, keyed by device label or
-  client IP; under a per-sender token by sender and label) →
+  same token-bucket machinery as the syslog listener; a cap per source is
+  optional, see below) →
   `429` when any record was shed.
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
@@ -297,9 +297,9 @@ Measured on 2026-12-24 with 5,000 lines written within 3 s:
 
 | Shipper | ws1's default limits | ws1's limits raised as below |
 |---|---|---|
-| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 3,000 arrived, the other 2,000 were one request that got `413` again and again | 5,000 arrived once, in 4 s |
-| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 arrived | 5,000 arrived once, in 3 s |
-| Vector `http` sink with `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` ([tls-senders.md](shipping/tls-senders.md)) | 5,000 arrived once, in 6 s | not needed |
+| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 3,000 arrived, the other 2,000 were in one request that got `413` again and again | 5,000 arrived once, in 4 s |
+| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 in four runs, 1,300 in a fifth | 5,000 arrived once, in 4 s |
+| Vector `http` sink with `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` ([tls-senders.md](shipping/tls-senders.md)) | 5,000 arrived once, in 5 s | not needed |
 
 Fluent Bit 5.2.2 has no setting we found that keeps a request under a given size; it filled requests with 4,000 records. **Raise
 both limits before you connect Fluent Bit.** `infra/docker-compose.yml` does not pass them on, so put them into a file of your own:

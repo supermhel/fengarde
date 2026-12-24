@@ -55,7 +55,7 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
 | connection silent past the idle timeout | closed, `tcp_syslog_idle_closed`; the sender reconnects for its next message (syslog-ng after `time-reopen` seconds, 60 by default) |
-| rate limit (default 2000/s for all syslog senders together; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up). With `SYSLOG_SPOOL_PATH` they go to the spool and arrive a little later: 5,000 lines at once from each of four senders all arrived within 6 s; without a spool a single such burst lost more than half |
+| rate limit (default 2000/s for all syslog senders together; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up). With `SYSLOG_SPOOL_PATH` they go to the spool and arrive a little later: 5,000 lines at once from each of four senders all arrived within 12 s. Without a spool each of the four lost 2,800 to 4,600 of them, and a sender that had the whole budget to itself 1,100 to 1,800 |
 | bus down | `SYSLOG_TCP_SPOOL_PATH` accepts to the bounded spool; without it, dropped+counted |
 
 ## rsyslog (newline, the listener default)
@@ -127,8 +127,9 @@ most 7 days before and 1 day after receipt, else receipt time: the index is name
 must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
 
 rsyslog, syslog-ng and real sshd logins were run against ws1's listeners over UDP, TCP and TLS on 2026-12-24
-([report](../reports/real-syslog-senders-2026-12-24.md)). The gate's own test sends hand-written lines in process
-(`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.
+([report](../reports/real-syslog-senders-2026-12-24.md)). The gate's own tests send
+lines in process (`services/ws2-normalization/test_rfc5424.py`, and lines of real senders in `test_real_sender_lines.py`).
+Neither was run on the compose stack.
 `ruggedcom_ros` reads such a line too when APP is nil (`-`): the ROS documents describe RFC 3164 only, so this is
 the case of a relay that re-frames the message. A line with a program name, or with an RFC 3164 header left inside
 MSG, is not read as ROS. Lines passed on by a

@@ -15,6 +15,7 @@ run() { # tool, config file (basename), command... ; each tool runs with the con
   if ! command -v "$tool" >/dev/null 2>&1; then echo "SKIP $name ($tool not installed)"; return; fi
   case "$name" in
     fluent-bit-windows.conf) [ "$OS" = windows ] || { echo "SKIP $name (Windows-only winevtlog input; this is $OS)"; return; } ;;
+    syslog-ng-tls.conf) [ -r /etc/fengarde-tls/server-ca.pem ] || { echo "SKIP $name (needs its certificates in /etc/fengarde-tls)"; return; } ;;
     *journald*) [ "$OS" = linux ] || { echo "SKIP $name (needs a systemd journal; this is $OS)"; return; } ;;
   esac
   local out
