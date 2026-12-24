@@ -126,7 +126,7 @@ empty volumes.
 | `ws3-data` | audit log, optional RBAC sqlite | audit trail / users |
 | `tenants` | per-tenant rule on/off files written by the console | rule toggles |
 | `inventory` | WS-6 device inventory | discovered assets |
-| `ws1-spool` | zero-loss syslog spool (enabled by this override) | events buffered while the bus was down |
+| `ws1-spool` | syslog and HTTP ingest spools (enabled by this override), 64 MiB each: a line that no longer fits is lost and counted | events buffered while the bus was down |
 | `seal-log` | the evidence sealer's log: hashes and signed checkpoints | the proof for everything sealed so far; evidence packages exported later no longer verify |
 | `seal-key` | the sealer's private signing key | the sealer cannot go on with its log; whoever **has** the key can sign checkpoints |
 
@@ -358,7 +358,7 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the zero-loss spool actually draining after a bus outage (it is switched
+  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the spool actually draining after a bus outage (it is switched
   on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their

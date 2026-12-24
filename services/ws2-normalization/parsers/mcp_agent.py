@@ -107,7 +107,8 @@ def _tokenize(tool: str) -> list:
 # catching every secret-shaped filename.
 _CREDENTIAL_PATH_PATTERNS = re.compile(
     r"(\.env\b|id_rsa|id_ed25519|\.aws[/\\]credentials|\.ssh[/\\]|"
-    r"secrets?\.(ya?ml|json|txt)|credentials\.(ya?ml|json)|\.pem$|\.key$|"
+    r"secrets?\.(ya?ml|json|txt)|credentials\.(ya?ml|json)|\.pem(?![\w-])|"
+    r"[/\\][\w.-]{0,100}\.key(?![\w=(\[]|\s*[=(\[])|"
     r"\.kube[/\\]config|\.netrc\b|tokens?\.(ya?ml|json|txt)\b)",
     re.IGNORECASE,
 )
@@ -151,10 +152,29 @@ _INJECTION_PATTERNS = re.compile(
 # same discipline as the credential/injection patterns above.
 _DESTRUCTIVE_COMMAND_PATTERNS = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|"
-    r"drop\s+(table|database|schema)|truncate\s+table|delete\s+from\s+\w+\s*;?\s*$|"
+    r"drop\s+(table|database|schema)|truncate\s+table|"
     r"format\s+[a-z]:|mkfs(\.\w+)?\s+/dev|:\(\)\{\s*:\|:&\s*\};:)",
     re.IGNORECASE,
 )
+
+# Whether these two are catastrophic depends on where they end: "DELETE FROM users" empties a table, "delete from users
+# where id = 7" does not, and "truncate" is also an ordinary word. So they are searched in each argument value by itself
+# (until 2026-12-24 in all of them joined, where any later argument hid them). A name may be qualified and quoted; the
+# statement ends at ";", at a closing quote (psql -c "...") or at the end of the value, and TRUNCATE must also begin one.
+_SQL_NAME = r"[\w.`\"\[\]]{1,200}"
+_SQL_END = r"(\s+(cascade|restrict|(restart|continue)\s+identity))*\s*(;|--|['\"]|$)"
+_VALUE_END_CREDENTIAL = re.compile(r"\.key\s*$", re.IGNORECASE)
+_VALUE_DESTRUCTIVE = re.compile(
+    r"(\bdelete\s+from\s+(only\s+)?" + _SQL_NAME + r"\s*(;|--|['\"]|$)|"
+    r"(^|[;'\"])\s*truncate\s+(only\s+)?" + _SQL_NAME + _SQL_END + r")",
+    re.IGNORECASE,
+)
+
+
+def _any_value(pattern: re.Pattern, values: list) -> bool:
+    """Does the pattern match in one of the argument values, or in one decoded reading of it?"""
+    return any(pattern.search(text) for value in values for text in [value, *_decoded_variants(value)])
+
 
 _MAX_ARGS_CHARS = 2000  # arguments are attacker-controlled -- cap, never eval.
 # The heuristic scan reads further than the stored excerpt: with the scan capped
@@ -376,17 +396,21 @@ class McpAgentParser(Parser):
 
         egress_domain = self._egress_domain(str(tool), arguments)
         scan_parts = [_scan_text(args_full[:_MAX_SCAN_CHARS])]
-        if not isinstance(arguments, str):
-            leaves: list = []
+        leaves: list = []
+        if isinstance(arguments, str):
+            leaves.append(arguments[:_MAX_SCAN_CHARS])
+        else:
             _leaf_strings(arguments, leaves, _MAX_SCAN_CHARS)
             scan_parts.append(_scan_text("\n".join(leaves)))
         scan_text = "\n".join(scan_parts)
         unmapped: dict = {"mcp": {
             "session_id": session,
             "server": server,
-            "credential_path_access": bool(_CREDENTIAL_PATH_PATTERNS.search(scan_text)),
+            "credential_path_access": bool(_CREDENTIAL_PATH_PATTERNS.search(scan_text))
+            or _any_value(_VALUE_END_CREDENTIAL, leaves),
             "injection_indicator": bool(_INJECTION_PATTERNS.search(scan_text)),
-            "destructive_command_indicator": bool(_DESTRUCTIVE_COMMAND_PATTERNS.search(scan_text)),
+            "destructive_command_indicator": bool(_DESTRUCTIVE_COMMAND_PATTERNS.search(scan_text))
+            or _any_value(_VALUE_DESTRUCTIVE, leaves),
             "is_egress_call": egress_domain is not None,
             "args_truncated": len(args_full) > _MAX_SCAN_CHARS,
         }}

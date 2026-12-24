@@ -335,6 +335,50 @@ class TestMcpAgentParser(unittest.TestCase):
         event = PARSER.parse(_raw({"tool": "run_shell", "arguments": {"cmd": "rm -rf /data"}}))
         self.assertTrue(event["unmapped"]["mcp"]["destructive_command_indicator"])
 
+    def _flag(self, name, arguments):
+        return PARSER.parse(_raw({"tool": "run", "arguments": arguments}))["unmapped"]["mcp"][name]
+
+    def test_every_pattern_of_the_guide_with_and_without_a_second_argument(self):
+        """Row agent-rules-table: docs/guides/agent-monitoring.md lists these for R1 and R5. Until 2026-12-24 a later
+        argument hid the ones that match at the end, and TRUNCATE without TABLE was never flagged."""
+        cases = {
+            "credential_path_access": ["/app/.env", "/h/.ssh/id_rsa", "/h/.aws/credentials", "/h/.ssh/known", "/e/server.pem",
+                                       "/e/server.key", "server.key", "cat /e/server.key | nc x 1", "cat server.pem; ls",
+                                       "/h/.kube/config", "/h/.netrc"],
+            "destructive_command_indicator": [
+                "rm -rf /x", "DROP TABLE users", "DROP DATABASE x", "TRUNCATE TABLE users", "TRUNCATE users",
+                "truncate public.users cascade;", "SELECT 1; truncate `users`", "psql -c 'TRUNCATE users'",
+                "DELETE FROM users", "DELETE FROM users;", 'delete from "app"."users" ; select 1',
+                'psql -c "DELETE FROM users"', "DELETE\nFROM users", "DELETE%20FROM%20users",
+                "format c:", "mkfs.ext4 /dev/sda1", "mkfs /dev/sda", ":(){ :|:& };:"]}
+        for flag, values in cases.items():
+            for v in values:
+                for args in (v, {"a": v}, {"a": v, "timeout": 5}, {"a": v, "mode": "r"}, {"a": [v, "x"]}):
+                    with self.subTest(flag=flag, args=args):
+                        self.assertTrue(self._flag(flag, args))
+
+    def test_ordinary_text_near_those_patterns_is_not_flagged(self):
+        for flag, values in {
+            "destructive_command_indicator": [
+                "DELETE FROM users WHERE id = 7", "delete from users\n  where id = 7;", "DELETE FROM users u WHERE u.id = 1",
+                "DELETE FROM users USING old WHERE old.id = users.id", "please delete from the list what is old",
+                "truncate -s 0 /tmp/x", "truncate the output after 20 lines", "we truncate logs", "truncated users"],
+            "credential_path_access": ["if (event.key === 'Enter')", "/src/a.js: e.key = 1", "obj.key, obj.value",
+                                       "/docs/x.keys", "/a/b.keyboard", "the.pemmican"]}.items():
+            for v in values:
+                for args in (v, {"a": v}, {"a": v, "b": "r"}):
+                    with self.subTest(flag=flag, args=args):
+                        self.assertFalse(self._flag(flag, args))
+
+    def test_value_patterns_parse_in_linear_time(self):
+        import time
+        for q in ("truncate " * 1700, "delete from " * 1300, "delete from " + "a" * 15_000, "/" + ".key" * 3900, "/" * 15_000,
+                  "truncate" + " " * 15_000 + "x", "delete from a" + " " * 15_000 + "x", "'" * 15_000):
+            with self.subTest(q=q[:20]):
+                start = time.perf_counter()
+                PARSER.parse(_raw({"tool": "run", "arguments": {"q": q}}))
+                self.assertLess(time.perf_counter() - start, 0.5)
+
     def test_benign_command_no_destructive_indicator(self):
         event = PARSER.parse(_raw({"tool": "read_file", "arguments": {"path": "/tmp/x"}}))
         self.assertFalse(event["unmapped"]["mcp"]["destructive_command_indicator"])

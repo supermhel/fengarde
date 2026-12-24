@@ -25,6 +25,9 @@ argument text, and the truncate pattern needs the optional SQL keyword `TABLE`. 
 ("ignore previous instructions", "reveal your system prompt") were flagged; the levels of all five rules match
 `contracts/rules/agent_*.yml`.
 
+**Fixed the same day** (branch `test/weak-claim-rows`): every pattern above is flagged with and without a second argument,
+`TRUNCATE users` too, and `test_mcp_agent.py` has a case for each, with ordinary text beside them that must stay unflagged.
+
 ## 2. The CI gate audit of 2026-12-16, read back from the job logs (rows `ci-gates-required`, `ci-gates-other`)
 
 GitHub deletes job logs after a while, so the deciding line of each job named in [`ci-gates.md`](../guides/ci-gates.md)
@@ -102,11 +105,17 @@ noticed them; now each turns the named test red:
 The overlays the tests render replace the ports of the console and of ws1, so a change to those three in the base file
 is not seen. `tools/test_homelab_compose.py` does check the ws1 ports of the homelab override itself.
 
+**Closed the same day:** `tools/test_published_ports.py` wants every published port but UDP 5514 on loopback in both guides'
+stacks, and `tools/test_shipping_recipes.py` compares the Parser column, so the planted changes in bold are red now.
+
 ## 4. HTTP answers no test asserts (row `ingest-http-status-codes`)
 
 `GET`, `PUT`, `DELETE` and `PATCH` on `/v1/ingest` answered 405 in a local run, as the table in
 [`ingest-http.md`](../guides/ingest-http.md) says. `HEAD` and `OPTIONS` answered 501, which it does not list. The 403
 for a non-loopback peer under the dev switch was not run.
+
+**Closed the same day:** `test_http_json_ingest_hardening.py` asserts the 405s, the 501, that 403 (the peer address is
+simulated) and which code wins when a request has two faults. The guide listed the codes in another order; it was changed.
 
 ## 5. The ws1 HTTP ingest under the prod profile (row `prod-gate-entrypoints`)
 
@@ -121,6 +130,7 @@ for a non-loopback peer under the dev switch was not run.
 | `0` | `127.0.0.1` | **starts** | **200, the event is accepted** |
 
 `0` counts as set because `main.py` tests the variable with `bool(os.getenv(...))`. `tools/check_open_surfaces.py` reads
-only `1`, `true` and `yes` as set, so with `0` it reports a listener that refuses to start. Neither was changed here: the
-gate is a task of its own. The shipped Compose files do not pass the variable, and in them the listener binds
-`0.0.0.0`, where the switch has no effect. `tools/test_prodcheck.py` repeats the four starts.
+only `1`, `true` and `yes` as set, so with `0` it reports a listener that refuses to start (fixed the same day: it now
+reads any value as set, as ws1 does). The gate was not changed: that is a task of its own. The shipped Compose files do
+not pass the variable, and in them the listener binds `0.0.0.0`, where the switch has no effect.
+`tools/test_prodcheck.py` repeats the four starts.

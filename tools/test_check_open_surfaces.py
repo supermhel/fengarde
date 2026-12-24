@@ -53,6 +53,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import check_open_surfaces as cos  # noqa: E402
+import md_tables  # noqa: E402
 import hardened_env  # noqa: E402
 
 FAILS: list[str] = []
@@ -899,13 +900,119 @@ def test_opensearch_start_period() -> None:
               f"{profile}: effective opensearch healthcheck start_period {hc.get('start_period')!r} < {want}s")
 
 
+def test_dev_switch_any_value() -> None:
+    """ws1 reads FENGARDE_INGEST_DEV_LOOPBACK with bool(os.getenv(...)): 0 turns it on too, only empty is off."""
+    for value, want in (("1", "OPEN"), ("0", "OPEN"), ("false", "OPEN"), (" ", "OPEN"), ("", "INFO")):
+        cfg = yaml_cfg("demo", {})
+        cfg["services"]["ws1-collectors"]["environment"] = {
+            **cos._env(cfg, "ws1-collectors"), "FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": value}
+        got = by_surface(cos.evaluate(cfg))["http-ingest-auth"].status
+        check(got == want, f"FENGARDE_INGEST_DEV_LOOPBACK={value!r}: {got}, want {want}")
+
+
+# Row hardened-profile-surfaces: which findings of the check each row of the table in docs/guides/hardened-profile.md is
+# about. A finding that no row takes, or a row that no finding backs, turns this red: add the row or the finding here.
+TABLE = {
+    "Published ports": {"published-on-all-interfaces", "port"},
+    "OpenSearch security plugin": {"opensearch-security"},
+    "OpenSearch TLS (HTTP and transport)": {"opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"},
+    "OpenSearch Dashboards": {"dashboards-security", "dashboards-cookie-password", "dashboards-password-option"},
+    "Volumes a demo run filled": {"volumes-from-demo"},
+    "Grafana (observability profile)": {"grafana-default-credential"},
+    "Console login (C1)": {"console-login", "console-mfa", "session-cookie-secure"},
+    "Prod start-up gate": {"prod-gate"},
+    "Redis `AUTH`": {"redis-auth"},
+    "HTTP ingest (WS-1)": {"http-ingest-auth"},
+    "Sender ids on the bus (ADR-012 S2)": {"sender-auth-integrity", "sender-tokens"},
+    "Client-certificate ingest (ADR-012 S2-M)": {"client-cert-ingest"},
+    "Inventory API (WS-6)": {"inventory-api-auth"},
+    "Rule files are executed": {"security-md-3"},
+    "Demo credentials": {"security-md-4"},
+    "Syslog UDP (unauthenticated)": {"syslog-udp"},
+    "LLM triage prompt injection": {"security-md-6"},
+    "Triage API (WS-3)": {"triage-api-auth"},
+    "Ingest spool in cleartext": {"spool-cleartext"},
+    "Webhooks": {"security-md-9"},
+    "API key pepper": {"api-key-pepper"},
+    "TLS": {"tls-edge"},
+    "`/metrics` endpoints": {"metrics-endpoints"},
+    "Modbus change ticket": {"security-md-12"},
+    "Reconstructed lineage state (WS-4)": {"security-md-13"},
+}
+
+
+def table_gaps(page: str, security: str) -> list[str]:
+    """Where the table of hardened-profile.md disagrees with the check's own findings, the files and SECURITY.md."""
+    header = ["§", "Surface", "Demo profile", "Hardened profile"]
+    rows = {r[1]: r for r in next(t.rows for t in md_tables.tables(page) if t.header == header)}
+    if rows.keys() != TABLE.keys():
+        return [f"rows and TABLE differ: {sorted(rows.keys() ^ TABLE.keys())}"]
+    demo, hard = yaml_cfg("demo", {}), yaml_cfg("hardened", secrets_env())
+    spooling = yaml_cfg("hardened", secrets_env())  # the spool finding exists only while a spool is on
+    spooling["services"]["ws1-collectors"]["environment"] = {
+        **cos._env(spooling, "ws1-collectors"), "SYSLOG_SPOOL_PATH": "/x"}
+    found: dict[str, dict[str, cos.Finding]] = {}
+    for name, cfg in (("spooling", spooling), ("demo", demo), ("hardened", hard)):
+        for f in cos.evaluate(cfg):
+            found.setdefault("port" if f.surface.startswith("port ") else f.surface, {})[name] = f
+    gaps = [f"no row for the finding {s}" for s in sorted(found.keys() - set().union(*TABLE.values()))]
+    gaps += [f"no finding for {s}" for s in sorted(set().union(*TABLE.values()) - found.keys())]
+    sections = set()
+    for surface, (sec, _, _, after) in rows.items():
+        nums = set(sec.split(", "))
+        sections |= nums
+        mine = [found[s] for s in TABLE[surface] if s in found]
+        if not {f.section for by in mine for f in by.values()} <= nums:
+            gaps.append(f"{surface}: § {sec}, the check says {sorted({f.section for by in mine for f in by.values()})}")
+        # a row may say "unchanged" or "off" exactly when the check closes nothing for it; the credentials row states a habit
+        closes = any(by["hardened"].status == "CLOSED" for by in mine if "hardened" in by)
+        if surface != "Demo credentials" and closes == bool(re.match(r"(unchanged|off)\b", after)):
+            gaps.append(f"{surface}: the check says the hardened profile {'closes' if closes else 'does not close'} it: {after!r}")
+    numbered = re.findall(r"(?m)^### (\d+)\.", security.split("\n## Threat boundary\n")[1].split("\n## ")[0])
+    if sections != set(numbered):
+        gaps.append(f"SECURITY.md has the sections {numbered}, the table {sorted(sections)}")
+
+    ports = rows["Published ports"][3]
+    want = {f"{p['host_ip']}:{p['published']}" for s in hard["services"].values() for p in cos._ports(s)}
+    if set(re.findall(r"`(127\.0\.0\.1:\d+)`", ports)) != want:
+        gaps.append(f"published ports: the files say {sorted(want)}, the table {ports!r}")
+    prod = {n for n in hard["services"] if cos._env(hard, n).get("FENGARDE_PROFILE") == "prod"}
+    words = "zero one two three four five six seven eight nine ten eleven twelve".split()
+    if prod != set(cos.GATED) or f"on all {words[len(cos.GATED)]} gated services" not in rows["Prod start-up gate"][3]:
+        gaps.append(f"gated services: {len(cos.GATED)} in the check, {len(prod)} under prod, the table says "
+                    f"{rows['Prod start-up gate'][3]!r}")
+    certs = (ROOT / "infra" / "opensearch" / "hardened-certs.sh").read_text(encoding="utf-8")
+    days = [re.search(rf"(?m)^{v}=(\d+)$", certs)[1] for v in ("LEAF_DAYS", "RENEW_DAYS")]  # type: ignore[index]
+    if "last {} days and are re-issued on a start within {} days of".format(*days) \
+            not in rows["OpenSearch TLS (HTTP and transport)"][3]:
+        gaps.append(f"certificate lifetime: the script says {days}")
+    roles = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
+    patterns = re.findall(r'"([^"]+)"', re.search(r"index_patterns: \[(.*)\]", roles)[1])  # type: ignore[index]
+    if f"read/write on {', '.join(f'`{p}`' for p in patterns)} only" not in rows["OpenSearch security plugin"][3]:
+        gaps.append(f"WS-3's index patterns: the script says {patterns}")
+    return gaps
+
+
+def test_table_of_surfaces() -> None:
+    page = (ROOT / "docs" / "guides" / "hardened-profile.md").read_text(encoding="utf-8")
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    check(table_gaps(page, security) == [], f"docs/guides/hardened-profile.md: {table_gaps(page, security)}")
+    for old, new in (("all nine gated", "all eight gated"), ("last 825 days", "last 365 days"), ("`seal-*` only;", "only;"),
+                     ("| 7 | Triage API", "| 6 | Triage API"), ("Prometheus `127.0.0.1:9090`", "Prometheus"),
+                     ("| off | required (`REDIS_PASSWORD`)", "| off | unchanged (`REDIS_PASSWORD`)"),
+                     ("| Webhooks | none configured | unchanged", "| Webhooks | none configured | closed")):
+        check(old in page and len(table_gaps(page.replace(old, new), security)) >= 1, f"control: {old!r} -> {new!r} not noticed")
+    check(table_gaps(page, security.replace("\n## Out of scope", "\n### 14. New\n\n## Out of scope")) != [],
+          "control: a new section of SECURITY.md is not noticed")
+
+
 if __name__ == "__main__":
     for fn in (test_opensearch_start_period, test_interpolation, test_demo, test_hardened, test_fail_closed,
                test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
                test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
-               test_client_cert_ingest):
+               test_client_cert_ingest, test_table_of_surfaces, test_dev_switch_any_value):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

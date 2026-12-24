@@ -186,19 +186,22 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 
 ## Response codes (precedence)
 
+If a request has two of these faults, the row further up answers. Two exceptions: a body that cannot be read or parsed (400)
+is only seen after its size (413), and a busy server answers 503 before it looks at anything.
+
 | Status | When | Body |
 |---|---|---|
-| 200 | processed; body carries counts | `{accepted, skipped, errors}` |
-| 202 | bus down, all records spooled | + `spooled`, `note` |
-| 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
-| 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
-| 401 | missing/wrong bearer token | `error` |
-| 403 | dev switch used from a non-loopback peer | `error` |
+| 405 | GET, PUT, PATCH or DELETE (any other method gets the Python server's own 501) | `error` |
 | 404 | wrong path | `error` |
-| 405 | non-POST method | `error` |
+| 401 | missing/wrong bearer token | `error` |
+| 403 | dev switch used from a non-loopback peer; on the client-certificate listener, a certificate that names no usable sender | `error` |
+| 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
 | 413 | body over `INGEST_HTTP_MAX_BODY_BYTES` | `error` |
-| 429 | per-source rate limit shed records | + `rate_limited` |
+| 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 503 | bus down, no spool (records dropped) or server busy | `error` |
+| 202 | bus down, all records spooled | + `spooled`, `note` |
+| 429 | per-source rate limit shed records | + `rate_limited` |
+| 200 | processed; body carries counts | `{accepted, skipped, errors}` |
 
 ## Verified against the compose stack
 

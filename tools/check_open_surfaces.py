@@ -704,7 +704,7 @@ def evaluate(cfg: dict) -> list[Finding]:
         ws1 = _env(cfg, "ws1-collectors")
         if ws1.get("FENGARDE_INGEST_TOKEN"):
             add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
-        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
+        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", ""):  # as ws1 reads it: any value, 0 included
             add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
         else:
             add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")

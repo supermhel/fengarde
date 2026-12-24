@@ -111,7 +111,7 @@ class BoundedSpool:
             # hit IsADirectoryError, caught by their own broad
             # `except OSError`, and no-op'd forever with zero error and zero
             # log -- a completely inert spool that LOOKED enabled ("syslog
-            # zero-loss spool enabled" logged at startup) while losing every
+            # syslog spool enabled" logged at startup) while losing every
             # event exactly as if it had never been turned on. Fail loud at
             # construction instead, same posture as RedisSessionStore
             # refusing to start without a signing secret -- a misconfigured

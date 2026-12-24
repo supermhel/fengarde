@@ -279,7 +279,7 @@ confirming the test actually measures concurrency control) — wired into CI's
 
 ### 8. On-disk spool (WS-1 B2) stores raw events in cleartext
 
-The opt-in zero-loss backpressure spool (`SYSLOG_SPOOL_PATH`, off by default)
+The opt-in, size-capped backpressure spool (`SYSLOG_SPOOL_PATH`, off by default)
 writes shed/undelivered raw syslog events to a local JSONL file, which can contain
 sensitive log content in cleartext. When you enable it, place the spool on a volume
 with restrictive filesystem permissions (not world-readable) and a retention
@@ -569,7 +569,7 @@ The following are **known** and **deferred** to later releases:
   this is addressed upstream. **Two related gaps closed 2026-08-21** (steps
   1-2 of a design scoped in `fengarde-sec`'s
   `docs/2026-08-06-ingestion-edge-redundancy.md`, private repo): (1) the
-  opt-in zero-loss spool (`SYSLOG_SPOOL_PATH`, §8 above) now mounts on a
+  opt-in, size-capped spool (`SYSLOG_SPOOL_PATH`, §8 above) now mounts on a
   named Docker volume (`ws1-spool`, `infra/docker-compose.yml`) instead of
   the container's writable layer — before this, an operator who enabled the
   spool without also hand-editing the compose file to add a volume mount got

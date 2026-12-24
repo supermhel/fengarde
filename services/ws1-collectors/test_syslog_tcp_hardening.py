@@ -13,7 +13,9 @@ Zero-infra (loopback, ephemeral port). Run: python services/ws1-collectors/test_
 from __future__ import annotations
 
 import os
+import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -106,6 +108,42 @@ class FlakyBus:
         if not self.up:
             raise ConnectionError("bus down (test)")
         self.got.append(payload)
+
+
+def defaults() -> None:
+    """The values docs/guides/syslog-tcp.md states, as main.py really builds the listener with nothing set: alone (the
+    UDP port cannot bind) and beside UDP, where the UDP listener's rate and dispatcher count."""
+    code = """
+import os, sys
+import main, collectors.syslog_tcp_server as t, collectors.syslog_udp_server as u
+class Tcp(t.SyslogTCPServer):
+    def __init__(self, bus, **kw):
+        d = kw["dispatcher"]
+        print("SEEN", kw["max_frame_bytes"], kw["max_connections"], kw["max_connections_per_peer"], kw["idle_timeout_s"],
+              kw["max_events_per_sec"], kw["framing"], kw["host"], kw["port"], kw["spool"], d is None, flush=True)
+        os._exit(0)
+t.SyslogTCPServer = main.SyslogTCPServer = Tcp
+class Udp(u.SyslogUDPServer):
+    def __init__(self, bus, **kw):
+        print("UDP", kw["max_events_per_sec"], flush=True)
+        if ALONE: raise OSError("no UDP (test)")
+        super().__init__(bus, **{**kw, "host": "127.0.0.1", "port": 0})
+u.SyslogUDPServer = Udp
+main.main()
+"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SYSLOG_", "INGEST_", "FENGARDE_"))}
+    env.update(BUS_BACKEND="memory", PYTHONPATH=os.pathsep.join([str(HERE), str(HERE.parent)]))
+    for alone in (True, False):
+        out = subprocess.run([sys.executable, "-c", code.replace("ALONE", str(alone))], env=env, cwd=HERE, timeout=60,
+                             capture_output=True, text=True).stdout.splitlines()
+        seen = [x for x in out if x.startswith(("SEEN", "UDP"))]
+        want = ["UDP 2000", f"SEEN 65536 64 16 30 2000 newline 127.0.0.1 5515 None {alone}"]
+        check([re.sub(r"\b(30|2000)\.0\b", r"\1", x) for x in seen] == want,
+              f"defaults of the TCP listener (alone: {alone}): {seen}, want {want}")
+    guide = (HERE.parents[1] / "docs" / "guides" / "syslog-tcp.md").read_text(encoding="utf-8")
+    for text in ("`SYSLOG_TCP_MAX_FRAME_BYTES` (65536)", "`SYSLOG_TCP_MAX_CONN_PER_PEER` (16)", "default 2000/s per source",
+                 "| `SYSLOG_TCP_MAX_CONNECTIONS` | `64` |", "| `SYSLOG_TCP_IDLE_TIMEOUT_S` | `30` |"):
+        check(text in guide, f"docs/guides/syslog-tcp.md no longer says {text!r}")
 
 
 def main() -> int:
@@ -267,6 +305,41 @@ def main() -> int:
     check(ok and len(buf) == 0 and srv.events_produced == 20000, f"20000 frames must all be dispatched, got {srv.events_produced}")
     check(dt < 5.0, f"framing 20000 frames took {dt:.2f}s; the remainder is being re-copied per frame")
     srv.stop()
+
+    # 8. an unfinished octet-counted frame at EOF is counted and not dispatched (row syslog-tcp-limits)
+    bus = FlakyBus()
+    bus.up = True
+    srv = SyslogTCPServer(bus, host="127.0.0.1", port=0, framing=FRAMING_OCTET)
+    srv.start()
+    try:
+        for data in (b"5 whole", b"20 cut short"):   # a complete frame plus a rest, then only a part
+            s = conn(srv.port)
+            s.sendall(data)
+            s.close()
+        check(wait_for(lambda: srv.events_conn_closed == 2), "both connections must reach EOF")
+        time.sleep(0.1)
+        check(srv.metrics().get("tcp_syslog_truncated_frames") == 1 and len(bus.got) == 1,
+              f"one of the two is unfinished: counted {srv.events_truncated_frames}, dispatched {len(bus.got)}")
+    finally:
+        srv.stop()
+
+    # 9. bus down and no spool: the line is dropped and counted, the connection stays up
+    bus = FlakyBus()
+    srv = SyslogTCPServer(bus, host="127.0.0.1", port=0)
+    srv.start()
+    try:
+        s = conn(srv.port)
+        s.sendall(b"lost one\nlost two\n")
+        check(wait_for(lambda: srv.events_dropped == 2) and srv.events_spooled == 0,
+              f"without a spool both lines are dropped and counted, got {srv.events_dropped} / {srv.events_spooled}")
+        bus.up = True
+        s.sendall(b"after\n")
+        check(wait_for(lambda: len(bus.got) == 1) and srv.events_dropped == 2, "the same connection goes on when the bus is back")
+        s.close()
+    finally:
+        srv.stop()
+
+    defaults()
 
     # 7. failed bind closes the socket
     a = SyslogTCPServer(Bus(), host="127.0.0.1", port=0)

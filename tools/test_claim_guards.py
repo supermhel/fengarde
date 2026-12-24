@@ -10,6 +10,8 @@ row's claim says, so the public text and the register have to change in the same
   notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
   cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
   upgrade-persistence  which stores persist on the shipped compose (docs/guides/upgrade.md)
+  console-views       the guide's table of console views is the console's navigation, and what it names in brackets
+                      is still used in the source of that view
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
 
@@ -223,6 +225,80 @@ def loadtest_sections_are_not_server_hardware():
     assert "shared cloud virtual machine, not a server" in sec10, "section 10 no longer says it ran on a shared cloud VM"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
+
+
+# What the table names in brackets behind a view -> what the view's source must still use for it.
+VIEW_FEATURES = {
+    "Alarms": {"triage": "api.setTriage(", "AI verdict": "<dt>{t.aiTriage}</dt>", '"why it fired"': "{t.why} ·",
+               "NIS2 draft": "runReport(true)"},
+    "Incidents": {"entity graph with event-time evidence": "<h2>{t.graph}</h2>", "evidence package": "{t.evidence}",
+                  "incident report": "{t.incidentReport}"},
+    "Events": {"query bar": "e_.query", "facets": "{facets.map(", "histogram": "label={e_.histogram}",
+               "raw/OCSF": "{t.raw}</button>"},
+    "Coverage": {"MITRE heatmap": "`tac${heat(n)}`", "all rules": "t.allRules",
+                 "per-tenant switch for admins": "{isAdmin && <td><button"},
+    "Sources": {"connect a device": "s.connect", "wait for its first event": "s.waiting("},
+    "Inventory": {"live asset record": "t.liveRecord", "add a device as admin": "{isAdmin && ("},
+    "Operations": {"service health": "t.healthy", "dead letters": "t.deadLettered", "Prometheus panel": "api.promTargets()"},
+    "Settings": {"users and notification channels": "{s.users} · {s.channels}", "admin only": "if (!isAdmin) return"},
+}
+
+
+@case
+def console_views_are_the_ones_the_guide_lists():
+    """console-views: groups, order and names of docs/guides/running-the-stack.md against App.tsx; the brackets by use."""
+    src = ROOT / "services" / "ws7-dashboard" / "app" / "src"
+    app = (src / "App.tsx").read_text(encoding="utf-8")
+    nav = app.split("const operate: Item[]", 1)[1].split("return (", 1)[0]
+    in_nav = {g: re.findall(r'\["(\w+)", t\.\1', nav.split(f"[t.{g}, [", 1)[1].split("\n", 1)[0]) for g in ("detect", "investigate")}
+    in_nav["operate"] = re.findall(r'\["(\w+)", t\.\1', nav.split("const groups", 1)[0])
+    guide = (ROOT / "docs" / "guides" / "running-the-stack.md").read_text(encoding="utf-8")
+    rows = {r[0].strip("*").lower(): r[1] for t in md_tables.tables(guide) if t.header == ["Group", "Views"] for r in t.rows}
+    listed = {g: [m.group(1).lower() for m in re.finditer(r"([A-Z]\w+)(?: \([^)]*\))?(?:, |$)", cell)]
+              for g, cell in rows.items() if g != "account"}
+    assert listed == in_nav, f"the guide lists {listed}, the navigation has {in_nav}"
+    assert "account" in rows and (src / "views" / "Account.tsx").is_file(), "the Account view or its row is gone"
+    assert sum(map(len, in_nav.values())) == 10 and "Eleven views (ten in the sidebar plus Account)" in guide
+    for name, brackets in re.findall(r"([A-Z]\w+) \(([^)]*)\)", " ".join(rows.values())):
+        assert brackets.split(", ") == list(VIEW_FEATURES[name]), f"{name}: the guide names {brackets!r}; add it to VIEW_FEATURES"
+        code = (src / "views" / f"{name}.tsx").read_text(encoding="utf-8")
+        gone = [f for f, use in VIEW_FEATURES[name].items() if use not in code]
+        assert not gone, f"{name}.tsx no longer shows {gone}, which the guide names"
+
+
+@case
+def sealer_verify_times_are_the_committed_ones():
+    """sealer-verify-time-linux: every range in the Linux table of docs/guides/sizing.md is the smallest and largest
+    value in the committed raw output, and the million-leaf and cold-cache figures below it are in there too."""
+    raw = (ROOT / "benchmark" / "raw" / "sealer-verify-2026-12-24-cloud.txt").read_text(encoding="utf-8")
+    assert "\nend: " in raw, "the raw output is cut off"
+    runs: dict[str, list[tuple[float, float]]] = {}
+    for args, out in re.findall(r"(?m)^\$ python3 \S+ --bench-docs (.*)\n(\[bench-docs\].*)$", raw):
+        cpu = [float(x) for x in re.findall(r"(?:verify ok|full open) \(cpu ([\d.]+) s", out)]
+        assert len(cpu) == 2, out
+        runs.setdefault(args, []).append((cpu[0], cpu[1]))
+
+    def span(values: list[float]) -> str:
+        nd = 2 if max(values) < 1 else 1
+        lo, hi = f"{min(values):.{nd}f}", f"{max(values):.{nd}f}"
+        return f"{lo} s" if lo == hi else f"{lo} to {hi} s"
+    guide = (ROOT / "docs" / "guides" / "sizing.md").read_text(encoding="utf-8")
+    table = next(t for t in md_tables.tables(guide) if "Full open, CPU time" in t.header)
+    args_of = {("1,000", "10,000", "1"): "1000", ("10,000", "10,000", "1"): "10000", ("100,000", "10,000", "1"): "100000",
+               ("100,000", "1,200", "2"): "100000 --per 1200 --versions 2", ("100,000", "1,000", "1"): "100000 --per 1000",
+               ("1,000,000", "10,000", "1"): "1000000"}
+    assert [tuple(r[:3]) for r in table.rows] == list(args_of), "the table's rows changed; adapt args_of"
+    for row in table.rows:
+        got = runs[args_of[(row[0], row[1], row[2])]]
+        want = [span([v for v, _ in got]), span([o for _, o in got])]
+        shown = [c.replace(" (one run)", "") for c in row[3:5]]
+        assert shown == want, f"{row[:3]}: the table says {shown}, the raw output {want}"
+        assert (" (one run)" in row[3]) == (len(got) == 1), f"{row[:3]}: {len(got)} run(s)"
+        leaves, per = int(row[0].replace(",", "")), [float(x) for x in re.findall(r"[\d.]+", row[5])]
+        for shown_per, cpu_s in zip((per[0], per[-1]), (min(v for v, _ in got), max(v for v, _ in got))):
+            assert abs(shown_per - cpu_s * 1e6 / leaves) <= 0.51, f"{row[:3]}: per million {row[5]}, measured {cpu_s * 1e6 / leaves}"
+    cold = runs["100000 --cold"]
+    assert f"With the files read from disk: {span([v for v, _ in cold])}" in " ".join(guide.split()), span([v for v, _ in cold])
 
 
 def main() -> int:

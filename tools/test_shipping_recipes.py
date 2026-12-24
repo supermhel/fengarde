@@ -202,6 +202,19 @@ def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) 
     return errs
 
 
+def check_parser_column(readme: str, want: dict[str, str]) -> list[str]:
+    """Drift errors: the Parser cell of each sample's README row names the parser the sample resolves to."""
+    table = next(t for t in md_tables.tables(readme) if t.header[:1] == ["Source / shipper"])
+    col, sample = next(i for i, h in enumerate(table.header) if h.startswith("Parser")), table.header.index("Sample checked")
+    got = {}
+    for r in table.rows:
+        name = re.search(r"samples/([\w.-]+)", r[sample])
+        first = re.match(r"`(\w+)`", r[col])
+        got[name[1] if name else r[sample]] = first[1] if first else r[col]
+    return [f"README table, {n}: Parser cell says {got.get(n)!r}, the sample resolves to {want.get(n)!r}"
+            for n in sorted(got.keys() | want.keys()) if got.get(n) != want.get(n)]
+
+
 def _sections(text: str) -> list[tuple[str, str]]:
     """(header, body) of every [section] with comment lines dropped (Fluent Bit ini and Vector toml)."""
     out: list[tuple[str, list[str]]] = []
@@ -312,6 +325,14 @@ def main() -> int:
         check(sample in doc_text, f"{label}: not referenced in {doc}")
         check(f"`{want_parser}`" in doc_text, f"{label}: {doc} does not name parser `{want_parser}`")
         check(sample in readme, f"{label}: missing from README table")
+
+    # the Parser column of the README table, first name in each cell, against what the samples really resolve to
+    want_cells = {c[0]: c[4] for c in CASES} | {PIHOLE_CAPTURE: "dns_query", WIN_CAPTURE: "windows_eventlog"}
+    for e in check_parser_column(readme, want_cells):
+        check(False, e)
+    wrong = readme.replace("| `n8n_audit` |", "| `generic_syslog` |")
+    check(any("n8n-audit.json" in e for e in check_parser_column(wrong, want_cells)),
+          "self-test: a wrong Parser cell not detected")
 
     # real capture (pihole/pihole 2026.10.1, scrubbed): every line through the Vector path (<30> prefix) and the Fluent Bit
     # path (header as observed); `query[...]` lines must become dns_query 4002 naming the queried host, nothing else may

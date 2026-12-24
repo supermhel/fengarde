@@ -91,6 +91,7 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 | 8080 | `ws7-dashboard` | FENGARDE alert console |
 | 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
 | 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/guides/syslog-tcp.md](syslog-tcp.md) |
+| 8554 | `ws1-collectors` | HTTP/JSON ingest, on `127.0.0.1` only by default; the listener starts only with a token set, see [docs/guides/ingest-http.md](ingest-http.md) |
 | 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
 | 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
 | 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
@@ -105,7 +106,7 @@ single-file UI at `/legacy/` was retired on 2026-10-20). Eleven views (ten in th
 
 | Group | Views |
 |---|---|
-| **Detect** | Overview, Alarms (triage, AI verdict, "why it fired", NIS2 draft), Incidents (causal graph, evidence package, incident report) |
+| **Detect** | Overview, Alarms (triage, AI verdict, "why it fired", NIS2 draft), Incidents (entity graph with event-time evidence, evidence package, incident report) |
 | **Investigate** | Events (query bar, facets, histogram, raw/OCSF), Coverage (MITRE heatmap, all rules, per-tenant switch for admins) |
 | **Operate** | Sources (connect a device, wait for its first event), Inventory (live asset record, add a device as admin), Operations (service health, dead letters, Prometheus panel), Audit, Settings (users and notification channels, admin only) |
 | **Account** | MFA enrolment |
