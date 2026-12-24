@@ -1,9 +1,10 @@
 # Actors and actions
 
 Who and what acts on a FENGARDE install, what each one can do, and which authentication the code really
-enforces. Checked against the code of `main` at `856fbd22` on 2026-12-24. This page says **what is enforced and
-what the default is**; the reasons and the known limits are in [SECURITY.md](../../SECURITY.md), the ports in
-[external-interfaces.md](external-interfaces.md), the risks in [threat-assessment.md](threat-assessment.md).
+enforces. Checked against the code of `main` at `d44b1581` on 2026-12-24. This page says **what is enforced and
+what the default is**; the reasons are in [SECURITY.md](../../SECURITY.md) and the
+[hardened profile guide](../guides/hardened-profile.md), the ports in [external-interfaces.md](external-interfaces.md),
+the risks in [threat-assessment.md](threat-assessment.md).
 
 **Two profiles.** "Demo" is `make up` (`infra/docker-compose.yml` alone, for synthetic data). "Hardened" is
 `make up-hardened` ([hardened-profile.md](../guides/hardened-profile.md)). Authentication is **off by default in the
@@ -26,11 +27,11 @@ users at all.
 
 | Actor | Authentication enforced | Default | What they can do |
 |---|---|---|---|
-| Anyone who reaches the console or WS-3, no RBAC, no key | none | **demo** | read all alerts, incidents, events, rules and the audit list; set triage states and notes; create reports |
+| Anyone who reaches the console or WS-3, no RBAC, no key | none | **demo** | read all alerts, incidents, events, rules and the audit list; set triage states and notes; create reports; through the console also read the inventory and the service metrics |
 | Anyone who reaches WS-3, no RBAC, key set | `FENGARDE_API_KEY` in `X-Api-Key`; one shared key, no person behind it | off | the same as above, with the key |
-| `read_only` user | session cookie after password login, own tenant only | hardened | read alerts, incidents, evidence packages, entities, events, rules, triage states and reports |
+| `read_only` user | session cookie after password login; own tenant only, **except the inventory** (below) | hardened | read alerts, incidents, evidence packages, entities, events, rules, triage states and reports; read the inventory |
 | `analyst` user | the same | hardened | also: set triage state and note, create alert and incident reports |
-| `admin` user | the same, plus a TOTP code when enrolled; TOTP is mandatory with `FENGARDE_REQUIRE_ADMIN_MFA` (hardened) | hardened | also: read every tenant, manage users, switch rules on and off per tenant, add an inventory device, list webhooks (without secrets), read the audit list, reset another user's TOTP, read service metrics through the console |
+| `admin` user | the same, plus a TOTP code when enrolled; TOTP is mandatory with `FENGARDE_REQUIRE_ADMIN_MFA` (hardened) | hardened | also: read every tenant (the inventory as below), manage users, switch rules on and off per tenant, add an inventory device, list webhooks (without secrets), read the audit list, reset another user's TOTP, read service metrics through the console |
 | Operator | none by FENGARDE: shell or Docker access to the host | always | everything: code, configuration, secrets, volumes, the sealing key |
 | Rule or plugin author | none by FENGARDE: their files are loaded from disk or from installed packages | always | their rule conditions and parser code run inside WS-4 and WS-2 with the rights of those services ([SECURITY.md](../../SECURITY.md) §3) |
 | Holder of an evidence package | not needed: checks offline with `fengarde-verify` | always | verify the package; with a pinned public key also the seal |
@@ -39,8 +40,18 @@ What holds for sessions: 8 hours, cookie `HttpOnly` and `SameSite=Strict`, `Secu
 need a CSRF token; 5 wrong logins lock a user name for 5 minutes (counted in memory); passwords are stored as
 scrypt hashes. A role that is too low gets 404, a missing login 401.
 
-With RBAC on, `FENGARDE_API_KEY` alone opens only `/auth/check`, `/auth/check-admin` and the `/dashboard/*` feeds
-(all tenants), and through the gates that use them the operator metrics. The other routes want a session.
+**The inventory is not separated by the tenant of the user.** For `/api/inventory/` the console only asks whether there
+is a valid session or key. It then calls WS-6 with one key of the server, so every session, whatever its role and tenant,
+sees what that key sees. With the default key that is tenant `default`
+([SECURITY.md](../../SECURITY.md) "Dashboard session gate").
+
+**What `FENGARDE_API_KEY` alone opens, with RBAC on:**
+
+- In WS-3: `/auth/check`, `/auth/check-admin` and the `/dashboard/*` feeds (all tenants). The other routes want a session.
+- Through the console, whose gates ask those two checks: the operator metrics and the inventory.
+- In WS-6, by default: reading and writing the inventory of tenant `default`. At its first start WS-6 takes the value over
+  as a read-write key, unless `FENGARDE_API_KEYS` names keys per tenant. It is also the inventory key that WS-3 and the
+  console use, unless `INVENTORY_API_KEY` is set.
 
 ### Actions on the WS-3 API by role
 
@@ -55,7 +66,7 @@ the code (`services/ws3-indexer/test_route_contract.py`).
 | Switch a rule for a tenant | `PUT /rules/{id}/enabled` | `admin` |
 | Manage users | `GET`/`POST /users`, `PATCH /users/{username}` | `admin` |
 | List webhooks, read the audit list | `GET /webhooks`, `GET /audit` | `admin` |
-| Add an inventory device | `POST /inventory/assets` | `admin` |
+| Add an inventory device; it is stored under the tenant of the server's inventory key, if that key belongs to one | `POST /inventory/assets` | `admin` |
 | Enrol or confirm TOTP | `POST /auth/mfa/enable`, `/auth/mfa/verify` | any user for the own account, `admin` for others; the caller's password is needed |
 
 ## Senders
@@ -83,17 +94,17 @@ defined in [`contracts/bus-topics.md`](../../contracts/bus-topics.md).
 |---|---|---|---|
 | WS-1 collectors | network input | `raw.events`, `assets.updates` | ingest tokens, sender signing key |
 | WS-2 normalization | `raw.events` | `normalized.events`, dead letters | sender signing key (to check) |
-| WS-3 indexer and API | `normalized.events`, `scored.events`, `ai.results`, `alerts`, `incidents`, `incident.graph`, `entity.updates`, `seal.checkpoints`, `seal.receipts` | OpenSearch, `seal.leaves`, `seal.catchup`, webhooks, tenant rule files, audit file, user database | OpenSearch user (hardened), API key, inventory key, webhook secrets |
+| WS-3 indexer and API | `normalized.events`, `scored.events`, `ai.results`, `alerts`, `incidents`, `incident.graph`, `entity.updates`, `seal.checkpoints`, `seal.receipts` | OpenSearch, `seal.leaves`, `seal.catchup`, webhooks, tenant rule files, audit file, user database | OpenSearch user (hardened), `FENGARDE_API_KEY`, inventory key (by default the same value), webhook secrets |
 | WS-4 detection | `normalized.events`, rule files | `scored.events`, `alerts`, `ai.requests` | none of its own |
 | WS-5 AI triage | `ai.requests` | `ai.results`, `alerts` | none of its own; calls an LLM only when `OLLAMA_URL` is set |
-| WS-6 inventory | `assets.updates`, HTTP | own database, `raw.events` (new device) | hashed API keys |
-| WS-7 console (nginx) | WS-3 and WS-6 over HTTP | nothing | inventory key |
+| WS-6 inventory | `assets.updates`, HTTP | own database, `raw.events` (new device) | its API keys, stored as hashes; `FENGARDE_API_KEY` in its environment |
+| WS-7 console (nginx) | WS-3 and WS-6 over HTTP | nothing | inventory key: `INVENTORY_API_KEY`, by default `FENGARDE_API_KEY` |
 | WS-8 correlation | `alerts` | `incidents`, `incident.graph` | none of its own |
 | WS-9 resolver | `alerts`, `entity.updates` | `entity.updates` | none of its own |
 | WS-10 sealer | `seal.leaves`, `seal.catchup` | its own log volume, `seal.checkpoints`, `seal.receipts` | the Ed25519 signing key, the only copy the stack uses; no OpenSearch access |
 
 The WS-6 API accepts a key per tenant with the scope read-only or read-write. With no key provisioned (demo) it is
-open. Every service also answers `/health` and `/metrics` without authentication inside the Compose network
+open for reading and writing. Every service also answers `/health` and `/metrics` without authentication inside the Compose network
 ([SECURITY.md](../../SECURITY.md) §11).
 
 **Start-up gates.** `FENGARDE_PROFILE=prod` (set by the hardened profile) makes the Python services refuse to start

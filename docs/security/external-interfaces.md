@@ -2,7 +2,7 @@
 
 An index of every interface through which something outside a FENGARDE service can talk to it, or it to the outside:
 listener, authentication, default address, and where the interface is described. Checked against the code and the Compose
-files of `main` at `856fbd22` on 2026-12-24. Who uses them and with which rights is in
+files of `main` at `d44b1581` on 2026-12-24. Who uses them and with which rights is in
 [actors-and-actions.md](actors-and-actions.md).
 
 "Demo" is `make up`; "hardened" is `make up-hardened`. To list what your own configuration publishes, run
@@ -44,7 +44,7 @@ nginx (WS-7) serves the static console and forwards these paths; everything else
 |---|---|---|
 | `/api/alerts`, `/api/events`, `/api/ai-triage` | WS-3 `/dashboard/…` | WS-3 |
 | `/api/auth/…`, `/api/triage/…`, `/api/rules`, `/api/incidents…`, `/api/entities/…`, `/api/audit` | WS-3 | WS-3; `/api/triage/…` reaches every WS-3 route |
-| `/api/inventory/…` (`GET`, `HEAD`) | WS-6, with the server-side key | nginx asks WS-3 `/auth/check` first |
+| `/api/inventory/…` (`GET`, `HEAD`) | WS-6, with the server-side key unless the caller sends its own | nginx asks WS-3 `/auth/check` first; **not separated by the tenant of the user** |
 | `/api/ops/ws1` to `ws5`, `ws8`; `/api/prom/api/v1/targets` and `query` | service metrics, Prometheus | nginx asks WS-3 `/auth/check-admin` first |
 
 ## Network: out of the stack
@@ -82,6 +82,7 @@ These run with the rights of the person who starts them; none asks for a login o
 | `tools/dlq_peek.py`, `tools/agent_log_shipper.py` | read or requeue dead letters; ship JSON logs | **Redis directly** |
 | `services/ws6-inventory/manage_keys.py` | create, list and revoke inventory keys | the WS-6 key database |
 | `services/ws3-indexer/seal_catchup.py`, `services/ws10-sealer/keygen.py`, `accept_unsigned.py` | sealing maintenance ([WS-10 INTERFACE.md](../../services/ws10-sealer/INTERFACE.md)) | Redis and OpenSearch; the sealer's volumes |
+| `services/ws3-indexer/seal_lost.py` | list the sealed entries that the sealer's log no longer holds ([WS-3 INTERFACE.md](../../services/ws3-indexer/INTERFACE.md)) | reads OpenSearch and the sealer's log; writes to neither |
 | `make` targets | shortcuts for the above and for Docker Compose (`make help`) | Docker |
 
 The other scripts in `tools/` and `eval/` are for development and measurement.
@@ -89,7 +90,7 @@ The other scripts in `tools/` and `eval/` are for development and measurement.
 ## What is tested, and what is not
 
 - `services/ws3-indexer/test_route_contract.py` compares the routes of WS-3 with `contracts/triage-api.yaml` in both
-  directions, and with the assembled handler. It does not compare bodies, parameters or status codes.
+  directions, and with the assembled handler. It does not compare bodies, parameters, status codes or roles.
 - `tools/test_check_open_surfaces.py` checks the published ports of both profiles against recorded reasons.
 - The five WS-6 operations were compared with `contracts/inventory-api.yaml` by hand on 2026-12-24. No test does it.
 - The other rows of this page are read from the code and are not tied to it by a test.

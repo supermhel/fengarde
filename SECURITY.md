@@ -42,8 +42,11 @@ Please include:
   looked on 2026-12-24, and this repository names no CVE or GHSA number for FENGARDE's own code.
 
 So an empty advisories page does not mean that nothing was fixed: read the `### Security` entries when you upgrade.
-There is no mailing list and no other channel. The known limits that are not fixed are in this file, and the
-[threat assessment](docs/security/threat-assessment.md) sums them up for each release.
+There is no mailing list and no other channel.
+
+Published limits are described in this file, in the hardened profile guide
+([Known limits](docs/guides/hardened-profile.md#known-limits-the-check-prints-them-as-limit)) and in the document of the
+feature they belong to. The [threat assessment](docs/security/threat-assessment.md) sums up the main ones for each release.
 
 ---
 
