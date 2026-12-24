@@ -96,6 +96,11 @@ POST_SNAPSHOT_RULES = (
     "0de0758f-a62c-405b-adcf-fb1d602cd321",  # win_certutil_download
     "f909babc-7b4d-46f3-a2eb-b0ea711fa8c9",  # win_local_account_created
 )
+# Steps a shipped rule began to catch AFTER the measured snapshot, as (case group, step). 2026-12-23: the failed-logon
+# rules now count CloudTrail console failures, so this step raises credential stuffing. A new case would change the set
+# the committed model results are keyed to, so the builder treats the step as it was measured (no alert). Consequence,
+# stated plainly: the triage evaluation does not cover this alert. Same way out as POST_SNAPSHOT_RULES.
+POST_SNAPSHOT_STEPS = frozenset({("twin-cloud_iam_abuse", "console_stuffing")})
 # S6 (2026-12, #270): live events name OCSF 1.10.0; the committed real-model results were measured on events that
 # said 1.1.0, so the STORED eval payload keeps that one string. Only metadata.version, only in the stored payload:
 # detection runs on the full 1.10.0 event. Consequence, stated plainly: the models have no committed measurement on
@@ -180,7 +185,7 @@ def _run(items, group: str, label: str, source: str, cases: list, excluded: list
             event["siem"]["trace_id"] = f"trace-{event['siem']['ingest_id']}"
         event, matched, tier = det.process(event)
         event = _project_frozen(event)
-        if not matched:
+        if not matched or (group, step) in POST_SNAPSHOT_STEPS:
             excluded.append({"group": group, "step": step, "why": "no rule fired (never reaches WS-5)"})
             continue
         key = (step, tuple(sorted(r.id for r in matched)))

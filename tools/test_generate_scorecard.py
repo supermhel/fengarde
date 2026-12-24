@@ -653,7 +653,7 @@ def test_per_technique_math() -> None:
     # P1 storylines 6-9 (2026-10-14): non-gap steps / declared steps, from the oracles
     # (ransomware 5 -> 6 non-gap steps on 2026-11-21: win_shadow_copy_deleted closed the inhibit_recovery gap)
     for s, want in (("ransomware", (6, 9)), ("insider_exfil", (2, 7)),
-                    ("cloud_iam_abuse", (1, 8)), ("supply_chain_ci", (5, 6)),
+                    ("cloud_iam_abuse", (2, 8)), ("supply_chain_ci", (5, 6)),
                     ("win_credential_theft", (5, 5)), ("network_credential_abuse", (3, 3)),
                     # 2026-11-19: the five process-tree-keyed storylines (every step raises an alert)
                     ("endpoint_macro_c2", (11, 11)), ("excel_loader_domain_abuse", (12, 12)),

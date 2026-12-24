@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "services" / "ws2-normalization"))
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, path
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

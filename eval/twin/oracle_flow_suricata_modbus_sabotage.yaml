@@ -36,7 +36,7 @@ provenance:
   basis: rule description/detection/siem blocks and parser docstrings only; causal_links derived from the builder's own minted flow keys on its TRIGGER
     records
   rules_read:
-    common_bruteforce: 3b3c287cdcf86edb3d3adb4daf66f5e2dcc03bd1b791058130991b39966e2f57
+    common_bruteforce: 328238076a23d9ecdd0ea5b6869e935cca2ce9885dce663770fb8f68377a9e24
     common_ids_high_severity_alert: 4b7889ef66883195f31ad9d383b3e98e9f30e285dea71dacf7ffabe8259ed350
     common_large_outbound_flow: fc46c10886f4fa397206860642bcbeae9f3a8f67c3d4da3973f76ffc5ab386fe
     common_lateral_movement: 2f010d5cf5adb6de7df93f6a30da3ed32029626dccc912f118af9813d0d4c8ae

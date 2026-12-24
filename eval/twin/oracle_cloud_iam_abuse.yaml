@@ -25,8 +25,8 @@ provenance:
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read: 
     common_impossible_travel: "78864cbe016a52317b8a4d00ce78ac1d8d83d90f5fb9d4c975f13f86e6b97bbb"
-    common_password_spray: "71b56de826ce169ae29e9ed70996579fa063ae4e182897f9d7f0c73f99d33a58"
-    common_bruteforce_by_account: "83ed5b0dd712170ea3d35b92025353b9b5d7be47d0578ea7098a4c0f06a612c4"
+    common_password_spray: "9b1f297f217c73473a5b5a66f7ea19cd52d2ab0912057391970f01e302b2d582"
+    common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     cloud_root_console_login: "3bf3fe9bb9b8f44e872d210d8cbd627bae0d8d9b1dba51cbe4c072edd76baaec"
     dc_mass_vm_delete: "38a2fca1e662c6e63775da687c95780852ce7f5d280a160009e166756ba0dd51"
 
@@ -186,33 +186,26 @@ known_gaps:
   - kind: mutant_survivor
     operator: flip_gap_to_false
     outcome: SURVIVED
-    max: 7
-    since: '2026-10-14'
-    reason: the seven non-alerting steps declare no expected rule and no rule fires there
-  - kind: mutant_survivor
-    operator: flip_relationship
-    outcome: SURVIVED
     max: 6
     since: '2026-10-14'
-    reason: no incident promotes (one alert, one tactic), so no graph exists and a flipped allowed pair
-      is as unjoined as the original
+    reason: the six non-alerting steps declare no expected rule and no rule fires there
   - kind: mutant_survivor
     operator: flip_relationship
     outcome: IMPROVED
     max: 1
     since: '2026-10-14'
-    reason: 'the sole forbidden pair (log_tampering->console_stuffing) flipped to allowed: with no graph
-      it is unjoined either way, and removing the only forbidden pair empties the false-correlation denominator,
-      which the comparison reads as a gain'
+    reason: 'the sole forbidden pair (log_tampering->console_stuffing) flipped to allowed: removing the
+      only forbidden pair empties the false-correlation denominator, which the comparison reads as a gain'
   - kind: mutant_survivor
     operator: reverse_relationship
     outcome: SURVIVED
-    max: 7
+    max: 6
     since: '2026-10-14'
-    reason: no graph exists (no incident promotes), so a reversed pair is as unjoined as the original
+    reason: the WS-8 graph joins one account's alerts whatever their order, so a reversed allowed pair is
+      joined like the original
   - kind: mutant_survivor
     operator: swap_adjacent_steps
     outcome: SURVIVED
     max: 7
     since: '2026-10-14'
-    reason: 'one alert-raising step only: no alert order exists to disagree about'
+    reason: 'no adjacent swap exchanges the two alert-raising steps, so the alert order cannot disagree'
