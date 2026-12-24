@@ -42,6 +42,9 @@ PLAIN_FAILS = [f"<190>Dec 15 10:00:{s:02d} rsg-cell2 {PFX}Failed SSH user 'guess
 # the same from another source, with account names that carry other products' sniff markers
 HOSTILE_FAILS = [f"<190>Dec 15 10:01:{s:02d} rsg-cell2 {PFX}Failed SSH user '{name}' login attempt 203.0.113.77"
                  for s, name in enumerate([f"sshd[{i}" for i in range(6)] + [f"x%ASA-4-{i}:y" for i in range(6)])]
+# and from a third, the same failures as a relay would re-frame them with an RFC 5424 header
+RELAYED_FAILS = [f"<190>1 2026-12-15T10:01:{s:02d}Z rsg-cell2 - - - - Failed SSH user 'guess{s}' login attempt "
+                 "203.0.113.88" for s in range(12)]
 OTHERS = [f"<190>Dec 15 10:02:00 rsg-cell2 {PFX}Console user 'tech1' logged in with admin level",
           f"<190>Dec 15 10:02:05 rsg-cell2 {PFX}HTTPS user 'tech1' (198.51.100.7) Passwords Guest Password - MODIFIED."]
 # look-alikes that must stay generic: ROS wording in an application message that is not one anchored template
@@ -83,13 +86,14 @@ class TestRuggedcomRosSyslogEndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        lines = ([(SWITCH_PEER, line) for line in PLAIN_FAILS + HOSTILE_FAILS + OTHERS]
+        lines = ([(SWITCH_PEER, line) for line in PLAIN_FAILS + HOSTILE_FAILS + RELAYED_FAILS + OTHERS]
                  + [(APP_PEER, line) for line in LOOKALIKES])
         cls.normalized, cls.alerts = _pipeline(lines)
 
     def test_ros_lines_are_normalized_by_the_ros_parser(self):
         ros = [e for e in self.normalized if e["siem"]["source_type"] == "ruggedcom_ros"]
-        self.assertEqual(len(ros), len(PLAIN_FAILS) + len(HOSTILE_FAILS) + len(OTHERS), [e["message"] for e in ros])
+        sent = PLAIN_FAILS + HOSTILE_FAILS + RELAYED_FAILS + OTHERS
+        self.assertEqual(len(ros), len(sent), [e["message"] for e in ros])
         for e in ros:
             self.assertEqual(e["type_uid"], e["class_uid"] * 100 + e["activity_id"])
             self.assertEqual(e["unmapped"]["siemens"]["device"], "rsg-cell2")
@@ -104,7 +108,7 @@ class TestRuggedcomRosSyslogEndToEnd(unittest.TestCase):
     def test_common_bruteforce_fires_per_source_including_hostile_names(self):
         hit = [a for a in self.alerts if a.get("rule_id") == BRUTEFORCE_ID]
         sources = sorted({(a.get("src_endpoint") or {}).get("ip") for a in hit})
-        self.assertEqual(sources, ["203.0.113.66", "203.0.113.77"], [a.get("rule_title") for a in self.alerts])
+        self.assertEqual(sources, ["203.0.113.66", "203.0.113.77", "203.0.113.88"], [a.get("rule_title") for a in self.alerts])
 
     def test_no_network_accept_forged_from_an_account_name(self):
         self.assertFalse([e for e in self.normalized if e["siem"]["source_type"] == "cisco_asa"])
