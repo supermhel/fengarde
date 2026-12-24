@@ -12,15 +12,19 @@ cluster is restarted after a failover?
    1 of 11 failover rounds on the old code (a trial round, not in the tables) and in 3 of 3 forced redeliveries. It is
    fixed.
 2. **After a full restart that follows a failover: no, until this branch.** `redis-1` came back as master with its old
-   data. Redis refused writes for 25 to 33 s, about 26 s of that with read-only errors, and up to 240 acknowledged
-   events a round were gone from the bus. If the services had not processed them yet, they were gone everywhere,
-   inventory included. All 20 rounds failed. With the fix the nodes keep their role: no read-only errors, writes are
-   accepted again after 5.6 to 9.0 s, and nothing acknowledged was lost in 25 rounds. Every service resumes by itself.
+   data. Redis refused writes for 25 to 33 s, about 26 s of that with read-only errors, so all 20 rounds failed. What was
+   lost depended on `redis-1` at the restart. Still down (15 rounds): every event acknowledged since the failover was gone
+   from the bus, 174 to 240 a round. If the services had not processed them yet, they were gone everywhere, inventory
+   included. Already back as a replica (5 rounds): it had copied the new data, and 1 of 4638 events was lost.
+   With the fix the nodes keep their role: no read-only errors, writes are accepted again after 5.6 to 9.0 s, and
+   nothing acknowledged was lost in 25 rounds. Every service resumes by itself.
 3. **One gap stays open.** If the restart comes while WS-6 is announcing a new device, one old address can be missing
    from that device's history (5 of 5 rounds with a 2 s gap, 0 of the 20 others). See "Described, not changed", item 1.
 
 "Nothing lost" is a measurement over these rounds, not a guarantee. Redis copies to its replicas asynchronously, so a
 write that was acknowledged in the last moment before a crash can still be lost.
+
+The record of every counted round is in [data/ha-recovery-2026-12-24](data/ha-recovery-2026-12-24/README.md).
 
 ## Machine and setup
 
@@ -180,6 +184,12 @@ sightings sent), no read-only errors, and writes were accepted again 5.2 to 6.1 
 restart. WS-1 lost syslog lines over UDP as before (6 in the two `failover` rounds, 389 in the six restart rounds). The
 forced redelivery gave one alert in 3 of 3 tries. The tables above are from the code before that merge.
 
+Then `main` moved again, to `49ab596b`, which reworks how `services/shared/runner.py` and `bus.py` wait out an outage.
+After merging that too, two more rounds of each scenario ran on newly built images. All 8 were clean: nothing
+acknowledged was lost or counted twice (4686 events and 4684 sightings sent), no read-only errors, and writes were
+accepted again 5.8 to 6.5 s after a kill and 4.6 to 7.4 s after a restart. The forced redelivery again gave one alert in 3 of 3
+tries. `restart-node-down --after-s 2`, the spool and the planted defect were not repeated on either merged code.
+
 ## What was fixed
 
 Three small fixes, each in its own commit with a test that runs without Docker.
@@ -223,10 +233,10 @@ after each error, instead of repairing the old one, produced again 10.0 s after 
 about 14 s.
 
 **3. A consumer thread can be missing while the service reports healthy** (`services/shared/runner.py`, not touched
-because another branch is changing it). `_topic_worker` creates its bus client before its retry loop. If the Sentinels
-name no master at that moment, the exception ends that one thread, and only WS-6 asks `serve()` to notice
-(`fail_on_worker_death`). Reproduced without Docker, with a bus factory that fails once for the second of two topics:
-topic one was handled, topic two never, and `/health` answered 200 `ok`. It did not happen in any live round.
+because another branch was changing it; still so at `49ab596b`). `_topic_worker` creates its bus client before its retry
+loop. If the Sentinels name no master at that moment, the exception ends that one thread, and only WS-6 asks `serve()`
+to notice (`fail_on_worker_death`). Reproduced without Docker, with a bus factory that fails once for the second of two
+topics: topic one was handled, topic two never, and `/health` answered 200 `ok`. It did not happen in any live round.
 Suggestion: create the client inside the loop's error handling, so it is retried like every other bus error; or switch
 `fail_on_worker_death` on for all services.
 
@@ -243,6 +253,18 @@ could not publish when the spool is on (`SYSLOG_SPOOL_PATH`, off by default). At
 to 5 lines a round, and a full restart after it 41 to 44 (142 to 286 before the fix), or 105 to 115 when WS-1 itself
 restarts (352 to 395 before). **Tried:** with the spool on, no line was lost in 3 of 3 `failover` rounds (0 of 798). An
 HA install that takes UDP syslog should turn it on.
+
+**6. A Sentinel reset after a failover stops the bus.** The Redis nodes now keep their role, so a Sentinel that forgets
+the master and starts from the compose file watches `redis-1`, which may be a replica. Tried live on the code merged
+with `49ab596b`, once with the three Sentinel volumes deleted and once with `REDIS_SENTINEL_FORCE_RECONFIG=1` (the
+compose file does not pass that on, so it took an override file). Both times a new client could not write:
+`ReadOnlyError`, and about a minute later `MasterNotFoundError`. The Sentinels declared `redis-1` down for not being a
+master, found no replica to promote (`-failover-abort-no-good-slave`), and still reported healthy. In the first trial
+all Redis nodes and Sentinels were then restarted: no change after 40 s. Pointing the three Sentinels at the real master
+repaired it within a second, with no entry lost from `raw.events`; a later failover, a restart of the Sentinels and one
+full round of `failover` were clean. The warning and the commands are in [running the
+stack](../guides/running-the-stack.md). Suggestion: let the Sentinel script ask the three nodes for their role before it
+writes a new config, instead of trusting the compose file.
 
 ## Proposed CI step (not added)
 

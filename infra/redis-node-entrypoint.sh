@@ -4,9 +4,9 @@
 # Sentinel records a failover on the node itself: it sends REPLICAOF and then CONFIG REWRITE. Without a config file
 # there is nothing to rewrite, so a restarted node used to take its role from the compose command line again: redis-1
 # as master, redis-2 and redis-3 as its replicas. Restart all nodes after a failover and redis-1 came back as master
-# with whatever it held when it died, and the other two copied that over their own data. Every write acknowledged
-# since the failover was gone, and writes were refused for about 25 s until the Sentinels noticed
-# (docs/reports/ha-recovery-2026-12-24.md has the numbers).
+# with whatever it held when it died, and the other two copied that over their own data. If redis-1 had
+# still been down at the restart, every write acknowledged since the failover was gone. In any case writes were refused
+# for 25 s or more, until the Sentinels noticed (docs/reports/ha-recovery-2026-12-24.md has the numbers).
 #
 # So the node now runs from a config file on its /data volume, and `--replicaof <host> <port>` on the command line
 # only counts on the first start, when that file does not exist yet. Of an existing file only the `replicaof` line is

@@ -44,6 +44,10 @@ RAW_PORT="${REDIS_SENTINEL_PRIMARY_PORT:-6379}"
 # runs `down -v`, which removes the volume, so a clean teardown resets state
 # without needing the flag.
 #
+# Do not regenerate (or delete only the Sentinels' volumes) after a failover: the data nodes keep their role on their own
+# volumes, so the Sentinels would watch a replica and never find the master. Tried live 2026-12-24; the repair is in
+# docs/guides/running-the-stack.md. The compose file does not pass the flag on, so setting it needs an override file.
+#
 # Trade-off worth stating: `sentinel auth-pass` means REDIS_PASSWORD is written
 # into this file, so it now persists in the named volume rather than living only
 # in the container's ephemeral layer. Treat the volume as secret-bearing.
