@@ -5,7 +5,7 @@
 # the AI-to-OT attack chain and grades each through the real pipeline.
 #
 # THE ONE CONSTRAINT THAT MATTERS (roadmap Phase 4, repeated in
-# eval/adversarial/adversary_c.py's docstring): Layer C NEVER blocks.
+# eval/adversarial/adversary_c.py's docstring): Layer C grades NEVER block.
 # Stochastic output never enters the deterministic gate (run_all_tests.sh /
 # ci.yml). This workflow runs nightly, records seeds + the produced cases
 # for reproducibility, and uploads the advisory artifact -- a failed grade is
@@ -61,9 +61,6 @@ jobs:
       # grade finding; the artifact remains inspectable and reproducible.
       - name: Append Layer C advisory trend row
         run: python eval/twin/ratchet.py trend-append --layer-c eval/adversarial/out/adversary_c.latest.json
-      - name: Check Layer C stub determinism (advisory)
-        run: python eval/twin/ratchet.py trend-diff --path eval/trend_layer_c.jsonl
-
       - name: Upload Layer C artifact (advisory)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -73,3 +70,11 @@ jobs:
             eval/trend_layer_c.jsonl
           if-no-files-found: error
           retention-days: 14
+
+      # Two runs of the seeded stub (no LLM), different hash seeds and grading
+      # order, compared field for field. Red here means the harness is not
+      # deterministic; it is not a grade. Runs even when an earlier step failed.
+      # Last, so the artifact is still uploaded.
+      - name: Check Layer C stub determinism
+        if: ${{ !cancelled() }}
+        run: python tools/determinism_check.py

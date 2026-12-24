@@ -101,6 +101,33 @@ that red known and owned. Re-running a red job until it passes doesn't count as 
 through the policy above. Its job-level `if` skips it on PRs that touch nothing the HA profile boots. GitHub
 counts a skipped job as passing for a required check, so requiring it costs those PRs nothing.
 
+## Nightly checks
+
+Neither workflow is a required check: a red run is a finding under the policy above.
+
+- **Rule health** (`nightly-eval.yml`, `tools/rule_health_check.py`): every rule WS-4 loads, default-off rules
+  included, is replayed with real parser output through `Detector.process`. A companion rule is replayed without
+  its sibling, which would otherwise suppress it. A distinct-count rule only gets events in which the parser's own
+  output carries its `distinct_field`. A rule that never fires turns the job red and is printed as
+  `rule_never_fired:<id>`. It does not scrape a running daemon's `/metrics/prom`, and it does not see:
+  - a threshold or window that real traffic never reaches: the replay sends exactly as many events as the rule asks
+    for, packed inside its window;
+  - a fault in event times: the replay rewrites them;
+  - a parser change behind a hand-written or derived fixture (`tools/check_rule_producers.py` has some), or what
+    real attack traffic looks like. The distinct values are made up.
+- **Determinism** (`nightly-adversary.yml`, `tools/determinism_check.py`): the seeded Layer C stub runs twice, with
+  different `PYTHONHASHSEED` values and the second grading in reverse order. Compared are the grades and the raw
+  data behind them: every parsed event (as parsed and after detection, with or without an alert), detections,
+  alerts and incidents, with no field left out. Any difference turns the job red
+  and is named. It covers the four cases of seed 7, not LLM mode, not every input order, and not two different
+  days or machines.
+- **Corpus versions**: `eval/detection_accuracy/corpus_manifest.json` pins each third-party corpus to a full commit
+  id. `fetch_corpora.py` fails on a missing pin and on a checkout that is not the pinned commit. To move a pin on,
+  change it there and publish the new numbers in the same change.
+
+`tools/test_nightly_checks.py` (in the gate) checks that all three can go red. The ratchet's `trend-diff`
+subcommand still exits 0 on a difference; no workflow calls it now.
+
 ## Found, not yet fixed
 
 The canary runs found more weak spots. They are follow-ups outside this audit's fixes:
@@ -111,11 +138,6 @@ The canary runs found more weak spots. They are follow-ups outside this audit's 
   It proves the events are schema-valid, not that the class is right; the per-parser test caught it.
 - The hardened live port check is proven only against a fake stack, because the static check stops a published
   port before boot.
-- `nightly-eval.yml`, the rule-health Prometheus step: with `PROMETHEUS_METRICS_URL` unset it prints `[SKIP]` and
-  exits 0. No such variable is set, so the step has never measured anything.
-- `nightly-eval.yml` fetches the `evtx-to-mitre` corpus unpinned, so nightly numbers can move without a repo change.
-- `nightly-adversary.yml`, Layer C determinism: `ratchet.py trend_diff` returns 0 even when it prints `::error::`,
-  and a runner holds only that night's row, so the comparison has never run.
 - `full-corpus.yml` and `capacity-envelope.yml` run on manual dispatch only; they last ran on 2026-12-02 and
   2026-12-03. A claim citing them is as old as those runs.
 - On a manual dispatch, `gitleaks` scans every branch (`git log --all`), so a secret on any branch turns it red
