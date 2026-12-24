@@ -386,17 +386,17 @@ def test_who_is_compared(process: dict, net: dict):
     check(got == {"mirror": "ok", "swap": "ok", "shift_1h": "failed"}, f"NEGATIVE: shifted links must be identical ({got})")
 
     # links that vanish in the swap run: any of them on process_tree, the swapped pair on network_flow
-    def one_less_when_swapped(alerts):
+    recorded = {sg.cl._handle(a): a["time"] for a in two["alerts"]}
+
+    def others_gone_when_swapped(alerts):   # keeps every link at a moved event, the swapped pair among them
         links = _WS8(alerts)[0]
-        return (links[1:] if which(alerts) == "swap" else links), {}
-    lost = 0
-    for n in range(2):
-        def nth_gone(alerts, n=n):
-            links = _WS8(alerts)[0]
-            return ([lk for i, lk in enumerate(links) if i % 2 != n] if which(alerts) == "swap" else links), {}
-        lost += rows(sg.order_controls([two], attacks, nth_gone))["swap"] == "failed"
-    check(lost == 2 and rows(sg.order_controls([two], attacks, one_less_when_swapped))["mirror"] == "ok",
-          f"NEGATIVE: a process link that vanishes in the swap fails it ({lost})")
+        if which(alerts) != "swap":
+            return links, {}
+        moved = {sg.cl._handle(a) for a in alerts if a["time"] != recorded[sg.cl._handle(a)]}
+        return [lk for lk in links if {lk["from_event_id"], lk["to_event_id"]} & moved], {}
+    got = rows(sg.order_controls([two], attacks, others_gone_when_swapped))
+    check(got == {"mirror": "ok", "swap": "failed", "shift_1h": "ok"},
+          f"NEGATIVE: any process link that vanishes in the swap fails it ({got})")
     on_net = run_of(net)
 
     def none_when_swapped(alerts):
