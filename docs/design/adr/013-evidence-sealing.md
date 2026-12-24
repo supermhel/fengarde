@@ -297,8 +297,8 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
   local disk are only as safe as that disk.
 - New moving parts: a tenth service (`ws10-sealer`), a signing key to protect and rotate, a checkpoint and
   tile store that ws3 mounts read-only, an object store to run, an outbound dependency if B or C are enabled.
-- Without an object store, the guarantee is only what the warning says: changes made through OpenSearch are
-  detected, changes by the host admin are not.
+- With or without an object store, a package proves only what the warning says: changes made through OpenSearch are
+  detected, changes by the host admin are not (Amendment 4, answer 5).
 - The "verified" wording in the README and claim row `evidence-tamper-evident` move to PASS only for packages
   that carry a valid checkpoint signature against a pinned key, and only for the sealed blocks.
 
@@ -1683,7 +1683,7 @@ crash the same command is run again.
 |---|---|---|
 | `main.py --copy set-up` | Compares as a start does, puts each log's record into the copy, then writes `copy.mark` there, then in the store. **It also replaces a copy that is lost for good,** in a new directory. For a directory without `copy.mark` the list always asks: did this store have a copy before? What it held cannot be compared here, so go on only if there was none or it is lost | If a log fails A3 |
 | `main.py --copy stop` | Removes `copy.mark` from the store and leaves the copy as it is. If the copy cannot be read, it says that nothing was compared | If the copy can be read and a log fails A3 |
-| `main.py --accept-unsigned --tenant ID --yes --copy-size N` | The only command past a **verdict**, for one tenant. What the files hold now gets a new record as in Amendment 3, also if S alone would open; **then** the copy's file is renamed to `tail.sig.refused-<ns>`. In the other order, a crash in between can leave an old S that cuts entries the copy knew. A tenant without files only loses its file in the copy | Without the right N: the `size` in the copy's record, as the list prints it (0 if that record fails a check). With an unknown key it refuses any N: correct the mount or the configuration, or run `set-up` in a new directory |
+| `main.py --accept-unsigned --tenant ID --yes --copy-size N` | The only command past a **verdict**, for one tenant. What the files hold now gets a new record as in Amendment 3, also if S alone would open; **then** the copy's file is renamed to `tail.sig.refused-<ns>`. In the other order, a crash in between can leave an old S that cuts entries the copy knew. A tenant without files only loses its file in the copy | Without the right N: the `size` in the copy's record, as the list prints it (0 if the copy has no record for this tenant, or one that fails a check). With an unknown key it refuses any N: correct the mount or the configuration, or run `set-up` in a new directory |
 
 With the setting, `--accept-unsigned` without `--tenant` looks into the copy too, and refuses if a record is there. The
 lists name each step in advance, as #363 does (`with --yes: ...`, then `done: ...`).
@@ -1721,7 +1721,8 @@ restored, a volume swapped or not mounted. It does **not** stop:
   answer to "not available" is to mount the copy, and the message does not print a command. Whoever can write only to
   the store cannot cause that message while the setting is there: it depends on the setting, the mount and the copy;
 - a start without the setting on a store whose `copy.mark` was removed. `/health` then says `copy: off`;
-- an **older** copy that is mounted together with an equally old store: what was removed since then does not show;
+- an **older** copy, mounted with a store put back to the same or any later state: what was removed since then does not
+  show;
 - two WS-10 processes on two copies of one store that share a second copy. The next start refuses one of them.
 
 **The same disk.** If both directories are on one file system (the same `st_dev`), WS-10 warns, sets
@@ -1751,8 +1752,8 @@ past its end or with another leaf at that number: leaf number, document type, do
   first; it lists leaves, not checkpoints, and repairs nothing.
 - **Exit:** 0 nothing missing, 3 something missing, 2 could not read. What is proven is in the output. With `--upto`, 0
   only if the log itself has ROOT at SIZE and no later receipt is missing. A number that has neither a leaf nor a
-  receipt counts as missing: 3. If there is no receipt at all, the command cannot say that nothing is missing: 2. A log
-  whose directory is gone is an empty log, not an error.
+  receipt counts as missing: 3. If there is no receipt at all and no leaf is known to be missing: 2. 3 wins. A log whose
+  directory is gone is an empty log, not an error.
 
 #### A7. The rules, checked with a model
 
@@ -1914,9 +1915,11 @@ for 365 days, needs the legal review, and adds nothing to the proof of the newes
   record. The one function that puts a record into a file (A1) moves to step 2, where the fault layer can test it. What
   is left is pure, plus one read.
 - **Step 2 stays large.** Built already: `exact` (rows 7 and 13), `dry` and `plan` (what the commands list),
-  `set_aside`, `claimed_tenant` (the tenant of a directory that is only in the copy), the hint about a missing key. New
-  work: twice the open files (A2), the module lists of the fault layer (A8), and `--tenant` refuses today what A4 needs:
-  a log that a start opens without the copy (`accept_unsigned.py:152`), and a tenant without a directory (`:146`).
+  `set_aside`, the hint about a missing key. The tenant of a directory that is only in the copy comes from `parse_slot`,
+  on the bytes of `read_all` (`claimed_tenant` opens for writing). The directory must have the name of the record's
+  tenant, otherwise refused. New work: twice the open files (A2), the module lists of the fault layer (A8), and
+  `--tenant` refuses today what A4 needs: a log that a start opens without the copy (`accept_unsigned.py:152`), and a
+  tenant without a directory (`:146`).
 - **Step 3 does not change.** Step 4 also corrects the places that still say that object lock ends the warning.
 - **No step became unnecessary.**
 
@@ -1963,7 +1966,9 @@ def where_to_put(have: Found | None, raw: bytes, seq: int) -> int | None
 - `newest` is row 9 (`RecordRefused`), `which_counts` rows 10 to 14.
 - `not_earlier` gives the reason, or None for an earlier state. `line` is the hash of the log's checkpoint line number
   `small.checkpoints`. The leaves are shown by `root`, computed from the first `small.size` leaves (the full open), or
-  by `proof`, a consistency proof (the fast open, the courier); exactly one of the two.
+  by `proof`, a consistency proof (the fast open, the courier). It compares the five numbers first. If one of `small` is
+  larger, that is the reason; then pass neither `root` nor `proof`. Otherwise exactly one. `line` is None without a
+  checkpoint.
 - `where_to_put` is the rule of A1: a slot, or None for "create the file again".
 
 **Tests that fail first:** every combination of smaller, equal and larger in the five numbers; a record with the higher
@@ -2056,7 +2061,8 @@ def main(argv: list[str] | None = None) -> int
 **Tests that fail first:** a store put back lists exactly the documents sealed since, proven with SIZE and ROOT, exit 3;
 the same after the log went on; the directory gone; a receipt removed, changed, added, two for one number, each "not
 proven"; one receipt stored on two days; receipts from SIZE on listed apart; more receipts than one page; nothing
-missing, exit 0; no receipt at all, or an error from OpenSearch, exit 2.
+missing, exit 0; an error from OpenSearch, exit 2. If there is no receipt at all and no leaf is known to be missing: 2.
+3 wins.
 
 **Must not touch:** `services/shared/`, `services/ws10-sealer/`, the storage adapters, `run_all_tests.sh`,
 `tools/coverage_gate.py`, this document.
