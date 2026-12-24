@@ -72,10 +72,17 @@ Deliberately not mapped (``None``):
   class in contracts/ocsf-classes.md fits them without stretching it). Path to yes: map each when a class (or a
   project-local activity) is agreed for it, with its own test.
 
-Device identity: the RFC 3164 HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device`` (the same key the
+RFC 5424 headers (``rfc5424.read_header``): the documents describe RFC 3164 only, so such a line is what a relay
+that re-frames the device's message would send. MSG is read with the templates above, HOSTNAME and the facility come
+from the header, and APP-NAME must be nil: ROS prints no program tag, so a named program is another product's line.
+Not read: an APP-NAME a relay filled in, and an RFC 3164 header left inside MSG. Tested with synthetic lines only,
+with no device and no relay.
+
+Device identity: the syslog header's HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device`` (the same key the
 siemens_netsyslog parser writes, with ``family = "ruggedcom_ros"``) and, for authentication and account events,
 to ``dst_endpoint`` (the device is the target of the logon). Event time is ``meta.received_at`` when present,
-else now: RFC 3164 timestamps carry no year, and the ROS date format is not documented.
+else now: RFC 3164 timestamps carry no year, the ROS date format is not documented, and an RFC 5424 timestamp is
+not used (as in linux_ssh).
 """
 from __future__ import annotations
 
@@ -85,6 +92,7 @@ import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM
+from .rfc5424 import read_header
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip
 
@@ -215,7 +223,11 @@ class RuggedcomRosParser(Parser):
 def _frame(line: str):
     """(facility, [(hostname, message), ...]). After an RFC 3164 timestamp the next token is the HOSTNAME;
     without one the hostname position is ambiguous ("sw1 SSH user ..." vs "SSH user ..."), so both readings are
-    offered, the header-less one last. Each message is matched against fully anchored templates only."""
+    offered, the header-less one last. An RFC 5424 header names both, so it gives one reading, or none when it
+    names a program. Each message is matched against fully anchored templates only."""
+    five = read_header(line)
+    if five is not None:
+        return five.facility, [(five.host, five.msg.strip())] if five.app is None else []
     text = line.strip()
     facility = None
     m = _PRI.match(text)
