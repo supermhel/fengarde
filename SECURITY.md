@@ -125,8 +125,9 @@ with actual per-user identity and roles:
   `tenant_id` — a non-admin user can only reach their OWN tenant's alerts;
   cross-tenant requests get 404, never 403, so they don't confirm the
   resource exists), session cookies (`HttpOnly`, `SameSite=Strict`, 8h TTL,
-  in-memory — a restart logs everyone out, no persistence across replicas
-  yet), and per-username login rate limiting (5 failures / 5 min lockout,
+  kept in the WS-3 process by default — a restart then logs everyone out; with
+  `FENGARDE_SESSION_BACKEND=redis` (below) they are kept in Redis and shared
+  by the replicas), and per-username login rate limiting (5 failures / 5 min lockout,
   `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
   a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
