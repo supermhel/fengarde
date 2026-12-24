@@ -7,6 +7,9 @@ WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 see "Amendment 2" below.
 **Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
+**Amendment 4** (proposed 2026-12-23, with the owner's five answers; nothing built): a second copy of the newest record
+on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
+below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -179,10 +182,14 @@ compliance mode).
    configured. Without an object store (owner answer 3) they go to a **local append-only checkpoint
    directory**, and every package built on such checkpoints carries, and `fengarde-verify` prints, exactly
    this warning: **"local, not write-once: detects changes made through OpenSearch, not by the host admin"**.
+   *Replaced in part on 2026-12-24 (Amendment 4, answer 5): every package keeps this warning, also with a bucket.
+   WS-10 always writes locally and signs `store: local`; a separate process copies the checkpoints to the bucket.*
 3. **Package v2** (`fengarde.evidence-package.v2`): per block `{leaf_index, inclusion_proof}`, the checkpoint
    and its signature, optional TSA token (B) and Rekor entry (C), and a **manifest block** that hashes the
    envelope fields (`tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, `missing_events`,
    `schema`) into the chain, closing today's NOT COVERED list.
+   *Replaced in part on 2026-12-24 (Amendment 4, answer 5): the TSA token and the Rekor entry come as a second file
+   next to the package, not inside it.*
 4. **Sealed packages at incident close.** When an incident is closed (or on demand), the built package is
    written to the object-lock store in **governance mode for 365 d** (owner answer 4), so evidence survives the
    90 d event deletion as content, not just as hashes. The legal-review note under "Retention interplay"
@@ -203,10 +210,10 @@ compliance mode).
 | Each event/alert block equals what was recorded at arrival | no | inclusion proof of its document leaf against a signed checkpoint |
 | Raw record unchanged since ws1 | no | raw-leaf inclusion proof, when the package carries the raw fragment |
 | Checkpoint signature | no | Ed25519 against a pinned key id; unknown or revoked key = FAIL |
-| Checkpoint storage | no | stated: object-lock store, or the "local, not write-once" warning (decision 2) |
+| Checkpoint storage | no | always the "local, not write-once" warning (decision 2, changed 2026-12-24) |
 | Backfilled blocks | no | labelled "state at backfill time, not arrival" (decision 6) |
 | Log only appended to | no | consistency proof between the package's checkpoint and a later one, when supplied |
-| Time from outside | no | RFC 3161 token (B) or Rekor entry (C), when present; absent = stated, not failed |
+| Time from outside | no | RFC 3161 token (B) or Rekor entry (C) from the second file, when present; absent = stated, not failed (decision 3, changed 2026-12-24) |
 | Missing events | listed (S11) | listed, plus for each: "leaf present (existed, content deleted by retention)" vs. "no leaf (never recorded)" |
 
 `fengarde-verify` keeps printing exactly what a PASS does and does not cover; a v1 package keeps verifying as
@@ -259,7 +266,7 @@ v1 with the current NOT COVERED text.
 | Extra bus traffic | `seal.leaves`: about 150 bytes per document; `seal.receipts`: about 100 bytes per leaf, batched per checkpoint **[estimate]** |
 | Log storage | 32 bytes per leaf plus tree nodes; about 32 MB/day at 1 M documents/day **[estimate]** |
 | Checkpoints | about 1,440/day/tenant at 60 s, a few hundred bytes each |
-| TSA (B) | about 1,440 requests/day/tenant; free TSAs carry no availability promise **[UNVERIFIED pricing]** |
+| TSA (B) | about 1,440 requests/day/tenant; since 2026-12-23 one an hour for the whole deployment (Amendment 4, answer 3); free TSAs carry no availability promise **[UNVERIFIED pricing]** |
 | Rekor (C) | same count; public service limits **[UNVERIFIED]** |
 | Object-lock storage (D) | checkpoints: negligible; sealed packages: package size x closed incidents |
 
@@ -290,8 +297,8 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
   local disk are only as safe as that disk.
 - New moving parts: a tenth service (`ws10-sealer`), a signing key to protect and rotate, a checkpoint and
   tile store that ws3 mounts read-only, an object store to run, an outbound dependency if B or C are enabled.
-- Without an object store, the guarantee is only what the warning says: changes made through OpenSearch are
-  detected, changes by the host admin are not.
+- With or without an object store, a package proves only what the warning says: changes made through OpenSearch are
+  detected, changes by the host admin are not (Amendment 4, answer 5).
 - The "verified" wording in the README and claim row `evidence-tamper-evident` move to PASS only for packages
   that carry a valid checkpoint signature against a pinned key, and only for the sealed blocks.
 
@@ -1471,8 +1478,8 @@ All three come before the release and before step 2 of Amendment 2.
 
 | Item | Path to yes |
 |---|---|
-| An earlier state put back with its record; a store made to look never upgraded | A copy of the newest record on another volume (a setting, small) notices both as long as only one of the two is changed. Against a host admin: WP-6, WP-7 |
-| Entries lost that way, listed | A command that compares WS-3's receipts with the log's size |
+| An earlier state put back with its record; a store made to look never upgraded | A copy of the newest record on another volume (a setting, small) notices both as long as only one of the two is changed. Against a host admin: WP-6, WP-7. All designed in Amendment 4 |
+| Entries lost that way, listed | A command that compares WS-3's receipts with the log's size (Amendment 4, A6) |
 | A fast start after a power cut that shortened `nodes.bin` | Fsync it before each checkpoint line and compute the rest from the leaves; measure first |
 | Host admin, compromised WS-10 | WP-6, WP-7 (unchanged) |
 
@@ -1492,6 +1499,682 @@ release runs WS-10 (v0.13.0 holds only its library), so this concerns installati
 
 Recommendation: (a). Consequence: after the upgrade sealing stands still until somebody runs the command. New documents
 wait on the bus and are sealed afterwards. The upgrade notes have to say it at the top.
+
+## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
+
+**Status:** proposed; nothing is built and no claim changes. Revised the same day after an independent review. The
+owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
+again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
+
+### In short
+
+- **Part A, the second copy, off by default.** WS-10 writes each tail record a second time, byte for byte, into a
+  directory on another volume, before the receipts and the ack. At a start, the record that says more counts, and the
+  other one must be an earlier state of the same log. So an earlier state put back into the store no longer opens.
+- **A copy that fails does not stop sealing.** WS-10 goes on and says so. A start without a readable copy is refused as
+  "not available", which says nothing about the log.
+- **Part B, outside the host, off by default.** A separate process, the **courier**, sends signed checkpoints to an
+  object-lock bucket and one hash an hour to a timestamp service or Rekor. It does not hold the sealing key.
+- **At the same time?** Part A and the bucket: yes. The timestamp service, Rekor and a run against a real bucket each
+  need something only the owner can choose (Part C). The next release waits for Part A only.
+- **Not stopped:** someone who changes both places, and by Part A alone a host admin. Part B makes a rewrite by the
+  host admin visible to whoever checks the bucket or the timestamp from elsewhere, from the first copy on.
+
+### Threat model (changes only)
+
+| Actor | After Amendment 3 | With Part A, copy up to date | With Part B |
+|---|---|---|---|
+| Writer on the store, not on the copy: puts back an earlier state, removes the last batch, a tenant or everything, or makes the store look never upgraded | Opens, or looks like a new tenant or store | Start refused | - |
+| The same, and WS-10 ran on the changed store without the copy | Opens | Refused as soon as the copy is back | - |
+| `tail.sig` alone damaged, removed or put back | Refused, or the last batch is set aside | Opens with the copy's record if the files hold exactly what it says; otherwise refused | - |
+| Writer on the copy only | - | Can make the next start refuse. Cannot change what the log holds | - |
+| Writer on both | Opens | **Not stopped** | Visible outside |
+| Host admin, with the key | Anything | **Not stopped** | Cannot change what is already outside; a second history shows. Can stop sending |
+| Whoever runs the bucket or the timestamp service | - | - | Sees what B3 lists; can refuse service |
+
+### Part A: the second copy
+
+#### A1. The setting, and what is written
+
+`SEAL_COPY_DIR` names a directory on another volume. Empty (the default): nothing changes, and nobody is protected by
+this part. The directory must be neither the store, nor inside it, nor around it; otherwise the start is refused.
+
+| File | Content |
+|---|---|
+| `<copy>/<tenant directory>/tail.sig` | The format of Amendment 3: 8,192 bytes, two slots. A slot gets **the same bytes** as in the store: no second signature, no second format |
+| `copy.mark`, in the copy and in the store | One fixed line, `fengarde.seal.copy.v1`. In the copy it tells the copy from an unmounted directory. In the store it says that there is a copy, so a start without the setting is noticed; there only the name counts |
+
+**One way to put a record into a file,** for both places:
+
+- the newest record there is the same: write it again into its own slot, and fsync;
+- the newest one there has a lower `seq`: write into the other slot, and fsync;
+- otherwise, or without a file or a whole record: create the file again with this record, as in Amendment 3 (another
+  name, fsync, rename, fsync of the directory).
+
+The third case is needed because `seq` says nothing about the order between the two places: `--accept-unsigned
+--tenant` starts it at 1 again (`log_store.py:685`). Inside one file it does, because a record only ever joins one with
+a lower `seq`.
+
+The marks are not signed. They guard against mistakes; what counts against an attacker are the records. They hold no
+store id, on purpose: whoever can write to the store could change it there, and so turn "entries are missing" into "not
+available". The copy of another store is told by its records: another key, other tenants, or another history. An older
+WS-10 lists the store's mark as a skipped entry and goes on (`sealer.py:148`).
+
+#### A2. When it is written
+
+After Amendment 3's step 3 (`log_store.py:631`) the record goes to a writer thread, which keeps the newest one per
+tenant. That holds for every record: of a batch, a catch-up, a checkpoint, a first message, and the new one that a
+reopen writes. **Nothing goes to the bus before the copy has it:** receipts, acks and checkpoint messages wait for it,
+outside the service lock (receipts already go out there, `service.py:487`).
+
+**What does not wait:** WS-3 reads the last line of `checkpoints.jsonl` directly from the store
+(`services/shared/seal_tiles.py:291`), and that line is on disk before any record counts it. So a package can name a
+checkpoint that the copy does not have yet: for some milliseconds, or for as long as the tenant is `behind`. The
+package is complete and verifies. The courier sends only lines that a valid tail record counts (B1).
+
+**Cost:** one more write and fsync per batch. 2.5 ms in the median, 4.8 at worst **[measured on one laptop: 2 x 500
+records, both directories on one NVMe SSD, through a thread]**, on top of about 20 ms for a batch of 100 (Amendment 3).
+A slower drive costs its own fsync time **[UNVERIFIED]**. Writing after the ack, every few seconds or with each
+checkpoint would save little and leave acknowledged entries that are in no copy.
+
+**A copy that is slow, full, read-only or gone.** The state is kept **per tenant**, `ok` or `behind`:
+
+- A batch waits at most 2 s. Then, or at an error, its tenant is `behind`: receipts and acks go on without waiting.
+  While one call of the thread hangs for longer than 2 s, no tenant waits. So a dead copy costs one wait, not one per
+  batch.
+- The thread tries the tenants that are `behind` again every 5 s. A tenant is `ok` when the copy has its newest record.
+- After each write the thread compares the open file with its name. When it opens a file (the first time, or again
+  after an error), `copy.mark` must be there, and a record in the file must be an earlier state of the open log, as at
+  a start (A3). It need not be one that this process wrote: an older copy that comes back is brought up to date.
+  Otherwise the file is left alone, only this tenant stays `behind`, and the next start says what is wrong.
+
+**Open files.** As in the store, each tenant's file in the copy stays open, so WS-10 needs two per tenant. The check
+that #363 added (`tail_file.py:46`) has to count them twice, and the overlay sets `nofile` to 32,768: 10,000 tenants
+need 20,064, and the base file allows 16,384. To open the file anew for each record would cost about 2.7 ms more per
+record **[measured on the laptop above: 3 x 300 records]**; not measured on Linux.
+
+Entries acknowledged while `behind` have no second copy: they can be removed as today, until the tenant is `ok` again.
+Everything of Amendment 3 still holds for them, which is more than a document waiting on the bus has.
+
+Shown: `/health` stays 200 and gains `copy: off | ok | behind` (`behind` if one tenant is) and the number of tenants
+behind. Something that restarts "unhealthy" services would otherwise turn a failed copy into a stopped sealer.
+`/metrics`: `copy_behind_tenants`, `copy_behind_s`, `copy_errors`, `copy_repairs`, `copy_same_device`. An error in the
+log at the change and every hour, and one line when it ends.
+
+#### A3. What a start does
+
+A start that is refused because of the copy exits with 2. After `refusing to start:` its message begins with one of
+these:
+
+- **`copy not available`:** nothing was compared, so this **says nothing about the log**. Nothing was changed. Mount
+  the copy and start again.
+- **`the log does not hold what its copy says`:** a verdict. The refused log and its file in the copy are not changed.
+
+**First: is the copy there?** WS-10 reads all of it before it opens a log (8 KB per tenant).
+
+| | `SEAL_COPY_DIR` | `copy.mark` in the store | The directory | Start |
+|---|---|---|---|---|
+| 1 | Empty | None | - | As in Amendment 3, without a copy |
+| 2 | Empty | There | - | Not available: this store has a copy, but the setting is gone |
+| 3 | Set | Any | Missing, an I/O error (on `copy.mark` or on any other file in it), or no answer in 30 s | Not available |
+| 4 | Set | Any | Can be read, but has no `copy.mark`, or one with another content | Not available: not mounted, or never set up. **A start never sets a copy up** |
+| 5 | Set | Any | Can be read, with `copy.mark` | Go on with the marker |
+
+**Then: the marker of Amendment 3.** Today `_check_marker` (`sealer.py:162`) runs before the logs are opened. Without a
+marker it refuses logs that have no `tail.sig`, and it writes `ready` itself. With a copy it only reads the marker:
+
+| | Marker | Start |
+|---|---|---|
+| 6 | `ready` | Each log by the next table |
+| 7 | Missing | The same, but every log must hold **exactly** what the record that counts says, as in Amendment 3: an older WS-10 may have run. A new store is this case too. `ready` is written when every log has passed |
+| 8 | `accepting`, or anything else | Refused, as in Amendment 3 |
+
+**Then each log** that has a directory in the store or in the copy. S is the newest whole record in the store, C the
+newest in the copy, each by `seq` inside its file; "none" means no file, or no whole record in it. A record **says at
+least as much** as another if none of its five numbers is smaller (`size`, `inputs_bytes`, `catchup_bytes`, `last_gap`,
+`checkpoints`).
+
+| | S | C | What counts |
+|---|---|---|---|
+| 9 | A whole record in either file fails a check of Amendment 3 (signature, key, tenant, store, two with one `seq`), or a `tail.sig` is not a regular file of its size | (either) | Nothing: **refused**. For an unknown key in the copy the message names two causes: the copy of another store is mounted, or a retired key is missing from the configuration |
+| 10 | None | None | Nothing: Amendment 3's rows for a log without a record. Only in the copy: without `tail.sig`, ignored; with one but no whole record, refused |
+| 11 | Whole | None | S. The tenant was new while the copy failed, or the copy is damaged; logged |
+| 12 | Whole | Whole, and S says at least as much | S |
+| 13 | None, or whole and C says more | Whole | C |
+| 14 | Whole | Whole, and each says more than the other in some number | Nothing: **refused** |
+
+- **S counts:** Amendment 3's table decides, and C, if there is one, must be an earlier state of this log. A crash
+  between the two writes leaves this, and a copy that was `behind`. The log line says by how many leaves.
+- **C counts:** no crash leaves this, because the store is written first. The store's record was damaged, removed or
+  put back. The files must hold **exactly** what C says, and S, if there is one, must be an earlier state. More in the
+  files could be entries that were acknowledged while the copy was `behind`, so they are not set aside: the start is
+  refused.
+- **Anything else is refused:** acknowledged entries are missing, an earlier state was put back and WS-10 ran on it, or
+  the copy is from another history. A tenant that is only in the copy needs no row of its own: C counts, and the
+  missing files hold exactly what it says only if it is the record of an empty log. So a store whose volume is not
+  mounted is refused too; today's WS-10 begins a new one.
+- **As without a copy,** a fast open does not read what lies below the last checkpoint. A change there is found by the
+  full verify that follows (`HALT`, exit 3), before a checkpoint is signed.
+
+**An earlier state of this log** means: a consistency proof (RFC 9162) leads from the smaller root to the larger one
+(an empty log is an earlier state of every log), and the checkpoint line that the smaller record calls the last has
+that hash. The proof is read from `nodes.bin` and checked against two signed roots, so a changed `nodes.bin` cannot
+fake one. If it fails, the full open runs: it reads every leaf, so it computes the root at the smaller size itself.
+Only then is it a verdict.
+
+**For a log that opens,** Amendment 3's steps follow; its step 2 puts the record that counts into the store. Then:
+fsync the copy's directories, and put the same record into the copy. If that fails, the tenant is `behind` and the
+start goes on, because the comparison is done. When every log has passed, `copy.mark` is written into the store if it
+is not there.
+
+**A refused start is urgent for the whole pipeline.** What is on the bus is not lost: entries that a consumer has not
+acknowledged are never trimmed (`bus.py:708`). But Redis therefore grows for as long as sealing stands still. At a
+memory limit (homelab: 768 MB, `noeviction`) it refuses every write that needs memory, and then **the whole pipeline
+stops**: new events wait in the collector's spool if there is one, get a 503, or are dropped (`docs/guides/homelab.md`,
+Redis memory cap). The base compose file sets no limit; there Redis grows until the host runs out of memory. How long
+that takes was not measured. The operator's page has to say this first.
+
+#### A4. Commands, and the operator's steps
+
+All run with the service stopped, take the store lock, list first, and change something only with `--yes`. After a
+crash the same command is run again.
+
+| Command | What it does | It refuses |
+|---|---|---|
+| `main.py --copy set-up` | Compares as a start does, puts each log's record into the copy, then writes `copy.mark` there, then in the store. **It also replaces a copy that is lost for good,** in a new directory. For a directory without `copy.mark` the list always asks: did this store have a copy before? What it held cannot be compared here, so go on only if there was none or it is lost | If a log fails A3 |
+| `main.py --copy stop` | Removes `copy.mark` from the store and leaves the copy as it is. If the copy cannot be read, it says that nothing was compared | If the copy can be read and a log fails A3 |
+| `main.py --accept-unsigned --tenant ID --yes --copy-size N` | The only command past a **verdict**, for one tenant. What the files hold now gets a new record as in Amendment 3, also if S alone would open; **then** the copy's file is renamed to `tail.sig.refused-<ns>`. In the other order, a crash in between can leave an old S that cuts entries the copy knew. A tenant without files only loses its file in the copy | Without the right N: the `size` in the copy's record, as the list prints it (0 if the copy has no record for this tenant, or one that fails a check). With an unknown key it refuses any N: correct the mount or the configuration, or run `set-up` in a new directory |
+
+With the setting, `--accept-unsigned` without `--tenant` looks into the copy too, and refuses if a record is there. The
+lists name each step in advance, as #363 does (`with --yes: ...`, then `done: ...`).
+
+- **Turn it on for an existing store:** make the directory on another drive, owned by uid 10001, mode 0700. Add the
+  overlay `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR=<that directory>`: it mounts it into
+  `ws10-sealer` only, and is written so that Compose stops if the variable is empty or the directory does not exist.
+  Stop WS-10, run `--copy set-up`, read the list, run it with `--yes`, start, and check that `/health` says `copy: ok`.
+- **Upgrade a store from before the signed tail:** `--accept-unsigned` first (top of `INTERFACE.md`), then `--copy
+  set-up`. Without records there is nothing to copy, so `set-up` refuses such a store and names the first command. An
+  image from before #363 does not know `--copy` either: it ignores it and starts as the service.
+- **A log that `--accept-unsigned` itself refuses** ("the files of this log do not fit together"): `INTERFACE.md` says
+  to put the original files back, or to move the log's directory out of the store and keep it. After the move WS-10
+  starts with a new, empty log today. With a copy it does not, because the copy still says what is missing. Run the
+  command with `--tenant` and `--copy-size` for that tenant; it only sets the file in the copy aside.
+- **Move the copy:** stop WS-10, copy the whole directory, change the mount, start. If an old copy turns up later, a
+  start compares it like any other.
+- **Restore a backup of the store:** leave the copy alone. The start refuses and names, per tenant, how many leaves are
+  missing. That is right: they are missing. List them (A6), then accept each tenant. The log goes on from the older
+  state and gives those leaf numbers a second time; WS-3 keeps both receipts. **Never put the copy into the same backup
+  job:** restoring both together looks like an earlier state of both.
+- **Go back:** stop WS-10, `--copy stop --yes`, remove the overlay, start.
+
+#### A5. What it stops, and what it does not
+
+It stops the first two rows of the threat model, repairs most of the third, and catches mistakes: an old backup
+restored, a volume swapped or not mounted. It does **not** stop:
+
+- a change to both places to matching earlier states, **a host admin** first of all: in Compose, root on the host
+  writes to every volume;
+- the removal of entries acknowledged while the copy was `behind`. A newest slot damaged in that time costs the last
+  batch, as in Amendment 3 (Part 5), with a line in the log;
+- **a command that is run on a changed store.** Three accept what is there without a copy to compare with: `--copy
+  set-up` in an empty directory, `--copy stop` while the copy cannot be read, and `--accept-unsigned --tenant`. So the
+  answer to "not available" is to mount the copy, and the message does not print a command. Whoever can write only to
+  the store cannot cause that message while the setting is there: it depends on the setting, the mount and the copy;
+- a start without the setting on a store whose `copy.mark` was removed. `/health` then says `copy: off`;
+- an **older** copy, mounted with a store put back to the same or any later state: what was removed since then does not
+  show;
+- two WS-10 processes on two copies of one store that share a second copy. The next start refuses one of them.
+
+**The same disk.** If both directories are on one file system (the same `st_dev`), WS-10 warns, sets
+`copy_same_device`, and goes on, because even that catches a restore of only one of them. Two different numbers prove
+nothing: two partitions, a virtual disk or a network share can sit on one drive. So the list of `--copy set-up` asks
+the operator: is it another drive or machine, who can write there, and does one job restore both?
+
+#### A6. The command that lists lost entries
+
+`services/ws3-indexer/seal_lost.py --tenant ID [--upto SIZE ROOT]` runs in WS-3's container, because WS-10 has no
+OpenSearch access (Decision 1). It reads the log through the read-only mount and the receipts from `seal-receipts-*`,
+newest first (`find_receipts_below`, as the catch-up does). It lists each receipt whose leaf the log does not hold,
+past its end or with another leaf at that number: leaf number, document type, document id, hash.
+
+- **With `--upto`,** the part below SIZE can be proven. The refusal of A3 prints SIZE and ROOT from the copy's signed
+  record. A receipt has every field of a leaf input (`shared.sealing.doc_leaf_input`), so the command rebuilds the
+  missing leaves, adds them to the tree and compares the root. Equal: **the list is complete and unchanged for the
+  leaves below SIZE,** whoever can write to OpenSearch. For each number it takes the receipt that the log does not hold,
+  otherwise the log's own leaf: a log that went on after it was put back has two receipts for a number, its own and the
+  lost one. Not equal, a number with neither, or two *different* receipts that the log does not hold, ignoring
+  `tree_size` (WS-3 can store the same receipt on two days): it lists what it has as "not proven".
+- **Receipts from SIZE on** belong to entries acknowledged after the copy's last record. No signature covers them, so
+  they are listed apart, always as "not proven". Without `--upto` nothing is proven.
+- **Whoever writes to OpenSearch,** or to a bus without a password, can delete, change or invent receipts. That can make
+  the proof fail or an unproven list wrong. It cannot make a wrong list pass.
+- **Limits:** receipts are kept 400 days (`ism-seal-400d.json`); one still on the bus is missing, so let WS-3 catch up
+  first; it lists leaves, not checkpoints, and repairs nothing.
+- **Exit:** 0 nothing missing, 3 something missing, 2 could not read. What is proven is in the output. With `--upto`, 0
+  only if the log itself has ROOT at SIZE and no later receipt is missing. A number that has neither a leaf nor a
+  receipt counts as missing: 3. If there is no receipt at all and no leaf is known to be missing: 2. 3 wins. A log whose
+  directory is gone is an empty log, not an error.
+
+#### A7. The rules, checked with a model
+
+A scratch model (not committed, not the product) of two logs in two places: batches, failed writes and fsyncs, kills
+and power cuts at every step, a copy that is unmounted, read-only or exchanged for an older one, damaged slots, all
+commands of A4 with crashes in between, and eight kinds of change to the store alone, its marks included. The first
+version of this model had neither `--accept-unsigned` nor an exchanged copy, so it missed that `seq` starts again.
+**100,000 runs with all rules (991,567 starts): no honest start got a wrong verdict, no acknowledged entry was cut that
+the copy had, no change to the store alone made the copy "not available", and no start opened a log that lacked
+something the copy had.** 49,309 of them changed a store with a copy: 36,270 were refused, and in the other 13,039
+nothing the copy had was missing (the state put back was the newest one, for example). Then 12,000 runs without each
+rule:
+
+| | Rule | Bad runs without it |
+|---|---|---|
+| 1 | The store's record first, then the copy's | 139 |
+| 2 | Receipt and ack wait for the copy, unless the tenant is `behind` | 10,189 (the promise itself) |
+| 3 | Two slots in the copy | 7 |
+| 4 | The copy's directories are fsynced when its files are opened | 0, and 3 in 40,000 |
+| 5 | What the records say decides which counts, not `seq` | 72 |
+| 6 | The other record must be an earlier state of this log | 243 |
+| 7 | A file whose newest `seq` is not lower is created again | 8 |
+| 8 | If the copy's record counts, the files must hold exactly that | 176 |
+| 9 | A start writes the copy's record again | 21 |
+| 10 | Only the command sets a copy up | 3,463 |
+| 11 | A copy file opened while running needs `copy.mark` | 2,436 |
+| 12 | A copy file opened while running must hold an earlier state | 1 |
+| 13 | The command accepts what the files hold: the store first, then the copy | 6 |
+
+Rule 13 came out of the model. Amendment 3's own limit also showed (the newest slot damaged and no copy that has it):
+the last batch was lost in 13,045 of these cases, as Part 5 there says. **Not in the model:** a slow copy, checkpoint
+lines, catch-up lines, the consistency proof (a prefix comparison stands for it), a typed N that is wrong, and Windows.
+A small script checks A3's tables: every combination of setting, marks, directory, marker and records fits exactly one
+row.
+
+#### A8. Tests
+
+The fault layer (`fault_disk.py`) works by path, so a second directory needs no change. But it knows the modules by
+name: each new module that writes has to be in `STORE_MODULES` and in the list of patched `open` calls, otherwise its
+writes are counted nowhere, and no test notices. New in it: a directory that disappears, turns read-only, returns errors
+or hangs. The tests run the writer inside the calling thread, so that "stop at every call" stays repeatable; one test
+uses the real thread.
+
+| Test | How |
+|---|---|
+| Rows 1 to 14 of A3, and both cases below them | Fast and full open; a refused log and its file in the copy are byte for byte as before; every combination fits one row |
+| A crash or an error at every call | Of a batch, a checkpoint, a first message, a reopen, a start and each command, in both places, with kill and power cut. Every acknowledged leaf is there; no honest case gets a verdict |
+| The copy fails while running | Full, read-only, error, unmounted, hanging, exchanged for an older one: one wait of at most 2 s, then acks go on, `behind` shows, and after the repair every file is up to date. One file that is left alone keeps only its tenant `behind` |
+| `seq` starts again | Accepted without the copy, then the copy is back, with a lower, equal and higher `seq` |
+| The store changed while stopped | Each kind in the threat model, for one tenant and all, marks and marker included; also after WS-10 ran without the copy. A forged `nodes.bin` does not help. Never "not available" |
+| Known limits, pinned | Both places put back: opens. Entries from `behind` removed: opens |
+| The list | Proven below SIZE, receipts from SIZE on apart, a receipt removed, changed, added, two for one number, a log that went on after it was put back |
+| Every check is needed | A source mutation for each rule 1 to 13, and for: the proof, the numbers, the last checkpoint line, signature, tenant, store, the 2 s and 30 s limits, a wrong N, `--accept-unsigned` looking into the copy. A test must fail for each |
+
+**Pass criteria:** all of it on Linux (ext4) in the gate, the file tests also on Windows; the random runs of the model
+against the product, about 30 s; on an idle machine at most 5 ms more per batch of 100 in the median with the copy on a
+second directory of the same NVMe drive; and the numbers for one drive of another kind, whatever they are.
+
+### Part B: proof outside the host
+
+#### B1. The courier
+
+A host admin can change the store, the copy, the code and the clock, so a check that WS-10 makes itself proves nothing
+against him. What counts is something he cannot take back, checked by somebody else on another machine.
+
+Sending needs network clients and credentials, and they do not belong next to the sealing key (Decision 1). So a second
+container, `ws10-courier`, with its own image and in an opt-in overlay, does it. It reads the store read-only, as WS-3
+does, checks signatures with the public key, and writes only to its own volume `seal-outside`. It has no Redis and no
+OpenSearch, and WS-10 does not change for it.
+
+- **It sends only checkpoint lines that the newest valid record in `tail.sig` counts.** An uncounted line can still be
+  cut after a crash, and what is outside cannot be taken back.
+- **Keys:** it never holds the key that signs checkpoints and tail records. For Rekor it needs a key of its own, which
+  signs nothing but the hourly hash. Whoever steals that one can add entries to Rekor, not checkpoints.
+- **From Part A it takes** the test "earlier state of this log" as one shared function, the states `ok` and `behind`,
+  and the rule that an outage never stops sealing. It does not need the second copy to be set up.
+
+#### B2. What goes out, how often, and how it is checked
+
+| | D: object lock (first half of WP-6) | B: timestamp, RFC 3161 (WP-7) | C: Rekor (WP-7) |
+|---|---|---|---|
+| Setting | `FENGARDE_SEAL_OBJECT_URL` and a credentials file | `FENGARDE_SEAL_TSA_URL` | `FENGARDE_SEAL_REKOR=1` |
+| Sent | Every checkpoint as WS-10 publishes it (`service.py:194`): signature, root, previous size, consistency proof | The hash of an **anchor** | The same hash, signed with the courier's own key |
+| How often | As they are cut, at most about 1,440 a day and tenant | Once an hour for the whole deployment (answer 3 below) | The same |
+| Kept | In the bucket, locked in governance mode; proposal 400 days, like the receipts. The name has the size and the SHA-256, so a second checkpoint of one size gets its own object | The token, in `seal-outside`, and in the bucket if there is one | The log entry, likewise |
+| Checked with | `fengarde-verify --outside DIR`: DIR is what the **auditor** downloaded with his own access, all versions and the bucket's own list included | `fengarde-verify --outside-proof FILE --tsa-cert FILE`, offline | `fengarde-verify --outside-proof FILE`, offline from the entry's own proof **[UNVERIFIED]** |
+| Proves | This history was there, and nothing before it was changed | The checkpoints in the anchor existed at that time at the latest, by a clock the operator does not control | The same, and anyone can see it |
+| Against | The host admin, if he cannot delete in the bucket | The host admin; not a timestamp service that helps him | The host admin; not whoever runs Rekor |
+
+**An anchor** is one line in `anchors.jsonl` on `seal-outside`: a list of (tenant directory, hash of the tenant's
+newest counted checkpoint line), the RFC 9162 root over that list, and the token or entry. The service gets that root.
+The line is written only when the answer is there, so **every anchor in the file has a time from outside.** If the
+service does not answer, there is no anchor, and the next hour tries again with the newest state: later checkpoints
+include the earlier ones, so only the time gets later. That is why the anchors need no chain between them. The price of
+an hour: a history can be rewritten up to the last timestamp. The bucket gets every checkpoint, so there it is about a
+minute.
+
+**The proof file.** WS-3, which reads `seal-outside` read-only, gives it out on request for a package: the first anchor
+that covers the package's checkpoint (or the newest one, if none does yet), the tenant's path in it, the checkpoint
+line it names, the consistency proof between the two checkpoints, and the token or entry. It holds everything the check
+needs. The verifier prints how many blocks are covered by a time, which time, and how many are newer. Without the file
+it says so and does not fail, as decided. It is a second file next to the package, not a part of it (answer 5).
+
+**With `--outside`** the verifier fails if a checkpoint in DIR contradicts the package (the same size with another
+root, or no consistency), and says "newer than the newest copy outside" if the bucket is not that far yet. How old the
+newest copy is, and how long the longest pause between two copies was, it takes **only from the arrival times in the
+bucket's own list** **[UNVERIFIED: format per product]**. The time inside a checkpoint comes from WS-10's clock, and a
+courier that was switched off sends everything afterwards. Without that list it prints "arrival time unknown", and no
+age and no pause. A pause can also mean that a tenant had no new entries.
+
+**The warning stays** (answer 5). WS-10 signs `store: local` also when a bucket is configured, because it signs before
+the object is there. So every package keeps "local, not write-once". Only when the verifier has checked DIR itself does
+it add the line "also found in the copy you downloaded". The value `object-lock` for `store` stays reserved, and nobody
+signs it.
+
+**An outage** changes nothing for sealing. The courier waits longer after each failure, at most an hour, and shows
+`behind` with the age. `checkpoints.jsonl` is never pruned, so it sends the newest line first and the rest after it. If
+the newest one it has sent is not an earlier state of the store, it reports `conflict` **and goes on sending:** the
+second history then lies next to the first, where the auditor finds it.
+
+#### B3. What leaves the deployment
+
+| | Seen by the other side, besides the sender's address | Not sent |
+|---|---|---|
+| Bucket | Tenant ids in clear text (they are signed), sizes, roots, times: how busy each tenant is | Documents, document ids |
+| Timestamp service | One hash an hour | Tenants, sizes, how busy it is |
+| Rekor | The hash, the courier's public key and the time, **public and permanent** | The same |
+
+The hour runs on a fixed clock, also without new entries, so it shows that the deployment runs, not how busy it is. The
+notes on Rekor and on eIDAS-qualified services (Decision 5) stay as they are.
+
+#### B4. What the operator needs
+
+- **D:** a bucket with object lock and a default retention that the *bucket* sets, not the sender. Credentials for the
+  courier that can write and read, but not delete, change the retention or bypass governance mode. Other credentials
+  for the auditor. **A bucket on the same host, or with the same admin, adds nothing,** and no software can see that.
+- **B:** the address of a timestamp service and its certificate chain. **C:** Internet access.
+- **[UNVERIFIED],** to be checked with the chosen product: that the lock covers a second object under the same name,
+  how versions and arrival times are listed, that credentials can be limited like this; prices, request limits and
+  availability of every service; whether Rekor takes this kind of entry and key; which library reads RFC 3161 tokens.
+
+#### B5. What it cannot stop
+
+- A history changed before the first copy outside, or since the last one.
+- False documents that a host admin with the key seals from now on. The time is right, the content is not.
+- A courier that is switched off. When it runs again it sends everything, so nothing is missing afterwards. Only the
+  arrival times in the bucket show the pause, if somebody looks. In the timestamps, hours are missing.
+- Whoever may bypass governance mode, and a service that helps the operator.
+- It repairs nothing: it shows that entries are gone, and A6 lists them.
+
+**The second half of WP-6,** sealed packages at incident close, is a separate step. It stores content with personal data
+for 365 days, needs the legal review, and adds nothing to the proof of the newest state.
+
+### Part C: steps and answers
+
+#### What PR #363 changed for this plan
+
+- **Step 1 gets smaller.** `tail_file.py` already creates `tail.sig`, sets it aside and reads the tenant from its
+  record. The one function that puts a record into a file (A1) moves to step 2, where the fault layer can test it. What
+  is left is pure, plus one read.
+- **Step 2 stays large.** Built already: `exact` (rows 7 and 13), `dry` and `plan` (what the commands list),
+  `set_aside`, the hint about a missing key. The tenant of a directory that is only in the copy comes from `parse_slot`,
+  on the bytes of `read_all` (`claimed_tenant` opens for writing). The directory must have the name of the record's
+  tenant, otherwise refused. New work: twice the open files (A2), the module lists of the fault layer (A8), and
+  `--tenant` refuses today what A4 needs: a log that a start opens without the copy (`accept_unsigned.py:152`), and a
+  tenant without a directory (`:146`).
+- **Step 3 does not change.** Step 4 also corrects the places that still say that object lock ends the warning.
+- **No step became unnecessary.**
+
+#### Steps, each its own PR
+
+| Step | Scope | Size | Needs | At the same time as |
+|---|---|---|---|---|
+| 1 | The pure functions of A3, not used yet | S | - | 3 |
+| 2 | WS-10 keeps the second copy: all of Part A except the list. **Security review** | L | 1 | 3, 4 |
+| 3 | `seal_lost.py`, the list of lost entries (A6) | S | - | 1, 2, 4 |
+| 4 | The courier and object lock, `fengarde-verify --outside` (first half of WP-6). **Security review** | M | 1 | 2, 3 |
+| 5 | Anchors, the proof file, RFC 3161 (WP-7): courier, `evidence_seal.py`, `triage_api.py`, `verify_evidence.py` | M | 4, a library choice | 7 |
+| 6 | Rekor (WP-7): courier, `verify_evidence.py` | S | 5, and the owner's word before any public entry | 7 |
+| 7 | Sealed packages at incident close (second half of WP-6): WS-3, courier | M | 4, the legal question | 5, 6 |
+
+Signatures below are fixed where another step or a test depends on them; the rest is up to whoever builds it. Each step
+writes its tests first and shows that they fail.
+
+##### Step 1: the pure functions
+
+**Files:** `services/ws10-sealer/tail_record.py` moves to `services/shared/`, unchanged, because the courier needs it
+too and no service imports another. New: `services/shared/seal_state.py` and `services/shared/test_seal_state.py`.
+Import lines only: `log_store.py`, `tail_file.py`, `test_tail_record.py` (it stays in WS-10, it needs the real signer),
+`test_tail_start.py`, `test_tail_command.py`, `test_seal_index.py`. One row in WS-10's `INTERFACE.md`. The new test goes
+into `run_all_tests.sh` and into the `services-shared` list of `tools/coverage_gate.py`, where the moved file now
+counts.
+
+```python
+class Found(NamedTuple):            # the newest whole record of one tail.sig
+    record: TailRecord
+    slot: int
+    raw: bytes                      # the 4,096 bytes of its slot
+
+def read_slots(directory: Path) -> list[bytes] | None
+def newest(slots: Sequence[bytes], tenant_id: str, store: str, verify: VerifyFn) -> Found | None
+def which_counts(store: Held | None, copy: Held | None) -> Literal["none", "store", "copy", "neither"]
+def not_earlier(small: Held, large: Held, *, line: str | None, root: str | None = None,
+                proof: Sequence[bytes] | None = None) -> str | None
+def where_to_put(have: Found | None, raw: bytes, seq: int) -> int | None
+```
+
+- `read_slots` opens read-only; None without the file, `RecordRefused` for a link or a wrong size, any other error stays
+  an `OSError`. `TailFile` cannot be used for this: it opens for writing, which a read-only mount refuses.
+- `newest` is row 9 (`RecordRefused`), `which_counts` rows 10 to 14.
+- `not_earlier` gives the reason, or None for an earlier state. `line` is the hash of the log's checkpoint line number
+  `small.checkpoints`. The leaves are shown by `root`, computed from the first `small.size` leaves (the full open), or
+  by `proof`, a consistency proof (the fast open, the courier). It compares the five numbers first. If one of `small` is
+  larger, that is the reason; then pass neither `root` nor `proof`. Otherwise exactly one. `line` is None without a
+  checkpoint.
+- `where_to_put` is the rule of A1: a slot, or None for "create the file again".
+
+**Tests that fail first:** every combination of smaller, equal and larger in the five numbers; a record with the higher
+`seq` and fewer leaves does not count; right and wrong proofs for every pair of sizes up to 64, an empty log included;
+another root, another line; two records with one `seq`, another tenant, store or key; a read-only file, a link, a wrong
+size; the four cases of `where_to_put`. One source mutation for each check.
+
+**Must not touch:** what `tail_record.py` does (its golden bytes stay), any behaviour of WS-10, `sealing.py`,
+`seal_tiles.py`, `services/ws3-indexer/`, `infra/`.
+
+##### Step 2: WS-10 keeps the second copy
+
+**Files:** new in `services/ws10-sealer/`: `tail_copy.py`, `copy_command.py`, `test_copy_start.py`, `test_copy_run.py`,
+`test_copy_command.py`. Changed there: `tail_file.py`, `log_store.py`, `sealer.py`, `service.py`, `main.py`,
+`accept_unsigned.py`, `fault_disk.py`, `test_tail_crash.py`, `bench_tail.py`, `INTERFACE.md`. New
+`infra/docker-compose.seal-copy.yml`; `infra/docker-compose.hardened.yml`, `infra/hardened-volume-guard.sh`,
+`docs/guides/hardened-profile.md`, `docs/guides/homelab.md`, `run_all_tests.sh`. The status of this amendment, also for
+steps 1 and 3.
+
+```python
+# tail_copy.py
+class CopyNotAvailable(RuntimeError): ...
+def place_problem(store: Path, copy: Path) -> str | None
+def read_all(copy: Path, timeout_s: float = 30.0) -> dict[str, list[bytes] | None]      # by directory name
+class CopyWriter:
+    def __init__(self, copy: Path, not_earlier: Callable[[str, Found], str | None], *, threaded: bool = True)
+    def submit(self, tenant_id: str, raw: bytes) -> None
+    def wait(self, tenants: Iterable[str], timeout_s: float = 2.0) -> None
+    def info(self) -> dict[str, Any]                                    # for /health and /metrics
+    def close(self) -> None
+# tail_file.py: the one way to put a record into a file, for both places
+def put(directory: Path, have: Found | None, raw: bytes, seq: int) -> TailFile
+# TenantLog.__init__, new keywords
+other: Held | None = None                                    # does not count, must be an earlier state
+given: Found | None = None                                   # the copy's record counts (row 13); implies exact
+on_record: Callable[[bytes], None] | None = None             # after each record that is on disk
+# copy_command.py
+def set_up(store: Path, copy: Path, keys: KeyMap, *, yes: bool) -> int
+def stop(store: Path, copy: Path, keys: KeyMap, *, yes: bool) -> int
+# accept_unsigned.py and main.py: new keywords
+def run(store, keys, *, yes, tenant, copy: Path | None = None, copy_size: int | None = None) -> int
+def open_sealer(store, keys, *, copy: Path | None = None, defer_verify=True) -> tuple[StoreLock, Sealer]
+```
+
+- **`wait` is called in three places,** always outside the service lock: before the receipts (`service.py:487`), before
+  the checkpoint messages of `tick`, and before `handle_catchup_batch` returns.
+- **The writer's `not_earlier` runs under the service lock, its file calls never do.** Otherwise a hanging drive stops
+  every tenant.
+- **`other` is checked before anything is written** (before `_settle`), in both opens. The full open takes the root at
+  the other record's size while the leaves stream past; `nodes.bin` is not repaired yet at that point.
+- **`given` with the record of an empty log** has to create the log. `exact` skips that today (`log_store.py:548`).
+- **Order of a start:** place, copy, marker, each log, then `ready`, then `copy.mark`.
+- `CopyNotAvailable` is neither an `OSError` nor a `LogIntegrityError`: `open_sealer` gives both of these other words.
+
+**Tests that fail first:** the pinned limit of today, an earlier state put back with its record
+(`test_sealer_core.py:331`): with a copy the start is refused, without the setting it still opens. Then the table in A8.
+
+**Must not touch:** the bytes of the record and of `tail.sig`, `seal_state.py` beyond a fix, `services/ws3-indexer/`,
+`seal_tiles.py`, `contracts/`, `tools/verify_evidence.py`. Without the setting nothing changes: the existing tests of
+WS-10 pass as they are.
+
+##### Step 3: the list of lost entries
+
+**Files:** new `services/ws3-indexer/seal_lost.py`; tests in `services/ws3-indexer/test_evidence_v2.py`, which already
+runs WS-3 and WS-10 together, tests `seal_catchup.py` the same way, and is in the gate; WS-3's `INTERFACE.md`.
+
+```python
+class Lost(NamedTuple):
+    leaf_index: int
+    doc_type: str
+    doc_id: str
+    sha256: str
+class Report(NamedTuple):
+    proven: bool
+    why: str                        # why not, if it is not proven
+    below: list[Lost]               # below SIZE
+    after: list[Lost]               # from SIZE on, or all without --upto: never proven
+def receipts(store, tenant: str) -> Iterator[tuple[int, list[dict]]]      # newest leaf first, every copy of a leaf
+def root_over(reader: TileReader | None, size: int, lost: dict[int, bytes]) -> bytes | None
+def lost(store, reader: TileReader | None, tenant: str, upto: tuple[int, str] | None = None) -> Report
+def main(argv: list[str] | None = None) -> int
+```
+
+- `find_receipts_below` gives at most 1,000 receipts a call. Read on from the lowest leaf of a full page. A leaf that
+  has a full page of its own cannot be read to the end: "not proven".
+- `TileReader` refuses a tenant without a `tenant` file. If the directory is gone, `reader` is None, an empty log; if it
+  cannot be read, exit 2.
+- The tree is computed from `leaves.bin` in pieces, not one `leaf_hash_at` for each leaf.
+
+**Tests that fail first:** a store put back lists exactly the documents sealed since, proven with SIZE and ROOT, exit 3;
+the same after the log went on; the directory gone; a receipt removed, changed, added, two for one number, each "not
+proven"; one receipt stored on two days; receipts from SIZE on listed apart; more receipts than one page; nothing
+missing, exit 0; an error from OpenSearch, exit 2. If there is no receipt at all and no leaf is known to be missing: 2.
+3 wins.
+
+**Must not touch:** `services/shared/`, `services/ws10-sealer/`, the storage adapters, `run_all_tests.sh`,
+`tools/coverage_gate.py`, this document.
+
+##### Step 4: the courier and object lock
+
+**Files:** new `services/ws10-courier/`: `main.py`, `courier.py`, `bucket.py`, `test_courier.py`, `Dockerfile`,
+`requirements.txt`, `INTERFACE.md`. New `infra/docker-compose.seal-outside.yml` and `tools/test_verify_outside.py`.
+Changed: `services/shared/seal_tiles.py`, `tools/verify_evidence.py`, `services/ws3-indexer/evidence_package.py`,
+`run_all_tests.sh`, `infra/docker-compose.hardened.yml`, `infra/hardened-volume-guard.sh`. Then the lists that name each
+service, as far as they apply to an overlay: `ci.yml:758`, `release.yml:129`, `.github/dependabot.yml`,
+`infra/prometheus.yml`, `tools/check_open_surfaces.py`, `tools/check_lane_coverage.py`,
+`tools/test_compose_prod_env.py`, `tools/test_prodcheck.py`.
+
+```python
+# seal_tiles.py: two new methods, read-only like the rest of it
+class TileReader:
+    def consistency_proof(self, first: int, second: int) -> list[bytes]
+class IndexReader(TileReader):
+    def checkpoint_lines(self, first: int, count: int) -> Iterator[tuple[int, bytes]]
+# courier.py
+def object_name(tenant_id: str, tree_size: int, line: bytes) -> str
+class Courier:
+    def __init__(self, store: Path, outside: Path, bucket: Bucket, verify: VerifyFn, *, clock: Callable[[], int])
+    def run_once(self) -> dict[str, str]                                # tenant -> ok, behind or conflict
+# bucket.py: standard library only; what a product asks for is [UNVERIFIED]
+class Bucket(Protocol):
+    def put(self, name: str, body: bytes) -> None: ...
+# verify_evidence.py
+def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[str]]   # failures, lines to print
+```
+
+- The newest record it has sent under is kept on `seal-outside`. "Earlier state" is `seal_state.not_earlier` with a
+  proof from `consistency_proof`; how many lines count comes from `read_slots` and `newest`.
+- A line that repeats an older one has the same name, so it is not sent a second time.
+
+**Also corrected here,** because answer 5 made it wrong. The words change in the first four, the behaviour in the last:
+
+| Place | Says today | Has to say |
+|---|---|---|
+| `services/ws10-sealer/log_store.py:87-88` | The object-lock store closes the gap | Copies in a bucket show it from outside; the warning stays |
+| `services/ws10-sealer/test_sealer_core.py:314-315` | WP-6 and WP-7 "are what close it" | The same |
+| `contracts/bus-topics.md:125` | `store` is `object-lock` or `local` | Always `local`; `object-lock` is reserved, nobody signs it |
+| `services/shared/sealing.py:44-45` | Where a checkpoint was written | The same. The value stays in the tuple: it is in the contract, and WS-10 refuses it (`log_store.py:1306`) |
+| `services/ws3-indexer/evidence_package.py:627, 756, 903` | The warning only for `store: local` | Always the warning. No package lacks it today, because nothing else is signed |
+
+**Tests that fail first:** against a test server in the same process: every counted line arrives, the newest first, an
+uncounted one never; stopped at each call and run again, none is missing; a store put back gives `conflict`, and sending
+goes on; a server that is down, slow or refuses gives `behind`, and WS-10 does not notice. `--outside`: the same size
+with another root fails; "newer than the newest copy outside"; "arrival time unknown" without the list; the warning is
+printed in each case, also for a checkpoint that says `object-lock`.
+
+**Must not touch:** the code of `services/ws10-sealer/` (only the two comments above), the bus topics and what WS-10
+signs, `services/ws3-indexer/test_evidence_v2.py`, `seal_state.py`.
+
+##### Who edits a file that another step edits too
+
+| File | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `log_store.py` | Import lines | Yes | - | Lines 87 and 88 |
+| `tail_file.py`, `INTERFACE.md` of WS-10 | Import lines, one row | Yes | - | - |
+| `run_all_tests.sh` | Adds lines | Adds lines | - | Adds lines |
+| `infra/docker-compose.hardened.yml`, `infra/hardened-volume-guard.sh` | - | Adds lines | - | Adds lines |
+
+**Steps 1 and 3 have no file in common,** so they can be built side by side, in any order. So can 3 and 2, and 3 and 4.
+Where 2 and 4 meet, whoever merges second brings `main` in first and keeps both.
+
+**What has to wait, and why:** the gate can run step 4 against a test server and step 5 against a test authority of its
+own. That shows the code, not a provider's promise, so "works with X" needs one run with the operator's bucket or
+service. An entry in Rekor cannot be taken back, so not even a test runs without the owner's word. And step 2 comes
+before steps 4 and 5 of Amendment 2, because both change how a log is opened.
+
+#### What stays out, each with its path to yes
+
+| Item | Path to yes |
+|---|---|
+| Putting lost entries back | The receipts hold every field and the copy's record has the signed root, so a log could be rebuilt and proven equal. A command after step 3, if it is ever needed. Until then WP-9 can seal the documents again, labelled "state at backfill time, not arrival" |
+| A copy on another machine without a shared volume | The bucket of step 4 |
+| WS-10 comparing with the bucket at its start | Not planned: it needs credentials and network next to the key, and proves nothing against a host admin |
+| No way out to the Internet for WS-10 (nothing in the compose files stops it today) | A small step of its own |
+| A shorter window for timestamps | The setting of the interval, once the service's limits are known |
+
+#### What was checked, and what is assumed
+
+- **Read in the code:** the record is written before receipts and acks, and receipts leave outside the lock
+  (`service.py:434-496`). The tree gives consistency proofs from disk (`tile_store.py:318`), and `verify_consistency`
+  checks them (`sealing.py:339`). WS-10 refuses a checkpoint whose store is not `local` (`log_store.py:1306`).
+  `tools/backup.py` does not read Docker volumes, so no tool of ours backs up the store or the copy today.
+- **Compared with PR #363 as merged:** the fields of the record, both slots, the marker, the command and its refusals,
+  the rule for repeated checkpoint lines, and what a start and a reopen write. The rules of A3 and A7 did not change.
+  The model was not extended: checkpoint lines are still not in it.
+- **Tried on e0f2ec79:** after `--accept-unsigned --tenant` a log with 1,170 leaves had `seq` 3, and the record from
+  before it `seq` 13 with 1,050. The first draft's rule "the higher `seq` counts" would have cut 120 acknowledged
+  leaves.
+- **Assumed:** what Compose does with a missing directory; that two named volumes of one Docker host report the same
+  `st_dev`; how network shares behave with fsync, file numbers and when they hang (a hanging one may keep even a
+  stopped process from ending); that a full volume does not stop writing in place (not so on copy-on-write file
+  systems). No Docker, no bucket and no outside service was used. Linux was not measured.
+
+#### Owner answers (2026-12-23, the fifth on 2026-12-24)
+
+| | Question | Answer |
+|---|---|---|
+| 1 | The second copy fails while WS-10 runs. Go on sealing? | **Go on, and show it.** Entries of that time have no second copy until it is back |
+| 2 | WS-10 starts and cannot read the copy. Start anyway? | **Refuse,** until it is mounted again or somebody declares it lost. Until then sealing stands still |
+| 3 | Timestamps and Rekor: how often? | **One hash an hour for the whole deployment.** This replaces option B's timestamp for every checkpoint of every tenant (about 1,440 a day and tenant) |
+| 4 | What does the next release wait for? | **Part A only (steps 1 to 3).** Step 4 is built at the same time. The release says that a host admin is not covered, and that Part A is off until it is set up |
+| 5 | Decision 3 puts the token and the Rekor entry into the evidence package, and decision 2 drops the storage warning once a bucket is configured. Keep that, or change it? | **Change both.** The proofs come as a second file next to the package; whoever passes a package on has to pass on two files, and without the second one the package still passes. Every package keeps the warning "local, not write-once", also with a bucket. Only somebody who has downloaded the bucket's content himself gets the line "also found in the copy you downloaded". |
+
+**Why answer 5:** a verifier accepts only the parts it knows (`evidence_package.py:714`), so every `fengarde-verify`
+from before would reject a package with a token in it. A package exported before the next hourly timestamp could never
+get one. And WS-10 would have signed "is in the bucket" before it was there.
 
 ## Owner sign-off checklist
 
