@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
-import tail_record
-from tail_record import FILE_SIZE, SLOT_SIZE, SLOTS, RecordRefused
+from shared import tail_record
+from shared.tail_record import FILE_SIZE, SLOT_SIZE, SLOTS, RecordRefused
 
 TAIL = "tail.sig"
 #: Named like a tenant's directory, so that a WS-10 from before this amendment refuses the store.
