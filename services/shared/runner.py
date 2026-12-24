@@ -826,7 +826,8 @@ def start_depth_watchdog(bus, log, shutdown: threading.Event, topics: "list[str]
 
 
 def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]",
-                        *, interval_s: float = 300.0
+                        *, interval_s: float = 300.0,
+                        own_groups: "dict[str, list[str]] | None" = None
                         ) -> "threading.Thread | None":
     """P0-5 (2026-07-21 audit): periodically call ``bus.trim_acked(topic)`` on
     each of ``topics`` so entries every consumer group has finished with don't
@@ -849,6 +850,14 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     stream, not just the caller's own). Safe to run redundantly from multiple
     services on overlapping topic lists.
 
+    ``own_groups`` (topic -> consumer groups the caller itself is about to read
+    with) are registered before a topic is trimmed. ``trim_acked`` only knows the
+    groups that exist: on the caller's first start its own workers may not have
+    registered yet while every other group has acked everything, and the first
+    pass then deleted entries the caller had never read (ws3-indexer, 2026-12-24:
+    3 of 12 live starts with its groups removed). If registering fails, the topic
+    is not trimmed.
+
     MemoryBus's ``trim_acked`` is a no-op (see its docstring), so this is a
     harmless no-op loop under BUS_BACKEND=memory -- callers don't need to
     special-case it. ``interval_s<=0`` disables."""
@@ -862,6 +871,8 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
         while not shutdown.is_set():
             for topic in reap_topics:
                 try:
+                    for group in (own_groups or {}).get(topic, ()):
+                        bus.ensure_group(topic, group)
                     trimmed = bus.trim_acked(topic)
                     if trimmed:
                         log.info("trimmed acked stream entries",

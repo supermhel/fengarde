@@ -814,16 +814,21 @@ def main():
     # after a full drain with nothing ever calling XTRIM). Interval is
     # deliberately coarser than the depth watchdog's -- trimming is cheap but
     # not free (XINFO GROUPS + XPENDING per group per topic).
+    # Started after the handlers are known: their groups are registered before
+    # the first trim, or a first start could delete what WS-3 has not read yet.
     log = get_logger("ws3-indexer")
     shutdown = threading.Event()
     reap_interval = float(os.getenv("STREAM_REAP_INTERVAL_S", "300"))
-    reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
-                                 interval_s=reap_interval)
 
     # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
     leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None
     log.info("evidence sealing: seal.leaves " + ("on" if leaves else "OFF (WS3_SEAL_LEAVES=0)"))
     handlers = build_handlers(store, leaves=leaves, gate=gate, bus_factory=Bus)
+    own_groups = {topic: [group] for topic, (group, _handler) in handlers.items()}
+    if webhook_configs:
+        own_groups["alerts"].append("cg-webhook")
+    reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
+                                 interval_s=reap_interval, own_groups=own_groups)
     try:
         def bulk_metrics() -> dict:
             inner = {t: getattr(h, "inner", h) for t, (_g, h) in handlers.items()}

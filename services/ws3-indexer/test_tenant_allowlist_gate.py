@@ -314,10 +314,10 @@ def test_daemon_wiring():
     import triage_api
     import webhooks
 
-    bus, serves, sent = Bus(), [], []
+    bus, serves, sent, reaper = Bus(), [], [], {}
     with mock.patch.dict(os.environ, {"FENGARDE_TENANTS": "acme,default"}), \
             mock.patch.object(shared.runner, "serve", lambda h, **kw: serves.append((h, kw))), \
-            mock.patch.object(shared.runner, "start_stream_reaper", lambda *a, **kw: None), \
+            mock.patch.object(shared.runner, "start_stream_reaper", lambda *a, **kw: reaper.update(kw)), \
             mock.patch.object(triage_api, "serve", lambda *a, **kw: None), \
             mock.patch.object(webhooks, "load_webhook_configs", lambda: [object()]), \
             mock.patch.object(webhooks, "dispatch_alert", lambda configs, p: sent.append(p["tenant_id"])), \
@@ -333,6 +333,10 @@ def test_daemon_wiring():
         webhook({"tenant_id": "evil"})           # no alert_id: not alert-shaped for the router
     check(sent == ["acme"], f"no webhook for an unlisted tenant: {sent}")
     handlers, kwargs = next((h, kw) for h, kw in serves if kw.get("service_name") == "ws3-indexer")
+    read_with = {topic: [group] for topic, (group, _h) in handlers.items()}
+    read_with["alerts"].append("cg-webhook")
+    check(reaper.get("own_groups") == read_with,
+          f"the stream reaper registers every group WS-3 reads with before it trims: {reaper.get('own_groups')}")
     handlers["alerts"][1].handle_batch([{"alert_id": "a-x", "tenant_id": "evil"}])
     metrics = kwargs["metrics_provider"]()
     check("alerts" in metrics["bulk"] and "scored.events" in metrics["bulk"],

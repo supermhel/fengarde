@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -158,14 +159,85 @@ def test_deadletter_topics_are_never_swept_by_the_generic_call():
           "exclude those topics explicitly (see start_stream_reaper)")
 
 
+def _acked_by_another_group(bus, topic, n=3):
+    for i in range(n):
+        bus.produce(topic, key=None, payload={"i": i})
+    for msg in bus.consume(topic, group="cg-early", block_ms=100):
+        bus.ack(msg, "cg-early")
+
+
+def _ensure_group_keeps_entries(bus, name):
+    """A group that has registered but not read yet still gets everything after a trim."""
+    topic = _unique_topic("reaper.ensure")
+    _acked_by_another_group(bus, topic)
+    bus.ensure_group(topic, "cg-late")
+    bus.ensure_group(topic, "cg-late")  # registered already: no error, position unchanged
+    trimmed = bus.trim_acked(topic)
+    got = [m.payload["i"] for m in bus.consume(topic, group="cg-late", block_ms=100)]
+    check(trimmed == 0 and got == [0, 1, 2],
+          f"{name}: a registered group that has not read yet keeps its entries, trimmed {trimmed}, got {got}")
+
+
+def _reap_once(bus, topic, own_groups):
+    """One pass of the real reaper thread; returns what it logged."""
+    from shared.runner import start_stream_reaper
+
+    logged, done = [], threading.Event()
+
+    class Log:
+        def info(self, msg, **kw):
+            logged.append((msg, kw))
+        warn = info
+
+    class Shutdown(threading.Event):
+        def wait(self, timeout=None):  # the reaper sleeps here after its first pass
+            self.set()
+            done.set()
+            return True
+
+    thread = start_stream_reaper(bus, Log(), Shutdown(), [topic], interval_s=60, own_groups=own_groups)
+    check(done.wait(10), "the reaper finished its first pass")
+    thread.join(10)
+    return logged
+
+
+def test_reaper_registers_own_groups_before_the_first_trim():
+    """First start of ws3-indexer: other groups have acked everything, its own have not registered."""
+    for own, want in (({"t": ["cg-index", "cg-webhook"]}, [0, 1, 2]), (None, [])):
+        bus = _MemoryBus()
+        _acked_by_another_group(bus, "t")
+        _reap_once(bus, "t", own)
+        for group in ("cg-index", "cg-webhook"):
+            got = [m.payload["i"] for m in bus.consume("t", group=group)]
+            check(got == want, f"own_groups={own}: {group} reads {want} after the first pass, got {got}")
+
+    class Refuses(_MemoryBus):
+        def ensure_group(self, topic, group):
+            raise ConnectionError("bus is down")
+
+    bus = Refuses()
+    _acked_by_another_group(bus, "t")
+    logged = _reap_once(bus, "t", {"t": ["cg-index"]})
+    check(len(bus._streams["t"]) == 3, "nothing is trimmed when registering failed")
+    check([m for m, _ in logged] == ["stream reaper failed"], f"and the failure is logged: {logged}")
+
+
 def main():
     test_memory_bus_trim_acked_is_noop()
+    _ensure_group_keeps_entries(_MemoryBus(), "MemoryBus")
+    test_reaper_registers_own_groups_before_the_first_trim()
+    if FAILS:
+        print(f"\n[FAIL] bus trim_acked (memory): {len(FAILS)} problem(s)")
+        for f in FAILS:
+            print("   -", f)
+        sys.exit(1)
 
     if not _redis_reachable():
         print("[SKIP] test_bus_trim_acked: BUS_BACKEND=redis + a reachable broker "
-              "required for the RedisBus trim_acked tests (MemoryBus no-op test above still ran)")
+              "required for the RedisBus trim_acked tests (the MemoryBus and reaper tests above still ran)")
         return
 
+    _ensure_group_keeps_entries(_make_redis_bus(), "RedisBus")
     test_no_groups_never_trims()
     test_fully_acked_by_all_groups_trims_everything()
     test_partially_acked_group_blocks_trim_past_its_pending_entries()

@@ -187,6 +187,12 @@ class _MemoryBus:
         # gap-hunt #54 observability: (topic, group) -> evicted count.
         self._pel_evicted: "dict[tuple, int]" = defaultdict(int)
 
+    def ensure_group(self, topic, group):
+        """Register ``group`` on ``topic`` at the start of the stream without reading, so that
+        ``trim_acked`` keeps every entry for it from now on. No-op when it is registered."""
+        with self._seq_lock:
+            self._cursors[topic].setdefault(self._group_key(group), 0)
+
     def _group_key(self, group):
         """Normalize the group arg: None means the conventional default
         group name, same as _RedisBus's ``group="cg-default"`` default."""
@@ -445,6 +451,17 @@ class _RedisBus:
             self.r.xgroup_create(topic, group, id="0", mkstream=True)
         except Exception:
             pass  # group exists
+
+    def ensure_group(self, topic, group):
+        """Register ``group`` on ``topic`` at the start of the stream without reading, so that
+        ``trim_acked`` keeps every entry for it from now on. No-op when it is registered; any other
+        failure is raised, because then nothing may be trimmed on the group's behalf."""
+        import redis  # cached import; needed for redis.exceptions below
+        try:
+            self.r.xgroup_create(topic, group, id="0", mkstream=True)
+        except redis.exceptions.ResponseError as exc:
+            if not str(exc).startswith("BUSYGROUP"):
+                raise
 
     def _consumer_name(self, group):
         # Thread id included (not just pid): ``serve()`` can run more than one
@@ -966,6 +983,9 @@ class _RedisSentinelBus:
 
     def trim_acked(self, topic) -> int:
         return self._with_failover("trim_acked", topic)
+
+    def ensure_group(self, topic, group):
+        return self._with_failover("ensure_group", topic, group)
 
 
 def Bus():
