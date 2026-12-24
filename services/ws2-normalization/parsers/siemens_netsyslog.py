@@ -31,6 +31,13 @@ SCALANCE (XB/XC/XF/XP/XR, XM/XR-500, M-800, S615, SC-600, W700/W1700; syslog fac
 calls this a hint that the default setup may be unchanged; it does not say the message stops once the default
 password is changed, so the field does not claim the factory password still works.
 
+Account lockout and configuration change, with or without the ``<iface>:`` prefix (which device family writes
+them, and with which prefix, is not recorded in this repository; the event is labelled ``scalance``):
+
+    User <u> account is locked for <n> minutes after <m> unsuccessful login attempts.
+                                                     -> 3002/99 Other, activity_name Lockout
+    Device configuration changed.                    -> 5019 Device Config State Change, 1 Log
+
 RUGGEDCOM RX1400 (facilities auth / authpriv / daemon):
 
     login failed, reason='..', user='..', context='..', proto='..', user ipaddr='..'
@@ -50,11 +57,8 @@ Deliberately not mapped (``None``):
   no such local user, logged in over, assigned to groups, logged out) accompany the ``login failed`` /
   ``username: ... started|stopped`` lines above. Mapping both would count every failure twice, so only the
   line that carries the source address is mapped.
-* Account lockout (``<u> account is locked for <n> minutes after <m> unsuccessful login attempts.``): the
-  document gives the wording, but no activity in contracts/ocsf-classes.md means "locked" (Account Change, 3003,
-  lists no lock or disable), and a lockout is not one more login attempt (the attempts have their own lines).
-* Configuration changes (``Device configuration changed.`` and a loaded configuration file): the wording is
-  documented, but the class table lists no activity for a changed device configuration.
+* A loaded configuration file: the document has a message for it, but its wording is not recorded in this
+  repository, so only ``Device configuration changed.`` is read.
 * Port security: the document has no wired port-security or 802.1X message (its client authentication messages
   are about WLAN clients), so there is nothing to read here; ruggedcom_ros reads the ones ROS documents.
 * Brute-force-protection alarms, VPN (IPsec/OpenVPN/SINEMA RC), user-specific firewall, WLAN, session
@@ -84,13 +88,14 @@ import re
 import time
 from typing import Optional
 
-from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM
+from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM, device_object
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _AUTH = 3002
 _ACCT = 3003
 _NET = 4001
+_CONFIG = 5019
 
 # A real syslog line is short; a multi-kilobyte line is not one of these templates. The cap keeps every
 # regex below linear in practice (the lazy account groups are additionally bounded).
@@ -155,6 +160,12 @@ _SCALANCE = [
      _ACCT, 4, "Success", SEV_MEDIUM),
 ]
 _SCALANCE_PREFIX = re.compile(_PREFIX)
+
+# The two sentences read with or without an "<iface>: " prefix: the repository records their wording, not a prefix.
+_LOCKED = re.compile(
+    r"User (?P<user>\S{1,128}) account is locked for (?P<minutes>\d{1,6}) minutes after (?P<attempts>\d{1,6}) "
+    r"unsuccessful login attempts\.?")
+_CONFIG_CHANGED = re.compile(r"Device configuration changed\.?")
 
 # The interface / protocol words the documented SCALANCE templates are written with (the document's examples:
 # local "Console"; network "WBM", "UDP", "TCP", "Telnet", "SSH", "Console", "PNIO", "PB", "OPC"). An explicit
@@ -247,6 +258,12 @@ class SiemensNetSyslogParser(Parser):
         if hit["event"].startswith("default_user_logon"):
             siemens["default_account"] = True
         event["unmapped"] = {"siemens": siemens}
+        if hit.get("activity_name"):
+            event["activity_name"] = hit["activity_name"]
+        if cls == _CONFIG:
+            if host:
+                event["device"] = device_object(host)  # OCSF 5019 is about the device; it has no destination
+            return event
 
         if cls == _NET:
             sep: dict = {"ip": src_ip} if src_ip else {}
@@ -321,7 +338,7 @@ def _frame(line: str):
         text = m3.group("rest").strip()
     host, _, msg = text.partition(" ")
     candidates = []
-    if msg and not host.endswith(":"):
+    if msg and not host.endswith(":") and host != "User":
         candidates.append((_host_or_none(host), _strip_tag(msg.strip())))
     candidates.append((None, _strip_tag(text)))
     return facility, candidates
@@ -377,6 +394,11 @@ def _classify(body: str) -> Optional[dict]:
         return None
 
     pm = _SCALANCE_PREFIX.match(body)
+    state = _match_state(body[pm.end():].rstrip() if pm else body.rstrip())
+    if state:
+        if pm:
+            state["interface"] = pm.group("prefix")
+        return state
     if pm:
         rest = body[pm.end():].rstrip()
         for name, rx, cls, act, status, sev in _SCALANCE:
@@ -391,6 +413,17 @@ def _classify(body: str) -> Optional[dict]:
                 key = "protocol" if name.endswith("_network") or cls == _ACCT else "interface"
                 hit[key] = pm.group("prefix")
                 return hit
+    return None
+
+
+def _match_state(rest: str) -> Optional[dict]:
+    m = _LOCKED.fullmatch(rest)
+    if m:
+        return {"family": "scalance", "event": "account_locked", "class_uid": _AUTH, "activity_id": 99,
+                "activity_name": "Lockout", "status": "Failure", "severity_id": SEV_HIGH, "user": m.group("user")}
+    if _CONFIG_CHANGED.fullmatch(rest):
+        return {"family": "scalance", "event": "configuration_changed", "class_uid": _CONFIG, "activity_id": 1,
+                "activity_name": "Log", "status": "Success", "severity_id": SEV_MEDIUM}
     return None
 
 

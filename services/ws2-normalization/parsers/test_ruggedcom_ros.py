@@ -189,6 +189,47 @@ class TestPortSecurity(unittest.TestCase):
         self.assertEqual(_routed(HDR + PORT_PFX + f"Secure port 1 learned addr {MAC}, 1"), "generic_syslog")
 
 
+class TestDeviceState(unittest.TestCase):
+    """The lockout and the configuration change: no account, no address."""
+
+    LOCK = HDR + "2026-12-15 10:00:00 WARN 37C Excessive failed SSH access/login attempts, service locked."
+    CHANGE = HDR + PFX + "Configuration changed"
+
+    def test_lockout(self):
+        ev = _parse(self.LOCK)
+        self.assertEqual(validate(ev), [])
+        self.assertEqual((ev["class_uid"], ev["activity_id"], ev["type_uid"], ev["activity_name"], ev["status"]),
+                         (3002, 99, 300299, "Lockout", "Failure"))
+        self.assertEqual(ev["unmapped"]["siemens"]["event"], "service_locked")
+        self.assertEqual(ev["unmapped"]["siemens"]["protocol"], "SSH")
+        self.assertEqual(ev["dst_endpoint"], {"hostname": "rsg-cell2"})
+        for absent in ("actor", "src_endpoint", "device"):
+            self.assertNotIn(absent, ev)
+
+    def test_configuration_changed(self):
+        ev = _parse(self.CHANGE)
+        self.assertEqual(validate(ev), [])
+        self.assertEqual((ev["class_uid"], ev["category_uid"], ev["activity_id"], ev["type_uid"]), (5019, 5, 1, 501901))
+        self.assertEqual((ev["activity_name"], ev["status"]), ("Log", "Success"))
+        self.assertEqual(ev["device"], {"type_id": 0, "hostname": "rsg-cell2"})
+        for absent in ("actor", "src_endpoint", "dst_endpoint"):
+            self.assertNotIn(absent, ev)
+        by_ip = _parse("<190>Dec 15 10:00:00 192.0.2.10 " + PFX + "Configuration changed.")
+        self.assertEqual(by_ip["device"], {"type_id": 0, "ip": "192.0.2.10"})
+
+    def test_routing(self):
+        self.assertEqual(_routed(self.LOCK), "ruggedcom_ros")
+        self.assertEqual(_routed(self.CHANGE), "ruggedcom_ros")
+        # without ROS's level and temperature, two ordinary words stay generic
+        self.assertEqual(_routed("<190>Dec 15 10:00:00 app01 Configuration changed"), "generic_syslog")
+        self.assertEqual(_routed(HDR + PFX + "Configuration changed by deploy job"), "generic_syslog")
+
+    def test_wider_wording_is_not_read(self):
+        for line in (HDR + PFX + "Configuration changed by admin",
+                     HDR + PFX + "Excessive failed SSH access/login attempts, service locked. extra"):
+            self.assertIsNone(_parse(line), line)
+
+
 class TestFraming(_Base):
 
     def test_prefix_variants(self):
@@ -317,7 +358,6 @@ class TestRejects(unittest.TestCase):
 
     def test_malformed_and_partial(self):
         for line in (
-            HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.",
             HDR + PFX + "Failed SSH user 'mallory' login attempt",            # network form without its address
             HDR + PFX + "Failed Console user 'mallory' login attempt 203.0.113.66",   # console form with one
             HDR + PFX + "Failed SSH user 'mallory' login",

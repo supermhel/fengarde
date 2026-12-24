@@ -155,6 +155,25 @@ def run_ros_ports():
     check(BURST_ID in fired, f"control: the same sweep over logon failures fires the burst rule, got {sorted(fired)}")
 
 
+def run_device_state():
+    """Lockout (3002/99) and configuration change (5019) events: no rule fires on them."""
+    for t0 in (T0, T0 + 12 * 3_600_000):
+        events = []
+        for i in range(30):
+            events.append(ros_ev("<188>Dec 16 10:00:00 rsg-cell2 2026-12-16 10:00:00 WARN 43C Excessive failed SSH "
+                                 "access/login attempts, service locked.", i, t0, 1_000))
+            events.append(ros_ev("<190>Dec 16 10:00:00 rsg-cell2 2026-12-16 10:00:00 INFO 37C Configuration changed",
+                                 i, t0, 1_000))
+            for line in ("WBM: User admin account is locked for 30 minutes after 5 unsuccessful login attempts.",
+                         "Console: Device configuration changed."):
+                events.append(ev("<134>Dec  8 10:00:00 sw-cell3 " + line, i, 1))
+        check(all(e["activity_id"] in (99, 1) and e["class_uid"] in (3002, 5019) for e in events),
+              "sanity: the state lines parse")
+        rules = load_rules(RULES_DIR)
+        fired = sorted({x.id for e in events for x in rules if x.evaluate(e)})
+        check(not fired, f"no rule may fire on lockout or configuration events: {fired}")
+
+
 def run():
     burst = rule(BURST_ID)
     check(burst.stateful and burst.group_by == "unmapped.siemens.device" and burst.threshold == 5,
@@ -215,6 +234,7 @@ def main():
     run()
     run_ros()
     run_ros_ports()
+    run_device_state()
     if FAILS:
         print(f"[FAIL] siemens netdevice rules: {len(FAILS)} problem(s)")
         for f in FAILS:

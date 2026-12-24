@@ -173,6 +173,11 @@ Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANC
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
 handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
 
+Since 2026-12-24 an account lockout (`User <u> account is locked for <n> minutes after <m> unsuccessful login attempts.`)
+is Authentication (3002), activity Other (99) named `Lockout`, and `Device configuration changed.` is Device Config
+State Change (5019). Which device family writes these two, and with which `<iface>:` prefix, is not recorded here: both
+forms are read, and from the syslog listener only with a documented interface word on local0.
+
 These devices send syslog; a relay that can only post JSON can hand the same lines to
 [HTTP ingest](../ingest-http.md) with `source_type=siemens_netsyslog`, syslog header included. On the syslog side, a
 device on a facility other than local0, or one that writes another interface word, is not claimed by the content
@@ -200,7 +205,8 @@ WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` 
 facility: most documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
 `Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), the two
 802.1X ones say `port <n> authorized addr` or `auth failed, addr`, and a line is claimed only when the parser fully
-parses it. A port of its own declared `ruggedcom_ros` also works
+parses it. `Configuration changed` is claimed only
+behind ROS's own level and temperature (`WARN 37C`). A port of its own declared `ruggedcom_ros` also works
 (`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). [HTTP ingest](../ingest-http.md) accepts
 `source_type=ruggedcom_ros` too, for a relay that posts the lines as JSON with their header.
 
@@ -210,14 +216,16 @@ text, so it maps as a logout), password changes per access level and an account 
 (Account Change, 3003). Since 2026-12-24 also the two 802.1X port-security messages, port authorized and
 authentication failed (Authentication, 3002): they name no account, the client's MAC is `src_endpoint.mac`, and the
 port and VLAN are in `unmapped.siemens`. The manual prints `port 1` and `{VLAN ID}` where these go, so reading both
-as plain numbers is inferred, not proven.
+as plain numbers is inferred, not proven. A locked login service (`Excessive failed <proto> access/login attempts,
+service locked.`) is Authentication (3002), activity Other (99) named `Lockout`, with no account and no address. `Configuration
+changed` is Device Config State Change (5019): it says neither who changed nor what, and the event carries the switch as
+`device`. No rule in `contracts/rules/` fires on either.
 
 What is dropped, and why:
 
 | ROS message | Why it is not mapped |
 |---|---|
-| Account lockout (`Excessive failed ... service locked.`) | No activity in `contracts/ocsf-classes.md` means "locked": Account Change (3003) lists no lock or disable, and a lockout is not one more login attempt (the attempts have their own lines). Open owner decision. |
-| Configuration changes, factory defaults | The class table lists no activity for a changed device configuration. Open owner decision. |
+| Factory defaults, `... - MODIFIED` on a setting | Their exact wording is not recorded in this repository; only `Configuration changed` is read. |
 | `Secure port <n> learned addr` | Written next to `authorized addr` for the same admission; counting both would count one device twice. |
 | User rename, `'<level>' level password changed` | No activity fits a rename; the second line repeats a password change and names no acting user. |
 | `closing connection`, RADIUS unreachable, `clearlogs`, firmware signature, backups | No class in the table fits them. |

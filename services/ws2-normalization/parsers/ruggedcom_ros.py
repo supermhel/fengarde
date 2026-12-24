@@ -60,6 +60,13 @@ Covered (everything else returns ``None``, so WS-2 dead-letters it instead of gu
     802.1X port <n> authorized addr <mac>, <vlan>                -> 3002/1 Logon (a device admitted on a port)
     802.1X port <n> auth failed, addr <mac>, <vlan>              -> 3002/4 Failure
 
+    Excessive failed <proto> access/login attempts, service locked.
+                                                                  -> 3002/99 Other, activity_name Lockout
+    Configuration changed                                         -> 5019 Device Config State Change, 1 Log
+
+The lockout line locks a login service, not an account, and names neither account nor address. ``Configuration
+changed`` says neither who changed what; the event carries ``device`` and no ``dst_endpoint``.
+
 The two port-security events name no account: the client is ``src_endpoint.mac``, the port and VLAN are
 ``unmapped.siemens.switch_port`` and ``vlan``, and ``unmapped.siemens.event`` (``port_authorized`` /
 ``port_auth_failed``) tells a rule they are not an account logon (``ot_netdevice_failed_logon_burst`` leaves
@@ -78,11 +85,8 @@ Deliberately not mapped (``None``):
   contracts/ocsf-classes.md fits a rename.
 * ``Secure port <n> learned addr <mac>, <vlan>``: the manual writes it next to the ``authorized addr`` line for the
   same admission; mapping both would count one device twice.
-* ``Excessive failed <proto> access/login attempts, service locked.`` (the brute-force lockout): the wording is
-  documented, but no activity in contracts/ocsf-classes.md means "locked". Account Change (3003) lists no lock or
-  disable, and a lockout is not one more login attempt (3002/4): the attempts have their own lines.
-* Configuration changes (``... - MODIFIED`` on a setting, ``Configuration changed``, factory defaults): the wording
-  is documented, but the class table lists no activity for a changed device configuration.
+* Other configuration lines (``... - MODIFIED`` on a setting, factory defaults): the manual documents them, but
+  their exact wording is not recorded in this repository, so only ``Configuration changed`` is read.
 * ``closing connection``, RADIUS unreachable, ``clearlogs``, firmware-signature failures and backups: no class in
   the table fits them without stretching it.
   Path to yes for each of these: an owner decision on the class table, then the mapping with its own test.
@@ -106,7 +110,7 @@ import re
 import time
 from typing import Optional
 
-from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM
+from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, device_object
 from .rfc5424 import read_header
 from .timeutil import to_epoch_ms
 from shared.ip_utils import canonical_mac
@@ -114,6 +118,7 @@ from shared.ocsf import valid_ip
 
 _AUTH = 3002
 _ACCT = 3003
+_CONFIG = 5019
 
 # A real syslog line is short; a multi-kilobyte line is not one of these templates. The cap keeps every regex
 # below linear in practice (the lazy account groups are additionally bounded).
@@ -174,6 +179,12 @@ _PORT_AUTHORIZED = re.compile(_PORT_HEAD + "authorized" + _PORT_TAIL, _I)
 _PORT_FAILED = re.compile(_PORT_HEAD + r"auth\s+failed\s*," + _PORT_TAIL, _I)
 
 
+# The two device-state sentences. Neither names an account or an address.
+_LOCKED = re.compile(r"Excessive\s+failed\s+" + _PROTO
+                     + r"\s+access/login attempts\s*,\s*service locked\s*\.?", _I)
+_CONFIG_CHANGED = re.compile(r"Configuration\s+changed\s*\.?", _I)
+
+
 class RuggedcomRosParser(Parser):
     SOURCE_TYPE = "ruggedcom_ros"
     TEXT_LINE = True
@@ -197,7 +208,7 @@ class RuggedcomRosParser(Parser):
         return None
 
     def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
-        user = hit["user"].strip() if "user" in hit else None  # the port-security templates name none
+        user = hit["user"].strip() if "user" in hit else None  # port and device-state templates name none
         if user == "":
             return None  # an account event with no account is not one of these templates
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
@@ -229,6 +240,8 @@ class RuggedcomRosParser(Parser):
             if hit.get(key):
                 siemens[key] = hit[key]
         event["unmapped"] = {"siemens": siemens}
+        if hit.get("activity_name"):
+            event["activity_name"] = hit["activity_name"]
         if hit.get("target"):
             event["unmapped"]["target_user"] = {"name": hit["target"]}
 
@@ -236,7 +249,9 @@ class RuggedcomRosParser(Parser):
             event["src_endpoint"] = {"ip": src_ip}
         elif hit.get("mac"):
             event["src_endpoint"] = {"mac": hit["mac"]}
-        if host:
+        if host and hit["class_uid"] == _CONFIG:
+            event["device"] = device_object(host)  # OCSF 5019 is about the device; it has no destination
+        elif host:
             dev_ip = valid_ip(host)
             event["dst_endpoint"] = {"ip": dev_ip} if dev_ip else {"hostname": host}
         if user:
@@ -285,7 +300,7 @@ def _classify(body: str) -> Optional[dict]:
     if not rest:
         return None
 
-    hit = _match_port(rest)
+    hit = _match_port(rest) or _match_state(rest)
     if hit is None:
         hit = _match(rest)
         if hit is None:
@@ -326,6 +341,17 @@ def _match_port(rest: str) -> Optional[dict]:
     return {"event": event, "class_uid": _AUTH, "activity_id": activity_id, "status": status,
             "severity_id": severity, "protocol": "802.1X", "switch_port": m.group("port"), "vlan": m.group("vlan"),
             "mac": canonical_mac(m.group("mac"))}
+
+
+def _match_state(rest: str) -> Optional[dict]:
+    m = _LOCKED.fullmatch(rest)
+    if m:
+        return {"event": "service_locked", "class_uid": _AUTH, "activity_id": 99, "activity_name": "Lockout",
+                "status": "Failure", "severity_id": SEV_HIGH, **_endpoint_fields(m.group("proto"))}
+    if _CONFIG_CHANGED.fullmatch(rest):
+        return {"event": "configuration_changed", "class_uid": _CONFIG, "activity_id": 1, "activity_name": "Log",
+                "status": "Success", "severity_id": SEV_MEDIUM}
+    return None
 
 
 def _match(rest: str) -> Optional[dict]:

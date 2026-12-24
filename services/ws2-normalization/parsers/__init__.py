@@ -79,8 +79,15 @@ _ROS_SNIFF_WORDS = ("logged in with", "login attempt", "logged out", "loggd out"
 _ROS_PORT_SNIFF_WORDS = ("auth failed, addr ", "authorized addr ")
 
 
+# "Configuration changed" is two ordinary words, so from generic_syslog it is read as ROS only behind ROS's own
+# level and temperature ("WARN 37C Configuration changed").
+_ROS_CONFIG_SNIFF_RE = re.compile(r"(?:info|warn|note|erro)[ \t]{0,4}-?\d{1,3}c[ \t]{0,4}configuration changed")
+
+
 def _ros_sniff(raw: str) -> bool:
     low = raw[:4096].lower()
+    if "access/login attempts" in low or ("configuration changed" in low and _ROS_CONFIG_SNIFF_RE.search(low)):
+        return True
     if any(word in low for word in _ROS_PORT_SNIFF_WORDS):
         return True
     return "user" in low and any(word in low for word in _ROS_SNIFF_WORDS)
@@ -89,7 +96,8 @@ def _ros_sniff(raw: str) -> bool:
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
 _SCALANCE_SENTENCE_RE = re.compile(
-    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES)) + r"):\s+(?:Default user|User)\s")
+    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES))
+    + r"):\s+(?:Default user\s|User\s|Device configuration changed)")
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
