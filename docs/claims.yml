@@ -254,7 +254,7 @@ claims:
 
 - id: intro-built-for
   area: pipeline-core
-  claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), AI triage that never leaves your network."
+  claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), optional AI triage helper that never leaves your network, quality not proven."
   source: README.md
   readme: intro
   quote: "an opt-in HA profile (live-kill-tested, not just wired)"
@@ -337,21 +337,23 @@ claims:
     - path: eval/llm_triage/RESULTS.md
     - path: eval/llm_triage/README.md
     - path: eval/llm_triage/run_eval.py
-  note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28); llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). None is above the stub (13/54; the Wilson intervals overlap) and all are far below always-malicious (44/54). The README says so; FAIL is the measured result."
+    - path: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
+    - path: eval/llm_triage/PLAN_qwen2.5-14b.md
+  note: "Four local models measured on the same 54 labelled alerts, all four miss the bar. qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28). llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). qwen2.5:14b 5 and 6 of 54 in two passes (production / --direct; 2026-12-24; --direct: abstain 85 % (46 of 54), error 0 %, stub share 0 %; 37 of the 44 attacks answered suspicious, 2 called benign, 5 malicious; results/2026-12-24_qwen2.5-14b.json). None is above the stub (13/54): the Wilson interval of qwen2.5:3b lies below the stub's, those of the other three overlap it. All are far below always-malicious (44/54). The README says so; FAIL is the measured result. The 54 cases are synthetic, public and known, so even a pass would still need unseen cases."
   recorded:
-    date: "2026-12-02"
-    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
-    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+    date: "2026-12-24"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model qwen2.5:14b --direct --timeout 120"
+    output: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
   why_manual: >-
-    It needs a running Ollama with the model already pulled (llama3.1:8b is a 4.9 GB download; the harness
-    never pulls a model). On the recorded CPU-only laptop the two model passes took 3084.1 s and 2192.3 s.
-    The gate runs without Ollama and tests only the harness, with the stub and a fake Ollama
-    (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model. The recorded run was made on
-    commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path and the file was copied to the
-    output named here; a notes field was then added. Path: a CI job started by hand that pulls a pinned model, runs
-    run_eval.py --direct and checks the bar. Not tried; whether a hosted runner can hold the >=14B model the
-    exit asks for is not measured.
-  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (e.g. qwen2.5:14b, or a ~30B MoE) measured --direct. The 14B model is downloaded; the measurement has not run, because it needs about 10 GB of free memory. Prompt work on the benign bias is a separate item."
+    It needs a running Ollama with the model already pulled (qwen2.5:14b is a 9.0 GB download; the harness
+    never pulls a model). On the recorded cloud VM (4 vCPUs, 15.7 GiB memory, no graphics card) the two model
+    passes took 1634.6 s and 1035.7 s, and up to 2.2 GB of a swap file was in use. The gate runs without Ollama
+    and tests only the harness, with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no
+    CI job runs a model. The recorded run was made on commit 26dc53c7, with the plan and the bar committed before
+    it; the file was then renamed to the output named here and a notes field was added. An earlier attempt broke
+    off without a result, most likely because the machine stopped (eval/llm_triage/PLAN_qwen2.5-14b.md). Path: a
+    CI job started by hand that pulls a pinned model, runs run_eval.py --direct and checks the bar. Not tried.
+  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. The step named here before, a >=14B model, was measured on 2026-12-24 (qwen2.5:14b) and missed the bar. Not measured: a larger model (e.g. a ~30B MoE). Prompt work on the abstentions and the benign bias is a separate item."
 
 - id: why-evidence
   area: evidence
@@ -904,29 +906,29 @@ claims:
 
 - id: cap-ai-triage
   area: ai-triage
-  claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured."
+  claim: "AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar."
   source: docs/guides/capabilities.md
   anchor: "AI triage (local Ollama)"
-  quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured |"
+  quote: "| AI triage (local Ollama) | ⚠️ Optional helper, wired and local-only; quality not proven, all four models measured miss the bar |"
   status: FAIL
   runs_in: manual
   evidence:
     - path: eval/llm_triage/RESULTS.md
+    - path: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
     - path: services/ws5-ai/test_llm_adapter.py
-  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all three local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b; see why-ai-quality); the README states this."
+  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all four local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b, qwen2.5:14b; see why-ai-quality); qwen2.5:14b abstained on 46 of 54 alerts (--direct). The README states this."
   recorded:
-    date: "2026-12-02"
-    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
-    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+    date: "2026-12-24"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model qwen2.5:14b --direct --timeout 120"
+    output: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
   why_manual: >-
-    This is the last of the three model measurements and covers llama3.1:8b only; the qwen2.5 runs are the
-    2026-10-28 files in eval/llm_triage/results/. It needs a running Ollama with the model already pulled
-    (llama3.1:8b is a 4.9 GB download; the harness never pulls a model). On the recorded CPU-only laptop the
-    two model passes took 3084.1 s and 2192.3 s. The gate runs without Ollama and tests only the harness,
-    with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model.
-    The recorded run was made on commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path
-    and the file was copied to the
-    output named here; a notes field was then added. Path: the same CI job as why-ai-quality.
+    This is the last of the four model measurements and covers qwen2.5:14b only; the other runs are the
+    2026-10-28 and 2026-12-02 files in eval/llm_triage/results/. It needs a running Ollama with the model already
+    pulled (qwen2.5:14b is a 9.0 GB download; the harness never pulls a model). On the recorded cloud VM (4 vCPUs,
+    no graphics card) the two model passes took 1634.6 s and 1035.7 s. The gate runs without Ollama and tests only
+    the harness, with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a
+    model. The recorded run was made on commit 26dc53c7; the file was then renamed to the output named here and a
+    notes field was added. Path: the same CI job as why-ai-quality.
   exit: "Same as why-ai-quality."
 
 - id: cap-reports
