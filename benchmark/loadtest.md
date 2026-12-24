@@ -889,22 +889,49 @@ where 1 is expected).
 
 ## What this does and does not show
 
-* Measured: zero-infra CPU ceilings per stage and end to end; live-stack
-  saturation at each stage (~25, ~100, and 200+ events/s with 3 WS-4 replicas),
-  12-minute holds at 20, 60 and 100 events/s, consumer-group lag, OpenSearch
-  heap and indexing, and where the bottleneck moved each time.
-* Not measured: any clean rate above 200 events/s on the live stack, soaks above
-  100 events/s, more
-  than one replica per service, a multi-node OpenSearch, real WS-1 UDP ingest,
-  a Windows/Sysmon-heavy mix, an idle reference host, runs longer than 12
-  minutes. **This is not evidence of SIEM-scale (thousands of events/s)
-  capacity; the live stack as shipped does not reach it on this host.**
-* Next bottlenecks, not fixed here: WS-8 correlation falls behind on the `alerts`
-  stream at 500 events/s (single consumer, lag growing ~1,150 messages/min) and Redis
-  (one thread) is at 94% of a core there; no run above 800 events/s offered, no run
-  on a verified-idle host (the 300-800 events/s run in section 7 had a host mean of 78%
-  CPU), WS-2 vs Redis above 500 events/s not separated.
+* **Measured on a CI runner (section 8).** A GitHub-hosted runner, a shared
+  virtual machine, whose 4 vCPU carry both the stack (WS-2 x2, WS-4 x3) and the
+  load generator. Load average was below 1 before each run; that nothing else
+  ran meanwhile is assumed, not measured. Two runs, one per CPU type. In
+  60-second steps, run 1 held its whole 100-800 events/s ramp; run 2 held
+  through 1,200 events/s and not at 1,600, where the runner's total CPU was the
+  limit. A 12-minute soak at 500 events/s held on both, WS-8 included. These are
+  runner numbers, not a server envelope.
+* **Measured on a busy host (sections 1-7 and 9).** The laptop was shared with
+  other work and never verified idle. Section 1 is the recorded result behind
+  the claim `perf-zero-infra` and sections 2-7 are evidence behind `perf-live`,
+  both INSUFFICIENT in `docs/claims.yml`; section 9 is a finding, not a claim.
+  * Zero-infra CPU ceilings per stage and end to end, on the 46-rule build
+    (section 1). The 58-rule numbers in section 9 are contended too and do not
+    replace that table.
+  * Live-stack saturation after each change, from short ramp steps: ~25, ~100,
+    and 200+ events/s with 3 WS-4 replicas (sections 2-4). Section 5b: ~170-215
+    with one WS-4 replica; with three, 300 kept pace and from 400 WS-2 managed
+    only about 190-255. Section 6b, WS-4 x3: one WS-2 held 400 and fell behind
+    at 500, two held 500. Section 7 (WS-2 x2, host mean 78% CPU): ~330-350 with
+    one WS-4 replica, between 500 and 600 with three.
+  * 12-minute holds at 20, 60 (the alert backlog drifted up), 100 (3 WS-4
+    replicas) and 150 events/s (one replica; lag flat only for the first 6
+    minutes), and at 500 events/s (WS-2 x2, WS-4 x3) on the event path only.
+  * Consumer-group lag, OpenSearch heap and indexing, and where the bottleneck
+    moved each time.
+  * Next bottlenecks, not fixed here: in the 500 events/s soak (section 7a) WS-8
+    correlation fell behind on the `alerts` stream (single consumer, lag growing
+    ~1,150 messages/min) and Redis (one thread) was at 94% of a core. WS-2 vs
+    Redis above 500 events/s is not separated.
+* **Never measured:** server hardware; an idle reference host; a soak above 500
+  events/s or longer than 12 minutes; a laptop live run offered more than 800
+  events/s or made with 58 rules or more; a multi-node OpenSearch; more than 2
+  WS-2 or 3 WS-4 replicas in the full pipeline, or more than one of WS-3, WS-5,
+  WS-8 or WS-9; real WS-1 ingest, UDP or other (the harness writes straight onto
+  `raw.events`); a real LLM (WS-5 ran a stub); a Windows/Sysmon-heavy mix or
+  real logs (all load was synthetic). No load run used today's 60 rules (the CI
+  runner runs used 58), and none had evidence sealing switched on (on by default
+  since 2026-12-15).
 * Scale-out caveat: with several WS-4 replicas the same consumer group is shared,
   so events of one source are no longer processed strictly in order. The global
   Redis window counter makes the threshold count correct, and alert ids are
   deterministic (idempotent), but strict per-source ordering is not preserved.
+
+**This is not evidence of SIEM-scale (thousands of events/s) capacity; the live
+stack as shipped does not reach it on this host.**
