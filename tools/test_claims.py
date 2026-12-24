@@ -540,36 +540,53 @@ def recorded_fields_on_an_automated_row_fail():
     assert code == 1 and "'why_manual' is only for runs_in: manual rows" in out, out
 
 
+@contextlib.contextmanager
+def _planted_pending():
+    """RECORD_PENDING is empty, so exempt one real manual row for the length of a case."""
+    pending = next(r["id"] for r in claims.load(claims.ROOT) if r["runs_in"] == "manual")
+    before = claims.RECORD_PENDING
+    claims.RECORD_PENDING = frozenset({pending})
+    try:
+        yield pending
+    finally:
+        claims.RECORD_PENDING = before
+
+
 @case
 def pending_exemption_must_shrink():
-    pending = sorted(claims.RECORD_PENDING)[0]
-    t = make_tree()
-    edit_register(t, lambda rows: _row(rows, pending).update(runs_in="gate"))
-    code, out = run(claims.main, t, "--check")
-    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
-    t = make_tree()
-    edit_register(t, lambda rows: _row(rows, pending).update(
-        runs_in="manual", recorded={"date": "2026-12-15", "cmd": "planted", "output": "README.md"}, why_manual="x"))
-    code, out = run(claims.main, t, "--check")
-    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
+    with _planted_pending() as pending:
+        t = make_tree()
+        edit_register(t, lambda rows: _row(rows, pending).update(runs_in="gate"))
+        code, out = run(claims.main, t, "--check")
+        assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
+        t = make_tree()
+        edit_register(t, lambda rows: _row(rows, pending).update(
+            runs_in="manual", recorded={"date": "2026-12-15", "cmd": "planted", "output": "README.md"}, why_manual="x"))
+        code, out = run(claims.main, t, "--check")
+        assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out, out
 
 
 @case
 def half_done_pending_row_fails_and_is_checked():
-    pending = sorted(claims.RECORD_PENDING)[0]
-    t = make_tree()
-    edit_register(t, lambda rows: _row(rows, pending).update(why_manual="planted half-done"))
-    code, out = run(claims.main, t, "--check")
-    assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out and "needs 'recorded'" in out, out
+    with _planted_pending() as pending:
+        t = make_tree()
+
+        def half_done(rows):
+            _row(rows, pending).pop("recorded")
+            _row(rows, pending).update(why_manual="planted half-done")
+
+        edit_register(t, half_done)
+        code, out = run(claims.main, t, "--check")
+        assert code == 1 and f"remove '{pending}' from RECORD_PENDING" in out and "needs 'recorded'" in out, out
 
 
 @case
 def pending_id_that_is_no_row_fails():
-    pending = sorted(claims.RECORD_PENDING)[0]
-    t = make_tree()
-    edit_register(t, lambda rows: _row(rows, pending).update(id="planted-renamed"))
-    code, out = run(claims.main, t, "--check")
-    assert code == 1 and f"lists '{pending}', which is no register row" in out, out
+    with _planted_pending() as pending:
+        t = make_tree()
+        edit_register(t, lambda rows: _row(rows, pending).update(id="planted-renamed"))
+        code, out = run(claims.main, t, "--check")
+        assert code == 1 and f"lists '{pending}', which is no register row" in out, out
 
 
 @case
