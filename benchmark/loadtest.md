@@ -750,8 +750,8 @@ statement about server hardware follows from this section;** the server envelope
 
 **Not the `perf-zero-infra` claim measure.** Every number below comes from a
 busy laptop (host CPU 57-100% during the runs) and the build comparisons ran the WS-4 stage only.
-Section 1's 46-rule table stays the recorded result, and `perf-zero-infra`
-stays INSUFFICIENT until the full harness runs on an idle host. Other test
+Section 1's 46-rule table stays the recorded result for this laptop, and
+`perf-zero-infra` rests on section 10, not on this one. Other test
 gates were running on the same host. The result is therefore given in relative
 terms: work counts, each rule's share of WS-4 time, and throughput ratios
 between builds run alternately in the same round. Absolute events/s appear
@@ -871,8 +871,8 @@ it on and 4,799-6,316 with it off.
 **Path to a higher number (not done here).** The prefilter buckets rules by
 `class_uid` only. A second key, for example "the rule requires
 `unmapped.process_launch`", would drop the eight process-launch rules from
-every generic-syslog line. Re-measuring the full harness on an idle host
-closes `perf-zero-infra`.
+every generic-syslog line. The full harness has since been run again, on
+another machine: section 10.
 
 **Guards.** `services/ws4-detection/test_detect_hot_path.py` counts work, not
 time:
@@ -1007,9 +1007,11 @@ good to about 10%, and single repeats as worse than that.
 **Not shown here.** Server hardware; Redis, OpenSearch or a network (one Python process with
 an in-memory store); evidence sealing (the harness does not start it); more than 10 s at a
 paced rate; Windows, Sysmon or real logs (three synthetic sources, so most rules are skipped
-by the `class_uid` prefilter); the laptop with 60 rules. Whether a virtual machine that is idle
-inside, on a shared host, is the "idle host" that the exit of `perf-zero-infra` asks for is an
-open decision; that row is unchanged.
+by the `class_uid` prefilter); the laptop with 60 rules.
+
+**Claim.** The row `perf-zero-infra` in `docs/claims.yml` rests on this section since 2026-12-24.
+Its exit had asked for an idle host. The owner accepted "idle inside the guest" for it that day;
+the claim names the shared cloud machine and says that the physical host is unknown.
 
 ## What this does and does not show
 
@@ -1022,9 +1024,9 @@ open decision; that row is unchanged.
   limit. A 12-minute soak at 500 events/s held on both, WS-8 included. These are
   runner numbers, not a server envelope.
 * **Measured on a busy host (sections 1-7 and 9).** The laptop was shared with
-  other work and never verified idle. Section 1 is the recorded result behind
-  the claim `perf-zero-infra` and sections 2-7 are evidence behind `perf-live`,
-  both INSUFFICIENT in `docs/claims.yml`; section 9 is a finding, not a claim.
+  other work and never verified idle. Section 1 is an older measurement and no
+  longer behind a claim; sections 2-7 are evidence behind `perf-live`,
+  INSUFFICIENT in `docs/claims.yml`; section 9 is a finding, not a claim.
   * Zero-infra CPU ceilings per stage and end to end, on the 46-rule build
     (section 1). The 58-rule numbers in section 9 are contended too and do not
     replace that table.
@@ -1046,8 +1048,10 @@ open decision; that row is unchanged.
 * **Measured on a shared cloud machine (section 10).** Without Docker only: one
   Python process on a 4-vCPU virtual machine, with 60 rules, run twice. Idle inside
   the guest before and after each run; the physical host cannot be seen. Not a
-  server, and it says nothing about the live stack.
-* **Never measured:** server hardware; an idle reference host; a soak above 500
+  server, and it says nothing about the live stack. This is the evidence behind the
+  claim `perf-zero-infra`.
+* **Never measured:** server hardware; a reference host known to be idle as a whole
+  (section 10's was idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800
   events/s or made with 58 rules or more; a multi-node OpenSearch; more than 2
   WS-2 or 3 WS-4 replicas in the full pipeline, or more than one of WS-3, WS-5,
