@@ -178,11 +178,15 @@ _XML_RE = re.compile(
     r"(<(?:user|computer|hostname|host|workstation|account|domain)(?:\s[^<>]{0,64})?>"
     r"|\bName=\\*[\"']\w{0,32}(?:user|account|computer|workstation|domain|host)\w{0,32}\\*[\"']>)"
     r"([^<>\r\n]{1,256})(?=</)", re.I)
-# "user=<name>", "owner=(name)", "acct={name}": a value in brackets behind a label
+# "user=<name>", "owner=(name)", "acct={name}": a value in brackets behind a label. No two parts side by side may take
+# the same character (the value starts and ends with no white space), or a long run of spaces takes hours.
+_PARTY_USER = r"(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?"
+_IN_BRACKETS = r"(?:[^<>()\[\]{}\"'\r\n \t]|(?<=\w)'(?=\w))"
 _BRACKET_RE = re.compile(
-    rf"((?:(?<![A-Za-z])|(?<=\\[nrt]))(?:(?P<host>{_HOST_WORDS})|user(?:[ _.-]?name)?|{_USER_WORDS})"
-    r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*[<(\[{][ \t]*(?:\\*[\"'])?)"
-    r"(?P<value>(?:[^<>()\[\]{}\"'\r\n]|(?<=\w)'(?=\w)){1,256}?)(?=(?:\\*[\"'])?[ \t]*[>)\]}])", re.I)
+    rf"((?:(?<![A-Za-z])|(?<=\\[nrt]))(?:(?P<host>{_HOST_WORDS})|{_PARTY_USER}|{_USER_WORDS})"
+    r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}(?:\\{0,16}[\"'])?)"
+    rf"(?P<value>{_IN_BRACKETS}(?:(?:{_IN_BRACKETS}|[ \t]){{0,254}}?{_IN_BRACKETS})??)"
+    r"(?=(?:\\{0,16}[\"'])?[ \t]*[>)\]}])", re.I)
 # values behind a label that are not names
 _NOT_A_NAME_RE = re.compile(
     r"(?:-+|\(null\)|null|none|nil|n/?a|unknown|true|false|yes|no|localhost|\d+(?:[.:,]\d+)*|0x[0-9a-f]+"
@@ -842,34 +846,40 @@ _SCAN_LABELS = (
 _SCAN_LABEL_RE = re.compile(
     rf"(?:(?<![a-z])|(?<=\\[nrt])){_SCAN_LABELS}"
     r"[\"'\\]*\]?[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\\[]*(?![\w.$-]*=)([^\s\"',;&|<>()\[\]{}=]*)", re.I)
-# "user=<name>", "owner=(name)"
+# "user=<name>", "owner=(name)", "SourceUserName: <<name>>"
+_SCAN_USER_LABEL = r"(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?"
 _SCAN_BRACKET_RE = re.compile(
-    rf"(?:(?<![a-z])|(?<=\\[nrt]))(?:user(?:[ _.-]?name)?|{_SCAN_LABELS})"
-    r"[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*[<(\[{][ \t\"'\\]*([^<>()\[\]{}\"\r\n]*)(?![^<>()\[\]{}\"\r\n])"
+    rf"(?:(?<![a-z])|(?<=\\[nrt]))(?:{_SCAN_USER_LABEL}|{_SCAN_LABELS})"
+    r"[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}[ \t\"'\\]*"
+    r"((?:[^<>()\[\]{}\"\r\n \t'\\][^<>()\[\]{}\"\r\n]*)?)(?![^<>()\[\]{}\"\r\n \t'\\])"
     r"(?![\"\\]*\s*:)", re.I)   # not a JSON key: {"name": ...}
-# The second word of a name: "user=<pseudonym> Zedmann", "DOMAIN\<pseudonym> Zedmann". Behind a label for a full
-# name, also in lower case. The words that usually follow a name in a log are left alone, and so is the next label.
+# The second word of a name: "user=<pseudonym> Zedmann", "DOMAIN\<pseudonym> Zedmann". A capital or a letter of a
+# script without capitals; behind a label for a full name also lower case. The words that usually follow a name in a
+# log are left alone, and so is a label of two words ("Logon ID:") or a "key=".
 _FOLLOWS = (
     r"(?!(?:logged|logon|log|login|failed|succeeded|success|from|on|at|to|for|with|in|by|via|port|is|was|has|had|not|and"
     r"|or|of|the|an?|ran|run|started|stopped|opened|closed|denied|accepted|rejected|locked|unlocked|created|deleted"
     r"|added|removed|changed|updated|requested|attempted|connected|disconnected|session|account|access|password"
     r"|authentication|authorization|error|warning|info|ok|did|does|will|could|cannot|out|new|invalid|unknown|user"
     r"|host|domain|workstation|source|target|subject|client|server|status|type|reason|result|action|process|service"
-    r"|message|event)(?![\w-]))")
-_NAME_WORD = r"(?![\w.$-]*[=:])[^\W\d_]+(?:['\u2019-][^\W\d_]+)*(?![\w$])"
+    r"|message|event|permission|executing|command|security|group|member|object|privileges|exit|pid)(?![\w-]))")
+_NAME_WORD = (r"(?![\w.$-]*=)(?![a-z]:[\\/])(?![\w-]+ (?:id|name|domain|type|code)[ \t]*:)"
+              r"(?!(?-i:[A-Za-z]*[a-z][A-Z][A-Za-z]*)[ \t]*:)"   # the next key ("TargetUserName:")
+              r"(?P<word>[^\W\d_]+(?:['\u2019-][^\W\d_]+)*)(?![\w$])")
 
 
 def _after_label(labels: str) -> str:
     return (rf"(?:(?<![a-z])|(?<=\\[nrt]))(?:{labels})[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\]*"
-            rf"(?:{_MARK}\\+)?{_MARK} {{1,2}}{_FOLLOWS}")
+            rf"(?:{_MARK}\\+)?{_MARK}[^\S\r\n]+{_FOLLOWS}{_NAME_WORD}")
 
 
-_SCAN_SECOND_RE = tuple(re.compile(rx, re.I) for rx in (
-    _after_label(r"user(?:[ _.-]?name)?|acct|account(?:[ _-]?name)?|samaccountname|upn|userprincipalname|[sdr]user"
-                 r"|login|logon(?:[ _-]?name)?|logname|owner|caller|principal(?:[ _-]?name)?|display[ _-]?name"
-                 r"|full[ _-]?name") + rf"(?=(?-i:[A-Z\u00c0-\u00de])){_NAME_WORD}",
-    _after_label(r"(?:user|display|full|real)[ _.-]?name") + _NAME_WORD,
-    rf"{_MARK}\\+{_MARK} {{1,2}}{_FOLLOWS}(?=(?-i:[A-Z\u00c0-\u00de])){_NAME_WORD}",
+# (pattern, also in lower case)
+_SCAN_SECOND_RE = tuple((re.compile(rx, re.I), lower) for rx, lower in (
+    (_after_label(_SCAN_USER_LABEL + r"|acct|account(?:[ _-]?name)?|samaccountname|upn|userprincipalname|[sdr]user"
+                  r"|login|logon(?:[ _-]?name)?|logname|owner|caller|principal(?:[ _-]?name)?|display[ _-]?name"
+                  r"|full[ _-]?name"), False),
+    (_after_label(r"(?:user|display|full|real)[ _.-]?name"), True),
+    (rf"{_MARK}\\+{_MARK}[^\S\r\n]+{_FOLLOWS}{_NAME_WORD}", False),
 ))
 # Four or more single letters with anything but letters and digits between them: a name written in pieces.
 _SCAN_SPELLED_RE = re.compile(
@@ -989,8 +999,9 @@ def _text_hits(s: str) -> list[str]:
             hits.append("domain-user")
     hits += _dn_hits(plain)
     hits += ["bracketed-name" for m in _SCAN_BRACKET_RE.finditer(plain) if _value_left(m.group(1))]
-    hits += ["second-word" for rx in _SCAN_SECOND_RE for _ in rx.finditer(plain)]
-    hits += ["spelled" for _ in _SCAN_SPELLED_RE.finditer(plain)]
+    hits += ["second-word" for rx, lower in _SCAN_SECOND_RE for m in rx.finditer(plain)
+             if lower or not m.group("word")[0].islower()]
+    hits += ["spelled" for m in _SCAN_SPELLED_RE.finditer(plain) if not _switches(plain, m)]
     for m in _SCAN_LOCAL_RE.finditer(plain):
         key = _SCAN_KEY_RE.match(m.group(0))
         rest = m.group(0)[len(key.group(0)) if key else 0:]
@@ -1001,6 +1012,12 @@ def _text_hits(s: str) -> list[str]:
                                            and plain.startswith("@" + _MARK, m.end()))):
             hits.append("email")
     return hits
+
+
+def _switches(text: str, row: re.Match) -> bool:
+    """A row of one-letter switches ("-x -z -v") or folders ("/a/b/c"): every letter has the same "-" or "/" before it."""
+    before = {text[i - 1] if i else "" for i in (row.start() + m.start() for m in re.finditer(r"[^\W\d_]", row.group()))}
+    return before in ({"-"}, {"/"})
 
 
 def _spelled_fields(values: object) -> bool:

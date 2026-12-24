@@ -4,6 +4,7 @@
   broken by variation selectors (the Japanese ones too) or other invisible signs. A text first seen too deep in
   encodings is no longer taken as already checked. The list gets somewhat longer.
 - `tools/alert_labeller.py` now replaces a value in brackets behind a user or host label (`user=<name>`), and
-  `publish` refuses one, a second word of a name behind a name label, four or more single letters in a row or in
-  fields side by side, and a learned name written in pieces. It can refuse harmless text. **Run `publish` again on a
+  `publish` refuses one, many second words of a name behind a user or account label, and four or more single letters
+  in a row or in fields side by side. A learned name written with signs or spaces between its letters replaces the
+  whole field. Other forms still pass, and it can refuse harmless text. **Run `publish` again on a
   set that an earlier version accepted.** What still passes is in `docs/guides/labelling.md`.

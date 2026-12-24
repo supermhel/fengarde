@@ -180,15 +180,15 @@ still match. Some of that the scrub does not replace:
 - a profile name with spaces, two spaces or a parenthesis, where the end of the
   name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
   harmless text there (`C:\Users\bob ran x: …`);
-- a second word behind a name label and a pseudonym (`user=Anna Zedmann logged
-  on`, `Display Name: Anna Zedmann`, `DOMAIN\Anna Zedmann`): a capitalised word,
-  and behind `User Name:`, `Display Name:`, `Full Name:` or `Real Name:` also a
-  lower-case one. Words that usually follow a name in a log (`logged`, `from`,
-  `failed`, …) are let through;
-- a value in brackets behind a label;
+- a second word behind a user or account label and a pseudonym (`user=Anna Zedmann
+  logged on`, `Display Name: Anna Zedmann`, `user=Anna Zedmann: denied`), or behind
+  `DOMAIN\Anna`, after spaces or tabs: a word that starts with a capital or with a
+  letter of a script without capitals, and behind `User Name:`, `Display Name:`,
+  `Full Name:` or `Real Name:` also a lower-case one;
+- a value in brackets behind a user or host label, also in up to four brackets and
+  behind `SourceUserName:`, `TargetUserName:` and the like;
 - four or more single letters with signs, spaces or line breaks between them, and
-  four or more fields or list items in a row that hold one letter each. `e.g. i.e.`
-  is refused too;
+  four or more fields or list items in a row that hold one letter each;
 - a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
   second word after `User Name:` or `Account Name:`, or after a comma behind
   `user=`, an unclosed `user="Ann Smith`;
@@ -201,8 +201,10 @@ still match. Some of that the scrub does not replace:
   short CIDR forms, auditd `saddr=`;
 - escaped or disguised values (`192.168.1[.]5`, full-width digits), binary SIDs.
 
-A 12-digit number that is not a MAC (a serial number, a cloud account) is
-refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
+Some harmless text is refused too: a capitalised word behind a user name
+(`user=bob Restarting`), or four one-letter values in a row (`e.g. i.e.`,
+`a, b, c, d`). A 12-digit number that is not a MAC (a serial number, a cloud account)
+is refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
 domain). To publish after a refusal, correct that text in the **review**
 file and run `scrub` again (editing the scrubbed copy breaks its digest).
 
@@ -221,13 +223,21 @@ the published files before you share them.** Known to pass:
 - **a name under a key that is not on the list** (`vm`, `server`, `device`,
   `node`, `cn`, `subject`, …), a name used as a dictionary key, a value split
   into a list (`argv`, address parts);
-- **some second words of an unquoted name:** in lower case behind `user=`,
-  `User:`, `acct=`, `owner:` and the like (`user=anna zedmann logged on`), a name
-  that is also one of the words let through (`Access`, `Server`), a third word
-  behind a host label, or a name with no label and no `DOMAIN\` in front;
-- **a name in pieces in other forms:** fewer than four letters in a row, one letter
-  per record or per event, or a name that no key or label taught, split into parts
-  of two letters and more;
+- **a second word of a name:** in lower case behind `user=`, `User:`, `acct=`,
+  `owner:` and the like (`user=anna zedmann`); behind a host label
+  (`host=Anna Zedmann`); after anything but spaces and tabs (a line break, `-`, `(`,
+  a closing quote: `user="Anna" Zedmann`); one of the words that usually follow a
+  name in a log (`Server`, `Access`, `Command`, …, the full list is `_FOLLOWS` in
+  the tool); one that starts a label (`Zed Name:`, `McZed:`); and a name with no
+  label and no `DOMAIN\` in front (`Anna Zedmann: denied`);
+- **a value in brackets:** in five brackets or more, holding a bracket or a quote of
+  its own, longer than 256 characters (the scrub leaves these; `publish` refuses
+  most of them), or behind a label that is not a user or host label (`from=<name>`);
+- **a name in pieces:** fewer than four letters; letters with a literal `\n`, digits
+  or other letters between them (`a1n1n1a`); one-letter switches or folders, the
+  same `-` or `/` before every letter (`-a -n -n -a`, `/a/n/n/a`); one letter per
+  record or per event; and parts of two letters and more in two fields (`zed` and
+  `mann`) or with no key or label that taught the name;
 - **parts the scrub does not take:** `SN=` and `GN=` in an LDAP name, a domain that
   starts with a digit, the domain of a host name given alone
   (`zedbox.zedcorp.test` does not teach `zedcorp`), the CEF names `suser`,

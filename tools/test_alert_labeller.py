@@ -710,6 +710,48 @@ def test_the_new_refusals_leave_ordinary_lines_alone():
         check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
 
 
+def test_the_review_of_the_first_push():
+    second = ("user=Anna \u0141azed", "user=\u0410\u043d\u043d\u0430 \u0417\u0435\u0434\u043c\u0430\u043d",
+              "user=Anna Zedmann: denied", "user=Anna   Zedmann", "user=Anna\tZedmann", r"ZEDCORP\Anna \u017dedmann",
+              "SourceUserName: annazed Zedmann")
+    for text in second:
+        name = text.split(":")[0].split()[-1] if text.endswith(": denied") else text.split()[-1]
+        check(not _gets_out({"message": text}, name), f"second word gets out: {ascii(text)}")
+    for text in ("owner=<<Zedmann>>", "SourceUserName: <Zedmann>", "TargetUserName=(Zedmann)", "user=< <Zedmann> >",
+                 "DestinationUserName: <Zedmann>"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check("zedmann" not in out["message"].lower(), f"bracketed name survived: {out['message']!r}")
+        check(lab.find_private({"message": text}), f"re-scan does not see {text!r}")
+    for text in ("user=annazed Permission denied", "user=root Executing command", "tar -x -z -v -f a.tgz", "cd /a/b/c/d",
+                 "Account Name:\t\tannazed\t\tSecurity ID:\t\tS-1-5-18", "user=annazed C:\\x"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
+
+
+def test_the_new_patterns_stay_fast():
+    new = [lab._BRACKET_RE, lab._SCAN_BRACKET_RE, lab._SCAN_SPELLED_RE, *(rx for rx, _ in lab._SCAN_SECOND_RE)]
+    mark = lab._MARK
+    heads = ("", "user=<", "user=<a", "owner=(", "SourceUserName: <", "user=<\"", f"user={mark}", f"user={mark} ",
+             f"{mark}\\{mark}", "host=<")
+    tails = (" ", "\t", "<", "< ", "(", "\\", "\"", "'", "a ", "a", "a-", "- ", "user=<", "user= ", "user=<< ",
+             "SourceUserName ", f"user={mark} a", f"{mark} ", "a'", " \\\"")
+    for head in heads:
+        for tail in tails:
+            line = head + tail * (100_000 // len(tail))
+            for rx in new:
+                start = time.monotonic()
+                for _ in rx.finditer(line):
+                    pass
+                spent = time.monotonic() - start
+                if spent >= 2:
+                    check(False, f"{spent:.0f} s: {head!r} + {tail!r} on {rx.pattern[:60]!r}")
+                    return
+    for line in ("user=<" + " " * 100_000, "owner=(" + "\t " * 50_000, "user=<" * 16_000):
+        start = time.monotonic()
+        lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": line}))
+        check(time.monotonic() - start < 10, f"{line[:12]!r}: {time.monotonic() - start:.0f} s")
+
+
 def test_ordinary_text_still_publishes():
     for text in _ORDINARY:
         out = lab.Scrubber(b"k").scrub_doc({"message": text})
@@ -1112,6 +1154,7 @@ def main() -> int:
              test_output_paths_must_be_ignored,
              test_a_second_word_or_a_bracketed_name_never_gets_out, test_a_spelled_or_broken_name_never_gets_out,
              test_the_new_refusals_leave_ordinary_lines_alone,
+             test_the_review_of_the_first_push, test_the_new_patterns_stay_fast,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
     try:
