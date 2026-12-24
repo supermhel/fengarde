@@ -174,6 +174,9 @@ paths:
   /api/v1/audit:
     get:
       summary: "Recent audit-log entries (E1, 2026-08-06). Admin-only when RBAC is enabled; visible to the shared API-key caller when RBAC is off. Append-only, capacity-capped."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 },
+            description: "Over-limit values are CLAMPED to 200 (R3-#49), not rejected -- 400 is for a non-integer or a value < 1." }
       responses:
         "200":
           description: newest-first audit entries
@@ -187,6 +190,7 @@ paths:
                     type: array
                     items:
                       type: object
+        "400": { description: "limit is not an integer or is below 1" }
         "401": { description: "RBAC on: no session (an API key alone is not enough). RBAC off: FENGARDE_API_KEY is set and the header is missing or wrong" }
         "404": { description: "RBAC on, caller role below admin (answered as `no such path`)" }
   /api/v1/alerts:
@@ -491,7 +495,7 @@ paths:
                 ip: { type: string }
                 sector: { type: string, enum: [bank, datacenter, common] }
                 type: { type: string }
-                tenant_id: { type: string, description: "defaults to the caller's own tenant" }
+                tenant_id: { type: string, description: "defaults to the caller's own tenant; WS-6 replaces it when WS-3's inventory key belongs to one tenant" }
       responses:
         "200": { description: the asset as WS-6 returned it }
         "400": { description: "invalid or unknown field, or rejected by WS-6" }
