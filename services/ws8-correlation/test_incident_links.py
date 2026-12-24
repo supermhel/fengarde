@@ -174,6 +174,21 @@ def test_pid_collision_and_forged_sender_no_link():
     check(g["links"] == [], "pid: parent/parent without a self holder must not link")
 
 
+def test_gap_two_alerts_of_one_process_are_not_linked():
+    """KNOWN GAP (roadmap D9), not a decision: ADR-012 has no rule for two alerts of ONE process. This goes red when
+    ws8 joins them; then turn it round and update INTERFACE.md. On raw records: eval/real/test_process_link_gaps.py."""
+    g = _pair(_new_correlator(), "nia", [K("proc", "8" * 16)], [K("proc", "8" * 16)])
+    check(g["links"] == [], f"GAP CLOSED? self/self (one process, two alerts) has no link today: {g['links']}")
+    # with a child: only the EARLIEST alert of the parent process is joined to it, the later one hangs loose
+    c = _new_correlator()
+    c.ingest_alert(_a("s1", "TA0001", "oda", [K("proc", "9" * 16)], 1000))
+    c.ingest_alert(_a("s2", "TA0006", "oda", [K("proc", "9" * 16)], 2000))
+    incs = c.ingest_alert(_a("kid", "TA0002", "oda", [K("proc", "9" * 16, role="parent")], 3000))
+    g = c.incident_graph(next(i for i in incs if i["entity_type"] == "actor")["incident_id"])
+    got = [(lk["from_event_id"], lk["to_event_id"]) for lk in g["links"]]
+    check(got == [("ev-s1", "ev-kid")], f"GAP CLOSED? the parent's second alert has no link today: {got}")
+
+
 def test_asserted_never_labelled_causal():
     g = _pair(_new_correlator(), "jon", [K("flow", "5" * 16, trust="asserted")],
               [K("flow", "5" * 16, trust="asserted")])
@@ -262,6 +277,7 @@ def run_all():
     test_null_and_missing_keys_no_link()
     test_logon_emits_no_links()
     test_pid_collision_and_forged_sender_no_link()
+    test_gap_two_alerts_of_one_process_are_not_linked()
     test_asserted_never_labelled_causal()
     test_cross_incident_key_no_link_and_counter()
     test_order_derivation()

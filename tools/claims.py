@@ -30,6 +30,7 @@ Only dependency: pyyaml.
 from __future__ import annotations
 
 import argparse
+import datetime
 import posixpath
 import re
 import sys
@@ -58,16 +59,18 @@ RUNS_IN = ("gate", "live-ci", "manual", "none")
 REQUIRED = ("id", "claim", "source", "area", "status", "runs_in", "evidence", "exit")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-# `manual` rows that may still lack `recorded` / `why_manual` (roadmap H1, 2026-12-15): each is being moved by
-# another work package at the time this check landed. The set is meant to shrink only: remove an id when its row
-# gets either field or leaves `manual`. The check fails for a listed id that is no row, no longer manual, or has
-# started to carry `recorded` / `why_manual`; adding an id is not caught here and is a review matter.
-# causal-real-capture joined at the resync with main 5ee6142e (#321, RD1): the row came in manual after this check
-# was written, and H1 leaves RD1's rows as RD1 wrote them. Its last run (2026-12-10) is already in its evidence
-# (eval/real/rd1-grade-2026-12-10.json); the follow-up is to add `recorded` / `why_manual` there and drop the id.
-# reconstructed-real-capture left the set in PR #325, which records its 2026-12-15 regrade.
-RECORD_PENDING = frozenset({"why-ai-quality", "cap-ai-triage", "perf-live", "perf-zero-infra",
-                            "causal-real-capture"})
+# `manual` rows that may still lack `recorded` / `why_manual`. Empty: the last five exemptions (roadmap H1)
+# were removed on 2026-12-24. The check fails for a listed id that is no row, no longer manual, or has started
+# to carry `recorded` / `why_manual`; an added id is caught by tools/test_claims.py, which wants the set empty.
+RECORD_PENDING: frozenset[str] = frozenset()
+
+
+def _real_date(text: str) -> bool:
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
@@ -91,7 +94,7 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
         errs.append(f"{where}: a manual row needs 'recorded' (date, cmd, output) for its last recorded run")
     else:
         date = str(rec.get("date", ""))
-        if not DATE_RE.match(date):
+        if not (DATE_RE.match(date) and _real_date(date)):
             errs.append(f"{where}: recorded.date must be YYYY-MM-DD, got {date!r}")
         if not str(rec.get("cmd") or "").strip():
             errs.append(f"{where}: recorded.cmd (the command that was run) is missing")
@@ -103,6 +106,8 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
             errs.append(f"{where}: recorded.output (where the run's output is kept) is missing")
         elif not (root / out).exists():
             errs.append(f"{where}: recorded.output does not exist: {out}")
+        elif not (root / out).is_file():
+            errs.append(f"{where}: recorded.output is not a file: {out}")
     if not str(why or "").strip():
         errs.append(f"{where}: a manual row needs 'why_manual': why no gate tier or CI job runs it, and the path to one")
     return errs
