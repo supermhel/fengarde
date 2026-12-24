@@ -1,6 +1,6 @@
 {
   "_schema": "1",
-  "_comment": "Third-party corpora for the detection-accuracy lanes. NOTHING listed here is vendored: fetch_corpora.py fetches each into its gitignored dest dir. 'pin' is the commit the numbers in SSOT.md were measured on; null means 'not pinned yet -- the first fetch records the HEAD it got and blind_recall_results.json reports it'. Sizes/file counts of EVTX-to-MITRE-Attack are deliberately absent until the first real fetch measures them.",
+  "_comment": "Third-party corpora for the detection-accuracy lanes. NOTHING listed here is vendored: fetch_corpora.py fetches each into its gitignored dest dir. 'pin' is the commit the numbers in SSOT.md were measured on; fetch_corpora.py refuses to fetch a corpus whose pin is null. Sizes/file counts of EVTX-to-MITRE-Attack are deliberately absent until the first real fetch measures them.",
   "corpora": {
     "splunk-attack-data": {
       "url": "https://github.com/splunk/attack_data",
@@ -24,7 +24,8 @@
     "evtx-to-mitre": {
       "url": "https://github.com/mdecrevoisier/EVTX-to-MITRE-Attack",
       "dest": "evtx-to-mitre",
-      "pin": null,
+      "pin": "474856008f037ccd42753f02a631b42690195829",
+      "pin_note": "The one place this corpus version is set; fetch_corpora.py fails if the checkout is not this commit. To move it on: put the new full 40-hex commit id here, run fetch_corpora.py and blind_recall.py, and publish the new numbers in the same change.",
       "license_spdx": "CC0-1.0",
       "redistributable": true,
       "vendored": false,

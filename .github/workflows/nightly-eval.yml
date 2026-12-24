@@ -55,8 +55,8 @@ jobs:
 
       # ---- corpus fetch (opt-in live lane) --------------------------------
       # NIGHTLY_EVAL_MODE is a repository variable:
-      #   unset / "corpus"  -> fetch both corpora at the commits PINNED in
-      #                        eval/detection_accuracy/fetch_corpora.sh; a failed
+      #   unset / "corpus"  -> fetch the corpora at the commits PINNED in
+      #                        eval/detection_accuracy/corpus_manifest.json; a failed
       #                        fetch FAILS the job loudly (never silent).
       #   "quality-only"    -> skip the fetch + evtx/splunk lanes cleanly; the
       #                        zero-infra quality canary + trend row still run.
@@ -122,33 +122,6 @@ jobs:
       - name: Phase 6 ratchet acceptance controls
         run: python eval/twin/test_ratchet.py
 
-      # ---- WP-0.2-B: assert the rule-health Prometheus series is present ----
-      # The WS-4 watchdog (services/ws4-detection/main.py record_fire() /
-      # rule_health_metrics(), served by services/shared/runner.py on PORT,
-      # default 8004) emits rule_last_fired_timestamp:<id> and rule_never_fired:<id>.
-      # PROMETHEUS_METRICS_URL is a repository variable:
-      #   set      -> scrape /metrics/prom; fail LOUDLY if unreachable OR if no
-      #               rule-health series is present (a live surface asserted).
-      #   unset    -> not configured in this repo -> clean skip, not a failure.
-      - name: WP-0.2-B -- assert rule-health Prometheus series present
-        env:
-          PROMETHEUS_METRICS_URL: ${{ vars.PROMETHEUS_METRICS_URL }}
-        run: |
-          url="${PROMETHEUS_METRICS_URL:-}"
-          if [ -z "$url" ]; then
-            echo "[SKIP] PROMETHEUS_METRICS_URL unset -- WS-4 rule-health surface not configured in this repo; clean skip, not a failure."
-            exit 0
-          fi
-          echo "Scraping $url"
-          body="$(curl -fsS --max-time 30 "$url")" \
-            || { echo "[FAIL] cannot scrape $url (is the WS-4 watchdog daemon serving /metrics/prom?)"; exit 1; }
-          if printf '%s' "$body" | grep -Eq 'rule_(last_fired_timestamp|never_fired):'; then
-            echo "[OK] rule-health series present in /metrics/prom"
-          else
-            echo "[FAIL] /metrics/prom reachable but no rule_last_fired_timestamp:/rule_never_fired: series present"
-            exit 1
-          fi
-
       # ------- persist the (grown) trend file beyond the run ----------------
       # Row is appended in-place above; the whole file (schema header + every
       # accumulated row) is published as a per-run artifact. This job does NOT
@@ -191,3 +164,13 @@ jobs:
           name: blind-recall-results
           path: eval/detection_accuracy/blind_recall_results.json
           if-no-files-found: error
+
+      # ---- WP-0.2-B: rule health ------------------------------------------
+      # Every loaded rule is replayed with real parser output through WS-4's
+      # Detector.process; any rule_never_fired:<id> turns the job red and is
+      # printed. No repository variable and no running daemon needed. Runs even
+      # when an earlier step failed. Last, so
+      # a dead rule does not stop the artifacts above from being uploaded.
+      - name: WP-0.2-B -- rule health (every loaded rule can still fire)
+        if: ${{ !cancelled() }}
+        run: python tools/rule_health_check.py
