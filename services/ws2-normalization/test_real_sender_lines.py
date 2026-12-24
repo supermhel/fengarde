@@ -95,6 +95,20 @@ class TestRealSshdLines(unittest.TestCase):
             event, errors = ws2.normalize_one(_payload(line))
             self.assertEqual((errors, event["siem"]["source_type"]), ([], "generic_syslog"))
 
+    def test_other_session_lines_are_no_dead_letters_whatever_the_label(self):
+        # a label no parser has (empty, or a plugin type ws2 lacks): the content picks linux_ssh, which models logins only
+        for line in NOT_A_LOGON + [l.replace("sshd-session[", "sshd[") for l in NOT_A_LOGON]:
+            for label in ("", "acme_plugin", "linux_ssh", "cisco_asa"):
+                with self.subTest(label=label, line=line):
+                    event, errors = ws2.normalize_one({**_payload(line), "source_type": label})
+                    self.assertEqual(errors, [])
+                    self.assertEqual(event["siem"]["source_type"], "generic_syslog")
+
+    def test_a_login_is_read_under_an_unknown_label(self):
+        for label in ("", "acme_plugin"):
+            event, errors = ws2.normalize_one({**_payload(FAILED[0][1]), "source_type": label})
+            self.assertEqual((errors, event["siem"]["source_type"]), ([], "linux_ssh"))
+
     def test_the_suffix_is_bounded(self):
         # the sniff takes what linux_ssh's own tag takes, nothing wider
         for tag in ("sshd-Session[1]", "sshd-[1]", "sshd-" + "a" * 17 + "[1]"):

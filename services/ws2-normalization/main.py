@@ -203,6 +203,14 @@ def normalize_one(raw_payload: dict):
                 if not isinstance(unmapped, dict):
                     unmapped = event["unmapped"] = {}
                 unmapped["declared_source_type"] = raw_payload.get("source_type")
+    if event is None and parser.SOURCE_TYPE == "linux_ssh" and raw_payload.get("source_type") != "linux_ssh":
+        # No parser has this label, so the content picked linux_ssh, which models logins only. Every other sshd line
+        # ("Connection closed ...") is an ordinary system message, as it is under the label generic_syslog.
+        generic = resolve({**raw_payload, "source_type": "generic_syslog"})
+        try:
+            event = generic.parse(raw_payload) if generic is not None else None
+        except Exception as exc:  # noqa: BLE001
+            return None, [f"parser {type(generic).__name__} raised: {type(exc).__name__}: {exc}"]
     if event is None:
         return None, ["parser returned None"]
     event = _sanitize_free_text(event)
