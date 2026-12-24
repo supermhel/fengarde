@@ -204,8 +204,8 @@ class _Command:
         or one that fails a check."""
         if tail_copy.unknown_key(slots, self.keys):
             raise Refused("the copy's record names a key that is not configured, so no --copy-size is accepted: mount the right "
-                          "copy, or add the retired key to SEAL_TRUSTED_KEYS_FILE; if the copy is lost, run --copy set-up in a "
-                          "new directory")
+                          "copy, or add the retired key to SEAL_TRUSTED_KEYS_FILE; if the copy is lost, run --copy stop --yes, "
+                          "then --copy set-up --yes in a new directory")
         try:
             found = seal_state.newest(slots, tenant, log_store.STORE_KIND, self.keys.verify) if slots else None
         except RecordRefused:

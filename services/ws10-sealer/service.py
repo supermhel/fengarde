@@ -570,6 +570,7 @@ class SealerService:
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
+        self.sealer.copy_remind()
         if self.tenants_allowed is not None:
             was_unsaved = self.tenants_allowed.unsaved
             try:

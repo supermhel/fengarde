@@ -308,7 +308,8 @@ def test_accept_cases(tmp: Path) -> None:
     starts.put_record(tdir(copy), signer=K2)
     for n in (None, 0, 2):
         unchanged(f"accept, an unknown key in the copy, {n}", root, copy, lambda n=n: accept(root, copy, size=n), 2,       # type: ignore[misc]
-                  "not configured", "new directory", "another store is mounted", "SEAL_TRUSTED_KEYS_FILE")
+                  "not configured", "--copy stop --yes, then --copy set-up --yes in a new directory", "another store is mounted",
+                  "SEAL_TRUSTED_KEYS_FILE")
     # an upgrade from before the records: the copy is mounted, but not set up
     for in_copy in (False, True):
         root, copy = new_pair(tmp, f"upgrade-{in_copy}", "t1")

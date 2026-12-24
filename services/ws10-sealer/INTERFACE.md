@@ -535,7 +535,12 @@ message after `refusing to start:` (exit 2) begins with one of these:
   older of the file's two records is foreign, and its signature is good, the next start opens: there the newest one decides.)
 - **Watch it:** `/health` stays 200 and has `copy: off | ok | behind` and `copy_behind_tenants`. `/metrics` has
   `copy_behind_tenants`, `copy_behind_s` (the longest), `copy_errors`, `copy_repairs` and `copy_same_device`. An error is logged when
-  the first tenant falls behind and every hour, and one line when all are up to date.
+  the first tenant falls behind and every hour, also while a call to the copy hangs, and one line when all are up to date.
+- **`ok` means that the last write worked, not that the copy is there now.** Without new entries or checkpoints nothing is
+  written, and nothing looks at the copy: if it vanishes while the sealer is idle, `/health` says `ok` until the next record.
+- **After its drive was unmounted and mounted again, restart the container** (`docker compose restart ws10-sealer`). Docker
+  normally gives a container the mounts of the moment it started, so a running one would not see the new mount and would stay
+  `behind` (expected from Docker's rules, not tested). A sealer that runs without a container goes on by itself.
 
 ### What a start does
 

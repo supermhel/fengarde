@@ -43,7 +43,7 @@ ANSWER_S = 30.0                   # a start: how long the copy may take for one 
 SAY_S = 5.0                       # and how often the log says that it still waits
 WAIT_S = 2.0                      # running: how long a batch waits for the copy, all its tenants together
 RETRY_S = 5.0                     # and how often a tenant that is behind is tried again
-REMIND_S = 3600.0
+REMIND_S = 3600.0                 # and how often the log says that it still is
 NOT_AVAILABLE = "copy not available"
 
 _log = get_logger("ws10-sealer")
@@ -441,6 +441,15 @@ class CopyWriter:
                     "copy_behind_s": round(time.monotonic() - since, 1) if since is not None else 0.0,
                     "copy_errors": self.errors, "copy_repairs": self.repairs, "copy_same_device": int(self.same_device)}
 
+    def remind(self) -> None:
+        """One error an hour while a tenant is behind. The service's tick calls it,
+        not the thread here: a call to the copy that hangs holds the thread up."""
+        with self._cv:
+            if self._behind and time.monotonic() - self._reminded >= REMIND_S:
+                self._reminded = time.monotonic()
+                _log.error("the second copy of the tail records is still behind", tenants_behind=len(self._behind),
+                           longest_s=round(time.monotonic() - min(self._behind.values())), tenants=sorted(self._behind)[:5])
+
     def close(self) -> None:
         """Stop the thread. A record it has not written is no loss: the next start
         finds the copy behind and writes it."""
@@ -459,7 +468,6 @@ class CopyWriter:
         while True:
             with self._cv:
                 while (name := self._next()) is None and not self._closed:
-                    self._remind()
                     at = next(iter(self._late.values()), None)
                     self._cv.wait(None if at is None else max(0.01, at - time.monotonic()))
                 if self._closed or name is None:
@@ -473,8 +481,6 @@ class CopyWriter:
             self._fresh.clear()
         for name in due:
             self._write(name)
-        with self._cv:
-            self._remind()
 
     def _next(self) -> str | None:
         """A tenant with a new record, or the one behind that waits longest."""
@@ -535,12 +541,6 @@ class CopyWriter:
         self.repairs += 1
         if not self._behind:
             _log.info("the second copy of the tail records is up to date again", tenant=name)
-
-    def _remind(self) -> None:
-        if self._behind and time.monotonic() - self._reminded >= REMIND_S:
-            self._reminded = time.monotonic()
-            _log.error("the second copy of the tail records is still behind", tenants_behind=len(self._behind),
-                       longest_s=round(time.monotonic() - min(self._behind.values())), tenants=sorted(self._behind)[:5])
 
     @staticmethod
     def _close_file(t: _Tenant) -> None:

@@ -519,6 +519,7 @@ def test_log_lines(tmp: Path) -> None:
         for _ in range(130):
             c.t += 60
             service.sealer.copy_wait([])
+            service.tick()
         check(len(said) == 3 and "still behind" in said[1], f"and one an hour: {said}")
         disk.trouble(None)
         c.t += 6
@@ -558,6 +559,14 @@ def test_thread(tmp: Path) -> None:
         service.now[0] += 61_000                 # type: ignore[attr-defined]
         service.tick()
         check(time.monotonic() - s < 1.5, "thread, hanging: a tick does not wait either")
+        said: list[str] = []
+        with mock.patch.object(tail_copy, "REMIND_S", 0.2), mock.patch.object(
+                Logger, "error", lambda self, text, **kw: said.append(text)):
+            time.sleep(0.3)
+            service.tick()
+            service.tick()
+        check(len(said) == 1 and "still behind" in said[0] and sealer._writer._busy is not None,      # type: ignore[union-attr]
+              f"thread, hanging: the reminder comes all the same, once per interval ({said})")
         disk.trouble(None)                       # the call returns
         until = time.monotonic() + 20
         while sealer.copy_info()["copy"] != "ok" and time.monotonic() < until:

@@ -172,7 +172,9 @@ command. Then follow "Turn it on" in `services/ws10-sealer/INTERFACE.md`: the se
 `--copy set-up --yes` has run once. **Never put that directory into the backup job that saves `seal-log`.** The overlay has not
 run on a live stack yet.
 
-If the second drive fails while the sealer runs, sealing goes on, and `/health` on port 8010 says `copy: behind`. If the sealer
+If the second drive fails while the sealer runs, sealing goes on, and `/health` on port 8010 says `copy: behind`
+(when it writes the next record; an idle sealer does not notice). Once the drive is mounted again, run
+`docker compose restart ws10-sealer` (expected to be needed, not tested). If the sealer
 is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first. If the directory
 itself is gone with the drive, `docker compose up` fails with `bind source path does not exist`, and other services may not start
 either.

@@ -298,6 +298,10 @@ class Sealer:
         """The state of the copy; empty without the setting."""
         return self._writer.info() if self._writer is not None else {}
 
+    def copy_remind(self) -> None:
+        if self._writer is not None:
+            self._writer.remind()
+
     def _check_marker(self, tenants: list[str]) -> None:
         """Whether this store's logs may be opened (ADR-013 Amendment 3, Part 3)."""
         if self._marker_ready():
