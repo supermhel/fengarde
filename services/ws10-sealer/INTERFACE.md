@@ -522,6 +522,11 @@ in silence.
   catches a store that is restored alone. Different file systems prove nothing: two partitions, a virtual disk or a share can sit on one
   drive.
 
+**Cost** (2026-12-24, the laptop named under The signed tail, other work ran at the same time, both directories on one drive; Linux and a
+second drive or a share are not measured): a batch of 100 leaves takes 4.1 to 4.2 ms longer in the median (24 instead of 20 ms;
+`bench_tail.py --copy`, two runs of 1,000 batches each way, in turn). The start of 100 logs of 2,000 leaves took 5.4 to 6.8 s with the copy
+and 2.8 to 5.4 s without it (three starts each), because every log but the first is opened twice.
+
 ## Configuration
 
 | Variable | Default | Meaning |
