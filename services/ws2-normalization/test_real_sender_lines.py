@@ -68,6 +68,15 @@ NOT_A_LOGON = [
 ]
 
 
+#: One message of three lines, as a sender whose framing carries line breaks delivers it.
+MULTI_LINE = [
+    ("syslog-ng 4.13.1, UDP, RFC 3164",
+     "<13>Dec 24 07:53:39 syslog-ng-udp-3164 app[114]: line one\nline two\n  at line three"),
+    ("syslog-ng 4.13.1, TLS, RFC 5424",
+     '<13>1 2026-12-24T07:53:38+00:00 syslog-ng-tls-5424 app 115 - [meta sequenceId="86"] line one\nline two\n  at line three\n'),
+]
+
+
 def _payload(line: str) -> dict:
     return {"source_type": "generic_syslog", "raw": line, "meta": {"received_at": 1798099541, "ingest_id": "t-1"}}
 
@@ -107,6 +116,15 @@ class TestRealSshdLines(unittest.TestCase):
             sys.modules.update({m: v for m, v in saved.items() if v is not None})
         alerts = [m.payload for m in bus.consume("alerts", group="cg-test-alerts")]
         self.assertIn((BRUTEFORCE_ID, "172.18.0.8"), [(a["rule_id"], a["src_endpoint"]["ip"]) for a in alerts])
+
+
+class TestRealMessages(unittest.TestCase):
+    def test_line_breaks_do_not_glue_words(self):
+        for sender, line in MULTI_LINE:
+            with self.subTest(sender=sender):
+                event, errors = ws2.normalize_one(_payload(line))
+                self.assertEqual(errors, [])
+                self.assertEqual(event["message"], "line one line two   at line three")
 
 
 if __name__ == "__main__":

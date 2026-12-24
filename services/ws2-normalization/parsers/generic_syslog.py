@@ -110,6 +110,12 @@ def _deterministic_ingest_id(line: str) -> str:
     return f"{digest[0:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:32]}"
 
 
+def _one_line(msg: str) -> str:
+    """Line breaks inside a message become one space: ws2's sanitizer removes them, which would glue the last word of
+    a line to the first of the next one (seen with syslog-ng over UDP and TLS and with journald records)."""
+    return re.sub(r"[\r\n]+", " ", msg)
+
+
 def _unwrap_syslog_message(line: str) -> str:
     """The product payload inside an RFC 3164 or RFC 5424 wrapper, else `line` stripped.
 
@@ -188,7 +194,7 @@ class GenericSyslogParser(Parser):
             meta=meta,
             sector=self.resolve_sector(meta),
         )
-        event["message"] = msg or line
+        event["message"] = _one_line(msg or line)
 
         event["src_endpoint"] = {"hostname": hostname}
 
@@ -225,7 +231,7 @@ class GenericSyslogParser(Parser):
         )
         if far_off is not None:
             event["siem"]["clock_skew_ms"] = far_off
-        event["message"] = five.msg or line
+        event["message"] = _one_line(five.msg or line)
         if five.host:
             event["src_endpoint"] = {"hostname": five.host}
         if five.app:
