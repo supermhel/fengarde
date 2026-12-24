@@ -200,6 +200,8 @@ def test_reader_edges():
     igmp = bytearray(frame("udp", "10.213.53.1", 0, "224.0.0.22", 0))   # what the host's bridge sends when it comes up
     igmp[14 + 9], igmp[14 + 10:14 + 12] = 2, struct.pack("!H", struct.unpack_from("!H", igmp, 24)[0] + 15)
     refused("IGMP", pcap([(base, bytes(igmp)), *one]))
+    refused("other multicast of the host, here mDNS: the recorder keeps it, so it costs the run",
+            pcap([(base, frame("udp", "10.213.53.1", 5353, "224.0.0.251", 5353, payload=b"x" * 12)), *one]))
     refused("before the first number", pcap([*one[:2], data(base + 1, isn - 20, b"x" * 10), *one[2:]]))
 
 
@@ -557,6 +559,9 @@ def test_recipe(tmp: Path):
         ok(s["image"].startswith("${") and s["pull_policy"] == "never", f"{name}: pinned image, never pulled")
         ok(all(v.startswith("./") and ".." not in v for v in s.get("volumes", [])), f"{name}: mounts stay in the lab")
         ok(s["labels"] == {"org.fengarde.lab": "network-capture"}, f"{name}: labelled")
+    design = (HERE.parents[1] / "docs/design/proposals/2026-12-real-network-capture.md").read_text(encoding="utf-8")
+    ok(f'"{check.LABEL}"' in design and "check.LABEL" in (HERE / "start.py").read_text(encoding="utf-8"),
+       "the recipe stamps the label that the plan names")
     dump = doc["services"]["recorder"]["command"][0]
     ok(re.search(r"-w /raw/capture\.pcap ip and not igmp 2>/raw/tcpdump\.log$", dump),
        "the recorder leaves out the IGMP report of the host's bridge, and nothing else of IPv4")
