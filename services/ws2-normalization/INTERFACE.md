@@ -114,7 +114,8 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   `SET`. Up to eight plain `/* */` comments before the first word are allowed for. Over 2048
   characters a structure change is not read, so a long `ALTER` alerts. Some quotings of a setting name are not
   recognised. A role switch made by a function call or inside a routine body is not necessarily seen. Not checked
-  against logs from a real database.
+  against logs from a real database. Slowest cases found on a laptop: about 10 ms for a text at a reading limit, and
+  about 0.1 s for a text of 1 MiB.
 - `mcp_agent` → API Activity (6003), sector common (v0.4: MCP/AI-agent tool-call audit logs)
 - `opcua_audit` → Authentication (3002) / API Activity (6003), sector datacenter (v0.4: OPC UA industrial audit events)
 - `n8n_audit` → API Activity (6003) / Authentication (3002), sector common (v0.4: n8n automation-platform audit logs)

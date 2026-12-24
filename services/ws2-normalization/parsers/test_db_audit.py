@@ -335,6 +335,30 @@ class TestDbAuditParser(unittest.TestCase):
                 self.assertFalse(_switches_role(op), op)
         self.assertGreater(unread, 500)
 
+    def test_a_huge_unclosed_comment_costs_little_more_than_plain_text(self):
+        def best(op):
+            times = []
+            for _ in range(5):
+                began = time.perf_counter()
+                db_audit._by_statement(op)
+                times.append(time.perf_counter() - began)
+            return min(times)
+
+        hostile = "/*set role " + "*a/x" * 250_000
+        plain = "set role " + "x" * len(hostile)
+        # Measured against this machine, so that a busy one does not fail it: the expression this replaced took
+        # about a hundred times as long as the plain text. (1 MB against 0.5 MB would not show it: it was linear.)
+        self.assertLess(best(hostile), 10 * best(plain) + 0.1)
+        self.assertIn(PRIV_RULE, _detect(hostile)[1])
+
+    def test_the_first_word_is_found_behind_plain_comments_only(self):
+        for text, word in (("update t", "update"), ("/* a */ /* b */\n update t", "update"), ("/**/set x", "set"),
+                           ("/* a /* b */ update", ""), ("/* a /*/ update", ""), ("/*/ update", ""),
+                           ("/* open", ""), ("/*! x */ update", ""), ("/*m! x */ update", ""), ("(select", ""),
+                           ("-- x\nupdate", ""), ("/**/" * 8 + "update", "update"), ("/**/" * 9 + "update", "")):
+            with self.subTest(text=text[:30]):
+                self.assertEqual(db_audit._first_word(text), word)
+
     def test_a_permission_word_in_a_comment_is_not_understood(self):
         ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]
         ops += [f"ALTER TABLE t ADD x int -- {word}" for word in (

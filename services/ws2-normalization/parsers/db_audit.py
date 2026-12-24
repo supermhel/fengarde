@@ -156,7 +156,7 @@ _READINGS = (
 )
 
 # Reading is a Python step per token, and reading for a role switch takes one pass per reading, so both readers stop at
-# a length (the HTTP intake takes 1 MiB). Worst case found at each limit on a laptop: 7 ms and 8 ms.
+# a length (the HTTP intake takes 1 MiB). Worst case found on a laptop: about 10 ms at either limit, about 0.1 s for a text of 1 MiB.
 _MAX_ROLE_READ = 384    # characters; a role switch is far shorter
 _MAX_READ = 2048        # the structure reader
 _HEAD = 6   # no role switch needs more leading tokens than this
@@ -258,15 +258,31 @@ def _names_a_switch(sql: str) -> bool:
     return bool(_SET_WORD.search(sql)) and any(w.search(sql) for w in _ROLE_WORDS)
 
 
-# Comments that end at the same place in every reading (no "/*" inside, not MySQL's /*!), then the first word.
-_FIRST_WORD = re.compile(r"(?:/\*(?!!|m!)[^*/]*(?:(?:\*(?!/)|/(?!\*))[^*/]*)*\*/\s*){0,8}([a-z]+)")
+_WORD_AT = re.compile(r"\s*([a-z]*)")
+
+
+def _first_word(sql: str) -> str:
+    """The word the text starts with, after up to eight comments that end at the same place in every reading (closed,
+    no "/*" inside, not MySQL's /*!); "" if there is none. str.find, as an expression is slow over a 1 MiB comment."""
+    pos = 0
+    for _ in range(8):
+        if not sql.startswith("/*", pos) or sql.startswith(("/*!", "/*m!"), pos):
+            break
+        end = sql.find("*/", pos + 2)
+        if end < 0 or sql.find("/*", pos + 2, end + 1) >= 0:
+            break
+        pos = end + 2
+        while sql[pos:pos + 1].isspace():
+            pos += 1
+    m = _WORD_AT.match(sql, pos)
+    assert m   # both parts may be empty
+    return m.group(1)
 
 
 def _may_switch_unread(sql: str) -> bool:
     """For text too long to read. Every reading splits statements at ";" only, so without one before the end there is
     one statement, and if that starts with a word other than SET, no reading would find a switch in it."""
-    first = _FIRST_WORD.match(sql)
-    return ";" in sql.rstrip("; \t\r\n") or not first or first.group(1) == "set"
+    return ";" in sql.rstrip("; \t\r\n") or _first_word(sql) in ("", "set")
 
 
 def _too_long_to_tell(sql: str) -> bool:
