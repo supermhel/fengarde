@@ -173,7 +173,8 @@ Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANC
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
 handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
 
-HTTP ingest does not accept `source_type=siemens_netsyslog` (400): send these devices' syslog to a syslog port. A
+These devices send syslog; a relay that can only post JSON can hand the same lines to
+[HTTP ingest](../ingest-http.md) with `source_type=siemens_netsyslog`, syslog header included. On the syslog side, a
 device on a facility other than local0, or one that writes another interface word, is not claimed by the content
 sniff. Give it a port of its own declared `siemens_netsyslog`
 ([One port per product](#one-port-per-product-declared-source-type)), for example
@@ -199,7 +200,8 @@ WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` 
 facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
 `Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), and the
 line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
-(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). HTTP ingest refuses `source_type=ruggedcom_ros` (400).
+(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). [HTTP ingest](../ingest-http.md) accepts
+`source_type=ruggedcom_ros` too, for a relay that posts the lines as JSON with their header.
 
 What is mapped: console and network logons (password or SSH public key), failed logons and logouts, manual or
 timed out (Authentication, 3002; ROS prints the console session-locked-after-inactivity entry with the logout's own
