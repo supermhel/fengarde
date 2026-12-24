@@ -1,6 +1,6 @@
 """Event time of a record that does not say it in full: an RFC 3164 line has no year, some records have no readable time.
 
-The year is the one that puts the line closest to the time of receipt (``meta.received_at``), and an unreadable time
+The year is that of the time of receipt (``meta.received_at``), except at the turn of the year, and an unreadable time
 is the time of receipt. WS-2's own clock counts only for a record without a time of receipt, so every test sets that
 clock: a record parsed later, or parsed again, must give the same event. Synthetic lines, zero infra.
 
@@ -103,6 +103,38 @@ class TestYearOfAnRfc3164Line(unittest.TestCase):
         event = self.check("Jun  3 13:55:36", "2026-06-10T13:55:36", "2027-06-10T13:55:38", "2026-06-03T13:55:36")
         self.assertEqual(event["siem"]["clock_skew_ms"], -7 * 86_400_000)
         self.check("Dec 27 12:00:00", "2027-01-03T12:00:00", "2027-01-03T12:00:01", "2026-12-27T12:00:00")
+
+    def test_an_old_line_keeps_the_current_year(self):
+        # seven months, and the whole second half of the year back to 1 January
+        for stamp, received, want in (("May 24 08:00:00", "2026-12-24T08:00:00", "2026-05-24T08:00:00"),
+                                      ("Jan  2 08:00:00", "2026-07-06T08:00:00", "2026-01-02T08:00:00"),
+                                      ("Jan  1 09:00:00", "2026-12-30T08:59:59", "2026-01-01T09:00:00"),
+                                      ("Feb 29 10:00:00", "2028-12-24T08:00:00", "2028-02-29T10:00:00")):
+            self.check(stamp, received, received, want)
+
+    def test_next_year_only_up_to_one_day_ahead(self):
+        self.check("Jan  1 09:00:00", "2026-12-31T09:00:00", "2026-12-31T09:00:00", "2027-01-01T09:00:00")
+        self.check("Jan  1 09:00:01", "2026-12-31T09:00:00", "2026-12-31T09:00:00", "2026-01-01T09:00:01")
+        # inside the year a clock that runs days ahead changes nothing
+        self.check("Jun 13 09:00:00", "2026-06-10T09:00:00", "2026-06-10T09:00:00", "2026-06-13T09:00:00")
+
+    def test_a_backlog_from_before_december_keeps_last_year(self):
+        self.check("Nov 28 09:00:00", "2027-01-05T09:00:00", "2027-01-05T09:00:00", "2026-11-28T09:00:00")
+
+    def test_every_time_zone_around_midnight_of_31_december(self):
+        """The line has the host's local time, from UTC-12 to UTC+14, and is received one second later."""
+        written = utc("2026-12-31T00:00:00")
+        for hour in range(48):
+            for offset in range(-12, 15):
+                now = written + datetime.timedelta(hours=hour)
+                local = now + datetime.timedelta(hours=offset)
+                received = (now + datetime.timedelta(seconds=1)).replace(tzinfo=None).isoformat()
+                self.check(f"{local:%b} {local.day:>2} {local:%H:%M:%S}", received, received,
+                           local.replace(tzinfo=None).isoformat())
+
+    def test_a_line_more_than_a_year_old_is_not_recognised(self):
+        # Written on 10 June 2025. Nothing in the line says so: it gets the year of receipt.
+        self.check("Jun 10 09:00:00", "2026-12-24T09:00:00", "2026-12-24T09:00:00", "2026-06-10T09:00:00")
 
     def test_without_a_time_of_receipt_the_current_time_decides(self):
         self.check("Dec 31 23:59:57", None, "2027-01-01T00:00:03", "2026-12-31T23:59:57")
