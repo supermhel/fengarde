@@ -324,7 +324,7 @@ if __name__ == "__main__":
         convs = base.conversations(**base.PLAN_NET)
         loaded = sg.load_network(base.write(root / "net", base.zeek_logs(convs), base.truth_doc(convs)), 0)
         net = sg.network_case(loaded)
-        tests = {test_real_ws8: (process, net), test_broken_linkers: (process, net),
+        tests: dict = {test_real_ws8: (process, net), test_broken_linkers: (process, net),
                  test_partial_linkers: (process, net), test_honest_data: (process,), test_missing_attack: (process,),
                  test_nothing_to_test: (process, net), test_evidence_and_gate: (process, net),
                  test_in_the_result: (loaded,)}
