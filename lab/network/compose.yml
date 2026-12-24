@@ -32,8 +32,10 @@ services:
     cap_add: [NET_ADMIN, NET_RAW]
     stop_signal: SIGINT
     entrypoint: ["sh", "-c"]
+    # Not IGMP: the host's own bridge reports its multicast group (224.0.0.106) when it comes up, and the strict packet
+    # reader refuses a file with any packet that is neither TCP nor UDP. Everything else foreign is still recorded.
     command:
-      - ip addr add 10.213.53.54/24 dev eth0 && exec tcpdump -i eth0 -n -s 0 -B 16384 -U -Z root -w /raw/capture.pcap ip 2>/raw/tcpdump.log
+      - ip addr add 10.213.53.54/24 dev eth0 && exec tcpdump -i eth0 -n -s 0 -B 16384 -U -Z root -w /raw/capture.pcap ip and not igmp 2>/raw/tcpdump.log
     volumes: ["./runs/${RUN_ID:-none}/raw:/raw"]
     networks:
       lab: {ipv4_address: 10.213.53.53}

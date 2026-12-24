@@ -5,6 +5,3 @@
 - `infra/provision.sh` no longer waits forever for OpenSearch and no longer gives up at the first refused request. When it
   fails it names the reason and what to do, because the indexer stays stopped until it has succeeded
   (docs/guides/ops-lifecycle.md).
-- The stream clean-up in `ws3-indexer` could delete bus entries that the indexer had never read: on its first start, when
-  the other services had already finished with them (measured live with the indexer's consumer groups removed before each
-  start: 3 of 12 starts, 0 of 24 with the fix). It now registers its own consumer groups before it trims.

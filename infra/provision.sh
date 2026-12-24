@@ -12,8 +12,8 @@
 #
 # ws3-indexer starts only after this job has succeeded (`depends_on` in the compose files): an index
 # that exists before its template keeps wrong field types, and evidence exports fail for that day. So
-# this script must not wait forever, must not give up at the first hiccup of a cluster that has only
-# just started, and must say what a failure means.
+# this script must not wait forever (every curl call has a --max-time), must not give up at the first
+# hiccup of a cluster that has only just started, and must say what a failure means.
 set -eu
 OS="${OPENSEARCH_URL:-http://opensearch:9200}"
 WAIT_S="${PROVISION_WAIT_S:-300}"   # seconds to wait for OpenSearch to answer
@@ -77,14 +77,14 @@ echo "Installing ISM retention policies ..."
 # the stored _seq_no/_primary_term (ISM's required update handshake). The
 # seq/primary parse uses sed because the provision container is curl-only.
 install_policy() {
-  first=$(curl $AUTH -sS --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1" \
+  first=$(curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1" \
     -H 'Content-Type: application/json' \
     --data-binary "@/mappings/ism-$1.json" 2>&1) && return 0
-  meta=$(curl $AUTH -sf "$OS/_plugins/_ism/policies/$1") || { echo "$first"; return 1; }
+  meta=$(curl $AUTH -sf --max-time 60 "$OS/_plugins/_ism/policies/$1") || { echo "$first"; return 1; }
   seq=$(printf '%s' "$meta" | sed -n 's/.*"_seq_no":\([0-9][0-9]*\).*/\1/p')
   prim=$(printf '%s' "$meta" | sed -n 's/.*"_primary_term":\([0-9][0-9]*\).*/\1/p')
   [ -n "$seq" ] && [ -n "$prim" ] || { echo "no _seq_no/_primary_term in: $meta"; return 1; }
-  curl $AUTH -sS --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1?if_seq_no=$seq&if_primary_term=$prim" \
+  curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1?if_seq_no=$seq&if_primary_term=$prim" \
     -H 'Content-Type: application/json' \
     --data-binary "@/mappings/ism-$1.json"
 }
@@ -103,7 +103,7 @@ echo "Installing index templates ..."
 # (-f), and the response BODY is additionally grepped for OpenSearch's
 # "acknowledged":true so a 200-with-error-body can't slip through as success.
 install_template() {
-  body=$(curl $AUTH -sS --fail-with-body -X PUT "$OS/_index_template/$1" \
+  body=$(curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_index_template/$1" \
     -H 'Content-Type: application/json' \
     --data-binary "@/mappings/$1.json") || { echo "rejected by OpenSearch at $OS: $body"; return 1; }
   printf '%s' "$body" | grep -q '"acknowledged"[[:space:]]*:[[:space:]]*true' ||

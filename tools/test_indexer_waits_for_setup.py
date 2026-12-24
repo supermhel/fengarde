@@ -109,6 +109,7 @@ def test_compose_controls() -> None:
 FAKE_CURL = r"""#!/bin/sh
 url=; put=; for a; do case "$a" in http*) url="$a" ;; PUT) put=1 ;; esac; done
 echo "${put:+PUT }$url" >> "$FAKE_LOG"
+case " $* " in *" --max-time "*) ;; *) echo "NO TIME LIMIT $url" >> "$FAKE_LOG" ;; esac
 case "$FAKE" in
   down) echo "curl: (7) Failed to connect" >&2; exit 7 ;;
   hiccup) if [ -n "$put" ]; then seen="$FAKE_LOG.$(echo "$url" | tr -c 'a-zA-Z0-9\n' _)"
@@ -145,6 +146,8 @@ def test_provision_script() -> None:
     for mode in ("ok", "hiccup", "exists"):
         code, out, calls = provision(mode)
         check(code == 0 and "Provisioning complete." in out, f"provision.sh [{mode}]: exit {code}: {out}")
+        endless = [c for c in calls if c.startswith("NO TIME LIMIT")]
+        check(not endless, f"provision.sh [{mode}]: a store that never answers would hold the setup for ever: {endless}")
         want = {p.stem.removeprefix("ism-") for p in (ROOT / "contracts" / "opensearch-mappings").glob("*.json")}
         put = {c.split("/")[-1].split("?")[0] for c in calls if c.startswith("PUT ")}
         check(put == want, f"provision.sh [{mode}] installs every mapping file, difference: {put ^ want}")

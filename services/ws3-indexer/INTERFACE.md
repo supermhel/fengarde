@@ -20,8 +20,7 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   no seal leaf and no webhook. It goes to `<topic>.deadletter` as `{topic, group, reason, payload}`, is
   acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute). After the tenant
   is listed, `tools/dlq_peek.py --requeue <topic>.deadletter` replays it: the group that wrote the entry
-  unwraps it, and ws3/ws4 groups that did not write it skip it. Other groups on the topic receive the
-  wrapper as it stands.
+  unwraps it, and every other group on the topic skips it (`shared/deadletter.py`, applied by the runner).
 - **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
   keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
   to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client
@@ -264,7 +263,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is
-  CI-tested against `contracts/triage-api.yaml`.
+  CI-tested against `contracts/triage-api.yaml` (`test_route_contract.py`: every
+  route in both, in both directions).
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo
@@ -329,9 +329,39 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   via `services/ws3-indexer/storage/test_opensearch_live.py` (`make test-live` /
   CI's `redis-integration`-adjacent live lane).
 - Idempotent on `siem.ingest_id` / `alert_id` (at-least-once delivery).
+- **When OpenSearch does not take a message**, it waits on the bus instead of using up its redeliveries
+  (`storage/outage.py`, `shared/dependency.py`):
+  - Nobody listens, the name does not resolve, no route, 401: nothing can get through. The topic stops, and
+    the oldest message is tried again after 1, 2, 4 ... 30 s. None is dead-lettered for it.
+  - 403, 429, 502, 503, 504, no answer in time, the shard limit (400 `validation_exception`): this message
+    waits and the others go on. The waiting ones are tried again and again, with pauses of up to 30 s. A message
+    is dead-lettered after half to all of `BUS_REFUSED_MAX_WAIT_HOURS`, if more others got through in that time
+    than are waiting. Only time in which others got through counts, so it takes longer when few messages
+    arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
+    its own time, and none starts it again while another one is just trying the message.
+  - **Limit: valid messages when catching up takes long.** While OpenSearch works off what piled up during an
+    outage and answers 429 to the rest, a valid message can be refused for that long as well and then ends in
+    the dead letters. This is possible when catching up takes longer than half of the setting. Simulated with
+    one indexer: with the default, two hours of outage, 20 messages a minute arriving and 40 taken, 750 of 3,600
+    valid messages (none with 60 taken); with the setting at 15 minutes (`0.25`), 15 minutes of outage, 120
+    arriving and 130 taken, 530 of 7,800. If OpenSearch has little to spare, set it higher or to `0`;
+    `tools/dlq_peek.py --requeue` brings such messages back.
+  - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
+    shard, and the client would leave before it hears that the other documents of the request were written.
+  - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.
+  - `/ready` names the topics with waiting messages, since when and what for (`others_pass`: do others get
+    through?). It answers 503 when nothing of a topic has got through for 60 s, at once when nothing can.
+    `<topic>.waiting_s` on `/metrics` rises; an error line is logged once a minute. `/health` stays 200: a
+    restart would not help.
+  - **Order.** On `alerts`, `incidents`, `entity.updates` and `incident.graph` a message replaces the document
+    an earlier one wrote. A message that is tried again is dropped (metric `replaced`) when a newer version of
+    its document has been processed, so the newest version OpenSearch accepted is the one that stays. Not
+    covered: a second indexer of the group that writes a newer version at that very moment.
 
 ## Environment (read by `main.py` / `triage_api.py` / `audit.py` / `reporting.py`)
 - `STORAGE_BACKEND` (`memory` default | `opensearch`) — which storage adapter `main.py` builds.
+- `BUS_REFUSED_MAX_WAIT_HOURS` (default `1`, `0` = never) — when a message OpenSearch keeps refusing goes to the
+  dead letters (above). Read by `shared/runner.py`; a value that is no number of hours stops the start.
 - `WS3_SEAL_LEAVES` (default on; `0`/`false`/`no`/`off` = off) — publish `seal.leaves` (ADR-013 WP-3).
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules
@@ -349,12 +379,19 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `FENGARDE_API_KEY`, `FENGARDE_REQUIRE_AUTH`, `FENGARDE_RBAC_DB`,
   `FENGARDE_ADMIN_PASSWORD` — auth (see SECURITY.md §2).
 - `FENGARDE_SESSION_BACKEND` (memory|redis) and `FENGARDE_SESSION_SECRET`
-  (required non-empty for the redis session backend — signing).
+  (required non-empty for the redis session backend — signing). A session's
+  Redis key is `fengarde:session:` + SHA-256 of its token; Redis never gets the
+  token.
 - `INVENTORY_URL` (default `http://ws6-inventory:8000`), `INVENTORY_API_KEY` —
   target of the admin add-device route (`inventory_write.py`).
 - Startup pre-creates today's `reports-*` index so the first report on a fresh
   stack does not pay OpenSearch's lazy index creation inside nginx's 5s timeout.
 - `STREAM_REAP_INTERVAL_S` — acked-stream reaper cadence.
+- `BUS_GROUPS_OFF` — consumer groups this installation does not run on purpose
+  (comma-separated). The reaper deletes nothing from a topic until every group that
+  `contracts/bus-topics.md` expects there is registered, and warns while one is missing.
+  A group named here is ignored, registered or not, and what it has not read is deleted; the
+  names are logged as a warning at start.
 - `REPORT_BACKEND` (template|http), `REPORT_BACKEND_TIMEOUT`,
   `FENGARDE_SEC_REPORT_URL` — incident-report backend seam (`reporting.py`).
 - `RATE_LIMIT_REQUESTS_PER_MIN` (default off / ≤0) — per-IP request rate cap.

@@ -254,7 +254,19 @@ def _start_syslog_liveness_producer(bus, log, shutdown, *, interval_s: float = 5
     return t
 
 
-def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> dict:
+def _per_source_metrics_enabled(log) -> bool:
+    """SYSLOG_METRICS_PER_SOURCE: on only for 1/true/yes/on. /metrics asks for no login, so the senders' addresses
+    are not on it unless the operator says so; an unrecognised value stays off and is reported."""
+    v = os.getenv("SYSLOG_METRICS_PER_SOURCE", "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        log.warn("SYSLOG_METRICS_PER_SOURCE is on: /metrics shows the senders' addresses without login")
+        return True
+    if v not in ("", "0", "false", "no", "off"):
+        log.warn("unrecognised SYSLOG_METRICS_PER_SOURCE value; sender addresses stay off /metrics", value=v)
+    return False
+
+
+def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=(), per_source=False) -> dict:
     """WS-1's ingest-edge metrics, FLAT (gap-hunt #71/#76).
 
     /metrics/prom (shared.runner.render_prometheus) only renders top-level
@@ -262,8 +274,8 @@ def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> d
     wrapper made every ingest-edge gauge invisible to Prometheus scraping while
     the scrape looked structurally valid and simply empty. Return the counters
     at the top level so events_produced/dropped/shed/spooled/lost/queue_full
-    and the new events_empty/recv_oserror_total all render as real gauges. The
-    per-source breakdown stays a (JSON-only) dict leaf, as intended.
+    and the new events_empty/recv_oserror_total all render as real gauges.
+    ``per_source`` adds the breakdown by sender address, a (JSON-only) dict leaf.
     """
     m: dict = {}
     if udp is not None:
@@ -276,13 +288,13 @@ def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> d
             "events_queue_full": udp.events_queue_full,
             "events_empty": udp.events_empty,          # gap-hunt #81 (distinct from dropped)
             "recv_oserror_total": udp.recv_oserror_total,  # gap-hunt #79
-            # FENGARDE E6: bounded per-source breakdown {ip: {produced, dropped,
-            # shed, empty}} -- a dict with a capped (LRU-evicted) map, so /metrics
-            # can show which peer IPs are flooding/shedding without the map itself
-            # growing without bound. Aggregates above stay authoritative (and
-            # lossless); this is a visibility partition (JSON-only in /metrics/prom).
-            "per_source": udp.per_source_metrics(),
+            # One loud sender shows here without its address (/metrics asks for no login).
+            **udp.sender_load_metrics(),
         })
+        if per_source:
+            # FENGARDE E6: {ip: {produced, dropped, shed, empty, spooled, throttled}}, a capped (LRU-evicted) map;
+            # the aggregates above stay authoritative.
+            m["per_source"] = udp.per_source_metrics()
         # P0-4: the kernel-level drop counter (RcvbufErrors) -- the loss class
         # that reads as a healthy events_shed=0/events_dropped=0 at the app
         # layer alone (live-proven). None off-Linux / procfs unavailable;
@@ -670,6 +682,7 @@ def main() -> None:
                     "max_connections_per_peer": _int_env("SYSLOG_TCP_MAX_CONN_PER_PEER", 16, log),
                     "max_events_per_sec": max_events_per_sec})
 
+    per_source = _per_source_metrics_enabled(log)
     shutdown = threading.Event()
     depth_thread = _start_depth_watchdog(bus, log, shutdown)
     silence_thread = _start_ingest_silence_watchdog(udp, log, shutdown)
@@ -681,7 +694,7 @@ def main() -> None:
         serve(build_health_handlers(udp, http, tcp, extras, cert_listeners),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
-              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras, cert_listeners),
+              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras, cert_listeners, per_source),
               bus_factory=lambda: bus,
               health_check=listener_health_check(udp, http, tcp, extras, cert_listeners))
     finally:
