@@ -159,7 +159,9 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   makes them between two messages. After this many seconds without one, `/health` (8006) is 503; after
   twice that, WS-6 exits with code 1 so the restart policy restarts the container. No second consumer is
   started beside the hung one, and unacked messages are reclaimed after the restart. With
-  `INVENTORY_BUS_MAX_RESTARTS=0` the process is never exited: `/health` stays 503. The exit also stops
+  `INVENTORY_BUS_MAX_RESTARTS=0` the process is never exited: `/health` stays 503. With either setting at `0`, a stalled log
+  reader (a full output pipe) can stop the consumer for good, with nothing to end the process; with
+  `INVENTORY_BUS_MAX_RESTARTS=0` each restart then also leaves one blocked thread. The exit also stops
   the HTTP API until the restart. A kill between publishing a new-device notification and committing the
   row publishes it again on redelivery. `/metrics` carries `ws6_inventory.bus_consumer_progress_age_s`.
   A single message or bus call that legitimately takes longer than twice the setting would be restarted
