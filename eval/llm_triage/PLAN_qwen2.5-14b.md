@@ -66,3 +66,18 @@ model was loaded, 5.7 GB with it loaded.
 
 The 54 cases are synthetic, public and already known, and other models were measured on them. A pass would still
 need cases the model and the project have not seen. One run says nothing about the spread between runs.
+
+## Deviations
+
+**2026-12-24, attempt 1 broke off, no score exists.** It started at 08:03:11 UTC on commit `37b3a396`. The last
+machine sample is from 08:24:01 UTC; at 11:12 UTC the machine had just been restarted. The likely cause is that the
+session driving it was halted by a usage limit and an idle machine is paused; the exact cause was not recorded.
+By then 37 of the 108 model calls had been answered (all in the production pass, mean 32.1 s, slowest 39.0 s, no
+failed call). `run_eval.py` writes its file only at the end, so there is no result file and no verdict of
+attempt 1 was stored or seen. The machine stopping is a technical reason under the rules above, so the run is
+started again from the first case with the same command.
+
+**2026-12-24, swap file.** The table above says "no swap". Ollama's inference process keeps finished prompts in a
+cache of up to 8192 MiB, and during attempt 1 available memory fell from 5.5 GB to 3.0 GB in 21 minutes. To keep the
+machine from running out of memory, a 12 GB swap file was added during attempt 1 (unused until it stopped) and is
+active from the start of attempt 2. No setting of Ollama, the model or the runner was changed.
