@@ -117,7 +117,8 @@ Neither workflow is a required check: a red run is a finding under the policy ab
     real attack traffic looks like. The distinct values are made up.
 - **Determinism** (`nightly-adversary.yml`, `tools/determinism_check.py`): the seeded Layer C stub runs twice, with
   different `PYTHONHASHSEED` values and the second grading in reverse order. Compared are the grades and the raw
-  detections, alerts, events and incidents behind them, with no field left out. Any difference turns the job red
+  data behind them: every parsed event (as parsed and after detection, with or without an alert), detections,
+  alerts and incidents, with no field left out. Any difference turns the job red
   and is named. It covers the four cases of seed 7, not LLM mode, not every input order, and not two different
   days or machines.
 - **Corpus versions**: `eval/detection_accuracy/corpus_manifest.json` pins each third-party corpus to a full commit

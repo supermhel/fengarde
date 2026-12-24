@@ -208,9 +208,8 @@ def raw_faults() -> int:
     import report
     import scenario
 
-    parsed = [e for e in scenario.run_chain(7).events if e.parsed]
-
     def grade() -> dict:
+        parsed = [e for e in scenario.run_chain(7).events if e.parsed]
         alerts = report._build_chain_alerts(parsed)
         correlator = report._ensure_ws8().Correlator(now_fn=lambda: 0.0)
         for item in alerts:
@@ -236,8 +235,8 @@ def raw_faults() -> int:
         return event, matched[::-1], action
 
     clean = adversary._grade_composition()
-    check("the raw alerts and incidents of the real pipeline are captured",
-          clean["count"] > 0 and all(any(clean["raw"][k]) for k in ("alerts", "incidents")), str(clean["count"]))
+    check("the raw events, alerts and incidents of the real pipeline are captured",
+          clean["count"] > 0 and all(any(clean["raw"][k]) for k in det.KINDS if k != "detections"), str(clean["count"]))
     again = det.differences(clean, adversary._grade_composition())
     check("two clean gradings are equal", not again, str(again[:3]))
     for name, owner, attr, fault, where in (
@@ -251,7 +250,41 @@ def raw_faults() -> int:
         finally:
             setattr(owner, attr, real)
         check(f"{name} is reported", any(where in d.split(":")[0] for d in diffs), str(diffs[:3]))
-    ws4.make_alert, ws4.Detector.process = make_alert, process
+    # A field of an event that raised no alert: only the event capture can see it.
+    def quiet_event(self, event):
+        event, matched, action = process(self, event)
+        if not matched:
+            event["siem"]["jitter"] = next(tick)
+        return event, matched, action
+
+    ws2 = scenario._get_ws2()
+    normalize = ws2.normalize_one
+
+    def quiet_parse(payload):
+        event, errors = normalize(payload)
+        if event and payload == target:
+            event["siem"]["jitter"] = next(tick)
+        return event, errors
+
+    fired = {item["step"] for item in report._build_chain_alerts(
+        [e for e in scenario.run_chain(7).events if e.parsed])}
+    silent = [e for e in scenario.run_chain(7).events if e.parsed and e.step not in fired]
+    check("the chain has an event without an alert", silent and any(e.step == "plc_state_change" for e in silent),
+          str([e.step for e in silent]))
+    target = next(e.raw_payload for e in silent if e.step == "plc_state_change")
+    clean = adversary._grade_composition()      # the two calls above added to the capture
+    for name, owner, attr, fault, where in (
+            ("a changed field on a detected event without an alert", ws4.Detector, "process", quiet_event,
+             "raw.processed"),
+            ("a changed field on a parsed plc_state_change event", ws2, "normalize_one", quiet_parse,
+             "raw.events")):
+        real = getattr(owner, attr)
+        setattr(owner, attr, fault)
+        try:
+            diffs = det.differences(clean, adversary._grade_composition())
+        finally:
+            setattr(owner, attr, real)
+        check(f"{name} is reported", any(d.startswith(where) and "siem.jitter" in d for d in diffs), str(diffs[:3]))
     return 1 if FAILURES else 0
 
 
@@ -260,7 +293,7 @@ def test_raw_faults() -> None:
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     lines = [line for line in done.stdout.splitlines() if line.startswith(("[OK]", "[FAIL]"))]
     print("\n".join(lines))
-    check("raw-data fault controls ran", done.returncode == 0 and len(lines) == 5, done.stderr[-800:])
+    check("raw-data fault controls ran", done.returncode == 0 and len(lines) == 8, done.stderr[-800:])
 
 
 def test_corpus_pin(tmp: Path) -> None:

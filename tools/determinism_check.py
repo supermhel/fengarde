@@ -3,9 +3,9 @@
 Two separate processes run ``eval/adversarial/adversary_c.py`` with the same seed. They get
 different ``PYTHONHASHSEED`` values, and the second grades the cases in reverse order, so a grade
 that depends on what was graded ahead of it shows up. Compared field for field, per case: the grading
-summary, and the raw data behind it (the fired detections, every alert with its OCSF event, and every
-incident the correlator emitted), with list order. No field is left out. The LLM mode is stochastic and
-is not compared.
+summary, and the raw data behind it, with list order and no field left out: every parsed OCSF event (as
+parsed, and again after detection, whether or not it raised an alert), the fired detections, every alert,
+and every incident the correlator emitted. The LLM mode is stochastic and is not compared.
 
 This file is under tools/ on purpose: eval/adversarial/*.py is an input of the ratchet fingerprint.
 
@@ -24,6 +24,7 @@ from typing import Any
 
 ADVERSARIAL = Path(__file__).resolve().parents[1] / "eval" / "adversarial"
 RUNS = (("1", "forward"), ("2", "reverse"))
+KINDS = ("events", "processed", "detections", "alerts", "incidents")
 
 
 def _snapshot(value: Any) -> Any:
@@ -33,21 +34,24 @@ def _snapshot(value: Any) -> Any:
 
 
 def _capture(adversary: Any) -> None:
-    """Make every graded case carry the raw detections, alerts and incidents it was graded from."""
+    """Make every graded case carry the raw events, detections, alerts and incidents it was graded from."""
     import report
+    import scenario
 
     raw: dict[str, list] = {}
 
-    def spy(owner: Any, name: str, kind: str) -> None:
+    def spy(owner: Any, name: str, kind: str, take: Any = lambda out: out) -> None:
         real = getattr(owner, name)
 
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             out = real(*args, **kwargs)
-            raw[kind].append(_snapshot(out))
+            raw[kind].append(_snapshot(take(out)))
             return out
 
         setattr(owner, name, wrapper)
 
+    spy(scenario, "run_chain", "events", lambda result: [e.event for e in result.events])
+    spy(report, "_fire_alerts", "processed", lambda out: out[0])      # called for every parsed event
     spy(report, "_real_detection", "detections")
     spy(report, "_build_chain_alerts", "alerts")
     load_ws8 = report._ensure_ws8      # loaded late on purpose (module-name trap in report.py)
@@ -64,7 +68,7 @@ def _capture(adversary: Any) -> None:
     grade = adversary._grade_composition
 
     def graded(*args: Any, **kwargs: Any) -> dict:
-        raw.update(detections=[], alerts=[], incidents=[])
+        raw.update({kind: [] for kind in KINDS})
         row = grade(*args, **kwargs)
         return {**row, "raw": dict(raw)}
 
@@ -122,7 +126,7 @@ def check(seed: int = 7, adversary_dir: Path = ADVERSARIAL) -> tuple[int, list[s
             docs.append(json.loads(out.read_text(encoding="utf-8")))
     cases = docs[0].get("cases") or []
     if adversary_dir.resolve() == ADVERSARIAL:
-        for kind in ("detections", "alerts", "incidents"):
+        for kind in KINDS:
             if cases and not any(out for case in cases for out in case.get("raw", {}).get(kind, [])):
                 raise RuntimeError(f"no raw {kind[:-1]} was captured in any case, so none was compared")
     return len(cases), differences(docs[0], docs[1])
