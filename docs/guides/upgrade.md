@@ -208,7 +208,7 @@ rehearsed on a live stack; the cases below are tested in memory (`services/ws8-c
 1. **Stop every old ws8 replica before the first new one starts.** The standard procedure does that. In a rolling
    upgrade an old replica drops alerts without a record, and the incident may still read `members_recorded: true`.
 2. **Hardened profile, existing OpenSearch volume:** add the index pattern `incident-members-*` to the role first
-   (`docs/guides/hardened-profile.md`, "Upgrading the `fengarde_indexer` role").
+   (`docs/guides/hardened-profile.md`, "Upgrading the `fengarde_indexer` role"; what you see without it is there, too).
 3. **Let `provision` finish before ws3 writes.** It installs the index template and the 365-day policy, and a policy
    only attaches to an index created after it. `docker compose -f ... up provision` runs it alone and returns; look for
    `policy incident-members-365d installed`. The homelab profile waits for it by itself.
@@ -216,7 +216,8 @@ rehearsed on a live stack; the cases below are tested in memory (`services/ws8-c
 What to expect:
 
 - Incidents that were open during the upgrade keep `members_recorded: false`. Alerts that leave them from now on are
-  recorded; those that left before cannot be restored. Incidents that begin after it read `true`.
+  recorded; those that left before cannot be restored. Incidents that begin after it read `true`, except where that is
+  not certain (events that arrive a day late, tracks that begin in the last 10 minutes of a UTC day).
 - A new ws8 with an old ws3 loses nothing: the records wait on the bus, and the new ws3 reads them from the first one
   on. Until then the stream `incident.members` grows.
 - **Rollback:** the old ws8 ignores the new fields, but drops alerts without a record. A later upgrade cannot see that

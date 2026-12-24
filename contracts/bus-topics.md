@@ -57,6 +57,7 @@ payload/partition-key entries are in the table above.
 
 An incident lists its newest alerts only (`CORRELATION_MEMBER_CAP`, `CORRELATION_HORIZON_SECONDS`).
 **All members = the `member_alert_ids` of the incident plus the `alert_id` of every record with its `incident_id`.**
+That holds when the incident reads `members_recorded: true`, see below.
 
 - WS-8 publishes the record **before** it takes the alert out of the track, whether an incident exists yet or not. If
   the publish fails, the alert stays and its message is delivered again. A record whose incident never forms points to
@@ -68,8 +69,17 @@ An incident lists its newest alerts only (`CORRELATION_MEMBER_CAP`, `CORRELATION
   first one stored stays. A message of another shape goes to `incident.members.deadletter`; it is never routed as an
   incident.
 - `incidents` carries two more fields: `members_left` (true once an alert left, for the cap or with the horizon;
-  `truncated` still means the cap only) and `members_recorded` (true when each of them has a record: false for a track
-  that began before WS-8 wrote them). Missing on incidents of an older WS-8: read that as "not recorded".
+  `truncated` still means the cap only) and `members_recorded` (true only when it is certain that each of them has a
+  record). It is false for a track that began before WS-8 wrote records, for a track whose member table was lost, and
+  whenever an earlier, expired track may have had the same `incident_id`: when the id's time bucket does not start
+  later than one `CORRELATION_HORIZON_SECONDS`, less 10 minutes, before the track was created. So events that arrive
+  late, from before the current bucket, give false, and so does a track that begins in the last 10 minutes of a bucket.
+  Missing on incidents of an older WS-8: read that as "not recorded". Not noticed: the loss of all of a track's state
+  (Redis data lost; every restart with `BUS_BACKEND=memory`).
+- **Limit: an `incident_id` can come twice.** A track expires after one horizon without an alert. If alerts with event
+  times in the same bucket come later (a daily log upload, a device clock that stands still), the new track gets the
+  same id and its incident replaces the older document, with the older list of members. `members_recorded` is then
+  false. This is older than the records and not solved by them.
 - One reader group, `cg-index`. The group reads from the first message on, so records sent before WS-3 knew the topic
   are not skipped, and nothing may be trimmed before that group exists.
 

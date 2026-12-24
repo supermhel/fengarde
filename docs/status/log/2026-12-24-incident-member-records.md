@@ -11,7 +11,10 @@ could no longer be tied to their incident, and with one alert an hour 47 of 72, 
 
 **Now:** ws8 sends a record to `incident.members` before it drops an alert, also before an incident exists, and ws3
 stores it once for 365 days (`incident-members-*`). List plus records are all alerts. `members_left` and
-`members_recorded` on the incident say whether alerts left and whether each has a record.
+`members_recorded` on the incident say whether alerts left and whether each is certain to have a record.
+
+**Open:** a track that expired and a later one with event times of the same day get the same incident id, and the later
+incident replaces the older document. That is older than this change; `members_recorded` is false in that case.
 
 **Tested** in memory and on a Redis stand-in: replay, a crash before every call, two replicas interleaved at every
 call, open tracks of an older ws8, two tenants with the same alert ids, a ws3 that learns the topic later.

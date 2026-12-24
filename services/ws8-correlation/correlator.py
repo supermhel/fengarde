@@ -91,6 +91,7 @@ sys.path.insert(0, str(SERVICES))
 from shared.allowlist import Allowlist, load_allowlist, invalidate_dir  # noqa: E402
 from shared.identity_aliases import alias_of as _alias_of  # noqa: E402
 from shared.entity_helpers import (  # noqa: E402
+    MAX_CLOCK_SKEW_MS,
     InvalidTenant,  # noqa: F401 -- re-exported: test_contract.py imports it from here
     bounded_entity_value as _bounded_entity_value_fn,
     canonical_entity_value as _canonical_entity_value,
@@ -1324,6 +1325,22 @@ class Correlator:
         return self.state.bind_incident_id(
             key, self._incident_id(tenant, entity_type, entity_value, first_seen))
 
+    def _members_recorded(self, incident_id: str, recorded_since: "int | None") -> bool:
+        """Is it certain that every member that left this incident has a record?
+
+        Not for a track without the mark (an older ws8 began it), and not when an earlier, expired
+        track may have had the same incident id: its members went without a record. The id names a
+        bucket of event time. An earlier track saw its last alert at least one horizon before this
+        one was created, and no event time is accepted more than MAX_CLOCK_SKEW_MS ahead of the
+        clock. So the id is this track's alone when its bucket starts later than that. The skew
+        counts twice, for replicas whose clocks differ. A bucket after the creation is an id made
+        under another horizon setting. In doubt the answer is no."""
+        if recorded_since is None or self.on_leave is None:
+            return False
+        bucket = int(incident_id.rsplit(":", 1)[1]) * self.horizon_ms
+        margin = 2 * MAX_CLOCK_SKEW_MS
+        return recorded_since - self.horizon_ms + margin < bucket <= recorded_since + margin
+
     def _member_record(self, tenant: str, incident_id: str, entry: dict, now_ms: int) -> dict:
         """The `incident.members` payload (contracts/bus-topics.md) for one member that leaves."""
         # The day the incident id's own time bucket starts on: the same for every delivery, so a
@@ -1506,10 +1523,10 @@ class Correlator:
             "member_count": len(live),
             "severity": min(sum(m["score"] for m in live), 1000),
             "truncated": meta["truncated"],
-            # Members left the list, for the cap or with the horizon. `members_recorded`: each of them
-            # has an `incident.members` record; false for a track that began before ws8 wrote them.
+            # Members left the list, for the cap or with the horizon. `members_recorded`: it is certain
+            # that each of them has an `incident.members` record.
             "members_left": meta["left"] or meta["truncated"],
-            "members_recorded": meta["recorded"] and self.on_leave is not None,
+            "members_recorded": self._members_recorded(incident_id, meta["recorded_since"]),
         }
         if entity_value_full is not None:
             incident["entity_value_full"] = entity_value_full

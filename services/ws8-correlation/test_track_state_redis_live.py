@@ -44,8 +44,14 @@ def scenario(client, ns: str) -> tuple:
     old = _actor(replica(records).ingest_alert(alerts[-1]))
     client.delete(meta) if hasattr(client, "delete") else client.d.pop(meta)
     lost = _actor(replica(records).ingest_alert(dict(alerts[-1], mitre={"tactic": "TA0043"})))
+    side = f"{ns}:state:side:{KEY}"
+    client.delete(meta) if hasattr(client, "delete") else client.d.pop(meta)
+    client.delete(side) if hasattr(client, "delete") else client.d.pop(side)
+    _actor(replica(records).ingest_alert(alerts[-1]))     # a new track, then its member table is lost
+    client.delete(side) if hasattr(client, "delete") else client.d.pop(side)
+    alone = _actor(replica(records).ingest_alert(dict(alerts[-1], mitre={"tactic": "TA0043"})))
     state = RedisTrackState(client, ttl_s=600, namespace=ns + ":state").snapshot(KEY)[1]
-    return early, inc, old, lost, state, records
+    return early, inc, old, lost, alone, state, records
 
 
 def main() -> int:
@@ -63,13 +69,13 @@ def main() -> int:
         for key in client.scan_iter(match=f"{ns}*"):
             client.delete(key)
     want = scenario(FakeRedis(), ns)
-    early, inc, old, _lost, state, records = got
+    early, inc, old, lost, alone, _state, records = got
     fails = [f"{what}: live {g} != stand-in {w}" for what, g, w in
-             zip(("early", "capped", "old track", "lost meta", "state", "records"), got, want) if g != w]
+             zip(("early", "capped", "old track", "lost meta", "lost members", "state", "records"), got, want) if g != w]
     if not (early["members_recorded"] and not early["members_left"] and inc["members_recorded"] and inc["members_left"]):
         fails.append(f"a new track must be marked as recorded: {early} {inc}")
-    if old["members_recorded"] or state["recorded"]:
-        fails.append(f"a track without the mark, or without its history, claims to be recorded: {old} {state}")
+    if old["members_recorded"] or lost["members_recorded"] or alone["members_recorded"]:
+        fails.append(f"a track without the mark, or without its history, claims to be recorded: {old} {lost} {alone}")
     if set(inc["member_alert_ids"]) | {r["alert_id"] for r in records} != {a["alert_id"] for a in _stream(3 * CAP)}:
         fails.append("live list and records are not all alerts")
     if fails:

@@ -24,12 +24,18 @@ import json
 NAMESPACE = "ws8:state"
 
 #: One atomic record step. KEYS: side hash, meta hash, tactics set.
-#: ARGV: member, entry json, tactic ('' = none), entry time (ms), ttl seconds.
+#: ARGV: member, entry json, tactic ('' = none), entry time (ms), ttl seconds, now (ms).
+#: Meta `recorded` = when the track was created, by a ws8 that records every member that leaves. Taken
+#: away when the member table was gone while the rest was not: nobody knows what it held.
 _RECORD_LUA = """
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+local added = redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 local fs = redis.call('HGET', KEYS[2], 'first_seen')
-if (not fs) and redis.call('HLEN', KEYS[1]) == 1 then
-  redis.call('HSET', KEYS[2], 'recorded', '1')  -- a new track: every member that leaves it gets a record
+if added == 1 and redis.call('HLEN', KEYS[1]) == 1 then
+  if fs then
+    redis.call('HDEL', KEYS[2], 'recorded')
+  else
+    redis.call('HSET', KEYS[2], 'recorded', ARGV[6])
+  end
 end
 if (not fs) or tonumber(ARGV[4]) < tonumber(fs) then
   redis.call('HSET', KEYS[2], 'first_seen', ARGV[4])
@@ -60,7 +66,7 @@ class MemoryTrackState:
         self.sides.setdefault(key, {})[member] = entry
         meta = self.metas.setdefault(
             key, {"first_seen": entry["time"], "tactics": set(), "truncated": False,
-                  "left": False, "recorded": True})
+                  "left": False, "recorded_since": now_ms})
         meta["first_seen"] = min(meta["first_seen"], entry["time"])
         if entry["tactic"]:
             meta["tactics"].add(entry["tactic"])
@@ -118,7 +124,7 @@ class RedisTrackState:
         payload = json.dumps(entry, separators=(",", ":"), sort_keys=True)
         self.r.eval(_RECORD_LUA, 4, self._k("side", key), self._k("meta", key),
                     self._k("tac", key), self._k("cid", key), member, payload, entry["tactic"] or "",
-                    int(entry["time"]), self.ttl_s)
+                    int(entry["time"]), self.ttl_s, int(now_ms))
 
     def snapshot(self, key: str) -> tuple[dict, dict]:
         pipe = self.r.pipeline()
@@ -143,7 +149,7 @@ class RedisTrackState:
                 "left": raw_meta.get("left") == "1",
                 # Set by _RECORD_LUA when it creates the track. A track that an older ws8 began has no
                 # mark: members may have left it without a record.
-                "recorded": raw_meta.get("recorded") == "1"}
+                "recorded_since": int(raw_meta["recorded"]) if raw_meta.get("recorded") else None}
         return side, meta
 
     def prune(self, key: str, member_ids) -> None:

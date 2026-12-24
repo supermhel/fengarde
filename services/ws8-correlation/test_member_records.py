@@ -258,6 +258,99 @@ def test_open_track_of_an_older_ws8():
           f"a track that lost its history claims to be recorded: {inc}")
 
 
+def _expire(c, store):
+    """More than a horizon without an alert: what EXPIRE does on Redis, and the sweep in memory."""
+    if store is not None:
+        store.d.clear()
+        c._last_incident.clear()
+    else:
+        c._sweep_dead_tracks(NOW[0])
+
+
+def test_second_track_under_the_same_id():
+    """A track goes idle for a horizon and expires; alerts with older times then begin a new track that
+    gets the same incident id. What the first one held has no record, so `members_recorded` must be false."""
+    now, day = NOW[0], 86_400_000
+    midnight = T0 // day * day
+    for name in ("memory", "redis"):
+        # the found case: a log uploaded at 23:00, the next one at 23:30 a day later, both of the first day
+        NOW[0] = midnight + 23 * HOUR
+        records: list = []
+        store = FakeRedis() if name == "redis" else None
+        c = _with_records(_replica(store, shared=store is not None, member_cap=CAP,
+                                   wc=None if store is not None else DequeWindowCounter()), records)
+        for i, tactic in enumerate(("TA0043", "TA0006")):
+            first = _actor(c.ingest_alert(_alert(f"a{i}", tactic, t=midnight + HOUR + i)))
+        NOW[0] += day + HOUR // 2
+        _expire(c, store)
+        for i, tactic in enumerate(("TA0043", "TA0006")):
+            second = _actor(c.ingest_alert(_alert(f"b{i}", tactic, t=midnight + 2 * HOUR + i)))
+        check(first["incident_id"] == second["incident_id"], f"{name}: other ids, the test lost its subject")
+        check(first["members_recorded"] is True, f"{name}: the first track is certain: {first}")
+        check(second["members_recorded"] is False,
+              f"{name}: {first['member_alert_ids']} are neither listed nor recorded, the incident says complete")
+
+        # every pair of tracks around midnight, event times up to the five minutes ahead that ws8 accepts
+        same = certain = 0
+        minutes = (-1435, -725, -20, -11, -6, -4, -1, 0, 1, 4, 6, 11, 700)
+        ages = (-5, -4, 0, 1, 5, 30, 1440, 3000)
+        for created in minutes:
+            for idle in (1440, 1441, 1446, 1500, 2880):
+                for age_1 in ages:
+                    for age_2 in ages:
+                        store = FakeRedis() if name == "redis" else None
+                        c = _with_records(_replica(store, shared=store is not None, member_cap=CAP,
+                                                   wc=None if store is not None else DequeWindowCounter()), [])
+                        got = []
+                        for n, (at, age) in enumerate(((created, age_1), (created + idle, age_2))):
+                            NOW[0] = midnight + at * 60_000 + n * 1001      # EXPIRE is the horizon and a second
+                            if n:
+                                _expire(c, store)
+                            for i, tactic in enumerate(("TA0043", "TA0006")):
+                                inc = _actor(c.ingest_alert(_alert(f"{n}{i}", tactic, t=NOW[0] - age * 60_000)))
+                            got.append(inc)
+                        certain += got[1]["members_recorded"]
+                        if got[0]["incident_id"] == got[1]["incident_id"]:
+                            same += 1
+                            check(got[1]["members_recorded"] is False,
+                                  f"{name}: created {created} min, idle {idle}, events {age_1}/{age_2} min old: "
+                                  f"the same id twice and members_recorded")
+        check(same > 50 and certain > 500, f"{name}: {same} equal ids, {certain} certain: the test lost its subject")
+    NOW[0] = now
+
+
+def test_certain_only_for_an_id_of_its_own_time():
+    """When a track reads `members_recorded: true` at all: its id is of the time it was created at."""
+    now, day = NOW[0], 86_400_000
+    midnight = T0 // day * day
+    for name, minute, age, horizon_id, want in (
+            ("midday", 720, 0, None, True), ("one minute past midnight", 1, 0, None, True),
+            ("nine minutes before midnight", 1431, 0, None, False), ("events of yesterday", 30, 60, None, False),
+            ("id made under a shorter horizon", 720, 0, T0 // HOUR, False),
+            ("id made under a longer horizon", 720, 0, T0 // (7 * day), False)):
+        for backend, c in _backends([]):
+            NOW[0] = midnight + minute * 60_000
+            if horizon_id is not None:
+                c.state.bind_incident_id(KEY, f"{KEY}:{horizon_id}")
+            for i, tactic in enumerate(("TA0043", "TA0006")):
+                inc = _actor(c.ingest_alert(_alert(f"a{i}", tactic, t=NOW[0] - age * 60_000)))
+            check(inc["members_recorded"] is want, f"{backend}, {name}: members_recorded {inc['members_recorded']}")
+    NOW[0] = now
+
+
+def test_member_table_lost_alone():
+    """The member table expired or was lost, the rest of the track was not: its members are unknown."""
+    store = FakeRedis()
+    c = _with_records(_replica(store, member_cap=CAP), [])
+    for al in _stream(5):
+        inc = _actor(c.ingest_alert(al))
+    check(inc["members_recorded"] is True, f"{inc}")
+    del store.d[SIDE]
+    for i in range(3):
+        inc = _actor(c.ingest_alert(_alert(f"n{i}", "TA0008", t=T0 + 500_000 + i)))
+        check(inc["members_recorded"] is False, f"five members are gone without a record: {inc}")
+
+
 def test_tracks_do_not_mix():
     """Two tenants with the same alert ids, and the actor and ip track of one alert."""
     records: list = []

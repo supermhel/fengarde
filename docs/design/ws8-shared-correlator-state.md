@@ -14,7 +14,8 @@ Design (`services/ws8-correlation/track_state.py`):
   - `ws8:state:side:K` HASH member_id -> JSON entry (alert_id, tactic, score, time,
     time_fallback, event_id, cooccur, typed_signal)
   - `ws8:state:meta:K` HASH first_seen (min), truncated ("1"), left ("1": a member left, 2026-12-24),
-    recorded ("1": set only when the track is created, so a track of an older ws8 has none)
+    recorded (time in ms, set only when the track is created, so a track of an older ws8 has none; removed when the
+    member table was gone while this hash was not)
   - `ws8:state:tac:K`  SET of every tactic ever seen on the track
   - `ws8:state:inc:ID` STRING claim marker for an incident id
   All track keys get EXPIRE horizon_s+1 on every touch (same TTL basis as the window zset),
@@ -55,6 +56,9 @@ Design (`services/ws8-correlation/track_state.py`):
   candidate, SET NX picks one, both read it back. `first_seen` in the payload stays the true min.
   Since 2026-12-24 the id is bound at the first departure of a member if that comes before the promotion, so the
   records carry the id the incident will get.
+- One id, two tracks: a track that expired and a later one with event times in the same bucket get the same id, and the
+  later incident replaces the older document. `members_recorded` is false whenever that is possible
+  (`Correlator._members_recorded`); the replacing itself is open (`docs/design/proposals/2026-12-incident-members.md`).
 - Trade-off: the id is now fixed by the FIRST promotion's `first_seen` bucket, not by the final min, so it is
   order-dependent across different arrival orders of the same alert set (it was already, between promotions);
   it is identical across replicas and redeliveries, which is what WS-3's CAS needs. A track that goes idle past

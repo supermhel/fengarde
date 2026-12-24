@@ -443,16 +443,22 @@ curl -s -K - -X PATCH https://localhost:9200/_plugins/_security/api/roles/fengar
   -d "[{\"op\":\"add\",\"path\":\"/index_permissions/0/index_patterns/-\",\"value\":\"incident-graphs*\"}]"'
 ```
 
-**`incident-members-*` (since 2026-12-24).** An install whose volume is older than that needs this pattern the same
-way: run the command with `incident-members-*` as the value, before the new ws3 starts. Without it OpenSearch refuses the
-records (403); they are tried again for `BUS_REFUSED_MAX_WAIT_HOURS` (1 hour) and then go to
-`incident.members.deadletter`, from where `tools/dlq_peek.py` can requeue them.
-
 The `add` appends `incident-graphs*` to the first permission block and keeps every pattern already
 there, including any an operator added. Run it once: a second run appends a duplicate (harmless).
 The answer should say `"status":"OK"`. This step has not been rehearsed on a live cluster.
 `tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
 system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
+
+**Second pattern, `incident-members-*` (since 2026-12-24).** An install whose volume is older than that needs it the
+same way: run the command above with `incident-members-*` as the value, before the new ws3 starts. If the step was skipped:
+
+- OpenSearch refuses every record (403). Everything else is indexed as before, and the container stays healthy.
+- For the first hour (`BUS_REFUSED_MAX_WAIT_HOURS`) the records wait. ws3 logs an error once a minute, `/ready` answers
+  503 after 60 seconds and names `incident.members`, and `incident.members.waiting_s` on `/metrics` rises.
+- After that they go to `incident.members.deadletter`. **The incident shows no sign of it:** it still reads
+  `members_recorded: true`, because ws8 sent the records and does not learn that they were refused.
+- To repair it, add the pattern, then put the records back:
+  `python tools/dlq_peek.py --requeue incident.members.deadletter`.
 
 ## Known limits (the check prints them as LIMIT)
 

@@ -99,11 +99,20 @@ Differences from the recommendation above:
   in the future (an id made under another horizon setting), it is the alert's own day.
 - A message of another shape on `incident.members` ends in the dead letters. It is never routed by its shape, so it
   cannot overwrite an incident.
-- `members_recorded` is also false when nothing in ws8 takes the records, and when the Redis entry of a track was lost
-  while its members were still there.
-- If a track's whole Redis state is lost and its alerts come again within the same time bucket, the new track gets the
-  old incident id and reads `members_recorded: true`, although members of the lost one may have no record. Step 2 has
-  to weigh that before it builds a "verified" on the field.
+- `members_recorded` is true only when it is certain. Beyond the proposal it is false when nothing in ws8 takes the
+  records, when part of a track's Redis entry was lost, and when an earlier track may have had the same incident id.
+  - That last case needs no fault: a track expires after 24 hours without an alert, and alerts with event times of the
+    old day (a daily log upload, a device clock that stands still) then begin a new one with the same id. In the outside
+    review 2 of 4 alerts were gone, with 0 records and `members_recorded: true`.
+  - The rule: true only if the id's time bucket starts later than the creation of the track, less one horizon, plus 10
+    minutes. An earlier track saw its last alert at least a horizon before, and no event time is accepted more than 5
+    minutes ahead of the clock, so its bucket cannot start later. The 5 minutes count twice, for replicas whose clocks
+    differ.
+  - The price: false for events that arrive after their bucket ended, and for tracks that begin in a bucket's last 10
+    minutes, also when nothing was lost.
+- Not noticed: the loss of all of a track's state (Redis data lost, or a restart with the memory backend). Its alerts
+  can come again under the old id with `members_recorded: true`. Step 2 has to weigh that before it builds a
+  "verified" on the field.
 
 Cost of an alert that pushes another one out, cap 200, memory backend, one track, measured on 100 alerts:
 
@@ -129,6 +138,11 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
   until the next alert. Lost Redis state has a similar effect. Recording each alert on arrival too would close both,
   for about one more record per alert and track.
 - The graph and the severity still cover only the live members.
+- **The second incident under one id replaces the first document**, with its list of members. That is older than step 1
+  and not solved by it. It can be prevented: where the rule above says "not certain", put the creation time of the track
+  into the id as well. That was not done here because the id is a documented contract, and a replay of old alerts, which
+  today updates its incident, would then make a second one. It needs its own decision and task. Remembering used ids
+  instead has no natural end: old event times can come after any delay.
 
 ## Decisions of the owner, 2026-12-24
 

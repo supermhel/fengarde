@@ -368,14 +368,23 @@ unchanged by this view.
   nothing. All members = the incident's list plus its records.
   - The incident id is bound to the track at the first departure, not only at promotion, so records from before the
     incident carry its id.
-  - `members_left` is true once anything left; `truncated` still means the cap only. `members_recorded` is true when
-    the track began under a ws8 that writes records.
+  - `members_left` is true once anything left; `truncated` still means the cap only. `members_recorded` is true only
+    when it is certain that everything that left has a record (`Correlator._members_recorded`): the track began under a
+    ws8 that writes records, its member table was never lost, and no earlier, expired track can have had the same
+    incident id. The last is certain when the id's time bucket starts later than (creation of the track - horizon + 10
+    minutes): an earlier track ended at least a horizon before, and event times are accepted at most 5 minutes ahead of
+    the clock (counted twice, for replicas whose clocks differ). Late events of an earlier bucket and tracks that begin
+    in a bucket's last 10 minutes therefore read false.
   - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
     bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
-  - Limits: the graph and the severity cover only the live members. A track whose Redis state was lost and that starts
-    again in the same time bucket gets the same id and reads `members_recorded: true`. A record in the dead letters is
+  - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis
+    data lost, or a restart with `BUS_BACKEND=memory`) and that starts again in the same time bucket gets the same id
+    and can read `members_recorded: true`. A record in the dead letters is
     missing without a sign on the incident. With two replicas the older of two incident messages can land last, until
     the next alert.
+  - **An incident id can come twice.** After a horizon without an alert the track is gone; alerts with event times in
+    the same bucket then begin a new track with the same id, and its incident replaces the older document in WS-3. Older
+    than the records; `members_recorded` is false in that case. Open, see the proposal.
   - Old replicas next to new ones drop alerts without a record (`docs/guides/upgrade.md`, "Incident member records").
   - Design and what comes next: `docs/design/proposals/2026-12-incident-members.md`.
 
