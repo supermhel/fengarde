@@ -1,7 +1,13 @@
 # Proposal: a real network capture for the causal-link gate
 
-**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** No other
-question is open (section 8). No capture exists, nothing was downloaded, and no claim changes with this note.
+**Status, corrected on 2026-12-24: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of
+the capture.** The owner approved the four pinned images on 2026-12-24, and they were pulled that day on the cloud
+machine of the [trials](../../reports/network-lab-trial-2026-12-24.md); when this note was written, nothing had been
+downloaded. Still open: the time of the capture, which waits for the control checks (section 9), and where the second
+copy of its files is kept (the report of the trials). No capture exists, and no claim changes with this note.
+
+**Changed on 2026-12-24, before any recording: it runs on a cloud machine, not on the owner's PC. See section 9.**
+Where an earlier section says Docker Desktop, the PC or "own lab", section 9 applies. No pass mark changed.
 
 **What it is for.** Four claims (`why-evidence`, `cap-causal-graph`, `causal-key-linked`, `causal-real-capture`) need
 real captures that pass the ADR-012 gate: at least 40 gradable links, 4 storylines, 2 bases with 15 links each, no
@@ -215,7 +221,42 @@ one storyline.
 
 Only the owner can decide or do:
 
-1. The downloads in section 2.
-2. When: start Docker Desktop and run the capture (about 37 minutes of traffic) while the other projects are closed. The PC had
-   about 2.5 GB free when this was written, which is too little.
+1. The downloads in section 2. *Approved by the owner before the trials, for the four images of `lab/network/images.env`.*
+2. *Replaced on 2026-12-24 by section 9:* When: start Docker Desktop and run the capture (about 37 minutes of traffic)
+   while the other projects are closed. The PC had about 2.5 GB free when this was written, which is too little.
 3. The Windows captures from the kit.
+
+## 9. Change of 2026-12-24, before the first recording: a cloud machine
+
+The owner decided on 2026-12-24 that the network recording moves from the PC to a cloud machine: first a trial, then
+the recording, once its control checks in `eval/real/` are merged. **No recording existed when this was decided, and
+none exists now that it is written down.** Two trials ran in between
+([report](../../reports/network-lab-trial-2026-12-24.md)). A trial never counts, and nothing was graded.
+
+| | Before | Now |
+|---|---|---|
+| Machine | the owner's PC with Docker Desktop | a cloud session of the owner (Claude Code): a virtual machine with Linux and Docker Engine, a new one for each session. The trials had 4 CPUs, 15.7 GiB RAM, Ubuntu 24.04 and kernel 6.18. The report of the recording names its own machine |
+| When | when the PC is free | when the control checks are merged |
+| Downloads | to be approved | the four images of `lab/network/images.env`, approved; pulled by digest on every new machine |
+| Label of the recording | "real recording, own lab, not independent" | **"real recording, own cloud lab, not independent"** |
+| A pause of the machine | the PC must not sleep | **a pause during a run ends the attempt.** It is listed as incomplete, never continued and never repaired |
+| List of attempts | `runs/attempts.log` | the same, and each start is also noted outside the machine before it begins: a machine that goes away takes its log with it |
+| The files | stay on the PC | leave the machine in the same session. Their checksum lists are pushed first, before anybody looks at what the sensors found |
+
+**What does not change.** Setup B, the isolated Docker network, the images and their digests, `traffic/plan.py`, the
+planned links, every number of the ADR-012 gate, the floors of section 6, `key_shuffle`, Zeek as the sensor that
+counts, and the rule that the first complete capture counts whatever it shows. **No pass mark is loosened.**
+
+**How a pause is noticed.** A client that does a step more than 2 s late reports `FAILED`, and the run is incomplete.
+That covers only a pause that the machine's own clocks count, and only if a step was due in it. So the machine's
+clocks are read every few seconds beside the run, together with an outside clock, and both are compared before anybody
+looks at the sensor results. The recipe does not do this by itself yet.
+
+**What it means for the evidence.** It is still our own lab: the same people wrote the plan, the reader and FENGARDE,
+and a rented machine makes it no more independent. The machine below it belongs to a provider, so nobody here can see
+why it pauses. And such a recording says nothing about Docker Desktop.
+
+**To follow before the recording.** ADR-012 (amendment of 2026-12-23, "Own lab") says that a capture from the owner's
+lab is enough for the four claims, and gives the label without "cloud". It has to say that this includes the cloud
+lab. The grader prints its own label (`REAL_LABEL` in `eval/real/storyline_gate.py`) and has to follow too. Neither is
+changed here.
