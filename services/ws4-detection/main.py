@@ -52,12 +52,15 @@ SCORING_YAML = _CONTRACTS / "scoring.yaml"
 TENANTS_DIR = _CONTRACTS / "tenants"
 ALLOWLISTS_DIR = _CONTRACTS / "allowlists"
 OT_POINTS_DIR = _CONTRACTS / "ot-points"  # Phase 5, 2026-09-04
+LINEAGE_LOSS_LOG_S = 600.0  # at most one warning per period about token-less hosts that lost their lineage slot
 
 
 class Detector:
     # ADR-012 S13 class defaults: a Detector built without __init__ (tests use __new__) has lineage OFF.
     lineage = None
     lineage_status = "lineage tracker not initialised"
+    _lineage_loss_seen = 0          # tokenless_lost_total at the last warning about it (_note_tokenless_loss)
+    _lineage_loss_next = 0.0        # time.monotonic() before which no further one is logged
 
     def __init__(self, tenants_dir: Path | None = None,
                  rules_dir: Path | None = None,
@@ -312,12 +315,31 @@ class Detector:
         event is not a process start). Read-only; call after ``process(event)``."""
         return self.lineage.alert_lineage(event) if self.lineage is not None else None
 
+    def _note_tokenless_loss(self) -> None:
+        """Warn that hosts of senders without a verified token lost their place in the lineage tracker while verified
+        senders hold slots (SECURITY.md section 13): at most one line per LINEAGE_LOSS_LOG_S, with the count since the
+        last one. Numbers only: an address or a host name in such a record is whatever its sender wrote."""
+        now = time.monotonic()
+        if self.lineage is None or now < self._lineage_loss_next:
+            return
+        from shared.log import get_logger
+        m = self.lineage.metrics()
+        get_logger("ws4-detection").warn(
+            "lineage: hosts of senders without a verified token were refused or pushed out while verified senders hold "
+            "slots, so alerts on those hosts can name no ancestors. Give their forwarder a per-sender token and a "
+            "reservation (SECURITY.md section 13)", lost=m["tokenless_lost_total"] - self._lineage_loss_seen,
+            tokenless_hosts=m["tokenless_hosts"], hosts=m["hosts"], next_line_after_s=int(LINEAGE_LOSS_LOG_S))
+        self._lineage_loss_seen = m["tokenless_lost_total"]
+        self._lineage_loss_next = now + LINEAGE_LOSS_LOG_S
+
     def process(self, event: dict):
         """Return (scored_event, matched_rules, action)."""
         if self.lineage is not None and isinstance(event, dict):
             # ADR-012 S13: every process start / exit updates the lineage state BEFORE rule evaluation, so an
             # alert on this very event can already name its own process and its verified ancestors.
             self.lineage.observe(event)
+            if self.lineage.stats["tokenless_lost_total"] != self._lineage_loss_seen:
+                self._note_tokenless_loss()
         if self._force_linear_scan:
             # Measurement-only path (see __init__ docstring): every rule,
             # no bucket index -- the pre-B1 linear scan.
