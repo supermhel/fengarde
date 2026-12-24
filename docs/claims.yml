@@ -1476,7 +1476,6 @@ claims:
     path. The console's Sources view text (services/ws7-dashboard/app/src/views/sources.i18n.ts) called TLS syslog
     not implemented until it was corrected on 2026-12-22, with a demo console rebuild. 2026-12-23: WS-2 reads the
     RFC 5424 header; the test drives the TCP listener's framing code in process, not a socket or a real syslog-ng.
-    The console's Sources view still says RFC 5424 is not parsed (needs a console rebuild).
   exit: "A real RFC 5424 sender (syslog-ng) reaches a running ws1 and the line is parsed (then the row leaves Not done), or a cited test goes red."
 
 - id: notdone-s7
