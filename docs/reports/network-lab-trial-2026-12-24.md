@@ -1,7 +1,9 @@
 # Network lab: the first trials, 2026-12-24
 
-Label: **real recording, own lab, not independent.** These are trials. A trial is never the capture, gets no truth file
-and no checksum folder for the grader, and changes no claim. `start.py capture` was not started.
+Label: **real recording, own lab, not independent.** These are trials. A trial is never the capture, gets no truth
+file and no checksum folder for the grader, and changes no claim. `start.py capture` was not started. (The files of
+both trials carry this label. Since a change of the plan on the same day, recordings are labelled "own **cloud**
+lab".)
 
 The recipe is `lab/network` ([README](../../lab/network/README.md)), the plan is
 [the accepted design](../design/proposals/2026-12-real-network-capture.md). All times are UTC.
@@ -18,14 +20,24 @@ and the first name of the second lie 673.8 s, and in them the plan sends six fix
 silence on the wire was longer than 120 s. The trials show that Zeek keeps one `uid` over 798 s **with** these fixed
 names.
 
-**Without them it does not.** In a copy of trial 1's packet file I left out the 18 packets of those six exchanges (an
-edited file, not a recording) and read it with the same Zeek image: it gave the connection **two** `uid`s, one for each
-burst. Zeek's own limit for a silent TCP connection is 5 minutes. So the fixed name in every 2-minute slot must stay in
-the plan.
+**How many of them it needs.** I left fixed names out of copies of trial 1's packet file and read each copy with the
+same Zeek image. These are edited files, not recordings.
+
+| Left out, of the six between the bursts | Longest silence | `uid`s |
+|---|---|---|
+| any single one (six copies) | 149 to 240 s | 1 |
+| every second one (two copies) | 240 s | 1 |
+| the first two; the last two | 269 s; 285 s | 1 |
+| the two in the middle | 360 s | **2** |
+| all six | 674 s | **2** |
+
+This fits Zeek's own limit of 5 minutes for a silent TCP connection. So not every single name is needed, but no
+silence may reach 5 minutes. The plan's longest silence is 2 minutes.
 
 ## Every attempt
 
-At most five trials were allowed; two were run, both to the end, none failed.
+The owner's task for this session allowed at most five trials; that limit stands in no file of the repository. Two were
+run, both to the end, none failed.
 
 | Attempt | Commit | Clean start | Result |
 |---|---|---|---|
@@ -48,6 +60,14 @@ into the real log (fix 2). They have no run folder. The lines were left as they 
 
 Each fix has a test without Docker that fails without it. `traffic/plan.py` is unchanged.
 
+**Limits of fix 1.** Its test only compares the text of `compose.yml`. That the filter works was seen by hand: of the
+7 packets of the file with the report, `ip and not igmp` leaves 6. It leaves out IGMP only. If the host sends other
+multicast into the lab, such as mDNS, the recorder keeps it and the strict reader refuses the file. That loses a run,
+it does not pass a wrong one. This machine sent none.
+
+After the trials the recipe's label and two of its messages were changed to fit the new plan. No trial has run since;
+nothing that records, reads or checks packets changed.
+
 Fix 2 matters outside this machine too: wherever `test_network_lab.py` ran before, `lab/network/runs/attempts.log` may
 name captures without a run folder.
 
@@ -69,7 +89,9 @@ name captures without a run folder.
 Zeek gives **each** UDP query of the background client its own `uid` (45 of them), Suricata makes one flow of all. The
 design leaves UDP out of the storylines for this kind of reason; it had guessed that Zeek waits about a minute.
 
-## No way to the internet
+## Is there a way to the internet?
+
+None was found. One possible way through the host was not tried (below).
 
 Checked on the running lab during both trials, with reads that put no packet on the lab network, and once before
 trial 1 on a scratch copy with probes.
@@ -80,17 +102,17 @@ trial 1 on a scratch copy with probes.
 | Route to an outside address, from both clients and the recorder | none ("Network unreachable") |
 | Name resolution of an outside name | none |
 | Probe to a container on another Docker network, from a lab client | "Network unreachable"; the same probe from the normal Docker network connects |
-| Worst case: a container gives itself a default route (needs `NET_ADMIN`; the clients have no capability at all) | both probes time out: to the other container, and to an address outside this machine, whose 3 packets the host's drop rule for this network counted |
+| Worst case: a container gives itself a default route (needs `NET_ADMIN`; the clients have no capability at all) | both probes time out: to the other container, and to `192.0.2.1`, the next hop of this machine's own network card. The host's drop rule for this network counted the 3 packets to `192.0.2.1` |
 
-**One thing is open: the lab can reach the host itself** at `10.213.53.1`, so any service of the host that listens on all
-addresses. This is how Docker builds an internal network. It is a way to the internet only if such a service passes
-traffic on. On this machine the proxy for outgoing traffic listens on the loopback address only; one other service of the
-cloud environment listens on all addresses and was not probed. Docker's option
+**The lab can reach the host itself** at `10.213.53.1`, so any service of the host that listens on all addresses. This
+is how Docker builds an internal network. It is a way to the internet only if such a service passes traffic on. On
+this machine the proxy for outgoing traffic listens on the loopback address only; one other service of the cloud
+environment listens on all addresses and **was not tried**, so this way is not ruled out. Docker's option
 `com.docker.network.bridge.gateway_mode_ipv4: isolated` closed it in a scratch copy (host: timeout; both name servers:
 still reachable). The recipe was not changed, because nothing in the plan needs it.
 
-No probe was sent to a real internet address. This machine has its own rules for outgoing traffic, so a failed probe
-would not have shown whose rule stopped it.
+No probe was sent to a host on the internet; `192.0.2.1` is the cloud machine's gateway. The machine has its own rules
+for outgoing traffic, so a failed probe to the internet would not have shown whose rule stopped it.
 
 ## Machine and versions
 
@@ -122,12 +144,16 @@ Read every 5 s from before the start until after the check.
 | Steal time: whole run, worst 5 s | 0.10 %, 0.80 % | 0.03 %, 0.35 % |
 | Available memory, lowest | 15,316 MB | 15,327 MB |
 
+Load and "CPU busy" are weak numbers here. This kernel counts busy time by looking 250 times a second
+(`CONFIG_HZ=250`, `CONFIG_TICK_CPU_ACCOUNTING=y`), and work in short timed bursts, as in this plan, can fall between two
+looks. The better sign that the machine kept up is the traffic itself: no planned packet was more than 4 ms late.
+
 ## Did the clock jump?
 
-No. Three independent comparisons:
+No. Three comparisons:
 
-1. **In the packet file.** tcpdump stamps each packet with the wall clock. The TCP timestamp inside the packet comes from
-   the sender's monotonic clock, which a clock step does not move. A jump would show as a step between the two.
+1. **In the packet file.** tcpdump stamps each packet with the wall clock. The TCP timestamp inside the packet comes
+   from the sender's monotonic clock, which a clock step does not move. A jump would show as a step between the two.
 2. **On the machine.** Wall clock against the monotonic clock, every 5 s.
 3. **Outside.** Once a minute the `Date` header of a public web server, which is exact to one second only.
 
@@ -139,8 +165,13 @@ No. Three independent comparisons:
 | 3. Difference to the outside clock | between -0.05 s and 0.54 s in all 18 readings | between -0.05 s and 0.23 s in all 17 readings |
 
 The first comparison covers the long connection from its first packet to its last, the other two the whole run. The
-machine runs no time service. A pause of the whole machine would show in the second comparison (if its clock was set
-right afterwards) or in the third (if not); neither showed one.
+machine runs no time service.
+
+**What this says about a pause of the whole machine.** If only the wall clock counts it, comparison 2 shows it; if
+neither clock counts it, comparison 3 does, from about a second on. **If both clocks count it, all three comparisons
+pass.** Then only a late event gives it away: no reading came more than 2 ms after its 5 s mark, and no planned packet
+more than 4 ms late. So a pause longer than about 5 s is ruled out for both trials. A shorter one that ended before
+the next reading or packet was due would not have been noticed.
 
 ## Not proven
 
@@ -156,21 +187,26 @@ right afterwards) or in the third (if not); neither showed one.
 
 ## What the real recording still needs on a machine like this one
 
-CPU, memory and disk are no concern: the load stayed near zero, and the estimate for the capture's packet file is 1 MB
-(from the 365 bytes per query of the trial).
+Speed, memory and disk are no concern: no packet was more than 4 ms late, 15 GB of memory stayed free, and the
+estimate for the capture's packet file is 1 MB (from the 365 bytes per query of the trial).
 
-1. **The control checks in `eval/real/` merged first**, and the recording made from that `main`. The first complete
+1. **The plan itself was not ready.** It assumed Docker Desktop on the owner's PC. The owner had decided on 2026-12-24
+   to use a cloud machine; that is now section 9 of the [plan](../design/proposals/2026-12-real-network-capture.md), a
+   dated change made after the trials and before any recording. No pass mark changed. Still to follow: ADR-012 and the
+   grader name the label without "cloud".
+2. **The control checks in `eval/real/` merged first**, and the recording made from that `main`. The first complete
    recording counts, whatever it shows.
-2. **The engine started and the four images pulled again.** A new cloud machine has neither.
-3. **About 45 minutes in which the machine is not paused.** An idle cloud session is paused, so something has to stay
-   active in it for the whole run. Seen here after the trials: the session stood still from 08:18 to 11:12, and the machine
-   came back freshly booted, with its files but with the Docker engine and every other program gone. A recording under
-   way would have been cut off, and it would still have to be reported as an attempt.
-4. **An outside clock beside the run.** If the whole machine is paused and resumed, its own clocks may not show it.
-5. **A list of attempts that outlives the machine.** `runs/attempts.log`, and the rule that no run becomes complete
-   after a later capture, see only the checkout they run in. If a machine disappears in the middle of a run, the next one
-   does not know about that attempt. So commit and push one line, "capture started" with time and commit, **before**
-   each start.
+3. **The engine started and the four images pulled again.** A new cloud machine has neither.
+4. **About 45 minutes in which the machine is not paused.** An idle cloud session is paused, so something has to stay
+   active in it for the whole run. Seen here after the trials: the session stood still from 08:18 to 11:12, and the
+   machine came back freshly booted, with its files but with the Docker engine and every other program gone. A
+   recording under way would have been cut off, and it would still have to be reported as an attempt.
+5. **Clocks read beside the run**, the machine's own every few seconds and one outside. The recipe itself does not
+   notice every pause (see above).
+6. **A list of attempts that outlives the machine.** `runs/attempts.log`, and the rule that no run becomes complete
+   after a later capture, see only the checkout they run in. If a machine disappears in the middle of a run, the next
+   one does not know about that attempt. So commit and push one line, "capture started" with time and commit,
+   **before** each start.
 
 ## How its files can be kept when the machine goes away
 
@@ -178,16 +214,16 @@ CPU, memory and disk are no concern: the load stayed near zero, and the estimate
 what the sensors found:
 
 1. **Fix the content.** Commit and push the two checksum lists that `start.py` writes (`RAW-SHA256SUMS.txt` and
-   `sensors/1/SHA256SUMS.txt`). They hold hashes and file names, no packets. From then on, a changed file can be noticed by
-   anybody, and the push time is recorded outside the machine.
-2. **Move the files.** Pack the whole run folder, failed attempts too, and hand it to the owner in the same session. Keep
-   two copies in two places.
+   `sensors/1/SHA256SUMS.txt`). They hold hashes and file names, no packets. From then on, a changed file can be
+   noticed by anybody, and the push time is recorded outside the machine.
+2. **Move the files.** Pack the whole run folder, failed attempts too, and hand it to the owner in the same session.
+   Keep two copies in two places.
 3. **Check the copy.** Unpack it and run `check.py` on it. Tried with trial 1: 39 KB packed, the unpacked copy was
    identical and passed; after one byte was added to one file, the check named that file.
 
-**Open for the owner:** where the second copy lives. The packet file holds only traffic between the lab's own containers,
-so it could also be published, and then an outside reviewer could read it again with both sensors. Today's rule is that
-captures stay local.
+**Open for the owner:** where the second copy lives. The packet file holds only traffic between the lab's own
+containers, so it could also be published, and then an outside reviewer could read it again with both sensors. Today's
+rule is that captures stay local.
 
 The files of these trials are not in the repository. The SHA-256 of their packet files, to recognise a copy:
 
