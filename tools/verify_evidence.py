@@ -95,7 +95,8 @@ serves since then). Everything above still holds, plus:
         "cannot be checked" (exit 3) if they cannot tell: none is there, the package is
         newer than the newest copy, its own checkpoint is not among them, or the download is
         not complete: versions.json is missing or not usable, a version in it is not in
-        objects/ with the size it names, or a signed copy is not in it.
+        objects/ with the size it names, a signed copy is not in it, or an object's content
+        does not have the SHA-256 in its name.
         Only if its checkpoint is there: "also found in the copy you downloaded".
         How old the newest copy is and how long the longest pause was comes from the
         arrival times in versions.json only, never from the times inside the checkpoints
@@ -142,8 +143,10 @@ OUTSIDE_OBJECTS = "objects"                  # DIR/objects/: what was in the buc
 OUTSIDE_LIST = "versions.json"               # DIR/versions.json: the bucket's own list, never an object from it
 CANNOT = "cannot be checked"
 ALSO_FOUND = "also found in the copy you downloaded"
+UNSIGNED = (". The previous size and the proof are not signed: when the courier has sent everything, download and check again "
+            "(services/ws10-courier/INTERFACE.md, What it cannot stop)")
 MAX_OBJECT = 256 * 1024                      # a checkpoint message has a few kilobytes
-_KEY_TAIL = re.compile(r"(?:^|/)([0-9a-f]{32})/([0-9]{20})-[0-9a-f]{64}\.json")
+_KEY_TAIL = re.compile(r"(?:^|/)([0-9a-f]{32})/([0-9]{20})-([0-9a-f]{64})\.json")
 
 DESCRIPTION = ("Check an exported FENGARDE evidence package offline: hash-chain consistency, and for a v2 "
                "package with --trusted-key, the signed seal of its alert and event blocks. With --outside, "
@@ -419,23 +422,27 @@ def _not_there(listed: _Listed, there: dict[str, dict[str, int]]) -> int:
 
 def _objects(root: Path):
     """Every file below `root`, links not followed: (relative name, content or None if it is
-    too large, cannot be read or is no regular file, size or None if it is not a file that
-    could be read)."""
+    too large, cannot be read or is no regular file, (size, SHA-256) or None if it is not a
+    file that could be read)."""
     for where, dirs, names in os.walk(root):
         dirs.sort()
         for name in sorted(names):
             path = Path(where) / name
-            data = size = None
+            data = known = None
             try:
                 st = os.lstat(path)
                 if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_OBJECT:
                     data = path.read_bytes()
-                    size = len(data)
+                    known = len(data), hashlib.sha256(data).hexdigest()
                 elif stat.S_ISREG(st.st_mode):
-                    size = st.st_size
+                    digest = hashlib.sha256()
+                    with open(path, "rb") as f:
+                        while chunk := f.read(1 << 20):
+                            digest.update(chunk)
+                    known = st.st_size, digest.hexdigest()
             except OSError:
                 pass
-            yield path.relative_to(root).as_posix(), data, size
+            yield path.relative_to(root).as_posix(), data, known
 
 
 def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
@@ -445,14 +452,17 @@ def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
     tenant_dir = hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32]
     out: list[_Copy] = []
     there: dict[str, dict[str, int]] = {}
-    left_out = {"unsigned": 0, "unreadable": 0}
-    for rel, data, file_size in _objects(root):
+    left_out = {"unsigned": 0, "unreadable": 0, "damaged": 0}
+    for rel, data, known in _objects(root):
         m = _KEY_TAIL.search(rel)
         name = m.group(0).lstrip("/") if m else None
         version = rel[m.end():].lstrip("/") if m else ""
         mine = m is not None and m.group(1) == tenant_dir
-        if mine and name is not None and file_size is not None:
-            there.setdefault(name, {})[version] = file_size
+        if mine and m is not None and name is not None and known is not None:
+            there.setdefault(name, {})[version] = known[0]
+            if known[1] != m.group(3):
+                left_out["damaged"] += 1        # whatever it was, it may have been the one that speaks against the package
+                continue
         try:
             if data is None:
                 raise ValueError("not read")
@@ -503,10 +513,10 @@ def _history(copies: list[_Copy], sealing: ModuleType) -> tuple[list[str], list[
         if not claims or any(c.prev_size > a for c in claims):
             gaps.append((a, b))
         elif any(c.prev_size == a for c in claims):
-            failures.append(f"no consistency outside: the copy of size {b} does not extend the one of size {a}")
+            failures.append(f"no consistency outside: the copy of size {b} does not extend the one of size {a}{UNSIGNED}")
         else:
             failures.append(f"two histories lie outside: the copy of size {b} follows size "
-                            f"{max(c.prev_size for c in claims)}, but there is one of size {a} too")
+                            f"{max(c.prev_size for c in claims)}, but there is one of size {a} too{UNSIGNED}")
     return failures, gaps
 
 
@@ -567,6 +577,9 @@ def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[
         lines.append(f"{left_out['unsigned']} file(s) name this tenant, but no key you trust signed them: left out")
     if left_out["unreadable"]:
         lines.append(f"{left_out['unreadable']} file(s) lie under this tenant's name and are no checkpoint of it: left out")
+    if left_out["damaged"]:
+        lines.append(f"{CANNOT} completely: the content of {left_out['damaged']} file(s) does not have the SHA-256 in its "
+                     "name: damaged, or not what the courier sent. Left out")
     if listed is not None:
         if listed.delete_markers:
             lines.append(f"{listed.delete_markers} delete marker(s) in the bucket's list: somebody deleted there. Locked "

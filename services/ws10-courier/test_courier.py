@@ -275,7 +275,14 @@ class World:
         return (self.dir(tenant) / "checkpoints.jsonl").read_bytes().split(b"\n")[:-1]
 
     def names(self, tenant: str = "acme") -> list[str]:
-        return [cr.object_name(tenant, json.loads(json.loads(line)["body"])["tree_size"], line) for line in self.lines(tenant)]
+        """The name of each line's object: the size, and the SHA-256 of the message."""
+        reader, prev, out = seal_tiles.IndexReader(self.store, tenant), None, []
+        for line in self.lines(tenant):
+            cp = cr.parse_line(line, tenant, self.trusted.verify)
+            body = sealing.canonical_json(cr.checkpoint_message(cp, prev, reader))
+            out.append(f"{seal_tiles.tenant_dir_name(tenant)}/{cp['tree_size']:020d}-{hashlib.sha256(body).hexdigest()}.json")
+            prev = cp
+        return out
 
     def put_back(self, copy: Path) -> None:
         self.sealer.close()
@@ -424,6 +431,7 @@ def test_every_line_arrives(tmp: Path) -> None:
     mine = [n for n in w.server.arrived if n in names]
     check(mine == [names[-1], *names[:-1]], "the newest line first, then the rest from the oldest on")
     check(sorted(w.server.objects) == sorted(names + w.names("beta corp/../x")), "exactly one object for each line")
+    check(all(hashlib.sha256(v[0]).hexdigest() == n[-69:-5] for n, v in w.server.objects.items()), "the name is the content's hash")
     check(all(len(v) == 1 for v in w.server.objects.values()), "each once")
     check(all(".." not in n for n in w.server.objects), "a tenant id cannot shape a path")
     log = w.sealer.tenant("acme")
@@ -546,7 +554,7 @@ def test_bad_lines(tmp: Path) -> None:
 
 
 def test_repeated_line(tmp: Path) -> None:
-    """A line that repeats an older one has the same name: it is not sent twice, and
+    """A line that repeats an older one says nothing new: it is not sent twice, and
     not with another predecessor."""
     w = World(tmp)
     w.seal()

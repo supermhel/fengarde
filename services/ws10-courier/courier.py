@@ -16,9 +16,9 @@ else. :class:`Courier` puts each checkpoint that WS-10 has signed into a
   waits for the record.
 - **The newest line first, the rest after it.** `checkpoints.jsonl` is never
   pruned, so after an outage nothing is missing for good.
-- **One line, one name, one content.** The name holds the hash of the line. The
-  body is the message that WS-10 publishes for it (`service.checkpoint_message`),
-  which follows from the line and the one before it.
+- **One line, one name, one content.** The body is the message that WS-10
+  publishes for the line (`service.checkpoint_message`), which follows from the
+  line and the one before it. The name holds the hash of the body.
 - **`conflict`:** the newest record it has sent under is not an earlier state of
   the store. That is shown until an operator removes the note about it, and
   sending goes on: the other history then lies next to the first one, where the
@@ -67,11 +67,13 @@ def next_wait(failures: int) -> float:
     return min(MAX_WAIT_S, POLL_S * 2.0 ** min(failures, 20))
 
 
-def object_name(tenant_id: str, tree_size: int, line: bytes) -> str:
-    """`<tenant directory>/<size, 20 digits>-<SHA-256 of the line>.json`. The
+def object_name(tenant_id: str, tree_size: int, body: bytes) -> str:
+    """`<tenant directory>/<size, 20 digits>-<SHA-256 of the object>.json`, so whoever
+    has a copy can check it against its name (`fengarde-verify --outside`). Not the hash
+    of the store's line: that holds fields of the store which do not go out. The
     directory is the one of the store (a hash of the tenant id, which is safe in a
     path whatever the id is). A list by name is a list by size."""
-    return f"{tenant_dir_name(tenant_id)}/{tree_size:020d}-{hashlib.sha256(line).hexdigest()}.json"
+    return f"{tenant_dir_name(tenant_id)}/{tree_size:020d}-{hashlib.sha256(body).hexdigest()}.json"
 
 
 def parse_line(line: bytes, tenant_id: str, verify: VerifyFn) -> dict:
@@ -477,7 +479,7 @@ class Courier:
         new = prev is None or prev["tree_size"] != size or not self._repeats(t.reader, number, line, size)
         if new:
             body = sealing.canonical_json(checkpoint_message(cp, prev, t.reader))
-            self.bucket.put(object_name(t.tenant_id, size, line), body)
+            self.bucket.put(object_name(t.tenant_id, size, body), body)
             self.sent_objects += 1
         t.sent = t.sent._replace(record=t.record, raw=t.raw, lines=merge(t.sent.lines, number, number))
         self._save(t)
@@ -485,7 +487,7 @@ class Courier:
 
     @staticmethod
     def _repeats(reader: IndexReader, number: int, line: bytes, size: int) -> bool:
-        """Whether an older line has the same bytes, and so the same name: it is
+        """Whether an older line has the same bytes, and so says the same: it is
         there already, or will be, under the line before *that* one. Sizes never go
         down, so only the lines of the same size have to be looked at."""
         hi = number - 1

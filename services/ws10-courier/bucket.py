@@ -12,7 +12,7 @@ the bucket has. Requests are signed with AWS Signature Version 4.
   (`If-None-Match: *`). If something is there, it is read and compared: the same
   bytes are a success, so sending again after a crash adds nothing. If other
   bytes lie under the name, this courier did not write them (the name holds the
-  hash of the checkpoint line, and the bytes follow from that line). Then its own
+  hash of the bytes). Then its own
   object goes in as a second version next to them, and an error is logged.
 - **Secrets stay out of every message.** An error names the HTTP status and the
   server's short error code, never its text: S3 answers a wrong signature with

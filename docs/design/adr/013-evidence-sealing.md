@@ -1903,7 +1903,7 @@ OpenSearch, and WS-10 does not change for it.
 | Setting | `FENGARDE_SEAL_OBJECT_URL` and a credentials file | `FENGARDE_SEAL_TSA_URL` | `FENGARDE_SEAL_REKOR=1` |
 | Sent | Every checkpoint as WS-10 publishes it (`service.py:194`): signature, root, previous size, consistency proof | The hash of an **anchor** | The same hash, signed with the courier's own key |
 | How often | As they are cut, at most about 1,440 a day and tenant | Once an hour for the whole deployment (answer 3 below) | The same |
-| Kept | In the bucket, locked in governance mode; proposal 400 days, like the receipts. The name has the size and the SHA-256, so a second checkpoint of one size gets its own object | The token, in `seal-outside`, and in the bucket if there is one | The log entry, likewise |
+| Kept | In the bucket, locked in governance mode; proposal 400 days, like the receipts. The name has the size and the SHA-256 of the object, so a second checkpoint of one size gets its own object | The token, in `seal-outside`, and in the bucket if there is one | The log entry, likewise |
 | Checked with | `fengarde-verify --outside DIR`: DIR is what the **auditor** downloaded with his own access, all versions and the bucket's own list included | `fengarde-verify --outside-proof FILE --tsa-cert FILE`, offline | `fengarde-verify --outside-proof FILE`, offline from the entry's own proof **[UNVERIFIED]** |
 | Proves | This history was there, and nothing before it was changed | The checkpoints in the anchor existed at that time at the latest, by a clock the operator does not control | The same, and anyone can see it |
 | Against | The host admin, if he cannot delete in the bucket | The host admin; not a timestamp service that helps him | The host admin; not whoever runs Rekor |
@@ -2150,7 +2150,7 @@ class TileReader:
 class IndexReader(TileReader):
     def checkpoint_lines(self, first: int, count: int) -> Iterator[tuple[int, bytes]]
 # courier.py
-def object_name(tenant_id: str, tree_size: int, line: bytes) -> str
+def object_name(tenant_id: str, tree_size: int, body: bytes) -> str
 class Courier:
     def __init__(self, store: Path, outside: Path, bucket: Bucket, verify: VerifyFn, *, clock: Callable[[], int])
     def run_once(self) -> dict[str, str]                                # tenant -> ok, behind or conflict
@@ -2163,7 +2163,7 @@ def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[
 
 - The newest record it has sent under is kept on `seal-outside`. "Earlier state" is `seal_state.not_earlier` with a
   proof from `consistency_proof`; how many lines count comes from `read_slots` and `newest`.
-- A line that repeats an older one has the same name, so it is not sent a second time.
+- A line that repeats an older one is not sent a second time.
 
 **Also corrected here,** because answer 5 made it wrong. The words change in the first four, the behaviour in the last:
 

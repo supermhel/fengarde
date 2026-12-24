@@ -84,8 +84,8 @@ One object for each line of a tenant's `checkpoints.jsonl` that the newest valid
 then the rest from the oldest on. A line that no record counts is never sent: after a crash it can still be cut, and
 what is outside cannot be taken back.
 
-- **Name:** `[PREFIX/]<tenant directory>/<tree size, 20 digits>-<SHA-256 of the line>.json`. The directory is the one of
-  the store, a hash of the tenant id.
+- **Name:** `[PREFIX/]<tenant directory>/<tree size, 20 digits>-<SHA-256 of the object>.json`. The directory is the one of
+  the store, a hash of the tenant id. The hash is that of the bytes that are sent, so every copy can be checked.
 - **Content:** the message that WS-10 publishes on `seal.checkpoints` for this line (`contracts/bus-topics.md`):
   signature, root, size, previous size, consistency proof. The proof is checked before it goes out.
 - **The other side sees** tenant ids in clear text (they are signed), sizes, roots and times, so how busy each tenant
@@ -164,7 +164,7 @@ fengarde-verify --trusted-key HEX --outside outside package.json
 |---|---|
 | "also found in the copy you downloaded": the package's signed checkpoint is among the copies, and they form one history | 0 |
 | "contradicts the package" (the same size with another root), "two histories lie outside", "no consistency outside" | 1 |
-| "cannot be checked": no copies; the package is newer than the newest copy; its checkpoint is not among them; checkpoints in between are missing; the download is not complete: no usable `versions.json`, a listed version is not there with its version id and size, or a signed copy is not in the list | 3 |
+| "cannot be checked": no copies; the package is newer than the newest copy; its checkpoint is not among them; checkpoints in between are missing; the download is not complete: no usable `versions.json`, a listed version is not there with its version id and size, the content does not have the SHA-256 in its name, or a signed copy is not in the list | 3 |
 
 It also prints how old the newest copy is and the longest pause between two arrivals, **from the bucket's list only**.
 The time inside a checkpoint is the sealer's own clock, and a courier that was switched off sends everything later.
@@ -182,10 +182,18 @@ more; only somebody who has looked at the copies can.
   the pause, if somebody looks.
 - Whoever may bypass governance mode, and a storage admin who helps the operator.
 - Somebody with the courier's credentials can add objects. Without the signing key they cannot make another history
-  pass, but they can spoil the check: an object that the commands above do not download, under a name that ends like the
-  courier's, gives "cannot be checked", and a signed checkpoint sent again with a changed previous size or proof, which
-  are not signed, can turn a "two histories" into "cannot be checked" or give "no consistency outside" where the
-  courier's own copy is not there yet. Then look at the versions by hand.
+  pass, but they can spoil the check:
+  - An object that the commands above do not download, under a name that ends like the courier's, or one whose content
+    does not fit its name, gives "cannot be checked".
+  - The previous size and the proof are **not signed**. A signed checkpoint sent again with others can give a false
+    "two histories lie outside: the copy of size B follows size P" or "no consistency outside" (exit 1) as long as the
+    courier's own copy of it is not there, and it can turn the first into "cannot be checked". The tool cannot tell a
+    changed previous size from a real second history that left out the same checkpoint: no signature speaks for either.
+    "Different roots" at one size and "another root" rest on signatures and cannot be made this way.
+
+  **What to do** after one of the two messages that rest on unsigned fields: let the courier send everything (`/health`
+  says `ok`), download again and check again. Its own copy, with a proof that holds, clears a false message. If the
+  message stays, or the courier says `conflict`, treat it as a second history.
 
 ## The live run
 
@@ -194,6 +202,8 @@ server build 2025-07-23T15-54-02Z), by hand, not in the gate. The courier's imag
 started with the hardened profile's files plus the overlay; of the stack only the volume guard, Redis, the key and volume
 helpers and `ws10-sealer` ran. TLS came from a private CA (`ca.pem`), and courier and auditor had only the rights listed
 above. The storage ran on the **same machine**, so the run shows the protocol and the lock, not the distance.
+Since then the name of an object holds the SHA-256 of its content, not that of the store's line, `--outside` checks the
+download against the list and the names, and the lock is asked every minute; the run was not repeated with that.
 
 | Tried | Seen |
 |---|---|

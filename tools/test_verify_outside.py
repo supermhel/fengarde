@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -270,6 +271,20 @@ def test_versions(c: Case) -> None:
     flat.message(size_of(c.packages[0]))[0].write_bytes(b"{}")
     code, text = run(c, pkg, flat)
     check(code == 3 and "cannot be checked completely: 1 version(s)" in text, f"a plain sync with a wrong size: {code} {text}")
+    # the right size and id, but damaged: it could have been the one that speaks against the package
+    other = c.message(size_of(c.packages[1]))
+    second = c.out.copy()
+    add(second, other)
+    code, text = run(c, pkg, second)
+    check(code == 1 and "two histories" in text, f"a second history: {code} {text}")
+    hidden = next(p for p in second.files() if p.read_bytes() == sealing.canonical_json(other))
+    for what, body in (("one byte", b"[" + sealing.canonical_json(other)[1:]), ("zeros", bytes(hidden.stat().st_size)),
+                       ("the unsigned part", sealing.canonical_json({**other, "prev_tree_size": 9}))):
+        check(len(body) == hidden.stat().st_size, f"{what}: the size stays")
+        hidden.write_bytes(body)
+        code, text = run(c, pkg, second)
+        check(code == 3 and "the content of 1 file(s) does not have the SHA-256 in its name" in text and "PASS" not in text,
+              f"damaged ({what}), so it cannot speak, and that is said: {code} {text}")
     # without version ids in the paths (a plain sync) it can be either: the later one claims less
     plain = c.out.copy()
     plain.versions = out.versions
@@ -318,9 +333,10 @@ def test_two_histories(c: Case) -> None:
     out = c.out.copy()
     path, msg = out.message(sizes[1])
     msg["consistency_proof"][0] = "0" * 64
-    path.write_bytes(sealing.canonical_json(msg))
+    path.unlink()
+    add(out, msg)
     code, text = run(c, pkg, out)
-    check(code == 1 and "no consistency outside" in text, f"a proof that does not hold: {code} {text}")
+    check(code == 1 and "no consistency outside" in text and "are not signed" in text, f"a proof that does not hold: {code} {text}")
     # the whole way: a store put back and gone on, sent by the courier
     x = Case(c.tmp)
     x.send()
@@ -427,24 +443,24 @@ def test_added_by_somebody(c: Case) -> None:
     """Whoever can write into the bucket, or into DIR, but does not hold the key."""
     pkg = c.packages[-1]
     out = c.out.copy()
-    genuine = out.message(size_of(pkg))[1]
+    genuine_path, genuine = out.message(size_of(pkg))
     other = v2._ws10().Ed25519Signer.generate()
     name = next(v["Key"] for v in out.versions if f"{size_of(pkg):020d}" in v["Key"])
     prefix = name.rsplit("/", 1)[0]
     root = {**genuine, "root_hash": "0" * 64}
     forged = {**root, "key_id": other.key_id}
     forged["signature"] = other.sign(sealing.checkpoint_body_of(forged)).hex()
-    for i, junk in enumerate((sealing.canonical_json(root), sealing.canonical_json(forged), b"", b"{", b"[]", b"null", b"\xff",
-                              b"[" * 100_000, b" " * (ve.MAX_OBJECT + 1), sealing.canonical_json({**genuine, "key_id": ["x"]}),
-                              sealing.canonical_json({**genuine, "tree_size": -1}),
-                              sealing.canonical_json({**genuine, "tree_size": True}),
-                              sealing.canonical_json({**genuine, "consistency_proof": "x"}),
-                              sealing.canonical_json({**genuine, "prev_tree_size": "1"}),
-                              sealing.canonical_json({**genuine, "signature": "zz"}),
-                              sealing.canonical_json({"tenant_id": "acme"}))):
-        add(out, junk, f"{prefix}/{size_of(pkg):020d}-{i:064x}.json")
+    for junk in (sealing.canonical_json(root), sealing.canonical_json(forged), b"", b"{", b"[]", b"null", b"\xff",
+                 b"[" * 100_000, b" " * (ve.MAX_OBJECT + 1), sealing.canonical_json({**genuine, "key_id": ["x"]}),
+                 sealing.canonical_json({**genuine, "tree_size": -1}),
+                 sealing.canonical_json({**genuine, "tree_size": True}),
+                 sealing.canonical_json({**genuine, "consistency_proof": "x"}),
+                 sealing.canonical_json({**genuine, "prev_tree_size": "1"}),
+                 sealing.canonical_json({**genuine, "signature": "zz"}),
+                 sealing.canonical_json({"tenant_id": "acme"})):
+        add(out, junk, f"{prefix}/{size_of(pkg):020d}-{hashlib.sha256(junk).hexdigest()}.json")
     add(out, b"junk", "elsewhere/readme.txt")
-    (out.dir / "objects" / "link.json").symlink_to(out.message(size_of(pkg))[0])
+    (out.dir / "objects" / "link.json").symlink_to(genuine_path)
     (out.dir / "objects" / "loop").symlink_to(out.dir / "objects")
     if hasattr(os, "mkfifo"):
         os.mkfifo(out.dir / "objects" / "pipe")
@@ -460,7 +476,9 @@ def test_added_by_somebody(c: Case) -> None:
         body = bytearray(sealing.canonical_json(msg))
         for _ in range(rnd.randint(1, 3)):
             body[rnd.randrange(len(body))] = rnd.choice(b'0123456789abcdef",:[]{}')
-        noisy.put(f"{path.parent.name}/{path.stem.split('-')[0]}-{rnd.randrange(16**60):064x}.json", bytes(body))
+        if body == sealing.canonical_json(msg):
+            continue                         # the same byte again: nothing was changed
+        noisy.put(f"{path.parent.name}/{path.stem.split('-')[0]}-{hashlib.sha256(body).hexdigest()}.json", bytes(body))
         failures, lines = ve.check_outside(pkg, noisy.dir, c.w.trusted)
         check(not failures and FOUND in "".join(lines) and CANNOT not in "".join(lines),
               f"a changed copy changes the verdict: {bytes(body)!r} {failures} {lines}")
@@ -480,6 +498,20 @@ def test_added_by_somebody(c: Case) -> None:
     add(out, {**fork, "prev_tree_size": size_of(pkg) + 5})
     code, text = run(c, pkg, out)
     check(code != 0 and "PASS" not in text, f"signed copies sent again with other unsigned fields: {code} {text}")
+    # a genuine checkpoint sent again, before the courier's own copy is there, with another previous size: a false alarm
+    # that the genuine copy clears
+    sizes = [size_of(p) for p in c.packages]
+    out = c.out.copy()
+    path, msg = out.message(sizes[2])
+    path.unlink()
+    out.versions = [v for v in out.versions if v["Key"] != path.relative_to(out.dir / "objects").as_posix()]
+    add(out, {**msg, "prev_tree_size": sizes[0], "consistency_proof": []})
+    code, text = run(c, pkg, out)
+    check(code == 1 and f"the copy of size {sizes[2]} follows size {sizes[0]}" in text and "are not signed" in text,
+          f"a changed previous size, alone: {code} {text}")
+    add(out, msg)
+    code, text = run(c, pkg, out)
+    check(code == 0 and FOUND in text, f"the courier's own copy clears it: {code} {text}")
     # a package whose own checkpoint is not signed is not helped by copies
     bad = copy.deepcopy(pkg)
     bad["seal"]["checkpoint"]["root_hash"] = "0" * 64
