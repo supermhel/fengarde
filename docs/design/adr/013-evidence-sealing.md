@@ -7,8 +7,8 @@ WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 see "Amendment 2" below.
 **Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
-**Amendment 4** (proposed 2026-12-23, with the owner's five answers; nothing built): a second copy of the newest record
-on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
+**Amendment 4** (proposed 2026-12-23, with the owner's five answers; steps 1 and 2 built, step 3 is a pull request of its
+own, steps 4 to 6 not built): a second copy of the newest record on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
 below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
@@ -1502,7 +1502,9 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 
 ## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
 
-**Status:** proposed; nothing is built and no claim changes. Revised the same day after an independent review. The
+**Status:** steps 1 (the pure functions) and 2 (WS-10 keeps the second copy, off by default) are built, not run on a live
+stack; what step 2 does differently from this text is listed at its end ("As built"). Step 3 (the list of lost entries) is a
+pull request of its own. Part B (steps 4 to 6) is not built. No claim changes. Revised the same day after an independent review. The
 owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
 again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
 
@@ -2029,6 +2031,24 @@ def open_sealer(store, keys, *, copy: Path | None = None, defer_verify=True) -> 
 **Must not touch:** the bytes of the record and of `tail.sig`, `seal_state.py` beyond a fix, `services/ws3-indexer/`,
 `seal_tiles.py`, `contracts/`, `tools/verify_evidence.py`. Without the setting nothing changes: the existing tests of
 WS-10 pass as they are.
+
+**As built (2026-12-24).** Where the text above was silent, or the safer reading differs from it:
+
+- **No answer in 30 s** (row 3) counts from the last answer, not for the whole copy: 10,000 files on a slow share take
+  longer and are all there.
+- **A refused start changes no log at all,** not only not the refused one. So with several logs every one but the first is
+  opened twice, the first time without a write. The message names every tenant with a verdict, at most 100.
+- **A place that A1 rules out** (the store, inside it, around it) is refused as `copy not available`.
+- **A copy file opened while running:** every whole record in it must be an earlier state, not only the newest, because a
+  start checks the signature of the older one too.
+- **`--copy set-up` also serves a new, empty store:** row 4 lets no start set a copy up, so there is no other way.
+- **`--accept-unsigned` refuses a store whose `copy.mark` is there while the setting is gone,** like a start (row 2). If
+  neither place has the mark, it reads the directory all the same and says that it is not set up.
+- **`/health` says `copy: off`** from `main.py`; `SealerService.health_info` stays as it was without a copy.
+- **Not in the file table:** `make up-hardened SEAL_COPY=1` (also `down-hardened`, `rotate-hardened`) and
+  `rotate_hardened.py --seal-copy`. Without them a rotation would recreate the sealer without the overlay, and row 2 would
+  refuse it. The volume guard gets the copy's directory too; without one it mounts its own script there, because Compose
+  has no conditional mount.
 
 ##### Step 3: the list of lost entries
 

@@ -248,7 +248,15 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes
   made through OpenSearch, not by the host admin (ADR-013 decision 2, the owner's wording). Anyone with
   Docker access on the host can change the volume, the same as every other volume here.
-- Both volumes are checked by the volume guard below (`seal-log/.lock`, `seal-key/signing-key.pem`).
+- **A second copy of its newest signed records on another drive is optional and off by default** (ADR-013 Amendment 4,
+  Part A). With it, a start refuses a store that was put back to an earlier state, for example from a backup. It does not
+  stop someone who can write to both places, a host admin first of all. Set `SEAL_COPY_HOST_DIR` in `infra/hardened.env`
+  to a directory on another drive (owned by uid 10001, mode 0700), then follow "Turn it on" in
+  `services/ws10-sealer/INTERFACE.md`, and run `make up-hardened`, `down-hardened` and `rotate-hardened` with
+  `SEAL_COPY=1` from then on. Without it the sealer refuses to start, on purpose. **While the sealer does not start, Redis
+  grows, and at its memory limit the whole pipeline stops.** Neither the overlay nor this wiring has run on a live stack yet.
+- Both volumes are checked by the volume guard below (`seal-log/.lock`, `seal-key/signing-key.pem`), and the second copy
+  if there is one (`copy.mark`).
   `tools/hardened_live_check.py` checks the key file's owner and mode, that the sealer's environment has no
   OpenSearch setting, and that no container's configuration holds key material.
 
@@ -266,7 +274,8 @@ and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy); th
 whole dependency chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data`,
 `grafana-data`, `seal-log` and `seal-key` read-only and looks for the files each service writes on its first
 start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
-`.lock`, `signing-key.pem`; the last two from the code, not yet checked on a live volume). A shared volume,
+`.lock`, `signing-key.pem`; the last two from the code, not yet checked on a live volume). With `SEAL_COPY_HOST_DIR` set
+it also looks for `copy.mark` in that directory: a second copy on fresh volumes belongs to another store. A shared volume,
 `hardened-profile-state`, holds one marker file:
 
 - marker `hardened`: the volumes were approved before, the stack starts;
@@ -497,7 +506,7 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   volumes, so the next hardened start refuses them. Use a separate compose project for demos on a
   host with a hardened install.
 - **Without a marker, the volume guard checks for known data files only.** It recognises the
-  first-start files listed in "Volumes from another profile", in those seven volumes. A volume
+  first-start files listed in "Volumes from another profile", in those seven volumes and the sealer's second copy. A volume
   holding only other files (for example `tenants-config` or `ws1-spool` recreated on their own)
   passes as fresh. Any demo start writes the `demo` marker, so this matters only when
   `hardened-profile-state` was deleted separately.

@@ -140,6 +140,19 @@ closed to addresses you did not allow. The listeners are on 5514/5515, not 514; 
 that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counting"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
 `ws1-collectors`, which then applies to every TCP sender.
 
+## A second copy of the sealer's records (optional)
+
+If you back up the `seal-log` volume, or the drive under it could be put back to an earlier state, the evidence sealer can
+keep its newest signed records a second time on another drive and refuse a store that went back (ADR-013 Amendment 4; off by
+default; it does not stop somebody with root on the host). Mount a second drive, make a directory on it for uid 10001 with
+mode 0700, set `SEAL_COPY_HOST_DIR` to it, and add `-f infra/docker-compose.seal-copy.yml` as the last file to **every** compose
+command. Then follow "Turn it on" in `services/ws10-sealer/INTERFACE.md`: the sealer does not start until
+`--copy set-up --yes` has run once. **Never put that directory into the backup job that saves `seal-log`.** The overlay has not
+run on a live stack yet.
+
+If the second drive fails while the sealer runs, sealing goes on, and `/health` on port 8010 says `copy: behind`. If the sealer
+is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first.
+
 ## Redis memory cap
 
 Redis (the bus) runs with `--maxmemory 768mb --maxmemory-policy noeviction` inside its 1 GiB container limit (the override
@@ -152,7 +165,9 @@ Tested on a throwaway Redis started from this override, filled with 100 KB strea
 was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
 any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
 retries); downstream services leave the message unacked and retry. The cap is a safety net, not capacity planning: if you hit
-it, find the stalled consumer (`docker compose ... logs`), do not just raise the limit. Caveat found while testing: one large
+it, find the stalled consumer (`docker compose ... logs`), do not just raise the limit. One such consumer is an evidence
+sealer that refuses to start (`docker compose ... logs ws10-sealer`, `refusing to start:`): every stored event waits for it on
+the bus, so act on it at once. Caveat found while testing: one large
 Lua script can overshoot `maxmemory` (Redis checks before a script starts); FENGARDE's scripts are small.
 
 ## Retention
