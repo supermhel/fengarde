@@ -1,0 +1,32 @@
+import type { EvidencePackage } from "../data/api";
+import { sealSummary } from "../lib/seal";
+import { useConsole } from "../store";
+
+// Same words as the incident report (services/ws3-indexer/nis2_template.py, seal_states).
+const S = {
+  en: {
+    proven: (n: number) => `Seal proven for all ${n} alerts and events`,
+    open: (k: number, n: number) => `Seal not proven for ${k} of ${n} alerts and events`,
+    states: { invalid: "check failed", mismatch: "changed after sealing", superseded: "older sealed version", unverified: "not confirmed", pending: "not covered by a checkpoint yet", unsealed: "not sealed" } as Record<string, string>,
+  },
+  de: {
+    proven: (n: number) => `Versiegelung nachgewiesen für alle ${n} Alarme und Ereignisse`,
+    open: (k: number, n: number) => `Versiegelung nicht nachgewiesen für ${k} von ${n} Alarmen und Ereignissen`,
+    states: { invalid: "Prüfung fehlgeschlagen", mismatch: "nach der Versiegelung geändert", superseded: "ältere versiegelte Fassung", unverified: "nicht bestätigt", pending: "noch von keinem Checkpoint erfasst", unsealed: "nicht versiegelt" } as Record<string, string>,
+  },
+};
+
+/** Whether the seals prove the package's alerts and events. The intact hash chain is a separate statement. */
+export function EvidenceSeal({ pkg }: { pkg: EvidencePackage }) {
+  const { lang } = useConsole();
+  const { total, unproven, open } = sealSummary(pkg);
+  const s = S[lang];
+  if (total === 0) return null;
+  if (unproven === 0) return <p className="note evidence-seal"><b className="ok-text">{s.proven(total)}</b></p>;
+  return (
+    <div className="note evidence-seal" role={open.some((o) => o.status === "invalid") ? "alert" : "status"}>
+      <b>{s.open(unproven, total)}</b>
+      {open.map((o) => <div key={o.status}>{o.count} × {s.states[o.status] ?? o.status} (<span className="mono">{o.status}</span>){o.reason ? `: ${o.reason}` : ""}</div>)}
+    </div>
+  );
+}

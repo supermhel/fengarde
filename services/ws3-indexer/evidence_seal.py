@@ -7,16 +7,21 @@ checkpoint the package cites is WS-10's newest one from its own
 ``checkpoints.jsonl`` (its root checked against the tiles), never one from
 OpenSearch (review finding F6).
 
-Before a block reads ``sealed``, WS-3 checks it with the offline verifier's own
-function (``evidence_package.verify_seals``: content hash, leaf, inclusion proof,
-map lookup, checkpoint signature), once per package, with the public keys in
-``WS3_SEAL_TRUSTED_KEYS``. It never holds a signing key. What it could not confirm
-keeps its proofs and carries a ``reason`` (roadmap C4):
+Before a block reads ``sealed`` or ``superseded``, WS-3 checks it with the offline
+verifier's own function (``evidence_package.verify_seals``: content hash, leaf,
+inclusion proof, map lookup, checkpoint signature), once per package, with the
+public keys in ``WS3_SEAL_TRUSTED_KEYS``. It never holds a signing key. ``sealed``
+is what ``fengarde-verify --trusted-key`` passes with the same keys. What WS-3
+could not confirm keeps its proofs and carries a ``reason`` (roadmap C4):
 
 * ``invalid``: checked, and it does not hold (a proof does not match, or no
   trusted key signed the checkpoint);
-* ``unverified``: the proofs match, but the signature could not be checked
-  (no key set, an unusable key, no crypto library). Not an alarm.
+* ``unverified``: the proofs match, but the signature could not be checked (no
+  key set, an unusable key, no crypto library), or this version is not proven to
+  be the newest (its leaf is below ``map_from``, or the checkpoint is v1). Not an
+  alarm;
+* ``superseded`` with a ``reason``: the signature could not be checked. The status
+  stays, because it warns of a rollback.
 
 The statuses below are what the store says, before that check.
 
@@ -209,8 +214,7 @@ class _Planner:
         pend = self.received.get((doc_type, doc_id, h))
         if cp is None:
             if pend is not None:
-                return _pending(doc_type, doc_id, h, pend, "WS-10 holds this version; it has cut no checkpoint "
-                                                         "for this tenant yet")
+                return _pending(doc_type, doc_id, h, pend, "WS-10 holds this version; no checkpoint covers it yet")
             return self.from_receipts(doc_type, doc_id, h, lambda li: True, None)
         lookup = None
         if self.v2:
@@ -290,9 +294,10 @@ class _Planner:
 
 
 def _confirm(tenant: str, seals: dict[tuple[str, str], dict], checkpoint: dict, v3: bool) -> None:
-    """Keep `sealed` only on the blocks the offline verifier would pass with WS-3's own
-    keys; the others become `invalid` or `unverified`, with their proofs and a reason."""
-    claimed = {f"{t}:{d}": (t, d) for (t, d), s in seals.items() if s["status"] == "sealed"}
+    """Keep `sealed` only on the blocks the offline verifier passes with WS-3's own keys,
+    and `superseded` only where it reports the same; the others say in a reason what is
+    wrong (`invalid`) or not proven (`unverified`), and keep their proofs."""
+    claimed = {f"{t}:{d}": (t, d) for (t, d), s in seals.items() if s["status"] in ("sealed", "superseded")}
     if not claimed:
         return
     keys, no_keys = trusted_keys()
@@ -301,18 +306,21 @@ def _confirm(tenant: str, seals: dict[tuple[str, str], dict], checkpoint: dict, 
          "seal": {"checkpoint": checkpoint},
          "blocks": [{"type": key[0], "block_id": bid, "seal": seals[key]} for bid, key in claimed.items()]},
         sealing, keys if keys is not None else ())      # no keys: the proofs are still checked
+    not_newest = {b["block_id"]: b["reason"] for b in report["not_newest"]}
     invalid: list[str] = []
     for bid, key in claimed.items():
         status, reason = "invalid", report["failed_blocks"].get(bid)
-        if reason is None and report["signed"]:
-            continue
-        if reason is None and keys is None:
-            status, reason = "unverified", f"the checkpoint's signature was not checked: {no_keys}"
-        elif reason is None:
+        if reason is None and keys is not None and not report["signed"]:
             reason = report["failures"][0].replace("--trusted-key", KEYS_ENV)   # the checkpoint's own failure
-        seals[key] = {**seals[key], "status": status, "reason": reason}
-        if status == "invalid":
+        if reason is not None:
             invalid.append(reason)
+        else:
+            unsigned = f"the checkpoint's signature was not checked: {no_keys}" if keys is None else None
+            reason = "; ".join(r for r in (unsigned, not_newest.get(bid)) if r)
+            if not reason:
+                continue
+            status = "superseded" if seals[key]["status"] == "superseded" else "unverified"
+        seals[key] = {**seals[key], "status": status, "reason": reason}
     if invalid:
         _LOG.error("seal check failed: WS-10's store does not prove what it states", tenant_id=tenant,
                    blocks=len(invalid), tree_size=checkpoint["tree_size"], reason=invalid[0])
@@ -357,6 +365,8 @@ def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
             cp = reader.latest_checkpoint()
             if cp is not None and not _SIGNATURE.fullmatch(cp["signature"]):
                 raise TileError("the last checkpoint's signature is not 64 bytes of hex")
+            if cp is not None and cp["tree_size"] == 0:
+                cp = None               # signed over an empty log: it covers no leaf, so there is nothing to cite
             planner = _Planner(store, tenant, reader, cp)
         except TileError as exc:
             reason = f"WS-10's store could not be read: {exc}"

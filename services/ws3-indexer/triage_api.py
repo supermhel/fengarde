@@ -692,7 +692,7 @@ def route_post_incident_report(self, incident_id: str):
         return self._send(409, {"error": "evidence package failed verification",
                                 "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
-    report = nis2_template.build_incident_report(pkg, verified=True, lang=lang)
+    report = nis2_template.build_incident_report(pkg, chain_intact=True, lang=lang)
     report_index = reporting._report_index()
     self.deps.store.index(report_index, report["report_id"], report)
     self._audit("incident_report_generated",

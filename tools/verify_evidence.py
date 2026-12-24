@@ -85,9 +85,10 @@ serves since then). Everything above still holds, plus:
         incident and graph blocks are never sealed (ADR-013 seals events and alerts).
 
   UNVERIFIED, INVALID  what WS-3 wrote when it built the package and could not check the
-        checkpoint's signature (unverified), or checked and refused the proof or the
-        signature (invalid). Both keep their proofs, and with a pinned key they are
-        checked here as sealed blocks: your key decides, not WS-3's.
+        checkpoint's signature or prove the version the newest (unverified), or checked and
+        refused the proof or the signature (invalid). Both keep their proofs, and with a
+        pinned key they are checked here as sealed blocks (as superseded ones when they
+        name a newer version): your key decides, not WS-3's.
 
   NOT   detected: a change made before the document's checkpoint was signed; a source that
         lied; whoever holds the signing key and can rewrite the checkpoint store (the

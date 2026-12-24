@@ -149,18 +149,24 @@ only: before the evidence route calls a block `sealed` (see "What WS-3 checks it
   otherwise the block is unsealed and the reason names the record. When a v2 checkpoint's position in
   `inputs.log` (it is not signed) is not one in that file, or the file is missing or cannot be read, WS-3 cannot
   tell which versions wait for a checkpoint: every block is unsealed, with the reason, and the route answers 200.
-- **What WS-3 checks itself (roadmap C4).** A block reads `sealed` only after WS-3 ran the offline verifier's own
-  check on it (`evidence_package.verify_seals`, once per package): the stored content's hash, its leaf, the
-  inclusion proof, the map lookup, and the checkpoint's signature with a key from `WS3_SEAL_TRUSTED_KEYS`.
-  Otherwise the block keeps the same fields and proofs, plus a `reason`, under one of two statuses:
+- **What WS-3 checks itself (roadmap C4).** Before a block reads `sealed` or `superseded`, WS-3 runs the offline
+  verifier's own check on it (`evidence_package.verify_seals`, once per package): the stored content's hash, its
+  leaf, the inclusion proof, the map lookup, and the checkpoint's signature with a key from `WS3_SEAL_TRUSTED_KEYS`.
+  `sealed` is what `fengarde-verify --trusted-key` passes with the same keys. Otherwise the block keeps its fields and
+  proofs, plus a `reason`:
   - `invalid`: WS-3 checked, and it does not hold (a proof does not match, the signature does not verify, or a key
-    that is not in the list signed the checkpoint). Logged once per package as an error.
-  - `unverified`: the proofs match the checkpoint, but WS-3 cannot check its signature (`WS3_SEAL_TRUSTED_KEYS`
-    unset or unusable, or `cryptography` not installed). Not a sign of tampering. This is the state of an
-    installation where nobody has set the key yet.
-  Both answer 200. `fengarde-verify --trusted-key` checks such a block like a sealed one, so the reader's key decides,
-  not WS-3's. `superseded`, `mismatch`, `pending` and `unsealed` mean what they meant before, and WS-3 does not check
-  the signature behind them; `fengarde-verify --trusted-key` checks a superseded block's two proofs. The list routes
+    that is not in the list signed the checkpoint). Logged once per package as an error. A block that was
+    `superseded` keeps its `newest` version. A key change gives this status too until the new key is listed
+    (`WS3_SEAL_TRUSTED_KEYS` below).
+  - `unverified`: the proofs match the checkpoint, but something is not proven. Either WS-3 cannot check the signature
+    (`WS3_SEAL_TRUSTED_KEYS` unset or unusable, or `cryptography` not installed: the state of an installation where
+    nobody has set the key yet), or nothing signed says that this version is the newest (its leaf is below the
+    checkpoint's `map_from`, which `seal_catchup.py` below repairs, or the checkpoint is v1). Not a sign of tampering.
+  - `superseded` with a `reason`: WS-3 cannot check the signature. The status stays, because it warns of a rollback.
+  All of these answer 200. `fengarde-verify --trusted-key` checks such a block like a sealed (or superseded) one, so the
+  reader's key decides, not WS-3's. `mismatch`, `pending` and `unsealed` come from WS-10's files alone; WS-3 does not
+  check the signature behind them. A signed checkpoint over an empty log covers nothing, so the package cites none and
+  received versions read `pending`. The list routes
   (`/alerts`, `/incidents`, `/events`, `/dashboard/*`) return no seal status and never open WS-10's store.
 - **`seal_catchup.py` (ADR-013 Amendment 1, opt-in).** `python services/ws3-indexer/seal_catchup.py
   --tenant T [--below N]` replays the stored receipts below WS-10's index start onto `seal.catchup`, newest
@@ -270,12 +276,16 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   WS-10 has no record of (`mismatch`) is a verification failure, so the route answers 409 naming the block;
   the body's `detail` reads "changed after sealing (WS-10 has no record of this version)". A version WS-10
   received but has not checkpointed reads `pending` (200), not 409. So do `invalid` and `unverified`, what WS-3
-  could not confirm: read each block's `seal.status`, not only the HTTP code. Serves the package on demand
+  could not confirm: a 200 means that the package's hash chain is intact, and each block's `seal.status` says whether
+  its seal is proven. The console shows the two separately. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
   package, then renders and stores an incident-level draft report from it
-  (`route_post_incident_report`; the same draft/disclaimer rules as the alert report).
+  (`route_post_incident_report`; the same draft/disclaimer rules as the alert report). The report says two things
+  apart: `evidence_chain_intact` (the package is consistent) and `evidence_seals` (alerts and events per seal
+  status). `evidence_verified` is true only when the chain is intact and every one of them is `sealed`, so it is false
+  on an installation without sealing or without `WS3_SEAL_TRUSTED_KEYS`.
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is
@@ -351,8 +361,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `WS3_SEAL_TILES_DIR` (unset = every block reads `unsealed`) — WS-10's store, mounted read-only.
 - `WS3_SEAL_TRUSTED_KEYS` (unset = nothing reads `sealed`, at best `unverified`) — the Ed25519 public keys WS-3
   trusts to have signed WS-10's checkpoints: 64 hex characters each, separated by commas or spaces. The one-shot
-  `ws10-seal-keygen` prints it at every start as `public_key=`. After a key rotation list both the old and the
-  new one. One unusable entry makes the whole list unusable, and the reason says so. Copy the key by hand: read
+  `ws10-seal-keygen` prints it at every start as `public_key=`. **For a key change, add the new key here first**, then
+  let WS-10 sign with it: until the new key is listed, a genuine checkpoint reads `invalid` with an error in the log,
+  the same as a foreign one. Keep the old key in the list. One unusable entry makes the whole list unusable, and the reason says so. Copy the key by hand: read
   from WS-10's store, whoever can change the checkpoint could change the key with it.
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules
@@ -388,8 +399,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   indexing and shape checks, and end to end with the real WS-10 service: every stored event and alert
   verifies against a signed checkpoint, a document changed to content no sealed version had does not;
   a batch seals only the payloads it wrote; seal bulk requests stay bounded)
-- `python test_seal_status.py`  (roadmap C4: what may read `sealed`; forged receipts, a changed or foreign-signed
-  checkpoint, damaged tiles, a missing key, and the cost)
+- `python test_seal_status.py [test_name ...]`  (roadmap C4: what may read `sealed`, compared with the offline tool
+  and the same key; forged receipts, a changed or foreign-signed checkpoint, damaged tiles, a missing key, the
+  incident report's wording, and the cost)
 
 ## Run locally
 - `python main.py`  (memory store + memory bus by default)

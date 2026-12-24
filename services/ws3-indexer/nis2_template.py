@@ -29,6 +29,7 @@ import time
 from typing import Any
 
 import evidence_kind
+import evidence_package
 
 STAGES = ("early_warning", "notification", "final_report")
 LANGUAGES = ("de", "en")
@@ -443,7 +444,13 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                      "logon_session": "Anmeldesitzung",
                      "process_reconstructed": "rekonstruierte Prozessverknüpfung"},
            "scope": "Scope", "order": "Reihenfolge", "declared": "vom Agenten deklariert",
-           "evidence_section": "## Beweispaket", "evidence_verified": "Verifiziert",
+           "evidence_section": "## Beweispaket", "chain": "Hash-Kette", "chain_states": ("intakt", "unterbrochen"),
+           "seal": "Versiegelung", "seal_none": "keine Alarme oder Ereignisse im Paket",
+           "seal_proven": lambda n: f"nachgewiesen für alle {n} Alarme und Ereignisse",
+           "seal_open": lambda k, n: f"nicht nachgewiesen für {k} von {n} Alarmen und Ereignissen",
+           "seal_states": {"invalid": "Prüfung fehlgeschlagen", "mismatch": "nach der Versiegelung geändert",
+                           "superseded": "ältere versiegelte Fassung", "unverified": "nicht bestätigt",
+                           "pending": "noch von keinem Checkpoint erfasst", "unsealed": "nicht versiegelt"},
            "evidence_id": "Paket-ID", "evidence_blocks": "Blöcke"},
     "en": {"timeline": "## Timeline of the incident", "timeline_note": (
                "Ordered by event time (WS-8 graph edges and links, ADR-011); falls back to alert-arrival order when "
@@ -468,7 +475,13 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
            "bases": {"process_tree": "process tree", "network_flow": "network flow", "agent_session": "agent session",
                      "logon_session": "logon session", "process_reconstructed": "reconstructed process link"},
            "scope": "scope", "order": "order", "declared": "declared by the agent",
-           "evidence_section": "## Evidence package", "evidence_verified": "Verified",
+           "evidence_section": "## Evidence package", "chain": "Hash chain", "chain_states": ("intact", "broken"),
+           "seal": "Seal", "seal_none": "no alerts or events in the package",
+           "seal_proven": lambda n: f"proven for all {n} alerts and events",
+           "seal_open": lambda k, n: f"not proven for {k} of {n} alerts and events",
+           "seal_states": {"invalid": "check failed", "mismatch": "changed after sealing",
+                           "superseded": "older sealed version", "unverified": "not confirmed",
+                           "pending": "not covered by a checkpoint yet", "unsealed": "not sealed"},
            "evidence_id": "Package ID", "evidence_blocks": "Blocks"},
 }
 
@@ -501,7 +514,19 @@ def _step_line(s: dict, IL: dict, ph: str) -> str:
     return f"- **{when}** — {IL['no_link']}: {s['rule_title'] or ph} ({s['level'] or '?'})"
 
 
-def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> str:
+def _seal_line(counts: dict[str, int], IL: dict) -> str:
+    """What the package's seal statuses prove, one count per status that is not `sealed`."""
+    total = sum(counts.values())
+    if not total:
+        return IL["seal_none"]
+    unproven = total - counts.get("sealed", 0)
+    if not unproven:
+        return IL["seal_proven"](total)
+    parts = [f"{counts[s]} × {text} (`{s}`)" for s, text in IL["seal_states"].items() if counts.get(s)]
+    return f"{IL['seal_open'](unproven, total)}: {', '.join(parts)}"
+
+
+def render_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de") -> str:
     if lang not in LANGUAGES:
         _warn(f"nis2 render_incident_report lang {lang!r} is not one of {LANGUAGES}; "
               "coercing to 'de' default")
@@ -548,38 +573,46 @@ def render_incident_report(pkg: dict, verified: bool, *, lang: str = "de") -> st
         timeline,
         "",
         IL["evidence_section"],
-        f"- {IL['evidence_verified']}: {'✓' if verified else '✗'}",
+        f"- {IL['chain']}: {IL['chain_states'][0 if chain_intact else 1]}",
+        f"- {IL['seal']}: {_seal_line(evidence_package.seal_counts(pkg), IL)}",
         f"- {IL['evidence_id']}: `{pkg.get('package_id', ph)}`",
         f"- {IL['evidence_blocks']}: {(pkg.get('chain') or {}).get('block_count', 0)}",
     ]
     return "\n".join(lines)
 
 
-def build_incident_report(pkg: dict, verified: bool, *, lang: str = "de",
+def build_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de",
                           requested_at: float | None = None) -> dict:
     """The incident-level draft's own envelope -- own report_id format
     (never `{alert_id}:report`, contracts/reporting.md's frozen shape),
-    own required fields. `verified` must come from a caller that has
+    own required fields. `chain_intact` must come from a caller that has
     ALREADY run evidence_package.verify_evidence_package(pkg) -- this
     function renders what it's told, it does not re-verify (same "verify
     before serving, not after" discipline the evidence route itself
-    holds, kept in the caller so this stays a pure renderer)."""
+    holds, kept in the caller so this stays a pure renderer).
+
+    An intact chain only shows that the package is consistent.
+    `evidence_verified` is true when, besides, every alert and event in it is
+    `sealed` (evidence_seal.plan checked them); `evidence_seals` counts the statuses."""
     if lang not in LANGUAGES:
         _warn(f"nis2 build_incident_report lang {lang!r} is not one of "
               f"{LANGUAGES}; coercing to 'de' default")
         lang = "de"
     requested_at = time.time() if requested_at is None else requested_at
     incident_id = pkg.get("incident_id")
+    seals = evidence_package.seal_counts(pkg)
     return {
         "report_id": f"{incident_id}:incident-report",
         "incident_id": incident_id,
         "format": "markdown",
-        "body": render_incident_report(pkg, verified, lang=lang),
+        "body": render_incident_report(pkg, chain_intact, lang=lang),
         "status": "draft",
         "disclaimer": _DISCLAIMER[lang],
         "generated_at": int(requested_at * 1000),
         "backend": "template-nis2-incident-de",
-        "evidence_verified": verified,
+        "evidence_verified": chain_intact and set(seals) == {"sealed"},
+        "evidence_chain_intact": chain_intact,
+        "evidence_seals": seals,
         "evidence_package_id": pkg.get("package_id"),
         "language": lang,
         "citations": _citations(),

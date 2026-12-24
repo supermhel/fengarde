@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type EvidencePackage, type Incident, type IncidentGraph, type Result } from "../data/api";
 import { Graph } from "../hmi/hmi";
 import { EvidenceDetail, LinksTable, type Picked } from "./GraphEvidence";
+import { EvidenceSeal } from "./EvidenceSeal";
 import { G } from "./graph.i18n";
 import { downloadText } from "../lib/download";
 import { fmtTime } from "../lib/time";
@@ -118,7 +119,8 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
         : !evidence.ok ? <p className="note" role="alert">{evidence.status === 409 ? t.tamper : `${t.unreachable}: ${evidence.reason}`}</p>
         : (
           <>
-            <p className="note"><b className="ok-text">{t.verified}</b> · {evidence.data.blocks.length} {t.blocks} · {fmtTime(evidence.data.built_at_ms, lang)} · <span className="mono">{evidence.data.package_id.slice(0, 40)}</span></p>
+            <p className="note"><b className="ok-text">{t.chainIntact}</b> · {evidence.data.blocks.length} {t.blocks} · {fmtTime(evidence.data.built_at_ms, lang)} · <span className="mono">{evidence.data.package_id.slice(0, 40)}</span></p>
+            <EvidenceSeal pkg={evidence.data} />
             {evidence.data.missing_events && evidence.data.missing_events.count > 0 && (
               <p className="note evidence-missing" role="status">
                 <b>{evidence.data.missing_events.count}</b> {t.missingEvents}{" "}

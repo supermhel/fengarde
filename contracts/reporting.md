@@ -153,8 +153,9 @@ response schema above is unchanged.
 **Update (Phase 5, 2026-09-04): the first consumer landed, as a genuinely
 separate surface, not a widened version of this one.** `GET
 /incidents/{id}/evidence` serves the package itself (built fresh on demand,
-never an unverified/tampered one — 409 with the failure reasons instead of
-a silent 200); `POST /incidents/{id}/report` renders an incident-level
+never one whose hash chain is broken or whose content was changed after
+sealing — 409 with the failure reasons instead of a silent 200; the seal
+status of each block says what else is proven); `POST /incidents/{id}/report` renders an incident-level
 NIS2-style draft FROM it. Both live entirely outside this contract's
 request/response schema above — the reason is structural, not a style
 choice: `to_reporting_payload()` (the function that maps a package onto
@@ -172,7 +173,10 @@ So: `POST /incidents/{id}/report`'s response is its **own** shape —
 `report_id: "{incident_id}:incident-report"` (never `"{alert_id}:report"`,
 so the two can never collide in the same `reports-*` index), a
 `evidence_verified`/`evidence_package_id` pair naming the package it was
-built from, and a `body` ordered by the causal graph's own edge
+built from (since roadmap C4, 2026-12-24, with `evidence_chain_intact`, a
+boolean, and `evidence_seals`, the number of alerts and events per seal
+status; `evidence_verified` is true only when the chain is intact AND every
+one of them is `sealed`, before that it meant the chain alone), and a `body` ordered by the causal graph's own edge
 timestamps (falling back to alert-arrival order only when no graph
 exists) — not `to_reporting_payload()`'s alert-shaped request at all.
 `services/ws3-indexer/nis2_template.py::build_incident_report()` is the

@@ -778,9 +778,9 @@ def test_newest_not_proven(tmp: Path):
     pkg, trusted, key = _below_map_from_package()
     cp = pkg["seal"]["checkpoint"]
     seals = {b["block_id"]: b["seal"] for b in pkg["blocks"] if b["type"] in ep.SEALED_BLOCK_TYPES}
-    check(pkg["schema"] == ep.SCHEMA_V3 and cp["map_from"] == 6 and seals["alert:a-1"]["status"] == "sealed"
+    check(pkg["schema"] == ep.SCHEMA_V3 and cp["map_from"] == 6 and seals["alert:a-1"]["status"] == "unverified"
           and seals["alert:a-1"]["map_lookup"]["found"] is None,
-          f"documents sealed before the index read sealed, absent from the map, map_from 6: {cp} {seals}")
+          f"documents sealed before the index read unverified (roadmap C4), absent from the map, map_from 6: {cp} {seals}")
     report = ep.verify_seals(pkg, sealing, trusted)
     check(report["failures"] == [] and len(report["not_newest"]) == 6
           and all("below map_from 6" in n["reason"] for n in report["not_newest"]),
@@ -804,8 +804,8 @@ def test_catchup_end_to_end(tmp: Path):
     """Owner answer 2, through WS-3: `seal_catchup` replays stored receipts below
     map_from onto seal.catchup and WS-10 takes them gap-free. With the newer receipt
     of a rolled-back alert deleted, the catch-up stops at that leaf: no map entry names
-    the older version, and the rolled-back block reads sealed with its newest version
-    NOT proven (a pinned key fails it). With the receipt back, the catch-up goes on,
+    the older version, and the rolled-back block reads unverified, its newest version
+    not proven (a pinned key fails it). With the receipt back, the catch-up goes on,
     map_from reaches 0 and the block reads superseded."""
     w = World()
     for i in range(2):
@@ -843,7 +843,7 @@ def test_catchup_end_to_end(tmp: Path):
     w.incident["member_alert_ids"] = ["a-1"]
     pkg, failures = w.build()
     st = next(b for b in pkg["blocks"] if b["block_id"] == "alert:a-1")["seal"]
-    check(failures == [] and st["status"] == "sealed" and st["map_lookup"]["found"] is None,
+    check(failures == [] and st["status"] == "unverified" and st["map_lookup"]["found"] is None,
           f"no map entry names the older version: {st}")
     report = ep.verify_seals(pkg, sealing, w.trusted)
     check(any(n["block_id"] == "alert:a-1" for n in report["not_newest"]),

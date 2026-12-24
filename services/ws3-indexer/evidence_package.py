@@ -487,16 +487,19 @@ LOCAL_STORE_WARNING = "local, not write-once: detects changes made through OpenS
 BACKFILL_LABEL = "state at backfill time, not arrival"
 
 #: Per-block seal statuses.
-#:   sealed      the stored content is a sealed version, and the newest sealed version
-#:               this package found; proof against the package checkpoint. WS-3 checked
-#:               the proof and the checkpoint's signature with its own trusted key
-#:   unverified  as sealed, with the same proofs, but WS-3 has no trusted key to check the
-#:               checkpoint's signature with (`reason`); the proofs match the checkpoint
-#:   invalid     as sealed, with the same proofs, but WS-3 checked them and they do not hold
-#:               (`reason`): a proof does not match, or no trusted key signed the checkpoint
+#:   sealed      the stored content is a sealed version, proven the newest one as of the
+#:               package checkpoint. WS-3 checked the proofs and the checkpoint's signature
+#:               with its own trusted key
+#:   unverified  as sealed, with the same proofs, and they match the checkpoint, but WS-3
+#:               could not check its signature, or this version is not proven to be the
+#:               newest (`reason`)
+#:   invalid     as sealed or superseded (then with `newest`), with the same proofs, but WS-3
+#:               checked them and they do not hold (`reason`): a proof does not match, or no
+#:               trusted key signed the checkpoint
 #:   superseded  the stored content is a sealed version, but a newer sealed version of
 #:               the same document exists (a rollback to an older version, or a stale
-#:               copy); both proofs are carried. Neither a pass nor tamper.
+#:               copy); both proofs are carried. Neither a pass nor tamper. With a `reason`
+#:               when WS-3 could not check the checkpoint's signature
 #:   pending     sealed (a receipt names the leaf), but no proof yet: no checkpoint
 #:               covers the leaf, or the builder had no tile store to read proofs from
 #:   unsealed    no receipt for this document (recorded before sealing was enabled, its
@@ -505,8 +508,8 @@ BACKFILL_LABEL = "state at backfill time, not arrival"
 #:               document: changed after sealing (v3: WS-10's signed map names another
 #:               version and WS-10 has no record of this one)
 SEAL_STATUSES = ("sealed", "unverified", "invalid", "superseded", "pending", "unsealed", "mismatch")
-#: What WS-3 could not confirm. Such a block carries what a sealed one carries, so
-#: :func:`verify_seals` checks it as one: the verifier's own key decides, not WS-3's.
+#: What WS-3 could not confirm. Such a block carries what a sealed (or superseded) one
+#: carries, so :func:`verify_seals` checks it as one: the verifier's own key decides, not WS-3's.
 UNCONFIRMED = ("unverified", "invalid")
 SEALED_BLOCK_TYPES = ("alert", "event")
 _V2_BLOCK_TYPES = _BLOCK_TYPES + ("manifest",)
@@ -531,11 +534,17 @@ _MAP_LOOKUP_KEYS = ["found", "other", "siblings"]
 V2_NOT_NEWEST = "v2 package: its checkpoint does not sign which version is the newest"
 
 
-def _seal_keys(schema, status: str) -> tuple:
+def _seal_keys(schema, seal: dict) -> tuple:
+    status = seal["status"]
     keys = _SEAL_KEYS[status]
+    optional = "newest" if status in UNCONFIRMED else "reason" if status == "superseded" else ""
+    if optional and optional in seal:
+        keys = keys + (optional,)
     if schema == SCHEMA_V3 and status in ("sealed", "superseded", *UNCONFIRMED):
         keys = keys + ("map_lookup",)
     return keys
+
+
 _MAX_PROOF = 64
 _MAX_VERSIONS_LISTED = 20
 
@@ -784,7 +793,7 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
             failures.append(f"block {bid!r} seal has no valid status")
             continue
         status = seal["status"]
-        keys = _seal_keys(pkg.get("schema"), status)
+        keys = _seal_keys(pkg.get("schema"), seal)
         if sorted(seal) != sorted(keys):
             failures.append(f"block {bid!r} seal ({status}) must have exactly the keys {list(keys)}")
             continue
@@ -829,7 +838,7 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
                 failures.append(f"block {bid!r} seal reason must be text")
             continue
         # sealed / unverified / invalid / superseded: proven against the package checkpoint
-        if status in UNCONFIRMED and not isinstance(seal.get("reason"), str):
+        if "reason" in keys and not isinstance(seal.get("reason"), str):
             failures.append(f"block {bid!r} seal reason must be text")
         if cp is None:
             failures.append(f"block {bid!r} is marked {status} but the package carries no checkpoint "
@@ -840,7 +849,7 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
                             f"(tree_size {cp['tree_size']})")
         if not _is_proof(seal.get("inclusion_proof")):
             failures.append(f"block {bid!r} inclusion_proof must be a list of 64-hex hashes")
-        if status == "superseded":
+        if "newest" in keys:
             newest = seal.get("newest")
             if not isinstance(newest, dict) or sorted(newest) != sorted(_NEWEST_KEYS):
                 failures.append(f"block {bid!r} seal newest must have exactly the keys {list(_NEWEST_KEYS)}")
@@ -872,7 +881,8 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
     block of a v2 package) is listed in ``not_newest`` (owner answer 3a: with a pinned
     key that fails unless --allow-unsealed).
 
-    A block WS-3 stated ``unverified`` or ``invalid`` is checked, and counted, as a sealed one.
+    A block WS-3 stated ``unverified`` or ``invalid`` is checked, and counted, as a sealed one
+    (as a superseded one when it names a ``newest`` version).
 
     Returns ``{"failures", "counts", "superseded", "pending", "unsealed", "not_newest",
     "checkpoint", "labels", "signed", "failed_blocks"}``. ``counts`` has one entry per status;
@@ -976,9 +986,20 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
 
 
 def _claimed_status(seal: dict):
-    """The status a block's proofs have to bear out: `sealed` for one WS-3 could not confirm."""
+    """The status a block's proofs have to bear out: for one WS-3 could not confirm, `sealed`,
+    or `superseded` when it names a newer version."""
     status = seal.get("status")
-    return "sealed" if isinstance(status, str) and status in UNCONFIRMED else status
+    if isinstance(status, str) and status in UNCONFIRMED:
+        return "superseded" if "newest" in seal else "sealed"
+    return status
+
+
+def seal_counts(pkg: dict) -> dict[str, int]:
+    """How many alert and event blocks the package states in each seal status. A block without
+    a seal (a v1 package has none) counts as ``unsealed``: nothing in the package proves it."""
+    stated = [_as_dict(b.get("seal")).get("status") for b in pkg.get("blocks") or []
+              if isinstance(b, dict) and b.get("type") in SEALED_BLOCK_TYPES]
+    return dict(Counter(s if isinstance(s, str) and s in SEAL_STATUSES else "unsealed" for s in stated))
 
 
 def _check_map(sealing, cp: dict, seal: dict, status: str, newest: dict) -> tuple[str | None, str | None]:

@@ -179,7 +179,7 @@ def test_invalid_stage_lang_coercion_is_logged_loudly():
         # above -- assert it now logs too, same as render_incident_report.
         _fake_pkg = {"incident_id": "inc-1", "package_id": "pkg-1", "blocks": [],
                      "chain": {"block_count": 0}}
-        nis2_template.build_incident_report(_fake_pkg, verified=True, lang="zz")
+        nis2_template.build_incident_report(_fake_pkg, chain_intact=True, lang="zz")
     finally:
         shared_log.get_logger = real
 

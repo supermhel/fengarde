@@ -247,6 +247,9 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   `WS3_SEAL_TRUSTED_KEYS` in the env file and recreate `ws3-indexer`. Until then the evidence API reports
   `unverified` instead of `sealed`, because it cannot check who signed the checkpoint. Keep the same value outside
   this host: `fengarde-verify --trusted-key` needs it.
+- **Before you change the signing key, add the new public key first.** Put it into `WS3_SEAL_TRUSTED_KEYS` next to
+  the old one, separated by a comma, and recreate `ws3-indexer`; only then let the sealer sign with the new key. In the
+  other order the evidence API reports `invalid` and logs an error for genuine checkpoints until the key is listed.
 - **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
   `OPENSEARCH*` variable in its environment, or with a key file that has any permission for group or others.
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes

@@ -85,7 +85,8 @@ export interface GraphLink {
 export interface IncidentGraph { nodes: GraphNode[]; edges: GraphEdge[]; incident_id: string; links?: GraphLink[]; links_truncated?: boolean }
 export interface EvidencePackage {
   package_id: string; incident_id: string; built_at_ms: number;
-  blocks: { block_id: string; content?: unknown; header_hash?: string }[];
+  /** `seal` on alert and event blocks (absent in a v1 package): read it with lib/seal.ts. */
+  blocks: { block_id: string; content?: unknown; header_hash?: string; seal?: { status?: string; reason?: string } }[];
   chain?: unknown;
   /** Roadmap S11: events the alerts reference that the package does not hold (absent on older packages). */
   missing_events?: {
