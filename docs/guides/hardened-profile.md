@@ -229,6 +229,9 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
 per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by default here); see
 `services/ws10-sealer/INTERFACE.md`.
 
+- **A store from before the signed tail (ADR-013 Amendment 3) needs one command after the upgrade.** Until then the
+  sealer refuses to start and nothing is sealed. Build the new image before you run it: an older one ignores the command
+  and starts the old service. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
 - **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
   disk: about 1 KB per event or more on the `seal-log` volume, and after every start it re-verifies every leaf
   in the background before it signs again (about 240 s of CPU per million leaves at 100,000 leaves on a development

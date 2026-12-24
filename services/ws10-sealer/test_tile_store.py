@@ -37,7 +37,6 @@ import gc
 import hashlib
 import os
 import sys
-import tempfile
 import tracemalloc
 from pathlib import Path
 
@@ -52,6 +51,7 @@ from shared.bus import Bus  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
+from fault_disk import temp_store  # noqa: E402
 import service as svc  # noqa: E402
 import tile_store  # noqa: E402
 
@@ -80,13 +80,13 @@ def hashes(n: int, start: int = 0) -> list[bytes]:
 
 
 def open_log(root: Path, tenant: str = "t1") -> log_store.TenantLog:
-    return log_store.TenantLog(root, tenant, its.verifier(K1))
+    return log_store.TenantLog(root, tenant, its.verifier(K1), lambda: K1)
 
 
 # --- 1. same hashes as the reference --------------------------------------------
 
 def test_layout_and_proofs_match_reference():
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         log = open_log(Path(tmp))
         ref = sealing.MerkleLog()
         hs = hashes(70)
@@ -139,7 +139,7 @@ def test_checked_leaves():
             return None
         return [leaf(i) for lo, hi in ranges for i in range(lo, hi)]
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         hs = hashes(23)
         for n in (1, 2, 3, 7, 8, 13, 23):
             log = open_log(Path(tmp), f"t{n}")
@@ -179,7 +179,7 @@ def test_checked_leaves():
 # --- 2. restart ------------------------------------------------------------------
 
 def test_restart_restores_everything():
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         s = fresh(root)
         hs = hashes(1000)
@@ -188,6 +188,7 @@ def test_restart_restores_everything():
             if b % 300 == 0 and b < 900:
                 s.checkpoint("t1", T0 + b)
         log = s.tenant("t1")
+        log.sync()
         size, root_now, cps = log.size, log.log.root(), [(c["tree_size"], c["root_hash"]) for c in log.checkpoints]
         proof = log.log.consistency_proof(cps[0][0], cps[-1][0])
         s2 = fresh(root)
@@ -221,7 +222,7 @@ def test_nodes_repaired_at_open():
         "emptied": lambda p: p.write_bytes(b""),
     }
     for name, damage in cases.items():
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_store() as tmp:
             root = Path(tmp)
             want_root, want_nodes = _build(root)
             nodes = log_store.tenant_dir(root, "t1") / log_store.NODES
@@ -240,7 +241,7 @@ def test_nodes_repaired_at_open():
 
 
 def test_refused_log_left_as_found():
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         _build(root)
         d = log_store.tenant_dir(root, "t1")
@@ -273,7 +274,7 @@ def test_checkpoints_from_file():
 
 
 def _checkpoints_from_file():
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         s = fresh(root, every_leaves=1)
         written = []
@@ -314,7 +315,7 @@ def _checkpoints_from_file():
 
 def test_equal_size_checkpoints_read_back():
     """Open and read-back apply the same order rule: a size may repeat, never go back."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         s = fresh(root)
         s.tenant("t1").append(hashes(5))
@@ -349,7 +350,7 @@ def _grow(root: Path, n: int) -> None:
 
 
 def test_memory_bounded():
-    with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+    with temp_store() as a, temp_store() as b:
         small, big = Path(a), Path(b)
         _grow(small, 40_000)                              # both files exceed the 1 MiB read buffer
         _grow(big, 160_000)
@@ -392,7 +393,7 @@ def test_service_restart():
 
 
 def _service_restart():
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         bus = Bus()
         clock = [T0]
@@ -436,7 +437,7 @@ def bench(n: int) -> None:
     ADR-013 Amendment 1) is built or verified. Its times do not hold for a log
     of documents; use `--bench-docs` for those."""
     import time
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         s = fresh(root)
         log = s.tenant("t1")
@@ -451,7 +452,7 @@ def bench(n: int) -> None:
         print(f"[bench] {n} leaves: reopen {took:.1f} s; held {held // 1024} KiB, peak {peak // 1024} KiB; "
               f"files {sizes}")
         t = time.perf_counter()
-        fast = log_store.TenantLog(root, "t1", its.verifier(K1), fast=True)
+        fast = log_store.TenantLog(root, "t1", its.verifier(K1), lambda: K1, fast=True)
         took_fast = time.perf_counter() - t
         t = time.perf_counter()
         res = fast.verify_files(fast.verify_job())
@@ -473,7 +474,7 @@ def bench_docs(n: int, per: int, versions: int = 1) -> None:
         out = fn()
         return out, f"cpu {time.process_time() - c:.2f} s, wall {time.perf_counter() - w:.2f} s"
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_store() as tmp:
         root = Path(tmp)
         s = fresh(root)
         for b in range(0, n, per):
@@ -482,7 +483,7 @@ def bench_docs(n: int, per: int, versions: int = 1) -> None:
             s.append("t1", docs, T0 + b)
             s.checkpoint("t1", T0 + b)
         sizes = {p.name: p.stat().st_size for p in s.tenant("t1").dir.iterdir()}
-        fast, t_open = timed(lambda: log_store.TenantLog(root, "t1", its.verifier(K1), fast=True))
+        fast, t_open = timed(lambda: log_store.TenantLog(root, "t1", its.verifier(K1), lambda: K1, fast=True))
         res, t_verify = timed(lambda: fast.verify_files(fast.verify_job()))
         full, t_full = timed(lambda: open_log(root))
         print(f"[bench-docs] {n} leaves, {versions} per document, {len(full.checkpoints)} checkpoints: open mode {fast.open_mode} "
