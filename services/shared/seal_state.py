@@ -11,9 +11,13 @@ record goes.
 
 - `seq` never decides between two places: `--accept-unsigned --tenant` starts
   it at 1 again. It counts only inside one file.
-- `RecordRefused` and a reason from `not_earlier` are verdicts. An `OSError` is
-  none: nothing was compared. A `ValueError` that is no `RecordRefused` is an
-  error of the caller.
+- **A reason that `not_earlier` gives with `proof` is not a verdict yet.** The
+  proof comes from `nodes.bin`, which is never fsynced: one damaged hash there
+  makes it fail for an honest log. Run the full open, which computes the root
+  from the leaves, and ask again with `root`. Only that answer refuses a start.
+- `RecordRefused`, a reason with `root`, and a larger number are verdicts. An
+  `OSError` is none: nothing was compared. A `ValueError` that is no
+  `RecordRefused` is an error of the caller.
 - Not noticed, as planned: an input that is a gap in one state only (the number
   of the last gap may just not fall), and another checkpoint line further up. No
   leaf differs then, so no entry is missing.
@@ -44,7 +48,9 @@ class Found(NamedTuple):
 
 
 def _no_follow(path: Any, flags: int) -> int:
-    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))
+    """What is put there after the `lstat` is not followed if it is a link, and
+    not waited for if it is a FIFO. Neither flag exists on Windows."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
 def _identity(st: os.stat_result) -> tuple[int, int, int]:
@@ -61,8 +67,10 @@ def read_slots(directory: Path) -> list[bytes] | None:
     replaced file. The plan names only a link and a wrong size as verdicts, and
     the courier will read while WS-10 runs: trying again tells.)
 
-    None also without the directory. Whether the second place is there at all is
-    the caller's question, before it takes None for "no record"."""
+    None also without the directory, and on Windows without the drive or with a
+    file in place of the directory. So None says "no record" only if the second
+    place is there: check its `copy.mark` before reading, **and again after all
+    of it was read**, because a copy that is unmounted in between reads as None."""
     path = Path(directory) / TAIL
     try:
         named = os.lstat(path)
@@ -124,6 +132,10 @@ def not_earlier(small: Held, large: Held, *, line: str | None, root: str | None 
     by `proof`, a consistency proof from `small.size` to `large.size`. The caller
     vouches for `line` and `root`; a wrong `proof` cannot pass.
 
+    None is final with either of them. A reason is final with `root` only: with
+    `proof` it may come from a damaged `nodes.bin`, so run the full open and ask
+    again with `root` before anything is refused.
+
     The five numbers come first. If one of `small` is larger, that is the reason,
     and `root` and `proof` are not looked at (the log has nothing to compute them
     from). Otherwise exactly one of the two must be given: ValueError if not, so
@@ -142,11 +154,11 @@ def not_earlier(small: Held, large: Held, *, line: str | None, root: str | None 
     if small.size == large.size and small.root_hash != large.root_hash:
         return f"both records name {small.size} leaves, but different roots"
     if proof is not None:
-        shown = sealing.verify_consistency(small.size, large.size, bytes.fromhex(small.root_hash),
-                                           bytes.fromhex(large.root_hash), proof)
-    else:
-        shown = root == small.root_hash
-    return None if shown else f"the first {small.size} leaves of the log do not have its root"
+        if sealing.verify_consistency(small.size, large.size, bytes.fromhex(small.root_hash),
+                                      bytes.fromhex(large.root_hash), proof):
+            return None
+        return f"the proof does not show its {small.size} leaves in the log (only their root, computed from the leaves, can tell)"
+    return None if root == small.root_hash else f"the first {small.size} leaves of the log do not have its root"
 
 
 def where_to_put(have: Found | None, raw: bytes, seq: int) -> int | None:

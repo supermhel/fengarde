@@ -12,6 +12,8 @@ Covers:
 - consistency proofs and roots, right and wrong, for every pair of sizes up to
   64, an empty log included; another root, another checkpoint line; a call
   without a root and a proof, or with both;
+- a proof that fails is no verdict: an honest log with one damaged hash in
+  `nodes.bin`, where only the root from the leaves gives the right answer;
 - `newest`: two records with one `seq`, another tenant, store or key, a changed
   record, an older record that fails; torn and empty slots;
 - `read_slots`: a read-only file, a link, a wrong size, no file, errors of the
@@ -298,6 +300,27 @@ def proofs() -> None:
     check(right == 65 * 66 // 2 and wrong > 20_000, f"every pair up to 64 was tried ({right}, {wrong})")
 
 
+def a_failed_proof_is_no_verdict() -> None:
+    """An honest log of 64 leaves, the copy 44 behind, and one damaged hash in `nodes.bin`, which holds every complete
+    subtree as `MerkleLog` does. A start that refuses on the proof alone refuses an honest log."""
+    small, large = plain(20), plain(64)
+    failed = 0
+    nodes = [(h, i) for h in range(1, 7) for i in range(64 >> h)]
+    for h, i in nodes:
+        damaged = sealing.MerkleLog.from_leaf_hashes(LEAVES)
+        damaged._levels[h][i] = bytes(32)
+        why = ss.not_earlier(small, large, line=None, proof=damaged.consistency_proof(20))
+        if why is not None:
+            failed += 1
+            check("the proof does not show" in why and "do not have" not in why, f"it claims no more than it knows: {why}")
+        full = sealing.MerkleLog.from_leaf_hashes(damaged.leaf_hash_at(j) for j in range(64))       # reads the leaves only
+        check(ss.not_earlier(small, large, line=None, root=full.root(20).hex()) is None,
+              f"node {h}/{i} damaged: by the root from the leaves it is an earlier state")
+    check((len(nodes), failed) == (63, 5), f"5 of the 63 hashes are in the proof ({failed} of {len(nodes)})")
+    verdict = ss.not_earlier(small, large, line=None, root=sha("another")) or ""
+    check("do not have its root" in verdict, "with a root it is a verdict")
+
+
 def lines_and_arguments() -> None:
     good: dict[str, Any] = {"proof": TREE.consistency_proof(5, 9)}
     for given in (good, {"root": root(5)}):
@@ -360,16 +383,18 @@ def files() -> None:
         check(ss.read_slots(d) == [a, b], "a file that cannot be written")
         os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
         real_open, flags = os.open, []
-        nofollow = 1 << 30
+        nofollow, nonblock = 1 << 30, 1 << 29
 
         def recorded(p: Any, f: int, *more: Any, **kw: Any) -> int:
             flags.append(f)
-            return real_open(p, f & ~nofollow, *more, **kw)
-        with mock.patch.object(os, "open", recorded), mock.patch.object(os, "O_NOFOLLOW", nofollow, create=True):
+            return real_open(p, f & ~nofollow & ~nonblock, *more, **kw)
+        with (mock.patch.object(os, "open", recorded), mock.patch.object(os, "O_NOFOLLOW", nofollow, create=True),
+              mock.patch.object(os, "O_NONBLOCK", nonblock, create=True)):
             check(ss.read_slots(d) == [a, b], "read through os.open")
         writes = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
         check(flags and not any(f & writes for f in flags), "opened for reading only")
         check(all(f & nofollow for f in flags), "a link put there in the last moment is not followed")
+        check(all(f & nonblock for f in flags), "a FIFO put there in the last moment does not block")
 
         for size in (0, 1, tr.SLOT_SIZE, tr.FILE_SIZE - 1, tr.FILE_SIZE + 1, 2 * tr.FILE_SIZE):
             path.write_bytes((a + b + a + b)[:size])
@@ -476,7 +501,8 @@ def slots_to_write() -> None:
 
 
 def main() -> int:
-    for t in (numbers, small_histories, seq_does_not_decide, proofs, lines_and_arguments, newest_record, files, slots_to_write):
+    for t in (numbers, small_histories, seq_does_not_decide, proofs, a_failed_proof_is_no_verdict, lines_and_arguments,
+              newest_record, files, slots_to_write):
         try:
             t()
         except Exception as exc:  # noqa: BLE001 -- a test that breaks is a failure, and the others still run
