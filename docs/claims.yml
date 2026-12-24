@@ -337,6 +337,19 @@ claims:
     - path: eval/llm_triage/README.md
     - path: eval/llm_triage/run_eval.py
   note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28); llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). None is above the stub (13/54; the Wilson intervals overlap) and all are far below always-malicious (44/54). The README says so; FAIL is the measured result."
+  recorded:
+    date: "2026-12-02"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
+    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+  why_manual: >-
+    It needs a running Ollama with the model already pulled (llama3.1:8b is a 4.9 GB download; the harness
+    never pulls a model). On the recorded CPU-only laptop the two model passes took 3084.1 s and 2192.3 s.
+    The gate runs without Ollama and tests only the harness, with the stub and a fake Ollama
+    (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model. The recorded run was made on
+    commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path and the file was copied to the
+    output named here; a notes field was then added. Path: a CI job started by hand that pulls a pinned model, runs
+    run_eval.py --direct and checks the bar. Not tried; whether a hosted runner can hold the >=14B model the
+    exit asks for is not measured.
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (e.g. qwen2.5:14b, or a ~30B MoE) measured --direct. The 14B model is downloaded; the measurement has not run, because it needs about 10 GB of free memory. Prompt work on the benign bias is a separate item."
 
 - id: why-evidence
@@ -370,7 +383,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. In docs/CLAIMS.md the four manual rows H1 moved show their recorded run and reason; the six manual rows exempted while other work moves them (RECORD_PENDING in tools/claims.py) and the four none rows do not yet."
+  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. On 2026-12-24 those are eight manual rows (why-ai-quality, cap-ai-triage, perf-zero-infra, perf-live, perf-ci-envelope, try-make-demo, causal-real-capture, reconstructed-real-capture) and three none rows (ocsf-strict-structural, ocsf-upstream-semantics, ocsf-fengarde-extension). In docs/CLAIMS.md every manual row shows its recorded run and reason; RECORD_PENDING in tools/claims.py is empty."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -900,6 +913,19 @@ claims:
     - path: eval/llm_triage/RESULTS.md
     - path: services/ws5-ai/test_llm_adapter.py
   note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all three local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b; see why-ai-quality); the README states this."
+  recorded:
+    date: "2026-12-02"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
+    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+  why_manual: >-
+    This is the last of the three model measurements and covers llama3.1:8b only; the qwen2.5 runs are the
+    2026-10-28 files in eval/llm_triage/results/. It needs a running Ollama with the model already pulled
+    (llama3.1:8b is a 4.9 GB download; the harness never pulls a model). On the recorded CPU-only laptop the
+    two model passes took 3084.1 s and 2192.3 s. The gate runs without Ollama and tests only the harness,
+    with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model.
+    The recorded run was made on commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path
+    and the file was copied to the
+    output named here; a notes field was then added. Path: the same CI job as why-ai-quality.
   exit: "Same as why-ai-quality."
 
 - id: cap-reports
@@ -1626,6 +1652,17 @@ claims:
     Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
     D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
     The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
+  recorded:
+    date: "2026-10-28"
+    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-10-28.json"
+    output: benchmark/raw/zero-infra-2026-10-28.json
+  why_manual: >-
+    The numbers are wall-clock throughput of one laptop, so they depend on the machine and on its load; a
+    shared CI runner or a busy gate host measures something else. The gate runs the harness's own tests
+    (tools/test_fengarde_loadtest.py), not the measurement. Later runs do not replace this one: the
+    2026-12-02 re-measure was stopped and not recorded, and the 2026-12-08 runs
+    (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a reserved, idle reference host that runs
+    the full harness and fails below a stated bound.
   exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
 
 - id: perf-live
@@ -1654,6 +1691,20 @@ claims:
     WS-8 backlog flat. Labelled "CI runner
     envelope, not server hardware": it does not settle this row, which needs an idle
     host measurement with the performance summary's table and prose in agreement.
+    The recorded run below is the last laptop soak with three WS-4 replicas (section 7a). The
+    claim's 100 events/s hold is the earlier 2026-10-28 run of section 4d
+    (benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json).
+  recorded:
+    date: "2026-10-29"
+    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 500 --soak-min 12 --out benchmark/raw/live-soak-idle-500-2026-10-29"
+    output: benchmark/raw/live-soak-idle-500-2026-10-29.json
+  why_manual: >-
+    It needs the full Docker stack with WS-2 x2 and WS-4 x3 under load for 12 minutes, and the claim is
+    about one laptop. The gate runs without Docker. The Capacity envelope workflow runs the same harness on
+    a GitHub runner, which is another machine (row perf-ci-envelope), so its numbers cannot settle this row.
+    The output file says idle in its name, but the host was contended (loadtest section 7). Path: a CI job
+    on a reserved, idle reference host (a self-hosted runner) that runs the soak and fails below a stated
+    bound.
   exit: "Re-measured on an idle host with the current rule set, and the performance summary's table and prose (docs/guides/sizing.md) agree."
 
 # ------------------------------------------------------- claims outside README.md
@@ -1912,6 +1963,18 @@ claims:
     4), no basis with 15 links (needs 2). Suricata and Zeek: still nothing real graded. The key_shuffle
     control was not run, because the gate stops at insufficient_n first. Known strict choice: a keyed link to
     a later Sysmon 3/5/11 event of a process would count as a false link (that event is its own step).
+    This capture does not count for the claim: it was made before 2026-12-23 (owner decision,
+    ADR-012 amendment of 2026-12-23).
+  recorded:
+    date: "2026-12-15"
+    cmd: "python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json"
+    output: eval/real/rd1-grade-2026-12-10.json
+  why_manual: >-
+    This is the last run, and it does not count for the claim: it regrades the capture of 2026-12-10, and
+    captures made before 2026-12-23 do not count (owner decision, ADR-012 amendment of 2026-12-23). The
+    capture holds raw lab records and identifiers, which are never committed, so no gate or CI job can read
+    it; it is graded locally and only the aggregate is committed. The grader itself runs in the gate on a
+    fabricated capture (eval/real/test_rd1_capture_grade.py).
   exit: >-
     Real captures with at least 40 gradable links over 4 storylines and 2 bases (process_tree from Sysmon
     on more attack runs, network_flow from a real Suricata or Zeek capture, roadmap RD2) pass the same gate
@@ -2256,7 +2319,7 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement-2026-12-23.json
-  note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute."
+  note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "tools/test_ocsf_strict.py runs in the gate in zero-error mode over the S6 corpus against the vendored, sha256-pinned 1.10.0 schema, every negative control is caught, and the ocsf-server cross-check job reports zero errors and agrees with it."
 
 - id: ocsf-upstream-semantics
@@ -2267,7 +2330,7 @@ claims:
   runs_in: none
   evidence:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
-  note: "S6 (#270) lists the deviations (1002, 3003 and 4002 whole; 3002/4, 4001/6, 4001/7, 6005/1-5; no status_id) and two per-source mismatches (opcua_audit method calls on 6003/1 Create, inventory_diff new devices on 4001/1 Open). S6b work package WP5 moves them, one class per PR."
+  note: "S6 (#270) lists the deviations (1002, 3003 and 4002 whole; 3002/4, 4001/6, 4001/7, 6005/1-5; no status_id) and two per-source mismatches (opcua_audit method calls on 6003/1 Create, inventory_diff new devices on 4001/1 Open). S6b work package WP5 moves them, one class per PR. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "S6's mapping test (tools/test_ocsf_profile.py) recomputes an empty deviation set from the captions, contracts/ocsf-profile.json lists no source_mismatches, and every class-move PR showed twin alert equivalence at seed 7."
 
 - id: ocsf-fengarde-extension
@@ -2278,5 +2341,5 @@ claims:
   runs_in: none
   evidence:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
-  note: "Owner decided D1 = OCSF extension (2026-12-04). On 2026-12-04 siem was a top-level key no OCSF class defines (1243 of 1243 events)."
+  note: "Owner decided D1 = OCSF extension (2026-12-04). On 2026-12-04 siem was a top-level key no OCSF class defines (1243 of 1243 events). The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present."

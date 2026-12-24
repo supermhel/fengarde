@@ -747,7 +747,7 @@ statement about server hardware follows from this section;** the server envelope
 ## 9. WS-4 realistic-stage regression, 46 -> 58 rules: cause and fix (2026-12-08, CONTENDED host: a finding, not the claim result)
 
 **Not the `perf-zero-infra` claim measure.** Every number below comes from a
-busy laptop (host CPU 57-100% during the runs) and only the WS-4 stage was run.
+busy laptop (host CPU 57-100% during the runs) and the build comparisons ran the WS-4 stage only.
 Section 1's 46-rule table stays the recorded result, and `perf-zero-infra`
 stays INSUFFICIENT until the full harness runs on an idle host. Other test
 gates were running on the same host. The result is therefore given in relative
