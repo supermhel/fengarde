@@ -13,19 +13,28 @@ alerts of ONE process hold the same own key, and nothing joins them:
   * GAP 1: a shell alerts at its start and again when it reads lsass;
   * GAP 2: a parent alerts, its child does not alert at its start but reads lsass later (that record names no parent);
   * GAP 3: one start is logged twice (Sysmon 1 and Security 4688), two alerts; the 4688 holds no key at all.
-  The grader's truth has none of the three either, so no score shows them.
+  The grader's truth leaves these pairs out too, so a missing link costs no recall. A new link would cost precision.
+  * GAP 6: a parent alerts only on a LATER event and starts a child that alerts. ws8 links the two, correctly, but the
+    grader's truth knows a process only by its start, so it counts the correct link as WRONG.
+    Not expected in the planned kit capture. Some planned processes do start an alerted child without alerting at their
+    own start: the storyline roots, the kit's own scripts and the last cmd.exe of a deep chain. But none of them opens a
+    connection, and of the shipped rules only ``common_beaconing`` (20 or more regular connections) can fire on the later
+    records the lab logs (Sysmon 3, 5, 11). Read from the plan, the kit's scripts and the rules on 2026-12-24, not seen in
+    a capture. The storyline roots are checked below.
 
 D10, two machines cloned from one image, with the same host name:
   * same pid, same second, but different ProcessGuids: no Sysmon link (the pid is not in the key);
   * GAP 4: the same ProcessGuid (a process that already ran when a memory snapshot was taken, copied with it) and ONE
     ingest token baked into the image: an alert of one machine links to a child on the other, and it reads ``causal``;
     without tokens it links as ``asserted``; with a token of its own per machine it does not link;
-  * GAP 5: without Sysmon and without tokens, the same pid and program name are enough for a ``reconstructed`` link to the
-    wrong machine (ADR-012 S13, limit 5). Never causal. A token per machine removes it.
+  * GAP 5: without Sysmon, and without tokens or with ONE token baked into the image, the same pid and program name are
+    enough for a ``reconstructed`` link to the wrong machine (ADR-012 S13, limit 5). Never causal. A token per machine
+    removes it.
 Whether real clones share a ProcessGuid was not checked on a real pair; the records here assume it.
 """
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,7 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rd1_capture_grade as g  # noqa: E402
 
-rl = g.rl
+rl, cl = g.rl, g.cl
+PLAN = Path(__file__).resolve().parents[2] / "lab" / "windows" / "fblab-plan.json"   # read as data, nothing is run
 FAILS: list = []
 T0 = datetime(2026, 1, 15, 10, 0, 0, tzinfo=timezone.utc)   # in the past: ws4 drops future events
 PROVIDER = {g.SYSMON: "Microsoft-Windows-Sysmon", g.SECURITY: "Microsoft-Windows-Security-Auditing"}
@@ -89,6 +99,14 @@ class Machine:
             "TargetProcessGUID": guid(0xFFF), "TargetProcessId": "700", "TargetImage": SYS32 + "lsass.exe",
             "GrantedAccess": "0x1410"})
 
+    def later_records(self, at_s: int, uid: int, pid: int, image: str) -> None:
+        """One of each later record the lab's Sysmon config logs: a connection, a file, the exit."""
+        me = {"ProcessGuid": guid(uid), "ProcessId": str(pid), "Image": image, "User": "CORP\\jdoe"}
+        self._add(g.SYSMON, 3, at_s, {**me, "SourceIp": "127.0.0.1", "SourcePort": "50000", "DestinationIp": "127.0.0.1",
+                                      "DestinationPort": "1"})
+        self._add(g.SYSMON, 11, at_s, {**me, "TargetFilename": "C:\\fb-lab\\work\\a.bin"})
+        self._add(g.SYSMON, 5, at_s + 1, me)
+
 
 def run(records: list) -> tuple:
     """``(alerts, {(from, to): link}, graphs)``. No sender id on any record: nothing is authenticated."""
@@ -141,7 +159,8 @@ def test_gap_one_process_several_alerts():
     same = own_key(alerts, shell_start)
     check(len(same) == 1 and same == own_key(alerts, shell_lsass), "D9: both alerts of the shell hold the same own key")
     check(not between(links, shell_start, shell_lsass),
-          CLOSED + "GAP 1 (D9): two alerts of one process (same own key, two records) are not linked")
+          CLOSED + "GAP 1 (D9): two alerts of one process (same own key, two records) are not linked. If a `same_process` "
+          "link was added: it lowers the graded precision until the grader (eval/twin/causal_links.py) leaves it out")
     check(not any(shell_lsass in p for p in links),
           CLOSED + "GAP 1 (D9): the later alert of an alerted process has no process link at all")
     check(not any(tool_lsass in p for p in links),
@@ -156,6 +175,43 @@ def test_gap_one_process_several_alerts():
     check(step[shell_start] == step[shell_4688], "D9: the grader counts the two start records of one process as one step")
     check(not any(step[e] in pair for pair in truth for e in (shell_lsass, tool_lsass)),
           CLOSED + "GAP 1 and 2 (D9): the grader's truth misses these links too, so a new link would count as WRONG")
+
+
+def test_gap_correct_link_from_a_later_event_is_graded_wrong():
+    recs: list = []
+    m = Machine(recs, "WKS-1", "wks-1")
+    tool = (3, 3000, TOOL)
+    m.security_start(95, 3000, TOOL, TOOL, (1, 1000, "C:\\Windows\\explorer.exe"))
+    m.sysmon_start(95, 3, 3000, TOOL, TOOL, (1, 1000, "C:\\Windows\\explorer.exe"))
+    tool_lsass = m.reads_lsass(105, 3, 3000, TOOL)
+    m.security_start(110, 4000, CERTUTIL, DOWNLOAD, tool)
+    child = m.sysmon_start(110, 4, 4000, CERTUTIL, DOWNLOAD, tool)
+    alerts, links, _graphs = run(recs)
+    lk = links.get((tool_lsass, child), {})
+    check(set(links) == {(tool_lsass, child)} and (lk.get("basis"), lk.get("order")) == ("process_tree", "forward"),
+          f"D9: the later alert of the parent is linked to the child it started, and nothing else is ({links})")
+    items = g.causal_items(recs, g.pair_sysmon(recs), alerts)
+    res = cl.combine([cl.grade_storyline("d9", list(links.values()), g.causal_truth_links(items, g.audit_truth(recs)), items)])
+    check((res["precision"]["k"], res["precision"]["n"]) == (0, 1),
+          CLOSED + f"GAP 6 (D9): the grader counts this correct link as wrong, 0 of 1 ({res['precision']})")
+
+
+def test_planned_storyline_roots_raise_no_later_alert():
+    """Why GAP 6 is not expected in the planned storylines; goes red when the plan or a rule changes that."""
+    silent, recs = {}, []
+    for name, attack in json.loads(PLAN.read_text(encoding="utf-8"))["storylines"]["attacks"].items():
+        nodes = {x["id"]: x for x in attack["template"]}
+        for x in nodes.values():
+            if x["rule"] and x["parent"] and not nodes[x["parent"]]["rule"]:
+                silent[(name, x["parent"])] = nodes[x["parent"]]
+    check(silent and all(n["parent"] is None and n["args"].startswith("/d /c echo ") for n in silent.values()),
+          f"GAP 6 can now reach the plan: a process other than an echo root alerts only later ({sorted(silent)})")
+    m = Machine(recs, "WKS-1", "wks-1")
+    for i, node in enumerate(silent.values()):
+        exe = node["exe"].replace("@WORK@", "C:\\fb-lab\\work")
+        m.later_records(100 + 10 * i, 0x50 + i, 5000 + 4 * i, exe if ":" in exe else "C:\\Windows\\" + exe)
+    alerts, _links, _graphs = run(recs)
+    check(not alerts, f"GAP 6 can now reach the plan: a rule fires on a root's connection, file or exit ({alerts})")
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +273,9 @@ def test_gap_clones_share_a_pid_without_sysmon():
     got, lab = once(None, None)
     check(got == {"wrong": rl.BASIS} and lab == {"reconstructed"},
           CLOSED + f"GAP 5 (D10): without Sysmon and tokens the other machine's process is taken for the parent ({got}, {lab})")
+    got, lab = once("image", "image")
+    check(got == {"wrong": rl.BASIS} and lab == {"reconstructed"},
+          CLOSED + f"GAP 5 (D10): ONE token in the image does not help, the wrong machine is still the parent ({got}, {lab})")
     got, _lab = once(None, None, pid_a=2004)
     check(got == {"right": rl.BASIS}, f"D10: another pid on the other machine: only the right link ({got})")
     got, _lab = once("clone-1", "clone-2")
@@ -225,6 +284,8 @@ def test_gap_clones_share_a_pid_without_sysmon():
 
 def main() -> int:
     test_gap_one_process_several_alerts()
+    test_gap_correct_link_from_a_later_event_is_graded_wrong()
+    test_planned_storyline_roots_raise_no_later_alert()
     test_same_pid_and_second_do_not_link_sysmon()
     test_gap_clones_share_a_guid()
     test_gap_clones_share_a_pid_without_sysmon()
@@ -233,7 +294,7 @@ def main() -> int:
         for f in FAILS:
             print("  -", f)
         return 1
-    print("[OK] process link gaps are as pinned: 5 KNOWN GAPS still open (D9: 1-3, D10: 4-5); made-up records only")
+    print("[OK] process link gaps are as pinned: 6 KNOWN GAPS still open (D9: 1-3 and 6, D10: 4-5); made-up records only")
     return 0
 
 

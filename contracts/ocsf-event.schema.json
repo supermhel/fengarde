@@ -124,7 +124,7 @@
         "clock_skew_ms": { "type": "integer", "description": "F4 (2026-10-14, additive, flag only): record time minus meta.received_at, set by WS-2 ONLY when |skew| > 300000 ms. Absent = within tolerance or not measurable. Nothing changes behaviour on it; it makes a forged or drifting record clock visible." },
         "key_scope": {
           "type": "object",
-          "description": "ADR-012 (additive): the uniqueness scope a causal evidence key is valid in, so a key on host A can never match one on host B. `boot` stays absent until a boot-epoch source exists.",
+          "description": "ADR-012 (additive): the uniqueness scope a causal evidence key is valid in, so a key on host A does not match one on host B. The host is the name the record reports: two machines under one name are told apart only by a per-sender credential. `boot` stays absent until a boot-epoch source exists.",
           "properties": {
             "host": { "type": "string" },
             "sensor": { "type": "string" },
