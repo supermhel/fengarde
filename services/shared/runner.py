@@ -56,6 +56,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from shared import bus_groups
 from shared.bus import id_order
 from shared.deadletter import NOT_FOR_THIS_GROUP, failed_entry, open_requeued
 from shared.dependency import DependencyUnavailable, as_unavailable
@@ -1231,7 +1232,8 @@ def start_depth_watchdog(bus, log, shutdown: threading.Event, topics: "list[str]
 
 
 def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]",
-                        *, interval_s: float = 300.0
+                        *, interval_s: float = 300.0,
+                        also_expected: "dict[str, tuple[str, ...]] | None" = None,
                         ) -> "threading.Thread | None":
     """P0-5 (2026-07-21 audit): periodically call ``bus.trim_acked(topic)`` on
     each of ``topics`` so entries every consumer group has finished with don't
@@ -1242,7 +1244,14 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     never dropping an UNCONSUMED event (an audit-completeness violation).
     ``trim_acked`` only ever removes entries every registered consumer group has
     already consumed AND acknowledged (see its docstring for the exact safety
-    proof); a topic no group has ever consumed is left untouched.
+    proof); a topic no group has ever consumed is left untouched, and so is one
+    that a group of the contract has not registered on yet (``shared/bus_groups.py``;
+    ``also_expected`` adds groups per topic that only this installation runs).
+
+    A service that is switched off therefore keeps its topics, and Redis grows. From
+    the second pass in a row on, the loop logs a warning that names the topic and the
+    missing groups (one pass is a normal start). Start the service, or name its group
+    in ``BUS_GROUPS_OFF`` if it is off on purpose.
 
     ``.deadletter`` topics are excluded here -- they're an operator-facing
     inspection queue (``tools/dlq_peek.py``), not a normal processing topic, and
@@ -1254,20 +1263,34 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     stream, not just the caller's own). Safe to run redundantly from multiple
     services on overlapping topic lists.
 
-    MemoryBus's ``trim_acked`` is a no-op (see its docstring), so this is a
-    harmless no-op loop under BUS_BACKEND=memory -- callers don't need to
-    special-case it. ``interval_s<=0`` disables."""
+    ``interval_s<=0`` disables."""
     if interval_s <= 0 or not topics:
         return None
     reap_topics = [t for t in topics if not t.endswith(".deadletter")]
     if not reap_topics:
         return None
+    also = also_expected or {}
+    off, unknown = bus_groups.declared_off(), bus_groups.unknown_off()
+    if off:
+        log.info("stream clean-up does not wait for these groups", groups=sorted(off), setting=bus_groups.OFF_ENV)
+    if unknown:
+        log.warn("unknown group names in the setting have no effect", setting=bus_groups.OFF_ENV, unknown=unknown)
 
     def _loop():
+        waiting: "set[str]" = set()     # topics an expected group was missing on in the last pass
         while not shutdown.is_set():
             for topic in reap_topics:
                 try:
-                    trimmed = bus.trim_acked(topic)
+                    missing = bus.trim_blocked_by(topic, also.get(topic, ()))
+                    if missing:
+                        if topic in waiting:
+                            log.warn("stream is kept and grows: a consumer group has never read it. Start its "
+                                     "service, or name the group in BUS_GROUPS_OFF if it is off on purpose",
+                                     topic=topic, missing=missing)
+                        waiting.add(topic)
+                        continue
+                    waiting.discard(topic)
+                    trimmed = bus.trim_acked(topic, also.get(topic, ()))
                     if trimmed:
                         log.info("trimmed acked stream entries",
                                 topic=topic, trimmed=trimmed)

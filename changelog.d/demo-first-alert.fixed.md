@@ -1,0 +1,10 @@
+- Bus clean-up (`trim_acked`, both buses): nothing is deleted from a topic until every consumer group that
+  `contracts/bus-topics.md` expects there is registered. Before, only registered groups counted, so on a first start
+  WS-3's clean-up could delete alerts before WS-3 itself had read them (5 of 21 first starts on 2026-12-24).
+  `services/shared/test_bus_trim_acked.py` checks every topic with every group as the late one, on the memory bus, on
+  the Redis code with an in-process server and, on one topic, on a real Redis.
+- A service that is switched off therefore keeps its topics, and Redis grows. WS-3 now warns about it at every
+  clean-up and names the topic and the missing group. New setting `BUS_GROUPS_OFF` on `ws3-indexer`: groups that
+  are off on purpose. In the shipped Compose files every service is on, so nothing needs to be set there.
+- `devkit-feeder`: the demo's brute-force burst carries the current time instead of June 2025, so the console can show
+  its alert. Each start is a new burst with its own alert; `FEEDER_BASE_S` still fixes the date for a replay.

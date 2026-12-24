@@ -385,6 +385,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - Startup pre-creates today's `reports-*` index so the first report on a fresh
   stack does not pay OpenSearch's lazy index creation inside nginx's 5s timeout.
 - `STREAM_REAP_INTERVAL_S` — acked-stream reaper cadence.
+- `BUS_GROUPS_OFF` — consumer groups this installation does not run on purpose
+  (comma-separated). The reaper deletes nothing from a topic until every group that
+  `contracts/bus-topics.md` expects there is registered, and warns while one is missing.
 - `REPORT_BACKEND` (template|http), `REPORT_BACKEND_TIMEOUT`,
   `FENGARDE_SEC_REPORT_URL` — incident-report backend seam (`reporting.py`).
 - `RATE_LIMIT_REQUESTS_PER_MIN` (default off / ≤0) — per-IP request rate cap.

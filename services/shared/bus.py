@@ -35,6 +35,7 @@ from collections import defaultdict, deque
 from itertools import islice
 from typing import Iterator, Optional
 
+from shared.bus_groups import missing_groups
 from shared.log import get_logger
 
 _log = get_logger("shared.bus")
@@ -251,7 +252,9 @@ class _MemoryBus:
         # nothing is ever silently lost.
         with self._seq_lock:
             q = self._streams[topic]
-            cursor = self._cursors[topic].get(group_key, 0)
+            # The first read registers the group, also on an empty topic, as XGROUP CREATE
+            # does on Redis; trim_acked must know that this group still has to read.
+            cursor = self._cursors[topic].setdefault(group_key, 0)
             if cursor >= len(q):
                 return
             batch = _tail(q, cursor)
@@ -434,14 +437,23 @@ class _MemoryBus:
         with self._pel_lock:
             return sum(n for (t, _g), n in self._pel_evicted.items() if t == topic)
 
-    def trim_acked(self, topic) -> int:
+    def trim_blocked_by(self, topic, also_expected=()) -> "list[str]":
+        """Expected groups that hold the clean-up of ``topic`` back because they are
+        not registered yet; empty when nothing is kept there."""
+        with self._seq_lock:
+            if not self._streams[topic]:
+                return []
+            return missing_groups(topic, self._cursors.get(topic, {}), also_expected)
+
+    def trim_acked(self, topic, also_expected=()) -> int:
         """Gap-hunt #54 companion: real acked-front trim, mirroring
         _RedisBus.trim_acked's safety proof. Only LEADING stream entries every
         registered group has consumed AND acked are removed (nothing any
         group still has pending may be dropped); the append-only stream
         would otherwise grow forever on this backend too. Every group's
         cursor is decremented to match. A topic with zero groups is left
-        untouched (0). Holds _seq_lock across the whole op so a concurrent
+        untouched (0), and so is one that an expected group has not
+        registered on yet (shared/bus_groups.py). Holds _seq_lock across the whole op so a concurrent
         consume() can't claim-and-pend entries between the safety snapshot
         and the trim (a fresh group registering mid-trim would otherwise be
         able to lose leading entries it was about to receive).
@@ -451,7 +463,7 @@ class _MemoryBus:
             if not q:
                 return 0
             cursors = self._cursors.get(topic, {})
-            if not cursors:
+            if not cursors or missing_groups(topic, cursors, also_expected):
                 return 0
             entries = list(q)
             with self._pel_lock:
@@ -472,12 +484,10 @@ class _MemoryBus:
             for _ in range(k):
                 if self._streams[topic]:
                     self._streams[topic].popleft()
-            for group_key in list(self._cursors.get(topic, {})):
-                new_cursor = self._cursors[topic][group_key] - k
-                if new_cursor <= 0:
-                    del self._cursors[topic][group_key]
-                else:
-                    self._cursors[topic][group_key] = new_cursor
+            # k <= every cursor. A cursor that reaches 0 stays: the group is still
+            # registered, as on Redis, and the next trim has to wait for it.
+            for group_key in cursors:
+                cursors[group_key] -= k
         return k
 
 
@@ -851,7 +861,19 @@ class _RedisBus:
             worst = max(worst, undelivered + pending)
         return worst
 
-    def trim_acked(self, topic) -> int:
+    def trim_blocked_by(self, topic, also_expected=()) -> "list[str]":
+        """Expected groups that hold the clean-up of ``topic`` back because they are
+        not registered yet; empty when nothing is kept there."""
+        import redis  # cached import; needed for redis.exceptions below
+        if not self.r.xlen(topic):
+            return []
+        try:
+            groups = self.r.xinfo_groups(topic)
+        except redis.exceptions.ResponseError:
+            return []  # the stream went away in between
+        return missing_groups(topic, [g["name"] for g in groups], also_expected)
+
+    def trim_acked(self, topic, also_expected=()) -> int:
         """P0-5 (2026-07-21 audit): trim entries every consumer group has
         already finished with, so the stream doesn't retain acked history
         forever. ``depth()``'s docstring above is about NOT trimming
@@ -878,10 +900,16 @@ class _RedisBus:
         A topic with ZERO consumer groups (nothing has ever consumed from
         it) is left untouched -- there is no "acked" boundary to compute,
         and trimming would risk dropping data before anyone has read it.
-        A concurrent producer/consumer racing this computation can only make
-        the computed boundary MORE conservative (an entry becomes pending or
-        a new group appears after the snapshot), never less -- so a stale
-        read is safe, just possibly under-trims until the next pass.
+        The same holds while a group that is EXPECTED on this topic
+        (shared/bus_groups.py, plus ``also_expected``) is not registered yet:
+        a group starts at the beginning of the stream, so whatever is trimmed
+        before it registers is lost to it. Until 2026-12-24 only registered
+        groups counted, and on a first start the clean-up deleted the demo's
+        alert before WS-3 had read it.
+        An entry that becomes pending after the snapshot can only make the
+        boundary MORE conservative. A group that nobody expects and that
+        appears after the snapshot can miss entries; every group of the
+        contract is expected.
 
         Returns the number of entries removed (0 if nothing was eligible or
         the topic doesn't exist yet).
@@ -900,6 +928,8 @@ class _RedisBus:
             return 0  # stream doesn't exist yet -> nothing to trim
         if not groups:
             return 0  # nobody has ever consumed this topic -- don't touch it
+        if missing_groups(topic, [g.get("name") for g in groups if isinstance(g, dict)], also_expected):
+            return 0  # a reader of this topic has not started yet -- don't touch it
 
         safe_boundary = None  # smallest-so-far "everything before this is done"
         for g in groups:
@@ -1127,8 +1157,11 @@ class _RedisSentinelBus:
     def lag(self, topic) -> int:
         return self._with_failover("lag", topic)
 
-    def trim_acked(self, topic) -> int:
-        return self._with_failover("trim_acked", topic)
+    def trim_blocked_by(self, topic, also_expected=()) -> "list[str]":
+        return self._with_failover("trim_blocked_by", topic, also_expected)
+
+    def trim_acked(self, topic, also_expected=()) -> int:
+        return self._with_failover("trim_acked", topic, also_expected)
 
 
 def Bus():
