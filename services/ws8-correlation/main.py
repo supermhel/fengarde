@@ -65,6 +65,10 @@ def make_handler(bus, correlator: Correlator):
         import socket
         from shared.log import get_logger
         log = get_logger("ws8-correlation")
+    # Called before a member leaves its track; a failed produce raises, so the alert stays
+    # unacknowledged and the member stays where it is (correlator.py, `record_leaving`).
+    correlator.on_leave = lambda record: bus.produce("incident.members", key=record["incident_id"], payload=record)
+
     def handle_alert(payload: dict) -> None:
         if trace:
             log.info("handled alert", alert_id=payload.get("alert_id"), replica=socket.gethostname())

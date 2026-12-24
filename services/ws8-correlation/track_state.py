@@ -28,6 +28,9 @@ NAMESPACE = "ws8:state"
 _RECORD_LUA = """
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 local fs = redis.call('HGET', KEYS[2], 'first_seen')
+if (not fs) and redis.call('HLEN', KEYS[1]) == 1 then
+  redis.call('HSET', KEYS[2], 'recorded', '1')  -- a new track: every member that leaves it gets a record
+end
 if (not fs) or tonumber(ARGV[4]) < tonumber(fs) then
   redis.call('HSET', KEYS[2], 'first_seen', ARGV[4])
 end
@@ -56,7 +59,8 @@ class MemoryTrackState:
     def record(self, key: str, member: str, entry: dict, now_ms: int) -> None:
         self.sides.setdefault(key, {})[member] = entry
         meta = self.metas.setdefault(
-            key, {"first_seen": entry["time"], "tactics": set(), "truncated": False})
+            key, {"first_seen": entry["time"], "tactics": set(), "truncated": False,
+                  "left": False, "recorded": True})
         meta["first_seen"] = min(meta["first_seen"], entry["time"])
         if entry["tactic"]:
             meta["tactics"].add(entry["tactic"])
@@ -75,6 +79,9 @@ class MemoryTrackState:
 
     def is_truncated(self, key: str) -> bool:
         return self.metas[key]["truncated"]
+
+    def mark_left(self, key: str) -> None:
+        self.metas[key]["left"] = True
 
     def claim_incident(self, incident_id: str) -> bool:
         if incident_id in self._claimed:
@@ -132,7 +139,11 @@ class RedisTrackState:
         first_seen = int(fs) if fs is not None else min((e["time"] for e in side.values()), default=0)
         meta = {"first_seen": first_seen,
                 "tactics": set(tactics),
-                "truncated": raw_meta.get("truncated") == "1"}
+                "truncated": raw_meta.get("truncated") == "1",
+                "left": raw_meta.get("left") == "1",
+                # Set by _RECORD_LUA when it creates the track. A track that an older ws8 began has no
+                # mark: members may have left it without a record.
+                "recorded": raw_meta.get("recorded") == "1"}
         return side, meta
 
     def prune(self, key: str, member_ids) -> None:
@@ -145,6 +156,9 @@ class RedisTrackState:
 
     def is_truncated(self, key: str) -> bool:
         return self.r.hget(self._k("meta", key), "truncated") == "1"
+
+    def mark_left(self, key: str) -> None:
+        self.r.hset(self._k("meta", key), "left", "1")
 
     def claim_incident(self, incident_id: str) -> bool:
         k = self._k("inc", incident_id)

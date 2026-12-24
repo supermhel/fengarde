@@ -1,8 +1,10 @@
 # Proposal: an incident keeps the list of all its alerts
 
-**Status: proposed, 2026-12-24.** Nothing is built. Code facts cite `4399cdaa` (PR #395). The numbers come from a
-throwaway script that ran the real `Correlator`, WS-3's index handler, its in-memory store and the package builder on
-synthetic alerts. Redis, OpenSearch and a live stack were not used.
+**Status: accepted by the owner, 2026-12-24** (both decisions: last section). Step 1 is built, steps 2 and 3 are not;
+what step 1 does differently and what it costs is under "Step 1 as built". The rest is the proposal as accepted: "today"
+in it means `4399cdaa` (PR #395), before step 1. Its numbers come from a throwaway script that ran the real
+`Correlator`, WS-3's index handler, its in-memory store and the package builder on synthetic alerts. Redis, OpenSearch
+and a live stack were not used.
 
 ## The loss, measured
 
@@ -87,6 +89,36 @@ interleaved at every Redis call; a crash between publish and removal; at most on
 cap; a record never overwrites an incident; two tenants with equal alert ids; an old incident is never
 `evidence_verified`; one live run on Redis and OpenSearch with 1,000 alerts.
 
+## Step 1 as built
+
+Differences from the recommendation above:
+
+- **No `reason` field.** A member can be missing from the window because it aged out or because another replica evicted
+  it, and the replica that finds it gone cannot tell which.
+- `incident_day` is a time in epoch milliseconds, 00:00 UTC. If the id gives a day that is more than 400 days old or
+  in the future (an id made under another horizon setting), it is the alert's own day.
+- A message of another shape on `incident.members` ends in the dead letters. It is never routed by its shape, so it
+  cannot overwrite an incident.
+- `members_recorded` is also false when nothing in ws8 takes the records, and when the Redis entry of a track was lost
+  while its members were still there.
+- If a track's whole Redis state is lost and its alerts come again within the same time bucket, the new track gets the
+  old incident id and reads `members_recorded: true`, although members of the lost one may have no record. Step 2 has
+  to weigh that before it builds a "verified" on the field.
+
+Cost of an alert that pushes another one out, cap 200, memory backend, one track, measured on 100 alerts:
+
+| | Calls to track state and window | Bus messages | Bytes sent |
+|---|---|---|---|
+| Track with an incident, before | 8 | 2 | 5,032 |
+| Track with an incident, after | 8 | 3 | 5,235 (record 155, two new fields 48) |
+| Track without an incident, before | 6 | 0 | 0 |
+| Track without an incident, after | 7 (binds the incident id) | 1 | 155 |
+
+- On the Redis stand-in (cap 20) the round trips are 8 before and after with an incident, and 6 before, 7 after
+  without one. The number of member entries read does not change. `test_member_records.py` holds the cost flat.
+- An alert that pushes nothing out costs what it did. An alert has up to three tracks, so up to three records.
+- WS-3 stores one more small document per record. Run time was not compared: this PC was too busy.
+
 ## What stays impossible or open
 
 - Members dropped before the upgrade cannot be restored with certainty.
@@ -98,7 +130,13 @@ cap; a record never overwrites an incident; two tenants with equal alert ids; an
   for about one more record per alert and track.
 - The graph and the severity still cover only the live members.
 
-## Decisions for the owner
+## Decisions of the owner, 2026-12-24
+
+1. **Yes, record every alert that leaves, also before an incident exists.**
+2. **A package holds the full content of up to 2,000 alerts, the rest as a list of ids.** The number is measured
+   before it is fixed (step 2).
+
+The contract changes listed above are part of the approval. The options as they were put:
 
 1. **Record alerts that leave before an incident exists?** *Yes (recommended):* case 2 is complete, but a noisy source
    that never becomes an incident also writes up to one record per alert and track. *No:* cheaper, but 800 of the

@@ -4,8 +4,9 @@
     "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
     "mappings": {
       "_meta": {
-        "mapping_version": 1,
+        "mapping_version": 2,
         "_comment": "WS-8 correlated incidents (2026-08-18), 1-year retention via ISM (ism-incidents-365d.json attaches by index pattern, matching ism-alerts-365d.json's lifetime -- an incident is only as substantiable as the alerts it cites).",
+        "_members_comment": "v2 (2026-12-24): members_left = alerts left member_alert_ids (member cap or horizon); members_recorded = each of them has a record in incident-members-*. Both absent on documents of an older WS-8.",
         "_entity_value_full_comment": "WS-8 correlator preserves the attacker-controlled entity_value here when the id-embedded form is truncated to _ENTITY_VALUE_MAX (dynamic:false would silently drop it otherwise -- added 2026-08-27 gap-hunt #WS3-5)."
       },
       "dynamic": "false",
@@ -21,7 +22,9 @@
         "member_alert_ids": { "type": "keyword" },
         "member_count": { "type": "integer" },
         "severity": { "type": "integer" },
-        "truncated": { "type": "boolean" }
+        "truncated": { "type": "boolean" },
+        "members_left": { "type": "boolean" },
+        "members_recorded": { "type": "boolean" }
       }
     }
   }

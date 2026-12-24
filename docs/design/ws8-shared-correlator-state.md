@@ -13,7 +13,8 @@ Design (`services/ws8-correlation/track_state.py`):
 - Keys (namespace `ws8:state`, distinct from the window zsets `ws8:corr:*`), per track key K:
   - `ws8:state:side:K` HASH member_id -> JSON entry (alert_id, tactic, score, time,
     time_fallback, event_id, cooccur, typed_signal)
-  - `ws8:state:meta:K` HASH first_seen (min), truncated ("1")
+  - `ws8:state:meta:K` HASH first_seen (min), truncated ("1"), left ("1": a member left, 2026-12-24),
+    recorded ("1": set only when the track is created, so a track of an older ws8 has none)
   - `ws8:state:tac:K`  SET of every tactic ever seen on the track
   - `ws8:state:inc:ID` STRING claim marker for an incident id
   All track keys get EXPIRE horizon_s+1 on every touch (same TTL basis as the window zset),
@@ -32,7 +33,8 @@ Design (`services/ws8-correlation/track_state.py`):
   member id), so the members are the newest `member_cap` of everything seen in any arrival order:
   a redelivered evicted alert is evicted again, and two replicas evict the same ones. (An alert
   without a usable time is stamped when it is handled, so it counts as new when it comes again.)
-  The truncated flag is written before the members go. Ids in a zset without a member behind them
+  The truncated and left flags are written before the members go, and before those the record of each member
+  that leaves is published (`incident.members`); a replica that finds a member evicted by a peer publishes it, too. Ids in a zset without a member behind them
   are never read, and leave with the horizon or with the key's EXPIRE.
 - Incident ids stay deterministic (tenant:type:value:bucket(first_seen)), so two replicas
   that both promote emit the SAME id; WS-3's CAS collapses them to one document. No
@@ -51,6 +53,8 @@ Design (`services/ws8-correlation/track_state.py`):
   track; memory: a dict dropped with the track) and returns the stored one, so every replica and every
   redelivery emits the id the first promoter minted. Race: two replicas promoting at once both offer a
   candidate, SET NX picks one, both read it back. `first_seen` in the payload stays the true min.
+  Since 2026-12-24 the id is bound at the first departure of a member if that comes before the promotion, so the
+  records carry the id the incident will get.
 - Trade-off: the id is now fixed by the FIRST promotion's `first_seen` bucket, not by the final min, so it is
   order-dependent across different arrival orders of the same alert set (it was already, between promotions);
   it is identical across replicas and redeliveries, which is what WS-3's CAS needs. A track that goes idle past

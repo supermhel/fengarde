@@ -199,6 +199,31 @@ after (e.g. re-issue inventory API keys, re-create RBAC users) when the
 automatic path cannot carry data forward. Nothing here auto-rewrites existing
 files backwards -- that is what makes rollback below safe.
 
+### Incident member records (first release after 2026-12-24)
+
+ws8 now records every alert that leaves an incident (topic `incident.members`, index `incident-members-*`). Not
+rehearsed on a live stack; the cases below are tested in memory (`services/ws8-correlation/test_member_records.py`,
+`services/ws3-indexer/test_incident_members.py`).
+
+1. **Stop every old ws8 replica before the first new one starts.** The standard procedure does that. In a rolling
+   upgrade an old replica drops alerts without a record, and the incident may still read `members_recorded: true`.
+2. **Hardened profile, existing OpenSearch volume:** add the index pattern `incident-members-*` to the role first
+   (`docs/guides/hardened-profile.md`, "Upgrading the `fengarde_indexer` role").
+3. **Let `provision` finish before ws3 writes.** It installs the index template and the 365-day policy, and a policy
+   only attaches to an index created after it. `docker compose -f ... up provision` runs it alone and returns; look for
+   `policy incident-members-365d installed`. The homelab profile waits for it by itself.
+
+What to expect:
+
+- Incidents that were open during the upgrade keep `members_recorded: false`. Alerts that leave them from now on are
+  recorded; those that left before cannot be restored. Incidents that begin after it read `true`.
+- A new ws8 with an old ws3 loses nothing: the records wait on the bus, and the new ws3 reads them from the first one
+  on. Until then the stream `incident.members` grows.
+- **Rollback:** the old ws8 ignores the new fields, but drops alerts without a record. A later upgrade cannot see that
+  on a track that began under the new version and is still open: it reads `members_recorded: true`.
+  Treat incidents that were open during the rollback as not recorded. The old ws3 leaves the new index and the topic
+  alone.
+
 ## Documented rollback
 
 Two independent layers; use the one that matches why you are backing out.

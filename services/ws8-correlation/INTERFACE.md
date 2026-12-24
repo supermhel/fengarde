@@ -39,7 +39,8 @@ MITRE tactics), not just repeated single-tactic noise.
 
 - Topic `incidents` — one document per promoted entity track:
   `incident_id, tenant_id, entity_type, entity_value, first_seen, last_seen,
-  tactics[], member_alert_ids[], member_count, severity, truncated`. When an
+  tactics[], member_alert_ids[], member_count, severity, truncated,
+  members_left, members_recorded` (the last two: "Hard member cap" below). When an
   attacker-controlled entity_value was too long for the OpenSearch doc-id
   budget it is stored bounded (`entity_value`, 448-byte UTF-8 cap, stable
   sha256 suffix so two long values never false-merge) with the full original
@@ -50,6 +51,8 @@ MITRE tactics), not just repeated single-tactic noise.
   growing incident under the SAME id so WS-3's existing OCC/CAS path updates
   one document instead of accumulating duplicates under at-least-once
   redelivery.
+- Topic `incident.members` (2026-12-24): one record per alert that leaves a track, sent before it leaves
+  (`Correlator.on_leave`, set by `main.make_handler`; payload in `contracts/bus-topics.md`, "Incident members").
 - Topic `incident.graph` (ADR-009, WP-2-C, 2026-08-28) — emitted alongside
   EVERY `incidents` promotion/update via
   `correlator.incident_graph(incident["incident_id"])` (the produce source;
@@ -360,6 +363,21 @@ unchanged by this view.
   with both tactics instead of silently freezing (2026-08-26 gap-hunt
   finding: alerts #199-399 emitted nothing). Score-sum severity clamps at
   1000.
+- **Members that left** (2026-12-24). An alert leaves for the cap or because it is older than the horizon. Its record
+  goes to `incident.members` first, then the alert is removed, so a crash in between repeats the record and loses
+  nothing. All members = the incident's list plus its records.
+  - The incident id is bound to the track at the first departure, not only at promotion, so records from before the
+    incident carry its id.
+  - `members_left` is true once anything left; `truncated` still means the cap only. `members_recorded` is true when
+    the track began under a ws8 that writes records.
+  - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
+    bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
+  - Limits: the graph and the severity cover only the live members. A track whose Redis state was lost and that starts
+    again in the same time bucket gets the same id and reads `members_recorded: true`. A record in the dead letters is
+    missing without a sign on the incident. With two replicas the older of two incident messages can land last, until
+    the next alert.
+  - Old replicas next to new ones drop alerts without a record (`docs/guides/upgrade.md`, "Incident member records").
+  - Design and what comes next: `docs/design/proposals/2026-12-incident-members.md`.
 
 ## Environment
 
@@ -389,6 +407,10 @@ unchanged by this view.
   missing-alert_id synthetic member fallback, entity_value bounding under
   the OpenSearch doc-id limit, device-track allowlisting, `actor.user`
   plain-string degrade, and the `ws8:corr` Redis namespace wiring.
+- `python test_member_records.py`: list plus records are every alert (cap, horizon, incident formed late, late alert);
+  a replay adds nothing; a crash before every call and a second replica at every call; tracks of an older ws8; cost.
+- `python test_track_state_redis_live.py`: the same Lua step and one capped track on a real Redis (needs `REDIS_URL`;
+  CI `redis-integration` and `redis-legacy`).
 - `python test_correlator_sensitivity.py` — mutate-and-must-fail checks on
   the promotion trigger, the no-merge guarantee, and the device pivot-link
   (same "a negative assertion that cannot fail is not a test" bar

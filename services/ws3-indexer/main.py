@@ -16,7 +16,7 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from router import claimed_tenant, route, route_with_tenant  # noqa: E402
+from router import claimed_tenant, is_member_record, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from storage.opensearch import SERVER_WAITED  # noqa: E402
 from storage.outage import ItemRejected, judge, judging  # noqa: E402
@@ -44,6 +44,8 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # in place (last write wins), day-bucketed by first-seen when first
           # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
+#: One create-only record per alert that left an incident's member list (WS-8, 2026-12-24).
+MEMBER_TOPIC = "incident.members"
 #: Topics on which a message replaces the document an earlier one wrote.
 REPLACING_TOPICS = ("alerts", "incidents", "entity.updates", "incident.graph")
 
@@ -351,6 +353,39 @@ class SealIndexHandler(BatchIndexHandler):
         return _judged(results)
 
 
+class MemberIndexHandler(BatchIndexHandler):
+    """``incident.members``: create-only, one document per (tenant, incident, alert), so a
+    redelivery changes nothing. A message of another shape raises and ends in the dead
+    letters: routed by its fields it could replace an incident, and dropped it would be a
+    member lost without a trace."""
+
+    def __init__(self, store, **kw):
+        super().__init__(store, create_only=True, **kw)
+
+    @staticmethod
+    def _refusal(payload) -> "ValueError | None":
+        if not is_member_record(payload):
+            return ValueError("incident.members: not a member record (incident_id and alert_id)")
+        try:
+            route(payload)
+        except ValueError as exc:
+            return exc
+        return None
+
+    def __call__(self, payload: dict) -> None:
+        refusal = self._refusal(payload)
+        if refusal is not None:
+            raise refusal
+        super().__call__(payload)
+
+    def handle_batch(self, payloads: list) -> list:
+        results: list = [self._refusal(p) for p in payloads]
+        good = [i for i, refusal in enumerate(results) if refusal is None]
+        for i, outcome in zip(good, super().handle_batch([payloads[i] for i in good])):
+            results[i] = outcome
+        return results
+
+
 # Topics whose documents are sealed (ADR-013 WP-3: events and alerts).
 SEALED_TOPICS = ("normalized.events", "scored.events", "alerts", "ai.results")
 
@@ -442,7 +477,7 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     in a plain per-document callable, which has no ``handle_batch`` and so
     keeps the pre-bulk behavior. ``WS3_BULK_MAX`` (default 500) bounds a batch.
 
-    ``gate`` (``main()`` always passes one) puts the handlers of ``TOPICS`` behind
+    ``gate`` (``main()`` always passes one) puts the handlers of ``TOPICS`` and ``MEMBER_TOPIC`` behind
     the tenant allow-list; ``bus_factory`` then makes each handler's dead-letter
     bus. The ``seal.*`` topics are not gated: a tenant taken off the list keeps
     the receipts and checkpoints of what was already sealed.
@@ -456,13 +491,15 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
+    members = MemberIndexHandler(store)
+    out[MEMBER_TOPIC] = (group, members if bulk else _single_only(members))
     for t in seal.SEAL_TOPICS:  # ADR-013 WP-3: index what WS-10 publishes
         h = SealIndexHandler(store, t)
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
     if gate is not None:
-        for t in TOPICS:  # not seal.SEAL_TOPICS, see above
+        for t in (*TOPICS, MEMBER_TOPIC):  # not seal.SEAL_TOPICS, see above
             g, h = out[t]
             out[t] = (g, _gated(h, gate, bus_factory, t, g, _TOPIC_TENANT.get(t, claimed_tenant)))
     for t in REPLACING_TOPICS:
@@ -730,6 +767,19 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
         # into either existing counter.
         if result["errors"]:
             stats["bulk_errors"] = stats.get("bulk_errors", 0) + len(result["errors"])
+    for msg in bus.consume(MEMBER_TOPIC, group="cg-index"):
+        payload = msg.payload if gate is None else gate.admit(bus, MEMBER_TOPIC, "cg-index", msg.payload, claimed_tenant)
+        if payload is None:
+            continue
+        if not is_member_record(payload):
+            stats["unroutable"] += 1
+            continue
+        try:
+            created = index_doc(store, payload, create_only=True)
+        except ValueError:
+            stats["unroutable"] += 1
+            continue
+        stats["indexed" if created else "duplicates"] += 1
     # ADR-013 WP-3: index what WS-10 published (checkpoints, receipts).
     for topic in seal.SEAL_TOPICS:
         handler = SealIndexHandler(store, topic)
@@ -762,7 +812,7 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
 # two by WS-3 itself; all three are trimmed here once every group has acked.
 _ALL_BUS_TOPICS = ["raw.events", "normalized.events", "scored.events",
                    "ai.requests", "ai.results", "alerts", "assets.updates",
-                   "incidents", "entity.updates", "incident.graph",
+                   "incidents", "entity.updates", "incident.graph", MEMBER_TOPIC,
                    "seal.leaves", "seal.checkpoints", "seal.receipts"]
 
 

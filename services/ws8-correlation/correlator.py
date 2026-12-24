@@ -81,6 +81,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
@@ -109,6 +110,8 @@ _log = get_logger("ws8-correlation")
 DEFAULT_TENANT = "default"
 DEFAULT_HORIZON_S = 86400  # 24h -- a starting default, not a measured one (see INTERFACE.md)
 DEFAULT_MEMBER_CAP = 200
+
+_DAY_MS = 86_400_000
 
 _ALLOWLIST_NAME = "shared_infrastructure"
 
@@ -896,6 +899,12 @@ class Correlator:
         # correlation; degrade-don't-crash means the silence is observable.
         self._skip_reasons: dict[str, int] = {}
         self.truncated_count = 0
+        # Called with one `incident.members` payload per member that is about to leave a
+        # track, BEFORE it leaves (main.make_handler puts it on the bus). It must raise when
+        # the record is not safe: the member then stays and the alert is delivered again.
+        # None: nobody keeps the records, and the incidents say so (`members_recorded`).
+        self.on_leave: "Callable[[dict], None] | None" = None
+        self.left_count = 0
         self.promotions_count = 0
         self._update_calls = 0  # counts _update_track calls, for _sweep_dead_tracks' cadence
 
@@ -1309,6 +1318,23 @@ class Correlator:
                 self._unregister_causal_keys(incident_id)
                 self.state.forget_incident(incident_id)
 
+    def _bind_id(self, key: str, tenant: str, entity_type: str, entity_value: str, first_seen: int) -> str:
+        """The track's incident id. Bound to the track (first caller wins, shared across replicas): a late
+        alert that lowers first_seen across a horizon boundary must not mint a second id for the same chain."""
+        return self.state.bind_incident_id(
+            key, self._incident_id(tenant, entity_type, entity_value, first_seen))
+
+    def _member_record(self, tenant: str, incident_id: str, entry: dict, now_ms: int) -> dict:
+        """The `incident.members` payload (contracts/bus-topics.md) for one member that leaves."""
+        # The day the incident id's own time bucket starts on: the same for every delivery, so a
+        # repeated record reaches the same index. An id minted under another horizon setting can
+        # give a day that never was; the alert's own day is as stable.
+        day = int(incident_id.rsplit(":", 1)[1]) * self.horizon_ms
+        if not now_ms - 400 * _DAY_MS < day <= now_ms + _DAY_MS:
+            day = entry["time"]
+        return {"v": 1, "incident_id": incident_id, "tenant_id": tenant, "alert_id": entry["alert_id"],
+                "alert_time": entry["time"], "incident_day": day // _DAY_MS * _DAY_MS}
+
     def _update_track(self, tenant: str, entity_type: str, entity_value: str,
                        alert: dict, now_ms: int) -> dict | None:
         """Record ``alert`` on one entity track; return a fresh incident
@@ -1388,7 +1414,26 @@ class Correlator:
         # Ask only about the members in the snapshot (at most the cap plus what is in
         # flight), never for the whole window: the cost must not depend on its length.
         stale = self.window_counter.absent_members(key, side)
+        incident_id: "str | None" = None
+
+        def record_leaving(ids) -> None:
+            """Hand over the record of every member that is about to leave. Always before it
+            leaves: an interruption then repeats a record (same id, stored once), and never
+            loses one. The incident need not exist yet; the id it will get is bound now."""
+            nonlocal incident_id
+            if incident_id is None:
+                incident_id = self._bind_id(key, tenant, entity_type, entity_value, meta["first_seen"])
+            if self.on_leave is not None:
+                for m in ids:
+                    self.on_leave(self._member_record(tenant, incident_id, side[m], now_ms))
+            self.left_count += len(ids)
+
         if stale:
+            # Past the horizon, or evicted by a peer (which recorded it, too).
+            record_leaving(stale)
+            if not (meta["left"] or meta["truncated"]):
+                self.state.mark_left(key)
+            meta["left"] = True
             self.state.prune(key, stale)
             for m in stale:
                 del side[m]
@@ -1411,6 +1456,7 @@ class Correlator:
         if len(side) > self.member_cap:
             excess = len(side) - self.member_cap
             evicted = sorted(side, key=lambda m: (side[m]["time"], m))[:excess]
+            record_leaving(evicted)
             if not meta["truncated"]:
                 self.state.mark_truncated(key)   # before the members go, see above
                 meta["truncated"] = True
@@ -1446,10 +1492,8 @@ class Correlator:
         # so the id stays anchored to the track's earliest evidence for as
         # long as the track itself stays live.
         first_seen = meta["first_seen"]
-        # Bound to the track (first promoter wins, shared across replicas): a late alert that lowers
-        # first_seen across a horizon boundary must not mint a second id for the same chain.
-        incident_id = self.state.bind_incident_id(
-            key, self._incident_id(tenant, entity_type, entity_value, first_seen))
+        if incident_id is None:
+            incident_id = self._bind_id(key, tenant, entity_type, entity_value, first_seen)
         incident = {
             "incident_id": incident_id,
             "tenant_id": tenant,
@@ -1462,6 +1506,10 @@ class Correlator:
             "member_count": len(live),
             "severity": min(sum(m["score"] for m in live), 1000),
             "truncated": meta["truncated"],
+            # Members left the list, for the cap or with the horizon. `members_recorded`: each of them
+            # has an `incident.members` record; false for a track that began before ws8 wrote them.
+            "members_left": meta["left"] or meta["truncated"],
+            "members_recorded": meta["recorded"] and self.on_leave is not None,
         }
         if entity_value_full is not None:
             incident["entity_value_full"] = entity_value_full
@@ -1662,6 +1710,7 @@ class Correlator:
                               else len(self._sides)),
             "ws8_promotions_total": self.promotions_count,
             "ws8_truncated_total": self.truncated_count,
+            "ws8_members_left_total": self.left_count,
             "ws8_skipped_alerts_by_reason": dict(self._skip_reasons),
             "ws8_skipped_total": sum(self._skip_reasons.values()),
             "ws8_links_cross_incident_suppressed_total": self.links_cross_incident_total,

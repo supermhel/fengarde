@@ -131,6 +131,8 @@ class FakeRedis:
         member, payload, tactic, t, ttl = args[4:9]
         self.hset(side, member, payload)
         fs = self.hget(meta, "first_seen")
+        if fs is None and len(self.d[side]) == 1:
+            self.hset(meta, "recorded", "1")
         if fs is None or int(t) < int(fs):
             self.hset(meta, "first_seen", str(int(t)))
         if tactic != "":
