@@ -16,10 +16,13 @@ whatever the hosting style.
 > users and read restored data (evidence: `docs/reports/live-verification-2026-11-19.md`
 > section 4, on branch `live-2026-11-19`; it lands with that integration). That
 > run found the Windows Git Bash defect and the persistence defects documented
-> below. **Still untested: a Linux host (the primary commands below were not the
-> ones executed; the Windows variant was) and the HA profile
-> (`infra/docker-compose.ha.yml`).** Rehearse on a throwaway stack before
-> relying on it.
+> below. A **Linux** host ran the primary commands below from start to end on
+> 2026-12-24 (single stack, v0.13.0 -> `main` -> v0.13.0, both rollback layers,
+> data written before and after;
+> `docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 4). That run
+> found two defects in step 3 of the standard procedure, corrected below. **Still
+> untested: the HA profile (`infra/docker-compose.ha.yml`) and restoring a
+> spool file.** Rehearse on a throwaway stack before relying on it.
 
 ## What the default compose actually persists (read before backing up)
 
@@ -31,7 +34,7 @@ the settings below (an overlay or `infra/.env`):
 | store | setting that makes it persistent | default on the shipped compose |
 |---|---|---|
 | WS-3 audit log | `FENGARDE_AUDIT_LOG=/app/ws3-indexer/data/audit.jsonl` | **set** (volume `ws3-indexer-data`) |
-| RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the line is commented out in the compose; RBAC is disabled and no DB exists |
+| RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the compose passes both variables through, empty by default; RBAC is disabled and no DB exists |
 | WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **not passed**: WS-6 runs on `:memory:`, nothing on disk |
 | WS-1 spool (e.g. HTTP ingest) | a `*_SPOOL_PATH` file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **not passed through** by the compose (for example `INGEST_HTTP_SPOOL_PATH`; the syslog one is only a commented example), so it needs an overlay |
 
@@ -95,7 +98,8 @@ docker compose -f infra/docker-compose.yml -f <overlays...> down
 #    Docker named volumes, so first copy the stores out of the (stopped)
 #    stack's volumes. `docker volume ls` shows the real names
 #    (<compose-project>_ws3-indexer-data, <project>_inventory-data,
-#    <project>_ws1-spool). Run live only on Windows Docker Desktop -- see the note above.
+#    <project>_ws1-spool). Without `-p` the project is `infra`. Run live on Windows
+#    Docker Desktop and on Linux -- see the note above.
 mkdir -p stage/ws3 stage/inventory stage/spool
 docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$PWD/stage/ws3":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_inventory-data:/src:ro   -v "$PWD/stage/inventory":/dst alpine cp -a /src/. /dst/
@@ -141,12 +145,29 @@ python tools/backup.py --out ./backups \
 #    (OpenSearch events/alerts, Redis state and the GeoIP map are NEVER in
 #     this archive -- see "Honest scope".)
 
-# 3. pull the new release (image hashes pinned per tag) and start
-git pull --ff-only && git checkout v0.x.y
-docker compose -f infra/docker-compose.yml -f <overlays...> up -d
+# 3. fetch the new release and start it. `--build` is required: the services are
+#    built from the checkout, and without it Compose starts the images it built
+#    for the OLD release again (see the correction below).
+git fetch --tags && git checkout v0.x.y
+docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
 
-# 4. verify: console loads, /api/ops/ws* all healthy, a test ingest round-trips
+# 4. verify: console loads, /api/ops/ws1 to ws5 and ws8 answer 200, a test ingest
+#    round-trips, and the images are new:
+docker compose -f infra/docker-compose.yml -f <overlays...> images
 ```
+
+**Correction (2026-12-24, step 3).** Until then step 3 read `git pull --ff-only &&
+git checkout v0.x.y` and `up -d` without `--build`. Followed literally on Linux, both
+halves failed:
+
+- `git pull --ff-only` stops with "You are not currently on a branch" (exit 1) when the
+  install sits on a release tag, which is where this runbook leaves it, so the `&&`
+  never reaches the checkout.
+- `up -d` without `--build` exited 0 with every service healthy, but ran the **old**
+  release's code: the images of the previous build have the same names, so Compose
+  reused them. Only services that are new in the release were built.
+
+If you upgraded with the old text, run the `up -d --build` line above once.
 
 ## Migration releases
 
@@ -167,8 +188,11 @@ Two independent layers; use the one that matches why you are backing out.
    schema/migration change) and the failure is functional, not data corruption:
    ```sh
    git checkout <previous-tag>      # images rebuild from the pinned tag
-   docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
+   docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build --remove-orphans
    ```
+   `--remove-orphans` stops services that only the failed release has. Without it they
+   keep running from the new release's image: on the 2026-12-24 run `ws10-sealer` did,
+   and Compose only printed "Found orphan containers".
    If the failed release's notes list **any** "Migrates:" entry, the new
    release has already rewritten that store on first start and the previous
    images may not read it: skip this layer and use the data restore (2).
@@ -237,8 +261,8 @@ Two independent layers; use the one that matches why you are backing out.
    Verify a service-uid read works before starting the stack:
    `docker run --rm --user 10001:10001 -v <project>_ws3-indexer-data:/d alpine cat /d/rbac.sqlite >/dev/null`.
    (Tested with a throwaway volume: a plain root `cp` of a `0600` file fails
-   that read with "Permission denied"; the command above succeeds. Not run
-   against a live Linux stack; the Windows live run re-injected with this same chown and the service uid read it.)
+   that read with "Permission denied"; the command above succeeds. Both live runs,
+   Windows and Linux, re-injected with this same chown and the service uid read it.)
 
    A stale `-wal`/`-shm`/`-journal` beside an SQLite file
    replays post-backup rows into the restored DB (reproduced). `restore.py
@@ -268,7 +292,7 @@ manifest records the release it was taken on (`fengarde_release`, from
   repository (https://opensearch.org/docs/latest/tuning-your-cluster/availability-and-recovery/snapshots/).
 - **Redis** bus streams, detection-window and entity state: use Redis RDB/AOF.
 - **`FENGARDE_GEOIP_PATH`** operator GeoIP map: copy it yourself.
-- Docker volumes themselves: extraction/re-injection is manual (above; run once on Windows Docker Desktop, single stack; not on Linux or HA).
+- Docker volumes themselves: extraction/re-injection is manual (above; run once each on Windows Docker Desktop and on Linux, single stack; not on HA).
 - Spool files that do not exist yet (they are created on first shed).
 
 Consistency: SQLite stores are snapshotted with SQLite's backup API; the
@@ -277,7 +301,9 @@ rule dirs are plain copies, so stop the collectors first.
 
 What is proven: `tools/test_backup_restore.py` (real SQLite + JSONL files,
 mutate-then-restore, WAL-sidecar, lock, `%`-in-path and env-default
-regressions, malformed-archive and Windows-path guards). What is not: any run
-against a live compose stack (volume extraction/re-injection on Linux or against the HA profile; the one live run was Windows Docker Desktop, single stack, 2026-11-19). The `0600`
+regressions, malformed-archive and Windows-path guards), and two recorded hand
+runs against a live single stack (Windows Docker Desktop 2026-11-19, Linux
+2026-12-24). What is not: the HA profile, a spool file, and any automated run of
+the volume steps. The `0600`
 permission check runs on POSIX only (CI's Linux runner; skipped on Windows,
 where `chmod` only toggles read-only).

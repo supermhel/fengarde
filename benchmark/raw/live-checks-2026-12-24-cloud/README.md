@@ -14,7 +14,8 @@ rollback test also ran the tag `v0.13.0`. All times are UTC.
 | `console/` | 13 fresh starts (runs 1 to 5 with a browser on the page), 15 bursts, one run of the workaround |
 | `console-provision-first/` | 5 fresh starts with `ws3-indexer` waiting for `provision` |
 | `ism/` | index deletion with shortened ages |
-| `slow-start/` | `compose up` with OpenSearch delayed on purpose; `round1-fgsb` and `round2-fgsb` are the controls without `start_period` |
+| `ism-first-start/` | which indices have a deletion policy after a fresh start, and adding one by hand |
+| `slow-start/` | `compose up` with OpenSearch delayed on purpose; `round1-fgsb` and `round2-fgsb` are the controls without `start_period`, `retry-fgsd` is a third control with a second `up -d` |
 | `rollback/` | the upgrade guide run step by step, in order |
 | `scripts/`, `overlays/` | what was run. `$WORK` is a scratch directory, `$REPO` the checkout |
 
@@ -24,8 +25,9 @@ How to read them:
   counts busy time by sampling 250 times a second (`CONFIG_TICK_CPU_ACCOUNTING`),
   which miscounts work done in short bursts. Steal, memory and the per-container CPU
   shares in the drain file do not depend on it.
-- `host.csv` stops at 08:38:00Z, after the last run. The machine was restarted later;
-  no run was cut off by that.
+- `host.csv` stops at 08:38:00Z, after the runs of the morning. The machine was restarted
+  later; no run was cut off by that. `host-later.csv` covers the runs of 11:28-11:36Z
+  (`ism-first-start/` and `slow-start/retry-fgsd.txt`).
 - Left out: image build logs, `up` progress output, most screenshots, the 2,762
   recorded alerts (3.6 MB; `scripts/ws8_record_alerts.py` made them), the overlay that
   made image builds trust this session's network proxy, and the backlog series that each

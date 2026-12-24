@@ -114,6 +114,24 @@ German and English, light and dark, phone widths. Sign-in accepts an MFA code
 and says which host it talks to, whether the sign-in service answers, and warns
 on plain HTTP. What each role may do is listed on the sign-in page.
 
+If you open the page before the stack is up, it reports that the sign-in service is
+not reachable and does not retry by itself: reload it. New alerts then appear by
+themselves; the page asks every 10 seconds.
+
+**The demo alert of `make demo` is not shown in the console.** `devkit-feeder` stamps
+its events with a fixed date in June 2025, and the longest time range of the console is
+30 days. The alert is in OpenSearch (`alerts-2025.06.15`). To see one in the console,
+send the same burst with the current time (needs the demo stack running, Linux or
+macOS shell):
+
+```sh
+docker compose -f infra/docker-compose.yml run --rm \
+  -e FEEDER_BASE_S=$(( $(date +%s) / 60 * 60 )) devkit-feeder
+```
+
+Checked on 2026-12-24: visible after 10.5 s
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 2).
+
 | | |
 |---|---|
 | ![Alarms](../img/console-alarms.png) | ![Incidents](../img/console-incidents.png) |
