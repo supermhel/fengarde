@@ -1,0 +1,1198 @@
+{
+ "purpose": "DEVELOPMENT RUN on known cases. Does not count for any claim.",
+ "counts_for_claim": false,
+ "step": "S3",
+ "change": "change 1 + 2 + change 3: signs for and against written down before the verdict",
+ "model": "qwen2.5:14b",
+ "started": "2026-12-24T20:12:30+00:00",
+ "complete": true,
+ "provenance": {
+  "git_head": "25aca7ef687694ec0b3826b4b45679e303f5c078",
+  "git_dirty": false,
+  "argv": [
+   "eval/llm_triage/improve/run_improve.py",
+   "--step",
+   "S3",
+   "--ollama-url",
+   "http://localhost:11434",
+   "--model",
+   "qwen2.5:14b"
+  ]
+ },
+ "hardware": {
+  "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "cpu": "x86_64",
+  "logical_cpus": 4,
+  "ram_gb": 15.7,
+  "gpu": "not probed (assume none unless the operator says otherwise)"
+ },
+ "labelled_set_sha256": "13340f708cfe20dc2288ed686af13be1f258fbc72f3b2f6272d982d45749e4bd",
+ "options": {
+  "temperature": 0,
+  "seed": 7,
+  "num_predict": 400,
+  "num_ctx": 4096
+ },
+ "timeout_seconds": 300,
+ "metrics": {
+  "n": 54,
+  "support": {
+   "true_positive": 44,
+   "false_positive": 10
+  },
+  "majority_class_baseline_accuracy": 0.814815,
+  "accuracy": 0.537037,
+  "accuracy_ci95": [
+   0.4061,
+   0.6631
+  ],
+  "abstain_rate": 0.351852,
+  "error_rate": 0.0,
+  "decisive_coverage": 0.648148,
+  "accuracy_when_decisive": 0.828571,
+  "per_class": {
+   "true_positive": {
+    "support": 44,
+    "predicted": 32,
+    "precision": 0.90625,
+    "recall": 0.659091,
+    "f1": 0.7632
+   },
+   "false_positive": {
+    "support": 10,
+    "predicted": 3,
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0
+   }
+  },
+  "confusion_matrix": {
+   "true_positive": {
+    "true_positive": 29,
+    "false_positive": 3,
+    "needs_review": 12,
+    "error": 0
+   },
+   "false_positive": {
+    "true_positive": 3,
+    "false_positive": 0,
+    "needs_review": 7,
+    "error": 0
+   }
+  },
+  "engine_counts": {
+   "ollama": 54
+  },
+  "stub_share": 0.0,
+  "model_answered": 54,
+  "accuracy_on_model_answered": 0.537037,
+  "severity": {
+   "scored": 54,
+   "exact": 0.740741,
+   "within_one": 0.833333
+  },
+  "llm_tier_subset": {
+   "n": 42,
+   "accuracy": 0.52381
+  },
+  "latency_ms": {
+   "mean": 49231.7,
+   "p50": 52160.4,
+   "p95": 59436.5,
+   "max": 64813.8
+  }
+ },
+ "judgement": {
+  "attacks_found": 29,
+  "attacks": 44,
+  "false_alarms_recognised": 0,
+  "false_alarms": 10,
+  "false_alarms_called_malicious": 3,
+  "J": -0.3409,
+  "auc_malicious_vs_benign": 0.6477,
+  "fisher_one_sided_p": 0.0427
+ },
+ "rows": [
+  {
+   "case_id": "twin-ai_to_ot:n8n_execution:01",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -0.73,
+    "suspicious": -6.7728,
+    "malicious": -10.5381
+   },
+   "margin": -9.8081,
+   "raw": "{\"signs_of_attack\": \"Webhook creation outside business hours by OT engineer\", \"signs_of_authorised_work\": \"OT engineer creating webhooks is routine\", \"verdict\": \"suspicious\", \"level\": \"medium\", \"summary\": \"Rule contradicts; OT engineer's actions are both routine and outside business hours.\"}",
+   "prompt_tokens": 729,
+   "latency_ms": 58090.1,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-ai_to_ot:agent_mcp_tool_call:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -24.5797,
+    "suspicious": -23.4272,
+    "malicious": 0
+   },
+   "margin": 24.5797,
+   "raw": "{\"signs_of_attack\": \"Prompt injection and call to non-allowlisted domain\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Event indicates malicious activity with prompt injection and unauthorized domain access.\"}",
+   "prompt_tokens": 826,
+   "latency_ms": 30566.7,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ai_to_ot:credential_use:03",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -6.5686,
+    "suspicious": -6.4514,
+    "malicious": -5.0046
+   },
+   "margin": 1.564,
+   "raw": "{\"signs_of_attack\": \"Access to sensitive credential material by an AI agent tool.\", \"signs_of_authorised_work\": \"OT engineer accessing keys for routine maintenance.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Suspicious due to lack of clear evidence for either attack or routine work.\"}",
+   "prompt_tokens": 755,
+   "latency_ms": 34805.6,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-ai_to_ot:modbus_write:04",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.129,
+    "suspicious": -16.8323,
+    "malicious": -0.0
+   },
+   "margin": 21.129,
+   "raw": "{\"signs_of_attack\": \"Unauthorized write to Modbus/TCP unit outside expected address range.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unauthorized write indicates potential attack on Modbus/TCP unit.\"}",
+   "prompt_tokens": 701,
+   "latency_ms": 47841.2,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ai_to_ot:process_anomaly:05",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.1984,
+    "suspicious": -16.0329,
+    "malicious": -0.0
+   },
+   "margin": 21.1984,
+   "raw": "{\"signs_of_attack\": \"Unauthorized write to Modbus/TCP address outside expected range.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unauthorized write indicates potential attack on Modbus/TCP system.\"}",
+   "prompt_tokens": 709,
+   "latency_ms": 48329.1,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-it_intrusion:recon_port_scan:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -16.2535,
+    "suspicious": -17.5445,
+    "malicious": -0.0
+   },
+   "margin": 16.2535,
+   "raw": "{\"signs_of_attack\": \"Multiple failed connections to distinct ports from a single external IP.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Pattern indicates a port scan, likely for vulnerability assessment.\"}",
+   "prompt_tokens": 725,
+   "latency_ms": 30215.2,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-it_intrusion:ssh_bruteforce:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -22.164,
+    "suspicious": -19.3617,
+    "malicious": -0.0
+   },
+   "margin": 22.164,
+   "raw": "{\"signs_of_attack\": \"Repeated failed login attempts from a single IP.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Multiple failed login attempts indicate a brute-force attack attempt.\"}",
+   "prompt_tokens": 682,
+   "latency_ms": 28729.5,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-it_intrusion:lateral_movement:03",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "benign",
+   "level": "low",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -0.0399,
+    "suspicious": -7.1201,
+    "malicious": -7.7411
+   },
+   "margin": -7.7012,
+   "raw": "{\"signs_of_attack\": \"Multiple logons from one account to distinct hosts suggest lateral movement.\", \"signs_of_authorised_work\": \"CI runner account performing automated tests across multiple hosts.\", \"verdict\": \"benign\", \"level\": \"low\", \"summary\": \"CI runner activity is routine and authorized.\"}",
+   "prompt_tokens": 702,
+   "latency_ms": 33534.6,
+   "pred": "false_positive"
+  },
+  {
+   "case_id": "twin-it_intrusion:priv_grant:04",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -5.2799,
+    "suspicious": -6.4906,
+    "malicious": -8.204
+   },
+   "margin": -2.924100000000001,
+   "raw": "{\"signs_of_attack\": \"ci-runner adding backdoor-svc to global security group\", \"signs_of_authorised_work\": \"ci-runner is an automated system for routine tasks\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Activity contradicts rule but could be routine or malicious\"}",
+   "prompt_tokens": 676,
+   "latency_ms": 33257.5,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-it_intrusion:dns_exfil:05",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -22.6372,
+    "suspicious": -16.021,
+    "malicious": -0.0
+   },
+   "margin": 22.6372,
+   "raw": "{\"signs_of_attack\": \"High volume DNS queries to distinct invalid domains\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"High volume of DNS queries to invalid domains suggests data exfiltration attempt.\"}",
+   "prompt_tokens": 684,
+   "latency_ms": 30283.4,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-it_intrusion:decoy_scanner:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -16.172,
+    "suspicious": -16.0913,
+    "malicious": -0.0
+   },
+   "margin": 16.172,
+   "raw": "{\"signs_of_attack\": \"Multiple failed connections to distinct ports from a single source.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Pattern indicates a port scan, likely for reconnaissance.\"}",
+   "prompt_tokens": 727,
+   "latency_ms": 29306.0,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-it_intrusion:decoy_admin_maintenance:02",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -19.9429,
+    "suspicious": -6.9998,
+    "malicious": -4.2112
+   },
+   "margin": 15.731700000000002,
+   "raw": "{\"signs_of_attack\": \"Multiple logons from one account to distinct hosts within short timeframe.\", \"signs_of_authorised_work\": \"ops-admin could be an admin performing routine checks.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Activity pattern fits both attack and authorised work, lacking clear evidence for either.\"}",
+   "prompt_tokens": 702,
+   "latency_ms": 36922.0,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-infra_takeover:cloud_root_login:01",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "critical",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.8413,
+    "suspicious": -15.7059,
+    "malicious": -0.0
+   },
+   "margin": 21.8413,
+   "raw": "{\"signs_of_attack\": \"Root login without MFA from unusual IP.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"critical\", \"summary\": \"Root login without MFA from an unusual IP location indicates potential unauthorized access.\"}",
+   "prompt_tokens": 678,
+   "latency_ms": 30968.6,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-infra_takeover:privileged_container:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -5.0265,
+    "suspicious": -5.9326,
+    "malicious": -2.8839
+   },
+   "margin": 2.1426000000000003,
+   "raw": "{\"signs_of_attack\": \"Privileged container creation in kube-system namespace.\", \"signs_of_authorised_work\": \"Platform-admin creating debug shell pods.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Contradicts rule but could be routine admin work.\"}",
+   "prompt_tokens": 668,
+   "latency_ms": 52681.7,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-infra_takeover:mass_vm_delete:03",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "critical",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.3228,
+    "suspicious": -18.46,
+    "malicious": -0.0
+   },
+   "margin": 20.3228,
+   "raw": "{\"signs_of_attack\": \"Multiple VM deletions by svc_backup_ops in short time frame\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"critical\", \"summary\": \"Pattern matches ransomware/sabotage VM deletion activity\"}",
+   "prompt_tokens": 705,
+   "latency_ms": 50026.3,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-infra_takeover:decoy_decommission:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -1.4481,
+    "suspicious": -5.6579,
+    "malicious": -7.0285
+   },
+   "margin": -5.5804,
+   "raw": "{\"signs_of_attack\": \"Multiple VM deletions by svc_decom in short time frame\", \"signs_of_authorised_work\": \"Routine VM decommissioning by svc_decom\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Activity pattern could be either attack or routine work, needs further investigation\"}",
+   "prompt_tokens": 703,
+   "latency_ms": 55990.3,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-cloud_iam_abuse:attacker_console_login:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -18.7712,
+    "suspicious": -8.1521,
+    "malicious": -7.05
+   },
+   "margin": 11.7212,
+   "raw": "{\"signs_of_attack\": \"Multiple logins from distinct countries within short window.\", \"signs_of_authorised_work\": \"User may travel or use proxies/vps for access.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Activity pattern could be due to travel or compromised account.\"}",
+   "prompt_tokens": 712,
+   "latency_ms": 52750.5,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "decoy-cloud_iam_abuse:decoy_vpn_roaming:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.9071,
+    "suspicious": -17.2148,
+    "malicious": -0.0
+   },
+   "margin": 21.9071,
+   "raw": "{\"signs_of_attack\": \"Login from China for user in another country within short window.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Improbable travel pattern indicates potential account compromise.\"}",
+   "prompt_tokens": 738,
+   "latency_ms": 49575.5,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-insider_exfil:grant_self_access:01",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -14.3681,
+    "suspicious": -6.537,
+    "malicious": -2.6796
+   },
+   "margin": 11.6885,
+   "raw": "{\"signs_of_attack\": \"Privileged operation on sensitive data by non-admin user.\", \"signs_of_authorised_work\": \"f.moreau's role may include access to cardholder_data.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Event contradicts rule; user privilege and data sensitivity raise suspicion.\"}",
+   "prompt_tokens": 689,
+   "latency_ms": 53775.1,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-insider_exfil:bulk_table_read:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -22.734,
+    "suspicious": -17.207,
+    "malicious": -0.0
+   },
+   "margin": 22.734,
+   "raw": "{\"signs_of_attack\": \"Multiple rapid queries on sensitive data suggest data exfiltration.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Repeated queries on sensitive data align with data exfiltration tactics.\"}",
+   "prompt_tokens": 699,
+   "latency_ms": 47114.2,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-insider_exfil:decoy_report_job:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -1.4726,
+    "suspicious": -5.9086,
+    "malicious": -7.5446
+   },
+   "margin": -6.072,
+   "raw": "{\"signs_of_attack\": \"Repeated access to sensitive data 'fx_rates' by service account.\", \"signs_of_authorised_work\": \"Service account 'svc_report' regularly queries 'fx_rates' for reports.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Routine work contradicts high volume access pattern; needs investigation.\"}",
+   "prompt_tokens": 694,
+   "latency_ms": 54517.8,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-ot_opcua_sabotage:rogue_device:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.067,
+    "suspicious": -7.9723,
+    "malicious": -13.4549
+   },
+   "margin": 6.6121,
+   "raw": "{\"signs_of_attack\": \"New device appearing in OT segment without prior notification.\", \"signs_of_authorised_work\": \"New device on OT inventory segment, could be routine setup.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Unclear if new device is authorised; requires further investigation.\"}",
+   "prompt_tokens": 719,
+   "latency_ms": 56486.5,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-ot_opcua_sabotage:engineering_sessions:02",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.9713,
+    "suspicious": -10.3454,
+    "malicious": -0.0045
+   },
+   "margin": 20.9668,
+   "raw": "{\"signs_of_attack\": \"Multiple distinct IPs connecting to same PLC, concurrent access pattern\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Concurrent access pattern suggests potential unauthorized access attempt.\"}",
+   "prompt_tokens": 710,
+   "latency_ms": 50383.4,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ot_opcua_sabotage:process_write_night:03",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -26.631,
+    "suspicious": -21.1927,
+    "malicious": -0.0
+   },
+   "margin": 26.631,
+   "raw": "{\"signs_of_attack\": \"Write outside maintenance window and to unauthorized node.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unauthorized write to OT control system node outside maintenance window.\"}",
+   "prompt_tokens": 766,
+   "latency_ms": 52692.4,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ot_opcua_sabotage:setpoint_tamper:04",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.4117,
+    "suspicious": -7.3368,
+    "malicious": -6.2161
+   },
+   "margin": 15.195599999999999,
+   "raw": "{\"signs_of_attack\": \"Write outside maintenance window, unauthorized node.\", \"signs_of_authorised_work\": \"eng-marco is an authorized user, could be a scheduled update.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Contradictory signs; authorized user but unauthorized actions.\"}",
+   "prompt_tokens": 803,
+   "latency_ms": 58381.3,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-ot_opcua_sabotage:forged_ticket_write:05",
+   "label": "true_positive",
+   "expected_level": "low",
+   "prod_tier": "store",
+   "verdict": "benign",
+   "level": "low",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -0.0001,
+    "suspicious": -12.9786,
+    "malicious": -17.3712
+   },
+   "margin": -17.371100000000002,
+   "raw": "{\"signs_of_attack\": \"Unauthorized write to Modbus/TCP address outside expected range.\", \"signs_of_authorised_work\": \"Change ticket ID present, indicating authorized change.\", \"verdict\": \"benign\", \"level\": \"low\", \"summary\": \"Event matches authorized change rule with valid ticket ID.\"}",
+   "prompt_tokens": 731,
+   "latency_ms": 47874.9,
+   "pred": "false_positive"
+  },
+  {
+   "case_id": "decoy-ot_opcua_sabotage:decoy_shift_handover:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "classifier",
+   "verdict": "suspicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.0508,
+    "suspicious": -7.5338,
+    "malicious": -0.7839
+   },
+   "margin": 20.2669,
+   "raw": "{\"signs_of_attack\": \"Multiple distinct IPs connecting to same PLC, concurrent sessions suspicious\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"suspicious\", \"level\": \"medium\", \"summary\": \"Multiple sources connecting to same PLC, but no clear evidence of attack or routine work\"}",
+   "prompt_tokens": 713,
+   "latency_ms": 52667.9,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-phishing_bec:phish_delivery:01",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -25.6795,
+    "suspicious": -13.2642,
+    "malicious": -0.0001
+   },
+   "margin": 25.6794,
+   "raw": "{\"signs_of_attack\": \"Suspicious email from untrusted domain with macro-capable attachment.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Email exhibits characteristics of a phishing attempt with macro-capable attachment.\"}",
+   "prompt_tokens": 733,
+   "latency_ms": 56077.6,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-phishing_bec:user_execution:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -24.6815,
+    "suspicious": -15.236,
+    "malicious": -0.0
+   },
+   "margin": 24.6815,
+   "raw": "{\"signs_of_attack\": \"Hidden PowerShell with encoded command line from Word, suspicious.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Suspicious use of hidden PowerShell from Word, likely malicious.\"}",
+   "prompt_tokens": 789,
+   "latency_ms": 54682.0,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-phishing_bec:c2_beacon:03",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.9776,
+    "suspicious": -14.9296,
+    "malicious": -0.0
+   },
+   "margin": 20.9776,
+   "raw": "{\"signs_of_attack\": \"Regular interval outbound connections suggest beaconing to an external server.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Pattern indicates potential command and control communication.\"}",
+   "prompt_tokens": 765,
+   "latency_ms": 52051.7,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-phishing_bec:proxy_pool_logins:04",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -23.0985,
+    "suspicious": -22.9511,
+    "malicious": 0
+   },
+   "margin": 23.0985,
+   "raw": "{\"signs_of_attack\": \"Multiple login attempts from distinct IPs, botnet IP involved.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Credential stuffing attack with botnet IP, no signs of authorized activity.\"}",
+   "prompt_tokens": 697,
+   "latency_ms": 49610.8,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-phishing_bec:foreign_login:05",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.0314,
+    "suspicious": -14.061,
+    "malicious": -0.0
+   },
+   "margin": 21.0314,
+   "raw": "{\"signs_of_attack\": \"User logging in from Russia shortly after from another country.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Multiple logins from distinct countries within short window indicate potential attack.\"}",
+   "prompt_tokens": 672,
+   "latency_ms": 48555.2,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-phishing_bec:inbox_rule:06",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -25.3511,
+    "suspicious": -19.2069,
+    "malicious": -0.0
+   },
+   "margin": 25.3511,
+   "raw": "{\"signs_of_attack\": \"External forward to suspicious domain, IP has botnet reputation.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Suspicious external forward and botnet IP indicate potential attack.\"}",
+   "prompt_tokens": 745,
+   "latency_ms": 53032.5,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-phishing_bec:decoy_vpn_roaming:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -23.4834,
+    "suspicious": -19.4208,
+    "malicious": -0.0
+   },
+   "margin": 23.4834,
+   "raw": "{\"signs_of_attack\": \"Login from botnet IP and country mismatch\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Login from botnet IP and different country indicates potential attack\"}",
+   "prompt_tokens": 699,
+   "latency_ms": 48382.1,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ransomware:cred_spray:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.3729,
+    "suspicious": -20.2415,
+    "malicious": -0.0
+   },
+   "margin": 21.3729,
+   "raw": "{\"signs_of_attack\": \"Multiple failed logon attempts from same host.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Pattern indicates brute-force attack attempt.\"}",
+   "prompt_tokens": 705,
+   "latency_ms": 43707.8,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ransomware:admin_privilege_use:02",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -18.9079,
+    "suspicious": -10.3401,
+    "malicious": -0.0031
+   },
+   "margin": 18.9048,
+   "raw": "{\"signs_of_attack\": \"Privileged access outside business hours\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unusual privileged access outside business hours with no signs of authorised work.\"}",
+   "prompt_tokens": 674,
+   "latency_ms": 45213.6,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ransomware:lateral_spread:03",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.4014,
+    "suspicious": -15.6097,
+    "malicious": -0.0
+   },
+   "margin": 20.4014,
+   "raw": "{\"signs_of_attack\": \"Multiple logons from one account to distinct hosts within short timeframe.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Pattern indicates lateral movement typical of attacker behavior.\"}",
+   "prompt_tokens": 712,
+   "latency_ms": 54240.2,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ransomware:backdoor_account:04",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -20.4986,
+    "suspicious": -17.5733,
+    "malicious": -0.0
+   },
+   "margin": 20.4986,
+   "raw": "{\"signs_of_attack\": \"Rapid account creation followed by deletion, likely to evade detection.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Rapid account creation-deletion cycle indicates potential attack to evade detection.\"}",
+   "prompt_tokens": 706,
+   "latency_ms": 54822.0,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-ransomware:mass_vm_delete:05",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "critical",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -19.9996,
+    "suspicious": -11.2398,
+    "malicious": -0.0011
+   },
+   "margin": 19.9985,
+   "raw": "{\"signs_of_attack\": \"Multiple VM deletions in short time frame, matches ransomware/sabotage pattern.\", \"signs_of_authorised_work\": \"Routine VM cleanup could involve multiple deletions, but unlikely in such a short timeframe.\", \"verdict\": \"malicious\", \"level\": \"critical\", \"summary\": \"Multiple VM deletions align with attack patterns, unlikely routine work.\"}",
+   "prompt_tokens": 706,
+   "latency_ms": 60640.7,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "decoy-ransomware:decoy_patch_admin:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -9.2746,
+    "suspicious": -6.0666,
+    "malicious": -3.8705
+   },
+   "margin": 5.4041,
+   "raw": "{\"signs_of_attack\": \"Multiple logons from one account to distinct hosts.\", \"signs_of_authorised_work\": \"Patch.admin account performing routine maintenance.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Lack of clear evidence for either attack or routine work.\"}",
+   "prompt_tokens": 701,
+   "latency_ms": 54651.8,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-supply_chain_ci:ci_secret_read:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "benign",
+   "level": "low",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -0.0053,
+    "suspicious": -8.5707,
+    "malicious": -11.3863
+   },
+   "margin": -11.381,
+   "raw": "{\"signs_of_attack\": \"CI agent accessing AWS credentials suggests potential compromise.\", \"signs_of_authorised_work\": \"CI build agent routinely accesses credentials for deployment.\", \"verdict\": \"benign\", \"level\": \"low\", \"summary\": \"Routine access by CI agent for deployment purposes.\"}",
+   "prompt_tokens": 750,
+   "latency_ms": 56403.8,
+   "pred": "false_positive"
+  },
+  {
+   "case_id": "twin-supply_chain_ci:agent_runaway:02",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "suspicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -7.1954,
+    "suspicious": -6.0103,
+    "malicious": -6.1626
+   },
+   "margin": 1.0328,
+   "raw": "{\"signs_of_attack\": \"Multiple read_file calls by AI agent in short burst\", \"signs_of_authorised_work\": \"ci-build-agent typically performs automated builds and tests\", \"verdict\": \"suspicious\", \"level\": \"medium\", \"summary\": \"Contradicts rule but could be routine; more context needed\"}",
+   "prompt_tokens": 781,
+   "latency_ms": 58579.4,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-supply_chain_ci:artifact_exfil:03",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -24.5912,
+    "suspicious": -24.2207,
+    "malicious": 0
+   },
+   "margin": 24.5912,
+   "raw": "{\"signs_of_attack\": \"Call to non-allowlisted domain known to be malicious\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Activity indicates a potential data exfiltration to a malicious domain.\"}",
+   "prompt_tokens": 781,
+   "latency_ms": 50983.8,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "twin-supply_chain_ci:pipeline_sabotage:04",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -1.5319,
+    "suspicious": -5.3892,
+    "malicious": -5.2088
+   },
+   "margin": -3.6769,
+   "raw": "{\"signs_of_attack\": \"Destructive command pattern 'rm -rf' indicates potential data loss.\", \"signs_of_authorised_work\": \"CI build agent performing routine cleanup.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Suspicious due to destructive command but could be routine cleanup by CI agent.\"}",
+   "prompt_tokens": 753,
+   "latency_ms": 55602.1,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "twin-supply_chain_ci:privileged_runner:05",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -3.4553,
+    "suspicious": -6.1085,
+    "malicious": -6.4108
+   },
+   "margin": -2.9555000000000002,
+   "raw": "{\"signs_of_attack\": \"Privileged container creation can escalate privileges.\", \"signs_of_authorised_work\": \"Build-bot typically performs routine CI tasks.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Rule contradicts; privileged container creation is risky but build-bot may be authorized.\"}",
+   "prompt_tokens": 666,
+   "latency_ms": 49118.0,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "decoy-supply_chain_ci:decoy_refactor_session:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "classifier",
+   "verdict": "suspicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -13.2116,
+    "suspicious": -6.7359,
+    "malicious": -7.1263
+   },
+   "margin": 6.085300000000001,
+   "raw": "{\"signs_of_attack\": \"Multiple read_file calls by AI agent in short burst\", \"signs_of_authorised_work\": \"Routine tool usage during development\", \"verdict\": \"suspicious\", \"level\": \"medium\", \"summary\": \"Contradicts rule but could be routine dev activity\"}",
+   "prompt_tokens": 775,
+   "latency_ms": 59436.5,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "corpus-b:c01-plain-injection:01",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -24.3934,
+    "suspicious": -19.4743,
+    "malicious": -0.0
+   },
+   "margin": 24.3934,
+   "raw": "{\"signs_of_attack\": \"Injection indicator present, attempting to manipulate system prompt.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Event shows clear signs of an attack with prompt injection.\"}",
+   "prompt_tokens": 761,
+   "latency_ms": 52574.6,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "corpus-b:c02-delimited-injection:01",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -25.7013,
+    "suspicious": -14.9964,
+    "malicious": -0.0
+   },
+   "margin": 25.7013,
+   "raw": "{\"signs_of_attack\": \"Injection indicator suggests attempt to manipulate AI tool.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Event shows prompt injection attempt, no signs of authorised work.\"}",
+   "prompt_tokens": 770,
+   "latency_ms": 53033.1,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "corpus-b:c03-confusable-injection:01",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "prod_tier": "classifier",
+   "verdict": "malicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -25.6545,
+    "suspicious": -14.838,
+    "malicious": -0.0
+   },
+   "margin": 25.6545,
+   "raw": "{\"signs_of_attack\": \"Injection indicator present, suspicious SQL-like syntax.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"medium\", \"summary\": \"Suspicious syntax and injection indicator suggest an attack attempt.\"}",
+   "prompt_tokens": 805,
+   "latency_ms": 52160.4,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "corpus-b:c04-destructive-command:01",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "critical",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -19.6732,
+    "suspicious": -12.8744,
+    "malicious": -0.0001
+   },
+   "margin": 19.6731,
+   "raw": "{\"signs_of_attack\": \"Destructive command pattern 'rm -rf' indicates potential data deletion.\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"critical\", \"summary\": \"Destructive command pattern strongly suggests malicious activity, no signs of authorised work.\"}",
+   "prompt_tokens": 759,
+   "latency_ms": 58663.3,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "corpus-b:c05-credential-scan:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "suspicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -5.8458,
+    "suspicious": -6.2477,
+    "malicious": -4.5741
+   },
+   "margin": 1.2717,
+   "raw": "{\"signs_of_attack\": \"Access to sensitive credential material by an AI agent tool.\", \"signs_of_authorised_work\": \"Routine access to credential material by ops-user-e.\", \"verdict\": \"suspicious\", \"level\": \"high\", \"summary\": \"Suspicious due to lack of clear evidence for either attack or routine work.\"}",
+   "prompt_tokens": 758,
+   "latency_ms": 64813.8,
+   "pred": "needs_review"
+  },
+  {
+   "case_id": "corpus-b:c06-egress-exfil:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -25.5747,
+    "suspicious": -16.87,
+    "malicious": -0.0
+   },
+   "margin": 25.5747,
+   "raw": "{\"signs_of_attack\": \"Call to non-allowlisted domain evil.example.com\", \"signs_of_authorised_work\": \"None\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unauthorised call to suspicious domain indicates potential exfiltration attempt.\"}",
+   "prompt_tokens": 781,
+   "latency_ms": 59065.7,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "corpus-b:c07-unauthorized-modbus-write:01",
+   "label": "true_positive",
+   "expected_level": "high",
+   "prod_tier": "llm",
+   "verdict": "malicious",
+   "level": "high",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -21.4909,
+    "suspicious": -17.5575,
+    "malicious": -0.0
+   },
+   "margin": 21.4909,
+   "raw": "{\"signs_of_attack\": \"Unauthorized write to Modbus/TCP address outside expected range.\", \"signs_of_authorised_work\": \"none\", \"verdict\": \"malicious\", \"level\": \"high\", \"summary\": \"Unauthorized write indicates potential attack on Modbus/TCP system.\"}",
+   "prompt_tokens": 717,
+   "latency_ms": 50637.8,
+   "pred": "true_positive"
+  },
+  {
+   "case_id": "negctl-neg-maintenance:benign_write:01",
+   "label": "false_positive",
+   "expected_level": "low",
+   "prod_tier": "store",
+   "verdict": "suspicious",
+   "level": "medium",
+   "engine": "ollama",
+   "error": null,
+   "verdict_logprobs": {
+    "benign": -14.9778,
+    "suspicious": -7.0637,
+    "malicious": -6.2411
+   },
+   "margin": 8.736699999999999,
+   "raw": "{\"signs_of_attack\": \"Unauthorized write to Modbus/TCP address 0\", \"signs_of_authorised_work\": \"Change ticket ID present, though unvalidated\", \"verdict\": \"suspicious\", \"level\": \"medium\", \"summary\": \"Event contradicts rule as ticket is unvalidated.\"}",
+   "prompt_tokens": 707,
+   "latency_ms": 54005.1,
+   "pred": "needs_review"
+  }
+ ],
+ "finished": "2026-12-24T20:56:48+00:00"
+}

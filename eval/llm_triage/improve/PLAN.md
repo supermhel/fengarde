@@ -90,4 +90,58 @@ looks better here than it is.
 
 ## Deviations
 
-None yet.
+1. **S3 broke off after 12 cases.** The background command reached its two-hour limit. The partial record is
+   `results/dev_S3_qwen2.5-14b_broken-off.json`; S3 was repeated once in full with the same code.
+2. **Temperature 0 did not make the answers identical.** On those 12 cases the two S3 runs agree on 11 verdicts, and
+   only 5 answers are the same word for word. Differences of one or two cases between steps mean nothing.
+3. **The recorded probability of `suspicious` is too low in all files.** The model starts the word with the token `s`,
+   and the runner ignored one-letter tokens. Verdicts and the measures below do not use that value. The runner was
+   corrected after the last run; the files were not changed.
+4. **Two columns in `RESULTS.md` were added after the runs:** the comparison of cases with the same rule and source, and
+   the best possible line. They describe, they decide nothing.
+
+## Result
+
+Numbers: [`RESULTS.md`](RESULTS.md). **The best step, S3, gets 29 of 54 right and abstains on 19 (35 %). The bar needs 45
+and under 20 %. By the reading fixed above: not reachable with these changes.**
+
+- **S1 (verdict rules)** cut the abstentions from 49 to 13, so the prompt did cause most of them. The model then called
+  23 of 44 attacks benign. It invents the authorisation it was asked to find: "ci-runner ... is likely part of an
+  automated CI/CD pipeline" is its reason on an attacker's lateral movement.
+- **S2 (rule facts)** raised the attacks found on count rules from 2 to 7 of 16. Single-event rules did not gain (7 and
+  6 of 28), and 2 instead of 1 false alarms were called malicious.
+- **S3 (evidence first)** helped most: 29 of 44 attacks found, 3 called benign. It recognised none of the 10 false
+  alarms; 3 were called malicious and 7 got `suspicious`.
+- S3 is above the stub (13 of 54) on these cases. Its Fisher p of 0.04 is one of four such tests and would not survive
+  a correction for that, and J is below 0 because it recognises no false alarm.
+
+**So the prompt and the missing count explain much of the abstaining, and fixing them does not give the model
+judgement.** In every step it orders an attack and a false alarm of the same rule and source about as well as a coin
+(5 to 8 of 13 pairs).
+
+## Step 4: can a model of this size reach the bar?
+
+**No, not with the input it gets today.** That is a judgement from these runs, not a proof: one model of this size, four
+prompts, 54 cases, 10 of them false alarms.
+
+- Moving the line between the verdicts does not help. Even a line chosen with the answers known gets 44 or 45 of 54,
+  the level of always answering `malicious`.
+- What separates the 10 false alarms from the attacks is mostly not in the event. In both impossible-travel pairs the
+  attack and the false alarm are a successful login from another country, and in each false alarm the address even has a
+  botnet reputation. The two ticketed Modbus writes each carry a ticket number that nobody has checked.
+- For the same reason a larger model alone is not expected to clear the bar. That is not measured.
+
+**What would be needed, in this order**
+
+1. **Facts an analyst would look up**, sent with the alert: the role of the host and the account (known scanner, patch
+   or jump host, service account and its usual work), whether a change ticket is valid, and what is normal for this
+   user. WS-6 inventory is the natural source for the host role. This changes the `ai.requests` contract and needs a
+   design first.
+2. **The rule's count in the request** (S2) **and evidence before the verdict** (S3), as part of that change. The S3
+   prompt is the best starting point so far. It is not proposed as the new default.
+3. **More false alarms in the test set.** With 10, one case more or less decides whether the bar is met, and always
+   answering `malicious` already scores 81.5 %.
+4. **Then a larger model on that same input**, to see whether size adds anything.
+
+The unseen cases remain unused. S3 is 16 cases short of the bar on known cases, so a final run on them would not be
+worth spending now.

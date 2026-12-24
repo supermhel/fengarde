@@ -10,6 +10,7 @@ instead of the model. Results and caveats: [`RESULTS.md`](RESULTS.md) (generated
 | `run_eval.py` | Sends each case through the real `AiWorker.handle()`; scores accuracy (Wilson CI), per-class precision/recall, confusion matrix, abstain/error/stub share, severity, latency. Each result JSON records `provenance`: `git_head`, `git_dirty` (a tracked file differs from HEAD; untracked files ignored; both `null` outside a git checkout) and the exact `argv`, taken before the first case runs. Results committed before this field have none. |
 | `render_results.py` | Renders `RESULTS.md` from `results/*.json`. |
 | `PLAN_qwen2.5-14b.md` | Plan, deviations and result of the `qwen2.5:14b` run (2026-12-24); the plan was committed before the run. |
+| `improve/` | Development runs with `qwen2.5:14b` (2026-12-24): why it abstains and three prompt and input changes. Best step 29 of 54, bar missed; counts for no claim. |
 | `test_llm_triage_eval.py` | Zero-infra contract tests (stub + loopback fake Ollama). Wired in `run_all_tests.sh`. |
 
 ```sh

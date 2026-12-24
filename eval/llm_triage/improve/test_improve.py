@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import analyse_abstentions as aa  # noqa: E402
+import render_improve  # noqa: E402
 import run_improve as ri  # noqa: E402
 
 CASES = ri.run_eval.load_cases()["cases"]
@@ -74,7 +75,7 @@ class Scoring(unittest.TestCase):
 
     def test_verdict_probs(self):
         lp = [{"token": t} for t in ('{"', "verdict", '":', ' "')] + [
-            {"token": "s", "top_logprobs": [{"token": "sus", "logprob": -0.1}, {"token": "mal", "logprob": -2.0}]}]
+            {"token": "s", "top_logprobs": [{"token": "s", "logprob": -0.1}, {"token": "sus", "logprob": -7.0}, {"token": "mal", "logprob": -2.0}]}]
         self.assertEqual(ri.verdict_probs(lp), {"benign": None, "suspicious": -0.1, "malicious": -2.0})
         self.assertEqual(ri.margin(ri.verdict_probs(lp)), 23.0)
         self.assertIsNone(ri.verdict_probs([]))
@@ -89,6 +90,9 @@ class Records(unittest.TestCase):
             if d["complete"]:
                 self.assertEqual(ri.run_eval.score(d["rows"]), d["metrics"], f.name)
                 self.assertEqual(ri.judgement(d["rows"]), d["judgement"], f.name)
+
+    def test_results_page_is_current(self):
+        self.assertEqual((HERE / "RESULTS.md").read_text(encoding="utf-8"), render_improve.render())
 
     def test_no_recorded_abstention_was_made_by_our_code(self):
         for name, r in aa.analyse()["runs"].items():

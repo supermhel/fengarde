@@ -111,7 +111,7 @@ def verdict_probs(logprobs: list[dict] | None) -> dict | None:
             for alt in tok.get("top_logprobs") or []:
                 t = alt["token"].strip().strip('"').lower()
                 for v in VERDICTS:
-                    if len(t) >= 2 and v.startswith(t) and (best[v] is None or alt["logprob"] > best[v]):
+                    if t and v.startswith(t) and (best[v] is None or alt["logprob"] > best[v]):
                         best[v] = round(alt["logprob"], 4)
             return best
         seen += tok["token"]
