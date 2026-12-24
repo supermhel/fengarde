@@ -214,10 +214,13 @@ ws10-sealer`) and do the same check before starting it again.
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
 - **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
-  and 160,000 leaves; reopening peaks at the 1 MiB read buffer either way.
-- **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint, and 8,192 bytes per
-  log for `tail.sig`. One more fsync per batch and per checkpoint (measured below, The signed tail). Nothing is
-  pruned, as ADR-013 keeps the log.
+  and 160,000 leaves; for bare hashes, reopening peaks at the 1 MiB
+  read buffer either way.
+- **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, 8,192 bytes per log for `tail.sig`, plus the
+  per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
+  leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
+  checkpoint (`test_tile_store.py --bench-docs`). One more fsync per batch and
+  per checkpoint (measured below, The signed tail). Nothing is pruned, as ADR-013 keeps the log.
 - **Open files:** one per tenant log, because `tail.sig` stays open, and a few more for a moment. The limit is `nofile`.
   Compose sets it to 16,384, enough for the 10,000 tenants that an allow-list may name; without Compose set it yourself
   (`ulimit -n`; not looked up on Windows). WS-10 keeps 64 files free for the rest. With more logs than that allows, a
@@ -225,17 +228,28 @@ ws10-sealer`) and do the same check before starting it again.
   many is not acked and comes again; the other tenants go on.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
-  for a checkpoint, see Deferred signing above): 8 to 28 ms
-  at a million leaves with one checkpoint per 10,000 leaves (100 lines). Below about 167 leaves/s the 60 s
-  policy cuts more: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB)
-  **[estimate]**, which the fast open scans once and the background verify checks one signature each; that
-  case is not measured. What grows with the log is the time until it **vouches**: the background verify re-reads
-  every leaf, 3.5 to 5.3 s per million leaves (the full open, used after a fallback or a reopen, 3.9 to 6.9 s;
-  three runs on a development laptop, 2026-12-15, 1 MiB peak; reproduce with
-  `python services/ws10-sealer/test_tile_store.py --bench 1000000`). At about 2 leaves per event that is up to
-  about 14 s per day of history at 10 events/s and 140 s per day at 100 events/s **[estimate]**: after a year,
-  about 85 minutes or 14 hours, during which no checkpoint is signed (the leaves are fsynced and receipted).
-  The periodic re-check takes as long again, plus its pauses, once a day by default.
+  for a checkpoint, see Deferred signing above): 30 to 60 ms
+  at 100,000 document leaves. Below about 167 leaves/s the 60 s policy cuts more checkpoints than one per 10,000
+  leaves: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB) **[estimate]**,
+  which the fast open scans once. What grows with the log is the time until it **vouches**: the background verify
+  re-reads every leaf and recomputes the per-document map. Measured CPU time (one Windows development laptop,
+  2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs 100000`): per million leaves about 100 s
+  at 10,000 leaves and 180 s at 100,000 (10,000 per checkpoint, every leaf a new document), 240 s at 100,000 with
+  two leaves per document and 1,200 per checkpoint, 380 s with every leaf new and 1,000 per checkpoint (one run). The
+  full open, used after a fallback or a reopen, takes about as long. The cost per leaf grows with the log. At
+  10 events/s and 240 s per million: about 7 minutes for a day of history, 3.5 hours for a month and at least 1.75 days for a
+  year **[estimate]**, more likely low than high (nothing above 100,000 leaves measured by this), during which no
+  checkpoint is signed (the leaves are fsynced and receipted). A restart starts the verify over. The figures of 3.5
+  to 5.3 s per million given here before were measured on bare hashes (`--bench`), without the map. The verify also needs
+  working memory for the map: with 10,000 document leaves per checkpoint, `tracemalloc` peaked at 17 to 20 MiB at
+  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). The spread depends on when Python's cyclic garbage
+  collector frees earlier checkpoints' records; not measured beyond 40,000.
+- **The periodic re-check** takes as long again, plus its pauses, while signing goes on. One thread verifies one
+  log at a time, and a log is due `SEAL_REVERIFY_S` after its last full verify **finished**, so a run longer than
+  that neither overlaps nor queues nor is skipped: the re-checks just come less often, and every other log's waits
+  for it (as does the retry of a log with an I/O error). At 10 events/s a run passes one day at about 360 million
+  leaves, about seven months of history, or earlier **[estimate]**. How much the verify slows ingest meanwhile
+  is not measured.
 - **Reopening a poisoned log** (a failed write or fsync, above), and the reopen that rebuilds a `nodes.bin`
   found wrong at start, re-read and re-verify that tenant's whole log in full, while holding the service lock: every tenant's leaves wait for that time, and a disk that keeps
   failing repeats it on each retry.
@@ -355,7 +369,8 @@ file or the checkpoint. The tenant's directory is the one whose `tenant` file ho
 **If the reason is `signature does not verify (key id ...)`, check the trusted keys first,** and leave the log where it is.
 Without a retired key in `SEAL_TRUSTED_KEYS_FILE` an intact log is refused too. The key id is the one that `keygen.py`
 and the log line `sealer started` printed while that key was in use. Add its public key to the file and run the command
-again. If that key is configured and the reason stays, the checkpoint line was changed: go on as below.
+again. If that key is configured and the reason stays (the checkpoint line was changed), or if the key id was never yours,
+go on as below.
 
 For any other reason (`The files of this log do not fit together`; for example `inputs.log stops after 7 leaves, but
 checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are two ways on:
