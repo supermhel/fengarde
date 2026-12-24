@@ -250,9 +250,9 @@ class _WatchedBus:
 
 
 def _log_beside(write: Callable[[], Any]) -> None:
-    """Run ``write`` (log lines before an exit) on a side thread and wait at most
-    EXIT_GRACE_S. With a full output pipe (a stalled log reader) a write never
-    returns, and it must not keep the exit from happening."""
+    """Run ``write`` (log lines of a path nothing watches: a restart, an exit) on
+    a side thread and wait at most EXIT_GRACE_S. With a full output pipe (a
+    stalled log reader) a write never returns, and it must not stop the caller."""
     writer = threading.Thread(target=write, name="bus-exit-log", daemon=True)
     writer.start()
     writer.join(EXIT_GRACE_S)
@@ -412,16 +412,20 @@ def supervise(attempt: Callable[[threading.Event], None], *,
             _log_beside(_last_words)
             on_give_up()
             return
-        if error is not None:
-            traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
         delay = backoff_delay(status.consecutive_failures, backoff_initial_s, backoff_max_s)
         status.last_backoff_s = delay
         status.restarts += 1
-        # The error class only: an exception text can name the bus host and
-        # port (runner.py HEALTH-N2). The traceback above went to stderr.
-        log.warn("bus consumer died; restarting after back-off",
-                 restart=status.restarts, failures_in_a_row=status.consecutive_failures,
-                 error_class=status.last_error_class, backoff_s=delay)
+
+        def _restart_words(error: BaseException | None = error, delay: float = delay) -> None:
+            if error is not None:
+                traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
+            # The error class only: an exception text can name the bus host and
+            # port (runner.py HEALTH-N2). The traceback went to stderr.
+            log.warn("bus consumer died; restarting after back-off",
+                     restart=status.restarts, failures_in_a_row=status.consecutive_failures,
+                     error_class=status.last_error_class, backoff_s=delay)
+
+        _log_beside(_restart_words)  # nothing watches the supervisor here
         if wait(delay):
             return
 
@@ -447,7 +451,8 @@ def _env_float(name: str, default: float) -> float:
     except ValueError:
         value = math.nan
     if not math.isfinite(value) or value < 0:
-        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        _log_beside(lambda: log.warn("ignoring invalid setting; using the default",
+                                     name=name, default=default))
         return default
     return value
 
@@ -463,7 +468,8 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         value = math.nan
     if not math.isfinite(value) or value < 0 or value != int(value):
-        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        _log_beside(lambda: log.warn("ignoring invalid setting; using the default",
+                                     name=name, default=default))
         return default
     return int(value)
 

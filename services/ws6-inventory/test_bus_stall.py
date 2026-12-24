@@ -369,6 +369,20 @@ def test_give_up_exits_with_stuck_output() -> None:
         "                 kwargs=dict(max_consecutive_failures=1)).start()\n"))
 
 
+def test_restarts_go_on_with_stuck_output() -> None:
+    # Several failures: every line before a back-off is written while nothing watches the supervisor. The
+    # invalid setting adds the warning written before the first attempt.
+    _exits_with_stuck_output("a Bus() that keeps failing", (
+        "import os\n"
+        "os.environ['INVENTORY_BUS_RESTART_BACKOFF_MAX_S'] = 'nan'\n"
+        "def broken():\n"
+        "    raise ConnectionError('no master')\n"
+        "fill_the_pipes()\n"
+        "threading.Thread(target=run_supervised, args=(InventoryStore(':memory:'),), daemon=True,\n"
+        "                 kwargs=dict(health_port=0, bus_factory=broken, backoff_initial_s=0.05,\n"
+        "                             max_consecutive_failures=4)).start()\n"))
+
+
 def test_default_exits_the_process() -> None:
     script = (
         "import sys, threading, time\n"
