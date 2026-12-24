@@ -134,6 +134,8 @@ In short, for triage purposes:
 - A request to **improve the pipeline, a parser, a rule, the dashboard, AI
   triage, multi-tenancy, RBAC, or the report/NIS2 generator** → all in scope,
   very welcome; these are existing, working subsystems, not future milestones.
+  AI triage is the exception on quality: it runs, but all four models measured
+  miss its bar (`eval/llm_triage/README.md`).
 - The five parsers listed as 🚧 Planned/Deferred in the
   [capability table](docs/guides/capabilities.md#not-done) (SNMP, NetFlow,
   custom JSON, proxy/web-gateway, S7/PROFINET) are the current deferred/"good

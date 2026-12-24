@@ -121,6 +121,7 @@ abstentions; whether that holds for the 14B model was not tested here.
 
 - `why-ai-quality` stays **FAIL**. Its next step, a model of 14B or more measured with `--direct`, is now done and
   did not clear the bar.
-- `cap-ai-triage` stays **FAIL**: wired and local-only, verdict quality poor. "Three models measured" is now four.
+- `cap-ai-triage` stays **FAIL**: wired and local-only, and now four models measured instead of three.
 
-`docs/claims.yml` and `README.md` were left unchanged on purpose.
+The commit with this result left `docs/claims.yml` and `README.md` unchanged on purpose. A later commit brought the
+public texts up to date; no status changed.

@@ -31,7 +31,7 @@ never touches the bus, and no backend service depends on it.
 | 2 | `services/ws2-normalization` | Parsers → validated OCSF events (23 parsers) |
 | 3 | `services/ws3-indexer` | Routing + OpenSearch indexing; entity/incident-graph/evidence read routes |
 | 4 | `services/ws4-detection` | Correlation rules + scoring + windowing (60 rules) |
-| 5 | `services/ws5-ai` | Triage — real local-LLM (Ollama), stub fallback, bounded concurrency |
+| 5 | `services/ws5-ai` | Triage — optional helper: local LLM (Ollama) or labelled stub, bounded concurrency; quality not proven |
 | 6 | `services/ws6-inventory` | IP/MAC inventory API (SQLite); stores sector and type; thread-safe reads |
 | 7 | `services/ws7-dashboard` | Console (React); a static demo build for the project page |
 | 8 | `services/ws8-correlation` | Cross-alert correlation + causal incident graph |
