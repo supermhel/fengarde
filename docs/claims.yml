@@ -1638,7 +1638,7 @@ claims:
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
-  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (medians of the slower run), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
+  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (the slower median of each stage), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
   quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"

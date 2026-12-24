@@ -118,8 +118,8 @@ python tools/fengarde_bench.py --events 20000 --mixed             # older one-sh
 
 | Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
 |---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~12,800 in the slower run: 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~12,800 in the slower run: 12,891 / 14,243 (0.04 ms / 0.13 ms) |
+| WS-2 normalize, events/s (p50 / p95 per event) | ~12,800 (slower median): 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~12,800 (slower median): 12,891 / 14,243 (0.04 ms / 0.13 ms) |
 | End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.4 ms, p95 1.15 / 1.47 ms) |
 | End to end, unpaced ceiling | 5,241 / 4,744 events/s (range of all six repeats 4,481-6,266) |
 | Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 1,645 / 1,600 events/s |
