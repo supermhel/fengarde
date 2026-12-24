@@ -1,0 +1,33 @@
+# Vector (Linux) journald -> FENGARDE HTTPS ingest with a client certificate, no token. Run live on Linux containers 2026-12-24 (docs/reports/real-syslog-senders-2026-12-24.md).
+# The input is that of vector-journald.toml; its notes apply. ws1's certificate must carry the address or name used in uri (subjectAltName).
+[sources.journal]
+type = "journald"
+
+[sources.journal.include_matches]
+SYSLOG_IDENTIFIER = ["sshd", "sshd-session", "sshd-auth"]
+
+[transforms.to_line]
+type = "remap"
+inputs = ["journal"]
+source = '''
+msg = replace(string!(.message), "\n", "#012")
+line = join!(["<38>", format_timestamp!(.timestamp, format: "%b %e %H:%M:%S"), " ", string!(.host), " sshd[", string!(._PID), "]: ", msg], separator: "")
+. = {"message": line}
+'''
+
+[sinks.fengarde]
+type = "http"
+inputs = ["to_line"]
+uri = "https://192.0.2.10:8555/v1/ingest?source_type=generic_syslog&format=ndjson"
+method = "post"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+tls.ca_file = "/etc/fengarde-tls/server-ca.pem"
+tls.crt_file = "/etc/fengarde-tls/sender.pem"
+tls.key_file = "/etc/fengarde-tls/sender.key"
+request.headers = { "X-Fengarde-Source" = "web01" }
+# at most 1000 records in one request and one request per second: ws1 takes 2000 records per second, answers 429 to a
+# request that goes over that, and Vector then sends the whole request again
+batch.max_events = 1000
+request.rate_limit_num = 1
+request.rate_limit_duration_secs = 1

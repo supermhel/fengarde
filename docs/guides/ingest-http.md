@@ -262,7 +262,8 @@ type = "http"
 inputs = ["parsed"]
 uri = "http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog"
 method = "post"
-encoding.codec = "ndjson"
+encoding.codec = "json"
+framing.method = "newline_delimited"
 auth.strategy = "bearer"
 auth.token = "${FENGARDE_INGEST_TOKEN}"
 ```
@@ -276,9 +277,26 @@ Fluent Bit:
     host       127.0.0.1
     port       8554
     uri        /v1/ingest?source_type=windows_eventlog
-    format     ndjson
+    format     json_lines
     header     Authorization Bearer ${FENGARDE_INGEST_TOKEN}
 ```
+
+Until 2026-12-24 these two said `encoding.codec = "ndjson"` and `format ndjson`. Vector 0.64.0 refuses to start with the first;
+Fluent Bit 5.2.2 takes the second, logs `unrecognized 'format' option` once and sends msgpack, which ws1 cannot read. Vector also
+needs `VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true` to put the token in ([shipping/n8n.md](shipping/n8n.md)).
+
+**Keep a request under both limits**, 1 MiB (`INGEST_HTTP_MAX_BODY_BYTES`) and 2000 records (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). A
+shipper that catches up after an outage or a burst sends more in one request. ws1 answers `413` or `429`, the shipper sends the
+same request again, and a `429` stores the first records of the request once more on every try. Measured with 5,000 lines at once:
+
+| Shipper | Settings that worked (5,000 of 5,000, no duplicate) |
+|---|---|
+| Vector `http` sink | `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` |
+| Fluent Bit `systemd` input | `Max_Entries 500` in `[INPUT]` with `Flush 1` in `[SERVICE]` |
+| Fluent Bit `tail` input | no setting of its own found that keeps a request small. Raise ws1's limits: `INGEST_HTTP_MAX_BODY_BYTES=8388608` and `INGEST_HTTP_MAX_EVENTS_PER_SEC=20000` |
+
+`infra/docker-compose.yml` does not pass these two on; set them in a file of your own as shown in
+[syslog-tcp.md](syslog-tcp.md#framing-syslog_tcp_framing).
 
 Filebeat→curl equivalent (or use `output.elasticsearch`-style custom output
 plugins that push HTTP):
@@ -290,7 +308,7 @@ curl -X POST "http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog" \
 ```
 
 What each recipe does and does NOT cover, per source, is tracked in
-`docs/guides/shipping/` (WP-1.4, forthcoming).
+[shipping/](shipping/README.md).
 
 ## Environment
 

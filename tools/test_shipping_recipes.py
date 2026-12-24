@@ -101,6 +101,21 @@ CONFIGS = {
     "rsyslog-relay.conf": ("network-gear.md", None),
     "syslog-ng-forward.conf": ("network-gear.md", None),
     "syslog-ng-relay.conf": ("network-gear.md", None),
+    "rsyslog-forward-rfc5424.conf": ("network-gear.md", None),
+    "syslog-ng-forward-rfc5424.conf": ("network-gear.md", None),
+    "rsyslog-tls.conf": ("tls-senders.md", None),
+    "syslog-ng-tls.conf": ("tls-senders.md", None),
+    "fluent-bit-journald-tls.conf": ("tls-senders.md", "linux-sshd.fluentbit-journald.json"),
+    "vector-journald-tls.toml": ("tls-senders.md", "linux-sshd.vector.syslog.txt"),
+}
+#: The `*-tls.*` configs go to ws1's client-certificate listeners: what their output must hold besides the port. A missing
+#: line would mean a sender that does not check ws1's certificate, sends none of its own, or uses the wrong framing.
+TLS_OUTPUT = {
+    "rsyslog-tls.conf": ('TCP_Framing="octet-counted"', 'StreamDriverMode="1"', 'StreamDriverAuthMode="x509/name"',
+                         "StreamDriverPermittedPeers=", "StreamDriver.CAFile=", "StreamDriver.CertFile=", "StreamDriver.KeyFile="),
+    "syslog-ng-tls.conf": ('syslog("', 'transport("tls")', "ca-file(", "cert-file(", "key-file(", "peer-verify(required-trusted)"),
+    "fluent-bit-journald-tls.conf": ("tls              On", "tls.verify       On", "tls.ca_file ", "tls.crt_file ", "tls.key_file "),
+    "vector-journald-tls.toml": ('uri = "https://', "tls.ca_file = ", "tls.crt_file = ", "tls.key_file = "),
 }
 # supporting files that are not shipper configs themselves
 SUPPORT = {"docker_ids.lua": "docker.md", "fluent-bit-docker-parsers.conf": "docker.md", "fluent-bit-n8n-parsers.conf": "n8n.md"}
@@ -231,6 +246,10 @@ def check_config(name: str, text: str, doc_text: str, sample: str | None) -> lis
     m = re.search(r"^\s*URI\s+(\S+)", out, re.M) or re.search(r'^\s*uri\s*=\s*"([^"]+)"', out, re.M)
     pm = re.search(r'(?i)\bport\s*[=( ]\s*"?(\d+)', out) or re.search(r':(\d{2,5})(?:["/]|$)', out, re.M)
     port = pm.group(1) if pm else None
+    tls = name in TLS_OUTPUT
+    errs += [f"{name}: output lacks {need!r}" for need in TLS_OUTPUT.get(name, ()) if need not in out]
+    if tls and re.search(r"(?i)authorization|verify_(certificate|hostname)\s*=\s*false", out):
+        errs.append(f"{name}: a client-certificate sender needs no token and must check ws1's certificate")
     if m:  # HTTP ingest config
         want = next(c for c in CASES if c[0] == sample)
         uri = urlsplit(m.group(1))
@@ -246,11 +265,15 @@ def check_config(name: str, text: str, doc_text: str, sample: str | None) -> lis
             errs.append(f"{name}: X-Fengarde-Shipper {ship!r} != CASES {want[3]!r}")
         if want[3] is None and ship in ADAPTERS:
             errs.append(f"{name}: label {ship!r} would select a WS-2 adapter the recipe does not claim")
-        if port != "8554":
-            errs.append(f"{name}: output section port {port!r}, recipe claims HTTP ingest 8554")
+        want_port = "8555" if tls else "8554"
+        if port != want_port:
+            errs.append(f"{name}: output section port {port!r}, recipe claims HTTP ingest {want_port}")
         if re.search(r"(?i)authorization|auth\.token", out) and not any(
                 ln.lstrip().startswith("#") and "WARNING" in ln for ln in text.splitlines()[:5]):
             errs.append(f"{name}: sends a bearer token without the cleartext WARNING comment in its first 5 lines")
+    elif tls:  # syslog over TLS
+        if port != "6514" or "6514" not in doc_text:
+            errs.append(f"{name}: output section port {port!r}; recipe claims syslog over TLS on 6514")
     else:  # syslog TCP config
         tm = re.search(r'(?i)\b(?:protocol|transport|mode)\s*[=( ]\s*"?(tcp|udp)', out)
         if port != "5515":
@@ -500,6 +523,9 @@ def main() -> int:
                     ("port moved, decoy in a comment", text.replace("port(5515)", "port(5514)") + "# network(port(5515) transport(\"tcp\"))\n")]  # noqa: E501
         if cfg.name == "vector-journald.toml":
             muts = [("address port moved, decoy in a comment", text.replace(":5515", ":5514") + "# address = 192.0.2.10:5515\n")]
+        if cfg.name in TLS_OUTPUT:
+            muts = [(f"without {need}", text.replace(need, "")) for need in TLS_OUTPUT[cfg.name]]
+            muts.append(("plaintext port", text.replace("6514", "5515").replace("8555", "8554")))
         for label, mutated in muts:
             check(mutated != text and check_config(cfg.name, mutated, doc_text, cfg_sample),
                   f"self-test: {cfg.name} mutation ({label}) not detected")

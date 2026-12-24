@@ -2,7 +2,8 @@
 
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
-> (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
+> (see the [Verification log](README.md#verification-log)). The committed files ran again unchanged on 2026-12-24 with Fluent Bit 5.2.2 and
+> Vector 0.64.0 ([2026-12-24 run](../../reports/real-syslog-senders-2026-12-24.md)). What was not run is stated below. The committed samples are still adapter
 > fixtures / templates, except [linux-sshd-session.journald.json](samples/linux-sshd-session.journald.json), a `journalctl -o json` entry captured in a container (not Fluent Bit output; [sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Parser: `linux_ssh` (class 3002 Authentication). Both paths below declare `generic_syslog`; the sshd identifier makes the
@@ -34,8 +35,10 @@ trusted), not with the time inside the line. The journald adapter rebuilds the R
 Consequences: the first start with `Read_From_Tail Off` (history), a restart without the `DB`, and anything replayed after a ws1 outage all arrive with the time they were received, not the time they happened, which distorts time-window
 detections and any forensic timeline. The parser's time policy is deliberately unchanged. To keep history out of the timeline, start with `Read_From_Tail On` (unverified, see above) and accept that earlier entries are not shipped.
 
-**Backfill and the ingest body cap.** ws1 rejects a request body over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`). A large first batch, which `Read_From_Tail Off` on a host with a big journal can produce, may exceed it
-and be dropped by ws1 with Fluent Bit logging a flush failure. This was measured only for the Windows recipe; for journald it is a risk, not an observation. Raise the cap before a backfill.
+**Bursts, backfill and the ingest limits.** ws1 rejects a request body over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`), and Fluent Bit then sends the same request again and again. Measured 2026-12-24
+(Fluent Bit 5.2.2, 5,000 journal entries at once): with the settings this recipe had before (`Flush 5`, no `Max_Entries`) 1,120 entries arrived and the other 3,880 sat in one request that ws1 refused with `413` on every retry; raising only the
+cap turned the `413` into a `429` (over 2,000 records in one request) and stored part of the entries twice. With `Flush 1` and `Max_Entries 500`, as the file below has it, all 5,000 arrived once, in 10 s. A first start with a long
+history is therefore sent at about 500 entries per second. An entry of 2 KB or more on average would need a smaller `Max_Entries`.
 
 ```ini fluent-bit-journald.conf
 # Fluent Bit (Linux) systemd/journald -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
@@ -43,7 +46,7 @@ and be dropped by ws1 with Fluent Bit logging a flush failure. This was measured
 # Outage handling (measured 2026-11-11, README 'Delivery guarantees'): Retry_Limit no_limits + filesystem storage + a tail DB. Create /var/lib/fluent-bit and make it writable by the Fluent Bit user first.
 [SERVICE]
     storage.path  /var/lib/fluent-bit/storage/
-    Flush        5
+    Flush        1
 
 [INPUT]
     Name               systemd
@@ -55,6 +58,9 @@ and be dropped by ws1 with Fluent Bit logging a flush failure. This was measured
     Read_From_Tail     Off
     DB                 /var/lib/fluent-bit/journald.db
     Strip_Underscores  Off
+    # With Flush 1: at most this many entries in one request, so a burst or the first history stays under ws1's limits
+    # (1 MiB per request, 2000 records per second).
+    Max_Entries        500
     storage.type  filesystem
 
 [OUTPUT]
@@ -74,9 +80,9 @@ and be dropped by ws1 with Fluent Bit logging a flush failure. This was measured
 Sample: [journald sshd failure, schema-derived](samples/linux-sshd.fluentbit-journald.json) (field names per `journal-fields(5)`;
 values representative) -> `linux_ssh`.
 
-**OpenSSH 9.8+ (Debian 13): `sshd-session` / `sshd-auth`.** Since OpenSSH 9.8 the login lines are written by the per-connection helpers, so the journal's `SYSLOG_IDENTIFIER` is `sshd-session` (pre-auth/PAM lines of the
+**OpenSSH 9.8+ (Debian 13): `sshd-session` / `sshd-auth`.** (History: since 2026-12-24 the text sniff takes `sshd-session[pid]:` itself, so plain RFC 3164 syslog from such hosts is read as sshd too.) Since OpenSSH 9.8 the login lines are written by the per-connection helpers, so the journal's `SYSLOG_IDENTIFIER` is `sshd-session` (pre-auth/PAM lines of the
 same attempt may say `sshd-auth`), not `sshd`; only start-up lines (`Server listening ...`) keep `sshd`. A filter on `SYSLOG_IDENTIFIER=sshd` alone therefore shipped none of the login events on such hosts, and the text sniff
-(`sshd[`) would not have matched `sshd-session[pid]:` anyway. Checked 2026-11-07 on `debian:trixie-slim` (OpenSSH 10.0p2, a container with systemd-journald, one failed password login):
+(`sshd[`) did not match `sshd-session[pid]:` at that time. Checked 2026-11-07 on `debian:trixie-slim` (OpenSSH 10.0p2, a container with systemd-journald, one failed password login):
 (1) before the fix the adapter rebuilt `... sshd-session[954]: Failed password for invalid user admin ...` and it resolved to `generic_syslog` (1002); (2) the recipe now filters on `sshd`, `sshd-session` and `sshd-auth`
 (repeated `Systemd_Filter` lines are ORed): Fluent Bit 5.1.5 reading that journal delivered the 2 `sshd` and 5 `sshd-session` entries and none of an unrelated `logger -t` entry (the `sshd`-only filter delivers the 2 start-up lines
 only, which is what the old recipe did); (3) the `fluentbit-journald` adapter maps exactly these two identifiers to the header program `sshd` (after the same identifier validation; any other `sshd-<x>` keeps its own name and a forged one
@@ -84,6 +90,12 @@ is still declined), so the line becomes `... sshd[pid]: Failed password ...` and
 [linux-sshd-session.journald.json](samples/linux-sshd-session.journald.json) is that journal entry as `journalctl -o json` printed it (captured in a container, the host name is the container id; the source address is the loopback
 address of the test login). It is journald output, not Fluent Bit output; the field names are the ones the `systemd` input emits. Fluent Bit's `Systemd_Filter` is on the identifier, so it also delivered the `ssh@...service` and `session-cN.scope` entries (33 of 33 in the 2026-11-11 run, 14 resolved to `linux_ssh`, 19 to `generic_syslog`: listener, `Connection closed`, `pam_unix` check, session-opened and disconnect lines). Not covered: other distributions, and the
 Fluent Bit output itself being posted live for this sample.
+
+## Plain syslog: rsyslog and syslog-ng
+
+A host that already runs one of the two needs no extra shipper: [network-gear.md](network-gear.md#proxmox-host-forwards-itself) has the
+forwarding files (all messages, not only sshd), and [tls-senders.md](tls-senders.md) the ones with TLS and a client certificate, also
+for Fluent Bit and Vector.
 
 ## Vector -> TCP syslog 5515
 
@@ -112,7 +124,8 @@ SYSLOG_IDENTIFIER = ["sshd", "sshd-session", "sshd-auth"]
 type = "remap"
 inputs = ["journal"]
 source = '''
-msg = string!(.message)
+# one line per event: a message of several lines would otherwise arrive as several frames
+msg = replace(string!(.message), "\n", "#012")
 .message = join(["<38>", format_timestamp!(.timestamp, format: "%b %e %H:%M:%S"), " ", string!(.host), " sshd[", string!(._PID), "]: ", msg], separator: "")
 '''
 
@@ -126,8 +139,8 @@ encoding.codec = "text"
 
 Sample: [the line this remap is meant to produce](samples/linux-sshd.vector.syslog.txt) -> `linux_ssh`. It is the body the
 `fluentbit-journald` adapter produces for the journald fixture with the remap's `<38>` PRI prepended (the adapter emits no PRI; this
-remap does; `.host` fills the host slot and the program slot is the hardcoded `sshd`). The test asserts that equality. A real Vector
-emission was never captured.
+remap does; `.host` fills the host slot and the program slot is the hardcoded `sshd`). The test asserts that equality. Vector
+0.64.0 wrote lines of this shape in the 2026-12-24 run.
 
 ## Not covered
 

@@ -2,7 +2,8 @@
 
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
-> (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
+> (see the [Verification log](README.md#verification-log)). The committed files ran again unchanged on 2026-12-24 with rsyslog 8.2610.0 and
+> syslog-ng 4.13.1 ([2026-12-24 run](../../reports/real-syslog-senders-2026-12-24.md)). What was not run is stated below. The committed samples are still adapter
 > fixtures / templates; none of this recipe's samples is a capture ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Path: syslog TCP 5515 ([../syslog-tcp.md](../syslog-tcp.md)), declared `generic_syslog` by the listener. The listener default is
@@ -23,6 +24,7 @@ listener is plaintext and unauthenticated: firewall it. The IP `192.0.2.10` is a
 
 ```ini rsyslog-forward.conf
 # /etc/rsyslog.d/fengarde.conf  (Proxmox host or any Linux box) -- Linted and run live on Linux containers 2026-11-05 (README Verification log).
+# The RFC 3164 date has no time zone and ws2 reads it as UTC: on a host that does not run on UTC use rsyslog-forward-rfc5424.conf.
 # "traditional" = LF-delimited, matches the FENGARDE TCP listener default (SYSLOG_TCP_FRAMING=newline).
 # 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 *.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp"
@@ -30,13 +32,51 @@ listener is plaintext and unauthenticated: firewall it. The IP `192.0.2.10` is a
 ```
 
 ```ini syslog-ng-forward.conf
-# syslog-ng on a Proxmox host or any Linux box -- Linted and run live on Linux containers 2026-11-05 (README Verification log).
-# Observed (syslog-ng 4.12.0): network(transport("tcp")) sends LF-terminated frames, matching the FENGARDE default; no framing option needed.
+# syslog-ng on a Proxmox host or any Linux box -- Run live on Linux containers 2026-12-24 (docs/reports/real-syslog-senders-2026-12-24.md).
+# The RFC 3164 date has no time zone and ws2 reads it as UTC: on a host that does not run on UTC use syslog-ng-forward-rfc5424.conf.
+# Does your syslog-ng.conf already have a source with system() and internal() (Debian and Ubuntu call it s_src)? Then delete the
+# "source s_local" line below and write that name in log{}: with a second internal() syslog-ng 4.13.1 does not start.
+# Observed (syslog-ng 4.12.0, 4.13.1): network(transport("tcp")) sends LF-terminated frames, matching the FENGARDE default; no framing option needed.
 # 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 source s_local { system(); internal(); };
-destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")); };
-log { source(s_local); destination(d_fengarde); };
+# one line per event: without this rule a message of several lines arrives as several frames
+rewrite r_one_line { subst("\n", "#012", value("MESSAGE"), flags("global")); };
+# time-reopen: ws1 closes a connection after 30 quiet seconds; syslog-ng reconnects after this many (its default is 60)
+destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp") time-reopen(5)); };
+log { source(s_local); rewrite(r_one_line); destination(d_fengarde); };
 ```
+
+**Host not on UTC? Use RFC 5424.** The two files above send RFC 3164, whose date has no time zone; WS-2 reads it as UTC. A
+generic event from a host in Tokyo came out nine hours in the future on 2026-12-24 (sshd events carry the receipt time and
+are not affected). The next two files send the full date with its zone; put one of them in place of the file above.
+
+```ini rsyslog-forward-rfc5424.conf
+# /etc/rsyslog.d/fengarde.conf  (any Linux box) -- RFC 5424 lines: full date with time zone. Run live on Linux containers 2026-12-24 (docs/reports/real-syslog-senders-2026-12-24.md).
+# TCP_Framing="traditional" = one line per message, matches the FENGARDE TCP listener default (SYSLOG_TCP_FRAMING=newline).
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
+*.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp"
+          TCP_Framing="traditional" Template="RSYSLOG_SyslogProtocol23Format")
+```
+
+```ini syslog-ng-forward-rfc5424.conf
+# syslog-ng on any Linux box, RFC 5424 lines (full date with time zone) -- Run live on Linux containers 2026-12-24
+# (docs/reports/real-syslog-senders-2026-12-24.md). The notes in syslog-ng-forward.conf on "source s_local" apply here too.
+# network() with flags(syslog-protocol) sends one RFC 5424 line per message, matching the FENGARDE default. Do not use the
+# syslog() driver on this port: over TCP it counts octets (RFC 6587), and every event then lands in the dead-letter queue.
+# 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
+source s_local { system(); internal(); };
+rewrite r_one_line { subst("\n", "#012", value("MESSAGE"), flags("global")); };
+destination d_fengarde {
+  network("192.0.2.10" port(5515) transport("tcp") flags(syslog-protocol) time-reopen(5));
+};
+log { source(s_local); rewrite(r_one_line); destination(d_fengarde); };
+```
+
+- **Long messages:** rsyslog cuts at 8 KB. Put `global(maxMessageSize="64k")` at the top of `/etc/rsyslog.conf`, on the relay
+  too. syslog-ng sent 10 KB uncut with its default.
+- **Bursts:** ws1 takes 2,000 syslog events per second, all senders together, and sheds the rest unless it has a spool
+  ([../syslog-tcp.md](../syslog-tcp.md#limits-and-failure-modes)).
+- **TLS:** [tls-senders.md](tls-senders.md).
 
 Sample: [Proxmox sshd failure](samples/proxmox-sshd.syslog.txt) -> `linux_ssh`. Line shape modelled on the journald/sshd
 fixture, hostname `pve01` is a placeholder; not a capture from Proxmox.
@@ -69,10 +109,13 @@ input(type="imudp" port="514")
 # 192.0.2.10 is a placeholder: see "Reaching ws1 from another host" in docs/guides/shipping/README.md.
 options { keep-hostname(yes); };
 source s_gear { network(port(514) transport("udp")); };
-destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")); };
+# one line per event: without this rule a datagram with several lines arrives as several frames
+rewrite r_one_line { subst("\n", "#012", value("MESSAGE"), flags("global")); };
+# time-reopen: ws1 closes a connection after 30 quiet seconds; syslog-ng reconnects after this many (its default is 60)
+destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp") time-reopen(5)); };
 # keep-hostname(yes) keeps the host name from the datagram. Observed with the syslog-ng default (no): the relayed HOST field became the sender's
 # reverse-resolved name (localhost for a loopback sender, the sender container's name for a LAN sender), not the appliance's name.
-log { source(s_gear); destination(d_fengarde); };
+log { source(s_gear); rewrite(r_one_line); destination(d_fengarde); };
 ```
 
 **Hardening the relay.** As written, the relay binds UDP 514 on every interface and accepts syslog from anyone who can reach it

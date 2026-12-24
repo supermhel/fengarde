@@ -19,7 +19,25 @@ TCP 127.0.0.1:5515   (SYSLOG_TCP_HOST / SYSLOG_TCP_PORT; compose publishes 127.0
 | Value | Meaning |
 |---|---|
 | `newline` (default) | frames terminated by LF, trailing CR stripped. Netcat, `logger -n`, most one-shot tools. |
-| `octet-counting` | RFC 6587 §3.4.1 `MSG-LEN SP SYSLOG-MSG`; what an rsyslog `omfwd` sender emits with `TCP_Framing="octet-counted"`. Listener-wide: a sender must match the configured value. One trailing LF after the message is tolerated for interop. |
+| `octet-counting` | RFC 6587 §3.4.1 `MSG-LEN SP SYSLOG-MSG`; what an rsyslog `omfwd` sender emits with `TCP_Framing="octet-counted"` and syslog-ng's `syslog()` driver always does over TCP. Listener-wide: a sender must match the configured value. One trailing LF after the message is tolerated for interop. |
+
+A sender that counts octets into the `newline` listener is not refused: the count stays in front of each line
+(`124 <13>1 2026-...`), so the lines arrive and every one of them ends in the dead-letter queue.
+
+`infra/docker-compose.yml` does not pass this setting on. To change it, or another one it does not list, add a small file and
+name it after the others:
+
+```yaml
+# infra/ws1-settings.yml
+services:
+  ws1-collectors:
+    environment:
+      - SYSLOG_TCP_FRAMING=octet-counting
+```
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/ws1-settings.yml up -d ws1-collectors
+```
 
 The listener holds a per-connection buffer, so a frame split across any
 number of TCP segments (including a length header arriving separately from
@@ -36,8 +54,8 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONNECTIONS` peers | newest connection refused (closed), `tcp_syslog_conn_refused` |
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
-| connection silent past the idle timeout | closed, `tcp_syslog_idle_closed` |
-| rate limit (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, default 2000/s per source) | frames shed + counted like UDP (connection stays up) |
+| connection silent past the idle timeout | closed, `tcp_syslog_idle_closed`; the sender reconnects for its next message (syslog-ng after `time-reopen` seconds, 60 by default) |
+| rate limit (default 2000/s for all syslog senders together; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up). With `SYSLOG_SPOOL_PATH` they go to the spool and arrive a little later: 5,000 lines at once from each of four senders all arrived within 6 s; without a spool a single such burst lost more than half |
 | bus down | `SYSLOG_TCP_SPOOL_PATH` accepts to the bounded spool; without it, dropped+counted |
 
 ## rsyslog (newline, the listener default)
@@ -45,18 +63,42 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 ```
 # /etc/rsyslog.d/fengarde.conf
 *.* action(type="omfwd" Target="192.0.2.10" Port="5515" Protocol="tcp"
-          TCP_Framing="traditional")
+          TCP_Framing="traditional" Template="RSYSLOG_SyslogProtocol23Format")
 ```
 
 `traditional` is LF-delimited and matches `SYSLOG_TCP_FRAMING=newline`. For octet-counted senders (`TCP_Framing="octet-counted"`)
 set `SYSLOG_TCP_FRAMING=octet-counting` on the listener; the setting applies to every sender of that listener.
 
+- **The template sends RFC 5424 lines**, whose date has a year and a time zone. Without it rsyslog sends RFC 3164, whose date
+  has neither: WS-2 reads it as UTC, so every generic event of a host in Tokyo was nine hours off. (sshd events carry the
+  receipt time in both formats.)
+- **rsyslog cuts messages at 8 KB.** For longer ones put `global(maxMessageSize="64k")` at the top of `/etc/rsyslog.conf`,
+  before the first `module(...)`. FENGARDE takes frames up to 64 KiB.
+- A message of several lines arrives as one event with `#012` for each line break: rsyslog's own escaping.
+- The same action with `Port="5514" Protocol="udp"` and no `TCP_Framing` sends over UDP.
+
 ## syslog-ng / netcat (newline)
 
 ```
-# syslog-ng destination
-destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")); };
+# /etc/syslog-ng/conf.d/fengarde.conf; s_src is the local source of Debian's and Ubuntu's syslog-ng.conf
+rewrite r_one_line { subst("\n", "#012", value("MESSAGE"), flags("global")); };
+destination d_fengarde {
+  network("192.0.2.10" port(5515) transport("tcp") flags(syslog-protocol) time-reopen(5));
+};
+log { source(s_src); rewrite(r_one_line); destination(d_fengarde); };
 ```
+
+- `flags(syslog-protocol)` sends RFC 5424; leave it out for RFC 3164.
+- The `rewrite` keeps a message of several lines in one event. Without it each line becomes a frame of its own, and all but
+  the first end in the dead-letter queue.
+- Do not declare a second `source { system(); internal(); }` next to the distribution's one: syslog-ng then does not start
+  (`Multiple internal() sources were detected`). If your configuration has no local source, take the complete files in
+  [shipping/network-gear.md](shipping/network-gear.md).
+- Do not use the `syslog()` driver over TCP here (see [Framing](#framing-syslog_tcp_framing)). Over UDP (`port(5514)
+  transport("udp")`) and over [TLS](#tls) it is fine.
+
+Both configurations, their UDP and RFC 3164 forms and the numbers above are from the [2026-12-24 run](../reports/real-syslog-senders-2026-12-24.md)
+with rsyslog 8.2610.0 and syslog-ng 4.13.1.
 
 ```
 printf 'sshd: Failed password for admin from 198.51.100.1\n' | nc -q0 127.0.0.1 5515
@@ -84,7 +126,8 @@ handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses t
 most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
 must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
 
-Tested with lines in this format through the TCP listener's framing code and WS-2 in process
+rsyslog, syslog-ng and real sshd logins were run against ws1's listeners over UDP, TCP and TLS on 2026-12-24
+([report](../reports/real-syslog-senders-2026-12-24.md)). The gate's own test sends hand-written lines in process
 (`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.
 `ruggedcom_ros` reads RFC 3164 and header-less lines only.
 
@@ -123,7 +166,8 @@ $ docker exec siem-bus redis-cli xrange raw.events - + COUNT 1
 
 This listener (port 5515) has no TLS. Syslog over TLS (RFC 5425) is a separate, opt-in ws1 listener on port 6514:
 it is on only when `SYSLOG_TLS_*` settings are set, requires a client certificate from every sender and uses
-octet-counting framing. Tested without infrastructure only. Setup:
+octet-counting framing. rsyslog and syslog-ng configurations with certificates, run on 2026-12-24 against the listener code
+but not against a booted stack: [shipping/tls-senders.md](shipping/tls-senders.md). Setup of ws1:
 [hardened profile](hardened-profile.md#sender-identity-by-client-certificate-adr-012-s2-m).
 
 ## Env
@@ -136,7 +180,7 @@ octet-counting framing. Tested without infrastructure only. Setup:
 | `SYSLOG_TCP_MAX_FRAME_BYTES` | `65536` | frame cap → oversize reject |
 | `SYSLOG_TCP_MAX_CONNECTIONS` | `64` | concurrent peers |
 | `SYSLOG_TCP_IDLE_TIMEOUT_S` | `30` | idle connection close |
-| `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket (shared dispatch) |
+| `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | events per second for all syslog senders together (shared dispatch; `SYSLOG_MAX_EVENTS_PER_SEC` when UDP runs too) |
 | `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down |
 | `SYSLOG_TCP_SPOOL_MAX_BYTES` | spool default | spool cap |
 | `SYSLOG_EXTRA_LISTENERS` | unset | extra UDP/TCP ports with a declared text-line `source_type`, e.g. `5516/udp=cisco_asa,5517/tcp=linux_ssh` ([network-gear.md](shipping/network-gear.md#one-port-per-product-declared-source-type)) |

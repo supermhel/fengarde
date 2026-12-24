@@ -165,13 +165,10 @@ make up-hardened MTLS=1                   # also: make rotate-hardened MTLS=1, m
 
 ws1 then listens on 8555/tcp (HTTPS `POST /v1/ingest`, the same query parameters and headers as the
 token listener, no `Authorization` header) and 6514/tcp (syslog over TLS, RFC 5425, octet-counting
-framing only: a newline-framed sender's first line closes the connection). rsyslog: `omfwd` with
-`StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
-`TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
-driver with `transport("tls")`, which frames by octet count (the `network()` driver does not). That
-driver sends RFC 5424 headers, which WS-2 reads ([RFC 5424 headers](syslog-tcp.md#rfc-5424-headers); tested with
-lines in this format, not with a running syslog-ng).
-Not tested with either shipper yet. Both require a
+framing only: a newline-framed sender's first line closes the connection). Sender configurations for
+rsyslog, syslog-ng, Fluent Bit and Vector, and the commands that make the certificates, are in
+[shipping/tls-senders.md](shipping/tls-senders.md); all four were run against these two listeners on
+2026-12-24, in one process and not on the booted stack. Both listeners require a
 client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
 (`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`
 like a token id. These ports are not behind Caddy: a proxy that terminates TLS would hide the
@@ -219,7 +216,9 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
   without its certificate files ws1 stops with status 2.
 - **Tested zero-infra only** (`services/ws1-collectors/test_client_cert_identity.py`,
   `tools/test_sender_trust_s2.py` section g, the overlay in `tools/test_check_open_surfaces.py`). The
-  overlay has not been booted on a live stack, and no real shipper has been tested as a client.
+  overlay has not been booted on a live stack. rsyslog, syslog-ng, Fluent Bit and Vector were run as
+  clients against the two listeners outside the stack
+  ([report](../reports/real-syslog-senders-2026-12-24.md)); that check is run by hand, not in CI.
 - Bus outage: the certificate HTTP listener has no spool; it answers 503 and the shipper retries.
   Syslog over TLS shares the syslog spool (`SYSLOG_SPOOL_PATH`) like the plain TCP listener.
 
