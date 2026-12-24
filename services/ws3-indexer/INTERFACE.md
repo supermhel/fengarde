@@ -170,8 +170,8 @@ package exported before the loss that passes `fengarde-verify --trusted-key`, or
 newer copy of the store. They reach only as far as that checkpoint; later entries are listed as not proven.
 WS-3's `seal-checkpoints-*` documents hold the same fields, but on their own they are no proof: neither WS-3 nor
 this command checks their signature, and whoever can write to OpenSearch can delete the newest ones or add one.
-The second copy of the signed tail record (ADR-013 Amendment 4, not built yet) is to print both values when a
-start is refused.
+With the second copy of the signed tail record (ADR-013 Amendment 4, off by default) WS-10 prints both values when it
+refuses to start on a log that lacks entries (`services/ws10-sealer/INTERFACE.md`, "The second copy").
 
 Example output (a log of 9 leaves put back to 6):
 

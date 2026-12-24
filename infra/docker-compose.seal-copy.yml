@@ -9,7 +9,9 @@
 #
 # SEAL_COPY_HOST_DIR   an absolute path on the host: a directory on ANOTHER DRIVE or machine, owned by uid 10001,
 #                      mode 0700. Compose stops if the variable is empty; `create_host_path: false` keeps it from
-#                      creating a directory that is missing, for example because its drive is not mounted.
+#                      creating a directory that is missing, for example because its drive is not mounted. `up` then
+#                      fails ("bind source path does not exist"), and in the hardened profile no service starts, because
+#                      the volume guard mounts it too: mount the drive, then run the command again.
 #
 # Set it up BEFORE the first start with this file (WS-10 never does it by itself, and refuses to start until then):
 #

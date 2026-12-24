@@ -2106,13 +2106,25 @@ WS-10 pass as they are.
   write goes over the older one, and a foreign record there shows that somebody else writes to the copy. A start is less
   strict: it checks both signatures, and the newest record decides.
 - **`--copy set-up` also serves a new, empty store:** row 4 lets no start set a copy up, so there is no other way.
+- **`--copy set-up` does not replace a lost copy by itself** (A4 says it does, after a question in the list). While the store's
+  `copy.mark` says that there is a copy, it refuses a directory without one, also with `--yes`. `--copy stop --yes`, which says
+  what it hides, gives the old copy up first. Otherwise one command run on a store that was put back, with the drive missing,
+  would have hidden that without a word.
+- **The 2 s of A2 hold for a batch,** all its tenants together. Those whose record is not written by then are `behind`.
+- **A tenant's directory in the copy that is a link** is refused at a start as `copy not available`, and left alone while running.
+- **While a start waits for the copy** the log says so every 5 s.
+- **A directory that is missing on the host stops more than WS-10:** Compose does not create it, so `up` fails, and in the
+  hardened profile nothing starts, because the volume guard mounts it as well. `make up-hardened` and `rotate_hardened.py`
+  check that first.
 - **`--accept-unsigned` refuses a store whose `copy.mark` is there while the setting is gone,** like a start (row 2). If
   neither place has the mark, it reads the directory all the same and says that it is not set up.
 - **`/health` says `copy: off`** from `main.py`; `SealerService.health_info` stays as it was without a copy.
 - **Not in the file table:** `make up-hardened SEAL_COPY=1` (also `down-hardened`, `rotate-hardened`) and
   `rotate_hardened.py --seal-copy`. Without them a rotation would recreate the sealer without the overlay, and row 2 would
-  refuse it. The volume guard gets the copy's directory too; without one it mounts its own script there, because Compose
+  refuse it; so a rotation refuses before it changes anything if `SEAL_COPY_HOST_DIR` is set and the option is missing. The volume guard gets the copy's directory too; without one it mounts its own script there, because Compose
   has no conditional mount.
+- **The tests:** the gate runs a thinned crash sweep. All ways to stop at every call and the random runs are in
+  `.github/workflows/nightly-sealer.yml`.
 
 ##### Step 3: the list of lost entries
 

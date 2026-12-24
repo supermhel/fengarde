@@ -46,7 +46,8 @@ services:
       - seal-key:/check/seal-key:ro
       # The sealer's second copy (infra/docker-compose.seal-copy.yml), if there is one. Without the variable a file
       # that is always there takes its place, so nothing is found. A directory that is missing is not created here:
-      # that would hide a drive that is not mounted.
+      # that would hide a drive that is not mounted. This container then cannot be created, and nothing that waits
+      # for it starts; `make up-hardened` says so first (tools/check_open_surfaces.py).
       - type: bind
         source: ${SEAL_COPY_HOST_DIR:-./hardened-volume-guard.sh}
         target: /check/seal-copy

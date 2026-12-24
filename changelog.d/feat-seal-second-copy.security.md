@@ -7,9 +7,12 @@
   - A copy that fails or hangs while WS-10 runs does not stop the sealing: `/health` stays 200 and says `copy: behind`, `/metrics` has
     `copy_*`. **A start without a readable copy is refused,** and a sealer that does not start lets Redis grow: read the operator's
     steps first.
+  - A batch waits at most 2 s for the copy, so a slow one slows the sealing by up to that much per batch. If the copy's directory is
+    missing on the host, `docker compose up` fails, in the hardened profile for every service.
   - New commands `main.py --copy set-up` and `--copy stop`; `--accept-unsigned --tenant ID` takes `--copy-size N` when there is a copy.
-    New overlay `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`, and `SEAL_COPY=1` for the hardened `make` targets.
+    New overlay `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`, and `SEAL_COPY=1` for the hardened `make` targets. A rotation
+    refuses if the variable is set and that is missing.
   - **Upgrading:** without the setting nothing changes. To turn it on, build the new image first: one from before the signed
     tail ignores `--copy` and starts as the service.
-  - Not run on a live Compose stack. Tests: `test_copy_start.py`, `test_copy_run.py`, `test_copy_command.py` (stopped or failed at every call
-    in both places, and random runs against a model).
+  - Not run on a live Compose stack. Tests: `test_copy_start.py`, `test_copy_run.py`, `test_copy_command.py` (stopped or failed at calls in
+    both places; all of them and random runs against a model each night, `nightly-sealer.yml`).

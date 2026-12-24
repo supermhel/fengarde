@@ -173,7 +173,9 @@ command. Then follow "Turn it on" in `services/ws10-sealer/INTERFACE.md`: the se
 run on a live stack yet.
 
 If the second drive fails while the sealer runs, sealing goes on, and `/health` on port 8010 says `copy: behind`. If the sealer
-is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first.
+is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first. If the directory
+itself is gone with the drive, `docker compose up` fails with `bind source path does not exist`, and other services may not start
+either.
 
 ## Redis memory cap
 
@@ -189,8 +191,8 @@ any bus write error like an outage (spool the line if a spool is on, else count 
 retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
 safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`), do not just raise the
 limit. One such consumer is an evidence sealer that refuses to start (`docker compose ... logs ws10-sealer`,
-`refusing to start:`): every stored event waits for it on the bus, so act on it at once. Caveat found while testing: one large Lua script can overshoot `maxmemory` (Redis checks before a script starts);
-FENGARDE's scripts are small.
+`refusing to start:`): every stored event waits for it on the bus, so act on it at once. Caveat found while testing: one large
+Lua script can overshoot `maxmemory` (Redis checks before a script starts); FENGARDE's scripts are small.
 
 **When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
 event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log

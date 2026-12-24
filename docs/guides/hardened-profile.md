@@ -254,7 +254,11 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   to a directory on another drive (owned by uid 10001, mode 0700), then follow "Turn it on" in
   `services/ws10-sealer/INTERFACE.md`, and run `make up-hardened`, `down-hardened` and `rotate-hardened` with
   `SEAL_COPY=1` from then on. Without it the sealer refuses to start, on purpose. **While the sealer does not start, Redis
-  grows, and at its memory limit the whole pipeline stops.** Neither the overlay nor this wiring has run on a live stack yet.
+  grows, and at its memory limit the whole pipeline stops.** With `SEAL_COPY_HOST_DIR` set, that directory has to be there at every
+  `make up-hardened`: if it is missing because its drive is not mounted, **no service of this profile starts,** since they all wait
+  for the volume guard, which mounts it too. `make up-hardened` then names the directory and stops; plain `docker compose up`
+  fails with Docker's `bind source path does not exist`. `make rotate-hardened` refuses in the same case, and also if `SEAL_COPY=1`
+  is missing while the variable is set. Neither the overlay nor this wiring has run on a live stack yet.
 - Both volumes are checked by the volume guard below (`seal-log/.lock`, `seal-key/signing-key.pem`), and the second copy
   if there is one (`copy.mark`).
   `tools/hardened_live_check.py` checks the key file's owner and mode, that the sealer's environment has no

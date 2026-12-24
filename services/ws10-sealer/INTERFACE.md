@@ -142,7 +142,7 @@ were removed: find out why first. A new store needs nothing.
 | `test_tail_crash.py`, `fault_disk.py` | The product's code on a fault layer that keeps what the process sees and what is on disk apart: stopped or failed at every write, fsync, rename and directory fsync, with the page cache kept or lost; and random runs (`--every` and `--runs N` for longer ones). |
 | `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it lists and refuses; that the next start runs what it accepted; going back to the older code. |
 | `test_copy_start.py` | A start with a second copy: every row of the design's tables in the fast and the full open, every combination of a record in the store, one in the copy and the files against a second formulation of the rules, a store changed while stopped; a refused start changes no byte in either place; known limits pinned. |
-| `test_copy_run.py` | WS-10 running with a second copy: killed or failed at every call in both places, a copy that is full, read-only, unmounted, exchanged or hangs, the real thread, a counter that starts again, and random runs against a model (`--every`, `--runs N`). |
+| `test_copy_run.py` | WS-10 running with a second copy: killed or failed at every call in both places, a copy that is full, read-only, unmounted, exchanged, linked into the store, slow or hanging, the real thread, a counter that starts again, and random runs against a model. The gate runs a thinned crash sweep; `.github/workflows/nightly-sealer.yml` runs all of it (`--every`) and the random runs (`--runs N --seed N`). |
 | `test_copy_command.py` | `--copy set-up`, `--copy stop` and `--accept-unsigned` with a copy: lists, refusals, a crash at every call and the same command again, the options and messages of `main.py`. |
 | `bench_tail.py` | Measures the record per batch, also with a second copy, and a start with waiting leaves (not in the gate). |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
@@ -510,7 +510,7 @@ message after `refusing to start:` (exit 2) begins with one of these:
 
 | It begins with | It means | Do |
 |---|---|---|
-| `copy not available` | The copy is not mounted, not set up, cannot be read, or gave no answer for 30 s; or the store has a copy and the setting is gone. **Nothing was compared: this says nothing about the logs** | Mount the copy, or put the setting back, and start again. Only if the copy is lost for good: "The copy is lost", below |
+| `copy not available` | The copy is not mounted, not set up, cannot be read, holds a link in place of a tenant's directory, or gave no answer for 30 s; or the store has a copy and the setting is gone. **Nothing was compared: this says nothing about the logs** | Mount the copy, or put the setting back, and start again. Only if the copy is lost for good: "The copy is lost", below |
 | `the log does not hold what its copy says` | A verdict, with the tenants, how many leaves are missing, and SIZE and ROOT of the copy's record. Neither the store nor the copy was changed | If a backup of the store was restored: "Restore a backup", below. Otherwise find out first who or what changed the store |
 
 ### What is written, and when
@@ -522,12 +522,16 @@ message after `refusing to start:` (exit 2) begins with one of these:
 - The store's record is written first, then the copy's, in a thread of its own. Receipts, acks and checkpoint messages wait for
   the copy, without the service lock. WS-3 reads checkpoint lines directly from the store, so a package can name a checkpoint a
   moment before the copy counts it.
-- **A copy that is slow, full, read-only or gone does not stop the sealing** (owner decision). A batch waits at most 2 s; then,
-  or at an error, its tenant is `behind`: its receipts and acks go on without waiting. While a call to the copy hangs, no tenant
-  waits. Tenants behind are tried again every 5 s, and are `ok` when the copy has their newest record. What is acknowledged
-  while a tenant is `behind` has no second copy until then.
-- A file of the copy that is opened again while WS-10 runs needs `copy.mark`, and must hold an earlier state of the open log.
-  Otherwise it is left alone, only that tenant stays `behind`, the log says so, and the next start is refused. (If only the
+- **A copy that is slow, full, read-only or gone does not stop the sealing** (owner decision). A batch waits at most 2 s for the
+  copy, all its tenants together. A tenant whose record is not there by then, or whose write fails, is `behind`: its receipts and
+  acks go on without waiting. While a call to the copy hangs, no tenant waits. Tenants behind are tried again, after an error
+  every 5 s, and are `ok` when the copy has their newest record. What is acknowledged while a tenant is `behind` has no second
+  copy until then.
+- **A slow copy slows the sealing,** by up to those 2 s per batch, and as long as it keeps within them `/health` says `ok`. Measured
+  with an artificial delay for each write to the copy and batches of 100 leaves (Windows laptop, 2026-12-24): one tenant and 0.3 s
+  gave about 300 leaves/s with `ok`; ten tenants and 0.3 s gave 46 leaves/s with `behind`, against 456 without the delay.
+- A file of the copy that is opened again while WS-10 runs needs `copy.mark`, and must hold an earlier state of the open log,
+  in a directory of its own (no link). Otherwise it is left alone, only that tenant stays `behind`, the log says so, and the next start is refused. (If only the
   older of the file's two records is foreign, and its signature is good, the next start opens: there the newest one decides.)
 - **Watch it:** `/health` stays 200 and has `copy: off | ok | behind` and `copy_behind_tenants`. `/metrics` has
   `copy_behind_tenants`, `copy_behind_s` (the longest), `copy_errors`, `copy_repairs` and `copy_same_device`. An error is logged when
@@ -535,7 +539,7 @@ message after `refusing to start:` (exit 2) begins with one of these:
 
 ### What a start does
 
-It reads all of the copy first (8 KB per tenant), then the store's marker, then compares every log, and only then changes
+It reads all of the copy first (8 KB per tenant; while it waits, a log line every 5 s says so), then the store's marker, then compares every log, and only then changes
 anything: with several logs, a refusal of one leaves the files of all of them as they were.
 
 | It finds | It does |
@@ -560,13 +564,17 @@ run it again. `docker compose` stands for your usual command with **all** your `
 2. Set `SEAL_COPY_HOST_DIR=<dir>` (an absolute path) where your other variables are, and add
    `-f infra/docker-compose.seal-copy.yml` to **every** compose command from now on (`make up-hardened SEAL_COPY=1`; the same for
    `down-hardened` and `rotate-hardened`). It mounts the directory into `ws10-sealer` only and raises `nofile`. Compose stops if
-   the variable is empty, and is told not to create a directory that is missing.
+   the variable is empty, and is told not to create a directory that is missing. **So if that directory is missing because its
+   drive is not mounted, `docker compose up` fails, and other services may not start either;** in the hardened profile none
+   starts, because the volume guard mounts it too (read from the compose files and Docker's rules, not tried on a live stack). Mount the
+   drive, then run the command again.
 3. `docker compose build ws10-sealer`, then `docker compose stop ws10-sealer`. **An older image does not know
    `--copy`:** one with the signed tail stops with a usage error; one from before it ignores the option and starts as the service
    (`sealer started` in the log). Stop that with Ctrl-C and get the new image.
 4. `docker compose run --rm ws10-sealer python main.py --copy set-up`, read the list, and answer its questions: is it another drive, who can
    write there, does one backup job restore both, did this store have a copy before?
-5. The same with `--yes`, then start WS-10. `/health` says `copy: ok`.
+5. The same with `--yes`, then `docker compose up -d ws10-sealer` (not `start`, which takes the old container without the copy).
+   `/health` says `copy: ok`.
 
 **Upgrade a store from before the signed tail:** first `--accept-unsigned` (top of this file), then step 4. `set-up` refuses a store without
 records and names that command. **A new store** needs `--copy set-up --yes` before its first start too; WS-10 never sets a copy
@@ -586,12 +594,15 @@ the lost numbers a second time; WS-3 keeps both receipts. With an unknown key in
 **A log that `--accept-unsigned` itself refuses** (The signed tail, above): after its directory was moved out of the store, the copy still
 says what is missing. Run the command with `--tenant` and `--copy-size` for it; without files in the store it only sets the copy's file aside.
 
-**Move the copy:** stop WS-10, copy the whole directory, change `SEAL_COPY_HOST_DIR`, start.
+**Move the copy:** stop WS-10, copy the whole directory, change `SEAL_COPY_HOST_DIR`, `docker compose up -d ws10-sealer`.
 
-**The copy is lost for good:** make a new directory, change the variable, `--copy set-up`, then with `--yes`. What the old copy held
-cannot be compared any more. If it turns up later, a start compares it like any other.
+**The copy is lost for good:** make a new directory, change the variable, and give the old copy up with `--copy stop`, then with
+`--yes`. Then `--copy set-up`, and with `--yes`. **`set-up` alone refuses,** also with `--yes`, as long as the store's `copy.mark` says
+that there is a copy and the directory is not it: the drive could only be missing, and a store that was put back to an earlier
+state would pass for good. What the old copy held cannot be compared any more. If it turns up later, a start compares it like
+any other.
 
-**Turn it off:** stop WS-10, `--copy stop`, then with `--yes`, remove the overlay and the variable, start. It removes only the store's
+**Turn it off:** stop WS-10, `--copy stop`, then with `--yes`, remove the overlay and the variable, `docker compose up -d ws10-sealer`. It removes only the store's
 `copy.mark`. Without this step WS-10 refuses to start without the setting, so that a forgotten `-f` does not switch the protection off
 in silence.
 
@@ -599,8 +610,8 @@ in silence.
 
 - **A host admin,** and anyone else who can write to both places: both can be changed to matching earlier states.
 - Entries acknowledged while their tenant was `behind`.
-- **A command that is run on a changed store.** Three accept what is there with nothing to compare it with: `set-up` in an empty
-  directory, `stop` while the copy cannot be read, and `--accept-unsigned --tenant`. So the answer to `copy not available` is to
+- **A command that is run on a changed store.** Three accept what is there with nothing to compare it with: `stop` while the copy
+  cannot be read, `set-up` in an empty directory if the store has no `copy.mark` (after such a `stop`, for example), and `--accept-unsigned --tenant`. So the answer to `copy not available` is to
   mount the copy, never a command.
 - A start without the setting on a store whose `copy.mark` was removed. `/health` then says `copy: off`: check that.
 - An older copy that comes back together with a store of that time or later: what was removed since does not show.
