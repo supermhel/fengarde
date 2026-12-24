@@ -286,6 +286,9 @@ echo
 echo "== ws6 bus supervisor (R3-1): dead consumer restarted with capped back-off, /health down meanwhile, give-up exits =="; LAST_HEADER="== ws6 bus supervisor (R3-1) =="
 $PY services/ws6-inventory/test_bus_supervisor.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="; LAST_HEADER="== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="
+$PY services/ws6-inventory/test_bus_stall.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="; LAST_HEADER="== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="
 $PY services/ws6-inventory/test_tenant_allowlist_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

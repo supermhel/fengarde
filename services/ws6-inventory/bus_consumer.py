@@ -122,7 +122,8 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
                 health_info: Callable[[], dict] | None = None,
                 on_health_bound: Callable[[int], None] | None = None,
                 claim_idle_ms: int = 60000,
-                gate: TenantGate | None = None) -> None:
+                gate: TenantGate | None = None,
+                health_check: Callable[[], str | None] | None = None) -> None:
     """Run ONE consumer attempt: returns when ``shutdown`` is set, raises when
     the consumer fails. ``run_supervised`` below restarts it; app.py's
     __main__ starts that, not this.
@@ -160,10 +161,109 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
         shutdown=shutdown,
         bus_factory=factory,
         health_info=health_info,
+        health_check=health_check,
         on_health_bound=on_health_bound,
         claim_idle_ms=claim_idle_ms,
         fail_on_worker_death=True,
     )
+
+
+# --- D4: a consumer that hangs -----------------------------------------------
+#
+# A worker blocked for good inside a call (a dead connection, a stuck lock) is
+# alive, so serve() and the supervisor below see nothing wrong. The worker's own
+# bus calls are therefore a progress stamp. An idle worker makes them every
+# second or two, and a batch makes them between two messages, so only a call or
+# a message that does not end can make the stamp old.
+#
+# A Python thread cannot be killed, and a second consumer beside one that may
+# wake up again would process the same messages beside it. So nothing is
+# restarted in place: /health turns 503 after INVENTORY_BUS_STALL_S, and after
+# twice that the process exits (Docker restarts an exited container, not an
+# unhealthy one). Unacked messages are then reclaimed, as after any restart.
+
+DEFAULT_STALL_S = 120.0
+MIN_STALL_S = 10.0  # an idle Redis read alone blocks for 1 s
+
+
+class Progress:
+    """When the consumer worker last got somewhere. Disarmed (age 0) while no
+    attempt is running, so a restart back-off never counts."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: float | None = None
+
+    def beat(self) -> None:
+        self._last = self._clock()
+
+    def disarm(self) -> None:
+        self._last = None
+
+    def age(self) -> float:
+        last = self._last
+        return 0.0 if last is None else self._clock() - last
+
+
+class _WatchedBus:
+    """A bus whose consume, claim, ack and produce calls stamp ``progress``.
+
+    depth() and pel_evicted() are passed through unstamped: /metrics calls them
+    from the health thread, and a scrape is not progress of the worker."""
+
+    def __init__(self, bus: Any, progress: Progress) -> None:
+        self._bus = bus
+        self._progress = progress
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._bus, name)
+
+    def _messages(self, method: Callable, *args: Any, **kwargs: Any):
+        self._progress.beat()
+        for item in method(*args, **kwargs):
+            self._progress.beat()
+            yield item
+            self._progress.beat()  # the message was handled
+        self._progress.beat()
+
+    def consume(self, *args: Any, **kwargs: Any):
+        return self._messages(self._bus.consume, *args, **kwargs)
+
+    def claim_pending(self, *args: Any, **kwargs: Any):
+        return self._messages(self._bus.claim_pending, *args, **kwargs)
+
+    def _call(self, method: Callable, *args: Any, **kwargs: Any) -> Any:
+        self._progress.beat()
+        result = method(*args, **kwargs)
+        self._progress.beat()
+        return result
+
+    def produce(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.produce, *args, **kwargs)
+
+    def ack(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.ack, *args, **kwargs)
+
+    def ack_batch(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.ack_batch, *args, **kwargs)
+
+
+def _watch_progress(progress: Progress, exit_after_s: float, finished: threading.Event,
+                    on_stall: Callable[[], None]) -> None:
+    """Call ``on_stall`` once, when the stamp gets older than ``exit_after_s``."""
+    while not finished.wait(min(1.0, exit_after_s / 8)):
+        age = progress.age()
+        if age > exit_after_s:
+            log.error("bus consumer hangs: no progress; exiting so the container restarts",
+                      seconds=int(age))
+            on_stall()
+            return
+
+
+def stall_setting() -> float:
+    """INVENTORY_BUS_STALL_S: default 120, 0 = off, never below MIN_STALL_S."""
+    value = _env_float("INVENTORY_BUS_STALL_S", DEFAULT_STALL_S)
+    return 0.0 if value == 0 else max(value, MIN_STALL_S)
 
 
 # --- R3-1: restart supervision ------------------------------------------------
@@ -207,7 +307,7 @@ def _exit_process() -> None:
     """Default give-up: end the whole process so the container restart policy
     acts. os._exit, not sys.exit: this runs on a side thread, where SystemExit
     would only end that thread and leave the API running -- the wedge again."""
-    log.error("bus consumer keeps failing; exiting so the container restarts")
+    log.error("bus consumer cannot recover; exiting the process")
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(1)
@@ -344,6 +444,8 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
                    metrics_provider=None, stop: threading.Event | None = None,
                    status: SupervisorStatus | None = None,
                    gate: TenantGate | None = None,
+                   stall_s: float | None = None,
+                   on_stall: Callable[[], None] | None = None,
                    **supervise_kwargs) -> None:
     """Entry point for the consumer thread started from app.py's __main__:
     run_forever under ``supervise``.
@@ -351,7 +453,10 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     Settings (env): INVENTORY_BUS_RESTART_BACKOFF_MAX_S (default 30),
     INVENTORY_BUS_MAX_RESTARTS = failures in a row before the process exits
     (default 10: nine back-offs of 1+2+4+8+16+30+30+30+30 = 151 s; 0 = never
-    exit). Keyword
+    exit);
+    INVENTORY_BUS_STALL_S (default 120, 0 = off) = seconds without progress
+    before /health is 503; after twice that the process exits, unless
+    INVENTORY_BUS_MAX_RESTARTS is 0. Keyword
     arguments override them and also pass test hooks to run_forever:
     bus_factory, on_health_bound, claim_idle_ms.
 
@@ -368,17 +473,41 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     supervise_kwargs.setdefault(
         "max_consecutive_failures", _env_int("INVENTORY_BUS_MAX_RESTARTS", 10))
 
+    stall = stall_setting() if stall_s is None else stall_s
+    progress = Progress()
+
+    def _stalled() -> str | None:
+        age = progress.age()
+        return f"bus consumer made no progress for {int(age)} s" if stall and age > stall else None
+
     def _metrics() -> dict:
         extra = dict(metrics_provider() if metrics_provider is not None else {})
         extra["ws6_inventory.bus_consumer_restarts_total"] = status.restarts
+        extra["ws6_inventory.bus_consumer_progress_age_s"] = round(progress.age(), 1)
         if gate is not None:
             extra.update(gate.metrics())
         return extra
 
     def _attempt(attempt_shutdown: threading.Event) -> None:
-        run_forever(store, health_port=health_port, metrics_provider=_metrics,
-                    shutdown=attempt_shutdown, gate=gate,
-                    health_info=lambda: {"bus_consumer_restarts": status.restarts},
-                    **attempt_kwargs)
+        kwargs = dict(attempt_kwargs)
+        factory = kwargs.pop("bus_factory", None) or Bus
+        progress.beat()
+        try:
+            run_forever(store, health_port=health_port, metrics_provider=_metrics,
+                        shutdown=attempt_shutdown, gate=gate, health_check=_stalled,
+                        bus_factory=lambda: _WatchedBus(factory(), progress),
+                        health_info=lambda: {"bus_consumer_restarts": status.restarts},
+                        **kwargs)
+        finally:
+            progress.disarm()
 
-    supervise(_attempt, stop=stop, status=status, **supervise_kwargs)
+    finished = threading.Event()
+    # MAX_RESTARTS=0 means "never exit": then a hang only shows on /health.
+    if stall and supervise_kwargs["max_consecutive_failures"]:
+        threading.Thread(target=_watch_progress,
+                         args=(progress, 2 * stall, finished, on_stall or _exit_process),
+                         name="bus-stall-watch", daemon=True).start()
+    try:
+        supervise(_attempt, stop=stop, status=status, **supervise_kwargs)
+    finally:
+        finished.set()
