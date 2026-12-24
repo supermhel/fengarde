@@ -125,8 +125,9 @@ with actual per-user identity and roles:
   `tenant_id` — a non-admin user can only reach their OWN tenant's alerts;
   cross-tenant requests get 404, never 403, so they don't confirm the
   resource exists), session cookies (`HttpOnly`, `SameSite=Strict`, 8h TTL,
-  in-memory — a restart logs everyone out, no persistence across replicas
-  yet), and per-username login rate limiting (5 failures / 5 min lockout,
+  kept in the WS-3 process by default — a restart then logs everyone out; with
+  `FENGARDE_SESSION_BACKEND=redis` (below) they are kept in Redis and shared
+  by the replicas), and per-username login rate limiting (5 failures / 5 min lockout,
   `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
   a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
@@ -200,9 +201,10 @@ with actual per-user identity and roles:
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
 `docs/guides/deployment.md` for a reverse-proxy example), protection for
 OpenSearch/Dashboards/the syslog listener (still `FENGARDE_API_KEY`/network-
-boundary only), multi-replica session sharing (sessions are in-process —
-a real multi-replica RBAC deployment needs a shared session store, tracked
-as a follow-up, not built since it needs a live Redis to test against), or
+boundary only), session sharing between replicas by default (sessions live in
+the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
+`FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
+Redis, `services/shared/test_sessions.py`), or
 coverage of the WS-6 inventory API (RBAC is wired into WS-3's triage/report
 routes only this pass — WS-6 stays `FENGARDE_API_KEY`-only). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
@@ -354,7 +356,7 @@ sections:**
 ### 11. Metrics endpoints (`/metrics`, `/metrics/prom`) are unauthenticated — accepted open surface
 
 v0.4+ services expose a health/metrics HTTP server (`services/shared/runner.py`,
-port `HEALTH_PORT`) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
+one port per service, set in its `serve(...)` call) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
 routes. **They are intentionally unauthenticated** — this is a recorded, deliberate
 decision (WP-0.1-A, assertion #5, 2026-08-28), not an oversight. Why this is an
 accepted surface:
@@ -819,6 +821,6 @@ release line only.
 | Version | Supported |
 |---------|-----------|
 | `main` (unreleased work) | ✅ |
-| v0.11.x (latest line) | ✅ |
-| v0.6.0 - v0.10.x | ❌ (superseded; upgrade to the latest v0.11.x) |
+| v0.13.x (latest line) | ✅ |
+| v0.6.0 - v0.12.x | ❌ (superseded; upgrade to the latest v0.13.x) |
 | < v0.6.0 | ❌ |
