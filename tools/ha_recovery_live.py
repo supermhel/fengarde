@@ -9,7 +9,10 @@ Scenarios (each round starts with redis-1 as master, as after a fresh `make ha-u
   failover           kill the master under traffic; start it again once the promoted node has taken writes
   cluster-restart    the same, then, with the old master back as a replica, stop and start all Redis and Sentinel nodes
   restart-node-down  the same restart while the old master is still down, so it comes back together with the others
-  stack-restart      like restart-node-down, but every container of the stack is restarted (a host reboot)
+  stack-restart      like restart-node-down, but every container of the stack is restarted (as after a host
+                     reboot, but without a power loss: the disk cache survives)
+
+Everything runs on ONE Docker host, so a pass says nothing about separate machines or a network partition.
 
 A round fails on any acknowledged message missing at any stage, anything counted twice that must be single (address
 interval, new-device notification or alert, incident, stored document), a service that produces nothing after writes

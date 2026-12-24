@@ -57,15 +57,32 @@ sleep 11   # the Sentinels read the priority every 10 s
 docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel failover mymaster
 ```
 
-Later restarts keep the role ([measured](../reports/ha-recovery-2026-12-24.md)).
+Then ask the nodes for their role. For some seconds the old master can still say `master` too, so repeat it until only
+`172.28.0.11` does:
+
+```sh
+for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done
+```
+
+`replica-priority 1` only makes the Sentinels prefer `redis-1` (the default is 100). It goes back to 100 by itself when the
+container starts again, so also with `make ha-up` after an upgrade. If `redis-1` keeps running, set it back:
+
+```sh
+docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 100'
+```
+
+Later restarts keep the role ([measured](../reports/ha-recovery-2026-12-24.md), with all nodes on one machine).
 
 **Do not reset the Sentinels' state after a failover.** The Redis nodes keep their role on their volumes, the Sentinels
 keep the name of the master on theirs. If only the Sentinels lose it (their volumes are deleted, or they start with
-`REDIS_SENTINEL_FORCE_RECONFIG=1`), they watch `redis-1` again. If `redis-1` is a replica by then, they never find the
+`REDIS_SENTINEL_FORCE_RECONFIG=1`, which needs a compose override file because the HA profile does not pass it on), they watch `redis-1` again. If `redis-1` is a replica by then, they never find the
 real master: a service that connects anew cannot write (`ReadOnlyError`, later `MasterNotFoundError`), and a restart does
 not heal it. The Sentinels' own health checks stay green, and services keep working only as long as their old connection lasts.
-No data is lost in Redis. Tried live on 2026-12-24, both ways. Hand the role back to `redis-1` first (commands above), or
-repair it like this. Ask the nodes which one is the master:
+No data was lost in Redis when this was tried live on 2026-12-24, both ways.
+
+**Before a reset** you need: hand the role back to `redis-1` with the commands above, and reset only when it is the only
+master. **After a reset** that no longer works: the Sentinels know no replica and answer `NOGOODSLAVE`. Then repair it like
+this. Ask the nodes which one is the master:
 
 ```sh
 for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done

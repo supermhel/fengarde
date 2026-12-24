@@ -16,13 +16,15 @@ cluster is restarted after a failover?
    lost depended on `redis-1` at the restart. Still down (15 rounds): every event acknowledged since the failover was gone
    from the bus, 174 to 240 a round. If the services had not processed them yet, they were gone everywhere, inventory
    included. Already back as a replica (5 rounds): it had copied the new data, and 1 of 4638 events was lost.
-   With the fix the nodes keep their role: no read-only errors, writes are accepted again after 5.6 to 9.0 s, and
-   nothing acknowledged was lost in 25 rounds. Every service resumes by itself.
-3. **One gap stays open.** If the restart comes while WS-6 is announcing a new device, one old address can be missing
-   from that device's history (5 of 5 rounds with a 2 s gap, 0 of the 20 others). See "Described, not changed", item 1.
+   With the fix the nodes keep their role: no read-only errors, and writes are accepted again after 5.6 to 9.0 s. In the
+   20 restart rounds no acknowledged message was missing from the bus and no event or alert from OpenSearch, but 5 of
+   them (restart 2 s after the failover) lost one address interval each in the inventory. Every service resumes by itself.
+3. **One gap stays open**, and it is where those 5 intervals went. If the restart comes while WS-6 is announcing a new
+   device, one old address can be missing from that device's history (5 of 5 rounds with a 2 s gap, 0 of the 20 others).
+   See "Described, not changed", item 1.
 
-"Nothing lost" is a measurement over these rounds, not a guarantee. Redis copies to its replicas asynchronously, so a
-write that was acknowledged in the last moment before a crash can still be lost.
+"Nothing lost" is a measurement over these rounds on one machine, not a guarantee. Redis copies to its replicas
+asynchronously, so a write that was acknowledged in the last moment before a crash can still be lost.
 
 The record of every counted round is in [data/ha-recovery-2026-12-24](data/ha-recovery-2026-12-24/README.md).
 
@@ -263,8 +265,10 @@ master, found no replica to promote (`-failover-abort-no-good-slave`), and still
 all Redis nodes and Sentinels were then restarted: no change after 40 s. Pointing the three Sentinels at the real master
 repaired it within a second, with no entry lost from `raw.events`; a later failover, a restart of the Sentinels and one
 full round of `failover` were clean. The warning and the commands are in [running the
-stack](../guides/running-the-stack.md). Suggestion: let the Sentinel script ask the three nodes for their role before it
-writes a new config, instead of trusting the compose file.
+stack](../guides/running-the-stack.md). The hand-back to `redis-1` works only before a reset: tried afterwards,
+`sentinel failover` answered `NOGOODSLAVE`; done before, the reset did no harm (tried once each, on the Redis and
+Sentinel nodes alone). Suggestion: let the Sentinel script ask the three nodes for their role before it writes a new
+config, instead of trusting the compose file.
 
 ## Proposed CI step (not added)
 
