@@ -169,6 +169,34 @@ def test_opcua_certificate_errors():
     check(not got, f"20 certificate errors raised {got}")
 
 
+def test_netdevice_rule_cases():
+    """What the network-device burst rule counts: each kind of line on its own."""
+    def lines(source, raws):
+        out = []
+        for i, raw in enumerate(raws):
+            ev, errors = ws2.normalize_one({"source_type": source, "raw": raw, "meta": {
+                "received_at": int(T0.timestamp()) + i, "ingest_id": f"{source}-net-{i}"}})
+            assert ev is not None, errors
+            out.append(ev)
+        return out
+
+    for source, raw in (("siemens_netsyslog", _SIEMENS_HDR + "Console: User mallory failed to log in."),
+                        ("ruggedcom_ros", _ROS_HDR + "Failed HTTPS user 'mallory' login attempt 203.0.113.7")):
+        check(NETDEVICE not in fired(lines(source, [raw] * 4)), f"{source}: 4 failed logons are under the threshold")
+        check(NETDEVICE in fired(lines(source, [raw] * 5)), f"{source}: 5 failed logons must fire")
+    for source, raw in (
+            ("siemens_netsyslog", _SIEMENS_HDR + "WBM: User admin account is locked for 30 minutes after 5 "
+                                  "unsuccessful login attempts."),
+            ("ruggedcom_ros", _ROS_HDR + "Excessive failed SSH access/login attempts, service locked.")):
+        events = lines(source, [raw] * 20)
+        check({e["activity_id"] for e in events} == {99}, f"{source}: the lockout sample is not a lockout")
+        check(not fired(events), f"{source}: lockouts alone must raise nothing")
+    events = lines("ruggedcom_ros", [_ROS_HDR + "802.1X port 1 auth failed, addr 00-0A-DC-12-30-01, 1"] * 20)
+    check({e["activity_id"] for e in events} == {4}, "the 802.1X sample is not a failure")
+    check(not fired(events), "802.1X port failures alone must raise nothing")
+    # a rejected OPC UA certificate: test_opcua_certificate_errors
+
+
 # -- every parser ----------------------------------------------------------------------------------
 
 _SIEMENS_HDR = "<134>Dec  8 10:00:00 sw-cell3 "
@@ -224,6 +252,7 @@ if __name__ == "__main__":
     test_n8n_without_an_address()
     test_cloudtrail_names()
     test_opcua_certificate_errors()
+    test_netdevice_rule_cases()
     test_every_parser()
     for line in FAILS:
         print("FAIL:", line)

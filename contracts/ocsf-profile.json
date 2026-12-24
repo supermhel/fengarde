@@ -44,7 +44,7 @@
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
         "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
         "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
-        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate; not a logon)"}
+        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
       }
     },
     "3003": {
@@ -93,6 +93,16 @@
       "activities": {
         "1": {"fengarde": "Send", "emitted_by": "mail_gateway outbound"},
         "2": {"fengarde": "Receive", "emitted_by": "mail_gateway inbound"}
+      }
+    },
+    "5019": {
+      "fengarde_name": "Device Config State Change",
+      "upstream_name": "Device Config State Change",
+      "upstream_equivalent_uid": 5019,
+      "upstream_equivalent_note": "caption and activities as recorded in the WP0 mapping table; not re-read from the 1.10.0 event file",
+      "upstream_activities": {"1": "Log", "2": "Collect"},
+      "activities": {
+        "1": {"fengarde": "Log", "emitted_by": "ruggedcom_ros and siemens_netsyslog configuration change"}
       }
     },
     "6003": {

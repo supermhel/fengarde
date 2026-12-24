@@ -24,6 +24,7 @@ The contract validator rejects any event where this does not hold.
 | 4 (Network)  | 4001      | Network Activity        | NetFlow/IPFIX flows, firewall accept/deny  |
 | 4 (Network)  | 4002      | DNS Activity            | DNS query logs, Suricata / Zeek DNS records |
 | 4 (Network)  | 4009      | Email Activity          | secure-email-gateway message log (2026-10-14) |
+| 5 (Discovery) | 5019     | Device Config State Change | a device setting changed (Siemens network devices, 2026-12-24) |
 | 6 (App)      | 6003      | API Activity            | hypervisor API, k8s API, REST              |
 | 6 (App)      | 6005      | Datastore Activity      | DB query/audit (Oracle, DB2, Postgres)     |
 
@@ -33,11 +34,13 @@ Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (win
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
-Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (a rejected OPC UA certificate; not a logon)
+Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: a rejected OPC UA
+certificate, or with `activity_name` Lockout an account or login service locked after too many failures)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (reserved: no parser emits it), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
 Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
 DNS Activity (4002): `1` Query, `2` Response
 Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
+Device Config State Change (5019): `1` Log
 API Activity (6003): `1` Create, `2` Read, `3` Update, `4` Delete
 Datastore (6005): `1` Query, `2` Write, `3` Update, `4` Delete, `5` Privileged Op
 
