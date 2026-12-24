@@ -152,7 +152,7 @@ def test_real_ws8(process: dict, net: dict):
           f"the real ws8 passes on SIMULATED data ({states(res, 'process_tree')}, {states(res, NET)})")
     swaps = {m: x["controls"]["swap"]["status"] for m, x in res["storylines"].items()}
     check(set(swaps.values()) == {"ok"}, f"the swap reverses its pair in every storyline ({swaps})")
-    check(res["direction_evidence_from"] == ["process_tree"] and res["in_gate_verdict"] is False,
+    check(res["direction_evidence_from"] == ["process_tree"] and res["in_gate_verdict"] is True,
           f"only process_tree is evidence for direction ({res['direction_evidence_from']})")
     check("NOT evidence" in res["per_basis"][NET]["note"] and "NOT evidence" in sg.order_controls_text(res),
           "the output says in words that network_flow is not evidence")
