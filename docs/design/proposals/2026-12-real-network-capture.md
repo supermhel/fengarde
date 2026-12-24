@@ -1,7 +1,10 @@
 # Proposal: a real network capture for the causal-link gate
 
-**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** No other
-question is open (section 8). No capture exists, nothing was downloaded, and no claim changes with this note.
+**Status, corrected on 2026-12-24: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of
+the capture.** The owner approved the four pinned images on 2026-12-24, and they were pulled that day on the cloud
+machine of the [trials](../../reports/network-lab-trial-2026-12-24.md); when this note was written, nothing had been
+downloaded. Still open: the time of the capture, which waits for the control checks (section 9), and where the second
+copy of its files is kept (the report of the trials). No capture exists, and no claim changes with this note.
 
 **Changed on 2026-12-24, before any recording: it runs on a cloud machine, not on the owner's PC. See section 9.**
 Where an earlier section says Docker Desktop, the PC or "own lab", section 9 applies. No pass mark changed.
