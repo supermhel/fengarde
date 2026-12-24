@@ -13,5 +13,5 @@ watch, passed afterwards (`20261224T190106Z-trial`).
 |---|---|---|---|---|
 | 1 | 2026-12-24 19:19 | `fe6738a5` | A | **complete.** `20261224T191917Z-capture`, started 19:19:17, first packet planned for 19:21:00, checked 19:57:54. Checksums: [list](network-recording-attempt-1.sha256) |
 
-`runs/attempts.log` on machine A also names three captures of 2026-12-24, 07:39 to 07:42. Nobody started them: the test
+[`runs/attempts.log`](network-recording-attempts-log.txt) on machine A also names three captures of 2026-12-24, 07:39 to 07:42. Nobody started them: the test
 suite wrote them ([report of the trials](network-lab-trial-2026-12-24.md)).

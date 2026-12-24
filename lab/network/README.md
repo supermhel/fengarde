@@ -91,6 +91,6 @@ python eval/real/storyline_gate.py --capture <windows folder>=machine-1 \
     --out <file outside the repo>
 ```
 
-`runs/` is ignored by git: captures stay local. The one exception is the recording of 2026-12-24: the owner made its
-files public after a check of what is in them ([archive and
-command](../../docs/reports/network-recording-2026-12.md)).
+`runs/` is ignored by git: captures stay local. Three things of 2026-12-24 are public after a check of what is in them:
+the recording, the third trial and the attempt log
+([archives and command](../../docs/reports/network-recording-2026-12.md)).

@@ -51,8 +51,8 @@ program runs at a time. Reading a packet file is a normal mode of both sensors, 
 way. The Hyper-V Windows lab VM is planned without a network adapter (the repo does not describe that yet). Setup B
 leaves that VM alone.
 
-**Downloads the owner would have to approve** (sizes, licences and maintainers from memory, **[UNVERIFIED]**; pin
-each image by digest before use):
+**Downloads the owner would have to approve.** The table was written from memory. The licences were looked up on
+2026-12-24, see below it:
 
 | Name | Source | Licence | Size |
 |---|---|---|---|
@@ -60,6 +60,21 @@ each image by digest before use):
 | `jasonish/suricata@sha256:d5a3a178…0bda2c3` (8.0.8, digest in `suricata_eve_real.json`) | Docker Hub, kept by a Suricata developer | GPL-2.0 | about 0.5 GB |
 | `nicolaka/netshoot` (`dig`, `nmap`, `tcpdump`) | Docker Hub, one maintainer | mixed, check first | about 0.5 GB |
 | a DNS server image (Unbound or BIND 9; image not chosen) | the project's own image if there is one | BSD or MPL-2.0 | under 0.2 GB |
+
+**Licences, read on 2026-12-24 in the projects' own repositories.** All four images were pulled together: 506 MB.
+
+| Program | Licence | Read in |
+|---|---|---|
+| Zeek 9.0.1 | BSD, three clauses | [`COPYING`](https://github.com/zeek/zeek/blob/v9.0.1/COPYING) |
+| Suricata 8.0.8 | GPL-2.0 | [`LICENSE`](https://github.com/OISF/suricata/blob/suricata-8.0.8/LICENSE) |
+| build files of the Suricata image | MIT | [`LICENSE.txt`](https://github.com/jasonish/docker-suricata/blob/master/LICENSE.txt) |
+| BIND 9.20.32 | MPL-2.0, some parts under other notices | [`COPYRIGHT`](https://github.com/isc-projects/bind9/blob/v9.20.32/COPYRIGHT) |
+| build files of netshoot 0.17 | Apache-2.0 | [`LICENSE`](https://github.com/nicolaka/netshoot/blob/v0.17/LICENSE) |
+| tcpdump 4.99.6, in netshoot | BSD | [`LICENSE`](https://github.com/the-tcpdump-group/tcpdump/blob/tcpdump-4.99.6/LICENSE) |
+
+An image also holds a Linux system and many other programs under their own licences; netshoot alone has dozens. Those were
+not looked up one by one, and no licence file was found for the build files of the BIND image. The lab only runs the
+images. FENGARDE does not ship them or any part of them.
 
 The two sensor images may still be on the machine from 2026-11-05. I ran no Docker command, so I did not look.
 

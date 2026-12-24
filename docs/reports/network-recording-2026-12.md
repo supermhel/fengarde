@@ -2,9 +2,12 @@
 
 Label: **real recording, own cloud lab, not independent.**
 
+**In one self-made, quiet DNS-tunnel recording, FENGARDE kept Zeek's connection id intact and joined all 36 planned
+same-connection alert pairs, none wrong; this shows neither causality, direction nor generality.**
+
 **In short.** The first attempt was complete, so it is the one that counts. FENGARDE drew all 36 planned network links,
 and none was wrong. **The gate of ADR-012 is still not passed:** its verdict is `insufficient_n`, "not enough data". It
-needs a Windows recording beside this one, and there is none yet. No claim changes with this report.
+needs a Windows recording beside this one, and there is none yet. No claim changes its status with this report.
 
 All times are UTC. The rules, the plan and the pass marks were fixed before the recording:
 [plan](../design/proposals/2026-12-real-network-capture.md), [ADR-012](../design/adr/012-causal-evidence-keys.md),
@@ -33,6 +36,30 @@ recording, because the plan holds only 36 network links and one kind of attack:
 - 1 storyline, 4 are needed (the three clients are variants of one attack and count as one);
 - 1 half with at least 15 links, 2 are needed;
 - the largest storyline holds all links, at most 40 % is allowed.
+
+## How much 36 of 36 is worth
+
+**It is nearly true by construction.** The truth (address, port and time) and FENGARDE's link (Zeek's `uid`) come from
+the same sensor record, the one that triggered the alert. So the figure shows that the rule fired in every burst, that
+the `uid` came through FENGARDE unchanged, and that neighbours in time were joined. It could have failed at each of these
+steps. It does not show that FENGARDE finds a connection that is hard to find.
+
+**The 36 links are not 36 independent trials.** They sit on 18 connections, two on each, and all belong to one
+storyline. The Wilson intervals above treat them as independent, so they look more certain than they are.
+
+**Simple guesses, on the same 54 steps:**
+
+| What joins two alerts that follow each other | Right, of the links drawn | Wilson 95 % lower bound |
+|---|---|---|
+| Zeek's `uid` (what FENGARDE does) | 36 of 36 | 0.904 |
+| Address and port, without looking at the time | 36 of 39 | 0.797 |
+| Client address only | 0 of 51 | 0 |
+| Time only | 0 of 53 | 0 |
+
+Address and port alone find all 36 links too. They draw 3 wrong ones, because client N3 uses three ports a second time.
+An outside reviewer computed the three guesses first; [`baselines.py`](../../lab/network/baselines.py) was written
+afterwards and gives the same figures. Its command, once the archive is unpacked (last section):
+`python lab/network/baselines.py lab/network/runs/20261224T191917Z-capture/20261224T191917Z-capture-zeek`.
 
 ## Controls
 
@@ -74,6 +101,19 @@ No other attempt was made. The [list of attempts](network-recording-attempts.md)
 with the new clock watch passed (`20261224T190106Z-trial`); trials never count. On the same day the machine had run two
 trials that are [reported separately](network-lab-trial-2026-12-24.md).
 
+**So that others can check this,** two more things are public since the outside review:
+
+- [The lab's own log](network-recording-attempts-log.txt), `runs/attempts.log`, unchanged. `start.py` writes a line at
+  each start and each end. It names three captures at 07:39 and 07:42 that nobody started: the test suite wrote those
+  lines, and the test was then corrected ([report of the trials](network-lab-trial-2026-12-24.md)).
+- [The files of the third trial](network-recording-trial-3.tar.xz) (43,648 bytes,
+  [SHA-256](network-recording-trial-3.tar.xz.sha256)), checked like those of the recording: only lab addresses, made-up
+  MAC addresses and names of the plan.
+
+**What is still missing:** the files of trials 1 and 2 are not public, only their report and the SHA-256 of their packet
+files. **What cannot be proven:** the log is a plain text file on one machine. It would not show an attempt that somebody
+had deleted from it, or one on another machine.
+
 **Why it is complete:** all four clients report `DONE`. tcpdump kept 8004 of 8004 packets, 0 dropped. All 67 planned
 conversations are there and no other. No planned query or scan was more than 1.4 ms late. Both sensors read the file to
 its end.
@@ -104,7 +144,8 @@ kernel 6.18.44, Docker Engine 29.10.2, Compose 5.8.1. Recipe at commit `fe6738a5
   FENGARDE.
 - **It is one kind of attack**, a DNS tunnel, made so that the rule fires: each burst holds 43 new names and the rule
   needs 40. It says nothing about a tunnel that stays below that, or about any other attack.
-- **The intervals are not a promise about new attacks.** The 36 links come from one plan that repeats itself.
+- **The intervals are not a promise about new attacks.** The 36 links come from one plan that repeats itself, on 18
+  connections.
 - **It is a quiet network.** One background client asked for three names in turn. A real network has far more
   traffic, and more connections that could be mistaken for each other.
 - **It does not test the running product.** The grader reads the sensor logs from files and calls the normalizing,

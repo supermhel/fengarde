@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 for p in (HERE, HERE / "traffic", HERE.parents[1] / "eval" / "real"):
     sys.path.insert(0, str(p))
 
+import baselines  # noqa: E402
 import check  # noqa: E402
 import client  # noqa: E402
 import clockwatch  # noqa: E402
@@ -314,6 +315,9 @@ def test_planned_capture(tmp: Path):
         res = sg.grade([], [net])
     finally:
         sg.PLAN_SINCE_MS = since
+    guess = {k: v[:3] for k, v in baselines.baselines(net).items()}
+    ok(guess == {"uid": (36, 36, 36), "address and port, without time": (36, 39, 36),
+                 "client address only": (0, 51, 36), "time only": (0, 53, 36)}, f"the simple guesses ({guess})")
     links = res["planned_links"]["network_flow"]
     basis = res["pooled"]["per_basis"]["network_flow"]
     ok(res["captures"][0]["state"] == "complete" and res["captures"][0]["counted"], "the grader counts it")
