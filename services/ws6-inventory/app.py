@@ -373,6 +373,16 @@ if __name__ == "__main__":
     if os.getenv("BUS_BACKEND"):
         import threading
         from bus_consumer import run_supervised
+        from shared.log import get_logger
+        from shared.tenant_allowlist import TenantListError
+        from shared.tenant_gate import TenantGate
+        # Before anything starts: an unusable configured tenant list refuses the start.
+        try:
+            gate = TenantGate("ws6-inventory")
+        except TenantListError as exc:
+            get_logger("ws6-inventory").error("the tenant allow-list is not usable; not starting",
+                                              error=str(exc))
+            sys.exit(2)
         # Gap-hunt #8: wire the consumer's health port (default
         # INVENTORY_BUS_HEALTH_PORT, 8006) so runner.serve's per-topic
         # acked/failed/deadlettered counters are actually readable, and feed
@@ -382,7 +392,8 @@ if __name__ == "__main__":
         # the container restart policy acts (see bus_consumer.py).
         threading.Thread(
             target=run_supervised, args=(STORE,), name="bus-supervisor",
-            kwargs={"health_port": int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006")),
+            kwargs={"gate": gate,
+                    "health_port": int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006")),
                     "metrics_provider": lambda: {"ws6_inventory.auth_fail_total": auth_fail_total()}},
             daemon=True,
         ).start()
