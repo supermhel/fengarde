@@ -334,7 +334,7 @@ sections:**
 ### 11. Metrics endpoints (`/metrics`, `/metrics/prom`) are unauthenticated — accepted open surface
 
 v0.4+ services expose a health/metrics HTTP server (`services/shared/runner.py`,
-port `HEALTH_PORT`) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
+one port per service, set in its `serve(...)` call) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
 routes. **They are intentionally unauthenticated** — this is a recorded, deliberate
 decision (WP-0.1-A, assertion #5, 2026-08-28), not an oversight. Why this is an
 accepted surface:
@@ -759,6 +759,6 @@ release line only.
 | Version | Supported |
 |---------|-----------|
 | `main` (unreleased work) | ✅ |
-| v0.11.x (latest line) | ✅ |
-| v0.6.0 - v0.10.x | ❌ (superseded; upgrade to the latest v0.11.x) |
+| v0.13.x (latest line) | ✅ |
+| v0.6.0 - v0.12.x | ❌ (superseded; upgrade to the latest v0.13.x) |
 | < v0.6.0 | ❌ |

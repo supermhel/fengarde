@@ -14,6 +14,7 @@ WS-1 Collectors ─raw.events─▶ WS-2 Normalization ─normalized.events─�
 WS-8 Correlation ◀─alerts (2nd consumer group)── multi-tactic entity tracks ─incidents─▶ WS-3
                     └─ incident.graph (typed causal DAG, v2) ─▶ WS-3 (persists + serves; dashboard renders it)
 WS-9 Resolver ◀─alerts (3rd consumer group, entity extraction)── entity.updates ─▶ WS-3 (persists + serves `GET /entities/{id}`)
+WS-10 Sealer ◀─seal.leaves── WS-3 ─▶ signed seal.checkpoints / seal.receipts ─▶ WS-3 (indexes them)
 WS-7 Dashboard ◀── HTTP only (nginx → WS-3's triage/report/rules/incidents/entities/evidence API + WS-6's inventory API), never the bus
 ```
 
@@ -36,6 +37,7 @@ never touches the bus, and no backend service depends on it.
 | 7 | `services/ws7-dashboard` | Console (React); a static demo build for the project page |
 | 8 | `services/ws8-correlation` | Cross-alert correlation + causal incident graph |
 | 9 | `services/ws9-resolver` | Deterministic entity resolution (`entity.updates`) |
+| 10 | `services/ws10-sealer` | Evidence sealing: signed Merkle checkpoints over stored events and alerts (ADR-013) |
 
 For current status and the forward roadmap, see **[SSOT.md](../../SSOT.md)** (read that first).
 For historical design context: [`docs/archive/PHASE0_README.md`](../archive/PHASE0_README.md).

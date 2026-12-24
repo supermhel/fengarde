@@ -59,9 +59,9 @@ agent-doable without contradicting a recorded decision.
 **Owner-only raises:** Branch-Protection (ruleset or token), Signed-Releases (next release),
 Code-Review (a second reviewer, decision 7).
 
-**A stale copy to know about:** `SECURITY-INSIGHTS.yml` (its `third-party` assessment) still
-records the 2026-10-22 read: 8.6 at `f9065dd`, Signed-Releases 6, Pinned-Dependencies 9. That
-entry is dated, so it is not false, but it is out of date (follow-up F7).
+**A stale copy at the time of the snapshot:** `SECURITY-INSIGHTS.yml` (its `third-party` assessment)
+recorded the 2026-10-22 read: 8.6 at `f9065dd`, Signed-Releases 6, Pinned-Dependencies 9. It was
+refreshed on 2026-12-24 (follow-up F7).
 
 ## 2. OSPS Baseline Level 1 (24 requirements: 20 MET, 4 PARTIAL)
 
@@ -98,7 +98,7 @@ entry is dated, so it is not false, but it is out of date (follow-up F7).
 |---|---|---|---|---|
 | OSPS-AC-04.01 | CI jobs without explicit permissions get the lowest permissions | MET | All 12 workflows set a top-level `permissions:` block (`contents: read`), and jobs raise permissions individually (Scorecard Token-Permissions = 10). The repository-level default token setting was not read in this pass. | Owner can confirm Settings → Actions → Workflow permissions = "Read repository contents". **Owner** (confirmation only). |
 | OSPS-BR-02.01 | Each release has a unique version identifier | MET | Semver tags v0.11.0 to v0.13.0, one per release (`gh release list`). | — |
-| OSPS-BR-04.01 | Each release carries a log of functional and security changes | MET | `CHANGELOG.md`, which has `### Security` sections; `changelog.d/` fragments with a `security` type (`changelog.d/README.md`, checked by `tools/changelog.py --check`); `docs/releases/`. | — |
+| OSPS-BR-04.01 | Each release carries a log of functional and security changes | MET | `CHANGELOG.md`, which has `### Security` sections; `changelog.d/` fragments with a `security` type (`changelog.d/README.md`, checked by `tools/changelog.py --check`). | — |
 | OSPS-BR-05.01 | The build pulls dependencies with standard tooling | MET | pip with hash-pinned requirements, uv locks, npm with `package-lock.json`, Docker. | — |
 | OSPS-BR-06.01 | Each release is signed, or listed in a signed manifest of hashes | PARTIAL | v0.11.3, v0.12.0 and v0.13.0 are signed keyless with cosign, carry SLSA provenance, and verify with the documented tag-identity checks (`verify-release.yml` runs them as a consumer would). v0.11.2 is signed and has provenance, but as `release.yml@refs/heads/main` (a `workflow_dispatch` re-run), so the documented commands and `verify-release.yml` do not verify it as written. **v0.11.1 and v0.11.0 carry no signature or provenance** (Scorecard Signed-Releases warning; `SECURITY.md` discloses it). | The workflow already does this for every new release. Remaining work: mark the v0.11.0 and v0.11.1 release notes as "unsigned, superseded by v0.11.3", and the v0.11.2 notes as "signed with the main-branch identity, not verifiable with the documented commands, superseded by v0.11.3", so the gap is visible on the release page as well as in `SECURITY.md`. **Owner** (edits release notes). |
 | OSPS-DO-06.01 | Docs explain how dependencies are selected, obtained and tracked | PARTIAL | *Obtained and tracked* are documented: hash pinning, uv locks and Dependabot relocks (`CONTRIBUTING.md` "Dependabot relocks"), `pip-audit --strict` in CI, `sbom.json` freshness gate. *Selection* (which criteria a new dependency must meet) is not written down. | Add a short "Dependencies" section to `CONTRIBUTING.md`: stdlib first (as already practised, e.g. scrypt and TOTP in `SECURITY.md`), licence compatible with Apache-2.0, maintained upstream, pinned with hashes, added to `sbom.json`. Follow-up F3. **Agent** drafts, **owner** approves the criteria. |
