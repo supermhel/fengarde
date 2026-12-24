@@ -126,6 +126,15 @@ class TestRealMessages(unittest.TestCase):
                 self.assertEqual(errors, [])
                 self.assertEqual(event["message"], "line one line two   at line three")
 
+    def test_same_message_in_both_formats(self):
+        # rsyslog 8.2610.0, the same logger(1) call through rsyslog-forward.conf and rsyslog-forward-rfc5424.conf
+        old = "<28>Dec 24 07:50:38 rsyslog-tcp-3164 backup[97]: job finished with 3 warnings"
+        new = "<28>1 2026-12-24T07:50:38.478959+00:00 rsyslog-tcp-5424 backup 100 - -  job finished with 3 warnings"
+        for line, pid in ((old, 97), (new, 100)):
+            event, errors = ws2.normalize_one(_payload(line))
+            self.assertEqual((errors, event["message"]), ([], "job finished with 3 warnings"))
+            self.assertEqual(event["actor"]["process"], {"name": "backup", "pid": pid})
+
 
 if __name__ == "__main__":
     unittest.main()

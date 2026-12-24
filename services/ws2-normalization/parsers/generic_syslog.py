@@ -231,7 +231,8 @@ class GenericSyslogParser(Parser):
         )
         if far_off is not None:
             event["siem"]["clock_skew_ms"] = far_off
-        event["message"] = _one_line(five.msg or line)
+        # rsyslog's RFC 5424 template keeps the space that followed the tag; the RFC 3164 path drops it too
+        event["message"] = _one_line(five.msg.lstrip() or line)
         if five.host:
             event["src_endpoint"] = {"hostname": five.host}
         if five.app:
