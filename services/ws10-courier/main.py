@@ -146,7 +146,10 @@ class Loop:
         except storage.BucketError as exc:
             self.lock_failures += 1
             if self.lock is None:
-                self.courier.hold = f"nothing is sent before the bucket was asked for its object lock: {exc}"
+                hold = f"nothing is sent before the bucket was asked for its object lock: {exc}"
+                if hold != self.courier.hold:        # said here too: without a waiting tenant nobody else says it
+                    _log.warn("the storage did not answer the first question", reason=hold)
+                self.courier.hold = hold
             return
         self.lock_failures = 0
         if self.lock is None and lock.state == storage.OFF:
@@ -203,7 +206,9 @@ class Loop:
         return sum(1 for s in list(self.courier.states.values()) if s == state)
 
     def state(self) -> str:
-        return CONFLICT if self._count(CONFLICT) else BEHIND if self._count(BEHIND) else OK
+        """The worst of all tenants. Never `ok` before the storage has answered once:
+        a wrong address would otherwise stay unseen until the first checkpoint."""
+        return CONFLICT if self._count(CONFLICT) else BEHIND if self._count(BEHIND) or self.lock is None else OK
 
     def health(self) -> str | None:
         """Only a stuck loop is unhealthy. An outage of the storage is not: a restart

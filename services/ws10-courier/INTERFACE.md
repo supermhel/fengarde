@@ -98,7 +98,8 @@ tenant go in one pass, so that a long backlog does not hold up the others.
 ## States
 
 `/health` gives the worst state of all tenants, `/metrics` the numbers, the log the tenants and reasons. Neither
-endpoint names a tenant: they have no login.
+endpoint names a tenant: they have no login. Until the storage has answered once, `/health` says `behind`, also without
+any tenant, and the log says why.
 
 | State | Means | What to do |
 |---|---|---|

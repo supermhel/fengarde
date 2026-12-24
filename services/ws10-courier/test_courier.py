@@ -951,6 +951,14 @@ def test_loop(tmp: Path) -> None:
         check(ended and lp.refused and "object lock" in out.getvalue() and not w.server.objects,
               "no lock, or no default retention: it stops, and nothing was sent")
     w.server.lock_answer = (503, b"")
+    empty = World(tmp, w.server)
+    b = empty.bucket()
+    lp = entry.Loop(empty.courier(b), b)
+    with logged() as out:
+        lp.step()
+        lp.step()
+    check(lp.state() == "behind" and lp.health_info()["outside"] == "behind" and out.getvalue().count("did not answer") == 1,
+          f"no answer yet and no tenant either: not ok, and said once: {lp.health_info()} {out.getvalue()}")
     lp = loop()
     waits = [lp.step() for _ in range(3)]
     check(waits == [20, 40, 80] and not w.server.objects and lp.state() == "behind" and not lp.refused
