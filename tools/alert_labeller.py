@@ -178,6 +178,17 @@ _XML_RE = re.compile(
     r"(<(?:user|computer|hostname|host|workstation|account|domain)(?:\s[^<>]{0,64})?>"
     r"|\bName=\\*[\"']\w{0,32}(?:user|account|computer|workstation|domain|host)\w{0,32}\\*[\"']>)"
     r"([^<>\r\n]{1,256})(?=</)", re.I)
+# "user=<name>", "owner=(name)", "acct={name}": a value in brackets behind a label. No two parts side by side may take
+# the same character (the value starts and ends with no white space), or a long run of spaces takes hours.
+_PARTY_USER = r"(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?"
+_IN_BRACKETS = r"(?:[^<>()\[\]{}\"'\r\n \t]|(?<=\w)'(?=\w))"
+_BRACKET_RE = re.compile(
+    # the two look-aheads only save time: a label starts with one of these, and never with two blanks
+    rf"((?=[acdfhloprstuw _-])(?![ \t][ \t])"
+    rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))(?:(?P<host>{_HOST_WORDS})|{_PARTY_USER}|{_USER_WORDS})"
+    r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}(?:\\{0,16}[\"'])?)"
+    rf"(?P<value>{_IN_BRACKETS}(?:(?:{_IN_BRACKETS}|[ \t]){{0,254}}?{_IN_BRACKETS})??)"
+    r"(?=(?:\\{0,16}[\"'])?[ \t]*[>)\]}])", re.I)
 # values behind a label that are not names
 _NOT_A_NAME_RE = re.compile(
     r"(?:-+|\(null\)|null|none|nil|n/?a|unknown|true|false|yes|no|localhost|\d+(?:[.:,]\d+)*|0x[0-9a-f]+"
@@ -378,6 +389,7 @@ class Scrubber:
         self._folded: dict[str, str] = {}  # its casefolded form -> private value
         self._known_re: Optional[re.Pattern] = None
         self._check_re: Optional[re.Pattern] = None
+        self._spread_re: Optional[re.Pattern] = None
         self.withheld = 0  # fields replaced whole because a learned name survived in them
 
     def _h(self, label: str, value: str, n: int) -> str:
@@ -456,7 +468,7 @@ class Scrubber:
             return
         self._known[value] = kind
         self._folded.setdefault(value.casefold(), value)
-        self._known_re = self._check_re = None
+        self._known_re = self._check_re = self._spread_re = None
         # Windows logs mix "srv.corp.test" with "SRV", and "SRV$" with "SRV"
         if kind == "host" and "." in value and not _IP_RE.fullmatch(value):
             first = value.split(".")[0]
@@ -474,7 +486,14 @@ class Scrubber:
             alt = "|".join(re.escape(_fold(v)) for v in sorted(self._known, key=len, reverse=True))
             self._check_re = re.compile(rf"(?<![^\W_])(?:{alt})(?![^\W_])")
         plain = _OURS_RE.sub(_MARK, _plain(text))
-        return any(self._check_re.search(_fold(p)) for p in (plain, plain.replace("+", " ")))
+        if any(self._check_re.search(_fold(p)) for p in (plain, plain.replace("+", " "))):
+            return True
+        # written in pieces: signs, spaces or line breaks between its letters ("a n n a", a black square)
+        if self._spread_re is None:
+            spread = [r"(?:[^\w\ue000]|_){0,3}".join(map(re.escape, letters)) for v in self._known
+                      if len(letters := [c for c in _fold(v) if c.isalnum()]) >= 4]
+            self._spread_re = re.compile(rf"(?<![^\W_])(?:{'|'.join(spread) or '(?!)'})(?![^\W_])")
+        return bool(self._spread_re.search(_fold(plain)))
 
     def _as(self, kind: str, value: str) -> str:
         return value if _PSEUDO_RE.match(value) else self.name(kind, value)
@@ -591,6 +610,12 @@ class Scrubber:
         def label(m):
             return m.group(1) + self._names_in(m.group("value"), "host" if m.group("host") else "user")
 
+        def bracketed(m):
+            value = m.group("value").strip()
+            if _NOT_A_NAME_RE.match(value) or not re.search(r"[^\W\d_]", _OURS_RE.sub("", value)):
+                return m.group(0)
+            return m.group(1) + self.name("host" if m.group("host") else "user", value)
+
         def quoted(m):
             kind = "host" if m.group("key").lower() in ("host", "hostname", "computer") else "user"
             return m.group(1) + re.sub(r"(?<=\")[^\"\\\[\],\r\n][^\"\\\r\n]*(?=\\*\")",
@@ -641,6 +666,7 @@ class Scrubber:
         text = _LABEL_RE.sub(label, text)
         text = _JSON_RE.sub(quoted, text)
         text = _XML_RE.sub(lambda m: m.group(1) + self._names_in(m.group(2), "user"), text)
+        text = _BRACKET_RE.sub(bracketed, text)
         if self._known:
             if self._known_re is None:
                 alt = "|".join(re.escape(v) for v in sorted(self._known, key=len, reverse=True))
@@ -814,12 +840,90 @@ _SCAN_PROFILE_RE = re.compile(
 _SCAN_USER_RE = re.compile(
     r"user(?:[ _.-]?name)?[\"'/]*\s*[:=]+>?\s*/*(\"[^\"\r\n]*|'[^'\r\n]*|[^\s\"',;&|<>]*)", re.I)
 # A wider list of labels than the scrub's: refusing is cheap, replacing is not.
-_SCAN_LABEL_RE = re.compile(
-    r"(?:(?<![a-z])|(?<=\\[nrt]))(?!localhost)(?:[a-z]{0,8}[_ -]?host(?:[ _-]?name)?|(?:computer|workstation)(?:[ _-]?name)?"
+_SCAN_LABELS = (
+    r"(?!localhost)(?:[a-z]{0,8}[_ -]?host(?:[ _-]?name)?|(?:computer|workstation)(?:[ _-]?name)?"
     r"|(?:dev|src|dst|server|domain|account)[ _-]?name|acct|account|domain|fqdn|samaccountname|userprincipalname"
     r"|upn|user[ _-]?id|[sdr]user|login|logon|logname|owner|caller|principal|tenant|display[ _-]?name"
-    r"|full[ _-]?name|cn)"
+    r"|full[ _-]?name|cn)")
+_SCAN_LABEL_RE = re.compile(
+    rf"(?:(?<![a-z])|(?<=\\[nrt])){_SCAN_LABELS}"
     r"[\"'\\]*\]?[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\\[]*(?![\w.$-]*=)([^\s\"',;&|<>()\[\]{}=]*)", re.I)
+# "user=<name>", "owner=(name)", "SourceUserName: <<name>>"
+_SCAN_USER_LABEL = r"(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?"
+_SCAN_BRACKET_RE = re.compile(
+    rf"(?:(?<![a-z])|(?<=\\[nrt]))(?:{_SCAN_USER_LABEL}|{_SCAN_LABELS})"
+    r"[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}[ \t\"'\\]*"
+    r"((?:[^<>()\[\]{}\"\r\n \t'\\][^<>()\[\]{}\"\r\n]*)?)(?![^<>()\[\]{}\"\r\n \t'\\])"
+    r"(?![\"\\]*\s*:)", re.I)   # not a JSON key: {"name": ...}
+# The second word of a name: "user=<pseudonym> Zedmann". Not one expression: a line is split once into words and
+# signs, and _second_words walks them forward. Behind the pseudonym of a user key, every word up to the next "key=" or
+# "key:" that looks like a name is refused. In doubt it refuses: a false alarm costs a person one look.
+_PIECE_RE = re.compile(r"[=:]+>?|[^\S\r\n]+|[,;()\[\]{}<>\"|]+|[^\s=:,;()\[\]{}<>\"|]+")
+_USER_KEY_RE = re.compile(
+    r"(?<![a-z])(?:(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?|user[ _-]?id|acct"
+    r"|account(?:[ _-]?name)?|samaccountname|upn|userprincipalname|[sdr]user|login|logon(?:[ _-]?name)?|logname|owner"
+    r"|caller|principal(?:[ _-]?name)?|display[ _-]?name|full[ _-]?name|real[ _-]?name)$")
+_USER_KEY_ENDS = ("user", "name", "acct", "account", "upn", "login", "logon", "owner", "caller", "principal", "id")
+_FULL_NAME_KEY_RE = re.compile(r"(?:user|display|full|real)[ _.-]?name$")   # also a lower-case word is a name there
+# words that follow a name in a log, or start the next field; none of them is taken for a name
+_NOT_SECOND = frozenset("""logged logon log login failed succeeded success from on at to for with in by via port is was has
+had not and or of the a an ran run started stopped opened closed denied accepted rejected locked unlocked created deleted
+added removed changed updated requested attempted connected disconnected session account access password authentication
+authorization error warning info ok did does will could cannot out new invalid unknown user host domain workstation source
+target subject client server status type reason result action process service message event permission executing command
+security group member object privileges exit pid id name code logged-on""".split())
+_A_NAME_RE = re.compile(r"[^\W\d_][\w'\u2019-]*")
+_FIELD_NAME_RE = re.compile(r"[a-z](?:Id|ID|Type|Name|Guid|GUID|Sid|SID|Address|Port|Domain|Code|Time|Status|Process)$")
+_DOMAIN_NAMED_RE = re.compile(rf"{_MARK}\\+{_MARK}")
+
+
+def _looks_like_a_name(word: str, lower: bool) -> bool:
+    word = word.strip(".!?'\"\\*`&+#~^%$@/-")
+    return bool(_MARK not in word and _A_NAME_RE.fullmatch(word) and word.lower() not in _NOT_SECOND
+                and not _FIELD_NAME_RE.search(word) and (lower or not word[0].islower()))
+
+
+def _second_words(plain: str) -> int:
+    """How many words behind a user's pseudonym look like the rest of the name. One pass over each line."""
+    found = 0
+    for line in re.split(r"[\r\n]+", re.sub(r"\\+([nrt])?", lambda m: " " if m[1] else m[0], plain)):
+        if _MARK not in line:
+            continue
+        pieces = _PIECE_RE.findall(line)
+        looking = lower = False   # behind a user's pseudonym; a lower-case word counts too
+        expected: Optional[bool] = None   # a user key was read, its value comes next: does lower case count
+        held = before = ""   # the last word, not yet judged, as it may be a key; the word before it
+        for i, piece in enumerate(pieces):
+            if piece[0] in "=:":
+                key = held.strip("\\'*`").lower()[-48:]
+                full = f"{before.strip(chr(92) + '*`').lower()[-48:]} {key}"
+                names = [k for k in (key, full) if k.endswith(_USER_KEY_ENDS) and _USER_KEY_RE.search(k)]
+                if looking and not names and piece[0] == ":":
+                    # "Zedmann: denied" may be a name; "usid:41" and "C:\x" are fields and drives
+                    after = pieces[i + 1][:1] if i + 1 < len(pieces) else ""
+                    if not (after.isdigit() or after in ("\\", "/")):
+                        found += _looks_like_a_name(held, lower)
+                looking = False
+                expected = any(_FULL_NAME_KEY_RE.search(k) for k in names) if names else None
+                held = before = ""
+            elif _MARK in piece or any(c.isalnum() for c in piece):
+                if looking:
+                    found += _looks_like_a_name(held, lower)
+                before, held = held, piece
+                if expected is not None:
+                    if _MARK in piece:
+                        looking, lower, held = True, expected, ""
+                    expected = None
+                elif _DOMAIN_NAMED_RE.search(piece):
+                    looking, lower, held = True, False, ""
+        if looking:
+            found += _looks_like_a_name(held, lower)
+    return found
+
+
+# Four or more single letters with anything but letters and digits between them: a name written in pieces.
+_SCAN_SPELLED_RE = re.compile(
+    rf"(?<![^\W_])[^\W\d_](?:(?:[^\w{_MARK}\ue001]|_)+[^\W\d_](?![^\W_])){{3,}}")
 _SCAN_JSON_RE = re.compile(
     r"\"(?:name|user|host|hostname|owner|login|account|username|user_name|email|computer)[\"\\]*\s*:\s*\\*"
     r"(\[[^\[\]{}]*\]|\"[^\"\\\r\n]*)", re.I)
@@ -846,9 +950,14 @@ _SCAN_PUBLIC_RE = re.compile(
     r"\(?null|none|nil|n/?a|unknown|true|false|yes|no|localhost|\d+(?:[.:,/]\d+)*|0x[0-9a-f]+", re.I)
 
 
+# variation selectors (also the Japanese ones): nobody sees them inside a word
+_SELECTORS_RE = re.compile("[\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
 def _plain(s: str) -> str:
     """``s`` with look-alike characters, URL/HTML/JSON escapes and [.] undone."""
     s = "".join(c for c in unicodedata.normalize("NFKC", s) if unicodedata.category(c) != "Cf")
+    s = _SELECTORS_RE.sub("", s)
     for _ in range(3):  # quoted more than once
         s = urllib.parse.unquote(html.unescape(s))
     s = re.sub(r"(?<!\\)\\+u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), s)
@@ -929,6 +1038,9 @@ def _text_hits(s: str) -> list[str]:
         if not (domain == who == _MARK) and domain.lower() not in _NOT_DOMAIN and not _FILE_EXT_RE.search(who):
             hits.append("domain-user")
     hits += _dn_hits(plain)
+    hits += ["bracketed-name" for m in _SCAN_BRACKET_RE.finditer(plain) if _value_left(m.group(1))]
+    hits += ["second-word"] * _second_words(plain)
+    hits += ["spelled" for m in _SCAN_SPELLED_RE.finditer(plain) if not _switches(plain, m)]
     for m in _SCAN_LOCAL_RE.finditer(plain):
         key = _SCAN_KEY_RE.match(m.group(0))
         rest = m.group(0)[len(key.group(0)) if key else 0:]
@@ -941,12 +1053,38 @@ def _text_hits(s: str) -> list[str]:
     return hits
 
 
+def _switches(text: str, row: re.Match) -> bool:
+    """A row of one-letter switches ("-x -z -v") or folders ("/a/b/c"): every letter has the same "-" or "/" before it."""
+    before = {text[i - 1] if i else "" for i in (row.start() + m.start() for m in re.finditer(r"[^\W\d_]", row.group()))}
+    return before in ({"-"}, {"/"})
+
+
+def _spelled_fields(values: object) -> bool:
+    """Four or more fields or list items in a row that each hold one letter. A value of signs only does not end a row."""
+    row = 0
+    for value in values:  # type: ignore[attr-defined]
+        if not isinstance(value, str):
+            row = 0
+            continue
+        found = re.search(r"[^\W_](?:.*[^\W_])?", _SELECTORS_RE.sub("", value), re.S)   # without the signs around it
+        core = found.group() if found else ""
+        if re.fullmatch(r"[^\W\d_]", core):
+            row += 1
+            if row >= 4:
+                return True
+        elif core:
+            row = 0
+    return False
+
+
 def find_private(node: object, path: str = "$", key: str = "", top: bool = True,
                  parent: str = "") -> list[str]:
     """Independent re-scan of a SCRUBBED record: returns 'path: kind' hits
     (never the private value itself). publish uses it because a stamp is
     self-declared and must not be trusted on its own."""
     hits: list[str] = []
+    if isinstance(node, (dict, list)) and _spelled_fields(node.values() if isinstance(node, dict) else node):
+        hits.append(f"{path}: spelled")
     if isinstance(node, dict):
         pair = _pair_key(node)
         for k, v in node.items():

@@ -2,15 +2,19 @@
 
 Records the plan of
 [the accepted design](../../docs/design/proposals/2026-12-real-network-capture.md) on an isolated Docker network, then
-reads the one packet file with Zeek and Suricata. Label of every result: **"real recording, own lab, not independent"**.
+reads the one packet file with Zeek and Suricata. Label of every result: **"real recording, own cloud lab, not
+independent"**. Since 2026-12-24 the recording is planned for a cloud machine (section 9 of the design).
 
-**Status: this recipe has not run yet.** No container was started and nothing was downloaded. CI checks the packet
-reader and the plan on made-up packet files, and reads `compose.yml` as text. Image behaviour (BIND's options, `python3`
-in netshoot, the sensor command lines) is unverified until the first trial.
+**Status, 2026-12-24: the trial passed twice, the recording has not been started.** Both trials ran on one Linux cloud
+machine: Zeek gave the long connection one `uid`, tcpdump dropped nothing, both sensors read the file to its end
+([report](../../docs/reports/network-lab-trial-2026-12-24.md)). The full plan (N2, N3, 37 minutes) and Docker Desktop
+on Windows have not run. No claim rests on a trial. CI still checks only made-up packet files and reads `compose.yml`
+as text.
 
 ## Prerequisites
 
-1. Docker Desktop, started by you, with the other projects closed (about 2.5 GB free RAM was too little).
+1. Docker Desktop, or Docker Engine with Compose on Linux, started by you, with the other projects closed (about 2.5 GB
+   free RAM was too little).
 2. Python 3 on the host.
 3. The four images of `images.env` on the machine. The recipe pulls nothing; pull them yourself (about 530 MB to
    download):
@@ -22,7 +26,11 @@ in netshoot, the sensor command lines) is unverified until the first trial.
    docker pull internetsystemsconsortium/bind9:9.20@sha256:1b79cac9c1f83c459a0171dd62130f2b195807afa192e9b4287cb67f07b84aed
    ```
 
-4. No other Docker network on `10.213.53.0/24`. The PC must not sleep during a run.
+4. No other Docker network on `10.213.53.0/24`. The machine must not sleep or be paused during a run: a pause ends the
+   attempt. A cloud machine takes `runs/` with it when it goes away: read "How its files can be kept" in the
+   [report](../../docs/reports/network-lab-trial-2026-12-24.md) first.
+5. No program on the host that sends multicast into the lab, such as an mDNS service. The recorder leaves out only IGMP;
+   the strict reader refuses a file with any other packet the plan does not name, and the run is lost.
 
 ## Steps
 
@@ -54,12 +62,14 @@ trial gets no truth file and no `SHA256SUMS.txt` and is never the capture.
 ## The plan
 
 Three clients (`FBLAB-N1` to `N3`), each: 16 closed ports, then 6 TCP connections to port 53 that take turns, 3 bursts
-of 43 new names each, one burst per client every 2 minutes on a full minute, one fixed name per open connection and slot.
-N1 runs beside a fourth, background client; N2 uses two DNS server processes (`.53`, `.54`); N3 reuses three source
-ports. The numbers are in `traffic/plan.py`. Do not change them after recording.
+of 43 new names each, one burst per client every 2 minutes on a full minute, one fixed name per open connection and
+slot. N1 runs beside a fourth, background client; N2 uses two DNS server processes (`.53`, `.54`); N3 reuses three
+source ports. The numbers are in `traffic/plan.py`. Do not change them after recording.
 
 The idle rule: BIND's `tcp-idle-timeout` stops at 120 s, so the clients send the EDNS TCP keep-alive option and the
-servers use `tcp-keepalive-timeout` (360 s), above the plan's 300 s.
+servers use `tcp-keepalive-timeout` (360 s), above the plan's 300 s. Zeek needs the fixed names too, because it ends a
+TCP connection after 5 silent minutes: in edited copies of a trial's file one missing name did no harm, but two in a
+row in the middle (360 s of silence) gave the connection two `uid`s.
 
 ## What counts
 

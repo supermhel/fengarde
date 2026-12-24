@@ -56,7 +56,7 @@ _MAX_BODY_BYTES = 1_048_576  # 1 MiB — an Observation is a few hundred bytes.
 # unseen and with no cost. Now every failure is (1) counted on a monotonic
 # slow-fail counter (observable via auth_fail_total(), which app.py's __main__
 # feeds into the bus consumer's /metrics), (2) logged as a structured JSON line
-# (this HTTP surface deliberately avoids `shared`, so print() is the same
+# (this HTTP surface deliberately avoids `shared`, so _write_line() is the same
 # channel serve()'s startup lines already use), and (3) rate-limited per IP:
 # more than _AUTH_FAIL_LIMIT failures within _AUTH_FAIL_WINDOW_S -> 429.
 _AUTH_FAIL_WINDOW_S = 60
@@ -91,12 +91,19 @@ def auth_fail_total() -> int:
     return _auth_fail_total
 
 
+def _write_line(line: str) -> None:
+    """One write() for the record and its newline. print() makes two, so with
+    PYTHONUNBUFFERED another thread's log line could land between them."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
 def _log_http_line(level: str, msg: str, **fields) -> None:
-    """Structured JSON log line to stdout (flush=True) -- the HTTP surface's
+    """Structured JSON log line to stdout (flushed) -- the HTTP surface's
     `shared`-free counterpart to shared.log. Only genuine failures/errors use
     this; the per-request noise stays muted by the no-op log_message."""
-    print(json.dumps({"level": level, "service": "ws6-inventory",
-                      "msg": msg, **fields}, default=str), flush=True)
+    _write_line(json.dumps({"level": level, "service": "ws6-inventory",
+                            "msg": msg, **fields}, default=str))
 
 
 class _BadRequest(Exception):
@@ -354,12 +361,12 @@ def serve(host="0.0.0.0", port=8000):
     import time as _time
     if MIGRATED_TENANTS:
         # Never the key values -- see keystore.py::ensure_legacy_keys_migrated.
-        print(_json.dumps({"level": "info", "service": "ws6-inventory",
-                           "msg": "migrated legacy API key(s) into the hashed keystore",
-                           "tenants": MIGRATED_TENANTS}), flush=True)
-    print(_json.dumps({"ts": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
-                       "level": "info", "service": "ws6-inventory",
-                       "msg": "listening", "url": f"http://{host}:{port}"}), flush=True)
+        _write_line(_json.dumps({"level": "info", "service": "ws6-inventory",
+                                 "msg": "migrated legacy API key(s) into the hashed keystore",
+                                 "tenants": MIGRATED_TENANTS}))
+    _write_line(_json.dumps({"ts": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+                             "level": "info", "service": "ws6-inventory",
+                             "msg": "listening", "url": f"http://{host}:{port}"}))
     srv.serve_forever()
 
 
@@ -373,6 +380,16 @@ if __name__ == "__main__":
     if os.getenv("BUS_BACKEND"):
         import threading
         from bus_consumer import run_supervised
+        from shared.log import get_logger
+        from shared.tenant_allowlist import TenantListError
+        from shared.tenant_gate import TenantGate
+        # Before anything starts: an unusable configured tenant list refuses the start.
+        try:
+            gate = TenantGate("ws6-inventory")
+        except TenantListError as exc:
+            get_logger("ws6-inventory").error("the tenant allow-list is not usable; not starting",
+                                              error=str(exc))
+            sys.exit(2)
         # Gap-hunt #8: wire the consumer's health port (default
         # INVENTORY_BUS_HEALTH_PORT, 8006) so runner.serve's per-topic
         # acked/failed/deadlettered counters are actually readable, and feed
@@ -382,7 +399,8 @@ if __name__ == "__main__":
         # the container restart policy acts (see bus_consumer.py).
         threading.Thread(
             target=run_supervised, args=(STORE,), name="bus-supervisor",
-            kwargs={"health_port": int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006")),
+            kwargs={"gate": gate,
+                    "health_port": int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006")),
                     "metrics_provider": lambda: {"ws6_inventory.auth_fail_total": auth_fail_total()}},
             daemon=True,
         ).start()

@@ -12,12 +12,15 @@ FILE FORMAT (``network-truth.json``, UTF-8 JSON, no other field is allowed anywh
      "simulated": false,                         true for made-up data; the result then carries it
      "source": {"sha256": "<64 hex>",            the packet file the entries were read from
                 "reader": "<name and version of the code that read it>"},
+     "label": "real recording, ...",             how the recording describes itself; storyline_gate checks the value
      "storylines": ["FBLAB-N1", ...],            the markers fixed BEFORE the capture ran
      "conversations": [
        {"id": "c1", "storyline": "FBLAB-N1",     null for background traffic
         "proto": "tcp",                          tcp or udp
         "a": ["192.0.2.10", 40001], "b": ["192.0.2.53", 53],
         "first_ms": 1768471200000, "last_ms": 1768471380000}]}     first and last packet, epoch ms
+
+``label`` is the one optional field. storyline_gate refuses a real recording without it.
 
 FAIL CLOSED. A file with an unknown field (a sensor id such as ``flow_id`` is one), a missing field, a wrong type, a
 repeated id or JSON key is refused as a whole (``TruthError``). A record is labelled only when exactly ONE conversation
@@ -72,6 +75,7 @@ class FlowTruth:
     simulated: bool
     storylines: frozenset
     conversations: tuple
+    recording_label: Any = None   # as the file says it, unchecked: storyline_gate refuses the run on a wrong one
 
     def label(self, seen: Optional[Seen]) -> tuple:
         """``(conversation, "")`` or ``(None, reason)``."""
@@ -133,6 +137,7 @@ def parse_truth(text: str) -> FlowTruth:
         raise
     except (ValueError, RecursionError):
         raise TruthError("not valid JSON") from None
+    said = obj.pop("label", None) if isinstance(obj, dict) else None
     schema, simulated, source, stories, convs = _fields(
         obj, ("schema", "simulated", "source", "storylines", "conversations"), "file")
     if schema != SCHEMA:
@@ -150,7 +155,7 @@ def parse_truth(text: str) -> FlowTruth:
     out = tuple(_conversation(c, f"conversations[{i}]") for i, c in enumerate(convs))
     if len({c.id for c in out}) != len(out):
         raise TruthError("a conversation id is repeated")
-    return FlowTruth(sha, reader, simulated, frozenset(stories), out)
+    return FlowTruth(sha, reader, simulated, frozenset(stories), out, said)
 
 
 def read_truth(path: Path) -> tuple:

@@ -1,4 +1,5 @@
-"""The tenant allow-list applied to bus consumers (ws3-indexer, ws4-detection).
+"""The tenant allow-list applied to bus consumers (ws3-indexer, ws4-detection,
+ws6-inventory).
 
 The list, its variables and their order are `shared.tenant_allowlist`'s. Two
 things differ from ws10-sealer:

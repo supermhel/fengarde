@@ -55,6 +55,24 @@ def _keyed_parity(client, ns: str, base: int) -> list:
     return fails
 
 
+def _member_check_parity(client, ns: str, base: int) -> list:
+    """absent_members / drop_members (WS-8's per-track list) against the deque. On Redis >= 6.2 this is
+    ZMSCORE, on an older server (CI redis-legacy) one ZSCORE per id in a pipeline."""
+    rng = random.Random(8)
+    deque, real = DequeWindowCounter(), RedisWindowCounter(client, namespace=ns + ":members")
+    ids = [f"m{i}" for i in range(30)]
+    for i in range(300):
+        t, m, gone = base + rng.randrange(120_000), rng.choice(ids), rng.sample(ids, 3)
+        for c in (deque, real):
+            c.hit("k", t, 60_000, member=m)
+            if i % 3 == 0:
+                c.drop_members("k", gone)
+        want, got = deque.absent_members("k", ids), real.absent_members("k", ids)
+        if want != got:
+            return [f"member check op {i}: deque={want} redis={got}"]
+    return []
+
+
 def main() -> int:
     url = os.environ.get("REDIS_URL")
     if not url:
@@ -95,6 +113,7 @@ def main() -> int:
         if n != 15:
             fails.append(f"Lua path: a stale repeat aged a live value out ({n} != 15)")
         fails.extend(_keyed_parity(client, ns, base))
+        fails.extend(_member_check_parity(client, ns, base))
     finally:
         for key in client.scan_iter(match=f"{ns}*"):
             client.delete(key)
@@ -103,7 +122,8 @@ def main() -> int:
         return 1
     print(f"[OK] live Redis {client.info('server').get('redis_version')}: Lua fallback == ZADD GT == deque "
           "on 400 mixed-order ops; stale repeats never age a live value out; S11 keyed evidence window "
-          "(registered script, EVAL and hit_many) == deque, hash and zset trim together")
+          "(registered script, EVAL and hit_many) == deque, hash and zset trim together; "
+          "absent_members / drop_members == deque")
     return 0
 
 
