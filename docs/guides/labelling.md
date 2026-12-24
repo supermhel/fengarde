@@ -180,11 +180,12 @@ still match. Some of that the scrub does not replace:
 - a profile name with spaces, two spaces or a parenthesis, where the end of the
   name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
   harmless text there (`C:\Users\bob ran x: …`);
-- a second word behind a user or account label and a pseudonym (`user=Anna Zedmann
-  logged on`, `Display Name: Anna Zedmann`, `user=Anna Zedmann: denied`), or behind
-  `DOMAIN\Anna`, after spaces or tabs: a word that starts with a capital or with a
-  letter of a script without capitals, and behind `User Name:`, `Display Name:`,
-  `Full Name:` or `Real Name:` also a lower-case one;
+- a second word behind the pseudonym of a user or account label, or behind
+  `DOMAIN\name`. `publish` walks the line word by word: every word up to the next
+  `key=` or `key:` that looks like a name is refused (a capital, or a letter of a
+  script without capitals; behind `User Name:`, `Display Name:`, `Full Name:` or
+  `Real Name:` also a lower-case one), so `user=Anna Zedmann logged on`,
+  `user="Anna" Zedmann`, `user=Anna Zedmann7` and `user=Anna Zedmann id: 4`;
 - a value in brackets behind a user or host label, also in up to four brackets and
   behind `SourceUserName:`, `TargetUserName:` and the like;
 - four or more single letters with signs, spaces or line breaks between them, and
@@ -201,8 +202,9 @@ still match. Some of that the scrub does not replace:
   short CIDR forms, auditd `saddr=`;
 - escaped or disguised values (`192.168.1[.]5`, full-width digits), binary SIDs.
 
-Some harmless text is refused too: a capitalised word behind a user name
-(`user=bob Restarting`), or four one-letter values in a row (`e.g. i.e.`,
+Some harmless text is refused too: a capitalised word anywhere behind a user name,
+before the next `key=` or `key:` (`user=bob Restarting`, `user=bob logged on from
+Berlin`), or four one-letter values in a row (`e.g. i.e.`,
 `a, b, c, d`). A 12-digit number that is not a MAC (a serial number, a cloud account)
 is refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
 domain). To publish after a refusal, correct that text in the **review**
@@ -225,11 +227,13 @@ the published files before you share them.** Known to pass:
   into a list (`argv`, address parts);
 - **a second word of a name:** in lower case behind `user=`, `User:`, `acct=`,
   `owner:` and the like (`user=anna zedmann`); behind a host label
-  (`host=Anna Zedmann`); after anything but spaces and tabs (a line break, `-`, `(`,
-  a closing quote: `user="Anna" Zedmann`); one of the words that usually follow a
-  name in a log (`Server`, `Access`, `Command`, …, the full list is `_FOLLOWS` in
-  the tool); one that starts a label (`Zed Name:`, `McZed:`, `zed:41`); and a name with no
-  label and no `DOMAIN\` in front (`Anna Zedmann: denied`);
+  (`host=Anna Zedmann`); on the next line; after the next `key=` or `key:`
+  (`user=Anna port=1 Zedmann`) or as such a key with `=`; directly followed by a
+  colon and a digit (`Zedmann:4`); one of the words that usually follow a name in a
+  log (`Server`, `Access`, `Command`, …, the full list is `_NOT_SECOND` in the
+  tool); one that ends like a field name (`ZedId`, `McType`); one with a dot or a
+  slash inside, or starting with a digit; and a name with no label and no `DOMAIN\`
+  in front (`Anna Zedmann: denied`);
 - **a value in brackets:** in five brackets or more, holding a bracket or a quote of
   its own, longer than 256 characters (the scrub leaves these; `publish` refuses
   most of them), or behind a label that is not a user or host label (`from=<name>`);

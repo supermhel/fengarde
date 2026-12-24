@@ -183,7 +183,9 @@ _XML_RE = re.compile(
 _PARTY_USER = r"(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?"
 _IN_BRACKETS = r"(?:[^<>()\[\]{}\"'\r\n \t]|(?<=\w)'(?=\w))"
 _BRACKET_RE = re.compile(
-    rf"((?:(?<![A-Za-z])|(?<=\\[nrt]))(?:(?P<host>{_HOST_WORDS})|{_PARTY_USER}|{_USER_WORDS})"
+    # the two look-aheads only save time: a label starts with one of these, and never with two blanks
+    rf"((?=[acdfhloprstuw _-])(?![ \t][ \t])"
+    rf"(?:(?<![A-Za-z])|(?<=\\[nrt]))(?:(?P<host>{_HOST_WORDS})|{_PARTY_USER}|{_USER_WORDS})"
     r"\\*[\"']?[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}(?:\\{0,16}[\"'])?)"
     rf"(?P<value>{_IN_BRACKETS}(?:(?:{_IN_BRACKETS}|[ \t]){{0,254}}?{_IN_BRACKETS})??)"
     r"(?=(?:\\{0,16}[\"'])?[ \t]*[>)\]}])", re.I)
@@ -853,34 +855,72 @@ _SCAN_BRACKET_RE = re.compile(
     r"[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*(?:[<(\[{][ \t]*){1,4}[ \t\"'\\]*"
     r"((?:[^<>()\[\]{}\"\r\n \t'\\][^<>()\[\]{}\"\r\n]*)?)(?![^<>()\[\]{}\"\r\n \t'\\])"
     r"(?![\"\\]*\s*:)", re.I)   # not a JSON key: {"name": ...}
-# The second word of a name: "user=<pseudonym> Zedmann", "DOMAIN\<pseudonym> Zedmann". A capital or a letter of a
-# script without capitals; behind a label for a full name also lower case. The words that usually follow a name in a
-# log are left alone, and so is a label of two words ("Logon ID:") or a "key=".
-_FOLLOWS = (
-    r"(?!(?:logged|logon|log|login|failed|succeeded|success|from|on|at|to|for|with|in|by|via|port|is|was|has|had|not|and"
-    r"|or|of|the|an?|ran|run|started|stopped|opened|closed|denied|accepted|rejected|locked|unlocked|created|deleted"
-    r"|added|removed|changed|updated|requested|attempted|connected|disconnected|session|account|access|password"
-    r"|authentication|authorization|error|warning|info|ok|did|does|will|could|cannot|out|new|invalid|unknown|user"
-    r"|host|domain|workstation|source|target|subject|client|server|status|type|reason|result|action|process|service"
-    r"|message|event|permission|executing|command|security|group|member|object|privileges|exit|pid)(?![\w-]))")
-_NAME_WORD = (r"(?![\w.$-]*=)(?![a-z]:[\\/])(?![\w-]+ (?:id|name|domain|type|code)[ \t]*:)"
-              r"(?!(?-i:[A-Za-z]*[a-z][A-Z][A-Za-z]*)[ \t]*:)(?![\w-]+:\d)"   # the next key ("TargetUserName:", "usid:41")
-              r"(?P<word>[^\W\d_]+(?:['\u2019-][^\W\d_]+)*)(?![\w$])")
+# The second word of a name: "user=<pseudonym> Zedmann". Not one expression: a line is split once into words and
+# signs, and _second_words walks them forward. Behind the pseudonym of a user key, every word up to the next "key=" or
+# "key:" that looks like a name is refused. In doubt it refuses: a false alarm costs a person one look.
+_PIECE_RE = re.compile(r"[=:]+>?|[^\S\r\n]+|[,;()\[\]{}<>\"|]+|[^\s=:,;()\[\]{}<>\"|]+")
+_USER_KEY_RE = re.compile(
+    r"(?<![a-z])(?:(?:(?:source|target|subject|dest(?:ination)?|src|dst)[ _-]?)?user(?:[ _.-]?name)?|user[ _-]?id|acct"
+    r"|account(?:[ _-]?name)?|samaccountname|upn|userprincipalname|[sdr]user|login|logon(?:[ _-]?name)?|logname|owner"
+    r"|caller|principal(?:[ _-]?name)?|display[ _-]?name|full[ _-]?name|real[ _-]?name)$")
+_USER_KEY_ENDS = ("user", "name", "acct", "account", "upn", "login", "logon", "owner", "caller", "principal", "id")
+_FULL_NAME_KEY_RE = re.compile(r"(?:user|display|full|real)[ _.-]?name$")   # also a lower-case word is a name there
+# words that follow a name in a log, or start the next field; none of them is taken for a name
+_NOT_SECOND = frozenset("""logged logon log login failed succeeded success from on at to for with in by via port is was has
+had not and or of the a an ran run started stopped opened closed denied accepted rejected locked unlocked created deleted
+added removed changed updated requested attempted connected disconnected session account access password authentication
+authorization error warning info ok did does will could cannot out new invalid unknown user host domain workstation source
+target subject client server status type reason result action process service message event permission executing command
+security group member object privileges exit pid id name code logged-on""".split())
+_A_NAME_RE = re.compile(r"[^\W\d_][\w'\u2019-]*")
+_FIELD_NAME_RE = re.compile(r"[a-z](?:Id|ID|Type|Name|Guid|GUID|Sid|SID|Address|Port|Domain|Code|Time|Status|Process)$")
+_DOMAIN_NAMED_RE = re.compile(rf"{_MARK}\\+{_MARK}")
 
 
-def _after_label(labels: str) -> str:
-    return (rf"(?:(?<![a-z])|(?<=\\[nrt]))(?:{labels})[\"'\\]*[ \t]*(?:=>|[:=]+)[ \t]*[\"'\\]*"
-            rf"(?:{_MARK}\\+)?{_MARK}[^\S\r\n]+{_FOLLOWS}{_NAME_WORD}")
+def _looks_like_a_name(word: str, lower: bool) -> bool:
+    word = word.strip(".!?'\"\\*`&+#~^%$@/-")
+    return bool(_MARK not in word and _A_NAME_RE.fullmatch(word) and word.lower() not in _NOT_SECOND
+                and not _FIELD_NAME_RE.search(word) and (lower or not word[0].islower()))
 
 
-# (pattern, also in lower case)
-_SCAN_SECOND_RE = tuple((re.compile(rx, re.I), lower) for rx, lower in (
-    (_after_label(_SCAN_USER_LABEL + r"|acct|account(?:[ _-]?name)?|samaccountname|upn|userprincipalname|[sdr]user"
-                  r"|login|logon(?:[ _-]?name)?|logname|owner|caller|principal(?:[ _-]?name)?|display[ _-]?name"
-                  r"|full[ _-]?name"), False),
-    (_after_label(r"(?:user|display|full|real)[ _.-]?name"), True),
-    (rf"{_MARK}\\+{_MARK}[^\S\r\n]+{_FOLLOWS}{_NAME_WORD}", False),
-))
+def _second_words(plain: str) -> int:
+    """How many words behind a user's pseudonym look like the rest of the name. One pass over each line."""
+    found = 0
+    for line in re.split(r"[\r\n]+", re.sub(r"\\+([nrt])?", lambda m: " " if m[1] else m[0], plain)):
+        if _MARK not in line:
+            continue
+        pieces = _PIECE_RE.findall(line)
+        looking = lower = False   # behind a user's pseudonym; a lower-case word counts too
+        expected: Optional[bool] = None   # a user key was read, its value comes next: does lower case count
+        held = before = ""   # the last word, not yet judged, as it may be a key; the word before it
+        for i, piece in enumerate(pieces):
+            if piece[0] in "=:":
+                key = held.strip("\\'*`").lower()[-48:]
+                full = f"{before.strip(chr(92) + '*`').lower()[-48:]} {key}"
+                names = [k for k in (key, full) if k.endswith(_USER_KEY_ENDS) and _USER_KEY_RE.search(k)]
+                if looking and not names and piece[0] == ":":
+                    # "Zedmann: denied" may be a name; "usid:41" and "C:\x" are fields and drives
+                    after = pieces[i + 1][:1] if i + 1 < len(pieces) else ""
+                    if not (after.isdigit() or after in ("\\", "/")):
+                        found += _looks_like_a_name(held, lower)
+                looking = False
+                expected = any(_FULL_NAME_KEY_RE.search(k) for k in names) if names else None
+                held = before = ""
+            elif _MARK in piece or any(c.isalnum() for c in piece):
+                if looking:
+                    found += _looks_like_a_name(held, lower)
+                before, held = held, piece
+                if expected is not None:
+                    if _MARK in piece:
+                        looking, lower, held = True, expected, ""
+                    expected = None
+                elif _DOMAIN_NAMED_RE.search(piece):
+                    looking, lower, held = True, False, ""
+        if looking:
+            found += _looks_like_a_name(held, lower)
+    return found
+
+
 # Four or more single letters with anything but letters and digits between them: a name written in pieces.
 _SCAN_SPELLED_RE = re.compile(
     rf"(?<![^\W_])[^\W\d_](?:(?:[^\w{_MARK}\ue001]|_)+[^\W\d_](?![^\W_])){{3,}}")
@@ -999,8 +1039,7 @@ def _text_hits(s: str) -> list[str]:
             hits.append("domain-user")
     hits += _dn_hits(plain)
     hits += ["bracketed-name" for m in _SCAN_BRACKET_RE.finditer(plain) if _value_left(m.group(1))]
-    hits += ["second-word" for rx, lower in _SCAN_SECOND_RE for m in rx.finditer(plain)
-             if lower or not m.group("word")[0].islower()]
+    hits += ["second-word"] * _second_words(plain)
     hits += ["spelled" for m in _SCAN_SPELLED_RE.finditer(plain) if not _switches(plain, m)]
     for m in _SCAN_LOCAL_RE.finditer(plain):
         key = _SCAN_KEY_RE.match(m.group(0))

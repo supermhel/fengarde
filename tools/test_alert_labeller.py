@@ -729,25 +729,45 @@ def test_the_review_of_the_first_push():
         check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
 
 
-def test_the_new_patterns_stay_fast():
-    new = [lab._BRACKET_RE, lab._SCAN_BRACKET_RE, lab._SCAN_SPELLED_RE, *(rx for rx, _ in lab._SCAN_SECOND_RE)]
+def test_second_words_are_judged_word_by_word():
+    for text in ("user=bob owner: alice Zedmann", "user=Anna Zedmann type: x", "user=Anna Zedmann id: 4", "user=Anna Zedmann7",
+                 "user=Anna, Zedmann", "user=Anna (Zedmann)", 'user="Anna" Zedmann', "user=Anna Zed Name: x",
+                 "user=Anna de Zedmann logged on", "user=Anna Zedmann: denied", "Full Name: bob owner: alice Zedmann",
+                 r"owner=ZEDCORP\bob acct: alice Zedmann", "user=anna login: bob Zedmann port: 4"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(not re.search("zed", out["message"], re.I) or lab.find_private(out), f"gets out: {out['message']!r}")
+    for text in ("user=annazed usid:41 started cli session", "username:annazed usid:1 started from 198.51.100.7",
+                 r"user=annazed C:\x", "User: annazed Logon Type: 3", "owner: annazed Status: ok",
+                 "owner: annazed SubjectLogonId: 0x3e7", "user=annazed Failed password for root from 198.51.100.7"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
+
+
+def test_the_new_checks_stay_linear():
     mark = lab._MARK
-    heads = ("", "user=<", "user=<a", "owner=(", "SourceUserName: <", "user=<\"", f"user={mark}", f"user={mark} ",
-             f"{mark}\\{mark}", "host=<")
-    tails = (" ", "\t", "<", "< ", "(", "\\", "\"", "'", "a ", "a", "a-", "- ", "user=<", "user= ", "user=<< ",
-             "SourceUserName ", f"user={mark} a", f"{mark} ", "a'", " \\\"")
-    for head in heads:
-        for tail in tails:
-            line = head + tail * (100_000 // len(tail))
-            for rx in new:
-                start = time.monotonic()
-                for _ in rx.finditer(line):
-                    pass
-                spent = time.monotonic() - start
-                if spent >= 2:
-                    check(False, f"{spent:.0f} s: {head!r} + {tail!r} on {rx.pattern[:60]!r}")
-                    return
-    for line in ("user=<" + " " * 100_000, "owner=(" + "\t " * 50_000, "user=<" * 16_000):
+    checks = [("brackets", lambda s: sum(1 for _ in lab._BRACKET_RE.finditer(s))),
+              ("bracket re-scan", lambda s: sum(1 for _ in lab._SCAN_BRACKET_RE.finditer(s))),
+              ("spelled", lambda s: sum(1 for _ in lab._SCAN_SPELLED_RE.finditer(s))),
+              ("second words", lab._second_words)]
+
+    def spent(run, line: str) -> float:
+        best = 1e9
+        for _ in range(3):
+            start = time.monotonic()
+            run(line)
+            best = min(best, time.monotonic() - start)
+            if best < 0.1:
+                break
+        return best
+
+    for head in ("", "user=<", "user=anna ", f"user={mark} "):
+        for piece in (" ", "aAaA", "a=", "a:", '"', "'", ".", "\\"):
+            for what, run in checks:
+                once = spent(run, head + piece * (100_000 // len(piece)))
+                twice = spent(run, head + piece * (200_000 // len(piece)))
+                check(once < 0.5, f"{what}: {once:.2f} s for {head!r} + {piece!r}")
+                check(twice < 3 * once + 0.2, f"{what}: {once:.2f} s, twice the length {twice:.2f} s: {head!r} + {piece!r}")
+    for line in ("user=anna " + "aAaA" * 25_000, "user=<" + " " * 100_000, "owner=(" + "\t " * 50_000, "user=<" * 16_000):
         start = time.monotonic()
         lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": line}))
         check(time.monotonic() - start < 10, f"{line[:12]!r}: {time.monotonic() - start:.0f} s")
@@ -1155,7 +1175,7 @@ def main() -> int:
              test_output_paths_must_be_ignored,
              test_a_second_word_or_a_bracketed_name_never_gets_out, test_a_spelled_or_broken_name_never_gets_out,
              test_the_new_refusals_leave_ordinary_lines_alone,
-             test_the_review_of_the_first_push, test_the_new_patterns_stay_fast,
+             test_the_review_of_the_first_push, test_second_words_are_judged_word_by_word, test_the_new_checks_stay_linear,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
     try:
