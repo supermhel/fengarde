@@ -59,9 +59,23 @@ is kept here, copied on 2026-12-24 (`...` marks a cut, spaces are trimmed). All 
 `full-gate` (153313796337) ended in `failure` too; its log lists many failing stanzas and no single line is quoted.
 `ratchet-integrity` in run 49766388103 (the stale stamp row) was `success`, as the table says.
 
-The page's method paragraph says that jobs with no plant in a run stayed green. `gitleaks` was red in all three runs,
-with the same finding (`fixtures/canary/canary-config.ini`, commit `199dbcda`) in each, and `ha-live` was red in all
-three.
+Until 2026-12-24 the page's method paragraph said that jobs with no plant in a run stayed green. These had none of
+their own and ended in `failure`; the conclusions come from the jobs list of the three runs, the lines from the logs:
+
+```text
+49766388103 153313797360 hardened-boot    target ws9-resolver: failed to solve: ... "/services/ws9-resolver-canary": not found
+49766388103 153313796794 container-smoke  target ws9-resolver: failed to solve: ... "/services/ws9-resolver-canary": not found
+49766388103 153313880092 ha-live          target ws9-resolver: failed to solve: ... "/services/ws9-resolver-canary": not found
+49766899209 153315531034 gitleaks         leaks found: 1   (fixtures/canary/canary-config.ini, commit 199dbcda, as in the first run)
+49769230240 153323434990 gitleaks         leaks found: 1   (the same)
+49766899209 153315531042 fast-gate        k8s_audit[0] verb=int(1329 bits): RuntimeError: CANARY: parser crash on a long verb
+49766899209 153315531095 full-gate        k8s_audit[0] verb=int(1329 bits): RuntimeError: CANARY: parser crash on a long verb
+49769230240 153323435702 full-gate        [FAIL] baseline atom lowered without waiver or evidence: causal/controls/key_collide_ok
+49769230240 153323758230 ha-live          - write after killing a node raised: URLError: <urlopen error timed out>
+```
+
+All but the last carry a plant made for another row. The last is the flake that the page describes under its weak
+spots. `contract-tests` was red in all three runs because it sums up `fast-gate` and `full-gate`.
 
 ## 3. Changes planted against the tests (rows `stack-ports`, `homelab-ports`, `shipping-recipes-parsers`)
 
@@ -77,6 +91,14 @@ Each change was made alone in a scratch copy. For the ports, each published port
 | **console 8080, TCP syslog 5515, HTTP ingest 8554** | **none** |
 | the n8n row of the recipe table names parser `linux_ssh` | **none** (`tools/test_shipping_recipes.py` run) |
 
+The outside review of this branch planted two more. At commit `a7df4abb` they were repeated and no test of the rows
+noticed them; now each turns the named test red:
+
+| Change | Row | Test that is red now |
+|---|---|---|
+| index patterns `events-dc-*` and `events-bank-*` swapped between their two policy files (bank events would go after 90 days) | `ops-ism-policies`, `homelab-retention` | `tools/test_ism_coverage.py` |
+| the illustrative sample `opnsense-sshd.syslog.txt` moved to the "captured" row of the class table | `shipping-sample-provenance` | `tools/test_shipping_recipes.py` |
+
 The overlays the tests render replace the ports of the console and of ws1, so a change to those three in the base file
 is not seen. `tools/test_homelab_compose.py` does check the ws1 ports of the homelab override itself.
 
@@ -85,3 +107,20 @@ is not seen. `tools/test_homelab_compose.py` does check the ws1 ports of the hom
 `GET`, `PUT`, `DELETE` and `PATCH` on `/v1/ingest` answered 405 in a local run, as the table in
 [`ingest-http.md`](../guides/ingest-http.md) says. `HEAD` and `OPTIONS` answered 501, which it does not list. The 403
 for a non-loopback peer under the dev switch was not run.
+
+## 5. The ws1 HTTP ingest under the prod profile (row `prod-gate-entrypoints`)
+
+`services/ws1-collectors/main.py` started with `FENGARDE_PROFILE=prod`, `BUS_BACKEND=memory` and no
+`FENGARDE_INGEST_TOKEN`, then one `POST /v1/ingest?source_type=windows_eventlog` without a token:
+
+| `FENGARDE_INGEST_DEV_LOOPBACK` | Bind address | Listener | Answer |
+|---|---|---|---|
+| unset | `127.0.0.1` | refuses to start | |
+| `1` | `0.0.0.0` | refuses to start | |
+| `1` | `127.0.0.1` | **starts** | **200, the event is accepted** |
+| `0` | `127.0.0.1` | **starts** | **200, the event is accepted** |
+
+`0` counts as set because `main.py` tests the variable with `bool(os.getenv(...))`. `tools/check_open_surfaces.py` reads
+only `1`, `true` and `yes` as set, so with `0` it reports a listener that refuses to start. Neither was changed here: the
+gate is a task of its own. The shipped Compose files do not pass the variable, and in them the listener binds
+`0.0.0.0`, where the switch has no effect. `tools/test_prodcheck.py` repeats the four starts.

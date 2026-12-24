@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import io
+import re
 import shutil
 import sys
 import tempfile
@@ -752,6 +753,36 @@ def raw_pipes_a_reader_still_takes_for_a_table_fail():
 
 
 @case
+def blank_characters_do_not_hide_a_table():
+    # GitHub's delimiter row takes tab, vertical tab and form feed for blanks; other blanks leave raw pipes to read
+    for blank in ("\f", "\v", "\t", "\u00a0", "\u2003"):
+        for line in (f"|---|---|{blank}", f"|{blank}---|---|", f"{blank}|---|---|"):
+            assert_unknown(f"| Blank | B |\n{line}\n| x | y |", "Blank | B")
+    # after a no-break space GitHub's paragraph goes on, so the next delimiter row starts a table of its own
+    found = md_tables.tables("| Raw | B |\n|---|---|\u00a0\n| Drawn | B |\n|---|---|\n| x | y |")
+    assert [t.header[0] for t in found] == ["Raw", "Drawn"], found
+
+
+@case
+def every_visible_row_is_counted():
+    def rows(md: str) -> int:
+        out = plant_and_restore(md, GUIDE)
+        m = re.search(r"table_rows: (\d+), a quote", out)
+        assert m and out.count("[FAIL]") == 1, f"{md!r}\n{out}"
+        return int(m.group(1))
+    # HTML: with <tr>, in a second <tbody>, and cells without a <tr>, for which a browser makes a row
+    for more in ("<tr><td>n</td></tr>", "<tbody><tr><td>n</td></tr></tbody>", "<td>n</td>", "<tr><td>n"):
+        assert rows(f"<table><tr><th>Html</th></tr><tr><td>x</td></tr>{more}</table>") == 2, more
+    assert rows("<table><thead><th>Html</th></thead><td>x</td><td>same row</td></table>") == 1
+    assert rows("<table><tr><th>Html</th></tr><tr><td>x<caption>closes the row</caption><td>n</table>") == 2
+    # raw text: a line after it belongs to it, with or without a pipe, as in a table GitHub draws
+    raw = "| Uneven | B |\n|---|---|---|\n| x | y |"
+    boxed = "<details>\n| Boxed | B |\n|---|---|\n| x | y |"
+    for more, n in (("", 1), ("\n| n | y |", 2), ("\nfully certified", 2)):
+        assert rows(raw + more) == n and rows(f"{boxed}{more}\n</details>") == n, more
+
+
+@case
 def table_with_a_header_row_only_fails():
     # a "Capability" table is checked row by row; with no row it must not vanish
     for page in ("README.md", "docs/guides/capabilities.md", GUIDE):
@@ -769,7 +800,7 @@ def unknown_table_message_says_what_to_do_and_that_works():
     for part in (f"{GUIDE}:{line}: unknown table 'Attack | Caught'", "add a row to docs/claims.yml", f"source: {GUIDE}",
                  "anchor: 'Attack | Caught'", "table_rows: 2", "a quote and its honest status", "tables_without_claim"):
         assert part in out, f"{part!r} not in: {out}"
-    listed = {"page": GUIDE, "table": "Attack | Caught", "why": "planted"}
+    listed = {"page": GUIDE, "table": "Attack | Caught", "table_rows": 2, "why": "planted"}
     edit_areas(t, lambda data: data["tables_without_claim"].append(listed))
     assert run(claims.main, t)[0] == 0 and run(claims.main, t, "--check")[0] == 0
 
@@ -794,7 +825,8 @@ def no_claim_error(entry: object) -> str:
 @case
 def table_without_claim_needs_a_reason():
     t, _ = plant(UNKNOWN)
-    edit_areas(t, lambda data: data["tables_without_claim"].append({"page": GUIDE, "table": "Attack | Caught", "why": " "}))
+    edit_areas(t, lambda data: data["tables_without_claim"].append(
+        {"page": GUIDE, "table": "Attack | Caught", "table_rows": 2, "why": " "}))
     out = run(claims.main, t, "--check")[1]
     assert "needs 'page', 'table' and 'why'" in out and "unknown table 'Attack | Caught'" in out, out
     assert "needs 'page', 'table' and 'why'" in no_claim_error("Attack | Caught")
@@ -808,7 +840,51 @@ def stale_or_wrong_table_without_claim_fails():
     assert "is not a page this check reads" in no_claim_error({**first, "page": "docs/ROADMAP.md"})
     row = next(r for r in claims.load(ROOT) if r.get("table_rows") and r["id"] not in ("perf-zero-infra", "perf-live"))
     assert "has a register row and is listed under tables_without_claim" in no_claim_error(
-        {"page": row["source"], "table": row["anchor"], "why": "planted"})
+        {"page": row["source"], "table": row["anchor"], "table_rows": row["table_rows"], "why": "planted"})
+
+
+@case
+def line_added_to_a_table_without_claim_fails():
+    # a claim written into a table that was listed as making none
+    t = make_tree()
+    edit(t, "docs/guides/syslog-tcp.md", "| Value | Meaning |\n|---|---|\n",
+         "| Value | Meaning |\n|---|---|\n| any | FENGARDE never loses an event |\n")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "table 'Value | Meaning' on docs/guides/syslog-tcp.md has 3 rows, table_rows is 2" in out, out
+    assert "makes a claim now" in out and out.count("[FAIL]") == 1, out
+    first = {k: v for k, v in claims.load_no_claim(ROOT)[0].items() if k != "table_rows"}
+    t = make_tree()
+    edit_areas(t, lambda data: data["tables_without_claim"].__setitem__(0, first))
+    assert "has 6 rows, table_rows is None" in run(claims.main, t, "--check")[1]
+
+
+@case
+def listed_name_must_mean_one_table():
+    # one entry must not let a second table of the same name through, with a heading in its name or without
+    page = "docs/guides/running-the-stack.md"
+    t = make_tree()
+    edit(t, page, "## The console\n", "## The console\n\n| | |\n|---|---|\n| every attack | is caught |\n| x | y |\n")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and f"2 tables on {page} are named 'The console › (no header)'" in out, out
+    assert "give each its own header or heading" in out and out.count("[FAIL]") == 1, out
+
+
+@case
+def changed_column_of_a_named_table_fails():
+    # the anchors of these tables (first cells, "Performance: ...") do not show the other columns
+    for page, old, new in (("docs/guides/sizing.md", "| Held for 12 min |", "| Held for 12 months |"),
+                           ("docs/guides/sizing.md", "| Zero-infra (measured", "| Zero-infra (certified, measured"),
+                           ("docs/guides/capabilities.md", "| Capability | Status | Notes |", "| Capability | Audited | Notes |"),
+                           ("README.md", "| Way | Needs | What you get |", "| Way | Needs | What is guaranteed |")):
+        t = make_tree()
+        edit(t, page, old, new)
+        code, out = run(claims.main, t, "--check")
+        assert code == 1 and out.count("[FAIL]") == 1 and "header row is new or changed" in out, f"{new!r}: {out}"
+        assert f"{page}:" in out and _bare(new) in out and "KNOWN_HEADERS in tools/claims.py" in out, out
+
+
+def _bare(cells: str) -> str:
+    return cells.strip("| ")
 
 
 @case

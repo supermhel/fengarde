@@ -22,14 +22,17 @@ Validation fails (exit 1) when:
     listed under `tables_without_claim:` in the register with the reason why it makes no claim.
     Every table is found (tools/md_tables.py: indented, in a quote or list, HTML; not in a code
     block). In a ROW_TABLES table each row is an anchor; any other table is one anchor, named in
-    WHOLE_TABLES or by its header row, and its register row says how many rows it has
-    (`table_rows`), so a line added to a claim table needs a register edit. A row covers an
-    anchor with `readme:` (README.md) or with `source` = the page and `anchor`;
+    WHOLE_TABLES or by its header row, and its register row or its `tables_without_claim` entry says
+    how many rows it has (`table_rows`), so a line added to a table needs a register edit. A row
+    covers an anchor with `readme:` (README.md) or with `source` = the page and `anchor`;
+  - a ROW_TABLES or WHOLE_TABLES table, whose anchors do not show its columns, has a header row that
+    is not in KNOWN_HEADERS;
   - two tables or table rows on one page share an anchor, a row's `anchor` is not on its page, or
-    a `tables_without_claim` entry names no table, a table a row covers, or gives no reason.
+    a `tables_without_claim` entry names no table, more than one table, a table a row covers, or
+    gives no reason.
 
-Not checked: what a table listed as making no claim says in its cells (a claim written into one is
-for the reviewer to see), and any wording of a covered table outside the row's `quote`.
+Not checked: a cell reworded in a table without changing its number of rows, if the row's `quote` does
+not hold that cell (a table listed as making no claim has no quote at all). That is for the reviewer.
 
 Counts (rules, parsers, MITRE tags) are checked by tools/check_counts.py, not here.
 Only dependency: pyyaml.
@@ -139,6 +142,16 @@ ROW_TABLES = ("Capability", "Way", "Command")
 # Anchors kept from before tables were named by their header (the docs/guides/sizing.md performance tables), keyed by
 # how the header starts. A new table needs no entry here.
 WHOLE_TABLES = {"Zero-infra": "Performance: zero-infra", "Live stack": "Performance: live stack"}
+# The full header rows of those two kinds of table. Their anchors show only the first cell or a fixed name, so a
+# changed column ("Held for 12 min" -> "Held for 12 months") would change every claim in the table unseen.
+KNOWN_HEADERS = frozenset((
+    "Capability | Status | Notes",
+    "Way | Needs | What you get",
+    "Command | What it proves | Needs",
+    "Zero-infra (measured 2026-10-28 on the 46-rule build, in-memory bus, realistic mix, median of 3; "
+    "not re-measured on the 60-rule set) | Value",
+    "Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage",
+))
 
 
 def _ws(text: str) -> str:
@@ -158,11 +171,31 @@ class Anchor(NamedTuple):
     known: bool = True        # False: a table named by its header, so only the register can say what it is
 
 
+def _header(t: md_tables.Table) -> str:
+    return " | ".join(_norm_cell(c) for c in t.header) if any(t.header) else ""
+
+
 def _table_names(tables: Sequence[md_tables.Table]) -> list[str]:
     """A table's name is its header row, with the heading above it where the page has that header twice."""
-    heads = [" | ".join(_norm_cell(c) for c in t.header) if any(t.header) else "" for t in tables]
+    heads = [_header(t) for t in tables]
     return [h if h and heads.count(h) == 1 else f"{_norm_cell(t.section)} › {h or '(no header)'}"
             for t, h in zip(tables, heads)]
+
+
+def _first_cell(t: md_tables.Table) -> tuple[str, str | None]:
+    """The first header cell and, for a table in WHOLE_TABLES, its anchor."""
+    head = _norm_cell(t.header[0]) if t.header else ""
+    return head, next((v for k, v in WHOLE_TABLES.items() if head.startswith(k)), None)
+
+
+def _header_errors(page: str, text: str, no_claim: Container[str]) -> list[str]:
+    tables = md_tables.tables(text)
+    return [f"{page}:{t.line}: this table's header row is new or changed: {_header(t)!r}. Its register rows name only "
+            "its first cells, so check the claim of each of them against the columns, then set the header in "
+            "KNOWN_HEADERS in tools/claims.py"
+            for t, name in zip(tables, _table_names(tables))
+            if name not in no_claim and t.rows and (_first_cell(t)[0] in ROW_TABLES or _first_cell(t)[1])
+            and _header(t) not in KNOWN_HEADERS]
 
 
 def table_anchors(text: str, no_claim: Container[str] = ()) -> list[Anchor]:
@@ -170,8 +203,7 @@ def table_anchors(text: str, no_claim: Container[str] = ()) -> list[Anchor]:
     tables = md_tables.tables(text)
     out: list[Anchor] = []
     for t, name in zip(tables, _table_names(tables)):
-        head = _norm_cell(t.header[0]) if t.header else ""
-        whole = next((v for k, v in WHOLE_TABLES.items() if head.startswith(k)), None)
+        head, whole = _first_cell(t)
         if name in no_claim:
             continue
         if head in ROW_TABLES and t.rows:
@@ -219,7 +251,7 @@ def load_areas(root: Path) -> list[dict]:
 
 
 def load_no_claim(root: Path) -> list:
-    """The register's `tables_without_claim` list: [{page, table, why}]. Validated by _no_claim."""
+    """The register's `tables_without_claim` list: [{page, table, table_rows, why}]. Validated by _no_claim."""
     entries = _data(root).get("tables_without_claim") or []
     if not isinstance(entries, list):
         raise ValueError(f"{REGISTER}: 'tables_without_claim' must be a list")
@@ -244,23 +276,31 @@ def validate_areas(areas: list) -> list[str]:
     return errors
 
 
-def _no_claim(entries: list, names: dict[str, list[str]]) -> tuple[dict[str, set[str]], list[str]]:
-    """({page: tables listed as making no claim}, problems). `names` has the table names of every checked page."""
-    out: dict[str, set[str]] = {page: set() for page in names}
+def _no_claim(entries: list, sizes: dict[str, dict[str, list[int]]]) -> tuple[dict[str, set[str]], list[str]]:
+    """({page: tables listed as making no claim}, problems). `sizes`: {page: {name: the rows of each table so named}}."""
+    out: dict[str, set[str]] = {page: set() for page in sizes}
     errors: list[str] = []
     for n, e in enumerate(entries, start=1):
         where = f"tables_without_claim {n}"
         page, table, why = (str(e.get(k) or "").strip() for k in ("page", "table", "why")) if isinstance(e, dict) else ("",) * 3
         if not (page and table and why):
             errors.append(f"{where}: needs 'page', 'table' and 'why' (the reason it makes no claim)")
-        elif page not in names:
+        elif page not in sizes:
             errors.append(f"{where}: {page} is not a page this check reads (README.md, SSOT.md, docs/guides/)")
-        elif table not in names[page]:
+        elif table not in sizes[page]:
             errors.append(f"{where}: no table {table!r} on {page} (removed, or its header changed? update the entry)")
         elif table in out[page]:
             errors.append(f"{where}: {table!r} on {page} is listed twice")
         else:
             out[page].add(table)
+            found = sizes[page][table]
+            if len(found) > 1:
+                errors.append(f"{where}: {len(found)} tables on {page} are named {table!r}, so one entry would let them "
+                              "all through; give each its own header or heading")
+            elif e.get("table_rows") != found[0]:
+                errors.append(f"{where}: table {table!r} on {page} has {found[0]} rows, table_rows is "
+                              f"{e.get('table_rows')}; if it still makes no claim set it to {found[0]}, if it makes a "
+                              "claim now give the table a register row")
     return out, errors
 
 
@@ -277,7 +317,7 @@ def _anchor_errors(page: str, found: list[Anchor], covered: dict[str, list[tuple
                 f"{page}:{a.line}: unknown table {a.name!r}. If it says what FENGARDE does, how well, or what was "
                 f"measured or checked, add a row to {REGISTER.as_posix()} with source: {page}, {key}: {a.name!r}, "
                 f"table_rows: {a.size}, a quote and its honest status. If it makes no claim (settings, links, "
-                f"definitions), list it there under tables_without_claim with the reason.")
+                f"definitions), list it there under tables_without_claim with table_rows and the reason.")
         for where, size in covered.get(a.name, []):
             if size != a.size:
                 errors.append(f"{where}: table_rows is {size}, " + (
@@ -376,12 +416,17 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None, list
                 errors.append(f"{where}: a row that carries a count_exception cannot be PASS")
     for rid in sorted(RECORD_PENDING - seen):
         errors.append(f"RECORD_PENDING in tools/claims.py lists '{rid}', which is no register row; remove it")
-    names = {page: _table_names(md_tables.tables(text)) for page, text in texts.items()}
-    no_claim, problems = _no_claim(listed, names)
+    sizes: dict[str, dict[str, list[int]]] = {page: {} for page in texts}
+    for page, text in texts.items():
+        tables = md_tables.tables(text)
+        for t, name in zip(tables, _table_names(tables)):
+            sizes[page].setdefault(name, []).append(len(t.rows))
+    no_claim, problems = _no_claim(listed, sizes)
     errors += problems
     for page, text in texts.items():
         for name in sorted(no_claim[page] & covered[page].keys()):
             errors.append(f"{page}: table {name!r} has a register row and is listed under tables_without_claim; keep one")
+        errors += _header_errors(page, text, no_claim[page])
         found = readme_anchors if page == README.as_posix() else table_anchors
         errors += _anchor_errors(page, found(text, no_claim[page] - covered[page].keys()), covered[page])
     return errors

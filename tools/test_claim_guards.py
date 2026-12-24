@@ -9,6 +9,7 @@ row's claim says, so the public text and the register have to change in the same
   notdone-parsers     no SNMP, NetFlow, custom-JSON or proxy parser is registered; SNMP/NetFlow read mock files
   notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
   cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
+  upgrade-persistence  which stores persist on the shipped compose (docs/guides/upgrade.md)
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop or CI runner
 
 Zero infra; pyyaml only (already the gate's one dependency).
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Callable
 
 import yaml
+
+import md_tables
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES: list[Callable[[], None]] = []
@@ -155,6 +158,40 @@ def static_demo_bundle_labels_recorded_data():
         assert label in bundle, f"the built demo no longer says {label!r}: the 'labelled as recorded data' claim breaks"
     src = (ROOT / "services" / "ws7-dashboard" / "app" / "src" / "demo" / "DemoBar.tsx").read_text(encoding="utf-8")
     assert "recorded lab data" in src and "aufgezeichnete Labordaten" in src, "DemoBar.tsx dropped the recorded label"
+
+
+@case
+def upgrade_table_says_what_the_compose_persists():
+    """upgrade-persistence: per store, is its setting set, passed but empty, or not passed by the base compose?"""
+    doc = yaml.load((ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8"), Loader=_ComposeLoader)  # noqa: S506
+    stores = {  # first words of the table row: (service, the settings its store needs, the mount the file goes into)
+        "WS-3 audit log": ("ws3-indexer", ["FENGARDE_AUDIT_LOG"], "ws3-indexer-data:/app/ws3-indexer/data"),
+        "RBAC users DB": ("ws3-indexer", ["FENGARDE_RBAC_DB"], "ws3-indexer-data:/app/ws3-indexer/data"),
+        "WS-6 inventory": ("ws6-inventory", ["INVENTORY_DB", "INVENTORY_KEYSTORE_DB"], "inventory-data:/data"),
+        "WS-1 HTTP ingest spool": ("ws1-collectors", ["INGEST_HTTP_SPOOL_PATH"], "ws1-spool:/var/lib/fengarde/spool"),
+        "WS-1 syslog spool": ("ws1-collectors", ["SYSLOG_SPOOL_PATH", "SYSLOG_TCP_SPOOL_PATH"],
+                              "ws1-spool:/var/lib/fengarde/spool")}
+    page = (ROOT / "docs" / "guides" / "upgrade.md").read_text(encoding="utf-8")
+    rows = [r for t in md_tables.tables(page) if t.header[0] == "store" for r in t.rows]
+    assert len(rows) == len(stores), f"upgrade.md: {len(rows)} stores in the table, {len(stores)} here"
+    for store, setting, default in rows:
+        name = next((s for s in stores if store.startswith(s)), "")
+        assert name, f"upgrade.md: store {store!r} is not checked here"
+        service, variables, mount = stores[name]
+        env = dict(str(e).partition("=")[::2] for e in doc["services"][service]["environment"])
+        # what an operator gets who sets nothing: ${VAR:-x} is x
+        shipped = {v: re.sub(r"\$\{\w+:-([^}]*)\}", r"\1", env[v]) for v in variables if v in env}
+        state = "not passed" if not shipped else "set" if any(shipped.values()) else "off"
+        assert default.startswith(f"**{state}**"), f"upgrade.md, {store}: the compose says {state!r} ({shipped}): {default!r}"
+        path = mount.split(":")[1]
+        assert mount in doc["services"][service]["volumes"], f"{service} does not mount {mount}"
+        assert variables[0] in setting and path in setting, \
+            f"upgrade.md, {store}: {setting!r} does not name {variables[0]} and a path in {path}"
+        for value in filter(None, shipped.values()):
+            assert value.startswith(path + "/"), f"{service}: {value} is outside the volume {mount}"
+    app = (ROOT / "services" / "ws6-inventory" / "app.py").read_text(encoding="utf-8")
+    assert 'os.getenv("INVENTORY_DB", ":memory:")' in app and 'os.getenv("INVENTORY_KEYSTORE_DB", _INVENTORY_DB)' in app, \
+        "WS-6 without INVENTORY_DB no longer runs in memory: upgrade.md says it does"
 
 
 # benchmark/loadtest.md: every numbered measurement section and the host it ran on. A new section must be

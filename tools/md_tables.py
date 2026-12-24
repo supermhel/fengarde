@@ -9,9 +9,10 @@ table inside `<pre>`.
 
 The scan follows the block rules of CommonMark and GitHub's table extension, because that is what decides whether
 an indented line is code, a list's content or a table. Where renderers disagree or GitHub shows the raw pipes (a
-delimiter row whose cell count differs from the header, a table outside its quote or list item, a pipe table right
-after `<details>` with no blank line), it reports a table: a caller that must not miss one gets a table too many,
-never one too few. Standard library only.
+delimiter row whose cell count differs from the header or that holds a no-break space, a table outside its quote or
+list item, a pipe table right after `<details>` with no blank line), it reports a table: a caller that must not miss
+one gets a table too many, never one too few. In such raw text every line up to the end of the paragraph is a row,
+with or without a pipe, as it is in a table that GitHub draws. Standard library only.
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ class _Item:
 
 
 NEWLINE = re.compile(r"\r\n|\n|\r")  # not str.splitlines(): a form feed or U+2028 does not end a Markdown line
-DELIMITER = re.compile(r"(?=.*[|:])\|?( *:?-+:? *\|)* *:?-+:? *\|? *")
+DELIMITER = re.compile(r"(?=.*[|:])\s*\|?(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*")
+ODD_BLANK = re.compile(r"[^\S \v\f]")  # a blank GitHub does not take in a delimiter row (tabs are spaces by then)
 FENCE = re.compile(r"(`{3,})[^`]*|(~{3,}).*")
 HEADING = re.compile(r"#{1,6}(?: +(.*?))??(?: +#+)? *")
 SETEXT = re.compile(r"(=+|-+) *")
@@ -62,7 +64,8 @@ HTML_BLOCKS = [(re.compile(start, re.I), re.compile(end, re.I)) for start, end i
     r"link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|"
     r"th|thead|title|tr|track|ul)(?:\s|/?>|$)", re.I), BLANK_ENDS)]
 LONE_TAG = re.compile(rf"{_TAG}\s*")  # kind 7: any complete tag alone on its line; does not interrupt a paragraph
-TABLE_TAG = re.compile(r"""<(/?)(table|tr|td|th)(?=[\s/>])(?:(?:"[^"]*"|'[^']*'|[^'">])*|[^>]*)>""", re.I)
+TABLE_TAG = re.compile(r"<(/?)(table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th)(?=[\s/>])"
+                       r"""(?:(?:"[^"]*"|'[^']*'|[^'">])*|[^>]*)>""", re.I)
 
 
 def split_lines(text: str) -> list[str]:
@@ -144,7 +147,7 @@ class _Scan:
         """One more line of the open paragraph or HTML block."""
         if not self.para:
             self.blocks.append((raw, []))
-        if self.soft and "|" in body:
+        if self.soft and TAG.sub("", COMMENT.sub("", body)).strip(" >"):
             self.rows.append(split_row(body))
         self.para.append(body)
         self.blocks[-1][1].append((n, body))
@@ -210,7 +213,7 @@ class _Scan:
             if starts:
                 head = self.para[-1]
                 clear = (self.plain and inside and ind < 4 and not body.startswith("- ")  # "- | -" is a list item
-                         and "|" in head and not DELIMITER.fullmatch(head)
+                         and "|" in head and not DELIMITER.fullmatch(head) and not ODD_BLANK.search(body)
                          and len(split_row(head)) == len(split_row(body)))
                 self.start_table(n)
                 if clear:
@@ -300,6 +303,7 @@ class _Scan:
         joined = "\n".join(t for _, t in pieces)
         out: list[Table] = []
         open_tables: list[tuple[Table, list[list[str]]]] = []  # (table, all its rows)
+        in_row: list[bool] = []             # per open table: is a row open? A cell outside one starts a row
         pos = 0
         for m in TABLE_TAG.finditer(joined):
             if open_tables and open_tables[-1][1] and open_tables[-1][1][-1]:
@@ -311,16 +315,23 @@ class _Scan:
                 section = next((s for n, s in reversed(self.sections) if n <= line), "")
                 out.append(Table(line, section, [], [], html=True))
                 open_tables.append((out[-1], []))
-            elif tag == "table" and open_tables:
+                in_row.append(False)
+            elif not open_tables:
+                continue
+            elif tag == "table":
                 open_tables.pop()
-            elif open_tables and not closing:
+                in_row.pop()
+            elif tag in ("td", "th", "tr") and not closing:
                 table, rows = open_tables[-1]
-                if tag == "tr" or not rows:
+                if tag == "tr" or not in_row[-1]:
                     rows.append(table.header if not rows else [])
                     if len(rows) > 1:
                         table.rows.append(rows[-1])
+                    in_row[-1] = True
                 if tag != "tr":
                     rows[-1].append("")
+            elif tag not in ("td", "th"):
+                in_row[-1] = False
         for t in out:
             for cells in (t.header, *t.rows):
                 cells[:] = [" ".join(html.unescape(re.sub(r"<[^>]*>", " ", c)).split()) for c in cells]

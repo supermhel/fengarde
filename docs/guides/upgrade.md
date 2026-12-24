@@ -23,17 +23,20 @@ whatever the hosting style.
 
 ## What the default compose actually persists (read before backing up)
 
-On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log is a
-persistent store you can back up.** The other examples in this runbook
+Of the stores `tools/backup.py` covers, **only the WS-3 audit log persists** on the
+shipped `infra/docker-compose.yml` alone. The other examples in this runbook
 (`rbac.sqlite`, `inventory.db`, a spool file) exist only after you opt in with
-the settings below (an overlay or `infra/.env`):
+the settings below (an overlay or, for the two marked **off**, `infra/.env`).
+The evidence sealer also keeps its log and its signing key, in the volumes
+`seal-log` and `seal-key`; neither `backup.py` nor the steps below copy those.
 
 | store | setting that makes it persistent | default on the shipped compose |
 |---|---|---|
 | WS-3 audit log | `FENGARDE_AUDIT_LOG=/app/ws3-indexer/data/audit.jsonl` | **set** (volume `ws3-indexer-data`) |
-| RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the line is commented out in the compose; RBAC is disabled and no DB exists |
+| RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the compose passes the variable, empty by default, so RBAC is disabled and no DB exists |
 | WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **not passed**: WS-6 runs on `:memory:`, nothing on disk |
-| WS-1 spool (e.g. HTTP ingest) | a `*_SPOOL_PATH` file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **not passed through** by the compose (for example `INGEST_HTTP_SPOOL_PATH`; the syslog one is only a commented example), so it needs an overlay |
+| WS-1 HTTP ingest spool | `INGEST_HTTP_SPOOL_PATH`, a file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **off**: the compose passes the variable, empty by default |
+| WS-1 syslog spool | `SYSLOG_SPOOL_PATH` (`SYSLOG_TCP_SPOOL_PATH` when TCP runs alone), another file in the same folder, `/var/lib/fengarde/spool/`, and volume, `ws1-spool` | **not passed**: only a commented example in the compose, so it needs an overlay |
 
 Example overlay (`infra/docker-compose.override.yml` or any `-f` overlay):
 

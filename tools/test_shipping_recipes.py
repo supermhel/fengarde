@@ -33,6 +33,7 @@ sys.path.insert(0, str(SERVICES))
 sys.path.insert(0, str(WS2))
 sys.path.append(str(SERVICES / "ws4-detection"))  # appended: ws2's `main`/`parsers` must win name lookups
 
+import md_tables  # noqa: E402  (tools/)
 from engine import load_rules  # noqa: E402  (ws4 detection engine: evaluates a rule on a normalized event)
 from adapters import ADAPTERS, adapt_record, docker_json, fluentbit_journald, fluentbit_winevtlog, winlogbeat  # noqa: E402
 from main import normalize_one  # noqa: E402
@@ -146,7 +147,8 @@ PROV_OPENING = {
 
 
 def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) -> list[str]:
-    """Drift errors: one provenance class per sample (closed set), README row agrees, nothing but a capture is called one."""
+    """Drift errors: one provenance class per sample (closed set), README row and class table agree, nothing but a capture
+    is called one."""
     errs: list[str] = []
     for n in sorted(sample_names - set(PROVENANCE)):
         errs.append(f"sample {n}: no provenance class in PROVENANCE")
@@ -172,6 +174,17 @@ def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) 
             errs.append(f"README provenance for {n} must open as {pcls!r}, says {cells[-1][:50]!r}")
     for n in sorted(sample_names - seen):
         errs.append(f"README table has no row for {n}")
+    # the class table under "Sample provenance" says it the other way round: class -> samples
+    said = [(r[0], set(re.findall(r"`([\w.-]+\.(?:json|txt))`", r[-1])))
+            for t in md_tables.tables(readme) if t.header[:1] == ["Class"] for r in t.rows]
+    for cls in sorted(set(PROV_OPENING) ^ {c for c, _ in said}):
+        errs.append(f"README class table and PROV_OPENING disagree on class {cls!r}")
+    for cls, names in said:
+        want = {n for n, c in PROVENANCE.items() if c == cls}
+        if names != want:
+            errs.append(f"README class table, {cls!r}: wrongly listed {sorted(names - want)}, missing {sorted(want - names)}")
+    if len({c for c, _ in said}) != len(said):
+        errs.append("README class table names a class twice")
     captured = {n for n, c in PROVENANCE.items() if c == "captured"}
     for dn, dt in docs.items():
         for m in re.finditer(r"\[([^\]]*)\]\(samples/([^)]+)\)", dt):
@@ -449,6 +462,11 @@ def main() -> int:
     row = next(ln for ln in readme.splitlines() if "windows-security.fluentbit.json" in ln)
     check(check_provenance(readme.replace(row, row.rsplit("| template-derived", 1)[0] + "| captured on a laptop |"), docs_text, sample_names),  # noqa: E501
           "self-test: README class disagreeing with PROVENANCE not detected")
+    first = "| `windows-application.fluentbit.json` (Fluent Bit"  # the "captured" row of the class table
+    moved = readme.replace("`proxmox-sshd.syslog.txt`, ", "").replace(first, "| `proxmox-sshd.syslog.txt`, " + first[2:])
+    check(any("'captured': wrongly listed ['proxmox-sshd.syslog.txt']" in e
+              for e in check_provenance(moved, docs_text, sample_names)),
+          "self-test: an illustrative sample in the 'captured' row of the class table not detected")
     check(check_provenance(readme.replace(row, ""), docs_text, sample_names), "self-test: sample missing from the README table not detected")  # noqa: E501
     check(check_provenance(readme, docs_text, sample_names | {"new-unclassified.json"}), "self-test: unclassified sample not detected")
 
