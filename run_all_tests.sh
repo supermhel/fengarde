@@ -67,6 +67,9 @@ echo
 echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
 $PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== OSPS-LE-03.02: every service Dockerfile sets the licence label and copies LICENSE (read, not built) =="; LAST_HEADER="== OSPS-LE-03.02: image licence =="
+$PY tools/test_image_licence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== R4: issue forms + docs/guides/testing.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + testing guide =="
 $PY tools/test_issue_templates.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -343,6 +346,9 @@ $PY services/shared/test_causal_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== shared sealing (ADR-013 WP-1: RFC 9162 Merkle log, CT reference roots, inclusion/consistency proofs, leaf encodings) =="; LAST_HEADER="== shared sealing (ADR-013 WP-1) =="
 $PY services/shared/test_sealing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== shared seal state (ADR-013 Amendment 4: which of two tail records counts, an earlier state of the log, where a record goes) =="; LAST_HEADER="== shared seal state (ADR-013 Amendment 4) =="
+$PY services/shared/test_seal_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== ws10 sealer core (ADR-013 WP-2a: append-only per-tenant log, checkpoint policy, tamper refusal at startup, crash repair) =="; LAST_HEADER="== ws10 sealer core (ADR-013 WP-2a) =="
 $PY services/ws10-sealer/test_sealer_core.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -885,6 +891,9 @@ $PY eval/real/test_rd1_capture_grade.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== Storyline split and network_flow truth for real captures: forged flow keys grade wrong, shuffled keys collapse, missing/ambiguous/unlisted truth never counts as correct (SIMULATED captures) =="; LAST_HEADER="== storyline split and network_flow truth (simulated captures) =="
 $PY eval/real/test_storyline_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== process link gaps, D9 and D10: one process with several alerts stays unlinked, clones under one host name can link across machines (KNOWN GAPS pinned on made-up records) =="; LAST_HEADER="== process link gaps (D9, D10) =="
+$PY eval/real/test_process_link_gaps.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== Network capture lab: strict packet reader, simulated planned run graded, trial never counts, compose has no way out (no Docker) =="; LAST_HEADER="== network capture lab (no Docker) =="
 $PY lab/network/test_network_lab.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

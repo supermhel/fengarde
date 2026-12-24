@@ -26,9 +26,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from shared import sealing  # noqa: E402
+from shared import tail_record as tr  # noqa: E402
 
 import insecure_test_signer as its  # noqa: E402
-import tail_record as tr  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 
 FAILS: list[str] = []

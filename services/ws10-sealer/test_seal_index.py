@@ -62,7 +62,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from shared import seal_tiles as st  # noqa: E402
-from shared import sealing  # noqa: E402
+from shared import sealing, tail_record  # noqa: E402
 
 import fault_disk  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
@@ -70,7 +70,6 @@ import log_store  # noqa: E402
 import seal_index  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
-import tail_record  # noqa: E402
 import tile_store  # noqa: E402
 
 FAILS: list[str] = []

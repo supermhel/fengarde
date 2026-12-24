@@ -103,14 +103,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, NamedTuple
 
-from shared import sealing
+from shared import sealing, tail_record
+from shared.tail_record import Held
 
 import seal_index
 import tail_file
-import tail_record
 import tile_store
 from tail_file import fsync_dir as _fsync_dir, fsync_file as _fsync, write_all as _write_all
-from tail_record import Held
 
 STORE_KIND = "local"
 WARNING = sealing.LOCAL_STORE_WARNING
