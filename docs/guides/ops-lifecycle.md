@@ -42,7 +42,9 @@ the templates' dead `index.lifecycle.name` settings were removed
 index created after them, so `ws3-indexer` starts only after the one-shot
 `provision` job (`provision-ha` in the HA profile) has succeeded. The job
 waits up to 300 s for OpenSearch (`PROVISION_WAIT_S` in its environment)
-and tries each policy and template five times. If it still fails,
+and tries each policy and template five times, each request at most 60 s
+(a store that accepts requests and never answers ended the job after
+about 10 minutes in a test). If it still fails,
 `docker compose ... up -d` ends with `service "provision" didn't complete
 successfully`, and the reason is in its log:
 
