@@ -10,5 +10,7 @@
     what leaves the deployment, and what stays unverified. This replaces parts of decisions 2 and 3: the proofs come as a
     second file next to the evidence package, and every package keeps the warning "local, not write-once", also with a
     bucket.
+  - **Steps ready to build,** checked against the signed tail as merged (PR #363): files, signatures, the tests that fail
+    first, and what each step must not touch. The pure functions and the list of lost entries share no file.
   - Not stopped by the second copy: a change to both places, and a host admin. The next release waits for the second copy
     only.
