@@ -173,9 +173,42 @@ Tested on a throwaway Redis started from this override, filled with 100 KB strea
 `XREADGROUP`, `XACK` and `XTRIM` still worked, trimming freed the memory (12 MiB), and writes succeeded again. The container
 was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
 any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
-retries); downstream services leave the message unacked and retry. The cap is a safety net, not capacity planning: if you hit
-it, find the stalled consumer (`docker compose ... logs`), do not just raise the limit. Caveat found while testing: one large
-Lua script can overshoot `maxmemory` (Redis checks before a script starts); FENGARDE's scripts are small.
+retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
+safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`), do not just raise the
+limit. Caveat found while testing: one large Lua script can overshoot `maxmemory` (Redis checks before a script starts);
+FENGARDE's scripts are small.
+
+**When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
+event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log
+lines. Calculated from that, not measured on a running installation:
+
+| Events per second | 1.7 KB per event | 4 KB per event |
+|---|---|---|
+| 1 | 5 days | 2 days |
+| 5 | 26 hours | 11 hours |
+| 50 | 2.6 hours | 1.1 hours |
+
+After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
+this profile, 64 MiB each). Lines that no longer fit there are lost and counted for syslog; HTTP senders get a 503. You see
+the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
+minute.
+
+**When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
+keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
+goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting. An hour is
+just below the shortest time in the table; it was about six minutes before. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour:
+more leaves you more time to unblock the index, and needs more memory. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages
+back once the index takes writes.
+
+**If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
+has to write a small sealing record to Redis, which is refused too. Nothing is lost, but Redis needs room. Raise the limit for
+the time of the catch-up, inside the 1 GiB of the container (not run against a real installation):
+
+```sh
+docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+```
+
+A restart of the container brings the 768 MB back.
 
 ## Retention
 

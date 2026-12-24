@@ -530,7 +530,7 @@ def test_opensearch_bulk_write_wire_format():
     check(out[1]["error_type"] == "version_conflict_engine_exception", "error type surfaced")
     method, path, body, headers = conn.reqs[0]
     lines = body.decode().strip("\n").split("\n")
-    check(method == "POST" and path == "/_bulk" and len(conn.reqs) == 1, "one POST /_bulk")
+    check(method == "POST" and path.split("?")[0] == "/_bulk" and len(conn.reqs) == 1, "one POST /_bulk")
     check(headers["Content-Type"] == "application/x-ndjson", "ndjson content type")
     check(json.loads(lines[0]) == {"create": {"_index": "events-x", "_id": "a"}}, f"create action: {lines[0]}")
     check(json.loads(lines[4]) == {"index": {"_index": "events-x", "_id": "c"}}, f"index action: {lines[4]}")
