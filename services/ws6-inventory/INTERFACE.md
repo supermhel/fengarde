@@ -150,7 +150,11 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   count) is logged and replaced by the default; a cap below 1 s is raised
   to 1 s.
 - `INVENTORY_BUS_STALL_S` (default `120`, `0` = off, a smaller value is raised to 10) — detection of a
-  consumer that **hangs** (D4): its worker is alive but blocked in a call that never returns. The
+  consumer that **hangs** (D4): its worker is alive but blocked in a call that never returns. **Noticed:**
+  a stuck lock, a write to a stalled disk or log pipe inside a message, a read with no timeout. **Not
+  noticed:** anything that keeps returning, even with an error. A Redis that accepts connections and never
+  answers is such a case: the calls time out after 5 s, and `/health` changes between 200 and 503 while
+  the process stays up. The
   worker's bus calls are a progress stamp; an idle consumer makes them every second or two and a batch
   makes them between two messages. After this many seconds without one, `/health` (8006) is 503; after
   twice that, WS-6 exits with code 1 so the restart policy restarts the container. No second consumer is
@@ -159,7 +163,9 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   the HTTP API until the restart. A kill between publishing a new-device notification and committing the
   row publishes it again on redelivery. `/metrics` carries `ws6_inventory.bus_consumer_progress_age_s`.
   A single message or bus call that legitimately takes longer than twice the setting would be restarted
-  over and over: raise the value then.
+  over and over: raise the value then. The exit needs two looks in a row past the limit, so a process
+  that was paused (`docker pause`) normally gets to work again first; it may still exit once, which only
+  restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):

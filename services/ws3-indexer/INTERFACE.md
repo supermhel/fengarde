@@ -51,8 +51,8 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   not listed. Refused messages above a dead-letter limit are gone. Check the list before updating.
 - Limits: the triage API's own writes are not checked against the list. A refused message leaves one
   dead-letter entry per consumer group that refuses it (two for a `normalized.events` event: ws3 and ws4;
-  two for an alert with webhooks on). WS-6 inventory does not read the list and still stores assets of
-  unlisted tenants. Requeued incidents, incident graphs and entities are written as current state, so
+  two for an alert with webhooks on). WS-6 inventory applies the list to `assets.updates`; its HTTP API
+  is not checked against it (`services/ws6-inventory/INTERFACE.md`). Requeued incidents, incident graphs and entities are written as current state, so
   requeuing an old one can overwrite a newer one.
 
 ## Produces

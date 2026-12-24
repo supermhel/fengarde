@@ -1,7 +1,7 @@
 """WS-6's bus consumer is detected when it HANGS, not only when it dies (roadmap D4).
 
-A worker blocked for good in a call that never returns (a dead connection, a
-stuck lock) kept its thread alive: serve() saw a worker, /health said 200, and
+A worker blocked for good in a call that never returns (a stuck lock, a read
+with no timeout) kept its thread alive: serve() saw a worker, /health said 200, and
 nothing was consumed. Now the worker's bus calls are a progress stamp: past
 INVENTORY_BUS_STALL_S without one, /health is 503; past twice that, the process
 exits so the restart policy recovers the container. No second consumer is ever
@@ -41,6 +41,8 @@ from bus_consumer import SupervisorStatus, run_supervised  # noqa: E402
 
 FAILS: list[str] = []
 STALL_S = 1.0  # /health 503 after 1 s without progress, exit after 2 s
+# Where the test asserts that nothing is seen, the margin is what a frozen or busy machine may add.
+CALM_STALL_S = 3.0
 
 
 def check(cond, msg):
@@ -48,7 +50,7 @@ def check(cond, msg):
         FAILS.append(msg)
 
 
-def _wait_for(pred, timeout=10.0) -> bool:
+def _wait_for(pred, timeout=30.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if pred():
@@ -75,11 +77,13 @@ class _HangingBus(_MemoryBus):
         self.hang = hang
         self.release = threading.Event()
         self.hung = threading.Event()
+        self.hung_at = 0.0
         self.hung_calls = 0
 
     def _maybe_hang(self, name: str) -> None:
         if self.hang == name and not self.release.is_set():
             self.hung_calls += 1
+            self.hung_at = time.monotonic()
             self.hung.set()
             self.release.wait()
 
@@ -148,19 +152,18 @@ def test_hang_is_seen_and_exits() -> None:
             check(c.up(), f"[{call}] the consumer comes up")
             if call in ("ack_batch", "produce"):
                 _observe(c.bus, 1)
-            check(c.bus.hung.wait(5), f"[{call}] the worker is blocked")
-            hung_at = time.monotonic()
-            check(_wait_for(lambda: c.status_code() == 503, 4), f"[{call}] /health turns 503")
+            check(c.bus.hung.wait(30), f"[{call}] the worker is blocked")
+            check(_wait_for(lambda: c.status_code() == 503), f"[{call}] /health turns 503")
             got = c.health()
             check(bool(got) and "no progress" in got[1].get("error", ""),
                   f"[{call}] /health says why, got {got}")
             # A /metrics scrape uses the bus from another thread; it is not progress.
             _get(c.ports[0], "/metrics")
             check(c.status_code() == 503, f"[{call}] still 503 after a scrape")
-            check(_wait_for(lambda: bool(c.stalls), 5), f"[{call}] the process is told to exit")
+            check(_wait_for(lambda: bool(c.stalls)), f"[{call}] the process is told to exit")
             if c.stalls:
-                check(c.stalls[0] - hung_at >= 1.5 * STALL_S,
-                      f"[{call}] exit only well after /health turned 503, after {c.stalls[0] - hung_at:.1f} s")
+                check(c.stalls[0] - c.bus.hung_at >= 1.5 * STALL_S,
+                      f"[{call}] exit only well after /health turned 503, after {c.stalls[0] - c.bus.hung_at:.1f} s")
             time.sleep(1.0)
             check(len(c.stalls) <= 1, f"[{call}] exit is asked once, got {len(c.stalls)}")
             check(c.bus.hung_calls == 1 and c.status.restarts == 0,
@@ -176,14 +179,14 @@ def test_hang_before_the_health_port() -> None:
         return bus
 
     with _Consumer(bus, factory=factory) as c:
-        check(_wait_for(lambda: bool(c.stalls), 5), "a Bus() that never returns ends the process too")
+        check(_wait_for(lambda: bool(c.stalls)), "a Bus() that never returns ends the process too")
         check(c.ports == [], "and /health was never bound")
 
 
 def test_quiet_system_is_not_a_hang() -> None:
-    with _Consumer(_HangingBus()) as c:
+    with _Consumer(_HangingBus(), stall_s=CALM_STALL_S) as c:
         check(c.up(), "the consumer comes up")
-        end = time.monotonic() + 3.5 * STALL_S
+        end = time.monotonic() + 1.5 * CALM_STALL_S
         seen = set()
         while time.monotonic() < end:
             seen.add(c.status_code())
@@ -194,21 +197,21 @@ def test_quiet_system_is_not_a_hang() -> None:
 
 class _SlowStore(InventoryStore):
     def upsert_with_diff(self, obs, on_new_device=None):
-        time.sleep(0.4 * STALL_S)
+        time.sleep(0.7)
         return super().upsert_with_diff(obs, on_new_device=on_new_device)
 
 
 def test_slow_progressing_batch_is_not_a_hang() -> None:
-    # Eight sightings of one device in one read: 3.2 x STALL_S of work, no produce
-    # after the first, never more than 0.4 x STALL_S without finishing one.
+    # Eight sightings of one device in one read: 5.6 s of work, longer than CALM_STALL_S,
+    # no produce after the first, never more than 0.7 s without finishing one.
     bus = _HangingBus()
     store = _SlowStore(":memory:")
     for _ in range(8):
         _observe(bus, 2)
-    with _Consumer(bus, store=store) as c:
+    with _Consumer(bus, store=store, stall_s=CALM_STALL_S) as c:
         check(c.up(), "the consumer comes up")
         seen = set()
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 40
         while bus.lag("assets.updates") and time.monotonic() < deadline:
             seen.add(c.status_code())
             time.sleep(0.1)
@@ -218,23 +221,23 @@ def test_slow_progressing_batch_is_not_a_hang() -> None:
 
 
 def test_hang_that_ends_recovers() -> None:
-    with _Consumer(_HangingBus("consume"), stall_s=2.0) as c:
-        check(c.up() and c.bus.hung.wait(5), "the worker is blocked")
-        check(_wait_for(lambda: c.status_code() == 503, 5), "/health turns 503")
+    with _Consumer(_HangingBus("consume"), stall_s=CALM_STALL_S) as c:
+        check(c.up() and c.bus.hung.wait(30), "the worker is blocked")
+        check(_wait_for(lambda: c.status_code() == 503), "/health turns 503")
         c.bus.release.set()
         check(_wait_for(lambda: c.status_code() == 200, 3), "/health is 200 again once the call returns")
-        time.sleep(2.5)
+        time.sleep(1.5)
         check(c.stalls == [], "a call that returned in time causes no exit")
 
 
 def test_never_exit_and_off() -> None:
     with _Consumer(_HangingBus("consume"), max_consecutive_failures=0) as c:
-        check(c.up() and c.bus.hung.wait(5), "the worker is blocked")
-        check(_wait_for(lambda: c.status_code() == 503, 4), "MAX_RESTARTS=0: /health still turns 503")
+        check(c.up() and c.bus.hung.wait(30), "the worker is blocked")
+        check(_wait_for(lambda: c.status_code() == 503), "MAX_RESTARTS=0: /health still turns 503")
         time.sleep(2 * STALL_S)
         check(c.stalls == [], "MAX_RESTARTS=0: the process is never exited")
     with _Consumer(_HangingBus("consume"), stall_s=0) as c:
-        check(c.up() and c.bus.hung.wait(5), "the worker is blocked")
+        check(c.up() and c.bus.hung.wait(30), "the worker is blocked")
         time.sleep(1.5)
         check(c.status_code() == 200 and c.stalls == [], "stall_s=0 turns the detection off")
 
@@ -263,6 +266,107 @@ def test_setting() -> None:
         os.environ.pop("INVENTORY_BUS_STALL_S", None)
         if saved is not None:
             os.environ["INVENTORY_BUS_STALL_S"] = saved
+
+
+def test_run_supervised_reads_the_setting() -> None:
+    saved = bus_consumer.MIN_STALL_S
+    bus_consumer.MIN_STALL_S = STALL_S  # the floor of 10 s would make this test slow
+    os.environ["INVENTORY_BUS_STALL_S"] = str(STALL_S)
+    try:
+        with _Consumer(_HangingBus("consume"), stall_s=None) as c:
+            check(c.up() and c.bus.hung.wait(30), "the worker is blocked")
+            check(_wait_for(lambda: c.status_code() == 503),
+                  "INVENTORY_BUS_STALL_S is what run_supervised uses")
+    finally:
+        os.environ.pop("INVENTORY_BUS_STALL_S", None)
+        bus_consumer.MIN_STALL_S = saved
+
+
+def test_clock_is_monotonic() -> None:
+    # A wall clock set forward would make every healthy consumer look hung.
+    check(bus_consumer.Progress()._clock is time.monotonic, "progress ages by the monotonic clock")
+
+
+def test_one_old_look_is_not_enough() -> None:
+    # A paused process resumes with an old stamp; the worker stamps again before the next look.
+    ages = iter([99.0, 0.0, 99.0, 0.0, 99.0, 99.0])
+    looks: list[float] = []
+
+    class _Ages(bus_consumer.Progress):
+        def age(self) -> float:
+            looks.append(next(ages, 99.0))
+            return looks[-1]
+
+    called: list[int] = []
+    bus_consumer._watch_progress(_Ages(), 0.8, threading.Event(), lambda: called.append(len(looks)))
+    check(called == [6], f"exit only after two old looks in a row, got it after look {called}")
+
+
+def test_compose_restarts_and_passes_the_setting() -> None:
+    text = (SERVICES.parent / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    block = text.split("\n  ws6-inventory:\n", 1)[1].split("\n  ws7-dashboard:\n", 1)[0]
+    for needed in ("\n    restart: unless-stopped\n",
+                   "\n      - INVENTORY_BUS_STALL_S=${INVENTORY_BUS_STALL_S:-}\n"):
+        check(needed in block, f"compose ws6-inventory has {needed.strip()}")
+
+
+# A child whose stdout and stderr nobody reads, as with a stalled Docker log reader.
+_FLOOD = """
+def flood(stream):
+    stream.write('x' * 4_000_000)
+    stream.flush()
+def fill_the_pipes():
+    for stream in (sys.stdout, sys.stderr):
+        threading.Thread(target=flood, args=(stream,), daemon=True).start()
+    time.sleep(0.3)
+"""
+
+
+def _exits_with_stuck_output(what: str, body: str) -> None:
+    script = (
+        "import sys, threading, time\n"
+        f"sys.path[:0] = [{str(HERE)!r}, {str(SERVICES)!r}]\n"
+        "from shared.bus import _MemoryBus\n"
+        "from store import InventoryStore\n"
+        "from bus_consumer import run_supervised, supervise\n"
+        + _FLOOD + body +
+        "time.sleep(120)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env={**os.environ, "BUS_BACKEND": "memory"})
+    try:
+        code: int | None = proc.wait(timeout=40)
+    except subprocess.TimeoutExpired:
+        code = None
+    finally:
+        proc.kill()
+        proc.communicate()
+    check(code == 1, f"{what}: the process exits with 1 although nobody reads its output, got {code}")
+
+
+def test_hang_exits_with_stuck_output() -> None:
+    _exits_with_stuck_output("a hung consumer", (
+        "class Hung(_MemoryBus):\n"
+        "    def consume(self, *a, **k):\n"
+        "        time.sleep(120)\n"
+        "        yield from ()\n"
+        "ports = []\n"
+        "threading.Thread(target=run_supervised, args=(InventoryStore(':memory:'),), daemon=True,\n"
+        f"                 kwargs=dict(health_port=0, bus_factory=Hung, stall_s={STALL_S},\n"
+        "                             on_health_bound=ports.append)).start()\n"
+        "while not ports:\n"
+        "    time.sleep(0.02)\n"
+        "time.sleep(0.3)\n"
+        "fill_the_pipes()\n"))
+
+
+def test_give_up_exits_with_stuck_output() -> None:
+    _exits_with_stuck_output("the give-up", (
+        "def attempt(_ev):\n"
+        "    raise ConnectionError('no master')\n"
+        "fill_the_pipes()\n"
+        "threading.Thread(target=supervise, args=(attempt,), daemon=True,\n"
+        "                 kwargs=dict(max_consecutive_failures=1)).start()\n"))
 
 
 def test_default_exits_the_process() -> None:

@@ -61,7 +61,8 @@ proof trail if you want to check any of it yourself):
    [contracts/tenants/README.md](../../contracts/tenants/README.md)), add the id to it
    before the customer sends anything: an unlisted tenant's messages are refused by
    detection, indexing and the device inventory's bus consumer (the inventory's HTTP API does not
-   check the list).
+   check the list). **Also list `default`** unless every source sets a tenant: an event or
+   asset observation without one counts as `default`, and WS-1's asset observations carry none.
 2. (Optional) If this customer needs fewer rules than the global set — e.g. no OT rules
    for a pure-office customer — add `contracts/tenants/acme.yml` with their
    `disabled_rules` list.

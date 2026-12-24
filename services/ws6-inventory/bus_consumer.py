@@ -170,7 +170,7 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
 
 # --- D4: a consumer that hangs -----------------------------------------------
 #
-# A worker blocked for good inside a call (a dead connection, a stuck lock) is
+# A worker blocked for good inside a call (a stuck lock, a read with no timeout) is
 # alive, so serve() and the supervisor below see nothing wrong. The worker's own
 # bus calls are therefore a progress stamp. An idle worker makes them every
 # second or two, and a batch makes them between two messages, so only a call or
@@ -183,6 +183,7 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
 # unhealthy one). Unacked messages are then reclaimed, as after any restart.
 
 DEFAULT_STALL_S = 120.0
+EXIT_GRACE_S = 3.0  # what an exit path waits for its log lines
 MIN_STALL_S = 10.0  # an idle Redis read alone blocks for 1 s
 
 
@@ -248,14 +249,27 @@ class _WatchedBus:
         return self._call(self._bus.ack_batch, *args, **kwargs)
 
 
+def _log_beside(write: Callable[[], Any]) -> None:
+    """Run ``write`` (log lines before an exit) on a side thread and wait at most
+    EXIT_GRACE_S. With a full output pipe (a stalled log reader) a write never
+    returns, and it must not keep the exit from happening."""
+    writer = threading.Thread(target=write, name="bus-exit-log", daemon=True)
+    writer.start()
+    writer.join(EXIT_GRACE_S)
+
+
 def _watch_progress(progress: Progress, exit_after_s: float, finished: threading.Event,
                     on_stall: Callable[[], None]) -> None:
-    """Call ``on_stall`` once, when the stamp gets older than ``exit_after_s``."""
+    """Call ``on_stall`` once, when the stamp is older than ``exit_after_s`` at two
+    looks in a row: a process that was paused gets to stamp again first."""
+    old_looks = 0
     while not finished.wait(min(1.0, exit_after_s / 8)):
         age = progress.age()
-        if age > exit_after_s:
-            log.error("bus consumer hangs: no progress; exiting so the container restarts",
-                      seconds=int(age))
+        old_looks = old_looks + 1 if age > exit_after_s else 0
+        if old_looks == 2:
+            _log_beside(lambda: log.error(
+                "bus consumer hangs: no progress; exiting so the container restarts",
+                seconds=int(age)))
             on_stall()
             return
 
@@ -306,11 +320,19 @@ class SupervisorStatus:
 def _exit_process() -> None:
     """Default give-up: end the whole process so the container restart policy
     acts. os._exit, not sys.exit: this runs on a side thread, where SystemExit
-    would only end that thread and leave the API running -- the wedge again."""
-    log.error("bus consumer cannot recover; exiting the process")
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(1)
+    would only end that thread and leave the API running -- the wedge again.
+
+    The timer comes first and needs no output: logging or flushing into a full
+    pipe blocks for good."""
+    timer = threading.Timer(EXIT_GRACE_S, os._exit, args=(1,))
+    timer.daemon = True
+    timer.start()
+    try:
+        log.error("bus consumer cannot recover; exiting the process")
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(1)
 
 
 def backoff_delay(failures: int, initial_s: float, max_s: float) -> float:
@@ -377,15 +399,21 @@ def supervise(attempt: Callable[[threading.Event], None], *,
             status.consecutive_failures = 0
         status.consecutive_failures += 1
         status.last_error_class = type(error).__name__ if error is not None else "ReturnedEarly"
-        if error is not None:
-            traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
         if max_consecutive_failures and status.consecutive_failures >= max_consecutive_failures:
             status.gave_up = True
-            log.error("bus consumer failed too many times in a row; giving up",
-                      failures=status.consecutive_failures,
-                      error_class=status.last_error_class)
+
+            def _last_words(error: BaseException | None = error) -> None:
+                if error is not None:
+                    traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
+                log.error("bus consumer failed too many times in a row; giving up",
+                          failures=status.consecutive_failures,
+                          error_class=status.last_error_class)
+
+            _log_beside(_last_words)
             on_give_up()
             return
+        if error is not None:
+            traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
         delay = backoff_delay(status.consecutive_failures, backoff_initial_s, backoff_max_s)
         status.last_backoff_s = delay
         status.restarts += 1
