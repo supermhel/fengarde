@@ -95,8 +95,33 @@ total = sum(to_mib(resolve(s["mem_limit"])) for s in hs.values() if "mem_limit" 
 doc = (ROOT / "docs" / "guides" / "homelab.md").read_text(encoding="utf-8")
 check(f"{total / 1024:.1f} GiB" in doc, f"docs/guides/homelab.md does not state the limit sum {total / 1024:.1f} GiB ({total} MiB)")
 
+# 7. The guide's volume table and its move, backup and restore loops name every volume the override renames. seal-log and
+#    seal-key were once missing there: an operator who followed the guide lost the sealing log without an error.
+suffix = {v: resolve(spec["name"]).removeprefix("fengarde-homelab-") for v, spec in home["volumes"].items()}
+
+
+def loop_words(text, marker):
+    """The word list of the `for ... in ...; do` loop in the one shell block that contains `marker`."""
+    blocks = [b for b in re.findall(r"```sh\n(.*?)```", text, re.S) if marker in b]
+    m = re.search(r"\bfor \w+ in (.*?); do", blocks[0].replace("\\\n", " "), re.S) if len(blocks) == 1 else None
+    return set(m.group(1).split()) if m else set()
+
+
+def guide_gaps(text):
+    want = {"move": ("for pair in", {f"{v}:{n}" for v, n in suffix.items()}),
+            "backup": ("tar czf", set(suffix.values())), "restore": ("tar xzf", set(suffix.values()))}
+    gaps = [f"the {k} loop lacks {sorted(names - loop_words(text, marker))}"
+            for k, (marker, names) in want.items() if names - loop_words(text, marker)]
+    return gaps + [f"the volume table lacks {n}" for n in suffix.values() if f"\n| `{n}` |" not in text]
+
+
+check(not guide_gaps(doc), f"docs/guides/homelab.md: {guide_gaps(doc)}")
+for gone, count in ((" seal-log:seal-log", 1), (" ws1-spool seal-log seal-key;", 2), ("\n| `seal-key` |", 1)):
+    check(len(guide_gaps(doc.replace(gone, " ;" if gone.endswith(";") else ""))) == count,
+          f"control: the guide check does not notice that {gone.strip()!r} is gone")
+
 if FAILS:
     print("[FAIL] homelab compose:", *FAILS, sep="\n  - ")
     sys.exit(1)
 print("[OK] homelab compose: heap<=limit/2, redis maxmemory+noeviction with base flags, ws3 waits for provision, "
-      "loopback ports, volume prefix, doc limit sum")
+      "loopback ports, volume prefix, doc limit sum, every volume in the guide's table and loops")
