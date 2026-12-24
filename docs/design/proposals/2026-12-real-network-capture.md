@@ -163,9 +163,20 @@ simulation). The gate uses the fixed seed 7, and real key values differ from sim
 | Control | How | Must show |
 |---|---|---|
 | `key_shuffle` | keys permuted inside each storyline, fixed seed 7 | precision and recall at or below 0.25 of the baseline |
-| mirror, swap | `eval/twin/link_order_controls.py`; not wired for real captures yet | direction follows time. On `network_flow` this holds by construction, so it is weak evidence |
+| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; reported, not part of the gate verdict | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
 | port reuse | FBLAB-N3 | no link across the closed connection |
 | two sensors | Zeek run (counted) and Suricata run (reported) on the same packet file, never pooled | the same links; keys never join across sensors |
+
+**The order controls on captures** (built before any recording; simulated data only so far). Each storyline reads `ok`,
+`failed` or `not testable`. `mirror` and `swap` are `not testable` without two linked alerts at different times that ws8
+links, so equal times never read `ok`. A basis reads `ok` only if every one of its storylines does; the runs of one
+attack are one storyline, and one testable run is enough for it. Two limits on real data:
+
+- A tie cannot be mirrored. Parent and child that carry the same time keep their direction, and that is allowed.
+- The process truth comes from record order, the controls from alert times. A pair whose times run against the record
+  order (a clock step) can make `mirror` fail although ws8 is right. `gradable_pairs.against_truth_order` counts them.
+
+`swap` exchanges one truth link per storyline, so it says nothing about the other links.
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
 not gradable. The two runs are also **one** piece of evidence. The grader never pools them.
@@ -203,7 +214,7 @@ the second; the link says they share a connection.
 
 Built on this branch, tested on simulated data only: `eval/real/storyline_gate.py` (split by storyline, `network_flow`
 truth, variants counted as one storyline, the gate with `key_shuffle`) and `eval/real/network_truth.py` (the truth
-file). Left: the capture recipe with a plan file, the packet reader, mirror and swap for real captures, and the capture.
+file), and the order controls of section 5 (`eval/real/test_storyline_order_controls.py`). Left: the capture itself (the recipe in `lab/network` has not run) and the owner's decision whether a failed order control fails the gate.
 
 ## 8. Decided, and still open
 

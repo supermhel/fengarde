@@ -873,6 +873,9 @@ echo
 echo "== Storyline split and network_flow truth for real captures: forged flow keys grade wrong, shuffled keys collapse, missing/ambiguous/unlisted truth never counts as correct (SIMULATED captures) =="; LAST_HEADER="== storyline split and network_flow truth (simulated captures) =="
 $PY eval/real/test_storyline_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== Order controls on real captures: a linker that ignores keys, takes the earlier event as cause or drops direction turns them red, equal times are not testable, network_flow is no evidence for direction (SIMULATED captures) =="; LAST_HEADER="== order controls on captures (simulated captures) =="
+$PY eval/real/test_storyline_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== Network capture lab: strict packet reader, simulated planned run graded, trial never counts, compose has no way out (no Docker) =="; LAST_HEADER="== network capture lab (no Docker) =="
 $PY lab/network/test_network_lab.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

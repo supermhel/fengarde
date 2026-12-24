@@ -53,6 +53,12 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or the same sensor logs are refused. A Zeek and a Suricata reading of one packet file may both be
 given; they are never pooled.
 
+ORDER CONTROLS (``result["order_controls"]``; reported beside the gate, they do NOT change ``gate``). Per storyline,
+``link_order_controls`` re-runs ws8 with the capture's alert times mirrored, with the two steps of one truth link
+swapped, and shifted by 1 h, and each control reads ``ok``, ``failed`` or ``not testable``. Only a basis on which a key
+carries the direction (``process_tree``) can give evidence for direction. On ``network_flow`` ws8 takes the direction
+from the time order, so an ``ok`` there is never counted as evidence.
+
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
 independent" (``label``; "simulated" for made-up data). The gate's floors hold for the pooled links AND for each basis
 on its own (``causal_links.gate``). Network direction is right by construction (truth and ws8 both order by time), and an
@@ -87,6 +93,7 @@ import rd1_capture_grade as g  # noqa: E402
 
 rl, cl = g.rl, g.cl
 import key_controls as kc  # noqa: E402  (eval/twin, on sys.path through rd1_capture_grade)
+import link_order_controls as loc  # noqa: E402
 
 SCHEMA = "fengarde.storyline-gate/1"
 PLAN = g.ROOT / "lab" / "windows" / "fblab-plan.json"
@@ -446,6 +453,156 @@ def _shuffled(case: dict, seed: int) -> list:
     return kc.key_shuffle(case["alerts"], seed, lambda a, _k: scope[a["alert_id"]])[0]
 
 
+# ---------------------------------------------------------------------------
+# Order controls (mirror, swap, shift_1h): reported, never part of the gate
+# ---------------------------------------------------------------------------
+NOT_TESTABLE = "not testable"
+#: What an ``ok`` of ``mirror`` / ``swap`` is worth on each basis.
+DIRECTION_EVIDENCE = {
+    "process_tree": "a key carries the direction, so mirror and swap can fail here",
+    BASIS: "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it "
+           "whether or not it is right. An ok here is weak",
+}
+
+
+def _data_pairs(items: list, truth: list) -> tuple:
+    """``(counts, pairs with two different times)`` over the gradable truth links, read from the alert times alone."""
+    owned = cl.owner_items(items)
+    alerted = {it["step"] for it in owned}
+    starts = loc._step_starts([it["alert"] for it in items], cl.step_of_alert(owned))
+    counts = dict.fromkeys(("in_truth_order", "against_truth_order", "same_time", "without_time"), 0)
+    distinct = []
+    for lk in truth:
+        a, b = lk["from"], lk["to"]
+        if a not in alerted or b not in alerted:
+            continue   # not gradable: no control can say anything about it
+        if a not in starts or b not in starts:
+            counts["without_time"] += 1
+        elif starts[a] == starts[b]:
+            counts["same_time"] += 1
+        else:
+            counts["in_truth_order" if starts[a] < starts[b] else "against_truth_order"] += 1
+            distinct.append(lk)
+    return counts, distinct
+
+
+def _status(ok: bool, why_not_testable: str) -> dict:
+    if why_not_testable:
+        return {"status": NOT_TESTABLE, "why": why_not_testable}
+    return {"status": "ok" if ok else "failed"}
+
+
+def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
+    """``link_order_controls.run_order_controls`` for one marker of one capture. ws8 sees the WHOLE capture, as in the
+    gate's own run; only the links ``_split`` gives this marker are graded."""
+    def part(alerts: list) -> dict:
+        parts: dict = defaultdict(lambda: {"items": [], "truth": [], "emitted": []})
+        _split({**case, "items": kc._items_with_keys(case["items"], alerts)}, correlate(alerts)[0], parts)
+        return parts[marker]
+
+    base = part(case["alerts"])
+    items, truth, links = base["items"], base["truth"], base["emitted"]
+    ctl = loc.run_order_controls({"name": name, "alerts": case["alerts"], "items": items, "truth": truth},
+                                 run=lambda alerts: part(alerts)["emitted"], base_links=links)
+    counts, distinct = _data_pairs(items, truth)
+    matched = ctl["baseline"]["matched"]
+    no_link = "" if matched else "no emitted link matches a truth link"
+
+    mirror_why = no_link
+    if not distinct:
+        mirror_why = "no gradable truth link with two different times"
+    elif not mirror_why and not any(
+            loc.swapped_pair_state(links, items, lk["from"], lk["to"], lk["basis"])["matched"] for lk in distinct):
+        mirror_why = "no emitted link on a truth link with two different times"
+
+    swap_why = no_link
+    if not ctl["swap_info"].get("applied"):
+        swap_why = "no truth link with two alerted steps at distinct times"
+    elif not swap_why:
+        a, b = ctl["swap_info"]["steps"]
+        pair = loc.swapped_pair_state(links, items, a, b, ctl["swap_info"]["basis"])
+        if not pair["matched"] or pair["flipped"]:
+            swap_why = "the link to swap is missing or already reversed before the swap"
+
+    shift_why = no_link or ("" if ctl["shift_info"]["changed"] else "no alert has a time")
+    summary = loc.summary(ctl)
+    return {
+        "basis": case["basis"],
+        "gradable_pairs": counts,
+        "controls": {"mirror": _status(ctl["mirror_verdict"]["ok"], mirror_why),
+                     "swap": _status(bool(ctl["swap_verdict"]["ok"]), swap_why),
+                     "shift_1h": _status(ctl["shift_verdict"]["ok"], shift_why)},
+        **{k: summary[k] for k in ("direction", "conflict", "precision_recall")},
+    }
+
+
+def _one_storyline(statuses: list) -> str:
+    """The runs or variants of one attack: any failure fails it; else one testable run is enough for ``ok``."""
+    return "failed" if "failed" in statuses else "ok" if "ok" in statuses else NOT_TESTABLE
+
+
+def _roll_up(statuses: list) -> dict:
+    """One basis: ``failed`` if any storyline failed; ``ok`` only if there is one and EVERY one is ok."""
+    n = Counter(statuses)
+    status = "failed" if n["failed"] else "ok" if n["ok"] and n["ok"] == len(statuses) else NOT_TESTABLE
+    return {"status": status, "storylines": {k: n[k] for k in ("ok", "failed", NOT_TESTABLE)}}
+
+
+def order_controls(cases: list, attacks: dict, correlate=None) -> dict:
+    """The order controls of every storyline and, per basis, their roll-up. ``storylines`` is per marker; the counts
+    under ``per_basis`` are over STORYLINES as the gate counts them (all runs or variants of one attack are one).
+    ``correlate`` is ``reconstructed_links.correlate`` unless a test hands in a broken linker."""
+    real = correlate or rl.correlate
+    done: dict = {}
+
+    def cached(alerts: list) -> tuple:
+        key = json.dumps(alerts, sort_keys=True)   # mirror and shift are the same run for every storyline
+        if key not in done:
+            done[key] = real(alerts)
+        return done[key]
+
+    stories: dict = {}
+    for index, case in enumerate(cases):
+        for marker in sorted({m for m, _why in case["marker"].values() if m is not None}):
+            name = marker if marker not in stories else f"{marker} (capture {index + 1})"
+            stories[name] = _storyline_controls(name, case, marker, cached)
+    per_basis: dict = {}
+    for basis, evidence in DIRECTION_EVIDENCE.items():
+        counted: dict = defaultdict(list)
+        for name, s in stories.items():
+            if s["basis"] == basis:
+                counted[_counted_as(name.split(" ")[0], attacks)].append(s)
+        rows = [s for group in counted.values() for s in group]
+        controls = {}
+        for c in loc.ORDER_CONTROLS:
+            merged = [_one_storyline([s["controls"][c]["status"] for s in group]) for group in counted.values()]
+            controls[c] = _roll_up(merged)
+        per_basis[basis] = {
+            "note": evidence,
+            "controls": controls,
+            "direction_correct": {c: {f: sum(s["direction"][c][f] for s in rows) for f in ("k", "n")}
+                                  for c in ("baseline", *loc.ORDER_CONTROLS)},
+        }
+    return {
+        "in_gate_verdict": False,
+        "direction_evidence_from": [b for b, v in per_basis.items() if b not in cl.SYMMETRIC_BASES
+                                    and all(v["controls"][c]["status"] == "ok" for c in ("mirror", "swap"))],
+        "per_basis": per_basis,
+        "storylines": stories,
+    }
+
+
+def order_controls_text(res: dict) -> str:
+    """The order controls in plain words, for the terminal."""
+    lines = ["order controls (reported, not part of the gate verdict):"]
+    for basis, v in res["per_basis"].items():
+        states = ", ".join(f"{c} {x['status']}" for c, x in v["controls"].items())
+        lines.append(f"  {basis}: {states}. {v['note']}.")
+    lines.append(f"  evidence that direction follows time and keys: "
+                 f"{', '.join(res['direction_evidence_from']) or 'none'}")
+    return "\n".join(lines)
+
+
 def grade_set(captures: list, networks: list) -> dict:
     """One set of captures through the split and the gate. ``grade`` decides which set counts."""
     attacks = plan_attacks()
@@ -483,6 +640,7 @@ def grade_set(captures: list, networks: list) -> dict:
         "pooled": {**{k: pooled[k] for k in ("n_gradable", "n_predicted", "matched", "precision", "recall",
                                              "direction_accuracy", "coverage", "per_basis")}},
         "gate": gate,
+        "order_controls": order_controls(cases, attacks),
     }
 
 
@@ -623,6 +781,7 @@ def main(argv: Optional[list] = None) -> int:
     print(f"{gate['verdict']} ({'; '.join(gate['reasons'] + gate['failures']) or 'ok'}); gradable {p['n_gradable']}, "
           f"precision {p['precision']['value']}, recall {p['recall']['value']}"
           f"{' [' + res['label'] + ']' if res['label'] else ''}")
+    print(order_controls_text(res["order_controls"]))
     return 0
 
 
