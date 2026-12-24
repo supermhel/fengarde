@@ -79,7 +79,7 @@ log { source(s_local); destination(d_fengarde); };
 
 ```ini fluent-bit-journald-tls.conf
 # Fluent Bit (Linux) systemd/journald -> FENGARDE HTTPS ingest with a client certificate, no token. Run live on Linux containers 2026-12-24 (docs/reports/real-syslog-senders-2026-12-24.md).
-# The input is that of fluent-bit-journald.conf; its notes apply. ws1's certificate must carry the address or name used as Host (subjectAltName).
+# The input is that of fluent-bit-journald.conf; its notes, the one on ws1's request limits included, apply. ws1's certificate must carry the address or name used as Host (subjectAltName).
 [SERVICE]
     storage.path  /var/lib/fluent-bit/storage/
     Flush        1
@@ -150,7 +150,8 @@ request.rate_limit_num = 1
 request.rate_limit_duration_secs = 1
 ```
 
-The two journald configs carry sshd lines only, like the recipes in [linux-auth.md](linux-auth.md).
+The two journald configs carry sshd lines only, like the recipes in [linux-auth.md](linux-auth.md). For Fluent Bit raise ws1's
+request limits first; they hold for port 8555 too ([Request limits](../ingest-http.md#request-limits)).
 
 ## What was seen
 
@@ -163,7 +164,7 @@ The two journald configs carry sshd lines only, like the recipes in [linux-auth.
 - syslog-ng's `syslog()` driver sends a message of several lines as one frame. The generic parser turns the line breaks into
   spaces.
 - ws1 closes a connection after 30 quiet seconds. rsyslog and the two HTTP senders reconnect at once; syslog-ng waits
-  `time-reopen` seconds (60 by default, 5 here), so its first message after a quiet time comes some seconds late. No message
+  `time-reopen` seconds (60 by default, 5 here), so its first message after a quiet time can come some seconds late. No message
   was lost.
 
 ## Not covered

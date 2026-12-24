@@ -103,9 +103,8 @@ sender's clock is not trusted), so replayed or backlogged sshd lines (restart wi
 which uses the rebuilt header date instead (month/day/time, with the **current** year assumed), so those keep their original time unless the log crosses a year boundary. Docker's original `time` also survives as `meta.docker_time`.
 
 **Body cap.** ws1 rejects request bodies over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`). A big backlog flushed in one request (long ws1 outage, or a newly seen container with a large log read from the start)
-exceeds it. Measured 2026-12-24 (Fluent Bit 5.2.2, a container that wrote 5,000 lines at once): none of the 5,000 arrived, because Fluent Bit put them into requests over the cap, got `413` and sent the same requests again; later lines did
-arrive. With `INGEST_HTTP_MAX_BODY_BYTES=8388608` and `INGEST_HTTP_MAX_EVENTS_PER_SEC=20000` on ws1 all 5,000 arrived in 4 s. Raise both before a backfill or for chatty containers; the compose file does not pass them on, see
-[syslog-tcp.md](../syslog-tcp.md#framing-syslog_tcp_framing) for the small extra file. Two Fluent Bit settings that look like a remedy were tried and are not one: `Event_Batch_Size 100k` and `rate_gate.max_records 1000` still produced requests of over 2,000 records.
+exceeds it. Measured 2026-12-24 (Fluent Bit 5.2.2, a container that wrote 5,000 lines at once): none of the 5,000 arrived, because Fluent Bit put them into one request over the cap, got `413` and sent the same request again; later lines did
+arrive. **Raise ws1's two request limits before you connect Fluent Bit** ([Request limits](../ingest-http.md#request-limits)); with them all 5,000 arrived in 3 s. Two Fluent Bit settings that look like a remedy were tried and are not one: `Event_Batch_Size 100k` and `rate_gate.max_records 1000` still produced requests of over 2,000 records.
 
 ## Vector -> TCP syslog 5515
 

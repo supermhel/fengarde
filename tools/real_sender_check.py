@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run real log senders against ws1 and check what comes out of WS-2 and WS-4.
 
-    python tools/real_sender_check.py                 # every case, about 6 minutes
+    python tools/real_sender_check.py                 # every case, about 5 minutes
     python tools/real_sender_check.py --list          # the cases
     python tools/real_sender_check.py --only rsyslog  # cases whose name starts with this
-    python tools/real_sender_check.py --spool         # ws1 with SYSLOG_SPOOL_PATH / INGEST_HTTP_SPOOL_PATH set
+    python tools/real_sender_check.py --spool --raised-limits   # ws1 with its spools and larger HTTP requests
     python tools/real_sender_check.py --json out.json # full results with sample lines
 
 Needs Docker on Linux, openssl, and the ws1/ws2/ws4 Python packages. Not part of `make test`: it pulls images.
@@ -29,6 +29,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,8 @@ def swap(name: str, *pairs: tuple[str, str]) -> str:
 
 #: ws1 without a spool sheds what goes over 2000 events per second (compose default); see --spool.
 SHED = ("burst-complete",)
+#: Fluent Bit puts thousands of records into one request; ws1's default limits refuse it. See --raised-limits.
+BODY_CAP = ("burst-complete",)
 #: rsyslog cuts a message at 8 KB unless maxMessageSize is raised.
 RSYSLOG_8K = ("long-complete", *SHED)
 #: A container's sshd writes to stderr without the sshd tag, and Docker logs each line of a message on its own.
@@ -190,9 +193,10 @@ def build_cases() -> list[Case]:
         syslog_ng("syslog-ng-relay", "UDP 514 -> relay -> TCP, RFC 3164", "configs/syslog-ng-relay.conf",
                   guide("syslog-ng-relay.conf"), kind="relay"),
         Case("fluent-bit-journald", "fluent-bit", "journald", "HTTP, journald records",
-             "configs/fluent-bit-journald.conf", {"/cfg/fluent-bit.conf": guide("fluent-bit-journald.conf")}),
+             "configs/fluent-bit-journald.conf", {"/cfg/fluent-bit.conf": guide("fluent-bit-journald.conf")}, BODY_CAP),
         Case("fluent-bit-mtls", "fluent-bit", "journald", "HTTPS with client certificate, journald records",
-             "configs/fluent-bit-journald-tls.conf", {"/cfg/fluent-bit.conf": guide("fluent-bit-journald-tls.conf")}),
+             "configs/fluent-bit-journald-tls.conf", {"/cfg/fluent-bit.conf": guide("fluent-bit-journald-tls.conf")},
+             BODY_CAP),
         Case("fluent-bit-docker", "fluent-bit", "docker", "HTTP, docker json-file records",
              "configs/fluent-bit-docker.conf",
              {"/cfg/fluent-bit.conf": guide("fluent-bit-docker.conf"), "/cfg/docker_ids.lua": guide("docker_ids.lua"),
@@ -302,7 +306,7 @@ def make_certs(d: Path) -> None:
 class Ws1:
     """ws1's listeners on 192.0.2.10 with the compose defaults, on a memory bus."""
 
-    def __init__(self, certs: Path, spool_dir: Optional[Path], max_body: Optional[int], http_rate: Optional[int]) -> None:
+    def __init__(self, certs: Path, spool_dir: Optional[Path], raised: bool) -> None:
         sys.path.insert(0, str(SERVICES))
         sys.path.insert(0, str(SERVICES / "ws1-collectors"))
         from collectors.http_json_collector import DEFAULT_MAX_BODY_BYTES, HttpJsonCollector
@@ -313,6 +317,8 @@ class Ws1:
         from shared.log import get_logger
         import main as ws1_main
 
+        max_body, http_rate = (8_388_608, 20_000) if raised else (DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_EVENTS_PER_SEC)
+        os.environ.update(INGEST_HTTP_MAX_BODY_BYTES=str(max_body), INGEST_HTTP_MAX_EVENTS_PER_SEC=str(http_rate))
         self.bus = Bus()
         self.seen: list[tuple[float, str, dict]] = []  # (arrival, sender address, raw event)
         produce = self.bus.produce
@@ -334,8 +340,7 @@ class Ws1:
         self.octet = SyslogTCPServer(self.bus, host=WS1_IP, port=OCTET_PORT, framing=FRAMING_OCTET,
                                      dispatcher=self.udp.dispatcher, logger=log)
         self.http = HttpJsonCollector(self.bus, ingest_token=self.token, host=WS1_IP, port=8554, spool=http_spool,
-                                      max_body_bytes=max_body or DEFAULT_MAX_BODY_BYTES,
-                                      max_events_per_sec=http_rate or rate, logger=log)
+                                      max_body_bytes=max_body, max_events_per_sec=http_rate, logger=log)
         for listener in (self.tcp, self.octet, self.http):
             listener.start()
         os.environ.update({
@@ -510,6 +515,8 @@ class Runner:
         box = self.ssh["ssh13"]
         tag = "sshd" if self.case.kind == "journald" else "burst"
         sink = "cat > /proc/1/fd/1" if self.case.kind == "docker" else f"logger -t {tag}"
+        if "HTTP" in self.case.wire:  # over about 3 s: a journal written all at once lets Fluent Bit send small requests
+            sink = "awk '{print} NR % 100 == 0 {fflush(); system(\"sleep 0.05\")}' | " + sink
         self.sent["burst"] = time.time()
         self.lab.sh(box, f"seq -f 'burst-%05g' 1 {BURST} | {sink}")
         self.settle(quiet=8.0 if self.case.image == "fluent-bit" or spool else 2.5, at_most=60)
@@ -677,8 +684,7 @@ def main() -> int:
     ap.add_argument("--json", type=Path)
     ap.add_argument("--dump", type=Path, help="write what each case put on raw.events to DIR/<case>.jsonl")
     ap.add_argument("--spool", action="store_true", help="give ws1 its on-disk spools")
-    ap.add_argument("--max-body", type=int, help="INGEST_HTTP_MAX_BODY_BYTES (default 1 MiB)")
-    ap.add_argument("--http-rate", type=int, help="INGEST_HTTP_MAX_EVENTS_PER_SEC (default 2000)")
+    ap.add_argument("--raised-limits", action="store_true", help="the two HTTP request limits as ingest-http.md raises them")
     ap.add_argument("--no-idle", action="store_true", help="skip the idle-timeout check (about 100 s per batch)")
     ap.add_argument("--no-burst", action="store_true")
     ap.add_argument("--batch", type=int, default=12, help="cases that run at the same time")
@@ -696,6 +702,7 @@ def main() -> int:
         return 2
     os.environ["BUS_BACKEND"] = "memory"
     os.environ.setdefault("FENGARDE_LOG_LEVEL", "error")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the containers go away then too
     lab = Lab()
     results: list[dict] = []
     ws1: Optional[Ws1] = None
@@ -704,7 +711,7 @@ def main() -> int:
         make_certs(lab.dir / "certs")
         if args.spool:
             (lab.dir / "spool").mkdir()
-        ws1 = Ws1(lab.dir / "certs", lab.dir / "spool" if args.spool else None, args.max_body, args.http_rate)
+        ws1 = Ws1(lab.dir / "certs", lab.dir / "spool" if args.spool else None, args.raised_limits)
         pipe = Pipeline()
         for i in range(0, len(cases), args.batch):
             runners = [Runner(lab, ws1, c) for c in cases[i:i + args.batch]]

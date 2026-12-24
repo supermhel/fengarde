@@ -27,7 +27,7 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
 * The body is capped at `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB) →
   `413`. A malformed line never aborts the batch: it is counted in `skipped`
   with its error in `errors` (first 20).
-* Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
+* Rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s for all HTTP senders of the tenant together,
   same token-bucket machinery as the syslog listener, keyed by device label or
   client IP; under a per-sender token by sender and label) →
   `429` when any record was shed.
@@ -285,18 +285,36 @@ Until 2026-12-24 these two said `encoding.codec = "ndjson"` and `format ndjson`.
 Fluent Bit 5.2.2 takes the second, logs `unrecognized 'format' option` once and sends msgpack, which ws1 cannot read. Vector also
 needs `VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true` to put the token in ([shipping/n8n.md](shipping/n8n.md)).
 
-**Keep a request under both limits**, 1 MiB (`INGEST_HTTP_MAX_BODY_BYTES`) and 2000 records (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). A
-shipper that catches up after an outage or a burst sends more in one request. ws1 answers `413` or `429`, the shipper sends the
-same request again, and a `429` stores the first records of the request once more on every try. Measured with 5,000 lines at once:
+### Request limits
 
-| Shipper | Settings that worked (5,000 of 5,000, no duplicate) |
-|---|---|
-| Vector `http` sink | `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` |
-| Fluent Bit `systemd` input | `Max_Entries 500` in `[INPUT]` with `Flush 1` in `[SERVICE]` |
-| Fluent Bit `tail` input | no setting of its own found that keeps a request small. Raise ws1's limits: `INGEST_HTTP_MAX_BODY_BYTES=8388608` and `INGEST_HTTP_MAX_EVENTS_PER_SEC=20000` |
+ws1 takes 1 MiB in one request (`INGEST_HTTP_MAX_BODY_BYTES`) and 2000 records per second (`INGEST_HTTP_MAX_EVENTS_PER_SEC`). A
+shipper that catches up after a burst or an outage sends more than that in one request. ws1 answers `413` or `429`, the shipper sends the
+same request again, and it never gets in; on a `429` ws1 also stores the first records of the request once more on every try.
+Measured on 2026-12-24 with 5,000 lines written within 3 s:
 
-`infra/docker-compose.yml` does not pass these two on; set them in a file of your own as shown in
-[syslog-tcp.md](syslog-tcp.md#framing-syslog_tcp_framing).
+| Shipper | ws1's default limits | ws1's limits raised as below |
+|---|---|---|
+| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 3,000 arrived, the other 2,000 were one request that got `413` again and again | 5,000 arrived once, in 4 s |
+| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 arrived | 5,000 arrived once, in 3 s |
+| Vector `http` sink with `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` ([tls-senders.md](shipping/tls-senders.md)) | 5,000 arrived once, in 6 s | not needed |
+
+Fluent Bit 5.2.2 has no setting we found that keeps a request under a given size; it filled requests with 4,000 records. **Raise
+both limits before you connect Fluent Bit.** `infra/docker-compose.yml` does not pass them on, so put them into a file of your own:
+
+```yaml
+# infra/ws1-settings.yml
+services:
+  ws1-collectors:
+    environment:
+      - INGEST_HTTP_MAX_BODY_BYTES=8388608
+      - INGEST_HTTP_MAX_EVENTS_PER_SEC=20000
+```
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/ws1-settings.yml up -d ws1-collectors
+```
+
+Up to `INGEST_HTTP_MAX_CONCURRENT` (16) requests of that size can be in ws1's memory at once.
 
 Filebeat→curl equivalent (or use `output.elasticsearch`-style custom output
 plugins that push HTTP):
@@ -319,7 +337,7 @@ What each recipe does and does NOT cover, per source, is tracked in
 | `INGEST_HTTP_HOST` | `127.0.0.1` | bind address |
 | `INGEST_HTTP_PORT` | `8554` | bind port (checked by `infra/preflight.sh`) |
 | `INGEST_HTTP_MAX_BODY_BYTES` | `1048576` | per-request body cap → 413 |
-| `INGEST_HTTP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket → 429 |
+| `INGEST_HTTP_MAX_EVENTS_PER_SEC` | `2000` | token bucket for all HTTP senders of the tenant together → 429 ([Request limits](#request-limits)) |
 | `INGEST_HTTP_SPOOL_PATH` | unset | on-disk JSONL fallback when the bus is down |
 | `INGEST_HTTP_SPOOL_MAX_BYTES` | spool default (64 MiB) | spool cap |
 | `TENANT_ID` | `default` | tenant stamped on events and keying the tenant rate bucket |

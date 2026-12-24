@@ -35,10 +35,9 @@ trusted), not with the time inside the line. The journald adapter rebuilds the R
 Consequences: the first start with `Read_From_Tail Off` (history), a restart without the `DB`, and anything replayed after a ws1 outage all arrive with the time they were received, not the time they happened, which distorts time-window
 detections and any forensic timeline. The parser's time policy is deliberately unchanged. To keep history out of the timeline, start with `Read_From_Tail On` (unverified, see above) and accept that earlier entries are not shipped.
 
-**Bursts, backfill and the ingest limits.** ws1 rejects a request body over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`), and Fluent Bit then sends the same request again and again. Measured 2026-12-24
-(Fluent Bit 5.2.2, 5,000 journal entries at once): with the settings this recipe had before (`Flush 5`, no `Max_Entries`) 1,120 entries arrived and the other 3,880 sat in one request that ws1 refused with `413` on every retry; raising only the
-cap turned the `413` into a `429` (over 2,000 records in one request) and stored part of the entries twice. With `Flush 1` and `Max_Entries 500`, as the file below has it, all 5,000 arrived once, in 10 s. A first start with a long
-history is therefore sent at about 500 entries per second. An entry of 2 KB or more on average would need a smaller `Max_Entries`.
+**Bursts, backfill and the ingest limits.** Raise ws1's two request limits before you connect Fluent Bit: [Request limits](../ingest-http.md#request-limits). Without that, a request over 1 MiB (counted as `body_over_cap`) or over 2,000 records is refused, and
+Fluent Bit sends the same one again and again. Measured 2026-12-24 with Fluent Bit 5.2.2 and 5,000 journal entries written within 3 s: 900 arrived with the settings this recipe had before (`Flush 5`, no `Max_Entries`) and 3,000 with the file below. With the limits
+raised all 5,000 arrived once in both cases. `Max_Entries 500` with `Flush 1` keeps requests smaller (5,000 entries written at once went out as ten requests of 500), but it is no upper bound.
 
 ```ini fluent-bit-journald.conf
 # Fluent Bit (Linux) systemd/journald -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
@@ -58,8 +57,8 @@ history is therefore sent at about 500 entries per second. An entry of 2 KB or m
     Read_From_Tail     Off
     DB                 /var/lib/fluent-bit/journald.db
     Strip_Underscores  Off
-    # With Flush 1: at most this many entries in one request, so a burst or the first history stays under ws1's limits
-    # (1 MiB per request, 2000 records per second).
+    # Flush 1 and at most 500 entries per read keep requests small, but not under a fixed size: while the journal is being written
+    # Fluent Bit reads more often. Raise ws1's request limits first ("Request limits" in docs/guides/ingest-http.md).
     Max_Entries        500
     storage.type  filesystem
 
