@@ -307,6 +307,9 @@ echo
 echo "== M4.3 versioned REST API: GET /alerts, /events, /rules (+/api/v1 aliases), spec-vs-code =="; LAST_HEADER="== M4.3 versioned REST API: GET /alerts, /events, /rules (+/api/v1 aliases), spec-vs-code =="
 $PY services/ws3-indexer/test_api_v1.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== WS-3 routes vs contracts/triage-api.yaml, both directions (in memory, no network) =="; LAST_HEADER="== WS-3 routes vs contracts/triage-api.yaml, both directions (in memory, no network) =="
+$PY services/ws3-indexer/test_route_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== Design-C (2026-07-29 audit): list_alerts actor/src_ip manual correlation filters =="; LAST_HEADER="== Design-C (2026-07-29 audit): list_alerts actor/src_ip manual correlation filters =="
 $PY services/ws3-indexer/test_list_alerts_correlation.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
