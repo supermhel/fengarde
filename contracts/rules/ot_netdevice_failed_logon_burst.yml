@@ -13,6 +13,8 @@ description: >
   a source IP. Experimental: both parsers are proven on synthetic lines only (siemens_netsyslog
   written from Siemens doc 109805218 V1.0, ruggedcom_ros from the ROS v5.5 Configuration
   Manual), not on a device capture, and the threshold is not tuned on real plant traffic.
+  802.1X port authentication failures (ruggedcom_ros) are not logins to the device and are
+  left out.
 level: high
 logsource:
   category: authentication
@@ -22,7 +24,9 @@ detection:
     class_uid: 3002
     activity_id: 4
     siem.source_type: {in: [siemens_netsyslog, ruggedcom_ros]}
-  condition: failed_device_logon
+  port_access_failed:
+    unmapped.siemens.event: port_auth_failed
+  condition: failed_device_logon and not port_access_failed
 fields:
   - unmapped.siemens.device
   - actor.user.name
