@@ -161,6 +161,8 @@ services:
       - SYSLOG_TCP_HOST=0.0.0.0
       # B2 ingest-edge shedding (default 2000/s; explicit here for visibility).
       - SYSLOG_MAX_EVENTS_PER_SEC=2000
+      # 1 adds the senders' addresses to /metrics, which asks for no login (SECURITY.md §11). Default off.
+      - SYSLOG_METRICS_PER_SOURCE=${SYSLOG_METRICS_PER_SOURCE:-}
       # Zero-loss spool is opt-in and unset by default, same as always -- set
       # SYSLOG_SPOOL_PATH to a FILE inside the named volume mounted below
       # (see SECURITY.md §8) + optional SYSLOG_SPOOL_MAX_BYTES to enable it.

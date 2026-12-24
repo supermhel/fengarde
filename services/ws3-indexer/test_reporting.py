@@ -95,6 +95,14 @@ def test_template_backend_renders_and_validates():
           "attach_ai must also try trigger_event_id")
     check(reporting.attach_ai(store, dict(_ALERT, event_ids=["nope"])).get("ai") is None,
           "no ai doc -> alert unchanged")
+    # an event id is not unique across tenants: only a verdict of the alert's own tenant is joined
+    check(reporting.attach_ai(store, dict(_ALERT, tenant_id="acme")).get("ai") is None,
+          "attach_ai must not join a verdict of another tenant")
+    acme_store = MemoryStore()
+    acme_store.index("alerts-acme-2026.01.01", "ai-evt-1", {
+        "alert_id": "ai-evt-1", "tenant_id": "acme", "event_ids": ["evt-1"], "ai": {"verdict": "own"}})
+    check(reporting.attach_ai(acme_store, dict(_ALERT, tenant_id="acme")).get("ai") == {"verdict": "own"},
+          "attach_ai must join a verdict of the alert's own tenant")
 
 
 def test_validator_rejects_non_draft_status():

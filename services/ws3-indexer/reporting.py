@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
+from router import DEFAULT_TENANT
 from shared.outbound_http import no_redirect_urlopen, is_unsafe_target_url  # noqa: E402
 
 _DISCLAIMER = ("DRAFT — automatically generated. Not legal advice. "
@@ -45,7 +46,9 @@ def attach_ai(store, alert: dict) -> dict:
     WS-5 indexes verdicts as SEPARATE docs (alert_id "ai-<event id>", see
     ws5-ai/main.py::_alert_payload); detection alerts never carry `ai`. Same
     join as the console's attachAi.ts: match on event_ids, then
-    trigger_event_id. Works on any StorageAdapter (find_alerts)."""
+    trigger_event_id. Works on any StorageAdapter (find_alerts). An
+    event id is not unique across tenants: only a verdict of the alert's own
+    tenant is attached."""
     if alert.get("ai"):
         return alert
     ids = [*(alert.get("event_ids") or []), alert.get("trigger_event_id")]
@@ -58,8 +61,9 @@ def attach_ai(store, alert: dict) -> dict:
         logging.getLogger("ws3-indexer").warning(
             "attach_ai: AI verdict lookup failed, report will say no AI verdict: %s", exc)
         return alert
+    tenant = alert.get("tenant_id") or DEFAULT_TENANT
     for doc in docs:
-        if doc.get("ai"):
+        if doc.get("ai") and (doc.get("tenant_id") or DEFAULT_TENANT) == tenant:
             return {**alert, "ai": doc["ai"]}
     return alert
 

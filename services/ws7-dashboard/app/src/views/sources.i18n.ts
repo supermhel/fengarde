@@ -81,6 +81,9 @@ const en = {
   shed: "Shed",
   empty: "Empty",
   noSenders: "No datagram has reached the listener yet.",
+  senderLoad: (n: number, share: number, throttled: number) =>
+    `Senders: ${n} · largest one: ${Math.round(share * 100)}% of the events since the start · rate-limited: ${throttled}`,
+  addressesOff: "Addresses are off, because the metrics of WS-1 have no login. SYSLOG_METRICS_PER_SOURCE=1 on ws1-collectors turns them on.",
 
   events: "Events",
   topSenders: "Top senders",
@@ -176,6 +179,9 @@ const de: typeof en = {
   shed: "Abgeworfen",
   empty: "Leer",
   noSenders: "Bisher hat kein Datagramm den Listener erreicht.",
+  senderLoad: (n: number, share: number, throttled: number) =>
+    `Absender: ${n} · größter: ${Math.round(share * 100)} % der Ereignisse seit dem Start · vom Ratenlimit getroffen: ${throttled}`,
+  addressesOff: "Adressen sind aus, weil die Metriken von WS-1 keine Anmeldung verlangen. SYSLOG_METRICS_PER_SOURCE=1 bei ws1-collectors schaltet sie ein.",
 
   events: "Ereignisse",
   topSenders: "Häufigste Absender",
