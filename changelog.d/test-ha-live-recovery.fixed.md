@@ -11,3 +11,7 @@
   observation. Without one, WS-2 made up a new id for every delivery, so a notification delivered again after a Redis
   failover became a second event and a second `ot_new_device_on_segment` alert for one device. Test:
   `services/ws6-inventory/test_bus_consumer.py`.
+- `services/ws1-collectors/main.py`: a Redis that refuses the demo seed at start no longer ends WS-1. After a full
+  restart of the HA profile it exited there again and again until Redis took writes, and Docker's growing restart
+  delay kept the syslog and HTTP listeners closed for longer than that. Only installs that keep the seed on were
+  affected (`WS1_SEED_MOCK`, off in the hardened and homelab profiles). Test: `test_seed_switch.py`.

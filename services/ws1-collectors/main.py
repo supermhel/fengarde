@@ -460,6 +460,22 @@ def _seed_mock_enabled(log=None) -> bool:
     return True
 
 
+def _seed_mock(bus, log) -> None:
+    """Seed the bundled mock events once, if switched on. A bus that refuses the write must not end the daemon: the
+    seed is demo data, and the listeners behind it are not open yet. After a full restart of the HA profile Redis can
+    be read-only for seconds; ws1 then exited here again and again, and Docker's growing restart delay kept syslog
+    closed for longer than Redis was (docs/reports/ha-recovery-2026-12-24.md)."""
+    if not _seed_mock_enabled(log):
+        log.info("mock seed disabled", env="WS1_SEED_MOCK")
+        return
+    try:
+        counts = run_once(bus)
+    except Exception as exc:  # noqa: BLE001 -- whatever the bus client raises
+        log.error("mock seed failed, starting without it", error=str(exc))
+        return
+    log.info("seeded", raw_events=counts["raw.events"], asset_updates=counts["assets.updates"])
+
+
 def main() -> None:
     from shared.prodcheck import prod_or_die  # noqa: E402
     prod_or_die("ws1-collectors", rbac=False)  # WP-3.2: prod needs the Redis bus password
@@ -483,12 +499,7 @@ def main() -> None:
     bus = Bus()
     # WS1_SEED_MOCK=0 skips the bundled mock events/assets (a real install must not get a fake cisco_asa deny per restart).
     # Default on: the demo, the e2e tests and the quick-start rely on the seed.
-    if not _seed_mock_enabled(log):
-        log.info("mock seed disabled", env="WS1_SEED_MOCK")
-    else:
-        counts = run_once(bus)
-        log.info("seeded", raw_events=counts["raw.events"],
-                 asset_updates=counts["assets.updates"])
+    _seed_mock(bus, log)
 
     # Live syslog ingestion (env-configurable; 5514 avoids privileged 514).
     syslog_host = os.getenv("SYSLOG_UDP_HOST", DEFAULT_HOST)
