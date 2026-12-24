@@ -163,20 +163,34 @@ simulation). The gate uses the fixed seed 7, and real key values differ from sim
 | Control | How | Must show |
 |---|---|---|
 | `key_shuffle` | keys permuted inside each storyline, fixed seed 7 | precision and recall at or below 0.25 of the baseline |
-| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; reported, not part of the gate verdict | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
+| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; reported, not part of the gate verdict (owner's decision open) | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
 | port reuse | FBLAB-N3 | no link across the closed connection |
 | two sensors | Zeek run (counted) and Suricata run (reported) on the same packet file, never pooled | the same links; keys never join across sensors |
 
 **The order controls on captures** (built before any recording; simulated data only so far). Each storyline reads `ok`,
-`failed` or `not testable`. `mirror` and `swap` are `not testable` without two linked alerts at different times that ws8
-links, so equal times never read `ok`. A basis reads `ok` only if every one of its storylines does; the runs of one
-attack are one storyline, and one testable run is enough for it. Two limits on real data:
+`failed` or `not testable`, and every planned storyline has a row, also one without a single alert.
 
-- A tie cannot be mirrored. Parent and child that carry the same time keep their direction, and that is allowed.
+**The rule, link by link, with no exception allowed.** In every run (as recorded, mirrored, swapped, shifted by 1 h), each
+truth pair ws8 draws must read what the times of its own key-carrying alerts say: right when the cause is earlier, wrong
+when it is later. A `process_tree` link never turns child to parent. A pair that vanishes after the times were changed
+fails too. A record that contradicts the truth (a child logged before its parent) is already part of what is expected,
+so honest data needs no allowance, and an allowance would only hide a linker. Times are compared as ws8 compares them
+(whole milliseconds of the alert), never through ws8's own `order` label.
+
+A basis is named as evidence for direction only if a key carries the direction there and `mirror` and `swap` both read
+`ok` on every planned storyline. The runs of one attack are one storyline: any failed run fails it, and one testable run
+is enough for `ok`. Limits on real data:
+
+- A tie cannot be mirrored. A linked pair at the same time says nothing about direction, and a storyline with only such
+  pairs is `not testable`. `gradable_pairs.same_time` counts them.
 - The process truth comes from record order, the controls from alert times. A pair whose times run against the record
-  order (a clock step) can make `mirror` fail although ws8 is right. `gradable_pairs.against_truth_order` counts them.
+  order is expected to read wrong until the times are mirrored. `gradable_pairs.against_truth_order` counts them.
+- `swap` exchanges one truth link per storyline, so it says nothing about the other links. It moves only the alerts that
+  carry the key: ws8 compares those, not every record of a process.
+- On `network_flow` two bursts with exactly the same time can be chained either way. After a mirror one of them can be
+  missing, and `mirror` then reads `failed`.
 
-`swap` exchanges one truth link per storyline, so it says nothing about the other links.
+Whether a `failed` control fails the gate is the owner's open decision (`FAILED_ORDER_CONTROL_FAILS_GATE`, now off).
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
 not gradable. The two runs are also **one** piece of evidence. The grader never pools them.

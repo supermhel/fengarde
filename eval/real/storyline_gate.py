@@ -53,11 +53,15 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or the same sensor logs are refused. A Zeek and a Suricata reading of one packet file may both be
 given; they are never pooled.
 
-ORDER CONTROLS (``result["order_controls"]``; reported beside the gate, they do NOT change ``gate``). Per storyline,
-``link_order_controls`` re-runs ws8 with the capture's alert times mirrored, with the two steps of one truth link
-swapped, and shifted by 1 h, and each control reads ``ok``, ``failed`` or ``not testable``. Only a basis on which a key
-carries the direction (``process_tree``) can give evidence for direction. On ``network_flow`` ws8 takes the direction
-from the time order, so an ``ok`` there is never counted as evidence.
+ORDER CONTROLS (``result["order_controls"]``; reported beside the gate, see ``FAILED_ORDER_CONTROL_FAILS_GATE``).
+ws8 runs again with the capture's alert times mirrored, with the times of the two steps of one truth link swapped, and
+shifted by 1 h (``link_order_controls``' own perturbations), and each control of each storyline reads ``ok``, ``failed``
+or ``not testable``. LINK BY LINK, NO EXCEPTION: in every run, each truth pair ws8 draws must read what the times of its
+own key-carrying alerts say (right when the cause is earlier, wrong when it is later, either way round a key-carried
+``process_tree`` link never turns child to parent). A record that contradicts the truth is part of that expectation, so
+honest data needs no allowance, and an allowance would only hide a linker. A basis is named as evidence for direction
+only if a key carries the direction there AND ``mirror`` AND ``swap`` read ``ok`` on every planned storyline. On
+``network_flow`` ws8 takes the direction from the time order, so an ``ok`` there is never evidence.
 
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
 independent" (``label``; "simulated" for made-up data). The gate's floors hold for the pooled links AND for each basis
@@ -457,6 +461,13 @@ def _shuffled(case: dict, seed: int) -> list:
 # Order controls (mirror, swap, shift_1h): reported, never part of the gate
 # ---------------------------------------------------------------------------
 NOT_TESTABLE = "not testable"
+#: OWNER'S DECISION, NOT TAKEN YET: does a ``failed`` order control fail the gate? Until the owner says so it does not.
+#: Set it before any real recording is graded, never after seeing a result.
+FAILED_ORDER_CONTROL_FAILS_GATE = False
+#: The key namespace that carries the links of a basis (ws8 links only these).
+KEY_NS = {"process_tree": "proc", BASIS: "flow"}
+RUNS = ("baseline", *loc.ORDER_CONTROLS)
+PAIR_KINDS = ("in_truth_order", "against_truth_order", "same_time", "without_time")
 #: What an ``ok`` of ``mirror`` / ``swap`` is worth on each basis.
 DIRECTION_EVIDENCE = {
     "process_tree": "a key carries the direction, so mirror and swap can fail here",
@@ -465,74 +476,126 @@ DIRECTION_EVIDENCE = {
 }
 
 
-def _data_pairs(items: list, truth: list) -> tuple:
-    """``(counts, pairs with two different times)`` over the gradable truth links, read from the alert times alone."""
+def _keyed(alert: dict, ns: str) -> bool:
+    return any(isinstance(k, dict) and k.get("ns") == ns for k in alert.get("causal_keys") or [])
+
+
+def _signs(alerts: list, items: list, truth: list, basis: str) -> dict:
+    """``{(cause, effect): 1, 0, -1 or None}`` for the gradable truth links: is the effect later, at the same time or
+    earlier than the cause? Read from the times of the alerts that carry the key, as ws8 reads them (integer ms, the
+    last version of an alert), never from a label ws8 put on a link. ``None``: one side has no such time."""
     owned = cl.owner_items(items)
+    owner = cl.step_of_alert(owned)
+    last = {a.get("alert_id"): a.get("time") for a in alerts
+            if a.get("alert_id") in owner and _keyed(a, KEY_NS[basis])}
+    times: dict = defaultdict(list)
+    for aid, t in last.items():
+        if isinstance(t, int) and not isinstance(t, bool):
+            times[owner[aid]].append(t)
+    pick = max if basis in cl.SYMMETRIC_BASES else min   # network truth places a step at its latest alert
+    at = {step: pick(ts) for step, ts in times.items()}
     alerted = {it["step"] for it in owned}
-    starts = loc._step_starts([it["alert"] for it in items], cl.step_of_alert(owned))
-    counts = dict.fromkeys(("in_truth_order", "against_truth_order", "same_time", "without_time"), 0)
-    distinct = []
-    for lk in truth:
-        a, b = lk["from"], lk["to"]
-        if a not in alerted or b not in alerted:
-            continue   # not gradable: no control can say anything about it
-        if a not in starts or b not in starts:
-            counts["without_time"] += 1
-        elif starts[a] == starts[b]:
-            counts["same_time"] += 1
-        else:
-            counts["in_truth_order" if starts[a] < starts[b] else "against_truth_order"] += 1
-            distinct.append(lk)
-    return counts, distinct
+    return {(lk["from"], lk["to"]): ((at[lk["to"]] > at[lk["from"]]) - (at[lk["to"]] < at[lk["from"]])
+                                     if lk["from"] in at and lk["to"] in at else None)
+            for lk in truth if lk["from"] in alerted and lk["to"] in alerted}
 
 
-def _status(ok: bool, why_not_testable: str) -> dict:
+def _drawn(links: list, items: list, pairs: dict, basis: str) -> dict:
+    """The truth pairs ws8 drew, in either direction: ``backwards`` (a link runs from effect to cause) and ``right``
+    (every link runs from cause to effect and none is ``conflict``)."""
+    index = cl.index_items(cl.owner_items(items))
+    out: dict = {}
+    for lk in links:
+        if lk.get("basis") != basis:
+            continue
+        fs = cl.endpoint_step(index, lk.get("from_event_id"), lk.get("from_ts_ms"))
+        ts = cl.endpoint_step(index, lk.get("to_event_id"), lk.get("to_ts_ms"))
+        for a, b in ((fs, ts), (ts, fs)):
+            if a != b and (a, b) in pairs:
+                d = out.setdefault((a, b), {"backwards": False, "right": True})
+                d["backwards"] |= fs == b
+                d["right"] &= cl.direction_ok(fs, ts, a, b, lk.get("order"))
+    return out
+
+
+def _wrong_pairs(drawn: dict, signs: dict, must_draw, directed: bool) -> int:
+    """Truth pairs that do not read what their alert times say, or that vanished. A time-less pair, and a tie on a basis
+    with no direction of its own, can read either way."""
+    wrong = 0
+    for pair in set(drawn) | set(must_draw):
+        d, sign = drawn.get(pair), signs.get(pair)
+        if d is None:
+            wrong += pair in must_draw
+        elif directed and d["backwards"]:
+            wrong += 1
+        elif sign is not None and (directed or sign):
+            wrong += d["right"] != (sign >= 0 if directed else sign > 0)
+    return wrong
+
+
+def _status(wrong: int, why_not_testable: str) -> dict:
+    if wrong:
+        return {"status": "failed", "wrong_pairs": wrong}
     if why_not_testable:
         return {"status": NOT_TESTABLE, "why": why_not_testable}
-    return {"status": "ok" if ok else "failed"}
+    return {"status": "ok"}
 
 
 def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
-    """``link_order_controls.run_order_controls`` for one marker of one capture. ws8 sees the WHOLE capture, as in the
-    gate's own run; only the links ``_split`` gives this marker are graded."""
+    """The three controls for one marker of one capture. ws8 sees the WHOLE capture, as in the gate's own run; only the
+    links ``_split`` gives this marker are graded. See "ORDER CONTROLS" above for the rule."""
+    basis = case["basis"]
+    directed = basis not in cl.SYMMETRIC_BASES
+
     def part(alerts: list) -> dict:
         parts: dict = defaultdict(lambda: {"items": [], "truth": [], "emitted": []})
         _split({**case, "items": kc._items_with_keys(case["items"], alerts)}, correlate(alerts)[0], parts)
         return parts[marker]
 
     base = part(case["alerts"])
-    items, truth, links = base["items"], base["truth"], base["emitted"]
-    ctl = loc.run_order_controls({"name": name, "alerts": case["alerts"], "items": items, "truth": truth},
-                                 run=lambda alerts: part(alerts)["emitted"], base_links=links)
-    counts, distinct = _data_pairs(items, truth)
-    matched = ctl["baseline"]["matched"]
-    no_link = "" if matched else "no emitted link matches a truth link"
+    items, truth = base["items"], base["truth"]
+    signs = _signs(case["alerts"], items, truth, basis)
+    drawn = _drawn(base["emitted"], items, signs, basis)
+    movable = [pair for pair in signs if pair in drawn and signs[pair]]
+    nothing = "" if drawn else "no emitted link joins a truth pair"
 
-    mirror_why = no_link
-    if not distinct:
-        mirror_why = "no gradable truth link with two different times"
-    elif not mirror_why and not any(
-            loc.swapped_pair_state(links, items, lk["from"], lk["to"], lk["basis"])["matched"] for lk in distinct):
-        mirror_why = "no emitted link on a truth link with two different times"
+    keyed = [it for it in items if _keyed(it["alert"], KEY_NS[basis])]
+    swapped = movable[0] if movable else None
+    swap_alerts, swap_info = (loc.swap_step_times(case["alerts"], keyed, *swapped) if swapped
+                              else (case["alerts"], {"applied": False}))
+    runs = {"baseline": case["alerts"], "mirror": loc.mirror_times(case["alerts"])[0], "swap": swap_alerts,
+            "shift_1h": loc.shift_times(case["alerts"])[0]}
+    wrong, direction, conflict, rates, grades, links = {}, {}, {}, {}, {}, {}
+    for run, alerts in runs.items():
+        got = base if run == "baseline" else part(alerts)
+        now = kc._items_with_keys(items, alerts)
+        seen = _drawn(got["emitted"], now, signs, basis)
+        # without a key-carried direction, a swap also changes WHICH neighbours a chain joins: only the swapped pair
+        # itself has to stay
+        must = drawn if run != "swap" or directed else [p for p in (swapped,) if p in drawn]
+        wrong[run] = _wrong_pairs(seen, _signs(alerts, now, truth, basis), must, directed)
+        direction[run] = {"k": sum(d["right"] for d in seen.values()), "n": len(seen),
+                          "backwards": sum(d["backwards"] for d in seen.values())}
+        grades[run] = cl.grade_storyline(name, got["emitted"], truth, now)
+        links[run] = got["emitted"]
+        conflict[run] = loc.conflict_links(got["emitted"])
+        rates[run] = {m: grades[run][m]["value"] for m in ("precision", "recall")}
 
-    swap_why = no_link
-    if not ctl["swap_info"].get("applied"):
-        swap_why = "no truth link with two alerted steps at distinct times"
-    elif not swap_why:
-        a, b = ctl["swap_info"]["steps"]
-        pair = loc.swapped_pair_state(links, items, a, b, ctl["swap_info"]["basis"])
-        if not pair["matched"] or pair["flipped"]:
-            swap_why = "the link to swap is missing or already reversed before the swap"
-
-    shift_why = no_link or ("" if ctl["shift_info"]["changed"] else "no alert has a time")
-    summary = loc.summary(ctl)
+    shift = loc.check_shift(grades["baseline"], grades["shift_1h"], links["baseline"], links["shift_1h"])
+    if not (shift["links_identical"] and shift["grades_identical"]):
+        wrong["shift_1h"] += 1
+    mirror_why = nothing or ("" if movable else "no linked truth pair has two different alert times")
+    swap_why = mirror_why or ("" if swap_info["applied"] else "the swap moved no alert time")
+    counts = dict.fromkeys(PAIR_KINDS, 0)
+    for sign in signs.values():
+        counts[{1: "in_truth_order", -1: "against_truth_order", 0: "same_time", None: "without_time"}[sign]] += 1
     return {
-        "basis": case["basis"],
+        "basis": basis,
         "gradable_pairs": counts,
-        "controls": {"mirror": _status(ctl["mirror_verdict"]["ok"], mirror_why),
-                     "swap": _status(bool(ctl["swap_verdict"]["ok"]), swap_why),
-                     "shift_1h": _status(ctl["shift_verdict"]["ok"], shift_why)},
-        **{k: summary[k] for k in ("direction", "conflict", "precision_recall")},
+        "controls": {"mirror": _status(wrong["baseline"] + wrong["mirror"], mirror_why),
+                     "swap": _status(wrong["baseline"] + wrong["swap"], swap_why),
+                     "shift_1h": _status(wrong["baseline"] + wrong["shift_1h"], nothing)},
+        "direction": direction, "conflict": conflict, "precision_recall": rates,
     }
 
 
@@ -566,38 +629,63 @@ def order_controls(cases: list, attacks: dict, correlate=None) -> dict:
         for marker in sorted({m for m, _why in case["marker"].values() if m is not None}):
             name = marker if marker not in stories else f"{marker} (capture {index + 1})"
             stories[name] = _storyline_controls(name, case, marker, cached)
+    planned = {"process_tree": [f"FBLAB-S: {a}" for a in sorted(set(attacks.values()))], BASIS: [NETWORK_ATTACK]}
     per_basis: dict = {}
     for basis, evidence in DIRECTION_EVIDENCE.items():
-        counted: dict = defaultdict(list)
+        # every PLANNED storyline has a row: an attack that raised no alert at all reads "not testable", not nothing
+        counted: dict = {name: [] for name in planned[basis]}
         for name, s in stories.items():
             if s["basis"] == basis:
-                counted[_counted_as(name.split(" ")[0], attacks)].append(s)
+                counted.setdefault(_counted_as(name.split(" ")[0], attacks), []).append(s)
         rows = [s for group in counted.values() for s in group]
-        controls = {}
-        for c in loc.ORDER_CONTROLS:
-            merged = [_one_storyline([s["controls"][c]["status"] for s in group]) for group in counted.values()]
-            controls[c] = _roll_up(merged)
+        by_name = {n: {c: _one_storyline([s["controls"][c]["status"] for s in group]) for c in loc.ORDER_CONTROLS}
+                   for n, group in counted.items()}
         per_basis[basis] = {
             "note": evidence,
-            "controls": controls,
-            "direction_correct": {c: {f: sum(s["direction"][c][f] for s in rows) for f in ("k", "n")}
-                                  for c in ("baseline", *loc.ORDER_CONTROLS)},
+            "controls": {c: _roll_up([v[c] for v in by_name.values()]) for c in loc.ORDER_CONTROLS},
+            "storylines": by_name,
+            "gradable_pairs": {k: sum(s["gradable_pairs"][k] for s in rows) for k in PAIR_KINDS},
+            "direction_correct": {r: {f: sum(s["direction"][r][f] for s in rows) for f in ("k", "n", "backwards")}
+                                  for r in RUNS},
         }
     return {
-        "in_gate_verdict": False,
-        "direction_evidence_from": [b for b, v in per_basis.items() if b not in cl.SYMMETRIC_BASES
-                                    and all(v["controls"][c]["status"] == "ok" for c in ("mirror", "swap"))],
+        "in_gate_verdict": FAILED_ORDER_CONTROL_FAILS_GATE,
+        "direction_evidence_from": _direction_evidence(per_basis),
         "per_basis": per_basis,
         "storylines": stories,
     }
 
 
+def _direction_evidence(per_basis: dict) -> list:
+    """The bases that are evidence for direction: a key carries it AND ``mirror`` AND ``swap`` read ``ok``."""
+    return [b for b, v in per_basis.items() if b not in cl.SYMMETRIC_BASES
+            and all(v["controls"][c]["status"] == "ok" for c in ("mirror", "swap"))]
+
+
+def apply_order_controls(gate: dict, res: dict) -> dict:
+    """The gate, changed only if ``FAILED_ORDER_CONTROL_FAILS_GATE``: then a ``failed`` control is a gate failure."""
+    if not FAILED_ORDER_CONTROL_FAILS_GATE:
+        return gate
+    bad = [f"order control {c} failed on {b}" for b, v in res["per_basis"].items()
+           for c, x in v["controls"].items() if x["status"] == "failed"]
+    return {**gate, "failures": gate["failures"] + bad,
+            "verdict": "fail" if bad and gate["verdict"] == "pass" else gate["verdict"]}
+
+
 def order_controls_text(res: dict) -> str:
     """The order controls in plain words, for the terminal."""
-    lines = ["order controls (reported, not part of the gate verdict):"]
+    lines = ["order controls (" + ("a failed one fails the gate" if res["in_gate_verdict"]
+                                   else "reported, not part of the gate verdict") + "):"]
     for basis, v in res["per_basis"].items():
         states = ", ".join(f"{c} {x['status']}" for c, x in v["controls"].items())
         lines.append(f"  {basis}: {states}. {v['note']}.")
+        pairs, seen = v["gradable_pairs"], v["direction_correct"]["baseline"]
+        lines.append(f"    truth pairs: {seen['k']} of {seen['n']} drawn ones right, {seen['backwards']} backwards; "
+                     f"{pairs['same_time']} at the same time, {pairs['against_truth_order']} with times against the "
+                     f"truth, {pairs['without_time']} without a time")
+        for name, c in v["storylines"].items():
+            if set(c.values()) != {"ok"}:
+                lines.append(f"    {name}: " + ", ".join(f"{k} {x}" for k, x in c.items()))
     lines.append(f"  evidence that direction follows time and keys: "
                  f"{', '.join(res['direction_evidence_from']) or 'none'}")
     return "\n".join(lines)
@@ -612,6 +700,7 @@ def grade_set(captures: list, networks: list) -> dict:
     shuffled, _ = _grade(cases, [rl.correlate(_shuffled(c, SHUFFLE_SEED))[0] for c in cases])
     gate = cl.gate(_by_attack(results, attacks), _by_attack(shuffled, attacks))
     pooled = gate.pop("pooled")
+    controls = order_controls(cases, attacks)
     simulated = [c["meta"]["simulated"] for c in captures] + [
         n["truth"].simulated for n in networks if n["truth"] is not None]
     return {
@@ -639,8 +728,8 @@ def grade_set(captures: list, networks: list) -> dict:
             why for c in cases for m, why in c["marker"].values() if m is None).items())),
         "pooled": {**{k: pooled[k] for k in ("n_gradable", "n_predicted", "matched", "precision", "recall",
                                              "direction_accuracy", "coverage", "per_basis")}},
-        "gate": gate,
-        "order_controls": order_controls(cases, attacks),
+        "gate": apply_order_controls(gate, controls),
+        "order_controls": controls,
     }
 
 

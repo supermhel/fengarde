@@ -87,6 +87,10 @@ def _correlate(alerts):
 
 
 sg.rl.correlate = _correlate
+# The order controls run ws8 again for every storyline and have their own test (test_storyline_order_controls.py, which
+# puts them back); here they are given no case, so the result keeps its shape.
+ORDER_CONTROLS = sg.order_controls
+sg.order_controls = lambda _cases, attacks: ORDER_CONTROLS([], attacks)
 # The simulated captures are dated in the past (ws4 drops future events), before the plan was fixed.
 PLAN_SINCE, sg.PLAN_SINCE_MS = sg.PLAN_SINCE_MS, 0
 # Each capture gets a new Detector (new state); only the parsed rule files are shared.
