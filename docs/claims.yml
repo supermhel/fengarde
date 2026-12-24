@@ -210,8 +210,9 @@ claims:
       cmd: python eval/attack/fire_check.py
   note: >-
     A limit statement, true as worded: every throughput number in the README, the performance summary in
-    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
-    (CI runner envelope, labelled as such), none from server hardware. The rule
+    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop, a GitHub-hosted 4-vCPU runner
+    (CI runner envelope, labelled as such) or a shared 4-vCPU cloud machine (loadtest section 10, without
+    Docker, labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
     stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
     re-measure with the current rule set) and a server-hardware run; new rules go
@@ -221,12 +222,12 @@ claims:
     (docs/guides/sizing.md; the README's Performance section until 2026-12-16).
     H1, 2026-12-15: gate-checked (tools/test_claim_guards.py, tier fast). Every
     numbered measurement section of benchmark/loadtest.md is classified there as
-    laptop or CI runner; a new section fails the gate until its host is classified,
+    laptop, CI runner or shared cloud machine; a new section fails the gate until its host is classified,
     and a server-hardware section means this sentence changes in the same PR. The
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
-    and the README the sentence. fire_check runs in the gate (tier fast) and in CI
+    section 10 the shared cloud machine, and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
-  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop-, runner- or shared-cloud-machine-scale without this sentence changing."
 
 - id: intro-pipeline
   area: pipeline-core
@@ -1637,32 +1638,50 @@ claims:
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
-  claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
+  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (the slower median of each stage), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
-  quote: "not re-measured on the 60-rule set"
-  status: INSUFFICIENT
+  quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud.json
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud.host.jsonl
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.json
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.host.jsonl
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
-    D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
-    The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
+    Measured 2026-12-24 at commit d44b158 with 60 rules, two full runs one hour apart on one boot of the machine
+    (benchmark/loadtest.md section 10). Realistic mix, median of 3 repeats, run 1 / run 2: normalize 13,315 / 12,816
+    events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.
+    The claim takes the slower median of each stage, rounded down (normalize from run 2, detect from run 1).
+    Owner decision 2026-12-24: "idle inside the guest" is accepted for this row; the claim names the shared cloud
+    machine and the unknown physical host. Inside the guest it was idle: at most 0.3% busy on average in the minute before
+    and after each run, CPU steal at most 1.31% of the 4 vCPU during them. Run 2 also sampled every other process;
+    run 1 has no samples per process, only totals at its end.
+    Evidence sealing was off: the harness does not start it, while the stack has it on by default since 2026-12-15.
+    Its cost is not measured here.
+    Not known: how busy the physical host was, what server hardware does, whether a paced rate holds for longer than
+    10 s, and whether FENGARDE became faster (the 46-rule build was not run on this machine).
+    The laptop figures of 2026-10-28 (46-rule build, loadtest section 1: ~2,100 normalize, ~4,500 detect, 500 end to
+    end) are a separate, older measurement on another machine and not part of this claim. They were this row's claim,
+    INSUFFICIENT, until 2026-12-24.
+    tools/check_counts.py ties the rule count in the claim to the raw file and, while the row is PASS, to the
+    repo. It compares the number of rules, not their content.
   recorded:
-    date: "2026-10-28"
-    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-10-28.json"
-    output: benchmark/raw/zero-infra-2026-10-28.json
+    date: "2026-12-24"
+    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud.json"
+    output: benchmark/raw/zero-infra-2026-12-24-cloud.json
   why_manual: >-
-    The numbers are wall-clock throughput of one laptop, so they depend on the machine and on its load; a
+    The numbers are wall-clock throughput of one machine, so they depend on that machine and on its load; a
     shared CI runner or a busy gate host measures something else. The gate runs the harness's own tests
-    (tools/test_fengarde_loadtest.py), not the measurement. Later runs do not replace this one: the
-    2026-12-02 re-measure was stopped and not recorded, and the 2026-12-08 runs
-    (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a reserved, idle reference host that runs
-    the full harness and fails below a stated bound.
-  exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
+    (tools/test_fengarde_loadtest.py), not the measurement. The recorded run is run 1; run 2 is the second raw
+    file under evidence. The 2026-12-02 re-measure on the laptop was stopped and not recorded, and the 2026-12-08
+    runs (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a
+    reserved, idle reference host that runs the full harness and fails below a stated bound.
+  exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. A re-run of the recorded command on a comparable machine that does not reach them -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 - id: perf-live
   area: performance

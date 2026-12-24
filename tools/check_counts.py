@@ -23,11 +23,19 @@ exactly the registered value, any other number fails, and the site showing the t
 count while the exception is still registered also fails, so the exception cannot
 outlive the fix. (The October page's 46/45/19 exception was removed when the
 redesigned site, roadmap P1, started generating its counts.)
+
+A measured claim (MEASURED_ROWS) is different: its rule count belongs to a run, not to the
+repo. It must equal `rules` in the raw file that the row records (`recorded.output`), so
+nobody can type the new count without a new run. While the row is PASS, that count must also
+equal the repo's; after a rule was added the row is measured again or set to INSUFFICIENT.
+The site shows such a row's own count, so its entry on the claims page is left out of the
+site sweep.
 """
 from __future__ import annotations
 
 import argparse
 import html
+import json
 import re
 import sys
 from pathlib import Path
@@ -65,6 +73,11 @@ README_SWEEP = [
 # so a count that moved out of the README is still checked. A listed page that is gone fails, and so does one
 # that no longer mentions a metric listed for it (a reworded count would otherwise pass the sweep unchecked).
 SWEPT_DOCS: dict[Path, tuple[str, ...]] = {Path("docs/design/architecture.md"): ("rules", "parsers")}
+# Rows of docs/claims.yml that state how many rules a throughput run was measured with. The raw file named in
+# `recorded.output` holds the count (`rules` in its WS-4 results).
+MEASURED_ROWS = ("perf-zero-infra",)
+# "60 rules", "60 detection rules" and "60-rule set" all name the count of the measured set.
+MEASURED_COUNT = r"(?i)\b(\d+)(?: (?:detection )?rules|-rule)\b"
 # Site: every mention, English and German, per metric.
 PAGE_PATTERNS = {
     "rules": [
@@ -108,6 +121,8 @@ def site_files(root: Path) -> list[Path]:
 def site_text(path: Path) -> str:
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".html":
+        for rid in MEASURED_ROWS:  # checked against its raw file by measured_errors(), not against the repo
+            text = re.sub(rf'(?s)<article\b[^>]*\bid="{re.escape(rid)}".*?</article>', " ", text)
         text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", text)
         text = html.unescape(re.sub(r"<[^>]+>", "", text))
     return text
@@ -134,11 +149,58 @@ def page_values(html: str) -> dict[str, list[int]]:
     return found
 
 
+def raw_rule_counts(path: Path) -> set[int]:
+    """The rule counts a zero-infra raw file recorded; empty when it holds none."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    runs = data.get("runs") if isinstance(data, dict) else None
+    return {int(r["rules"]) for r in runs or [] if isinstance(r, dict) and "rules" in r}
+
+
+def measured_errors(root: Path, repo_rules: int) -> list[str]:
+    """Each MEASURED_ROWS claim names the rule count of its raw file, and a PASS one the repo's as well."""
+    register = REGISTER.as_posix()
+    data = yaml.safe_load((root / REGISTER).read_text(encoding="utf-8")) or {}
+    rows = {r.get("id"): r for r in data.get("claims") or [] if isinstance(r, dict)}
+    errors: list[str] = []
+    for rid in MEASURED_ROWS:
+        row, where = rows.get(rid), f"{register}, row '{rid}'"
+        if row is None:
+            errors.append(f"{where}: missing (renamed? update MEASURED_ROWS in tools/check_counts.py)")
+            continue
+        rec = row.get("recorded") or {}
+        raw = str(rec.get("output"))
+        try:
+            counts = raw_rule_counts(root / raw)
+        except (OSError, ValueError) as e:
+            errors.append(f"{where}: cannot read the rule count from its raw file {raw}: {e}")
+            continue
+        if len(counts) != 1:
+            errors.append(f"{where}: its raw file {raw} must hold one rule count, found {sorted(counts)}")
+            continue
+        measured = counts.pop()
+        again = (f"run `{rec.get('cmd')}` again (new file name after --out), record it in benchmark/loadtest.md and "
+                 f"take the claim, its table in {row.get('source')} and 'recorded' from that run")
+        for field in ("claim", "quote"):
+            named = sorted({int(n) for n in re.findall(MEASURED_COUNT, str(row.get(field)))})
+            if named != [measured]:
+                errors.append(f"{where}: its {field} names {named or 'no'} rules, but {raw} was measured with "
+                              f"{measured}. Do not type the count: {again}")
+        stray = {int(n) for v in row.values() for n in re.findall(README_SWEEP[0][0], str(v))} - {measured}
+        if stray:  # the claims page entry is not swept, so its other texts are checked here
+            errors.append(f"{where}: mentions {sorted(stray)} rules, {raw} was measured with {measured} (write an "
+                          "older build as '46-rule build')")
+        if row.get("status") == "PASS" and measured != repo_rules:
+            errors.append(f"{where}: PASS with a run on {measured} rules, the repo has {repo_rules}. Either {again}; "
+                          f"or set the row to INSUFFICIENT and leave its {measured} as it is")
+    return errors
+
+
 def check(root: Path) -> tuple[list[str], list[str]]:
     """Returns (report lines, errors)."""
     t = truth(root)
     files = site_files(root)
-    site = "\n".join(site_text(p) for p in files)
+    texts = {p.relative_to(root).as_posix(): site_text(p) for p in files}
+    site = "\n".join(texts.values())
     exc = exceptions(root)
     report = [f"truth: {t['rules']} rules ({t['stable']} stable, {t['experimental']} experimental), "
               f"{t['mitre']} MITRE-tagged, {t['parsers']} parsers"]
@@ -167,7 +229,11 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             report.append(f"site    {metric:8} {values[0]:>4} != {t[metric]:<4} KNOWN (claims row '{allowed[1]}')")
         else:
             want = f"{t[metric]}" + (f" or the registered exception {allowed[0]}" if allowed else "")
-            errors.append(f"{SITE}: {metric} mentions {distinct}, expected {want}")
+            wrong = [f"{v} in {name}" for name, text in texts.items()
+                     for v in sorted(set(page_values(text)[metric])) if v != t[metric]]
+            errors.append(f"{SITE}: {metric} mentions {distinct}, expected {want} ({', '.join(wrong)})")
+
+    errors.extend(measured_errors(root, t["rules"]))
 
     # --- README and the capability page -------------------------------------
     for rel, patterns in REQUIRED_PATTERNS.items():
