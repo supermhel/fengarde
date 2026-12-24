@@ -19,7 +19,7 @@ the bucket has. Requests are signed with AWS Signature Version 4.
   the key id and the string that was signed.
 
 What a product really does with these requests is [UNVERIFIED] until it was
-tried; `INTERFACE.md` says which one was.
+tried. MinIO was, once; `INTERFACE.md` ("The live run") says what was seen.
 """
 from __future__ import annotations
 

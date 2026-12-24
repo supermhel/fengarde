@@ -1,7 +1,7 @@
 # WS-10 courier: interface (ADR-013 Amendment 4, step 4)
 
-**Status: opt-in, off by default, tested against a small S3 server inside the test only. No run against a real
-storage product yet, and the image has not been built or booted by its author.** See "Not proven".
+**Status: opt-in, off by default. Tested in the gate against a small S3 server inside the test, and once by hand against
+a real one, MinIO with object lock, on the same machine.** See "The live run" and "Not proven".
 
 The evidence sealer (WS-10) signs a Merkle log on the host it runs on. Whoever controls that host and holds the key can
 replace the whole history. The courier puts every signed checkpoint into a bucket with object lock, outside the host.
@@ -180,17 +180,39 @@ more; only somebody who has looked at the copies can.
 - Whoever may bypass governance mode, and a storage admin who helps the operator.
 - Somebody with the courier's credentials can add objects. Without the signing key they change no verdict.
 
+## The live run
+
+One run on 2026-12-24 against MinIO (`bitnamilegacy/minio:2025.7.23-debian-12-r5`, digest `sha256:6dabb4a2...1467fb20`,
+server build 2025-07-23T15-54-02Z), by hand, not in the gate. The courier's image was built from its Dockerfile and
+started with the hardened profile's files plus the overlay; of the stack only the volume guard, Redis, the key and volume
+helpers and `ws10-sealer` ran. TLS came from a private CA (`ca.pem`), and courier and auditor had only the rights listed
+above. The storage ran on the **same machine**, so the run shows the protocol and the lock, not the distance.
+
+| Tried | Seen |
+|---|---|
+| Storage not there, no tenant yet | `behind`, one warning, nothing sent. (Before this run it said `ok`; corrected) |
+| Bucket without lock; bucket with lock, without default retention | "refusing to run", exit 2, both times |
+| Credentials that may not ask for the lock | "NOT KNOWN whether the bucket has object lock", `bucket_lock` `unknown`, runs on |
+| The documented bucket (governance mode, 400 days) | 2 checkpoints sealed, 2 objects |
+| Storage stopped for 4 minutes while 3 more were sealed | sealer healthy; `behind` with its age; after the storage came back 5 objects with 1 version each |
+| `kill -9`, and the volume `seal-outside` emptied | everything offered again, still 5 objects with 1 version each |
+| Delete by version id, a shorter retention | refused for the courier and for the storage's admin without a bypass |
+| Bypass, the bucket's retention, a list, with the courier's credentials; a put with the auditor's | access denied |
+| Other bytes put under a name of the courier by the storage's admin | a second version, locked too; after the volume was emptied again the courier logged it as an error and put its own object as the newest version |
+| The sealer's store deleted and sealed anew with the same key, with the courier running and with it stopped | `conflict` both times; the old copies stayed |
+| The auditor's commands above, then `--outside`, with packages and a store that `tools/test_verify_outside.py` makes | three packages "also found", exit 0, with arrival times from the list; another history signed with the same key put next to them: "two histories lie outside", exit 1; nothing downloaded: "cannot be checked", exit 3 |
+| The logs of courier and sealer searched for the three passwords | none |
+
+MinIO answers for a bucket that does not exist as for one without a lock, so the courier then refuses with "no object lock".
+
 ## Not proven
 
-- **No run against a real storage product.** The tests use a server of their own, which answers as the S3 documentation
-  says. The request signature is checked against the examples of that documentation. **[UNVERIFIED]** for every
-  product: conditional writes, the answer about the object lock, that the lock covers a second version under one name,
-  that credentials can be limited as above, the format of the list.
-- **The image and the overlay were not booted.** The tests render the overlay and run `main.py` as a process over https.
-- fsync of the sealer's record through a read-only mount is a call that Linux allows; it was not tested with a power cut.
-
-What makes it proven: one run with a real product, the lock tried with a delete by version id, a server that is stopped
-and comes back, and `--outside` on what was downloaded; recorded here with the product's version.
+- **Any other product, AWS S3 included.** **[UNVERIFIED]** there: conditional writes, the answer about the object lock,
+  the lock on a second version under one name, credentials limited as above, the format of the list. To prove one: the
+  run above with that product, recorded here with its version.
+- **A bucket on another host, with another admin.** That is what the copies are for, and only the operator can set it up.
+- **The whole stack with the overlay,** and a run of days: the store was small, and no retention ran out.
+- fsync of the sealer's record through a read-only mount works; it was not tested with a power cut.
 
 ## Tests
 

@@ -7,8 +7,8 @@ WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 see "Amendment 2" below.
 **Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
-**Amendment 4** (proposed 2026-12-23, with the owner's five answers; steps 1, 3 and 4 built, step 4 not yet run against
-a real bucket): a second copy of the newest record on another volume, and proof outside the host (WP-6, WP-7). It
+**Amendment 4** (proposed 2026-12-23, with the owner's five answers; steps 1, 3 and 4 built, step 4 run once
+by hand against MinIO): a second copy of the newest record on another volume, and proof outside the host (WP-6, WP-7). It
 replaces parts of decisions 2 and 3; see "Amendment 4" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
@@ -1503,8 +1503,9 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 ## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
 
 **Status:** proposed, with the owner's answers. Steps 1, 3 and 4 are built; step 4 (the courier, `services/ws10-courier/`)
-has run against a test server only, not against a real bucket. Revised the same day after an independent review. The
-owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
+runs in the gate against a test server and ran once by hand against MinIO on the same machine; what that showed, also for
+the points marked [UNVERIFIED] in Part B, is in its `INTERFACE.md`, "The live run". Revised the same day after an
+independent review. The owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
 again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
 
 ### In short

@@ -2156,10 +2156,11 @@ claims:
     Opt-in (ADR-013 Amendment 4): ws10-courier copies every checkpoint that the sealer's newest signed record counts to
     an S3 bucket with object lock, without the signing key, and fengarde-verify --outside compares an evidence package
     with the copies an auditor downloaded: another history fails, and what cannot be compared is reported as not
-    checked, never as a pass. Shown against an S3 server written for the test, not against a real storage product.
+    checked, never as a pass. Shown in the gate against an S3 server written for the test, and in one run by hand
+    against MinIO with object lock on the same machine; no other product and no bucket on another host was tried.
   source: docs/guides/capabilities.md
   anchor: "Evidence sealing (ADR-013)"
-  quote: "tested against a small S3 server of its own, not against a real storage product"
+  quote: "tested in the gate against a small S3 server of its own, and once by hand against MinIO with object lock on the same machine"
   status: PASS
   runs_in: gate
   evidence:
@@ -2178,9 +2179,11 @@ claims:
     line arrives, the newest first, an uncounted one never; stopped at every call and run again nothing is missing or
     doubled; a store put back or replaced gives conflict and sending goes on; a server that is down, slow, refusing or
     cut off gives behind while WS-10 goes on; a bucket that says it has no lock or no default retention stops the start;
-    no secret in any output. Not shown, each with its path: (1) any real product, its lock, its conditional writes and
-    limited credentials (path: one recorded run with object lock, a delete tried by version id, a stop and restart, then
-    --outside on the download); (2) the image and overlay booted (path: the same run); (3) that the bucket is out of
+    no secret in any output. One run by hand on 2026-12-24 with the built image, the overlay on the hardened files (only
+    the sealer's part of the stack) and MinIO 2025-07-23, recorded in services/ws10-courier/INTERFACE.md, The live run:
+    lock, conditional writes, limited credentials, outage, replaced store, download and --outside. Not shown, each with
+    its path: (1) any other product, AWS S3 included (path: the same run with it); (2) the whole stack with the overlay
+    and a bucket on another host (path: the first deployment that uses it); (3) that the bucket is out of
     reach of the host's admin, which no software can see; (4) a history changed before the first copy or since the last
     one, and false documents sealed with the key from now on (path for the time part: WP-7 timestamps).
   exit: "Any check in test_courier.py or test_verify_outside.py fails, --outside passes a package it could not compare, or the public wording names a storage product without a recorded run."

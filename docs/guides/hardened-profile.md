@@ -267,7 +267,8 @@ the steps, the states and the auditor's commands are in `services/ws10-courier/I
   start if it cannot find out.
 - **It has no signing key, no Redis, no OpenSearch and no published port;** the surface check reports it as
   `seal-courier`. An outage of the storage does not stop sealing: the rest is sent later.
-- **Not proven against a real storage product yet,** only against a test server.
+- **Tried by hand with one real product,** MinIO with object lock on the same machine (2026-12-24), and in the gate
+  against a test server. Another product needs its own trial: `services/ws10-courier/INTERFACE.md`, "The live run".
 
 ### Volumes from another profile
 
