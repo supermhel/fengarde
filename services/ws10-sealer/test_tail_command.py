@@ -49,7 +49,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from shared import seal_tiles as st  # noqa: E402
-from shared import sealing  # noqa: E402
+from shared import sealing, tail_record  # noqa: E402
 from shared.log import Logger  # noqa: E402
 
 import accept_unsigned  # noqa: E402
@@ -59,7 +59,6 @@ import log_store  # noqa: E402
 import main as ws10  # noqa: E402
 import sealer as sl  # noqa: E402
 import tail_file  # noqa: E402
-import tail_record  # noqa: E402
 import test_tail_start as starts  # noqa: E402
 from fault_disk import FaultDisk, Stop, close_logs, snapshot, temp_store  # noqa: E402
 

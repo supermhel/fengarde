@@ -43,6 +43,9 @@ Proven:
    and is listed missing (F7/G6); a sealed block whose newest version is not
    proven (below map_from, or a v2 package) fails with a pinned key unless
    --allow-unsealed (owner answer 3a).
+7. Amendment 4, step 3 (`seal_lost.py`): a store put back lists the documents
+   sealed since, proven only when the rebuilt tree has the signed root; every
+   doubt about a receipt reads "not proven"; exit 0, 3 or 2; it only reads.
 
 Run: python services/ws3-indexer/test_evidence_v2.py
 """
@@ -54,6 +57,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +80,7 @@ import main as ws3  # noqa: E402
 import router  # noqa: E402
 import seal  # noqa: E402
 import seal_catchup  # noqa: E402
+import seal_lost  # noqa: E402
 import triage_api  # noqa: E402
 import verify_evidence  # noqa: E402
 from shared import runner, seal_tiles, sealing  # noqa: E402
@@ -1352,6 +1357,457 @@ def test_isolated_cli(world: World, tmp: Path, pkg: dict):
               f"isolated, without the library: the seals are NOT CHECKED, never passed: {proc.stdout}")
 
 
+# --- ADR-013 Amendment 4, step 3: the list of lost entries (seal_lost.py) -----
+
+def _receipt_rows(store, leaf: int | None = None) -> list[tuple[str, str, dict]]:
+    return [(i, k, d) for i in store.indices() if i.startswith("seal-receipts-")
+            for k, d in list(store._indices[i].items()) if leaf is None or d.get("leaf_index") == leaf]
+
+
+@contextlib.contextmanager
+def _receipts_as_before(w: "World"):
+    saved = {i: dict(w.store._indices[i]) for i in w.store.indices() if i.startswith("seal-receipts-")}
+    try:
+        yield
+    finally:
+        for i in [i for i in w.store.indices() if i.startswith("seal-receipts-")]:
+            w.store._indices[i].clear()
+            w.store._indices[i].update(saved.get(i, {}))
+
+
+def _put_back(go_on: int = 0) -> tuple["World", int, str, list]:
+    """A store put back: 6 leaves sealed, the store's copy taken, 3 more sealed,
+    the copy put back. Returns (world, SIZE, ROOT, the entries sealed since)."""
+    w = World().standard()
+    d = seal_tiles.TileReader(w.tmp, "acme").dir
+    early = Path(tempfile.mkdtemp(prefix="ws3-lost-early-")) / "store"
+    w.sealer.close()
+    shutil.copytree(w.tmp, early)
+
+    def reopen():
+        w.sealer = w.w.Sealer(w.tmp, w.w.KeyMap(w.signer, w.trusted.verify))
+        w.sealer_svc = w.w.svc.SealerService(w.sealer, w.bus, clock=lambda: w.clock[0])
+
+    reopen()
+    for i in (10, 11, 12):
+        w.send("scored.events", event(f"ev-{i}", "acme", NOW + i))
+    w.seal_round()
+    reader = seal_tiles.TileReader(w.tmp, "acme")
+    size = reader.size()
+    root = reader.root(size).hex()
+    want = sorted((doc["leaf_index"], doc["doc_type"], doc["doc_id"], doc["sha256"])
+                  for _i, _k, doc in _receipt_rows(w.store) if doc["leaf_index"] >= 6)
+    w.sealer.close()
+    shutil.rmtree(w.tmp)
+    shutil.copytree(early, w.tmp)
+    check(seal_tiles.TileReader(w.tmp, "acme").size() == 6 and d.is_dir() and size == 9 and len(want) == 3,
+          f"lost setup: 6 leaves left of {size}: {want}")
+    if go_on:
+        reopen()
+        for i in range(go_on):
+            w.send("scored.events", event(f"new-{i}", "acme", NOW + 20 + i))
+        w.seal_round()
+        w.sealer.close()
+    return w, size, root, want
+
+
+def _lost(w: "World", upto=None, reader="disk"):
+    if reader == "disk":
+        reader = seal_tiles.TileReader(w.tmp, "acme")
+    return seal_lost.lost(w.store, reader, "acme", upto)
+
+
+def _cli_lost(store, tiles, *args: str) -> tuple[int, str]:
+    out = io.StringIO()
+    env = {evidence_seal.TILES_ENV: str(tiles)} if tiles is not None else {}
+    with mock.patch.dict(os.environ, env), mock.patch.object(ws3, "make_store", lambda: store), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        if tiles is None:
+            os.environ.pop(evidence_seal.TILES_ENV, None)
+        try:
+            code = seal_lost.main(list(args))
+        except SystemExit as exc:
+            code = int(str(exc.code))
+    return code, out.getvalue()
+
+
+def _files(root: Path) -> dict:
+    return {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*") if p.is_file()}
+
+
+class _OnlyReads:
+    """A store that offers the one read seal_lost may use."""
+
+    def __init__(self, store):
+        self.asked: list[tuple[int, int]] = []
+        self._store = store
+
+    def find_receipts_below(self, tenant_id, below, limit=500):
+        self.asked.append((below, limit))
+        return self._store.find_receipts_below(tenant_id, below, limit)
+
+    def find_seal_checkpoints(self, tenant_id, limit=20):
+        return self._store.find_seal_checkpoints(tenant_id, limit)
+
+
+def _tuples(entries) -> list:
+    return sorted(tuple(e) for e in entries)
+
+
+def test_lost_put_back():
+    w, size, root, want = _put_back()
+    before = _files(w.tmp)
+    r = _lost(w, (size, root))
+    check(r.proven and r.why == "" and _tuples(r.below) == want and r.after == [] and r.code == 3 and r.unnamed == 0,
+          f"lost: exactly the documents sealed since, proven: {r}")
+    store = _OnlyReads(w.store)
+    real_open = open
+
+    def no_writing(file, mode="r", *a, **kw):
+        if any(c in mode for c in "wax+"):
+            raise AssertionError(f"seal_lost opened {file} with mode {mode}")
+        return real_open(file, mode, *a, **kw)
+
+    with mock.patch("builtins.open", no_writing):
+        code, out = _cli_lost(store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    lines = out.splitlines()
+    check(code == 3 and "PROVEN: the list below leaf 9 is complete and unchanged" in out and "NOT PROVEN" not in out,
+          f"lost cli: proven, exit 3: {code} {out}")
+    for li, dt, doc_id, sh in want:
+        check(sum(1 for ln in lines if f"leaf {li} " in ln and doc_id in ln and sh in ln and dt in ln) == 1,
+              f"lost cli: one line for {doc_id}: {out}")
+    check("Next:" in out and "put it back" in out and "Only if WS-10 refuses" in out
+          and "--accept-unsigned" not in out and out.index("put it back") < out.index("Only if"),
+          f"lost cli: says what to do next: {out}")
+    check("checkpoint that WS-3 stored covers 9 leaves" in out, f"lost cli: the stored checkpoint: {out}")
+    check(store.asked and store.asked[0][1] == 1000, f"lost cli: asks for full pages: {store.asked}")
+    check(_files(w.tmp) == before, "lost cli: nothing in the store changed")
+    code, out2 = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", f"{size}:{root.upper()}")
+    check(code == 3 and out2 == out, f"lost cli: SIZE:ROOT is the same: {code} {out2}")
+    r = _lost(w)
+    check(not r.proven and "--upto" in r.why and r.below == [] and _tuples(r.after) == want and r.code == 3,
+          f"lost: without --upto nothing is proven: {r}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+    check(code == 3 and "NOT PROVEN" in out and all(x[2] in out for x in want), f"lost cli, no upto: {code} {out}")
+    r = _lost(w, (7, seal_lost.root_over(None, 7, {li: sealing.leaf_hash(sealing.doc_leaf_input("acme", dt, i, sh))
+                                                  for li, dt, i, sh in
+                                                  [(d["leaf_index"], d["doc_type"], d["doc_id"], d["sha256"])
+                                                   for _x, _y, d in _receipt_rows(w.store)]}).hex()))
+    check(r.proven and _tuples(r.below) == want[:1] and _tuples(r.after) == want[1:] and r.code == 3,
+          f"lost: receipts from SIZE on are listed apart: {r}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", "0", sealing.EMPTY_ROOT.hex())
+    check("never proven" in out and code == 3, f"lost cli: the part from SIZE on says it is never proven: {out}")
+    # the directory gone: an empty log
+    shutil.rmtree(seal_tiles.TileReader(w.tmp, "acme").dir)
+    r = seal_lost.lost(w.store, None, "acme", (size, root))
+    check(r.proven and len(r.below) == 9 and r.code == 3, f"lost: the directory gone: {r}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    check(code == 3 and "no log directory" in out and len([x for x in out.splitlines() if " sha256 " in x]) == 9,
+          f"lost cli: the directory gone: {code} {out}")
+
+
+def test_lost_after_the_log_went_on():
+    w, size, root, want = _put_back(go_on=2)
+    r = _lost(w, (size, root))
+    check(r.proven and _tuples(r.below) == want and r.after == [] and r.code == 3,
+          f"lost: the log went on, two receipts for a number: {r}")
+    with _receipts_as_before(w):                                # the lost receipt of a number the log holds
+        for i, k, _d in [x for x in _receipt_rows(w.store, 6) if x[2]["doc_id"] == want[0][2]]:
+            del w.store._indices[i][k]
+        r = _lost(w, (size, root))
+        check(not r.proven and "root" in r.why and r.code == 3 and len(r.below) == 2,
+              f"lost: a removed receipt under the log's own leaf: {r}")
+    w, size, root, want = _put_back(go_on=4)                    # the log went past SIZE
+    r = _lost(w, (size, root))
+    check(r.proven and _tuples(r.below) == want and r.after == [] and r.code == 3,
+          f"lost: the log went past SIZE: {r}")
+
+
+def test_lost_doubts():
+    w, size, root, want = _put_back()
+    for leaf in (6, 7, 8):                                      # removed: in the middle and at the end
+        with _receipts_as_before(w):
+            for i, k, _d in _receipt_rows(w.store, leaf):
+                del w.store._indices[i][k]
+            r = _lost(w, (size, root))
+            check(not r.proven and "neither" in r.why and r.unnamed == 1 and len(r.below) == 2 and r.code == 3,
+                  f"lost: the receipt of leaf {leaf} removed: {r}")
+    with _receipts_as_before(w):
+        i, k, d = _receipt_rows(w.store, 7)[0]
+        w.store._indices[i][k] = {**d, "doc_id": "ev-other"}    # changed
+        r = _lost(w, (size, root))
+        check(not r.proven and "root" in r.why and r.code == 3, f"lost: a changed receipt: {r}")
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+        check(code == 3 and "NOT PROVEN: " in out and "\nPROVEN" not in out, f"lost cli: not proven: {out}")
+    with _receipts_as_before(w):
+        i, k, d = _receipt_rows(w.store, 7)[0]
+        w.store._indices[i]["added"] = {**d, "sha256": "f" * 64}  # two for one number
+        r = _lost(w, (size, root))
+        check(not r.proven and "different receipts" in r.why and len(r.below) == 4 and r.code == 3,
+              f"lost: two receipts for one number: {r}")
+    with _receipts_as_before(w):
+        i, k, d = _receipt_rows(w.store, 2)[0]
+        w.store._indices[i]["added"] = {**d, "sha256": "f" * 64}  # added under a leaf the log holds
+        r = _lost(w, (size, root))
+        check(not r.proven and "root" in r.why and len(r.below) == 4 and r.code == 3, f"lost: added: {r}")
+    with _receipts_as_before(w):                                # one receipt stored on two days
+        i, k, d = _receipt_rows(w.store, 7)[0]
+        w.store._indices.setdefault("seal-receipts-acme-2001.01.01", {})[k] = {**d, "tree_size": 99}
+        r = _lost(w, (size, root))
+        check(r.proven and _tuples(r.below) == want and r.code == 3, f"lost: the same receipt on two days: {r}")
+    for bad in ({"leaf_index": "7"}, {"leaf_index": -1}, {"leaf_index": True}, {"sha256": "zz"},
+                {"sha256": None}, {"doc_type": "nope"}, {"leaf_kind": "raw"}, {"doc_id": ""},
+                {"tenant_id": "other"}):
+        with _receipts_as_before(w):
+            i, k, d = _receipt_rows(w.store, 7)[0]
+            doc = {**d, **bad}
+
+            class _Extra(_OnlyReads):
+                def find_receipts_below(self, tenant_id, below, limit=500, doc=doc):
+                    page = super().find_receipts_below(tenant_id, below, limit)
+                    return page + [doc] if below > 7 else page
+
+            r = seal_lost.lost(_Extra(w.store), seal_tiles.TileReader(w.tmp, "acme"), "acme", (size, root))
+            check(not r.proven and "cannot be used" in r.why and _tuples(r.below) == want and r.code == 3,
+                  f"lost: an unusable receipt {bad}: {r}")
+    with _receipts_as_before(w):                                # without --upto, a gap is still counted
+        for i, k, _d in _receipt_rows(w.store, 7):
+            del w.store._indices[i][k]
+        r = _lost(w)
+        check(r.unnamed == 1 and len(r.after) == 2 and r.code == 3, f"lost: a gap without SIZE: {r}")
+
+    class _NoNumbers(_OnlyReads):                               # a full page with nothing to go on from
+        def find_receipts_below(self, tenant_id, below, limit=500):
+            return [{"tenant_id": tenant_id}] * limit
+
+    code, out = _cli_lost(_NoNumbers(w.store), w.tmp, "--tenant", "acme")
+    check(code == 2 and "without a leaf number" in out, f"lost cli: receipts that cannot be paged: {code} {out}")
+
+    class _IgnoresBelow(_OnlyReads):                            # an entry it was not asked for counts once
+        def find_receipts_below(self, tenant_id, below, limit=500):
+            page = super().find_receipts_below(tenant_id, below, limit)
+            return page + [d for _i, _k, d in _receipt_rows(w.store, 8) if below <= 8]
+
+    with mock.patch.object(seal_lost, "PAGE", 2):
+        r = seal_lost.lost(_IgnoresBelow(w.store), seal_tiles.TileReader(w.tmp, "acme"), "acme", (size, root))
+    check(r.proven and _tuples(r.below) == want, f"lost: receipts above what was asked for: {r}")
+    with _receipts_as_before(w):                                # no receipt at all, leaves known missing
+        for i, k, _d in _receipt_rows(w.store):
+            del w.store._indices[i][k]
+        r = _lost(w, (size, root))
+        check(not r.proven and "no receipt at all" in r.why and r.unnamed == 3 and r.code == 3,
+              f"lost: no receipt, leaves missing: 3 wins: {r}")
+        r = _lost(w)
+        check(not r.proven and r.code == 2, f"lost: no receipt, no SIZE: {r}")
+        r = _lost(w, (6, seal_tiles.TileReader(w.tmp, "acme").root(6).hex()))
+        check(not r.proven and "no receipt at all" in r.why and r.code == 2,
+              f"lost: no receipt, nothing known missing: {r}")
+        r = _lost(w, (6, "0" * 64))
+        check(not r.proven and r.code == 3, f"lost: the log has another root at SIZE: {r}")
+
+
+def test_lost_nothing_missing():
+    w = World().standard()
+    reader = seal_tiles.TileReader(w.tmp, "acme")
+    size, root = reader.size(), reader.root(reader.size()).hex()
+    for upto in ((size, root), None):
+        r = _lost(w, upto)
+        check(r.proven == (upto is not None) and r.below == [] and r.after == [] and r.code == 0,
+              f"lost: nothing missing: {upto} {r}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    check(code == 0 and f"Nothing is missing below leaf {size}. From {size} on, every receipt found is in the "
+          "log; that proves nothing." in out and "Next:" not in out and "checkpoint" not in out,
+          f"lost cli: exit 0: {code} {out}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+    check(code == 0 and "Every receipt found is in the log; that proves nothing." in out
+          and "Nothing is missing" not in out, f"lost cli: no upto, no claim: {code} {out}")
+    r = _lost(w, (size, "0" * 64))                              # a ROOT the log does not have
+    check(not r.proven and r.code == 3, f"lost: wrong ROOT is never 0: {r}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), "0" * 64)
+    check(code == 3 and "Nothing is missing" not in out and "does not hold" in out and "Next:" not in out,
+          f"lost cli: wrong ROOT, nothing listed, no next step: {out}")
+    with _receipts_as_before(w):                                # an unusable receipt, nothing missing: no 0
+        i, k, d = _receipt_rows(w.store, 0)[0]
+        w.store._indices[i]["bad"] = {**d, "sha256": "zz"}
+        r = _lost(w, (size, root))
+        check(not r.proven and r.code == 2, f"lost: unusable receipt, nothing missing: {r}")
+    with _receipts_as_before(w):                                # a full page for one leaf: no 0
+        i, k, d = _receipt_rows(w.store, 2)[0]
+        for n in range(3):
+            w.store._indices[i][f"copy-{n}"] = dict(d)
+        with mock.patch.object(seal_lost, "PAGE", 3):
+            r = _lost(w, (size, root))
+            check(not r.proven and "more receipts than" in r.why and r.code == 2, f"lost: unreadable leaf: {r}")
+
+    class _Broken:
+        def find_receipts_below(self, *a, **kw):
+            raise OSError("HTTP Error 503: Service Unavailable")
+
+    code, out = _cli_lost(_Broken(), w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    check(code == 2 and "503" in out and "PROVEN" not in out, f"lost cli: an OpenSearch error: {code} {out}")
+    for args in (("--tenant", "acme", "--upto", "x", root), ("--tenant", "acme", "--upto", "1", "abc"),
+                 ("--tenant", "acme", "--upto", "-1", root), ("--tenant", "acme", "--upto", "5"), ()):
+        code, out = _cli_lost(w.store, w.tmp, *args)
+        check(code == 2, f"lost cli: bad arguments {args}: {code} {out}")
+    for tiles in (None, w.tmp / "not-mounted"):
+        code, out = _cli_lost(w.store, tiles, "--tenant", "acme")
+        check(code == 2 and "WS3_SEAL_TILES_DIR" in out, f"lost cli: no store {tiles}: {code} {out}")
+    w.sealer.close()
+    (reader.dir / "leaves.bin").rename(reader.dir / "leaves.away")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+    check(code == 2 and "leaves.bin" in out, f"lost cli: leaves.bin gone: {code} {out}")
+    (reader.dir / "leaves.away").rename(reader.dir / "leaves.bin")
+    (reader.dir / "tenant").unlink()
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+    check(code == 2 and "tenant" in out, f"lost cli: an unreadable log is not an empty one: {code} {out}")
+
+
+def test_lost_says_no_more_than_it_knows():
+    w, size, root, want = _put_back()
+    reader = seal_tiles.TileReader(w.tmp, "acme")
+    root6 = reader.root(6).hex()
+    with _receipts_as_before(w):                                # the newer receipts gone or still on the bus
+        for leaf in (6, 7, 8):
+            for i, k, _d in _receipt_rows(w.store, leaf):
+                del w.store._indices[i][k]
+        for upto in ((6, root6), None, (0, sealing.EMPTY_ROOT.hex())):
+            r = _lost(w, upto)                                  # the stored checkpoint still covers 9
+            check(r.code == 2 and r.covered == 9, f"lost: a checkpoint larger than the log: {upto} {r}")
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", "6", root6)
+        check(code == 2 and "covers 9 leaves, the log here has 6" in out and "Nothing is missing" not in out,
+              f"lost cli: a larger checkpoint: {code} {out}")
+        silent = _OnlyReads(w.store)
+        silent.find_seal_checkpoints = lambda tenant_id, limit=20: []
+        for n, said in ((6, "below leaf 6. From 6 on"), (0, "below leaf 0. From 0 on")):
+            code, out = _cli_lost(silent, w.tmp, "--tenant", "acme", "--upto", str(n),
+                                  root6 if n else sealing.EMPTY_ROOT.hex())
+            check(code == 0 and f"Nothing is missing {said}, every receipt found is in the log; that proves nothing."
+                  in out, f"lost cli: exit 0 is bounded by SIZE: {code} {out}")
+        silent.find_seal_checkpoints = lambda tenant_id, limit=20: [{"tree_size": 1}]
+        check(seal_lost.lost(silent, reader, "acme").code == 0, "lost: a smaller checkpoint changes nothing")
+
+    with _receipts_as_before(w):                                # doubts above SIZE leave the proof below it
+        root7 = seal_lost.root_over(reader, 7, {6: sealing.leaf_hash(
+            sealing.doc_leaf_input("acme", want[0][1], want[0][2], want[0][3]))}).hex()
+        i, k, d = _receipt_rows(w.store, 8)[0]
+        w.store._indices[i]["bad"] = {**d, "sha256": "zz"}
+        r = _lost(w, (7, root7))
+        check(r.proven and r.code == 3, f"lost: an unusable receipt above SIZE: {r}")
+        for n in range(3):
+            w.store._indices[i][f"copy-{n}"] = dict(d)
+        with mock.patch.object(seal_lost, "PAGE", 3):
+            r = _lost(w, (7, root7))
+        check(r.proven, f"lost: an unreadable leaf above SIZE: {r}")
+
+    def fails(tenant_id, limit=20):
+        raise OSError("HTTP Error 503: Service Unavailable")
+
+    answers = [fails] + [lambda tenant_id, limit=20, a=a: a for a in (
+        [{"tree_size": 10 ** 5000}], [{"tree_size": seal_lost.TOP + 1}], [{"tree_size": True}], [{"tree_size": -1}],
+        [{"tree_size": "9"}], [{}], ["9"], None, {}, "", {"tree_size": 9})]
+    clean = World().standard()
+    clean_reader = seal_tiles.TileReader(clean.tmp, "acme")
+    clean_upto = ("--upto", "6", clean_reader.root(6).hex())
+    for n, answer in enumerate(answers):
+        store = _OnlyReads(w.store)                             # entries lost: the list and the 3 stay
+        store.find_seal_checkpoints = answer
+        code, out = _cli_lost(store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+        check(code == 3 and "PROVEN: the list below leaf 9" in out and all(x[2] in out for x in want)
+              and "could not be read" in out and "covers" not in out, f"lost cli: checkpoint answer {n}: {code} {out}")
+        store = _OnlyReads(clean.store)                         # nothing missing: no 0
+        store.find_seal_checkpoints = answer
+        code, out = _cli_lost(store, clean.tmp, "--tenant", "acme", *clean_upto)
+        check(code == 2 and "could not be read" in out and "Nothing is missing" not in out,
+              f"lost cli: checkpoint answer {n}, nothing missing: {code} {out}")
+    store = _OnlyReads(clean.store)
+    store.find_seal_checkpoints = lambda tenant_id, limit=20: []
+    code, out = _cli_lost(store, clean.tmp, "--tenant", "acme", *clean_upto)
+    check(code == 0 and "could not be read" not in out, f"lost cli: no stored checkpoint: {code} {out}")
+
+    real_stat = os.stat                                         # only "not there" means gone
+
+    def no_access(path, *a, **kw):
+        if str(path) == str(reader.dir):
+            raise PermissionError("denied")
+        return real_stat(path, *a, **kw)
+
+    with mock.patch.object(seal_lost.os, "stat", no_access):
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    check(code == 2 and "PROVEN" not in out and "no log directory" not in out, f"lost cli: stat fails: {code} {out}")
+
+    leaves = reader.dir / "leaves.bin"
+    whole = leaves.read_bytes()
+    real_root = seal_lost.root_over
+
+    def shrinks(rd, n, rebuilt):                                # the log shrinks before the rebuild
+        if rebuilt:
+            leaves.write_bytes(whole[:3 * 32])
+        return real_root(rd, n, rebuilt)
+
+    try:
+        with mock.patch.object(seal_lost, "root_over", shrinks):
+            r = _lost(w, (size, root))
+        check(not r.proven and "root" in r.why, f"lost: a log that shrank is never proven: {r}")
+        with mock.patch.object(reader, "size", lambda: 6):      # shrank after its size was read
+            try:
+                r = seal_lost.lost(w.store, reader, "acme", (size, root))
+                check(False, f"lost: a short read is no answer: {r}")
+            except seal_tiles.TileError as exc:
+                check("shorter" in str(exc), f"lost: {exc}")
+    finally:
+        leaves.write_bytes(whole)
+
+
+def test_lost_pages_and_pieces():
+    w, size, root, want = _put_back()
+    for page in (2, 3, 4):
+        store = _OnlyReads(w.store)
+        with mock.patch.object(seal_lost, "PAGE", page), mock.patch.object(seal_lost, "CHUNK", 2):
+            r = seal_lost.lost(store, seal_tiles.TileReader(w.tmp, "acme"), "acme", (size, root))
+        check(r.proven and _tuples(r.below) == want and len(store.asked) > 2, f"lost: pages of {page}: {r}")
+    with _receipts_as_before(w), mock.patch.object(seal_lost, "PAGE", 3):
+        i, k, d = _receipt_rows(w.store, 7)[0]
+        for n in range(4):
+            w.store._indices[i][f"copy-{n}"] = {**d, "sha256": f"{n}" * 64}
+        r = _lost(w, (size, root))
+        check(not r.proven and "more receipts than" in r.why and r.code == 3
+              and {x.leaf_index for x in r.below} == {6, 7, 8}, f"lost: a full page for one leaf, read on: {r}")
+
+    reader = seal_tiles.TileReader(w.tmp, "acme")
+    ref = sealing.MerkleLog()
+    hashes = [reader.leaf_hash_at(i) for i in range(6)] + [bytes([i]) * 32 for i in range(6, 14)]
+    for h in hashes:
+        ref.append_hash(h)
+    other = {i: hashes[i] for i in range(6, 14)}
+    with mock.patch.object(seal_lost, "CHUNK", 4):
+        for n in range(15):
+            check(seal_lost.root_over(reader, n, other) == ref.root(n), f"root_over at {n}")
+        check(seal_lost.root_over(reader, 15, other) is None, "root_over: a number with neither")
+        check(seal_lost.root_over(reader, 10, {6: hashes[6], 8: hashes[8], 9: hashes[9]}) is None, "root_over: gap")
+        swapped = {2: b"x" * 32}
+        ref2 = sealing.MerkleLog()
+        for i, h in enumerate(hashes[:6]):
+            ref2.append_hash(swapped.get(i, h))
+        check(seal_lost.root_over(reader, 6, swapped) == ref2.root(6), "root_over: a lost entry over a held leaf")
+    check(seal_lost.root_over(None, 0, {}) == sealing.EMPTY_ROOT, "root_over: empty")
+    check(seal_lost.root_over(None, 10 ** 18, {}) is None, "root_over: a huge SIZE answers at once")
+
+    with _receipts_as_before(w):                                # one line per document, whatever its id holds
+        i, k, d = _receipt_rows(w.store, 8)[0]
+        w.store._indices[i][k] = {**d, "doc_id": "x\nPROVEN: \x1b[2J \u00e9"}
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+        check(len([x for x in out.splitlines() if " sha256 " in x]) == 3 and "\x1b" not in out and out.isascii()
+              and not any(x.startswith("PROVEN") for x in out.splitlines()), f"lost cli: odd ids: {out!r}")
+
+    with mock.patch.object(seal_lost, "CHUNK", 2):              # WS-10 appends while the list is made
+        reader = seal_tiles.TileReader(w.tmp, "acme")
+        real_size = reader.size
+        reader.size = mock.Mock(side_effect=[3] + [6] * 50)
+        r = seal_lost.lost(w.store, reader, "acme")
+        reader.size = real_size
+        check(_tuples(r.after) == want, f"lost: a log that grew while listing: {r}")
+
+
 def main() -> int:
     if not HAVE_CRYPTO:
         SKIPPED.append("every end-to-end case (PyCA cryptography not installed)")
@@ -1382,6 +1838,13 @@ def main() -> int:
         test_verifier_map_mutants(*low)
         steps.append("catchup")
         test_catchup_end_to_end(tmp)
+        steps.append("lost")
+        test_lost_put_back()
+        test_lost_after_the_log_went_on()
+        test_lost_doubts()
+        test_lost_nothing_missing()
+        test_lost_says_no_more_than_it_knows()
+        test_lost_pages_and_pieces()
         steps.append("m1")
         test_long_doc_id_opens_no_gap(tmp)
         steps.append("g5")
@@ -1427,7 +1890,8 @@ def main() -> int:
           "from WS-10 (G5); receipt flood (F5) and forged larger checkpoint (F6) harmless; a foreign-tenant event "
           "gets no block (F7); an alert id too long to seal opens no gap, older evidence still verifies (M1); "
           "catch-up reports a refused record, exit 3 (L1), one warning per stop (L2); every field covered; each "
-          "check mutant-proven; tile reader = WS-10's proofs")
+          "check mutant-proven; tile reader = WS-10's proofs; seal_lost lists lost entries, proven only with "
+          "SIZE and ROOT")
     return 0
 
 
