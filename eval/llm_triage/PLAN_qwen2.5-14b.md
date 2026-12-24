@@ -1,4 +1,7 @@
-# Plan: one measurement of qwen2.5:14b on the 54 labelled cases
+# Plan and result: one measurement of qwen2.5:14b on the 54 labelled cases
+
+**Result: the bar is missed, 6 of 54 correct.** Details in [Result](#result). The sections before
+"Deviations" were written before any case was sent to the model.
 
 Written on 2026-12-24 and committed before any of the 54 cases was sent to this model. The commit that
 adds this file is the code state of the run (`provenance.git_head` in the result file).
@@ -81,3 +84,43 @@ started again from the first case with the same command.
 cache of up to 8192 MiB, and during attempt 1 available memory fell from 5.5 GB to 3.0 GB in 21 minutes. To keep the
 machine from running out of memory, a 12 GB swap file was added during attempt 1 (unused until it stopped) and is
 active from the start of attempt 2. No setting of Ollama, the model or the runner was changed.
+
+## Result
+
+Attempt 2 ran from 11:19:20 to 12:03:50 UTC on commit `26dc53c7` (clean checkout, exit code 0, 108 of 108 model
+calls answered). File: `results/2026-12-24_qwen2.5-14b.json`, rendered in [RESULTS.md](RESULTS.md).
+
+| Condition | `--direct` (decides) | 95 % interval | Met? | Production pass |
+|---|---|---|---|---|
+| better than always-malicious (44 of 54) | 6 of 54 (11.1 %) | 5.2 % to 22.2 % | **no** | 5 of 54 (9.3 %; 4.0 % to 19.9 %) |
+| better than the stub (13 of 54; 14.6 % to 37.0 %) | 6 of 54 (11.1 %) | 5.2 % to 22.2 % | **no** | 5 of 54 |
+| abstain below 20 % | 46 of 54 (85.2 %) | 73.4 % to 92.3 % | **no** | 47 of 54 (87.0 %) |
+| error below 5 % | 0 of 54 | 0 % to 6.6 % | yes | 0 of 54 |
+| stub share 0 % | 0 of 54 | | yes | 0 of 54 |
+
+**The bar is missed on three of five conditions.** The model is clearly below always-malicious. It is also below
+the stub, but there the intervals overlap, so this run does not prove that it is worse than the stub.
+
+### What went wrong (`--direct`, 48 wrong answers)
+
+- **It hardly ever decides.** 46 answers were `suspicious`, all at level `medium`: 37 of the 44 attacks and 9 of the
+  10 false alarms. The bar counts that as an abstention.
+- **2 attacks were called benign**: a port scan and a new device on the OT segment.
+- **The abstentions do not belong to one kind of case.** They occur in all 10 attack groups, in 8 of the 9
+  false-alarm groups and in all three tiers.
+- **When it said `malicious`, it was right**, but only 5 times: four AI-agent tool calls and one unauthorised Modbus
+  write. All three alerts with the rule "non-allowlisted domain" are among them. For a destructive command and for an
+  unauthorised Modbus write it said `malicious` in one case and `suspicious` in others with the same rule.
+- Both passes gave the same verdict on 53 of 54 cases.
+
+This is a different failure than `llama3.1:8b`, which called 38 of 44 attacks benign. It resembles `qwen2.5:7b`, which
+abstained on 72 % of the cases. For `qwen2.5:3b` an earlier test found that the shipped prompt causes part of the
+abstentions; whether that holds for the 14B model was not tested here.
+
+### What this means for the claims
+
+- `why-ai-quality` stays **FAIL**. Its next step, a model of 14B or more measured with `--direct`, is now done and
+  did not clear the bar.
+- `cap-ai-triage` stays **FAIL**: wired and local-only, verdict quality poor. "Three models measured" is now four.
+
+`docs/claims.yml` and `README.md` were left unchanged on purpose.
