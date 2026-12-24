@@ -245,18 +245,17 @@ def test_openapi_spec_get_paths_are_actually_wired():
     routes to a live handler (no 404 "no such path" / no 500) against a
     real server, so the spec can't silently drift from the code."""
     spec = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
-    # /auth/me is deliberately excluded: its very existence is conditional on
-    # RBAC being enabled (proven separately by test_rbac_api.py's
-    # test_rbac_off_by_default_no_auth_routes / test_me_requires_session) --
-    # a 404 for it against an RBAC-off server is correct, not spec/code drift.
-    get_paths = [p for p, ops in spec["paths"].items() if "get" in ops and "auth/me" not in p]
+    # `x-rbac-only` operations are deliberately excluded: they exist only with
+    # RBAC enabled (test_route_contract.py proves that flag both ways), so a 404
+    # against this RBAC-off server is correct, not spec/code drift.
+    get_paths = [p for p, ops in spec["paths"].items() if "get" in ops and not ops["get"].get("x-rbac-only")]
     check(len(get_paths) >= 6, "sanity: the spec should document several GET paths")
 
     store = _seed_store()
     srv, port = _serve(store)
     try:
         for path in get_paths:
-            concrete = re.sub(r"\{alert_id\}", "a1", path)
+            concrete = re.sub(r"\{[a-z_]+\}", "a1", path)
             code, body = _get(port, concrete)
             check(code != 500, f"spec path {path} (-> {concrete}) must not 500")
             # "no such path" is the specific marker this codebase's dispatcher
