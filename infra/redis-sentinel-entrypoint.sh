@@ -4,8 +4,9 @@ set -eu
 # docker-compose.ha.yml's redis-1, NOT by this script -- this script only runs
 # the *Sentinel*) carries `--min-replicas-to-write 1 --min-replicas-max-lag 10`.
 # That makes the primary refuse writes while no replica is connected (or all
-# replicas lag >10s), so the acked tail can never be silently lost to a failover
-# that promotes a replica which never received the last writes. This script adds
+# replicas lag >10s), which bounds the acked tail a failover can lose to a
+# replica that never received the last writes. It does not make that loss
+# impossible: replication stays asynchronous. This script adds
 # no config of its own for those knobs -- Sentinel has no equivalent setting --
 # but it is listed here so the durability guarantee stays discoverable next to
 # the failover machinery it protects. Trade-off documented in docker-compose.ha.yml
@@ -42,6 +43,10 @@ RAW_PORT="${REDIS_SENTINEL_PRIMARY_PORT:-6379}"
 # need to change: set REDIS_SENTINEL_FORCE_RECONFIG=1. `make ha-down` already
 # runs `down -v`, which removes the volume, so a clean teardown resets state
 # without needing the flag.
+#
+# Do not regenerate (or delete only the Sentinels' volumes) after a failover: the data nodes keep their role on their own
+# volumes, so the Sentinels would watch a replica and never find the master. Tried live 2026-12-24; the repair is in
+# docs/guides/running-the-stack.md. The compose file does not pass the flag on, so setting it needs an override file.
 #
 # Trade-off worth stating: `sentinel auth-pass` means REDIS_PASSWORD is written
 # into this file, so it now persists in the named volume rather than living only

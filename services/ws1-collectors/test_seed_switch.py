@@ -10,6 +10,8 @@ sys.path.insert(0, str(HERE.parent))
 os.environ["BUS_BACKEND"] = "memory"
 
 import main  # noqa: E402
+import shared.bus  # noqa: E402
+import shared.runner  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -52,7 +54,43 @@ for v2 in (None, "", "1", "true", "YES", "on", "0", "false", " off "):
     check(not lg.warns, f"{v2!r} is recognised and must not warn")
 os.environ.pop("WS1_SEED_MOCK", None)
 
+
+# A bus that refuses the seed (Redis is read-only for seconds after an HA restart) must not end the daemon before its
+# listeners are open: run the real main() up to serve().
+class _ReadOnlyBus:
+    def __getattr__(self, name):
+        def refuse(*args, **kwargs):
+            raise ConnectionError("You can't write against a read only replica.")
+        return refuse
+
+
+def reaches_serve(bus) -> str:
+    """'' when main() gets to serve() on this bus, else what ended it."""
+    reached = []
+
+    def serve(*args, shutdown, **kwargs):
+        reached.append(True)
+        shutdown.set()
+
+    saved = main.Bus, shared.runner.serve
+    main.Bus, shared.runner.serve = lambda: bus, serve
+    os.environ.update(SYSLOG_UDP_HOST="127.0.0.1", SYSLOG_UDP_PORT="0", SYSLOG_TCP_HOST="127.0.0.1", SYSLOG_TCP_PORT="0")
+    try:
+        main.main()
+    except Exception as exc:  # noqa: BLE001
+        return f"{type(exc).__name__}: {exc}"
+    finally:
+        main.Bus, shared.runner.serve = saved
+    return "" if reached else "main() returned without serving"
+
+
+ended = reaches_serve(_ReadOnlyBus())
+check(ended == "", f"a bus that refuses the seed ended the daemon: {ended}")
+seeded = shared.bus.Bus()
+check(reaches_serve(seeded) == "" and len(seeded.drain("raw.events")) > 0, "a working bus must still get the seed")
+
 if FAILS:
     print("[FAIL] ws1 seed switch:", *FAILS, sep="\n  - ")
     sys.exit(1)
 print("[OK] ws1 seed switch: default on, off only for 0/false/no/off, warns on unrecognised values")
+print("[OK] ws1 seed: a bus that refuses it does not end the daemon")
