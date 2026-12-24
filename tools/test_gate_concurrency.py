@@ -18,12 +18,18 @@ Checks:
       (``ThreadingHTTPServer``, ``SO_REUSEADDR``) and asks it five times for its own token. At least one copy must
       fail (Linux: the second bind fails; Windows: both bind and one copy gets the other's answers). So a suite that
       regresses to a fixed port turns check (a) red; it is not just passing everything.
+  (c) a suite that fails one check early and then prints on: the report of a failed copy still names that check
+      (the last lines alone would not), and its length stays bounded.
+
+A failed copy is reported as the lines that name a failing check, then the last lines of its output, each cut to a
+fixed width.
 
 Child output goes to temporary files, not pipes: a Windows pipe holds 4 KB, and a suite that prints more blocks until
 someone reads it (the first version of this harness only polled, and deadlocked on Windows).
 """
 from __future__ import annotations
 
+import re
 import socket
 import subprocess
 import sys
@@ -43,6 +49,12 @@ SUITES = [
 ]
 COPIES = 2
 TIMEOUT_S = 300
+# Bounds of a failed copy's report: lines that name a failure, last lines, characters per line.
+MAX_FAIL_LINES = 10
+TAIL_LINES = 15
+MAX_LINE_CHARS = 300
+# "[FAIL] name" (this repo's suites), "FAIL name", and unittest's "FAIL: name" / "ERROR: name".
+_FAIL_LINE = re.compile(r"^\s*(\[FAIL\]|FAIL[: ]|ERROR: )")
 
 FAILS: list[str] = []
 
@@ -51,6 +63,18 @@ def check(cond: bool, msg: str) -> None:
     print(("[OK]   " if cond else "[FAIL] ") + msg)
     if not cond:
         FAILS.append(msg)
+
+
+def failure_report(text: str) -> str:
+    """What to print for a copy that failed. The failing check is usually far above the end of the output, so the
+    lines that name a failure come first (the first ``MAX_FAIL_LINES``), then the last ``TAIL_LINES`` lines."""
+    lines = text.splitlines()
+    named = [line for line in lines if _FAIL_LINE.match(line)]
+    out = ["failing checks:"] + named[:MAX_FAIL_LINES] if named else ["no line names a failing check"]
+    if len(named) > MAX_FAIL_LINES:
+        out.append(f"... and {len(named) - MAX_FAIL_LINES} more")
+    out += [f"last {TAIL_LINES} lines:"] + lines[-TAIL_LINES:]
+    return "\n".join("       | " + line[:MAX_LINE_CHARS] for line in out)
 
 
 def run_at_once(argvs: list[list[str]]) -> list[tuple[int | None, float, str]]:
@@ -87,7 +111,7 @@ def concurrent_suites() -> None:
         state = f"rc={rc}" if rc is not None else f"TIMED OUT after {TIMEOUT_S}s (killed)"
         check(rc == 0, f"(a) {argv[1]} copy {n % COPIES + 1}/{COPIES} {state} in {took:.1f}s")
         if rc != 0:
-            print("\n".join("       | " + line for line in text.splitlines()[-25:]))
+            print(failure_report(text))
     print(f"       all {len(argvs)} runs at once: {time.monotonic() - t0:.1f}s wall clock")
 
 
@@ -150,9 +174,33 @@ def negative_control() -> None:
           f"copy's answers), so a fixed-port regression is caught ({detail})")
 
 
+# One check fails early, many lines follow (one of them very long): what a red suite in this repo looks like.
+_FAILING_SUITE = r"""
+import sys
+print("[OK] the first check")
+print("[FAIL] deliberately failing check")
+for i in range(200):
+    print(f"[OK] later check {i}")
+print("x" * 100000)
+print("FAILED: 1 check(s)")
+sys.exit(1)
+"""
+
+
+def report_control() -> None:
+    [(rc, _took, text)] = run_at_once([[sys.executable, "-c", _FAILING_SUITE]])
+    report = failure_report(text)
+    widest = max(len(line) for line in report.splitlines())
+    check(rc == 1 and "[FAIL] deliberately failing check" in report and "FAILED: 1 check(s)" in report
+          and len(report.splitlines()) <= MAX_FAIL_LINES + TAIL_LINES + 3 and widest <= MAX_LINE_CHARS + 16,
+          f"(c) the report of a failed copy names its failing check and stays bounded (rc={rc}, "
+          f"{len(report.splitlines())} lines, widest {widest})")
+
+
 def main() -> int:
     concurrent_suites()
     negative_control()
+    report_control()
     print()
     if FAILS:
         print(f"[FAIL] gate concurrency: {len(FAILS)} check(s) failed")
