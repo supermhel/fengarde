@@ -52,6 +52,11 @@ LOOKALIKES = [f"<14>Dec 15 10:03:{s:02d} app01 app[7]: Failed SSH user 'guess{s}
               "via the jump host" for s in range(12)]
 
 
+# 12 refused devices on the ports of one switch (802.1X); more than any threshold in the rule set for a device
+PORT_FAILS = [f"<188>Dec 15 10:04:{s:02d} rsg-cell9 2026-12-15 10:04:{s:02d} WARN 43C 802.1X port {s % 4 + 1} auth "
+              f"failed, addr 00-0A-DC-12-30-{s:02X}, 1" for s in range(12)]
+
+
 def _import_service(ws_dir: str, mod: str = "main"):
     """Import a service module with its own dir first (several share `main`); mirrors tools/demo_e2e.py."""
     p = str(SERVICES / ws_dir)
@@ -112,6 +117,16 @@ class TestRuggedcomRosSyslogEndToEnd(unittest.TestCase):
 
     def test_no_network_accept_forged_from_an_account_name(self):
         self.assertFalse([e for e in self.normalized if e["siem"]["source_type"] == "cisco_asa"])
+
+
+class TestRuggedcomPortSecurityEndToEnd(unittest.TestCase):
+
+    def test_port_failures_are_normalized_and_raise_no_alert(self):
+        normalized, alerts = _pipeline([(SWITCH_PEER, line) for line in PORT_FAILS])
+        self.assertEqual(len(normalized), len(PORT_FAILS))
+        self.assertEqual({(e["siem"]["source_type"], e["unmapped"]["siemens"]["event"]) for e in normalized},
+                         {("ruggedcom_ros", "port_auth_failed")})
+        self.assertEqual([a.get("rule_id") for a in alerts], [])
 
 
 if __name__ == "__main__":

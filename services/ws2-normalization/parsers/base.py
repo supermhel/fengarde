@@ -24,7 +24,7 @@ import math
 import uuid
 from typing import Optional
 
-from shared.ocsf import OCSF_VERSION, make_type_uid
+from shared.ocsf import OCSF_VERSION, make_type_uid, valid_ip
 from shared.envelope import SCHEMA_VERSION, default_tenant, new_trace_id
 
 # Octet-bounded IPv4 (0-255 per octet). A loose ``\d{1,3}`` accepts 999.999.999.999,
@@ -132,6 +132,12 @@ def status_from_outcome(rec: dict,
     if s in _FAILURE_TOKENS:
         return "Failure"
     return default
+
+
+def device_object(host: str) -> dict:
+    """OCSF ``device`` for a device-state event: the reporting device by address or name, type unknown (0)."""
+    ip = valid_ip(host)
+    return {"type_id": 0, "ip": ip} if ip else {"type_id": 0, "hostname": host}
 
 
 class Parser:
