@@ -68,7 +68,10 @@ only if a key carries the direction there AND ``mirror`` AND ``swap`` read ``ok`
 ``network_flow`` ws8 takes the direction from the time order, so an ``ok`` there is never evidence.
 
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
-independent" (``label``; "simulated" for made-up data). The gate's floors hold for the pooled links AND for each basis
+independent", or "... own cloud lab ..." for a recording made on a cloud machine (``label``; "simulated" for made-up
+data). The label is the recording's own (``label`` in ``network-truth.json``; in ``environment.json``, where a Windows
+capture without one is "own lab"); any other value refuses the run, and two halves with two labels show both.
+The gate's floors hold for the pooled links AND for each basis
 on its own (``causal_links.gate``). Network direction is right by construction (truth and ws8 both order by time), and an
 alert FENGARDE misses takes its links out of the gradable ones, not out of recall: compare ``planned_links``.
 
@@ -119,6 +122,9 @@ NETWORK_PLAN = {"stories": 3, "conns": 6, "rounds": 3}
 NETWORK_PLAN_SHA256 = "007f77c7699223cc82c73809f59582e3ee82c3b82870ee99e32a13a31e23686f"
 NETWORK_MARKERS = frozenset(f"FBLAB-N{i}" for i in range(1, NETWORK_PLAN["stories"] + 1))
 REAL_LABEL = "real recording, own lab, not independent"
+CLOUD_LABEL = "real recording, own cloud lab, not independent"
+#: The only labels a recording may describe itself with (owner decision 2026-12-24). Nothing here says "independent".
+LAB_LABELS = (REAL_LABEL, CLOUD_LABEL)
 #: The day the plans were fixed. A capture that started earlier never counts (owner decision 2026-12-23).
 PLAN_SINCE_MS = int(datetime(2026, 12, 23, tzinfo=timezone.utc).timestamp() * 1000)
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
@@ -149,6 +155,15 @@ def planned_links() -> dict:
     n = NETWORK_PLAN
     return {"process_tree": sum(per[a] for a in plan_attacks().values()),
             BASIS: n["stories"] * n["conns"] * (n["rounds"] - 1)}
+
+
+def _label(said, name: str) -> str:
+    """The label a recording gives itself, one of ``LAB_LABELS``. Anything else refuses the whole run; the message
+    never repeats what the file said."""
+    if said not in LAB_LABELS:
+        raise ValueError(f"{name}: the recording's description must give its label, exactly "
+                         f"{' or '.join(repr(x) for x in LAB_LABELS)}: refusing to grade")
+    return said
 
 
 def _utc_ms(text) -> Optional[int]:
@@ -196,6 +211,8 @@ def load_process(folder: Path, index: int, machine: str) -> dict:
         # the old kit recorded no plan hash; an unreadable environment.json proves nothing of the kind
         "old_kit": (lambda e: bool(e) and not e.get("kit_plan_sha256"))(doc("environment.json", False)),
         "simulated": bool(env.get("simulated")),
+        # the Windows kit writes no label: its recordings are made on the owner's PC
+        "label": _label(env["label"], folder.name) if "label" in env else REAL_LABEL,
         "complete": (folder / "DONE.txt").is_file() and not (folder / "INCOMPLETE.txt").is_file(),
     }
     return cap
@@ -295,7 +312,10 @@ def load_network(folder: Path, index: int) -> dict:
                     continue
                 records.append({"cap": index, "line": len(records), "source_type": SENSOR_FILES[name], "rec": rec})
     truth, why = nt.read_truth(folder / TRUTH_FILE)
-    return {"index": index, "name": folder.name, "files": files, "records": records, "bad_lines": bad,
+    label = None   # a real network recording has no default: it may have been made on either machine
+    if truth is not None and (truth.recording_label is not None or not truth.simulated):
+        label = _label(truth.recording_label, folder.name)
+    return {"label": label, "index": index, "name": folder.name, "files": files, "records": records, "bad_lines": bad,
             "has_sums": bool(sums),
             "checksums_ok": bool(records) and all(
                 sums.get(n) == files.get(n) for n in (*SENSOR_FILES, TRUTH_FILE)),   # listed but gone is not ok either
@@ -717,9 +737,15 @@ def grade_set(captures: list, networks: list) -> dict:
     controls = order_controls(cases, attacks)
     simulated = [c["meta"]["simulated"] for c in captures] + [
         n["truth"].simulated for n in networks if n["truth"] is not None]
+    said = {basis: label for basis, label in
+            [("process_tree", c["meta"]["label"]) for c in captures] + [(BASIS, n["label"]) for n in networks]
+            if label}
+    # two machines, two labels: each half keeps its own, neither is printed for both
+    real_label = (next(iter(said.values()), None) if len(set(said.values())) < 2
+                  else "; ".join(f"{basis}: {label}" for basis, label in said.items()))
     return {
         "schema": SCHEMA,
-        "label": None if not simulated else "simulated" if any(simulated) else REAL_LABEL,
+        "label": None if not simulated else "simulated" if any(simulated) else real_label,
         "kit_plan_sha256": g._sha256(PLAN),
         "planned_links": {b: {"planned": n, "gradable": pooled["per_basis"].get(b, {}).get("gradable", 0)}
                           for b, n in planned_links().items()},

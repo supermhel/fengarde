@@ -1003,6 +1003,10 @@ exists**, so that no result could influence them.
    results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
 3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
    `causal-real-capture`, always labelled **"real recording, own lab, not independent"**.
+   Added 2026-12-24 (owner decision, before any recording exists): the network recording runs on a cloud machine, which
+   counts as the owner's lab for this, and is labelled **"real recording, own cloud lab, not independent"**. Windows
+   recordings on the owner's PC keep the label above. The grader takes the label from the recording's own description
+   and refuses any other value.
 
 **Which capture counts** (owner decision 2026-12-23). The first complete Windows capture and the first complete network
 capture, by the start time in their own metadata, count for the gate. All others, failed or incomplete attempts

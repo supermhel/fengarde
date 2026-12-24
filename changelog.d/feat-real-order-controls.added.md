@@ -6,3 +6,6 @@
   before the first recording); `not testable` fails nothing and is listed next to the outcome. The synthetic gate is
   unchanged. Proven on simulated captures only
   (`eval/real/test_storyline_order_controls.py`); nothing real has been recorded and no claim changes.
+- `eval/real/storyline_gate.py`: the label of a result comes from the recording's own description: "own lab" or
+  "own cloud lab", both "not independent" (owner decision 2026-12-24). Any other value refuses the run, and so does a
+  real network recording without one. `lab/network/check.py` writes the run's label into `network-truth.json`.
