@@ -136,6 +136,8 @@ def one_crash(case: Callable[..., World], started: bool, step: Callable[[World],
     with disk:
         if started:
             w.start()
+        assert w.copy is not None
+        before = w.on_disk(w.copy)
         disk.arm(stop_at=stop_at or None, half=half)
         how = crashed(w, step)
         calls = [(c, str(w.copy) in p) for c, p in zip(disk.calls, disk.paths)]
@@ -145,6 +147,8 @@ def one_crash(case: Callable[..., World], started: bool, step: Callable[[World],
         if reached:
             two = CUTS[cut]
             disk.kill() if two is None else disk.power_cut(*two[0], other=(w.copy, *two[1]))
+            now = w.on_disk(w.copy)              # no crash costs the copy what it had: a new record goes into the other slot
+            check(now.size >= before.size and now.checkpoints >= before.checkpoints, f"{who}: the copy still has {before}: {now}")
             after_a_crash(w, who, disk)
         disk.kill()
     for d in (w.root, copy_of(w.root)):
@@ -482,7 +486,14 @@ def test_thread(tmp: Path) -> None:
         same_two(root, copy, "thread, after the hang", "t1", "t2", "t3")
         # a file that must be compared again takes the lock, in the writer's thread
         disk.trouble(copy, "error")
-        service.handle_batch(of("t1", "i1"))
+        with mock.patch.object(tail_copy, "RETRY_S", 60):
+            service.handle_batch(of("t1", "i0"))
+        s = time.monotonic()
+        service.handle_batch(of("t1", "i1"))     # its next try is far away, and the thread is idle
+        check(time.monotonic() - s < 1.5, "thread, an error: a tenant that is behind is not waited for")
+        with sealer._writer._cv:                 # type: ignore[union-attr]
+            sealer._writer._late["t1"] = time.monotonic()        # type: ignore[union-attr]
+            sealer._writer._cv.notify_all()      # type: ignore[union-attr]
         disk.trouble(None)
         s = time.monotonic()
         while sealer.copy_info()["copy"] != "ok" and time.monotonic() - s < 20:
